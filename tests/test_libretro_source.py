@@ -114,6 +114,15 @@ def test_matching_prefers_the_same_name_then_the_same_title():
     assert lr.best_stem(listing, "Named_Boxarts", "Something Else (USA)", 0.8) is None
 
 
+def test_a_close_title_needs_the_same_numbers():
+    listing = lr.parse_tree(DS, "master", _tree(
+        "Named_Boxarts/Cake Ninja 2 (USA).png", "Named_Boxarts/Jewel Quest IV - Heritage (USA).png",
+    ))
+    assert lr.best_stem(listing, "Named_Boxarts", "Cake Ninja (USA)", 0.8) is None
+    stem, _ = lr.best_stem(listing, "Named_Boxarts", "Jewel Quest 4 Heritage (USA)", 0.8)
+    assert stem == "Jewel Quest IV - Heritage (USA)"
+
+
 # ─── client ───────────────────────────────────────────────────────────────────
 
 def test_client_gives_raw_github_urls_and_caches_the_listing(tmp_path):
