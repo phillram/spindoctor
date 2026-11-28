@@ -131,6 +131,23 @@ def title_numbers(key: str) -> frozenset:
     return frozenset(nums)
 
 
+def close_enough(key: str, other: str, score: float) -> bool:
+    """Whether a close spelling (below 1.0) is the same game.
+
+    Short titles score high by chance ("cake ninja" / "cake mania" is 0.80),
+    so below 0.9 every word of the shorter title must be in the longer one
+    ("Diego's Build and Rescue" / "Mega Bloks: Diego's Build and Rescue").
+    """
+    if score >= 0.9:
+        return True
+
+    def words(k: str) -> set:
+        return {w for w in k.split() if len(w) > 1 and not w.isdigit() and w not in _ROMAN}
+    a, b = words(key), words(other)
+    short, long_ = (a, b) if len(a) <= len(b) else (b, a)
+    return bool(short) and short <= long_
+
+
 def region_order(game_name: str) -> tuple[str, ...]:
     """LaunchBox image regions to prefer for *game_name*'s region tags."""
     tags = " ".join(t.lower() for t in re.findall(r"\(([^)]*)\)", game_name or ""))
@@ -346,7 +363,7 @@ class LaunchBoxIndex:
         want = title_numbers(key)
         best = _find_best_normalized_match(
             key, ((k, k) for k in keys if numbers[k] == want), threshold)
-        if not best:
+        if not best or not close_enough(key, best[0], best[1]):
             return []
         return [(row, best[1]) for row in self._games(keys[best[0]], platforms)]
 
