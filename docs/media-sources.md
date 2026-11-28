@@ -84,7 +84,8 @@ spindoctor fetch-media --system "Nintendo DS" --types wheel --source launchbox,l
   `spindoctor config system set "My Wheel" --libretro-system "Nintendo - Nintendo DS"`.
 - **Names:** the game's own file name first (libretro writes `&*/:` and similar
   characters as `_`), then the same title with other tags (the closest tags win),
-  then the closest title above `match_threshold`. Arcade sets named by MAME short
+  then the closest title above `match_threshold` with the same numbers, as for
+  LaunchBox. Arcade sets named by MAME short
   name (`pacman`) don't match.
 - **Requests:** one GitHub API call per system lists its files, saved in
   `~/.spindoctor/libretro` for `metadata_cache_ttl_days`. GitHub allows 60 such calls
