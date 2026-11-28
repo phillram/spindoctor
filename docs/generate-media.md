@@ -207,7 +207,9 @@ While a wheel is picked on the Main Menu, HyperSpin plays
 `Media\Main Menu\Video\<wheel>.mp4`. `menu-video` makes one from the wheel's
 own game videos: 7.5 seconds of each of 8 of them, spread over the wheel, with
 short fades, at 640x480 with their sound. `--game` picks the clips (in the
-order given), `--count` and `--seconds` change how many and how long. Only
+order given), `--count` and `--seconds` change how many and how long, and
+`--from` where in each clip its part starts (8 seconds in by default; later,
+like `--from 22`, for recordings that open on menus). Only
 videos already in the wheel's video folder count, not stills, placeholders or
 parents' videos, so put the recordings in first. A wheel that has a Main Menu
 video is left alone. A wheel with only one game video (a one-game wheel) gets a

@@ -61,8 +61,9 @@ class FakeTools:
 
     make_card_flv = make_card_clip
 
-    def make_montage(self, clips: list, out: Path, *, seconds: float = 7.5) -> Path:
+    def make_montage(self, clips: list, out: Path, *, seconds: float = 7.5, start: float = 8.0) -> Path:
         self.montages = getattr(self, "montages", []) + [([c.name for c in clips], seconds)]
+        self.starts = getattr(self, "starts", []) + [start]
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(b"montage of " + b", ".join(c.stem.encode() for c in clips))
         return out
@@ -797,6 +798,19 @@ def test_a_one_game_wheel_gets_a_longer_part_of_its_clip(cabinet, monkeypatch):
     assert "NES: 1 clip (Alpha), 22.5 s of it" in dry and "1 Main Menu video(s) to make" in dry
     out = _run("menu-video", "-s", "NES", "--seconds", "5", "--apply").output
     assert "1 file(s) made" in out and tools.montages == [(["Alpha.mp4"], 15.0)]
+
+
+def test_menu_video_parts_can_start_later(cabinet, monkeypatch):
+    # Recordings often open on menus: on a real N-Gage 2.0 wheel 1 of 22 clips
+    # was in play 10 s in, and 8 were 22 s in.
+    tools = FakeTools()
+    monkeypatch.setattr(clips, "find_tools", lambda config: tools)
+    _videos(cabinet, "Charlie")
+    assert "7.5 s of each clip from 8 s in" in _run("menu-video", "-s", "NES").output
+    assert "from 22 s in" in _run("menu-video", "-s", "NES", "--from", "22").output
+    _run("menu-video", "-s", "NES", "--from", "22", "--apply")
+    assert tools.starts == [22.0]
+    assert _run("menu-video", "-s", "NES", "--from", "-1").exit_code == 2
 
 
 def test_placeholder_commands(cabinet, monkeypatch):
