@@ -461,6 +461,56 @@ def test_prune_refuses_missing_genre_database(cab):
     assert cab.controls.read_bytes() == CONTROLS
 
 
+@pytest.mark.parametrize("entry", ["All Games", "all games"])
+def test_prune_accepts_the_genre_menus_all_games_entry(cab, entry):
+    # HyperSpin's built-in "All Games" genre entry shows the whole wheel and
+    # has no database of its own.
+    _db(cab.hs, "MAME", [(entry, ""), ("Maze Games", "")], xml_name="Genre")
+    _db(cab.hs, "MAME", [("pacman", "")], xml_name="Maze Games")
+    result = ll.prune_entries(cab.cfg, dry_run=False)
+    assert result.controls_removed == ["dkong", "robby"]
+    assert not result.warnings
+    assert _names(cab.controls.read_bytes()) == ["pacman"]
+
+
+def test_prune_still_reads_an_all_games_database_that_exists(cab):
+    _db(cab.hs, "MAME", [("All Games", "")], xml_name="Genre")
+    (cab.hs / "Databases" / "MAME" / "All Games.xml").write_bytes(b"not XML")
+    with pytest.raises(ValueError, match="safely prune"):
+        ll.prune_entries(cab.cfg, dry_run=False)
+    assert cab.controls.read_bytes() == CONTROLS
+
+
+@pytest.mark.parametrize("folder", ["empty", "genre-menu-only"])
+def test_prune_counts_a_wheel_with_no_game_list_as_empty(cab, folder):
+    # A placeholder wheel: on the Main Menu, its folder there, but no
+    # "<System>.xml". HyperSpin shows it with no games.
+    _db(cab.hs, "Main Menu", [(s, "") for s in ("MAME", "Capcom Play System II", "Atari Jaguar CD",
+                                                "Nintendo Entertainment System", "Colecovision")])
+    wheel = cab.hs / "Databases" / "Atari Jaguar CD"
+    wheel.mkdir()
+    if folder == "genre-menu-only":
+        _db(cab.hs, "Atari Jaguar CD", [("no_genre", "")], xml_name="genre")
+        _db(cab.hs, "Atari Jaguar CD", [("no_genre", "")], xml_name="no_genre")
+    preview = ll.prune_entries(cab.cfg)
+    assert preview.warnings == ["Atari Jaguar CD has no Atari Jaguar CD.xml: counted as a wheel with no games."]
+    assert cab.controls.read_bytes() == CONTROLS
+    out = _run("prune", "--apply")
+    assert "WARNING: Atari Jaguar CD has no Atari Jaguar CD.xml" in out
+    assert "Pruned." in out
+    assert _names(cab.controls.read_bytes()) == ["pacman"]
+
+
+def test_prune_still_refuses_a_mame_rom_wheel_with_no_game_list(cab):
+    # Run by MAME (its RocketLauncher default emulator), so its games are ROM
+    # names and losing its list would drop their entries.
+    (cab.hs / "Databases" / "Capcom Play System II" / "Capcom Play System II.xml").unlink()
+    with pytest.raises(ValueError, match="safely prune: missing wheel database .*MAME ROM names"):
+        ll.prune_entries(cab.cfg, dry_run=False)
+    assert cab.controls.read_bytes() == CONTROLS and cab.colors.read_bytes() == COLORS
+    assert not ll.LIBRARY_DIR.exists()
+
+
 @pytest.mark.parametrize("cache_state", ["missing", "stale"])
 def test_prune_loads_parent_data_like_generate(cab, monkeypatch, cache_state):
     cache = ledblinky.listxml_cache_path(cab.cfg.mame_executable)

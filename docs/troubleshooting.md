@@ -381,6 +381,7 @@ set it up.
 | Controls/colors wrong | Check emulator/ROM names, file schema and the physical input map; run audit/profiles/calibration as appropriate. |
 | Coin/Start dark after remapping | Regenerate profiles with current AHK-remap handling and inspect effective keys. |
 | LEDs/ServoStik start late | Inspect LEDBlinky startup log/config workload and duplicate startup, not only SpinDoctor. |
+| `ledblinky prune` stops with "Cannot safely prune" | It changes nothing while a wheel's `<Wheel>.xml`, a list its `Genre.xml` names, or `Main Menu.xml` is missing or isn't a `<menu>` database, or while the Main Menu names a wheel with no `Databases` folder. Restore or repair the file it names. A Genre menu's `All Games` entry needs no file, and a wheel folder with no list of its own counts as a wheel with no games (prune names it in a warning), except for a wheel of MAME ROM names: restore its list, or save an empty `<menu></menu>` if it has no games yet. |
 
 Pruned custom controls live in `.spindoctor/ledblinky_library`; preserve them.
 Flash-check classifications are not a medical safety guarantee.
