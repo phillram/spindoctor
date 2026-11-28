@@ -7725,6 +7725,9 @@ def generate_media_fonts(find):
 @click.option("--count", type=click.IntRange(2, 30), default=8, show_default=True, help="How many clips.")
 @click.option("--seconds", type=click.FloatRange(2, 30), default=7.5, show_default=True,
               help="Seconds of each clip.")
+@click.option("--from", "start", type=click.FloatRange(0, 600), default=8.0, show_default=True,
+              help="Where in each clip its part starts, in seconds: later for recordings that open on menus "
+                   "(a clip too short for that gives its last part).")
 @click.option("--stage-dir", type=click.Path(file_okay=False), default=None, help=_GEN_STAGE_HELP)
 @click.option("--overwrite", is_flag=True,
               help="Also replace media the games already have (with --put-in, or later with put-in --overwrite). The old files are kept, and undo puts them back.")
@@ -7733,7 +7736,7 @@ def generate_media_fonts(find):
                    "places (or stand-ins), and generate-media undo takes it out.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Make them, in a staging folder. Without it, only list the clips.")
-def generate_media_menu_video(systems, all_systems, games, count, seconds, stage_dir, overwrite, put_in_after,
+def generate_media_menu_video(systems, all_systems, games, count, seconds, start, stage_dir, overwrite, put_in_after,
                               apply_changes):
     """Make a wheel's Main Menu video from its own game videos.
 
@@ -7759,7 +7762,7 @@ def generate_media_menu_video(systems, all_systems, games, count, seconds, stage
             console.print(f"  {escape(job.system)}: {len(job.clips)} clips ({escape(', '.join(job.titles))})")
         elif not all_systems or "has a video" not in job.why:
             console.print(f"  [yellow]{escape(job.system)}:[/yellow] not made: {escape(job.why)}")
-    console.print(f"{len(ready)} Main Menu video(s) to make, {seconds:g} s of each clip.")
+    console.print(f"{len(ready)} Main Menu video(s) to make, {seconds:g} s of each clip from {start:g} s in.")
     if not ready:
         return
     if not apply_changes:
@@ -7774,7 +7777,7 @@ def generate_media_menu_video(systems, all_systems, games, count, seconds, stage
     errors: list = []
     for job in ready:
         try:
-            genmedia.make_menu_video(stage, job, tools=tools, seconds=seconds)
+            genmedia.make_menu_video(stage, job, tools=tools, seconds=seconds, start=start)
         except (clips.ClipError, OSError) as exc:
             errors.append(f"{job.system}: {exc}")
     stage.finish()
