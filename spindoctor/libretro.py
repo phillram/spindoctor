@@ -24,7 +24,7 @@ from typing import Optional
 from urllib.parse import quote
 
 from .config import CONFIG_DIR, get_system_overrides
-from .launchbox import name_key
+from .launchbox import name_key, title_numbers
 from .romutils import _find_best_normalized_match
 
 ORG = "libretro-thumbnails"
@@ -200,7 +200,11 @@ def best_stem(listing: Listing, folder: str, game_name: str,
             return (len(want & have), -len(have - want),
                     SequenceMatcher(None, low, stem.lower()).ratio())
         return max(same, key=closeness), 0.95
-    hit = _find_best_normalized_match(key, ((k, k) for k in keys), threshold)
+    # A close title must carry the same numbers, so a sequel never takes
+    # its first game's picture (see launchbox.title_numbers).
+    want_numbers = title_numbers(key)
+    hit = _find_best_normalized_match(
+        key, ((k, k) for k in keys if title_numbers(k) == want_numbers), threshold)
     if not hit:
         return None
     # A close spelling never ranks with the same title.
