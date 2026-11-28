@@ -7752,7 +7752,10 @@ def generate_media_menu_video(systems, all_systems, games, count, seconds, stage
     jobs = [genmedia.plan_menu_video(menu, s, games=games, count=count, overwrite=overwrite) for s in states]
     ready = [j for j in jobs if j.clips]
     for job in jobs:
-        if job.clips:
+        if len(job.clips) == 1:
+            console.print(f"  {escape(job.system)}: 1 clip ({escape(job.titles[0])}), "
+                          f"{seconds * genmedia.ONE_CLIP_PARTS:g} s of it")
+        elif job.clips:
             console.print(f"  {escape(job.system)}: {len(job.clips)} clips ({escape(', '.join(job.titles))})")
         elif not all_systems or "has a video" not in job.why:
             console.print(f"  [yellow]{escape(job.system)}:[/yellow] not made: {escape(job.why)}")

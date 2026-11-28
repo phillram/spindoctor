@@ -749,14 +749,14 @@ def _videos(cfg, *names, system="NES"):
 def test_menu_video_picks_the_wheels_own_clips(cabinet):
     menu = _state(cabinet, genmedia.MAIN_MENU)
     job = genmedia.plan_menu_video(menu, _state(cabinet))
-    assert job.why == "1 of its games has a video; it takes 2 or more" and not job.clips   # Bravo's is a still
+    assert not job.why and [p.name for p in job.clips] == ["Alpha.mp4"]      # one is enough; Bravo's is a still
     _videos(cabinet, "Charlie", "Echo")         # Echo is switched off: not on the wheel
     _file(cabinet.media_dir / "NES" / "Video" / "Delta.png", b"a still")
     job = genmedia.plan_menu_video(menu, _state(cabinet))
     assert [p.name for p in job.clips] == ["Alpha.mp4", "Charlie.mp4"] and job.titles == ["Alpha", "Charlie"]
     job = genmedia.plan_menu_video(menu, _state(cabinet), games=["char*", "alpha", "nothing"])
     assert [p.stem for p in job.clips] == ["Charlie", "Alpha"]                # the order asked for
-    assert genmedia.plan_menu_video(menu, _state(cabinet), count=1).why     # 1 clip is too few
+    assert len(genmedia.plan_menu_video(menu, _state(cabinet), count=1).clips) == 1
     assert genmedia.plan_menu_video(menu, _state(cabinet, "Off")).why == "it isn't on the Main Menu"
     _file(cabinet.media_dir / "Main Menu" / "Video" / "NES.mp4")
     menu = _state(cabinet, genmedia.MAIN_MENU)
@@ -784,8 +784,19 @@ def test_menu_video_command(cabinet, monkeypatch):
     assert video.read_bytes() == b"montage of Alpha, Charlie"
     assert "has a video for it already" in _run("menu-video", "-s", "NES").output
     every = _run("menu-video", "--all").output
-    assert "NES" not in every and "Hidden: not made: 0 of its games have a video" in every   # quietly skipped
+    assert "NES" not in every and "Hidden: not made: none of its games have a video" in every   # quietly skipped
     assert "1 file(s) undone" in _run("undo", "--apply").output and not video.exists()
+
+
+def test_a_one_game_wheel_gets_a_longer_part_of_its_clip(cabinet, monkeypatch):
+    # A wheel with one game (here: one with a video) used to get no Main Menu
+    # video at all, as the montage took 2 or more.
+    tools = FakeTools()
+    monkeypatch.setattr(clips, "find_tools", lambda config: tools)
+    dry = _run("menu-video", "-s", "NES").output
+    assert "NES: 1 clip (Alpha), 22.5 s of it" in dry and "1 Main Menu video(s) to make" in dry
+    out = _run("menu-video", "-s", "NES", "--seconds", "5", "--apply").output
+    assert "1 file(s) made" in out and tools.montages == [(["Alpha.mp4"], 15.0)]
 
 
 def test_placeholder_commands(cabinet, monkeypatch):
