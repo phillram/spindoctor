@@ -10707,6 +10707,7 @@ def ledblinky_colors_group():
       normalize     Convert hex-format Colors.ini entries to named P1_BUTTON format
       brightness    Rescale every color to a uniform brightness percentage
       randomize     Randomly reassign palette colors to game button sections
+      unify         One color for every lit button of a wheel, game or the cabinet
       sync-players  Mirror P1 colors to P2+ based on controls.ini button layout
     """
 
@@ -11216,6 +11217,111 @@ def ledblinky_colors_randomize(seed, apply_changes, no_backup, verbose):
                 console.print(
                     f"[dim]  … {len(result.updated_details) - _VERBOSE_SAMPLE} more[/dim]"
                 )
+
+
+@ledblinky_colors_group.command("unify")
+@click.option("--color", "color", required=True, metavar="COLOR",
+              help="A Color-RGB.ini color name (see 'ledblinky colors list').")
+@click.option("--system", "-s", default=None, metavar="WHEEL",
+              help="Only this wheel, named as the Main Menu shows it "
+                   "(default: every wheel).")
+@click.option("--game", "games", multiple=True, metavar="GAME",
+              help="Only this game, named as the wheel's database lists it. "
+                   "Repeat for more games. Needs --system.")
+@click.option("--keep-admin", is_flag=True,
+              help="Leave the in-game Exit / Pause / Select colors as they are.")
+@_apply_backup_options(_LB_APPLY_HELP, _LB_BACKUP_HELP)
+@click.option("--verbose", is_flag=True,
+              help="List every color replaced and how many buttons had it.")
+def ledblinky_colors_unify(color, system, games, keep_admin, apply_changes, no_backup, verbose):
+    """Light every lit button of a wheel or game in one color.
+
+    Every button that lights for the games in scope gets COLOR, in
+    LEDBlinkyControls.xml (consoles and other wheels, and the in-game
+    Exit / Pause / Select buttons) and in Colors.ini (MAME ROMs).
+
+    \b
+      - Only colors change: no button is lit or darkened. Which keys a
+        game's buttons use, and which buttons light, stay as they are.
+      - Buttons that are dark on purpose (Black, 0,0,0) stay dark.
+      - --game: a game with no group of its own gets a copy of its wheel's
+        DEFAULT group first, so the rest of the wheel keeps its colors.
+        Not on MAME wheels, where a game's group lists the buttons it
+        lights: there only its Colors.ini section (and a group it already
+        has) changes.
+      - Colors.ini is keyed by ROM: a ROM on two MAME wheels changes on both.
+
+    \b
+    Examples:
+      spindoctor ledblinky colors unify --color Blue -s "Super Nintendo Entertainment System"
+      spindoctor ledblinky colors unify --color Blue -s "Super Nintendo Entertainment System" --apply
+      spindoctor ledblinky colors unify --color Red -s MAME --game pacman --apply
+      spindoctor ledblinky colors unify --color White --keep-admin --apply   :: every wheel
+    """
+    from . import ledblinky as lb
+
+    config = _cfg()
+    try:
+        result = lb.unify_colors(
+            config, color, system=system, games=list(games), keep_admin=keep_admin,
+            dry_run=not apply_changes, backup=not no_backup,
+        )
+    except ValueError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise SystemExit(1)
+
+    if result.games:
+        scope = f"{', '.join(result.games)} on {result.system}"
+    else:
+        scope = result.system or "every wheel"
+    verb = "would change" if result.dry_run else "changed"
+    console.print(f"\n[blue bold]One color[/blue bold]  [cyan]{result.color}[/cyan] for {scope}"
+                  + ("  (Exit / Pause / Select kept)" if result.keep_admin else ""))
+    if result.controls_xml_path is not None:
+        console.print(f"\n[bold]LEDBlinkyControls.xml[/bold]  {result.controls_xml_path}")
+        if result.system and result.emulator is None:
+            console.print(f"  [yellow]No section for {result.system} — nothing to change "
+                          "there.[/yellow]")
+        else:
+            if result.emulator:
+                console.print(f"  Section        : [cyan]{result.emulator}[/cyan]")
+            if result.xml_groups_added:
+                console.print(f"  New game groups: [green]{result.xml_groups_added}[/green] "
+                              "(copied from the wheel's DEFAULT)")
+            if result.games_without_group:
+                console.print(f"  [dim]No group of their own (MAME: Colors.ini only): "
+                              f"{', '.join(result.games_without_group)}[/dim]")
+            console.print(f"  Buttons {verb:12s}: [green]{result.xml_controls_changed}[/green] "
+                          f"in [green]{result.xml_groups_changed}[/green] group(s)")
+    if result.colors_ini_path is not None:
+        console.print(f"\n[bold]Colors.ini[/bold]  {result.colors_ini_path}")
+        console.print(f"  Keys {verb:15s}: [green]{result.ini_keys_changed}[/green] "
+                      f"in [green]{result.ini_sections_changed}[/green] section(s)")
+        if result.ini_sections_old_format:
+            console.print(f"  [yellow]Old hex-format sections left as they are: "
+                          f"{result.ini_sections_old_format} (run 'ledblinky colors "
+                          "normalize' first).[/yellow]")
+    elif result.system and result.wheel_games is None:
+        console.print(f"\n[dim]Colors.ini: no readable database for {result.system}, "
+                      "so no ROM sections to change.[/dim]")
+    if result.kept_dark:
+        console.print(f"\n[dim]Left dark on purpose: {result.kept_dark} button(s).[/dim]")
+    if verbose and result.replaced:
+        console.print("\n[dim]Colors replaced:[/dim]")
+        for old, n in sorted(result.replaced.items(), key=lambda kv: (-kv[1], kv[0])):
+            console.print(f"[dim]  {old:<20s} {n}[/dim]")
+
+    if not result.changes:
+        console.print("\n[dim]Nothing to change — already all "
+                      f"{result.color}.[/dim]")
+    elif result.dry_run:
+        console.print("\n[yellow]Dry-run — pass [bold]--apply[/bold] to commit. "
+                      "Restart LEDBlinky to see it.[/yellow]")
+    else:
+        for path in (result.xml_backup_path, result.ini_backup_path):
+            if path:
+                console.print(f"[dim]Backup: {path}[/dim]")
+        console.print("\n[green]Done.[/green] Restart LEDBlinky to see it.")
 
 
 @ledblinky_colors_group.command("sync-players")
@@ -11809,10 +11915,18 @@ def ledblinky_admin_leds_show(emulator, by_console):
               help="Light the Right Mouse button in-game (rides on the Pause control).")
 @click.option("--emulator", default=None,
               help="Limit to one emulator's games (default: every game).")
+@click.option("--games", default=None, metavar="GAME1,GAME2,...",
+              help="Only these games (as the wheel lists them). A game with no "
+                   "control group of its own gets a copy of the emulator's DEFAULT "
+                   "first, so the rest of the wheel is unchanged. Requires --emulator.")
+@click.option("--add-missing", is_flag=True,
+              help="Also light Exit / Pause / Select in groups that have no such "
+                   "control (adds it, with its own key). Without it those groups "
+                   "are skipped.")
 @_apply_backup_options("Commit writes (default: dry-run).", "Skip the automatic .bak backup.")
 def ledblinky_admin_leds_set(exit_, pause_, select_, search_off, lmouse_off,
                              rmouse_off, search_on, lmouse_on, rmouse_on,
-                             emulator, apply_changes, no_backup):
+                             emulator, games, add_missing, apply_changes, no_backup):
     """Set uniform in-game admin colors/state across all games (default mode).
 
     Exit / Pause / Select take a color (light) or 'off' (dark). Search and the
@@ -11823,6 +11937,10 @@ def ledblinky_admin_leds_set(exit_, pause_, select_, search_off, lmouse_off,
     no --emulator it lights the button on EVERY console, so pair it with
     --emulator to restore just one (dry-run first to see the group count).
 
+    A button can only light if a port in LEDBlinkyInputMap.xml lists its key;
+    one that has none is reported (give that port the key in LEDBlinky's
+    Config Wizard).
+
     \b
     "Clean arcade" for GameCube — Exit + Pause lit, Select + Search dark:
       spindoctor ledblinky admin-leds set --select off --search-off --apply
@@ -11830,6 +11948,10 @@ def ledblinky_admin_leds_set(exit_, pause_, select_, search_off, lmouse_off,
     \b
     Undo — re-light Search on just GameCube:
       spindoctor ledblinky admin-leds set --search-on --emulator Nintendo_GameCube --apply
+
+    \b
+    One game only — Pause dark in one SNES game:
+      spindoctor ledblinky admin-leds set --pause off --emulator Super_Nintendo_Entertainment_System --games "Super Mario World (USA)" --apply
     """
     from . import ledblinky as lb
     updates: "dict[str, object]" = {}
@@ -11848,16 +11970,29 @@ def ledblinky_admin_leds_set(exit_, pause_, select_, search_off, lmouse_off,
     if on_buttons and not emulator:
         console.print("[yellow]Note:[/yellow] turning a button on with no --emulator lights it "
                       "on [bold]every[/bold] console. Add --emulator to target one.")
+    game_list = [g.strip() for g in games.split(",") if g.strip()] if games else None
     if not apply_changes:
         console.print("[yellow bold][DRY RUN][/yellow bold] No files will be written.")
     try:
         result = lb.set_admin_led_controls(
             _cfg(), updates, off_buttons=off_buttons, on_buttons=on_buttons,
             emulator=emulator, dry_run=not apply_changes, backup=not no_backup,
+            games=game_list, add_missing=add_missing,
         )
     except ValueError as exc:
         console.print(f"[red]Error:[/red] {exc}")
         raise SystemExit(1)
+    for friendly, keys in result.no_port.items():
+        console.print(
+            f"[yellow]Can't light {friendly} on this cabinet:[/yellow] no port in "
+            f"LEDBlinkyInputMap.xml lists {keys}. Give that button's port the key in "
+            "LEDBlinky's Config Wizard (Input Map), then run this again."
+        )
+    if result.groups_added:
+        console.print(f"  [green]{result.groups_added}[/green] new per-game group(s) created")
+    if result.controls_added:
+        console.print(f"  [green]{result.controls_added}[/green] admin control(s) added "
+                      "to groups that had none")
     if result.already_dark:
         console.print(
             f"[dim]Already dark in-game (no lit control found): "
@@ -11867,7 +12002,10 @@ def ledblinky_admin_leds_set(exit_, pause_, select_, search_off, lmouse_off,
         console.print(
             f"[dim]No host control to light (skipped): {', '.join(result.no_host)}[/dim]"
         )
-    _print_admin_led_result(result, emulator or "all emulators")
+    scope = emulator or "all emulators"
+    if game_list:
+        scope = f"{', '.join(game_list)} on {emulator}"
+    _print_admin_led_result(result, scope)
 
 
 @ledblinky_admin_leds_group.command("randomize")
