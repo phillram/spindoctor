@@ -15,6 +15,13 @@ them with `--source` (or `default_metadata_source`).
 `auto` (the default) uses ScreenScraper and TheGamesDB as configured; `both`
 asks ScreenScraper and fills its gaps from TheGamesDB.
 
+Every source's wheel logos come at their own size (LaunchBox's from about 150 to
+over 8,000 pixels wide), and HyperSpin shows wheel pictures at their natural size.
+So `fetch-media` trims a downloaded logo's transparent margins and fits it to the
+usual size of the wheel's other pictures (400x175 when it has fewer than five),
+enlarging a small one at most twice; `--no-fit` keeps logos as they come. This
+needs Pillow, which the Windows builds include.
+
 ## Several sources in turn
 
 A comma list asks the sources in that order, each filling what the ones before it

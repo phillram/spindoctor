@@ -6258,8 +6258,12 @@ def _is_network_error(msg: str) -> bool:
 @click.option("--report", "report_csv", type=click.Path(), default=None,
               help="Write a post-fetch audit CSV to this path (includes before/after "
                    "download results per media slot).")
+@click.option("--no-fit", "no_fit", is_flag=True,
+              help="Keep downloaded wheel logos at their own size. By default their "
+                   "transparent margins are trimmed and they are fitted to the size of "
+                   "the wheel's other pictures, which HyperSpin shows as they are.")
 def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
-                skip_ambiguous, apply_changes, verbose, output_dir, report_csv):
+                skip_ambiguous, apply_changes, verbose, output_dir, report_csv, no_fit):
     """Download media assets for games in the database.
 
     Only downloads media that is missing unless --overwrite is passed.
@@ -6298,6 +6302,7 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
 
     out_path = Path(output_dir) if output_dir else None
     downloader = MediaDownloader(config, output_dir_override=out_path)
+    downloader.fit_wheels = not no_fit
     workers = max(1, config.max_concurrent_downloads)
 
     _print_dry_run(apply_changes)
