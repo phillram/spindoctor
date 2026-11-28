@@ -123,6 +123,11 @@ def test_a_close_title_needs_the_same_numbers():
     assert stem == "Jewel Quest IV - Heritage (USA)"
 
 
+def test_a_short_close_title_needs_its_words():
+    listing = lr.parse_tree(DS, "master", _tree("Named_Boxarts/Cake Mania (USA).png"))
+    assert lr.best_stem(listing, "Named_Boxarts", "Cake Ninja (USA)", 0.8) is None
+
+
 # ─── client ───────────────────────────────────────────────────────────────────
 
 def test_client_gives_raw_github_urls_and_caches_the_listing(tmp_path):
