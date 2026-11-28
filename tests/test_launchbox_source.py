@@ -135,6 +135,38 @@ def test_missing_database_says_how_to_get_it(tmp_path):
         LaunchBoxClient(tmp_path / "none.sqlite")
 
 
+_SEQUELS = """<?xml version="1.0" standalone="yes"?>
+<LaunchBox>
+""" + "".join(
+    f"<Game><Name>{name}</Name><DatabaseID>{n}</DatabaseID><Platform>Nintendo DS</Platform></Game>"
+    for n, name in enumerate([
+        "Cake Ninja 2", "Dragon's Lair", "From the Abyss: Anonymous Notes: Chapter 1",
+        "Jewel Quest IV: Heritage", "24/7 Solitaire", "X-Men Legends",
+    ], 300)
+) + "</LaunchBox>"
+
+
+def test_a_close_title_needs_the_same_numbers(tmp_path):
+    """Found on a real DSi wheel: a sequel scores as close as a real match."""
+    with zipfile.ZipFile(tmp_path / "s.zip", "w") as zf:
+        zf.writestr("Metadata.xml", _SEQUELS)
+    lb.build_index(tmp_path / "s.zip", tmp_path / "s.sqlite")
+    client = LaunchBoxClient(tmp_path / "s.sqlite")
+    for wrong in ("Cake Ninja (USA)", "Dragon's Lair II (USA)", "Anonymous Notes 2 - From the Abyss (USA)",
+                  "X-Men Legends II"):
+        assert client.fetch_with_search(wrong, "Nintendo DS") == [], wrong
+    assert client.fetch("Jewel Quest 4 Heritage (USA)", "Nintendo DS").name == "Jewel Quest IV: Heritage"
+    assert client.fetch("24-7 Solitaire (USA)", "Nintendo DS").name == "24/7 Solitaire"
+    assert lb.title_numbers(lb.name_key("Final Fantasy XII (USA)")) == {12}
+    assert lb.title_numbers(lb.name_key("I Want My Mommy (USA)")) == frozenset()
+
+
+def test_wonderswan_wheels_find_launchboxs_wonderswan():
+    known = {"wonderswan": "WonderSwan", "wonderswan color": "WonderSwan Color"}
+    assert lb.platforms_for("Bandai WonderSwan", known) == ["WonderSwan"]
+    assert lb.platforms_for("Bandai WonderSwan Color", known) == ["WonderSwan Color", "WonderSwan"]
+
+
 # ─── sources in turn ──────────────────────────────────────────────────────────
 
 class _Fake:
