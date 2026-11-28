@@ -161,6 +161,24 @@ def test_a_close_title_needs_the_same_numbers(tmp_path):
     assert lb.title_numbers(lb.name_key("I Want My Mommy (USA)")) == frozenset()
 
 
+def test_a_short_close_title_needs_its_words(tmp_path):
+    """Also from the DSi wheel: "Cake Ninja" scored 0.80 against "Cake Mania"."""
+    xml = """<?xml version="1.0" standalone="yes"?><LaunchBox>""" + "".join(
+        f"<Game><Name>{name}</Name><DatabaseID>{n}</DatabaseID><Platform>Nintendo DS</Platform></Game>"
+        for n, name in enumerate(["Cake Mania", "Mega Bloks: Diego's Build and Rescue",
+                                  "Stunt Car Extreme"], 400)
+    ) + "</LaunchBox>"
+    with zipfile.ZipFile(tmp_path / "w.zip", "w") as zf:
+        zf.writestr("Metadata.xml", xml)
+    lb.build_index(tmp_path / "w.zip", tmp_path / "w.sqlite")
+    client = LaunchBoxClient(tmp_path / "w.sqlite")
+    assert client.fetch_with_search("Cake Ninja (USA)", "Nintendo DS") == []
+    assert client.fetch("Diego's Build and Rescue (USA)", "Nintendo DS").source_id == "401"
+    assert client.fetch("Stuntcar Extreme (Europe)", "Nintendo DS").source_id == "402"   # 0.97
+    assert lb.close_enough("cake ninja", "cake mania", 0.80) is False
+    assert lb.close_enough("code lyoko fall of x a n a", "code lyoko the fall of x a n a", 0.93)
+
+
 def test_wonderswan_wheels_find_launchboxs_wonderswan():
     known = {"wonderswan": "WonderSwan", "wonderswan color": "WonderSwan Color"}
     assert lb.platforms_for("Bandai WonderSwan", known) == ["WonderSwan"]
