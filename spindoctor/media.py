@@ -102,6 +102,45 @@ def _convert_to_png_inplace(path: Path) -> None:
         _log.warning("PNG conversion failed for %s: %s", path, exc)
 
 
+def _fit_wheel_inplace(path: Path, box: tuple[int, int], max_enlarge: float = 2.0) -> bool:
+    """Trim a wheel logo's transparent margins and fit it into *box*.
+
+    HyperSpin shows wheel pictures at their natural size, and scraped logos
+    come at any size (LaunchBox's clear logos run from 140 to over 8,000
+    pixels wide), so one wheel mixed thumbnails with logos far wider than the
+    screen. The logo keeps its proportions and transparency; a small one is
+    enlarged at most *max_enlarge* times. Returns whether the file changed.
+    No-op without Pillow, or on any error (the file stays as downloaded).
+    """
+    try:
+        from PIL import Image  # type: ignore[import]
+    except ImportError:
+        return False
+    try:
+        with Image.open(path) as img:
+            img.load()
+            rgba = img.convert("RGBA")
+        changed = False
+        bbox = rgba.getchannel("A").getbbox()
+        if bbox and bbox != (0, 0, rgba.width, rgba.height):
+            rgba = rgba.crop(bbox)
+            changed = True
+        scale = min(box[0] / rgba.width, box[1] / rgba.height, max_enlarge)
+        size = (max(1, round(rgba.width * scale)), max(1, round(rgba.height * scale)))
+        if size != rgba.size:
+            resample = getattr(Image, "Resampling", Image).LANCZOS
+            rgba = rgba.resize(size, resample)
+            changed = True
+        if changed:
+            tmp = path.with_name(path.name + ".fit")
+            rgba.save(tmp, format="PNG", optimize=True)
+            os.replace(tmp, path)
+        return changed
+    except Exception as exc:
+        _log.warning("Fitting wheel logo %s failed: %s", path, exc)
+        return False
+
+
 def _open_in_default_app(path: Path) -> None:
     """Open *path* with the OS default app (best-effort; never raises)."""
     try:
@@ -447,6 +486,24 @@ class MediaDownloader:
         self.config = config
         self._output_override = output_dir_override
         self._session = make_session()
+        # Downloaded wheel logos are fitted to the size of the wheel pictures
+        # already there (fetch-media --no-fit turns this off).
+        self.fit_wheels = True
+        self._wheel_boxes: dict[Path, tuple[int, int]] = {}
+
+    def _wheel_box(self, dest: Path) -> tuple[int, int]:
+        """The usual size of the wheel pictures in *dest*'s folder of
+        HyperSpin's own media (not an --output-dir staging copy)."""
+        folder = dest.parent
+        try:
+            folder = self.config.media_dir / folder.relative_to(self._media_base())
+        except ValueError:
+            pass
+        box = self._wheel_boxes.get(folder)
+        if box is None:
+            from .genmedia import typical_size
+            box = self._wheel_boxes[folder] = typical_size(folder)
+        return box
 
     def _media_base(self) -> Path:
         if self._output_override:
@@ -805,6 +862,8 @@ class MediaDownloader:
 
                 if dest.suffix == ".png":
                     _convert_to_png_inplace(dest)
+                    if media_type == "wheel" and self.fit_wheels:
+                        _fit_wheel_inplace(dest, self._wheel_box(dest))
 
                 audio_warn = _maybe_fix_video_audio(
                     dest, media_type,
