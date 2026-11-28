@@ -325,6 +325,30 @@ class TestFillMissingThemes:
         existing = hs / "Media" / "SNES" / "Themes" / "Super Mario World.zip"
         assert existing.read_bytes() == b"fake"
 
+    def test_only_games_in_the_database_get_a_theme(self, tmp_path):
+        # A real cabinet's Main Menu Video folder also holds "Driving Games.alt"
+        # and "Sharp X68000 (cine theme)": no wheel is called that, so no theme.
+        hs = _hs_dir(tmp_path)
+        db = hs / "Databases" / "Main Menu" / "Main Menu.xml"
+        db.parent.mkdir(parents=True, exist_ok=True)
+        db.write_text('<menu><game name="Driving Games"/><game name="Nokia N-Gage 2.0" enabled="False"/></menu>',
+                      encoding="utf-8")
+        for name in ("Driving Games", "Driving Games.alt", "nokia n-gage 2.0", "Sharp X68000 (cine theme)"):
+            self._make_video(hs, "Main Menu", name)
+        results = fill_missing_themes(hs, "Main Menu", dry_run=False)
+        assert results == {"Driving Games": "installed", "Driving Games.alt": "not_a_game",
+                           "nokia n-gage 2.0": "installed", "Sharp X68000 (cine theme)": "not_a_game"}
+        themes = hs / "Media" / "Main Menu" / "Themes"
+        assert sorted(p.name for p in themes.iterdir()) == ["Driving Games.zip", "nokia n-gage 2.0.zip"]
+
+    def test_an_unreadable_database_leaves_every_video_counted(self, tmp_path):
+        hs = _hs_dir(tmp_path)
+        db = hs / "Databases" / "SNES" / "SNES.xml"
+        db.parent.mkdir(parents=True, exist_ok=True)
+        db.write_text("<menu><game name=", encoding="utf-8")
+        self._make_video(hs, "SNES", "Anything")
+        assert fill_missing_themes(hs, "SNES", dry_run=True) == {"Anything": "dry_run"}
+
 
 # ── fill_default_theme ─────────────────────────────────────────────────────────
 

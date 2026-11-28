@@ -1327,6 +1327,21 @@ def install_bundled_system_assets(
 _VIDEO_EXTS: frozenset[str] = frozenset({".mp4", ".avi", ".flv", ".mkv"})
 
 
+def _database_game_names(hyperspin_dir: Path, system_name: str) -> Optional[set]:
+    """The casefolded game names in *system_name*'s HyperSpin database, or
+    None when there's no database or it can't be read."""
+    from .database import find_database, load_database
+
+    databases = hyperspin_dir / "Databases"
+    if find_database(system_name, databases) is None:
+        return None
+    try:
+        names = {name.casefold() for name in load_database(system_name, databases).games()}
+    except (OSError, ValueError):
+        return None
+    return names or None
+
+
 def fill_missing_themes(
     hyperspin_dir: Path,
     system_name: str,
@@ -1339,7 +1354,10 @@ def fill_missing_themes(
     extension, then checks ``Media/<system_name>/Themes/<game>.zip``.  When
     the zip is absent the bundled ``assets/theme_blank.zip`` is copied in its
     place so HyperSpin plays the video fullscreen with no other decoration.
-    Existing theme zips are never touched.
+    Existing theme zips are never touched.  Only videos of games in the
+    wheel's database count: a Video folder also holds other files (an
+    ``.alt`` copy, a "(cine theme)" video) that HyperSpin never asks a theme
+    for.  With no readable database every video counts, as before.
 
     Returns a mapping of ``{game_name: status}`` where *status* is one of:
 
@@ -1347,6 +1365,7 @@ def fill_missing_themes(
     * ``"skipped"`` — theme zip already exists.
     * ``"dry_run"`` — would install but *dry_run* is True.
     * ``"no_asset"`` — ``theme_blank.zip`` is missing from the package.
+    * ``"not_a_game"`` — the video's name isn't a game in the database.
     """
     src = Path(__file__).parent / "assets" / "theme_blank.zip"
     if not src.exists():
@@ -1362,13 +1381,16 @@ def fill_missing_themes(
     if not video_dir.is_dir():
         return {}
 
+    games = _database_game_names(hyperspin_dir, system_name)
     results: dict[str, str] = {}
     for video_file in sorted(video_dir.iterdir()):
         if video_file.suffix.lower() not in _VIDEO_EXTS:
             continue
         game_name = video_file.stem
         dest = themes_dir / f"{game_name}.zip"
-        if dest.exists():
+        if games is not None and game_name.casefold() not in games:
+            results[game_name] = "not_a_game"
+        elif dest.exists():
             results[game_name] = "skipped"
         elif dry_run:
             results[game_name] = "dry_run"
