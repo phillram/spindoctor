@@ -647,6 +647,9 @@ def _card_video(stage: Stage, item: StageItem, card: bytes, make) -> None:
 
 MAIN_MENU = "Main Menu"
 MENU_CLIPS = 8
+#: A Main Menu video made from one clip takes this many parts' length of it,
+#: so a one-game wheel's video isn't a few seconds on a loop.
+ONE_CLIP_PARTS = 3
 
 
 @dataclass
@@ -676,7 +679,9 @@ def plan_menu_video(menu: WheelState, state: WheelState, games: Iterable[str] = 
     (name or title, ``*`` and ``?``) in the order given, else *count* spread
     evenly over the wheel.  Stills, placeholders and parents' videos don't
     count.  Nothing when the Main Menu (*menu*) has a video for the wheel
-    already, or fewer than 2 clips are found."""
+    already, or none of its games has a video.  One clip is enough: a wheel
+    with one game (or one video) gets a longer part of it
+    (:func:`make_menu_video`)."""
     job = MenuVideoJob(state.system)
     entry = next((g for g in menu.games if g.name.lower() == state.system.lower()), None)
     if entry is None:
@@ -700,8 +705,8 @@ def plan_menu_video(menu: WheelState, state: WheelState, games: Iterable[str] = 
     else:
         step = len(have) / count        # more than 1, so no clip comes twice
         picked = [have[int(i * step)] for i in range(count)]
-    if len(picked) < 2:
-        job.why = f"{len(picked)} of its games ha{'s' if len(picked) == 1 else 've'} a video; it takes 2 or more"
+    if not picked:
+        job.why = "none of its games have a video"
         return job
     job.clips = [p for _g, p in picked]
     job.titles = [g.title for g, _p in picked]
@@ -709,11 +714,14 @@ def plan_menu_video(menu: WheelState, state: WheelState, games: Iterable[str] = 
 
 
 def make_menu_video(stage: Stage, job: MenuVideoJob, *, tools, seconds: float = clips.MONTAGE_PIECE) -> StageItem:
-    """Stage ``Media\\Main Menu\\Video\\<wheel>.mp4``, the clips of *job* one
-    after another (:meth:`clips.Tools.make_montage`)."""
+    """Stage ``Media\\Main Menu\\Video\\<wheel>.mp4``, *seconds* of each clip of
+    *job* one after another (:meth:`clips.Tools.make_montage`). A job of one
+    clip takes :data:`ONE_CLIP_PARTS` times as long of it (as much as the clip
+    has)."""
+    one = len(job.clips) == 1
     item = stage.new_item(MAIN_MENU, job.system, job.system, "video", "montage", media_stem(job.system), ".mp4",
-                          f"{len(job.clips)} clips: " + ", ".join(job.titles))
-    tools.make_montage(job.clips, stage.target(item), seconds=seconds)
+                          f"{len(job.clips)} clip{'' if one else 's'}: " + ", ".join(job.titles))
+    tools.make_montage(job.clips, stage.target(item), seconds=seconds * ONE_CLIP_PARTS if one else seconds)
     stage.add(item)
     return item
 

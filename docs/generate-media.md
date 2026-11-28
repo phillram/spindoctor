@@ -210,7 +210,9 @@ short fades, at 640x480 with their sound. `--game` picks the clips (in the
 order given), `--count` and `--seconds` change how many and how long. Only
 videos already in the wheel's video folder count, not stills, placeholders or
 parents' videos, so put the recordings in first. A wheel that has a Main Menu
-video is left alone.
+video is left alone. A wheel with only one game video (a one-game wheel) gets a
+longer part of that one clip, three times `--seconds` (22.5 seconds), or all
+of it when it's shorter.
 
 ```text
 spindoctor generate-media menu-video --system "Handheld Electronic Games" --apply
