@@ -153,6 +153,8 @@ class Listing:
     def __init__(self, repo: str, branch: str, files: dict[str, dict[str, list]]):
         self.repo, self.branch, self.files = repo, branch, files
         self._keys: dict[str, dict[str, list[str]]] = {}
+        self._all: Optional[dict[str, frozenset]] = None     # every folder's keys → numbers
+        self._close: dict[tuple, Optional[tuple[str, float]]] = {}
 
     def keys(self, folder: str) -> dict[str, list[str]]:
         if folder not in self._keys:
@@ -161,6 +163,30 @@ class Listing:
                 out.setdefault(name_key(stem), []).append(stem)
             self._keys[folder] = out
         return self._keys[folder]
+
+    def close_key(self, key: str, threshold: float) -> Optional[tuple[str, float]]:
+        """The closest title key in any folder, with its score, or None.
+
+        One search per game over every folder's titles (the folders mostly
+        hold the same games), with each title's :func:`title_numbers` worked
+        out once: the four per-folder searches made libretro some 25 times
+        slower than LaunchBox on a wheel of misses.
+        """
+        found = self._close.get((key, threshold), False)
+        if found is not False:
+            return found
+        if self._all is None:
+            self._all = {}
+            for folder in self.files:
+                for k in self.keys(folder):
+                    if k not in self._all:
+                        self._all[k] = title_numbers(k)
+        want = title_numbers(key)
+        hit = _find_best_normalized_match(
+            key, ((k, k) for k, n in self._all.items() if n == want), threshold)
+        found = hit if hit and close_enough(key, hit[0], hit[1]) else None
+        self._close[(key, threshold)] = found
+        return found
 
 
 def parse_tree(repo: str, branch: str, data: dict) -> Optional[Listing]:
@@ -203,10 +229,8 @@ def best_stem(listing: Listing, folder: str, game_name: str,
     # A close title must carry the same numbers, so a sequel never takes
     # its first game's picture, and below 0.9 the shorter title's words
     # (see launchbox.title_numbers and launchbox.close_enough).
-    want_numbers = title_numbers(key)
-    hit = _find_best_normalized_match(
-        key, ((k, k) for k in keys if title_numbers(k) == want_numbers), threshold)
-    if not hit or not close_enough(key, hit[0], hit[1]):
+    hit = listing.close_key(key, threshold)
+    if not hit or hit[0] not in keys:
         return None
     # A close spelling never ranks with the same title.
     return keys[hit[0]][0], min(hit[1], 0.94)
