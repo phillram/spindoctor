@@ -66,9 +66,16 @@ PLATFORM_ALIASES: dict[str, tuple[str, ...]] = {
     "microsoft ms-dos": ("MS-DOS",),
     "pc games": ("Windows",),
     "nokia n-gage 2.0": ("Nokia N-Gage",),
+    "bandai wonderswan": ("WonderSwan",),
+    "bandai wonderswan color": ("WonderSwan Color", "WonderSwan"),
 }
 
 _TAGS = re.compile(r"\s*(\([^)]*\)|\[[^\]]*\])")
+_NUMBER_TOKENS = re.compile(r"[a-z]+|\d+")
+# Roman numerals as title numbers ("Jewel Quest IV" = "Jewel Quest 4"). A lone
+# "i" is left out: in a title it's far more often the word.
+_ROMAN = {"ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7, "viii": 8, "ix": 9, "x": 10,
+          "xi": 11, "xii": 12, "xiii": 13, "xiv": 14, "xv": 15, "xvi": 16}
 _TRAILING_ARTICLE = re.compile(r"^(?P<rest>.+?),\s*(?P<art>the|a|an)\b(?P<tail>.*)$", re.IGNORECASE)
 
 # ROM-name region tag → LaunchBox image regions to prefer, best first.
@@ -105,6 +112,23 @@ def name_key(name: str) -> str:
     s = s.replace("&", " and ")
     s = "".join(c for c in unicodedata.normalize("NFKD", s) if not unicodedata.combining(c))
     return normalize(s)
+
+
+def title_numbers(key: str) -> frozenset:
+    """The numbers in a :func:`name_key` (digits and Roman numerals).
+
+    A close spelling may only match a title with the same numbers: "Cake
+    Ninja" is not "Cake Ninja 2", "Dragon's Lair II" is not "Dragon's Lair",
+    and "Anonymous Notes 2" is not "…Chapter 1", although they score as
+    close as a real match.
+    """
+    nums = set()
+    for tok in _NUMBER_TOKENS.findall(key or ""):
+        if tok.isdigit():
+            nums.add(int(tok))
+        elif tok in _ROMAN:
+            nums.add(_ROMAN[tok])
+    return frozenset(nums)
 
 
 def region_order(game_name: str) -> tuple[str, ...]:
@@ -277,6 +301,7 @@ class LaunchBoxIndex:
         self._con.row_factory = sqlite3.Row
         self._platforms: Optional[dict[str, str]] = None
         self._keys: dict[tuple, dict[str, list[str]]] = {}
+        self._numbers: dict[tuple, dict[str, frozenset]] = {}
 
     def info(self) -> dict[str, str]:
         return {r["k"]: r["v"] for r in self._con.execute("SELECT k, v FROM info")}
@@ -305,7 +330,8 @@ class LaunchBoxIndex:
         return self._games(ids, platforms)
 
     def fuzzy(self, platforms: list[str], key: str, threshold: float) -> list[tuple[sqlite3.Row, float]]:
-        """The closest title on *platforms* at or above *threshold*."""
+        """The closest title on *platforms* at or above *threshold* with the
+        same :func:`title_numbers` (a sequel never stands in for its first game)."""
         pkey = tuple(platforms)
         keys = self._keys.get(pkey)
         if keys is None:
@@ -315,7 +341,11 @@ class LaunchBoxIndex:
             for k, gid in self._con.execute(q, platforms):
                 keys.setdefault(k, []).append(gid)
             self._keys[pkey] = keys
-        best = _find_best_normalized_match(key, ((k, k) for k in keys), threshold)
+            self._numbers[pkey] = {k: title_numbers(k) for k in keys}
+        numbers = self._numbers[pkey]
+        want = title_numbers(key)
+        best = _find_best_normalized_match(
+            key, ((k, k) for k in keys if numbers[k] == want), threshold)
         if not best:
             return []
         return [(row, best[1]) for row in self._games(keys[best[0]], platforms)]
