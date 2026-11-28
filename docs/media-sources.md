@@ -22,6 +22,18 @@ usual size of the wheel's other pictures (400x175 when it has fewer than five),
 enlarging a small one at most twice; `--no-fit` keeps logos as they come. This
 needs Pillow, which the Windows builds include.
 
+## Staging a batch, looking at it, putting it in
+
+```text
+spindoctor fetch-media --system "Nintendo DS" --types wheel --source launchbox,libretro --output-dir D:\Staged --apply
+spindoctor preview --system "Nintendo DS" --media-dir D:\Staged --output-dir D:\Preview --format both
+spindoctor media-scan "D:\Staged\Media\Nintendo DS" --system "Nintendo DS" --types wheel --apply
+```
+
+`--output-dir` keeps the downloads out of HyperSpin's folders. `preview --media-dir`
+shows only what that folder holds, and `media-scan --apply` copies the matched files
+into empty slots (`--undo` takes the last import out again).
+
 ## Several sources in turn
 
 A comma list asks the sources in that order, each filling what the ones before it
