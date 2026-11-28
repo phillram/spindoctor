@@ -99,6 +99,17 @@ and `--glow-color #rrggbb` colors the glow. `generate-media fonts` lists every
 font installed on the PC by the name `--font` takes (`--find bebas` narrows
 it).
 
+The titles drawn for one wheel share one letter size (`--letters even`, the
+default), so they look alike: the size most of the wheel's titles in the batch
+fit, while only the longest go smaller. On their own, "Goony" would fill its
+picture and "House M.D. - Episode 1 - Globetrotting" would get letters a third
+as tall. Draw a wheel's titles in one batch, or again with `--redraw`, to keep
+them alike. `--letters each` draws every title as large as its picture
+allows. Long titles break where their phrases do: at a subtitle's dash, or
+after `!`, `?`, `:`, `;` or `,` ("Tales to Enjoy!" / "The Ugly Duckling"). A
+title on several lines keeps no dash inside a line when a split without one
+is as large ("G.G Series" / "The Spiky" / "Blowfish").
+
 In the GUI, **2. Wheel pictures** is a small designer: draw the wheel's games
 or the wheel's own Main Menu logo; pick a style, any installed font (the list
 loads the first time it opens), your own top, middle and bottom colors (click
