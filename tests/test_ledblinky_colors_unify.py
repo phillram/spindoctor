@@ -1,0 +1,550 @@
+"""Tests for one color per wheel / game (``ledblinky colors unify``) and the
+per-game scope of ``ledblinky admin-leds set``.
+
+The fixtures are a small LEDBlinkyControls.xml (a console section with a
+DEFAULT and one per-game group, a dotted wheel name and a MAME section), a
+Colors.ini, a Color-RGB.ini palette, an input map and HyperSpin databases.
+"""
+import re
+import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape
+
+import pytest
+from click.testing import CliRunner
+
+from spindoctor import ledblinky as lb
+from spindoctor.config import Config
+
+SNES = "Super Nintendo Entertainment System"
+
+CONTROLS_XML = """<?xml version="1.0"?>
+<dat>
+  <emulator emuname="Super_Nintendo_Entertainment_System" emuDesc="">
+    <controlGroup groupName="DEFAULT" voice="" numPlayers="2" alternating="0" defaultActive="48,48,48,48" defaultInactive="0,0,0,0" jukebox="0">
+      <player number="0">
+        <control name="CONTROL_JOY8WAY" voice="8-Way Joystick" primaryControl="1" alwaysActive="0" color="0,0,0" inputCodes="" />
+        <control name="UI_CANCEL" voice="" alwaysActive="1" color="Plum" inputCodes="KEYCODE_ESC" />
+        <control name="UI_PAUSE" voice="" alwaysActive="1" color="Amber" inputCodes="KEYCODE_P|KEY_MAMEPAUSE" />
+        <control name="UI_SELECT" voice="" alwaysActive="0" color="Green" inputCodes="" />
+      </player>
+      <player number="1">
+        <control name="P1_BUTTON1" voice="Button Y" alwaysActive="0" color="Green" inputCodes="KEYCODE_A" />
+        <control name="P1_BUTTON2" voice="Button X" alwaysActive="0" color="Blue" inputCodes="KEYCODE_B" />
+        <control name="P1_BUTTON3" voice="L Button" alwaysActive="0" color="Black" inputCodes="KEYCODE_C" />
+        <control name="P1_BUTTON4" voice="Button B" alwaysActive="0" color="" inputCodes="KEYCODE_D" />
+        <control name="P1_BUTTON5" voice="Spare" alwaysActive="0" color="" inputCodes="" />
+        <control name="P1_BUTTON9" voice="Start" alwaysActive="0" color="White" inputCodes="KEYCODE_R" />
+      </player>
+    </controlGroup>
+    <controlGroup groupName="Some_Game_(USA)" voice="Some Game (USA)" numPlayers="1" alternating="0" defaultActive="48,48,48,48" defaultInactive="0,0,0,0" jukebox="0">
+      <player number="0">
+        <control name="UI_CANCEL" voice="" alwaysActive="1" color="Plum" inputCodes="KEYCODE_ESC" />
+      </player>
+      <player number="1">
+        <control name="P1_BUTTON1" voice="Jump" alwaysActive="0" color="Red" inputCodes="KEYCODE_A" />
+      </player>
+    </controlGroup>
+  </emulator>
+  <emulator emuname="Tiger_Game" emuDesc="">
+    <controlGroup groupName="DEFAULT" voice="" numPlayers="1" alternating="0" defaultActive="48,48,48,48" defaultInactive="0,0,0,0" jukebox="0">
+      <player number="1">
+        <control name="P1_BUTTON1" voice="A" alwaysActive="0" color="Red" inputCodes="KEYCODE_A" />
+      </player>
+    </controlGroup>
+  </emulator>
+  <emulator emuname="MAME" emuDesc="">
+    <controlGroup groupName="DEFAULT" voice="" numPlayers="1" alternating="0" defaultActive="48,48,48,48" defaultInactive="0,0,0,0" jukebox="0">
+      <player number="0">
+        <control name="UI_CANCEL" voice="" alwaysActive="1" color="Plum" inputCodes="KEYCODE_ESC" />
+      </player>
+    </controlGroup>
+  </emulator>
+  <controlDefaults>
+    <control name="UI_CANCEL" inputCodes="|KEYCODE_ESC" allowConfigPlayerNum="0" />
+  </controlDefaults>
+</dat>
+"""
+
+COLORS_INI = """; header comment
+[pacman]
+P1_BUTTON1=Red
+P1_JOYSTICK=Yellow
+P1_START=White
+P1_COIN=Black
+
+[galaga]
+P1_BUTTON1=Cyan
+P1_START = Green
+
+[oldgame]
+ledcolor1=FF0000
+
+[other]
+P1_BUTTON1=Red
+"""
+
+COLOR_RGB = """[Colors]
+Black=5,5,5
+Off=0,0,0
+White=48,48,48
+Red=48,0,0
+Yellow=48,48,0
+Green=0,48,0
+Cyan=0,48,48
+Blue=0,0,48
+Plum=34,9,26
+Amber=48,36,0
+"""
+
+INPUT_MAP = """<?xml version="1.0" encoding="UTF-8"?>
+<dat>
+  <ledController type="3" id="1" name="PACLED64">
+    <port number="1" label="EXIT" type="R" inputCodes="KEYCODE_ESC"/>
+    <port number="4" label="SELECT" type="R" inputCodes="KEYCODE_ENTER"/>
+    <port number="7" label="PAUSE" type="R" inputCodes="KEYCODE_P"/>
+    <port number="10" label="LMOUSE" type="R" inputCodes=""/>
+    <port number="13" label="SEARCH" type="R" inputCodes="KEYCODE_SLASH"/>
+  </ledController>
+</dat>
+"""
+
+
+def _write_db(root, system, games):
+    d = root / "Databases" / system
+    d.mkdir(parents=True, exist_ok=True)
+    entries = "".join(
+        f'<game name="{escape(g)}"><description>{escape(g)}</description></game>' for g in games
+    )
+    (d / f"{system}.xml").write_text(f'<?xml version="1.0"?><menu>{entries}</menu>',
+                                     encoding="utf-8")
+
+
+@pytest.fixture
+def cab(tmp_path):
+    led = tmp_path / "LEDBlinky"
+    led.mkdir()
+    (led / "LEDBlinkyControls.xml").write_text(CONTROLS_XML, encoding="utf-8")
+    (led / "Colors.ini").write_text(COLORS_INI, encoding="utf-8")
+    (led / "Color-RGB.ini").write_text(COLOR_RGB, encoding="utf-8")
+    (led / "LEDBlinkyInputMap.xml").write_text(INPUT_MAP, encoding="utf-8")
+    _write_db(tmp_path, SNES, ["Some Game (USA)", "Other Game (USA)", "Tom & Jerry (USA)"])
+    _write_db(tmp_path, "MAME", ["pacman", "galaga", "oldgame"])
+    _write_db(tmp_path, "Tiger Game.com", ["Lights Out"])
+    return tmp_path
+
+
+@pytest.fixture
+def config(cab):
+    return Config(ledblinky_dir=str(cab / "LEDBlinky"), hyperspin_dir=str(cab))
+
+
+def _xml(cab):
+    return (cab / "LEDBlinky" / "LEDBlinkyControls.xml").read_text(encoding="utf-8")
+
+
+def _ini(cab):
+    return (cab / "LEDBlinky" / "Colors.ini").read_text(encoding="utf-8")
+
+
+def _group(text, emu, group):
+    emu_m = re.search(rf'<emulator emuname="{re.escape(emu)}".*?</emulator>', text, re.S)
+    m = re.search(rf'<controlGroup groupName="{re.escape(group)}".*?</controlGroup>',
+                  emu_m.group(0), re.S)
+    return m.group(0) if m else None
+
+
+def _colors(block):
+    return dict(re.findall(r'<control name="([^"]+)"[^>]*?\bcolor="([^"]*)"', block))
+
+
+def _lit_state(text):
+    """Every control's keys and alwaysActive: what decides whether it lights."""
+    return re.findall(r'<control name="([^"]+)"[^>]*?alwaysActive="([01])"[^>]*?inputCodes="([^"]*)"',
+                      text)
+
+
+# ── unify_colors: one wheel ───────────────────────────────────────────────────
+
+def test_wheel_gets_one_color_and_nothing_lights_or_darkens(config, cab):
+    before = _xml(cab)
+    result = lb.unify_colors(config, "Cyan", system=SNES, dry_run=False, backup=False)
+    after = _xml(cab)
+    assert result.emulator == "Super_Nintendo_Entertainment_System"
+    colors = _colors(_group(after, "Super_Nintendo_Entertainment_System", "DEFAULT"))
+    for name in ("UI_CANCEL", "UI_PAUSE", "UI_SELECT", "P1_BUTTON1", "P1_BUTTON2",
+                 "P1_BUTTON4", "P1_BUTTON9"):
+        assert colors[name] == "Cyan", name
+    # Dark on purpose stays dark; a blank control with no key stays blank.
+    assert colors["CONTROL_JOY8WAY"] == "0,0,0"
+    assert colors["P1_BUTTON3"] == "Black"
+    assert colors["P1_BUTTON5"] == ""
+    assert result.kept_dark == 1  # the Black button (it has a key)
+    # The per-game group on the same wheel changes too.
+    assert set(_colors(_group(after, "Super_Nintendo_Entertainment_System",
+                              "Some_Game_(USA)")).values()) == {"Cyan"}
+    assert result.xml_groups_changed == 2
+    # Which buttons light is untouched, and other wheels are untouched.
+    assert _lit_state(before) == _lit_state(after)
+    assert _group(after, "Tiger_Game", "DEFAULT") == _group(before, "Tiger_Game", "DEFAULT")
+    assert _group(after, "MAME", "DEFAULT") == _group(before, "MAME", "DEFAULT")
+    # Only color attributes changed: strip them and the files are the same.
+    strip = lambda t: re.sub(r'\bcolor="[^"]*"', 'color=""', t)  # noqa: E731
+    assert strip(before) == strip(after)
+    ET.fromstring(after.encode("utf-8"))  # still valid XML
+    # SNES game names have no Colors.ini sections: Colors.ini is untouched.
+    assert _ini(cab) == COLORS_INI
+    assert result.wheel_games == 3
+
+
+def test_keep_admin_leaves_exit_pause_select(config, cab):
+    lb.unify_colors(config, "Cyan", system=SNES, keep_admin=True, dry_run=False, backup=False)
+    colors = _colors(_group(_xml(cab), "Super_Nintendo_Entertainment_System", "DEFAULT"))
+    assert (colors["UI_CANCEL"], colors["UI_PAUSE"], colors["UI_SELECT"]) == ("Plum", "Amber", "Green")
+    assert colors["P1_BUTTON1"] == "Cyan"
+
+
+def test_dry_run_writes_nothing_but_counts(config, cab):
+    result = lb.unify_colors(config, "Cyan", system=SNES)
+    assert result.dry_run
+    assert result.xml_controls_changed == 9
+    assert result.replaced["Plum"] == 2
+    assert result.replaced["(blank)"] == 1
+    assert _xml(cab) == CONTROLS_XML
+    assert result.xml_backup_path is None
+
+
+def test_mame_wheel_changes_its_colors_ini_sections(config, cab):
+    result = lb.unify_colors(config, "Blue", system="MAME", dry_run=False, backup=False)
+    ini = _ini(cab)
+    assert "[pacman]\nP1_BUTTON1=Blue\nP1_JOYSTICK=Blue\nP1_START=Blue\nP1_COIN=Black\n" in ini
+    assert "P1_START = Blue" in ini              # spacing around "=" kept
+    assert "ledcolor1=FF0000" in ini             # old hex format left as it is
+    assert "[other]\nP1_BUTTON1=Red" in ini      # not on the MAME wheel
+    assert ini.startswith("; header comment\n")
+    assert result.ini_sections_changed == 2
+    assert result.ini_keys_changed == 5
+    assert result.ini_sections_old_format == 1
+    # No keys were added.
+    assert ini.count("=") == COLORS_INI.count("=")
+    assert _colors(_group(_xml(cab), "MAME", "DEFAULT")) == {"UI_CANCEL": "Blue"}
+
+
+def test_wheel_name_cut_at_last_dot(config, cab):
+    result = lb.unify_colors(config, "Green", system="Tiger Game.com", dry_run=False, backup=False)
+    assert result.emulator == "Tiger_Game"
+    assert _colors(_group(_xml(cab), "Tiger_Game", "DEFAULT")) == {"P1_BUTTON1": "Green"}
+
+
+def test_wheel_without_a_section_changes_nothing_in_xml(config, cab):
+    _write_db(cab, "Atari 2600", ["Pitfall"])
+    result = lb.unify_colors(config, "Green", system="Atari 2600", dry_run=False, backup=False)
+    assert result.emulator is None
+    assert result.xml_controls_changed == 0
+    assert _xml(cab) == CONTROLS_XML
+
+
+def test_color_name_matched_without_case(config, cab):
+    result = lb.unify_colors(config, "cyan", system=SNES)
+    assert result.color == "Cyan"
+
+
+# ── unify_colors: one game ────────────────────────────────────────────────────
+
+def test_one_game_with_its_own_group(config, cab):
+    lb.unify_colors(config, "Yellow", system=SNES, games=["Some Game (USA)"],
+                    dry_run=False, backup=False)
+    text = _xml(cab)
+    assert set(_colors(_group(text, "Super_Nintendo_Entertainment_System",
+                              "Some_Game_(USA)")).values()) == {"Yellow"}
+    # The wheel's DEFAULT keeps its colors.
+    assert _group(text, "Super_Nintendo_Entertainment_System", "DEFAULT") == \
+        _group(CONTROLS_XML, "Super_Nintendo_Entertainment_System", "DEFAULT")
+
+
+def test_one_game_without_a_group_gets_a_copy_of_default(config, cab):
+    result = lb.unify_colors(config, "Yellow", system=SNES, games=["Other Game (USA)"],
+                             dry_run=False, backup=False)
+    text = _xml(cab)
+    assert result.xml_groups_added == 1
+    group = _group(text, "Super_Nintendo_Entertainment_System", "Other_Game_(USA)")
+    assert group is not None
+    assert 'voice="Other Game (USA)"' in group
+    colors = _colors(group)
+    assert colors["P1_BUTTON1"] == colors["UI_CANCEL"] == "Yellow"
+    assert colors["P1_BUTTON3"] == "Black"   # still dark
+    # Same buttons as DEFAULT, so it lights exactly the same buttons.
+    default = _group(text, "Super_Nintendo_Entertainment_System", "DEFAULT")
+    assert _lit_state(group) == _lit_state(default)
+    assert _colors(default)["P1_BUTTON1"] == "Green"
+    ET.fromstring(text.encode("utf-8"))
+
+
+def test_game_name_with_ampersand_is_escaped(config, cab):
+    lb.unify_colors(config, "Red", system=SNES, games=["Tom & Jerry (USA)"],
+                    dry_run=False, backup=False)
+    text = _xml(cab)
+    assert 'groupName="Tom_&amp;_Jerry_(USA)"' in text
+    ET.fromstring(text.encode("utf-8"))
+    # Running it again reuses that group instead of adding a second one.
+    result = lb.unify_colors(config, "Blue", system=SNES, games=["Tom & Jerry (USA)"],
+                             dry_run=False, backup=False)
+    assert result.xml_groups_added == 0
+    assert _xml(cab).count("Tom_&amp;_Jerry_(USA)") == 1
+
+
+def test_one_mame_rom(config, cab):
+    result = lb.unify_colors(config, "White", system="MAME", games=["galaga"],
+                             dry_run=False, backup=False)
+    ini = _ini(cab)
+    assert "[galaga]\nP1_BUTTON1=White\nP1_START = White\n" in ini
+    assert "[pacman]\nP1_BUTTON1=Red" in ini
+    # A MAME game's group lists the buttons it lights: no copy of DEFAULT
+    # (which would light DEFAULT's buttons) is made for a game without one.
+    assert result.xml_groups_added == 0
+    assert result.games_without_group == ["galaga"]
+    assert _xml(cab) == CONTROLS_XML
+
+
+def test_mame_rom_with_its_own_group_changes_only_that_group(config, cab):
+    xml = cab / "LEDBlinky" / "LEDBlinkyControls.xml"
+    xml.write_text(CONTROLS_XML.replace(
+        '  </emulator>\n  <controlDefaults>',
+        '    <controlGroup groupName="galaga" voice="Galaga" numPlayers="1">\n'
+        '      <player number="1">\n'
+        '        <control name="P1_BUTTON1" voice="Fire" color="Red" />\n'
+        '        <control name="P1_JOYSTICK_LEFT" voice="" color="" />\n'
+        '      </player>\n'
+        '    </controlGroup>\n'
+        '  </emulator>\n  <controlDefaults>'), encoding="utf-8")
+    lb.unify_colors(config, "White", system="MAME", games=["galaga"], dry_run=False, backup=False)
+    text = _xml(cab)
+    assert _colors(_group(text, "MAME", "galaga")) == {"P1_BUTTON1": "White", "P1_JOYSTICK_LEFT": ""}
+    assert _colors(_group(text, "MAME", "DEFAULT")) == {"UI_CANCEL": "Plum"}
+
+
+def test_admin_set_refuses_mame_game_without_group(config, cab):
+    with pytest.raises(ValueError, match="can't be changed alone"):
+        lb.set_admin_led_controls(config, {"exit": "off"}, emulator="MAME", games=["galaga"])
+    assert _xml(cab) == CONTROLS_XML
+
+
+def test_copy_that_changes_nothing_is_not_kept(config, cab):
+    lb.unify_colors(config, "Cyan", system=SNES, dry_run=False, backup=False)
+    result = lb.unify_colors(config, "Cyan", system=SNES, games=["Other Game (USA)"],
+                             dry_run=False, backup=False)
+    assert result.changes == 0
+    assert "Other_Game_(USA)" not in _xml(cab)
+
+
+# ── unify_colors: whole cabinet and errors ────────────────────────────────────
+
+def test_every_wheel(config, cab):
+    result = lb.unify_colors(config, "Red", dry_run=False, backup=False)
+    text = _xml(cab)
+    assert _colors(_group(text, "MAME", "DEFAULT")) == {"UI_CANCEL": "Red"}
+    assert _colors(_group(text, "Tiger_Game", "DEFAULT")) == {"P1_BUTTON1": "Red"}
+    assert "[other]\nP1_BUTTON1=Red" in _ini(cab)
+    assert "Cyan" not in _ini(cab)
+    # The global control definitions have no color and are untouched.
+    assert '<control name="UI_CANCEL" inputCodes="|KEYCODE_ESC" allowConfigPlayerNum="0" />' in text
+    assert result.ini_sections_changed == 2  # pacman, galaga ([other] is already Red)
+
+
+def test_backups_are_made(config, cab):
+    result = lb.unify_colors(config, "Red", dry_run=False, backup=True)
+    assert result.xml_backup_path is not None and result.xml_backup_path.exists()
+    assert result.ini_backup_path is not None and result.ini_backup_path.exists()
+
+
+@pytest.mark.parametrize("color", ["Black", "Off"])
+def test_dark_color_refused(config, color):
+    with pytest.raises(ValueError, match="dim glow"):
+        lb.unify_colors(config, color, system=SNES)
+
+
+def test_unknown_color_refused(config):
+    with pytest.raises(ValueError, match="Unknown color"):
+        lb.unify_colors(config, "Fuchsia", system=SNES)
+
+
+def test_game_needs_system(config):
+    with pytest.raises(ValueError, match="needs --system"):
+        lb.unify_colors(config, "Red", games=["pacman"])
+
+
+def test_game_not_on_wheel_refused(config, cab):
+    with pytest.raises(ValueError, match="Not on the MAME wheel: dkong"):
+        lb.unify_colors(config, "Red", system="MAME", games=["dkong"])
+    assert _xml(cab) == CONTROLS_XML
+
+
+# ── admin-leds set: one game, missing controls, unlightable buttons ───────────
+
+def test_admin_set_one_game(config, cab):
+    result = lb.set_admin_led_controls(
+        config, {"exit": "off"}, emulator="Super_Nintendo_Entertainment_System",
+        games=["Other Game (USA)"], dry_run=False, backup=False,
+    )
+    text = _xml(cab)
+    assert result.groups_added == 1
+    game = _group(text, "Super_Nintendo_Entertainment_System", "Other_Game_(USA)")
+    assert re.search(r'name="UI_CANCEL"[^>]*alwaysActive="0"[^>]*inputCodes=""', game)
+    # The wheel's DEFAULT and the other game keep Exit lit.
+    for g in ("DEFAULT", "Some_Game_(USA)"):
+        block = _group(text, "Super_Nintendo_Entertainment_System", g)
+        assert re.search(r'name="UI_CANCEL"[^>]*alwaysActive="1"[^>]*KEYCODE_ESC', block), g
+
+
+def test_admin_set_games_needs_emulator(config):
+    with pytest.raises(ValueError, match="requires --emulator"):
+        lb.set_admin_led_controls(config, {"exit": "off"}, games=["x"])
+
+
+def test_admin_set_add_missing_lights_groups_without_the_control(config, cab):
+    # Without add_missing the per-game group (no UI_PAUSE) is skipped.
+    plain = lb.set_admin_led_controls(config, {"pause": "Red"},
+                                      emulator="Super_Nintendo_Entertainment_System")
+    assert plain.controls_added == 0
+    result = lb.set_admin_led_controls(
+        config, {"pause": "Red"}, emulator="Super_Nintendo_Entertainment_System",
+        add_missing=True, dry_run=False, backup=False,
+    )
+    assert result.controls_added == 1
+    game = _group(_xml(cab), "Super_Nintendo_Entertainment_System", "Some_Game_(USA)")
+    assert re.search(r'<control name="UI_PAUSE" voice="" alwaysActive="1" color="Red" '
+                     r'inputCodes="KEYCODE_P\|KEY_MAMEPAUSE" />', game)
+    ET.fromstring(_xml(cab).encode("utf-8"))
+
+
+def test_admin_set_reports_button_with_no_led_port(config):
+    result = lb.set_admin_led_controls(config, {"exit": "Red"}, on_buttons=["lmouse", "search"],
+                                       emulator="Super_Nintendo_Entertainment_System")
+    assert result.no_port == {"lmouse": "MOUSECODE_1_BUTTON1"}
+
+
+def test_admin_set_without_input_map_reports_nothing(config, cab):
+    (cab / "LEDBlinky" / "LEDBlinkyInputMap.xml").unlink()
+    result = lb.set_admin_led_controls(config, on_buttons=["lmouse"],
+                                       emulator="Super_Nintendo_Entertainment_System")
+    assert result.no_port == {}
+
+
+def test_randomize_games_names_group_like_ledblinky(config, cab):
+    lb.randomize_admin_led_controls(config, emulator="Super_Nintendo_Entertainment_System",
+                                    games=["Other Game (USA)"], dry_run=False, backup=False)
+    assert 'groupName="Other_Game_(USA)"' in _xml(cab)
+
+
+# ── CLI ───────────────────────────────────────────────────────────────────────
+
+def _cli(monkeypatch, config, args):
+    """Run the CLI; ``output`` with styling and line wrapping removed."""
+    from click import unstyle
+
+    from spindoctor.cli import cli
+    monkeypatch.setattr("spindoctor.cli.load_config", lambda: config)
+    result = CliRunner().invoke(cli, args)
+    result.flat = " ".join(unstyle(result.output).split())
+    return result
+
+
+def test_cli_unify_dry_run_then_apply(monkeypatch, config, cab):
+    res = _cli(monkeypatch, config, ["ledblinky", "colors", "unify", "--color", "Cyan",
+                                      "--system", SNES])
+    assert res.exit_code == 0, res.output
+    assert "Dry-run" in res.flat
+    assert _xml(cab) == CONTROLS_XML
+    res = _cli(monkeypatch, config, ["ledblinky", "colors", "unify", "--color", "Cyan",
+                                      "--system", SNES, "--game", "Other Game (USA)",
+                                      "--apply", "--no-backup", "--verbose"])
+    assert res.exit_code == 0, res.output
+    assert "Other_Game_(USA)" in _xml(cab)
+    assert "Plum" in res.flat   # --verbose lists the colors replaced
+
+
+def test_cli_unify_bad_color_exits_1(monkeypatch, config):
+    res = _cli(monkeypatch, config, ["ledblinky", "colors", "unify", "--color", "Black"])
+    assert res.exit_code == 1
+    assert "dim glow" in res.flat
+
+
+def test_cli_admin_set_games_and_no_port(monkeypatch, config, cab):
+    res = _cli(monkeypatch, config, ["ledblinky", "admin-leds", "set", "--lmouse-on",
+                                      "--emulator", "Super_Nintendo_Entertainment_System",
+                                      "--games", "Other Game (USA)"])
+    assert res.exit_code == 0, res.output
+    assert "Can't light lmouse" in res.flat
+    assert "MOUSECODE_1_BUTTON1" in res.flat
+
+
+# ── GUI: the LEDBlinky page's one-color box and admin game field ──────────────
+
+class _Value:
+    def __init__(self, value=""):
+        self.value = value
+
+    def get(self):
+        return self.value
+
+    def set(self, value):
+        self.value = value
+
+
+def _gui_app(monkeypatch, **values):
+    from spindoctor import gui
+    app = object.__new__(gui._SpinDoctorGUI)
+    for name, value in values.items():
+        setattr(app, name, _Value(value))
+    app._global_apply_var = _Value(False)
+    app._global_verbose_var = _Value(False)
+    app.flashed = []
+    app._flash_validation = app.flashed.append
+    app.ran = []
+    monkeypatch.setattr(app, "_run_cli", lambda binary, args: app.ran.append(args))
+    return app
+
+
+def test_gui_unify_one_game(monkeypatch):
+    app = _gui_app(monkeypatch, _uc_color_var="Blue", _uc_system_var=SNES,
+                   _uc_game_var="Some Game (USA)", _uc_keep_admin_var=True)
+    app._global_apply_var.set(True)
+    app._run_unify_colors()
+    assert app.ran == [["ledblinky", "colors", "unify", "--color", "Blue", "--system", SNES,
+                        "--game", "Some Game (USA)", "--keep-admin", "--apply"]]
+
+
+def test_gui_unify_every_wheel(monkeypatch):
+    from spindoctor import gui
+    app = _gui_app(monkeypatch, _uc_color_var="Red", _uc_system_var=gui._UC_EVERY_WHEEL,
+                   _uc_game_var=gui._UC_EVERY_GAME, _uc_keep_admin_var=False)
+    app._run_unify_colors()
+    assert app.ran == [["ledblinky", "colors", "unify", "--color", "Red"]]
+
+
+def test_gui_unify_game_without_wheel_is_refused(monkeypatch):
+    from spindoctor import gui
+    app = _gui_app(monkeypatch, _uc_color_var="Red", _uc_system_var=gui._UC_EVERY_WHEEL,
+                   _uc_game_var="pacman", _uc_keep_admin_var=False)
+    app._run_unify_colors()
+    assert app.ran == [] and app.flashed
+
+
+def test_gui_admin_buttons_one_game(monkeypatch):
+    app = _gui_app(monkeypatch, _led_ingame_emu_var="Super_Nintendo_Entertainment_System",
+                   _led_ingame_game_var="Some Game (USA)", _led_ingame_add_missing_var=True)
+    app._led_ingame_vars = {"exit": _Value("off (dark)"), "pause": _Value("Red"),
+                            "select": _Value("(leave unchanged)")}
+    app._led_ingame_off_vars = {"lmouse": _Value("on (lit)")}
+    app._run_admin_leds()
+    assert app.ran == [["ledblinky", "admin-leds", "set", "--exit", "off", "--pause", "Red",
+                        "--lmouse-on", "--emulator", "Super_Nintendo_Entertainment_System",
+                        "--games", "Some Game (USA)", "--add-missing"]]
+
+
+def test_gui_admin_buttons_game_needs_console(monkeypatch):
+    app = _gui_app(monkeypatch, _led_ingame_emu_var="(all consoles)",
+                   _led_ingame_game_var="Some Game (USA)", _led_ingame_add_missing_var=False)
+    app._led_ingame_vars = {"exit": _Value("off (dark)")}
+    app._led_ingame_off_vars = {}
+    app._run_admin_leds()
+    assert app.ran == [] and app.flashed

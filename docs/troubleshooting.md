@@ -379,6 +379,9 @@ set it up.
 | Some animation buttons stay white | `LightFEControls=1` can override active frontend controls. |
 | One board blinks constantly | Possible onboard flash speeds; reset-button-lights is a live PAC-LED64 operation. |
 | Controls/colors wrong | Check emulator/ROM names, file schema and the physical input map; run audit/profiles/calibration as appropriate. |
+| A wheel's buttons light in many different colors | Preview `ledblinky colors unify --color <name> --system "<wheel>"` (add `--game "<game>"` for one game), then `--apply`; GUI: LEDBlinky page → One color for a wheel or game. Only colors change: no button is lit or darkened, and Black or `0,0,0` buttons stay dark. `--keep-admin` leaves Exit / Pause / Select. |
+| A top-row button (a mouse click, Search) never lights | LEDBlinky lights the `LEDBlinkyInputMap.xml` port that lists one of a control's keys, so a port with no input codes lights for nothing; `admin-leds set --lmouse-on` (or the GUI box) says "Can't light". Give that port its key in LEDBlinky's Config Wizard (Input Map), e.g. `MOUSECODE_1_BUTTON1` for the left click. |
+| Exit / Pause / Select stay dark in some games after `admin-leds set` | Those games' groups have no such control, and `set` only changes the ones there; add `--add-missing` (the GUI box ticks it) or run `admin-leds add`. For one game only: `--emulator <section> --games "<game>"`. |
 | Coin/Start dark after remapping | Regenerate profiles with current AHK-remap handling and inspect effective keys. |
 | LEDs/ServoStik start late | Inspect LEDBlinky startup log/config workload and duplicate startup, not only SpinDoctor. |
 
