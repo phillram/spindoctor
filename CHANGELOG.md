@@ -30,6 +30,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **ScreenScraper knows the PlayStation Vita, N-Gage 2.0 and PlayStation Minis wheels.** Its system table had `ps vita` but not the HyperSpin wheel name `Sony PlayStation Vita`, and no id for `Nokia N-Gage 2.0` or `Sony Playstation Minis`. So for those wheels `add-system` asked ScreenScraper for no Main Menu logo, background or video, and game lookups sent no system; on a real cabinet both new wheels were left with no Main Menu logo, video or theme. They now use the ids screenscraper.fr lists: PS Vita 62, N-Gage 30 (N-Gage 2.0 games are N-Gage games there), Playstation minis 172 (also `Sony PSP Minis`, `PlayStation Minis`, `PSP Minis`). A `config system set <wheel> --screenscraper-id` override still wins. Covered by new `tests/test_ss_system_ids.py`.
 - **`audit` no longer takes a PC game's uninstaller or crash handler for the game.** A recursive scan picks one program per game folder and puts installers and helpers last, but its list lacked `unins`, so Inno Setup's `unins000.exe` at the top of an install won over a game whose program sits in a subfolder (`bin\Game.exe`) or sorts after it, and Unity's `UnityCrashHandler64.exe` could win the same way. Its list now starts from the one the PCLauncher INI writer already uses (`_EXE_EXCLUSION_PREFIXES`: `unins`, `unitycrashhandler`, `updater`, `helper`, …), plus its own extra names, so the two can't drift apart again. Covered in `tests/test_recursive_scan.py`.
 
 ## [3.5.0] - 2026-11-25
