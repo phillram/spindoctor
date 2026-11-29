@@ -1105,6 +1105,12 @@ class _FetchWithSearchMixin:
     source_name: str = ""
     _cache: Optional[MetadataCache] = None
 
+    def _same_game(self, game_name: str, meta: "GameMetadata") -> bool:  # noqa: ARG002
+        """Whether *meta* can be *game_name*; a source with stricter matching
+        rules than its score overrides this, so its cached answers from before
+        those rules are checked again (see ``TheGamesDBClient``)."""
+        return True
+
     def fetch_with_search(
         self,
         game_name: str,
@@ -1126,6 +1132,12 @@ class _FetchWithSearchMixin:
 
         if self._cache is not None and not has_override:
             cached = self._cache.get(self.source_name, system_name, game_name)
+            if cached:
+                # An answer cached before a source's matching rules got
+                # stricter can hold a game they now turn down; a top match
+                # that fails them is asked for again.
+                kept = [m for m in cached if self._same_game(game_name, m)]
+                cached = kept if kept and kept[0] is cached[0] else None
             if cached is not None and (not cached or cached[0].match_score >= threshold):
                 return cached
 
@@ -1446,8 +1458,44 @@ def _tgdb_name_queries(game_name: str) -> list[str]:
     return queries[:_TGDB_MAX_NAME_QUERIES]
 
 
+def _tgdb_same_game(game_name: str, title: str, score: float) -> bool:
+    """Whether TheGamesDB's *title* can be the game *game_name* names.
+
+    Its name search returns a game's sequels and first games and other
+    games that share words, and the name score alone takes them: "X-Men
+    Legends" scores 0.90 for "X-Men Legends II", "Shepherd's Crossing"
+    0.95 for "Shepherd's Crossing 2". So a title that isn't the same name
+    is another game of the series when its numbers (digits and Roman
+    numerals, :func:`launchbox.title_numbers`) differ while its other words
+    are the same, or when both titles carry numbers and they differ
+    ("Anonymous Notes 2" / "… Chapter 1"). A number that comes with other
+    words is kept: TheGamesDB's "Sesame Street: Ready, Set, Grover!" is
+    "123 Sesame Street - Ready, Set, Grover! - With Elmo …", found by a
+    part of its name. Below 0.9, every word of the shorter title must be in
+    the longer (:func:`launchbox.close_enough`: "Cake Mania" isn't "Cake
+    Ninja").
+    """
+    from .launchbox import close_enough, name_key, title_numbers
+
+    if score >= 1.0:
+        return True
+    key, other = name_key(game_name), name_key(title)
+    if key == other:
+        return True
+    nums, other_nums = title_numbers(key), title_numbers(other)
+    if nums != other_nums:
+        def words(k: str) -> set:
+            return {w for w in k.split() if not title_numbers(w)}
+        if (nums and other_nums) or words(key) == words(other):
+            return False
+    return close_enough(key, other, score)
+
+
 class TheGamesDBClient(_FetchWithSearchMixin):
     source_name = "thegamesdb"
+
+    def _same_game(self, game_name: str, meta: GameMetadata) -> bool:
+        return _tgdb_same_game(game_name, meta.name, meta.match_score)
 
     def __init__(
         self,
@@ -1571,8 +1619,13 @@ class TheGamesDBClient(_FetchWithSearchMixin):
             return None
         with _parse_guard("TheGamesDB", game_name):
             meta = _parse_thegamesdb(game_name, games[0], data)
-            self._merge_images(meta, games[0])
             meta.match_score = similarity(game_name, meta.name)
+            if not _tgdb_same_game(game_name, meta.name, meta.match_score):
+                # A sequel or another game sharing words: search() then
+                # offers the games that can be this one. Checked before
+                # Games/Images, so a wrong game costs no request.
+                return None
+            self._merge_images(meta, games[0])
         return meta
 
     def _merge_images(self, meta: GameMetadata, game: dict) -> None:
@@ -1641,7 +1694,8 @@ class TheGamesDBClient(_FetchWithSearchMixin):
             for g in games:
                 meta = _parse_thegamesdb(game_name, g, data)
                 meta.match_score = similarity(game_name, meta.name)
-                results.append(meta)
+                if _tgdb_same_game(game_name, meta.name, meta.match_score):
+                    results.append(meta)
             results.sort(key=lambda m: m.match_score, reverse=True)
             # Enrich the top candidate with wheel/snap/background from Games/Images.
             # fetch() and fetch_by_id() both call _merge_images; search() was missing
