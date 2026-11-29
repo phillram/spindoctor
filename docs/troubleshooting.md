@@ -27,6 +27,7 @@ command-specific; do not delete manifests to silence errors.
 | Symptom | Check / action |
 |---|---|
 | ROM folder has no database | Preview `add-system` with the exact folder/system name. |
+| `update-db` wants to add files you keep off the wheel (a multi-disc game's Disc 2, a light-gun game listed on the gun wheel) | It adds every ROM file that has no entry. Add only the new games with `update-db --system <System> --game "<file name without extension>"` (repeat `--game` for more); a name that matches no file is reported and the command exits 1. Run it without `--apply` first to see the list. |
 | Main Menu XML parse error | Back up the file, fix malformed XML or restore a known-good version. Do not save an empty replacement over it. |
 | No ROMs found | Check extensions, system overrides and effective RocketLauncher `Rom_Path`, including shared/relative/multiple folders. |
 | ROMs launch but audit misses them | Use a current release; audit now honors configured RL ROM paths and game overrides. Confirm configuration points at that RL install. |
