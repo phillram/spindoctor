@@ -192,7 +192,11 @@ one moves.
   RetroArch then ignores the config's save folders and keeps that system's saves
   in `saves\` and `states\` beside `retroarch.exe`.
 - **Core options:** each core keeps its own `config\<core name>\<core name>.opt`.
-  When a core is replaced (4DO by Opera for 3DO, for example), copy the old
+  With `game_specific_options = "true"`, a game's own `config\<core name>\<content
+  name>.opt` is read instead, for every option: those it lacks take the core's
+  defaults, not the core file's values, and RetroArch writes every option into it
+  when the game closes. So a change to the core's file has to go into each game's
+  file too. When a core is replaced (4DO by Opera for 3DO, for example), copy the old
   options under the new core's names. Opera boots a built-in BIOS unless
   `opera_bios` names the real one in `system\`.
 - **Pads:** with DS4Windows' virtual DualShock 4 pads, the `dinput` joypad driver and
@@ -228,6 +232,61 @@ load `<game>.sfc` and look beside it for `<game>.msu` and `<game>-N.pcm`.
 - **Checking with the sound off:** while a core streams a track it holds
   `<game>-N.pcm` open, so opening that file exclusively fails. That shows MSU-1
   working in a muted or hidden test.
+
+#### PC Engine turbo (Beetle cores)
+
+The PC Engine pad has a turbo switch for each button, and RetroArch's Beetle PCE Fast
+and Beetle SuperGrafx cores copy the switch, not a button you hold (from the cores'
+source):
+
+- **PCE Fast:** with `pce_fast_turbo_toggling = "enabled"`, RetroPad X switches turbo
+  on or off for button I, and Y for II ("Pad 1 Button II Turbo ON"); holding the
+  button then fires it every few frames (`pce_fast_turbo_delay`).
+  `pce_fast_turbo_toggle_hotkey` moves the switches to L3 and R3.
+- **SuperGrafx:** `sgx_turbo_toggle = "switch"` works the same. `"dedicated"` makes X
+  and Y fire I and II while held, but by the core's code only on the first pad: the
+  flag that turns it on is shared, and player 1 uses it up.
+- **On a cabinet** that means a press of the switch button in every game, as each start
+  begins with turbo off, and neither core's turbo works in 6-button mode.
+- **RetroArch's own turbo** (`input_turbo_mode`) doesn't fill the gap: its Classic
+  modes are a chord (hold the button, tap Turbo), and its Single Button modes fire one
+  button (`input_turbo_button`, the same for every player), so a player gets turbo on
+  I or II, not both.
+- **For turbo while held,** leave the switches off and let a key file fire the panel's
+  own I and II keys: [hold-to-fire turbo](controller-input.md#hold-to-fire-turbo).
+- **Old option names do nothing:** option files from older cores can hold
+  `pce_p0_turbo_I_enable` to `pce_p4_turbo_II_enable`, `pce_Turbo_Toggling` and
+  `pce_Turbo_Delay`; current cores read only the names above.
+- **A game with its own options file** keeps its own values: see core options above.
+
+**L2 is the Mode Switch.** Both cores put the 2/6-button switch on RetroPad L2
+("6-button mode selected for pad 1"), and RetroArch's DualShock 4 profile puts the
+pad's L2 trigger there, so a light squeeze flips the game into 6-button mode. A core
+remap file switches it off for every game on the core, with the other RetroPad
+buttons a 2-button game doesn't use (on a DualShock 4, Square and Triangle are X and
+Y). It is `config\remaps\Beetle PCE Fast\Beetle PCE Fast.rmp` (SuperGrafx:
+`config\remaps\Beetle SuperGrafx\Beetle SuperGrafx.rmp`), with these eight lines for
+player 1 and the same for `input_player2_…`:
+
+```ini
+input_player1_btn_x = "-1"
+input_player1_btn_y = "-1"
+input_player1_btn_l = "-1"
+input_player1_btn_r = "-1"
+input_player1_btn_l2 = "-1"
+input_player1_btn_r2 = "-1"
+input_player1_btn_l3 = "-1"
+input_player1_btn_r3 = "-1"
+```
+
+- **RetroArch reads remap files only with `auto_remaps_enable = "true"`** in the
+  system's config.
+- **It rewrites the file:** with `remap_save_on_exit = "true"` it writes the remap back
+  when a game closes, in its own form: lines for buttons the core doesn't list are
+  dropped, and device, port and turbo lines are added. The buttons stay off.
+- **A game made for the 6-button pad** can start in that mode instead:
+  `pce_fast_default_joypad_type_p1 = "6 Buttons"` (`sgx_default_joypad_type_p1` on
+  SuperGrafx) in its own options file.
 
 ## Input
 
@@ -270,6 +329,9 @@ do not delete that library as a cache.
 
 `ledblinky profiles` can derive emulator/ROM controls and AHK-remapped admin
 keys; inspect coverage rather than assuming every emulator has a MAME schema.
+Where an emulator's own keys can't be read (PC game launchers, Flash players),
+it lights the keys each game's AHK keymapper profile remaps or binds.
+Flycast's keys come from its `mappings\SDL_Keyboard*.cfg` files.
 Color brightness commands normalize/scale named colors, not Windows display
 brightness.
 

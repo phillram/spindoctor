@@ -254,6 +254,34 @@ def test_pictures_are_sized_like_the_wheels_others(cabinet):
     assert Image.open(stage.target(stage.items[0])).size == (500, 210)
 
 
+def test_titles_drawn_for_one_wheel_share_one_letter_size(cabinet, monkeypatch):
+    from spindoctor import titleart
+
+    _wheel(cabinet, "NES", [("Alpha", ""), ("Go", ""), ("Hotel India Juliet Kilo Lima Mike November", ""),
+                            ("Oscar Papa", "")])
+    drawn = []
+    real = titleart.draw_title
+    monkeypatch.setattr(titleart, "draw_title",
+                        lambda title, *a, **kw: drawn.append((title, kw.get("letter"))) or real(title, *a, **kw))
+    nes = genmedia.plan_wheel_pictures(_state(cabinet))[0]
+    mame = genmedia.plan_wheel_pictures(_state(cabinet, "MAME"))[0]
+
+    assert genmedia.make_wheel_pictures(_stage(cabinet), nes + mame, config=cabinet) == []
+    titles = [j.game.title for j in nes]
+    want = titleart.even_letter(titles, (400, 175))
+    assert [letter for _t, letter in drawn[:len(nes)]] == [want] * len(nes)
+    assert want < titleart.letter_share("Go")                   # the short title is held back
+    assert drawn[-1] == ("alpha", titleart.even_letter(["alpha"], (400, 175)))  # MAME: its own size
+
+    drawn.clear()
+    assert genmedia.make_wheel_pictures(_stage(cabinet), nes, config=cabinet, letters="each") == []
+    assert {letter for _t, letter in drawn} == {None}
+    with pytest.raises(ValueError):
+        genmedia.make_wheel_pictures(_stage(cabinet), nes, config=cabinet, letters="huge")
+    assert "--letters" in _run("wheel-pictures", "--help").output
+    assert _run("wheel-pictures", "-s", "NES", "--letters", "huge", "--apply").exit_code == 2
+
+
 # ─── staging ─────────────────────────────────────────────────────────────────
 
 def test_staging_touches_nothing_in_hyperspin(cabinet):
