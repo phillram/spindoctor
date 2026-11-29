@@ -115,12 +115,16 @@ These are manual integration checks, not promises that migration rewrites them.
 
 | Emulator/module | Important boundary |
 |---|---|
-| MAME/HBMAME | Effective `mame.ini`/`hbmame.ini` controls `cfg_directory`, `ctrlr`, `ctrlrpath`. Empty/crash-truncated `default.cfg` can silently reset the panel. Preserve a working map. |
+| MAME/HBMAME | Effective `mame.ini`/`hbmame.ini` controls `cfg_directory`, `ctrlr`, `ctrlrpath`. Empty/crash-truncated `default.cfg` can silently reset the panel. Preserve a working map. Keys a program sends (DS4Windows, AutoHotkey) need `keyboardprovider dinput`; builds before 0.172 can't take them: [PS4 pads](ps4-pads.md#builds-that-ignore-keys-a-program-sends). |
 | Cxbx-Reloaded | `settings.ini` beside `cxbx.exe` (else the user's AppData) holds the core setting, pads and profiles; the module can set them per game. A second build needs its own emulator entry. [Xbox games](xbox.md). |
-| Azahar (3DS) | Portable when `user\` sits beside `azahar.exe`; `user\config\qt-config.ini` ignores any value whose `\default` line says `true`. Hidden helper windows: wait for the game window's title. Decrypted dumps only. [3DS games](nintendo-3ds.md). |
-| melonDS (DS, DSi) | Portable: `melonDS.toml` beside `melonDS.exe`, written back when melonDS closes, so edit it only while it is closed. No stock module; a module sets screen rotation and DS/DSi mode in the file before each start. F9 and Shift+F9 open file boxes: pause-menu save states 1–8 only. [DS games](nintendo-ds.md). |
+| Azahar (3DS) | Portable when `user\` sits beside `azahar.exe`; `user\config\qt-config.ini` ignores any value whose `\default` line says `true`. Hidden helper windows: wait for the game window's title. Decrypted dumps only. The Mii list starts empty, and the Mii face data (system title `0004009B00010202`) must come from your own console: [3DS Miis](nintendo-3ds.md#miis). [3DS games](nintendo-3ds.md). |
+| melonDS (DS, DSi) | Portable: `melonDS.toml` beside `melonDS.exe`, written back when melonDS closes, so edit it only while it is closed. No stock module; a module sets screen rotation and DS/DSi mode in the file before each start. F9 and Shift+F9 open file boxes: pause-menu save states 1–8 only. DSiWare doesn't start in it (white screen). [DS games](nintendo-ds.md). |
+| melonDS DS core (DSi, RetroArch) | Runs DSiWare: installs each game into the NAND image for the session (TMD from Nintendo's update server once), saves outside it. `dsi_bios7.bin`, `dsi_bios9.bin`, the NAND and DSi firmware in RetroArch's `system`. RocketLauncher's RetroArch module needs a "Nintendo DSi" line and has to bring the window forward; a borderless window (`Fullscreen=false` in the module's per-system INI) lets a stylus cursor show. DSiWare zips with a hex-named file need it renamed to `<game>.nds`. [DSi games](nintendo-dsi.md). |
+| EKA2L1 (N-Gage) | Portable: `config.yml`, `bindings\default.yml` and `Data\` beside `eka2l1_qt.exe`; both files are written back when it closes. No stock module: `--mount writeable "<card folder>" --runng --fullscreen` (`--run <UID>` for a card with other apps); a zip card is mounted read-only and unpacked afresh at every start. Hide the console it opens for command-line options, and switch off its update check at start (`noAutoCheckUpdate`). Some card dumps lack N-Gage system libraries ("System error"). Its bundled SDL 2.0.20 lists no DS4Windows pads. [N-Gage games](nokia-ngage.md). |
 | PCSX2 2.x (PS2) | Portable with `portable.ini` beside `pcsx2-qt.exe`: `inis\PCSX2.ini`, written back when PCSX2 closes. The stock module is for 1.x (wx windows, plugins). Start with `-batch -nogui`, wait for the window titled with the game (the main window is there from the start, hidden), and keep the keyboard focus on it for a panel. `ConfirmShutdown = false` and no Escape hotkey. [PS2 games](playstation-2.md). |
 | BigPEmu (Jaguar) | With `-localdata`, `UserData\BigPEmuConfig.bigpcfg` (JSON) beside `BigPEmu.exe`, written back every time BigPEmu closes. No stock module: `BigPEmu.exe "<game>" -localdata`, the game first; give the window its place and size on the command line (`-noborder -windowx -windowy -forcewidth -forceheight`), because `-setcfgprop` can't switch the display mode at start. Its default keys are letters; pads are bound by DirectInput instance GUID. [Jaguar games](atari-jaguar.md). |
+| Flycast (Dreamcast, Naomi, Atomiswave) | Portable: `emu.cfg` and `mappings\` beside `flycast.exe`; BIOS, VMU saves and NVRAM in `data\`. `emu.cfg` is written back when Flycast closes; `-config` values on the command line last one run. No stock module: `flycast.exe "<game>"`, a Dreamcast disc unpacked first, a Naomi or Atomiswave zip as it is (Flycast knows the set by the zip's name). No disc hotkey or playlist. [Dreamcast and Naomi games](sega-dreamcast-naomi.md). |
+| Vita3K (PlayStation Vita) | Portable when `portable\` sits beside `Vita3K.exe`: `portable\config.yml` and the Vita file system `portable\fs` (games in `ux0\app\<title ID>`). Runs installed games only, by title ID: `--frontend sdl -w -r <title ID> -F`; `-w` keeps `config.yml` from being written back. No stock module. No-Intro `.psv` cartridge images lack the cartridge key and need each game's NoNpDrm license. [PlayStation Vita](playstation-vita.md). |
 | Casual Games | `gamePath` override or `<Rom_Path>/<game>.exe` / `<game>/<game>.exe` must resolve. A placeholder alone is insufficient; stray text files can match the wrong title. |
 | Daphne | `.txt` framefile contains real timing data; first line is the video directory. Chip ROMs live under `<homedir>/roms`. A framefile is not an empty placeholder. |
 | Daphne Singe | Module expects matching `.singe` and `.txt`; script-relative assets depend on the emulator working directory. Action Max and ALG layouts differ. |
@@ -191,10 +195,12 @@ one moves.
   When a core is replaced (4DO by Opera for 3DO, for example), copy the old
   options under the new core's names. Opera boots a built-in BIOS unless
   `opera_bios` names the real one in `system\`.
-- **Pads:** with DS4Windows' virtual DualShock 4 pads, the `sdl2` joypad driver and
-  RetroArch's own "PS4 Controller" profile give pad 1 to player 1 and pad 2 to
-  player 2. Leave the pad binds in the system config `nul`, so the profile applies,
-  and keep the panel's keyboard binds beside them.
+- **Pads:** with DS4Windows' virtual DualShock 4 pads, the `dinput` joypad driver and
+  RetroArch's `autoconfig\dinput\DUALSHOCK_4.cfg` profile give pad 1 to player 1 and
+  pad 2 to player 2. The `sdl2` driver of RetroArch 1.22's Windows build (SDL 2.0.14)
+  listed no DS4Windows pads on the cabinet checked. Leave the pad binds in the system
+  config `nul`, so the profile applies, and keep the panel's keyboard binds beside them:
+  [PS4 pads](ps4-pads.md#emulators-and-the-dualshock-4-copies).
 - **Bezels:** overlays named with full paths still point at the old copy's
   `overlays` folder, and so may other emulators that borrow a bezel from it. Copy
   them into the new folder and repoint the module INIs' `Overlay=` lines before
@@ -228,6 +234,8 @@ load `<game>.sfc` and look beside it for `<game>.msu` and `<game>-N.pcm`.
 Keyboard encoders, virtual pads and keymappers are independent layers. Keep one
 intentional menu-mapping path and inspect RocketLauncher User Functions for
 extra mapper launches. [DS4Windows example](controller-input.md).
+Two PS4 pads with DualShock 4 output, HidHide, and pads that press the panel's keys:
+[PS4 pads](ps4-pads.md).
 
 RetroArch can accept keyboard and controller bindings together. Explicit `nul`
 entries disable a binding rather than restoring autodetect; system configs and
@@ -262,6 +270,9 @@ do not delete that library as a cache.
 
 `ledblinky profiles` can derive emulator/ROM controls and AHK-remapped admin
 keys; inspect coverage rather than assuming every emulator has a MAME schema.
+Where an emulator's own keys can't be read (PC game launchers, Flash players),
+it lights the keys each game's AHK keymapper profile remaps or binds.
+Flycast's keys come from its `mappings\SDL_Keyboard*.cfg` files.
 Color brightness commands normalize/scale named colors, not Windows display
 brightness.
 
