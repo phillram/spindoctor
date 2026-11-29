@@ -86,9 +86,9 @@ def _drop_damaged_png_chunks(data: bytes) -> Optional[bytes]:
     ("ancillary") chunk such as the colour profile (``iCCP``); LaunchBox's
     logo for Final Fantasy Crystal Chronicles - Echoes of Time is one.
     Pillow refuses the whole file for it. Those chunks only describe the
-    picture, so they can go. Returns None when nothing needs dropping, or
-    when the file isn't a PNG, is cut short, or a required chunk (``IHDR``,
-    ``IDAT``, …: upper-case first letter) is the damaged one.
+    picture, so they can go. Returns None when nothing needs dropping or
+    the file isn't a PNG. Raises ValueError for a cut-short PNG or a damaged
+    required chunk (``IHDR``, ``IDAT``, …: upper-case first letter).
 
     Pillow's ``ImageFile.LOAD_TRUNCATED_IMAGES`` would skip those checksums
     too, but it is one process-wide switch that also lets cut-short files
@@ -104,49 +104,47 @@ def _drop_damaged_png_chunks(data: bytes) -> Optional[bytes]:
     pos = len(_PNG_SIGNATURE)
     while pos < len(data):
         if pos + 12 > len(data):
-            return None
+            raise ValueError("truncated PNG chunk")
         length, ctype = struct.unpack(">I4s", data[pos:pos + 8])
         end = pos + 12 + length
         if end > len(data):
-            return None
+            raise ValueError("truncated PNG chunk")
         crc = struct.unpack(">I", data[end - 4:end])[0]
         if zlib.crc32(data[pos + 4:end - 4]) & 0xFFFFFFFF != crc:
             if not ctype[0] & 0x20:   # required chunk: nothing to do
-                return None
+                raise ValueError(f"damaged required PNG chunk: {ctype!r}")
             dropped = True
         else:
             out.append(data[pos:end])
         pos = end
         if ctype == b"IEND":
-            break
-    return b"".join(out) if dropped else None
+            if length:
+                raise ValueError("invalid PNG end chunk")
+            return b"".join(out) if dropped else None
+    raise ValueError("PNG has no complete end chunk")
 
 
 def _open_image(path: Path):
     """Open *path* with Pillow, loaded, as ``(image, repaired_png_bytes)``.
 
     *repaired_png_bytes* is the PNG without its damaged optional chunks
-    (:func:`_drop_damaged_png_chunks`) when only that made it readable,
-    else None. Raises what Pillow raises when the file can't be read at all.
+    (:func:`_drop_damaged_png_chunks`), else None. Check every PNG chunk
+    before decoding: Pillow's load() ignores IDAT CRCs and a missing IEND.
+    Raises when the PNG is incomplete or the picture can't be decoded.
     """
     import io
 
     from PIL import Image  # type: ignore[import]
 
-    img = None
+    data = path.read_bytes()
+    repaired = _drop_damaged_png_chunks(data)
+    img = Image.open(io.BytesIO(repaired if repaired is not None else data))
     try:
-        img = Image.open(path)
-        img.load()
-        return img, None
-    except Exception:
-        if img is not None:
-            img.close()   # Windows: an open handle would block replacing the file
-        repaired = _drop_damaged_png_chunks(path.read_bytes())
-        if repaired is None:
-            raise
-        img = Image.open(io.BytesIO(repaired))
         img.load()
         return img, repaired
+    except Exception:
+        img.close()
+        raise
 
 
 def _image_readable(path: Path) -> Optional[bool]:

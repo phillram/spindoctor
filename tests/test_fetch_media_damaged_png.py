@@ -114,9 +114,11 @@ def test_a_damaged_required_chunk_is_not_dropped():
     png = _png()
     ihdr_end = len(_SIG) + 8 + 13 + 4
     broken = png[:ihdr_end - 1] + bytes([png[ihdr_end - 1] ^ 0xFF]) + png[ihdr_end:]   # IHDR's CRC
-    assert _drop_damaged_png_chunks(broken) is None
+    with pytest.raises(ValueError, match="required"):
+        _drop_damaged_png_chunks(broken)
     assert _drop_damaged_png_chunks(b"\xff\xd8\xff not a png") is None
-    assert _drop_damaged_png_chunks(_bad_iccp_png()[:-30]) is None                    # cut short
+    with pytest.raises(ValueError, match="truncated"):
+        _drop_damaged_png_chunks(_bad_iccp_png()[:-30])
 
 
 def test_the_png_check_rewrites_it_without_the_damaged_chunk(tmp_path):
@@ -180,3 +182,65 @@ def test_without_pillow_nothing_is_judged(tmp_path, monkeypatch):
     path = tmp_path / "x.png"
     path.write_bytes(b"anything")
     assert _image_readable(path) is None
+
+
+@pytest.mark.parametrize("profile", [False, True])
+@pytest.mark.parametrize("damage", ["missing_iend", "short_iend", "idat_crc", "iend_crc"])
+def test_incomplete_or_critical_damage_never_replaces_a_picture(tmp_path, profile, damage):
+    payload = _bad_iccp_png() if profile else _png()
+    if damage == "missing_iend":
+        payload = payload[:-12]
+    elif damage == "short_iend":
+        payload = payload[:-2]
+    else:
+        kind = b"IDAT" if damage == "idat_crc" else b"IEND"
+        pos = payload.index(kind) - 4
+        length = struct.unpack(">I", payload[pos:pos + 4])[0]
+        crc_last = pos + 11 + length
+        payload = payload[:crc_last] + bytes([payload[crc_last] ^ 1]) + payload[crc_last + 1:]
+    dl = _downloader(tmp_path, payload)
+    dest = dl.media_path("Nintendo Wii", "Game", "wheel")
+    dest.parent.mkdir(parents=True)
+    old = _png((400, 120), margin=0)
+    dest.write_bytes(old)
+
+    result = dl.download("Game", "Nintendo Wii", "wheel", "https://example.invalid/w.png", overwrite=True)
+
+    assert result.success is False
+    assert dest.read_bytes() == old
+    assert not dest.with_name(dest.name + ".part").exists()
+
+
+def test_a_real_png_is_checked_only_after_its_resume_finishes(tmp_path, monkeypatch):
+    import requests
+
+    payload = _bad_iccp_png()
+    split = 40
+    calls = []
+
+    class Interrupted(_Resp):
+        def iter_content(self, chunk_size=8192):
+            yield payload[:split]
+            raise requests.ConnectionError("interrupted")
+
+    class Session:
+        def get(self, url, **kw):
+            calls.append(kw)
+            if len(calls) == 1:
+                return Interrupted(payload)
+            response = _Resp(payload[split:])
+            response.status_code = 206
+            response.headers = {"Content-Range": f"bytes {split}-{len(payload) - 1}/{len(payload)}"}
+            return response
+
+    dl = _downloader(tmp_path, payload)
+    dl._session = Session()
+    monkeypatch.setattr("spindoctor.media.time.sleep", lambda _seconds: None)
+
+    result = dl.download("Game", "Nintendo Wii", "wheel", "https://example.invalid/w.png")
+
+    assert result.success
+    assert calls[1]["headers"]["Range"] == f"bytes={split}-"
+    with Image.open(result.path) as img:
+        img.load()
+        assert img.width <= 400 and img.height <= 175
