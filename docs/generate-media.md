@@ -99,6 +99,17 @@ and `--glow-color #rrggbb` colors the glow. `generate-media fonts` lists every
 font installed on the PC by the name `--font` takes (`--find bebas` narrows
 it).
 
+The titles drawn for one wheel share one letter size (`--letters even`, the
+default), so they look alike: the size most of the wheel's titles in the batch
+fit, while only the longest go smaller. On their own, "Goony" would fill its
+picture and "House M.D. - Episode 1 - Globetrotting" would get letters a third
+as tall. Draw a wheel's titles in one batch, or again with `--redraw`, to keep
+them alike. `--letters each` draws every title as large as its picture
+allows. Long titles break where their phrases do: at a subtitle's dash, or
+after `!`, `?`, `:`, `;` or `,` ("Tales to Enjoy!" / "The Ugly Duckling"). A
+title on several lines keeps no dash inside a line when a split without one
+is as large ("G.G Series" / "The Spiky" / "Blowfish").
+
 In the GUI, **2. Wheel pictures** is a small designer: draw the wheel's games
 or the wheel's own Main Menu logo; pick a style, any installed font (the list
 loads the first time it opens), your own top, middle and bottom colors (click
@@ -207,10 +218,14 @@ While a wheel is picked on the Main Menu, HyperSpin plays
 `Media\Main Menu\Video\<wheel>.mp4`. `menu-video` makes one from the wheel's
 own game videos: 7.5 seconds of each of 8 of them, spread over the wheel, with
 short fades, at 640x480 with their sound. `--game` picks the clips (in the
-order given), `--count` and `--seconds` change how many and how long. Only
+order given), `--count` and `--seconds` change how many and how long, and
+`--from` where in each clip its part starts (8 seconds in by default; later,
+like `--from 22`, for recordings that open on menus). Only
 videos already in the wheel's video folder count, not stills, placeholders or
 parents' videos, so put the recordings in first. A wheel that has a Main Menu
-video is left alone.
+video is left alone. A wheel with only one game video (a one-game wheel) gets a
+longer part of that one clip, three times `--seconds` (22.5 seconds), or all
+of it when it's shorter.
 
 ```text
 spindoctor generate-media menu-video --system "Handheld Electronic Games" --apply
