@@ -8205,7 +8205,7 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
 
         if wanted is not None:
             unmatched_games += _report_update_db_games(
-                wanted, result, db, config, sys_name, add_missing, remove_orphans)
+                wanted, result, db, add_missing, remove_orphans)
 
         if add_missing:
             roms_to_add = [
@@ -8275,8 +8275,7 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
         sys.exit(1)
 
 
-def _report_update_db_games(wanted, result, db, config, sys_name, add_missing,
-                            remove_orphans) -> int:
+def _report_update_db_games(wanted, result, db, add_missing, remove_orphans) -> int:
     """Say what ``update-db --game`` does with each named ROM.
 
     Returns how many names matched no ROM file and no entry to remove.
@@ -8284,13 +8283,14 @@ def _report_update_db_games(wanted, result, db, config, sys_name, add_missing,
     roms = {e.rom_name.casefold(): e.rom_name for e in result.roms_only}
     orphans = {e.rom_name.casefold(): e.rom_name for e in result.db_only}
     listed = {name.casefold(): name for name in db.games()}
+    ignored = {e.rom_name.casefold(): e.rom_name for e in result.entries if e.ignored}
     unmatched = 0
     for key, typed in wanted.items():
-        if key in roms:
+        if key in ignored:
+            console.print(f"  [yellow]![/yellow] {escape(ignored[key])}: on the ignore list, left out")
+        elif key in roms:
             name = roms[key]
-            if config.is_ignored(name, sys_name):
-                console.print(f"  [yellow]![/yellow] {escape(name)}: on the ignore list, left out")
-            elif not add_missing:
+            if not add_missing:
                 console.print(f"  [yellow]![/yellow] {escape(name)}: no entry, but --no-add-missing")
         elif key in orphans:
             name = orphans[key]

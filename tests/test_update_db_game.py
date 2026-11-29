@@ -13,6 +13,7 @@ from click import unstyle
 from click.testing import CliRunner
 
 from spindoctor.cli import cli
+from spindoctor.config import save_config
 from spindoctor.database import HyperspinDatabase
 from tests.helpers import build_nes_library
 
@@ -129,3 +130,16 @@ def test_without_game_every_missing_rom_is_still_added(tmp_path, config_home):
     assert result.exit_code == 0, result.output
     assert {"Metroid (USA)", "Metroid (USA) (Disc 2)",
             "Kirby's Adventure (USA)"} <= _names(xml)
+
+
+def test_a_named_ignored_rom_is_reported_not_rejected(tmp_path, config_home):
+    cfg, xml = _library(tmp_path)
+    cfg.add_ignore("Metroid (USA)", "nes")
+    save_config(cfg)
+    before = xml.read_bytes()
+
+    result = _run("--game", "metroid (usa)", "--apply")
+
+    assert result.exit_code == 0, result.output
+    assert "Metroid (USA): on the ignore list, left out" in unstyle(result.output)
+    assert xml.read_bytes() == before
