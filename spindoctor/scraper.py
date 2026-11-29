@@ -496,11 +496,12 @@ THEGAMESDB_PLATFORMS: dict[str, int] = {
     "3do": 25,
     "3ds": 4912,
     "acorn archimedes": 4944,
+    "acorn atom": 5014,
     "acorn electron": 4954,
     "action max": 4976,
     "amiga": 4911,
     "amiga cd32": 4947,
-    "amiga cdtv": 86,
+    "amiga cdtv": 4911,
     "amstrad cpc": 4914,
     "amstrad gx4000": 4999,
     "android": 4916,
@@ -522,11 +523,17 @@ THEGAMESDB_PLATFORMS: dict[str, int] = {
     "atari xe": 30,
     "bally astrocade": 4968,
     "bandai tv jack 5000": 4995,
+    "bandai wonderswan": 4925,
+    "bandai wonderswan color": 4926,
     "bbc bridge companion": 4997,
     "bbc micro": 5013,
     "c64": 40,
+    "capcom play system": 23,
+    "capcom play system ii": 23,
+    "capcom play system iii": 23,
     "casio loopy": 4991,
     "casio pv-1000": 4964,
+    "cave": 23,
     "cd-i": 4917,
     "channel f": 4928,
     "coleco telstar arcade": 4970,
@@ -534,12 +541,15 @@ THEGAMESDB_PLATFORMS: dict[str, int] = {
     "commodore 128": 4946,
     "commodore 16": 5006,
     "commodore 64": 40,
-    "commodore cdtv": 86,
+    "commodore amiga cd32": 4947,
+    "commodore cdtv": 4911,
     "commodore pet": 5008,
     "commodore plus/4": 5007,
     "commodore vic-20": 4945,
     "cpc": 4914,
     "creatronic mega duck": 4948,
+    "daphne": 23,
+    "didj": 5012,
     "dragon 32/64": 4952,
     "dreamcast": 16,
     "ds": 8,
@@ -582,6 +592,8 @@ THEGAMESDB_PLATFORMS: dict[str, int] = {
     "interton vc 4000": 4994,
     "ios": 4915,
     "j2me (java platform, micro edition)": 5018,
+    "jupiter ace": 5019,
+    "konami handheld": 4951,
     "lynx": 4924,
     "mac os": 37,
     "macos": 37,
@@ -590,19 +602,29 @@ THEGAMESDB_PLATFORMS: dict[str, int] = {
     "mame": 23,
     "master system": 35,
     "mattel aquarius": 4989,
+    "mattel intellivision": 32,
     "mega cd": 21,
     "mega drive": 18,
     "mega duck": 4948,
     "megadrive": 18,
+    "mgt sam coupe": 4979,
+    "microsoft ms-dos": 1,
     "microsoft xbox": 14,
     "microsoft xbox 360": 15,
     "microsoft xbox one": 4920,
     "microsoft xbox series x": 4981,
     "milton bradley microvision": 4972,
+    "ms-dos": 1,
     "msx": 4929,
     "n-gage": 4938,
     "n64": 3,
     "nds": 8,
+    "nec pc engine": 34,
+    "nec pc engine-cd": 4955,
+    "nec pc-fx": 4930,
+    "nec supergrafx": 34,
+    "nec turbografx-16": 34,
+    "nec turbografx-cd": 4955,
     "neo geo": 24,
     "neo geo cd": 4956,
     "neo geo pocket": 4922,
@@ -615,13 +637,23 @@ THEGAMESDB_PLATFORMS: dict[str, int] = {
     "nes": 7,
     "nintendo 3ds": 4912,
     "nintendo 64": 3,
+    "nintendo 64dd": 3,
+    "nintendo arcade systems": 23,
     "nintendo ds": 8,
+    "nintendo dsi": 8,
+    "nintendo entertainment system": 7,
     "nintendo entertainment system (nes)": 7,
     "nintendo famicom": 7,
+    "nintendo famicom disk system": 4936,
+    "nintendo game & watch": 4950,
     "nintendo game boy": 4,
     "nintendo game boy advance": 5,
     "nintendo game boy color": 41,
     "nintendo gamecube": 2,
+    "nintendo pokemon mini": 4957,
+    "nintendo pokémon mini": 4957,
+    "nintendo satellaview": 6,
+    "nintendo sufami turbo": 6,
     "nintendo super famicom": 6,
     "nintendo switch": 4971,
     "nintendo switch 2": 5021,
@@ -629,11 +661,14 @@ THEGAMESDB_PLATFORMS: dict[str, int] = {
     "nintendo wii": 9,
     "nintendo wii u": 38,
     "nokia n-gage": 4938,
+    "nokia n-gage 2.0": 4938,
     "nuon": 4935,
     "oculus quest": 4990,
     "odyssey 2": 4927,
     "oric-1": 4986,
     "ouya": 4921,
+    "palmtex super micro": 5003,
+    "panasonic 3do": 25,
     "pc": 1,
     "pc engine": 34,
     "pc engine cd": 4955,
@@ -651,6 +686,8 @@ THEGAMESDB_PLATFORMS: dict[str, int] = {
     "playstation 3": 12,
     "playstation 4": 4919,
     "playstation 5": 4980,
+    "pokemon mini": 4957,
+    "pokémon mini": 4957,
     "ps vita": 39,
     "ps1": 10,
     "ps2": 11,
@@ -661,47 +698,70 @@ THEGAMESDB_PLATFORMS: dict[str, int] = {
     "psx": 10,
     "r-zone": 4983,
     "rca studio ii": 4967,
+    "sam coupe": 4979,
     "sam coupé": 4979,
+    "sammy atomiswave": 23,
     "saturn": 17,
     "sega 32x": 33,
     "sega cd": 21,
     "sega dreamcast": 16,
     "sega game gear": 20,
     "sega genesis": 18,
+    "sega hikaru": 23,
     "sega master system": 35,
     "sega mega drive": 36,
+    "sega model 2": 23,
+    "sega model 3": 23,
+    "sega naomi": 23,
+    "sega naomi 2": 23,
     "sega pico": 4958,
     "sega saturn": 17,
     "sega sg-1000": 4949,
+    "sega st-v": 23,
     "segacd": 21,
     "sg-1000": 4949,
     "sharp x68000": 4931,
     "sharp x1": 4977,
+    "shg black point": 4996,
+    "sinclair ql": 5020,
     "sinclair zx spectrum": 4913,
     "sinclair zx80": 5009,
     "sinclair zx81": 5010,
     "snes": 6,
+    "snk neo geo": 24,
+    "snk neo geo aes": 24,
+    "snk neo geo cd": 4956,
+    "snk neo geo mvs": 24,
+    "snk neo geo pocket": 4922,
+    "snk neo geo pocket color": 4923,
     "sony playstation": 10,
     "sony playstation 2": 11,
     "sony playstation 3": 12,
     "sony playstation 4": 4919,
     "sony playstation 5": 4980,
+    "sony playstation minis": 13,
     "sony playstation portable": 13,
     "sony playstation vita": 39,
+    "sony psp": 13,
+    "sony psp minis": 13,
     "stadia": 5011,
     "steam": 1,
     "steam games": 1,
     "super nintendo": 6,
     "super nintendo (snes)": 6,
     "super nintendo entertainment system": 6,
-    "supergrafx": 90,
+    "supergrafx": 34,
     "switch": 4971,
     "switch 2": 5021,
+    "taito type x": 23,
     "tandy visual interactive system": 4982,
+    "tapwave zodiac": 5017,
     "texas instruments ti-99/4a": 4953,
     "tg-16": 34,
+    "thomson mo5": 5023,
     "thomson to7": 5022,
     "tiger game.com": 4940,
+    "tiger handheld electronics": 4951,
     "tomy tutor": 4960,
     "trs-80 color computer": 4941,
     "turbografx": 34,
@@ -723,12 +783,14 @@ THEGAMESDB_PLATFORMS: dict[str, int] = {
     "windows games": 1,
     "wonderswan": 4925,
     "wonderswan color": 4926,
+    "wow action max": 4976,
     "x68000": 4931,
     "xavix port": 4984,
     "xbox": 14,
     "xbox 360": 15,
     "xbox one": 4920,
     "xbox series x": 4981,
+    "zinc": 23,
     "zx spectrum": 4913,
 }
 
@@ -1043,6 +1105,12 @@ class _FetchWithSearchMixin:
     source_name: str = ""
     _cache: Optional[MetadataCache] = None
 
+    def _same_game(self, game_name: str, meta: "GameMetadata") -> bool:  # noqa: ARG002
+        """Whether *meta* can be *game_name*; a source with stricter matching
+        rules than its score overrides this, so its cached answers from before
+        those rules are checked again (see ``TheGamesDBClient``)."""
+        return True
+
     def fetch_with_search(
         self,
         game_name: str,
@@ -1064,6 +1132,12 @@ class _FetchWithSearchMixin:
 
         if self._cache is not None and not has_override:
             cached = self._cache.get(self.source_name, system_name, game_name)
+            if cached:
+                # An answer cached before a source's matching rules got
+                # stricter can hold a game they now turn down; a top match
+                # that fails them is asked for again.
+                kept = [m for m in cached if self._same_game(game_name, m)]
+                cached = kept if kept and kept[0] is cached[0] else None
             if cached is not None and (not cached or cached[0].match_score >= threshold):
                 return cached
 
@@ -1384,8 +1458,44 @@ def _tgdb_name_queries(game_name: str) -> list[str]:
     return queries[:_TGDB_MAX_NAME_QUERIES]
 
 
+def _tgdb_same_game(game_name: str, title: str, score: float) -> bool:
+    """Whether TheGamesDB's *title* can be the game *game_name* names.
+
+    Its name search returns a game's sequels and first games and other
+    games that share words, and the name score alone takes them: "X-Men
+    Legends" scores 0.90 for "X-Men Legends II", "Shepherd's Crossing"
+    0.95 for "Shepherd's Crossing 2". So a title that isn't the same name
+    is another game of the series when its numbers (digits and Roman
+    numerals, :func:`launchbox.title_numbers`) differ while its other words
+    are the same, or when both titles carry numbers and they differ
+    ("Anonymous Notes 2" / "… Chapter 1"). A number that comes with other
+    words is kept: TheGamesDB's "Sesame Street: Ready, Set, Grover!" is
+    "123 Sesame Street - Ready, Set, Grover! - With Elmo …", found by a
+    part of its name. Below 0.9, every word of the shorter title must be in
+    the longer (:func:`launchbox.close_enough`: "Cake Mania" isn't "Cake
+    Ninja").
+    """
+    from .launchbox import close_enough, name_key, title_numbers
+
+    if score >= 1.0:
+        return True
+    key, other = name_key(game_name), name_key(title)
+    if key == other:
+        return True
+    nums, other_nums = title_numbers(key), title_numbers(other)
+    if nums != other_nums:
+        def words(k: str) -> set:
+            return {w for w in k.split() if not title_numbers(w)}
+        if (nums and other_nums) or words(key) == words(other):
+            return False
+    return close_enough(key, other, score)
+
+
 class TheGamesDBClient(_FetchWithSearchMixin):
     source_name = "thegamesdb"
+
+    def _same_game(self, game_name: str, meta: GameMetadata) -> bool:
+        return _tgdb_same_game(game_name, meta.name, meta.match_score)
 
     def __init__(
         self,
@@ -1509,8 +1619,13 @@ class TheGamesDBClient(_FetchWithSearchMixin):
             return None
         with _parse_guard("TheGamesDB", game_name):
             meta = _parse_thegamesdb(game_name, games[0], data)
-            self._merge_images(meta, games[0])
             meta.match_score = similarity(game_name, meta.name)
+            if not _tgdb_same_game(game_name, meta.name, meta.match_score):
+                # A sequel or another game sharing words: search() then
+                # offers the games that can be this one. Checked before
+                # Games/Images, so a wrong game costs no request.
+                return None
+            self._merge_images(meta, games[0])
         return meta
 
     def _merge_images(self, meta: GameMetadata, game: dict) -> None:
@@ -1579,7 +1694,8 @@ class TheGamesDBClient(_FetchWithSearchMixin):
             for g in games:
                 meta = _parse_thegamesdb(game_name, g, data)
                 meta.match_score = similarity(game_name, meta.name)
-                results.append(meta)
+                if _tgdb_same_game(game_name, meta.name, meta.match_score):
+                    results.append(meta)
             results.sort(key=lambda m: m.match_score, reverse=True)
             # Enrich the top candidate with wheel/snap/background from Games/Images.
             # fetch() and fetch_by_id() both call _merge_images; search() was missing
@@ -2044,6 +2160,390 @@ def _parse_steam(app_id: str, data: dict) -> GameMetadata:
     return meta
 
 
+# ─── LaunchBox ────────────────────────────────────────────────────────────────
+
+class LaunchBoxClient:
+    """LaunchBox Games Database, read from the local copy that
+    ``spindoctor launchbox-db update --apply`` keeps (see :mod:`spindoctor.launchbox`).
+
+    Lookups are local: no key, no request allowance, nothing cached by
+    :class:`MetadataCache`. Only the images ``fetch-media --apply``
+    downloads go over the network.
+    """
+
+    source_name = "launchbox"
+    _cache = None
+
+    def __init__(self, index_path: Optional[Path] = None):
+        from . import launchbox as lb
+
+        self._lb = lb
+        path = Path(index_path) if index_path else lb.LAUNCHBOX_DIR / lb.INDEX_NAME
+        try:
+            self._index = lb.LaunchBoxIndex(path)
+        except lb.LaunchBoxError as e:
+            raise MetadataError(str(e)) from e
+
+    def _platforms(self, system_name: str) -> list[str]:
+        return self._lb.platforms_for(system_name, self._index.platforms())
+
+    def _meta(self, game_name: str, row, score: float) -> GameMetadata:
+        lb = self._lb
+        prefs = lb.region_order(game_name)
+        region_rank = {r: i for i, r in enumerate(prefs)}
+        type_rank = {t: i for i, t in enumerate(lb.IMAGE_SLOTS)}
+        found: dict[str, list[tuple]] = {}
+        for n, img in enumerate(self._index.images(row["id"])):
+            slot = lb.IMAGE_SLOTS.get(img["type"])
+            if not slot:
+                continue
+            fname = img["file"]
+            found.setdefault(slot, []).append((
+                type_rank[img["type"]], region_rank.get(img["region"] or "", len(prefs)), n,
+                MediaCandidate(url=lb.IMAGE_BASE + quote(fname), region=img["region"] or "",
+                               format=Path(fname).suffix.lstrip(".").lower(),
+                               source_type=img["type"]),
+            ))
+        candidates = {slot: [c[-1] for c in sorted(items, key=lambda c: c[:3])]
+                      for slot, items in found.items()}
+        genres = [g.strip() for g in (row["genres"] or "").split(";") if g.strip()]
+        meta = GameMetadata(
+            name=row["name"],
+            manufacturer=row["developer"] or row["publisher"] or "",
+            year=(row["year"] or "")[:4],
+            genre=genres[0] if genres else "",
+            rating=row["esrb"] or "",
+            players=row["players"] or "",
+            source="launchbox",
+            source_id=str(row["id"]),
+            source_url=lb.GAME_PAGE + str(row["id"]),
+            match_score=score,
+        )
+        meta.media_candidates = candidates
+        for slot, cands in candidates.items():
+            setattr(meta, f"{slot}_url", cands[0].url)
+        return meta
+
+    def fetch_with_search(self, game_name: str, system_name: str,
+                          threshold: float = 0.80) -> list[GameMetadata]:
+        platforms = self._platforms(system_name)
+        key = self._lb.name_key(game_name)
+        if not platforms or not key:
+            return []
+        rows = self._index.exact(platforms, key)
+        if rows:
+            return [self._meta(game_name, r, 1.0) for r in rows[:5]]
+        return [self._meta(game_name, r, s) for r, s in self._index.fuzzy(platforms, key, threshold)]
+
+    def fetch(self, game_name: str, system_name: str) -> Optional[GameMetadata]:
+        results = self.fetch_with_search(game_name, system_name)
+        return results[0] if results else None
+
+    def search(self, game_name: str, system_name: str, max_results: int = 8) -> list[GameMetadata]:
+        return self.fetch_with_search(game_name, system_name, threshold=0.6)[:max_results]
+
+
+# ─── libretro thumbnails ──────────────────────────────────────────────────────
+
+class LibretroClient:
+    """libretro-thumbnails (see :mod:`spindoctor.libretro`): box art,
+    screenshots, title screens and, for some systems, logos, matched by the
+    No-Intro / Redump file name. No key, no request allowance, no metadata.
+    """
+
+    source_name = "libretro"
+    _cache = None
+
+    def __init__(self, session=None, cache_dir: Optional[Path] = None, ttl_days: int = 30,
+                 refresh: bool = False):
+        from . import libretro as lr
+
+        self._lr = lr
+        self._session = session or make_session()
+        self._listings = lr.ListingCache(self._session, cache_dir, ttl_days, refresh=refresh)
+
+    def _from_listing(self, listing, game_name: str, threshold: float) -> Optional[GameMetadata]:
+        lr = self._lr
+        found: dict[str, tuple] = {}
+        for folder, slot in lr.FOLDER_SLOTS.items():
+            hit = lr.best_stem(listing, folder, game_name, threshold)
+            if not hit:
+                continue
+            stem, score = hit
+            path, is_link = listing.files[folder][stem]
+            if is_link:
+                path = lr.resolve_link(self._session, listing.repo, listing.branch, path)
+                if not path:
+                    continue
+            found[slot] = (stem, score, folder, lr.raw_url(listing.repo, listing.branch, path))
+        return self._meta(listing.repo, found)
+
+    def _from_names(self, repo: str, game_name: str) -> Optional[GameMetadata]:
+        """No listing: check the exact file names, one HEAD request each."""
+        lr = self._lr
+        stem = lr.file_stem(game_name)
+        found: dict[str, tuple] = {}
+        for folder, slot in lr.FOLDER_SLOTS.items():
+            path = f"{folder}/{stem}.png"
+            if lr.exists(self._session, repo, lr.BRANCHES[0], path):
+                found[slot] = (stem, 1.0, folder, lr.raw_url(repo, lr.BRANCHES[0], path))
+        return self._meta(repo, found)
+
+    def _meta(self, repo: str, found: dict[str, tuple]) -> Optional[GameMetadata]:
+        if not found:
+            return None
+        stem, score = max(((f[0], f[1]) for f in found.values()), key=lambda f: f[1])
+        meta = GameMetadata(
+            name=stem, source="libretro", source_id=f"{repo}/{stem}",
+            source_url=self._lr.REPO_PAGE.format(repo=repo), match_score=score,
+        )
+        for slot, (_s, _score, folder, url) in found.items():
+            setattr(meta, f"{slot}_url", url)
+            meta.media_candidates[slot] = [MediaCandidate(url=url, source_type=folder, format="png")]
+        return meta
+
+    def fetch_with_search(self, game_name: str, system_name: str,
+                          threshold: float = 0.80) -> list[GameMetadata]:
+        for repo in self._lr.repos_for(system_name):
+            listing = self._listings.get(repo)
+            meta = (self._from_listing(listing, game_name, threshold) if listing is not None
+                    else self._from_names(repo, game_name))
+            if meta is not None:
+                return [meta]
+        return []
+
+    def fetch(self, game_name: str, system_name: str) -> Optional[GameMetadata]:
+        results = self.fetch_with_search(game_name, system_name)
+        return results[0] if results else None
+
+    def search(self, game_name: str, system_name: str, max_results: int = 8) -> list[GameMetadata]:
+        return self.fetch_with_search(game_name, system_name, threshold=0.6)[:max_results]
+
+
+# ─── ArcadeDB ─────────────────────────────────────────────────────────────────
+
+ARCADEDB_API = "https://adb.arcadeitalia.net/service_scraper.php"
+# MAME set names: what an arcade wheel's database names its games. Anything
+# else (a console's "Title (USA)") isn't sent, so console wheels cost nothing.
+_MAME_SET = re.compile(r"[a-z0-9_]{1,24}")
+
+# ArcadeDB field → HyperSpin media slot, best first.
+_ARCADEDB_SLOTS: tuple[tuple[str, str, str], ...] = (
+    ("video", "url_video_shortplay", "mp4"),
+    ("video", "url_video_shortplay_hd", "mp4"),
+    ("snap", "url_image_ingame", "png"),
+    ("title", "url_image_title", "png"),
+    ("artwork", "url_image_flyer", "png"),
+    ("artwork", "url_image_cabinet", "png"),
+)
+
+
+def _parse_arcadedb(row: dict) -> GameMetadata:
+    set_name = str(row.get("game_name") or "")
+    meta = GameMetadata(
+        name=str(row.get("title") or set_name),
+        manufacturer=str(row.get("manufacturer") or ""),
+        year=str(row.get("year") or "")[:4],
+        genre=str(row.get("genre") or ""),
+        players=str(row.get("players") or ""),
+        source="arcadedb",
+        source_id=set_name,
+        source_url=str(row.get("url") or ""),
+        match_score=1.0,                 # asked by exact set name
+    )
+    for slot, field_name, fmt in _ARCADEDB_SLOTS:
+        url = str(row.get(field_name) or "")
+        if not url:
+            continue
+        meta.media_candidates.setdefault(slot, []).append(
+            MediaCandidate(url=url, format=fmt, source_type=field_name[4:]))
+        if not getattr(meta, f"{slot}_url", ""):
+            setattr(meta, f"{slot}_url", url)
+    return meta
+
+
+class ArcadeDBClient(_FetchWithSearchMixin):
+    """ArcadeDB (adb.arcadeitalia.net): MAME games by set name.
+
+    No key. Gives a short gameplay video (SD, and HD as a second choice),
+    in-game, title, flyer and cabinet pictures, and title, maker, year,
+    genre and players. Only names shaped like MAME sets are asked.
+    """
+
+    source_name = "arcadedb"
+
+    def __init__(self, rate_limit: float = 1.0, cache: Optional["MetadataCache"] = None):
+        self._limiter = RateLimiter(rate_limit)
+        self._session = make_session()
+        self._cache = cache
+        # fetch_with_search() asks search() after a miss; both would send the
+        # same request, so the last answer is kept.
+        self._last: Optional[tuple[str, Optional[GameMetadata]]] = None
+
+    def fetch(self, game_name: str, system_name: str) -> Optional[GameMetadata]:
+        if not _MAME_SET.fullmatch(game_name or ""):
+            return None
+        if self._last is not None and self._last[0] == game_name:
+            return self._last[1]
+        self._limiter.wait()
+        params = {"ajax": "query_mame", "use_parent": "1", "game_name": game_name}
+        try:
+            resp = self._session.get(ARCADEDB_API, params=params, timeout=20)
+        except requests.RequestException as e:
+            _log_http("arcadedb.fetch", "GET", ARCADEDB_API, params, None, "", error=e)
+            raise MetadataError(f"ArcadeDB fetch failed: {e}") from e
+        _log_http("arcadedb.fetch", "GET", ARCADEDB_API, params,
+                  resp.status_code, resp.text or "")
+        if resp.status_code == 400:
+            # ArcadeDB answers "400 Bad Request" (an HTML page) for a set
+            # name it doesn't know, e.g. a wheel-only name like a Xbox port's.
+            self._last = (game_name, None)
+            return None
+        try:
+            resp.raise_for_status()
+            data = resp.json()
+        except (requests.RequestException, ValueError) as e:
+            raise MetadataError(_api_failure("ArcadeDB fetch failed", e, resp, params)) from e
+        rows = _as_dict(data).get("result") or []
+        row = next((r for r in rows if isinstance(r, dict)
+                    and str(r.get("game_name") or "") == game_name), None)
+        meta = None
+        if row:
+            with _parse_guard("ArcadeDB", game_name):
+                meta = _parse_arcadedb(row)
+        self._last = (game_name, meta)
+        return meta
+
+    def search(self, game_name: str, system_name: str) -> list[GameMetadata]:
+        meta = self.fetch(game_name, system_name)
+        return [meta] if meta else []
+
+
+# ─── several sources in turn ──────────────────────────────────────────────────
+
+# Every name `--source` and `default_metadata_source` accept; a comma list of
+# the single sources asks them in that order.
+SINGLE_SOURCES = ("screenscraper", "thegamesdb", "launchbox", "libretro", "arcadedb")
+SOURCE_ALIASES = ("auto", "both", "combined")
+_SOURCE_LABELS = {"screenscraper": "ScreenScraper", "thegamesdb": "TheGamesDB",
+                  "launchbox": "LaunchBox", "libretro": "libretro", "arcadedb": "ArcadeDB"}
+
+
+def parse_source_list(value: Optional[str]) -> list[str]:
+    """``"launchbox, thegamesdb"`` → ``["launchbox", "thegamesdb"]``.
+
+    Raises ``ValueError`` naming an unknown source, or an alias such as
+    ``both`` used inside a list.
+    """
+    parts = [p.strip().lower() for p in (value or "").split(",") if p.strip()]
+    if len(parts) <= 1:
+        # One name is passed on as it is: build_client treats an unknown
+        # single value as "auto", as it always has.
+        return parts
+    bad = [p for p in parts if p not in SINGLE_SOURCES]
+    if bad:
+        raise ValueError(
+            f"unknown source {bad[0]!r} in a list (use {', '.join(SINGLE_SOURCES)})"
+        )
+    return list(dict.fromkeys(parts))
+
+
+_MEDIA_SLOTS = ("wheel", "background", "artwork", "title", "snap", "fade",
+                "video", "trailer", "sound", "theme")
+_META_FIELDS = ("description", "manufacturer", "year", "genre", "rating", "players")
+
+
+class ChainedMetadataClient:
+    """Asks several sources in turn; later ones fill what earlier ones lack.
+
+    The first source whose best match clears the match threshold supplies
+    the game (else the first that found anything). Each later source with a
+    match above the threshold fills the media slots and metadata fields
+    still empty. When ``wanted_types`` is set (``fetch-media`` sets it to the
+    types a game is missing), sources after the first that has them all
+    aren't asked, so a quota-limited source last in the list is only used
+    for what the others don't have.
+    """
+
+    source_name = "chain"
+    _cache = None
+
+    def __init__(self, clients: list, names: Optional[list[str]] = None):
+        self.clients = list(clients)
+        self.names = list(names or [getattr(c, "source_name", "?") for c in self.clients])
+        self.wanted_types: Optional[set] = None
+
+    def _covered(self, meta: GameMetadata) -> bool:
+        wanted = self.wanted_types
+        return bool(wanted) and all(getattr(meta, f"{t}_url", "") for t in wanted)
+
+    @staticmethod
+    def _fill(base: GameMetadata, other: GameMetadata) -> None:
+        for slot in _MEDIA_SLOTS:
+            if not getattr(base, f"{slot}_url", "") and getattr(other, f"{slot}_url", ""):
+                setattr(base, f"{slot}_url", getattr(other, f"{slot}_url"))
+                cands = (other.media_candidates or {}).get(slot)
+                if cands:
+                    base.media_candidates[slot] = cands
+        for name in _META_FIELDS:
+            if not getattr(base, name, "") and getattr(other, name, ""):
+                setattr(base, name, getattr(other, name))
+
+    def _merge(self, found: list[list[GameMetadata]], threshold: float) -> GameMetadata:
+        import copy
+
+        tops = [rs[0] for rs in found]
+        good = [t for t in tops if t.match_score >= threshold]
+        chosen = good[0] if good else tops[0]
+        base = copy.deepcopy(chosen)
+        base.media_candidates = dict(base.media_candidates or {})
+        for top in tops:
+            if top is not chosen and top.match_score >= threshold:
+                self._fill(base, top)
+        return base
+
+    def fetch_with_search(self, game_name: str, system_name: str,
+                          threshold: float = 0.80) -> list[GameMetadata]:
+        found: list[list[GameMetadata]] = []
+        errors: list[str] = []
+        for name, client in zip(self.names, self.clients):
+            if found:
+                merged = self._merge(found, threshold)
+                if merged.match_score >= threshold and self._covered(merged):
+                    break
+            try:
+                results = client.fetch_with_search(game_name, system_name, threshold=threshold)
+            except MetadataError as e:
+                errors.append(f"{_SOURCE_LABELS.get(name, name)}: {e}")
+                continue
+            if results:
+                found.append(results)
+        if not found:
+            if errors:
+                raise MetadataError("; ".join(errors))
+            return []
+        base = self._merge(found, threshold)
+        others = [r for rs in found for r in rs
+                  if not (r.source_id == base.source_id and r.source == base.source)]
+        return [base] + others
+
+    def fetch(self, game_name: str, system_name: str) -> Optional[GameMetadata]:
+        results = self.fetch_with_search(game_name, system_name)
+        return results[0] if results else None
+
+    def search(self, game_name: str, system_name: str) -> list[GameMetadata]:
+        out: list[GameMetadata] = []
+        errors: list[str] = []
+        for name, client in zip(self.names, self.clients):
+            try:
+                out.extend(client.search(game_name, system_name))
+            except MetadataError as e:
+                errors.append(f"{_SOURCE_LABELS.get(name, name)}: {e}")
+        if not out and errors:
+            raise MetadataError("; ".join(errors))
+        return out
+
+
 class CombinedMetadataClient(_FetchWithSearchMixin):
     """ScreenScraper primary, TheGamesDB fills any slots SS missed.
 
@@ -2144,9 +2644,20 @@ def build_client(
     ``"both"``, and ``"auto"`` (the default) when both credential sets are
     present, return a :class:`CombinedMetadataClient` that queries
     ScreenScraper first and fills any gaps from TheGamesDB.  ``"auto"`` with
-    only one set configured uses that one.
+    only one set configured uses that one. ``"launchbox"`` reads the local
+    LaunchBox database. A comma list (``"launchbox,thegamesdb"``) returns a
+    :class:`ChainedMetadataClient` asking those sources in that order.
     """
     source = source or config.default_metadata_source
+    try:
+        chain = parse_source_list(source)
+    except ValueError as e:
+        raise MetadataError(f"--source: {e}") from e
+    if len(chain) > 1:
+        clients = [build_client(config, name, use_cache=use_cache) for name in chain]
+        return ChainedMetadataClient(clients, chain)
+    if chain:
+        source = chain[0]
     enabled = config.metadata_cache_enabled if use_cache is None else use_cache
     cache = build_metadata_cache(config) if enabled else None
 
@@ -2178,6 +2689,15 @@ def build_client(
 
     if source == "thegamesdb":
         return _make_tgdb()
+
+    if source == "launchbox":
+        return LaunchBoxClient()
+
+    if source == "libretro":
+        return LibretroClient(ttl_days=config.metadata_cache_ttl_days, refresh=not enabled)
+
+    if source == "arcadedb":
+        return ArcadeDBClient(cache=cache)
 
     if source in ("both", "combined"):
         return CombinedMetadataClient(_make_ss(), _make_tgdb(), cache=cache)
