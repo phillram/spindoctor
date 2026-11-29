@@ -201,6 +201,11 @@ PadKeys_Keys(x, y, b, pov) {	; stick 0-65535, button bits, D-pad in hundredths o
   test the timer also types into HyperSpin and the Pause menu.
 - **Filter by vendor.** Encoders and guns can show up as joysticks that don't rest in
   the middle, and would hold a direction down.
+- **With HidHide, this also finds the real pads.** The profile runs inside RocketLauncher,
+  which may be on HidHide's allow list ([PS4 pads](ps4-pads.md#each-pad-once-hidhide)).
+  This example presses the same keys for every pad, so the extra pads do no harm; to
+  tell player 1's pad from player 2's, read only DS4Windows' copies, as
+  [hold-to-fire turbo](#hold-to-fire-turbo) does.
 - **Turn the controller on before the game.** One turned on later may not be seen.
 - **Keep the names unique.** The functions and the label share the module's script with
   RocketLauncher's own.
@@ -209,6 +214,127 @@ Checked in ActiveGS and AppleWin with DualShock 4 controllers (DS4Windows runnin
 panel and a controller both worked in play, with this file plus three more buttons
 (AppleWin's window class is `APPLE2FRAME`). For N-Rage, `xInput=0` was also tried on
 the cabinet.
+
+### Hold-to-fire turbo
+
+Some emulators have turbo only as an on/off switch, as the real pad had
+([PC Engine in RetroArch](cabinet-architecture-reference.md#pc-engine-turbo-beetle-cores)).
+The same kind of key file can add turbo buttons that fire while held, and leave the
+main buttons as they are: a timer presses and lets go of the panel's own fire key
+while a spare button is held. The emulator needs no new bind, and the PS4 pads can
+use it too. This one gives each player two turbo buttons in RetroArch: player 1's
+spare `D` and `E` fire its `A` and `B` (buttons II and I), player 2's `J` and `K` fire
+`G` and `H`, and each pad's Square and Triangle do the same for its player:
+
+```autohotkey
+PceTurbo_Init() {
+	static started := PceTurbo_Init()	; runs once, when the script loads
+	SetTimer, PceTurbo_Poll, 15
+	Return 1
+}
+
+PceTurbo_Poll:
+	PceTurbo_Update()
+Return
+
+PceTurbo_Update() {
+	static ids := "", nextScan := 0
+	static onA := 0, nA := 0, onB := 0, nB := 0, onG := 0, nG := 0, onH := 0, nH := 0
+	front := WinActive("ahk_exe retroarch.exe")
+	pad1 := 0, pad2 := 0
+	If (front) {
+		If (A_TickCount >= nextScan) {
+			ids := PceTurbo_FindPads()
+			nextScan := A_TickCount + 10000
+		}
+		Loop, Parse, ids, |
+		{
+			If (A_Index = 1)
+				pad1 := PceTurbo_Buttons(A_LoopField)
+			Else If (A_Index = 2)
+				pad2 := PceTurbo_Buttons(A_LoopField)
+		}
+	}
+	PceTurbo_Fire("a", front && (GetKeyState("d", "P") || (pad1 & 1)), onA, nA)	; Square 1
+	PceTurbo_Fire("b", front && (GetKeyState("e", "P") || (pad1 & 8)), onB, nB)	; Triangle 8
+	PceTurbo_Fire("g", front && (GetKeyState("j", "P") || (pad2 & 1)), onG, nG)
+	PceTurbo_Fire("h", front && (GetKeyState("k", "P") || (pad2 & 8)), onH, nH)
+}
+
+PceTurbo_Fire(key, want, ByRef on, ByRef n) {	; while wanted: 2 ticks down, 2 up
+	If (want) {
+		If (!on) {
+			on := 1, n := 0
+			SendInput, {Blind}{%key% Down}
+			Return
+		}
+		n++
+		If (n = 2)
+			SendInput, {Blind}{%key% Up}
+		Else If (n >= 4) {
+			n := 0
+			SendInput, {Blind}{%key% Down}
+		}
+	} Else If (on) {
+		If (n < 2)
+			SendInput, {Blind}{%key% Up}
+		on := 0, n := 0
+	}
+}
+
+PceTurbo_FindPads() {	; DS4Windows' copies (054C:05C4) only, "2|3"
+	VarSetCapacity(caps, 404, 0)
+	found := ""
+	Loop, 16
+	{
+		id := A_Index - 1
+		If (DllCall("winmm\joyGetDevCapsA", "UInt", id, "Ptr", &caps, "UInt", 404) = 0 && NumGet(caps, 0, "UShort") = 0x54C && NumGet(caps, 2, "UShort") = 0x5C4)
+			found .= (found = "" ? "" : "|") . id
+	}
+	Return found
+}
+
+PceTurbo_Buttons(id) {	; button bits: Square 1, Cross 2, Circle 4, Triangle 8
+	If (id = "")
+		Return 0
+	VarSetCapacity(info, 52, 0)
+	NumPut(52, info, 0, "UInt")
+	NumPut(0xFF, info, 4, "UInt")
+	If (DllCall("winmm\joyGetPosEx", "UInt", id, "Ptr", &info) != 0)
+		Return 0
+	Return NumGet(info, 32, "UInt")
+}
+```
+
+- **Poll the buttons; don't make hotkeys of them.** `GetKeyState(key, "P")` needs no
+  hotkey, so RocketLauncher's menu navigation keys (the `Navigation_*_Key` lists in
+  `RocketLauncher.ini`; `D` is one on the cabinet checked) can't take one over, and
+  nothing is blocked.
+- **The turbo button's own key still reaches the emulator:** leave it unbound there
+  (`nul` in RetroArch's config).
+- **Fire the key the emulator already has** for the button, so the panel, the pad and
+  the turbo all feed one bind.
+- **Timing:** Windows runs a 15 ms timer about once per 60 Hz frame, so each shot is
+  about 2 frames down and 2 up, some 16 a second. Some games miss a press shorter than
+  2 frames; the Beetle cores' own turbo holds 2 frames for the same reason.
+- **Only while the emulator is in front** (`WinActive`), so a held button types nothing
+  into the frontend or RocketLauncher's Pause menu, and a held key is let go when the
+  emulator leaves the front.
+- **Prefix every name** (`PceTurbo_`): the profile shares the module's script, and a
+  name defined twice stops it loading.
+- **Read only DS4Windows' copies.** With HidHide, RocketLauncher is on the allow list,
+  and the profile runs inside it, so Windows' joystick list there also holds the real
+  pads (`054C:09CC`), before the copies. While DS4Windows reads them they report no
+  buttons, so a profile that takes the first two Sony pads as players 1 and 2 gets two
+  dead pads. Matching product `0x5C4` as well picks the copies; the first is player 1.
+- **The pad's own buttons reach the emulator too:** with RetroArch's DualShock 4
+  profile, Square and Triangle are RetroPad Y and X, which the PC Engine cores use as
+  turbo switches and 6-button buttons; their core remap file unbinds them.
+
+Checked in RetroArch 1.22.2 (Beetle PCE Fast) with the panel and two DualShock 4 pads
+(DS4Windows' copies, real pads hidden by HidHide): each player's turbo buttons fire
+while held on the panel and on the pads, and the main buttons stay normal. Before the
+product check, the pads did nothing: the profile had taken the two real pads.
 
 ## Emulator hotkeys and the encoder's shift button
 
