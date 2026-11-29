@@ -567,8 +567,18 @@ def unused_entries(config: Config, scope: WheelScope,
 
 # ── prune ─────────────────────────────────────────────────────────────────────
 
-def _validate_prune_databases(config: Config) -> None:
-    """Refuse destructive pruning from a missing or partially readable cabinet."""
+def _validate_prune_databases(config: Config) -> list[str]:
+    """Refuse destructive pruning from a missing or partially readable cabinet.
+
+    Two things HyperSpin itself accepts don't stop it. A Genre menu's ``All
+    Games`` entry is HyperSpin's own way back to the whole wheel and needs no
+    database. A wheel folder with no ``<System>.xml`` at all (a placeholder
+    wheel) shows no games, and :func:`wheel_scope` already skips it; it is
+    named in the returned warnings. A wheel whose games are MAME ROM names
+    still needs its list: its games are the very entries prune removes.
+    """
+    from .ledblinky_profiles import RocketLauncherIndex
+
     if not config.hyperspin_dir:
         raise ValueError("No wheel databases found: check hyperspin_dir.")
 
@@ -585,20 +595,43 @@ def _validate_prune_databases(config: Config) -> None:
         folders = {p.name.casefold(): p for p in config.databases_dir.iterdir() if p.is_dir()}
     except OSError as exc:
         raise ValueError(f"No wheel databases found under {config.databases_dir}.") from exc
+    rl = None
+    if config.rocketlauncher_dir and Path(config.rocketlauncher_dir).is_dir():
+        rl = RocketLauncherIndex(config)
+    warnings: list[str] = []
     for folder in folders.values():
-        menu = read_menu(folder / f"{folder.name}.xml")
+        main = folder / f"{folder.name}.xml"
         if folder.name.casefold() == "main menu":
-            for game in menu.iter("game"):
+            for game in read_menu(main).iter("game"):
                 name = (game.get("name") or "").strip()
                 if name and name.casefold() not in folders:
                     raise ValueError(f"Cannot safely prune: missing wheel database for {name}.")
             continue
-        files = {p.name.casefold(): p for p in folder.iterdir() if p.is_file()}
+        try:
+            files = {p.name.casefold(): p for p in folder.iterdir() if p.is_file()}
+        except OSError as exc:
+            raise ValueError(f"Cannot safely prune: unreadable wheel database folder {folder}: {exc}") from exc
+        if main.name.casefold() not in files:
+            if uses_mame_rom_names(folder.name, rl):
+                raise ValueError(
+                    f"Cannot safely prune: missing wheel database {main}. Its games are MAME ROM "
+                    "names, so prune can't tell their entries from unused ones. Restore it, or save "
+                    "it as an empty <menu></menu> if the wheel has no games."
+                )
+            warnings.append(f"{folder.name} has no {main.name}: counted as a wheel with no games.")
+            continue
+        read_menu(main)
         if "genre.xml" in files:
             for genre in read_menu(files["genre.xml"]).iter("game"):
                 name = (genre.get("name") or "").strip()
-                if name:
-                    read_menu(files.get(f"{name}.xml".casefold(), folder / f"{name}.xml"))
+                if not name:
+                    continue
+                path = files.get(f"{name}.xml".casefold())
+                if path is None and name.casefold() == "all games":
+                    # HyperSpin's own entry for the whole wheel: no file of its own.
+                    continue
+                read_menu(path or folder / f"{name}.xml")
+    return warnings
 
 
 @dataclass
@@ -642,7 +675,7 @@ def prune_entries(
             "ledblinky_dir not configured. Run: spindoctor config set ledblinky_dir <path>"
         )
     lb_dir = Path(config.ledblinky_dir)
-    _validate_prune_databases(config)
+    db_warnings = _validate_prune_databases(config)
     if scope is None:
         from .ledblinky import load_listxml_for_system
 
@@ -657,6 +690,7 @@ def prune_entries(
         )
     lib = library if library is not None else Library()
     result = PruneResult(dry_run=dry_run, databases=scope.databases, library_dir=lib.folder)
+    result.warnings.extend(db_warnings)
     result.controls_path = lb_dir / CONTROLS_INI_NAME
     result.colors_path = lb_dir / COLORS_INI_NAME
     keep = scope.keep()
