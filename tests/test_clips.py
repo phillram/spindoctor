@@ -377,6 +377,32 @@ def test_montage_command_joins_the_pieces_with_sound_for_each():
     assert cmd[-1] == "out.mp4" and "+faststart" in cmd
 
 
+def test_one_clip_shorter_than_its_part_gives_all_it_has(tmp_path, monkeypatch):
+    tools = clips.Tools("ffmpeg", "ffprobe")
+    monkeypatch.setattr(tools, "clip_info", lambda path: (5.0, True))
+    seen = []
+    monkeypatch.setattr(tools, "_make", lambda cmd, out, timeout: seen.append(cmd) or out)
+    tools.make_montage([tmp_path / "only.mp4"], tmp_path / "menu.mp4", seconds=22.5)
+    cmd = seen[0]
+    assert cmd[cmd.index("-t") + 1] == "5" and cmd[cmd.index("-ss") + 1] == "0"
+    # Two clips keep the asked length each, as before.
+    seen.clear()
+    tools.make_montage([tmp_path / "a.mp4", tmp_path / "b.mp4"], tmp_path / "menu.mp4", seconds=7.5)
+    assert [seen[0][i + 1] for i, a in enumerate(seen[0]) if a == "-t"] == ["7.5", "7.5"]
+
+
+def test_montage_parts_start_where_asked(tmp_path, monkeypatch):
+    tools = clips.Tools("ffmpeg", "ffprobe")
+    monkeypatch.setattr(tools, "clip_info", lambda path: (35.0, True))
+    seen = []
+    monkeypatch.setattr(tools, "_make", lambda cmd, out, timeout: seen.append(cmd) or out)
+    tools.make_montage([tmp_path / "a.mp4", tmp_path / "b.mp4"], tmp_path / "menu.mp4", seconds=7.5, start=22)
+    assert [seen[0][i + 1] for i, a in enumerate(seen[0]) if a == "-ss"] == ["22", "22"]
+    seen.clear()       # too late for a 35 s clip: its last 7.5 s
+    tools.make_montage([tmp_path / "a.mp4", tmp_path / "b.mp4"], tmp_path / "menu.mp4", seconds=7.5, start=40)
+    assert [seen[0][i + 1] for i, a in enumerate(seen[0]) if a == "-ss"] == ["27.5", "27.5"]
+
+
 @real
 def test_real_montage(tmp_path):
     tools = clips.Tools(_FFMPEG, shutil.which("ffprobe"))
