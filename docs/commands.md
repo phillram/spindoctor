@@ -451,7 +451,7 @@ Options: `--no-pclauncher`, `--overwrite-pclauncher`, `--no-interactive`, `--app
 
 Generate visual previews of a system's wheels / themes / media.
 
-Options: `--system/-s`, `--all`, `--output-dir/-o`, `--format`, `--columns`, `--include-missing`, `--game`, `--open`, `--help`.
+Options: `--system/-s`, `--all`, `--output-dir/-o`, `--format`, `--columns`, `--include-missing`, `--game`, `--open`, `--media-dir`, `--help`.
 
 
 ## `recent`
