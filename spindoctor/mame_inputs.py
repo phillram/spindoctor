@@ -128,7 +128,6 @@ local function dump()
 						else
 							line = line .. "\tD\tstd=" .. tokens(input, field, "standard")
 						end
-						if get(field, "toggle") then line = line .. "\ttoggle" end
 						if get(field, "enabled") == false then line = line .. "\toff" end
 						local kok, kind = pcall(function() return ioport:input_type_to_token(ftype, player) end)
 						if kok and kind ~= nil and kind ~= "" then line = line .. "\tkind=" .. clean(kind) end
@@ -237,7 +236,6 @@ class Control:
     player: int                   # 1-based
     analog: bool
     seqs: dict[str, str]          # "standard" / "increment" / "decrement" -> tokens
-    toggle: bool = False
     enabled: bool = True          # False: switched off by a dip switch (PORT_CONDITION)
     kind: str = ""                # e.g. "P1_PEDAL2", when MAME can name it (0.227+)
 
@@ -295,7 +293,7 @@ def parse_dump(text: str, game: str = "") -> Dump:
             tag=tag, name=name, type=kind, cls=cls, player=number, analog=parts[5] == "A",
             seqs={"standard": seqs.get("std", ""), "increment": seqs.get("inc", ""),
                   "decrement": seqs.get("dec", "")},
-            toggle="toggle" in flags, enabled="off" not in flags, kind=named))
+            enabled="off" not in flags, kind=named))
     return dump
 
 
@@ -574,7 +572,7 @@ class MameRunner:
 
     def __init__(self, exe: Path, rompaths: Optional[list[str]] = None,
                  work_parent: Optional[Path] = None, timeout: float = 60.0, keep: bool = False):
-        self.exe = Path(exe)
+        self.exe = Path(exe).resolve()
         self.folder = self.exe.parent
         self.extra_rompaths = list(rompaths or [])
         self.work_parent = work_parent
@@ -684,6 +682,8 @@ class MameRunner:
         dump = parse_dump(files[0].read_text(encoding="utf-8", errors="replace"), game)
         if not dump.complete:
             return RunResult(game, "incomplete list", dump)
+        if dump.error:
+            return RunResult(game, "plugin error", dump)
         if dump.controls and all(c.seqs.get("standard") == "?" for c in dump.controls):
             return RunResult(game, "no keys in the list (this MAME's Lua can't read them)", dump)
         return RunResult(game, "ok", dump)
