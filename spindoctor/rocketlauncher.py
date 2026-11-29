@@ -1328,18 +1328,22 @@ _VIDEO_EXTS: frozenset[str] = frozenset({".mp4", ".avi", ".flv", ".mkv"})
 
 
 def _database_game_names(hyperspin_dir: Path, system_name: str) -> Optional[set]:
-    """The casefolded game names in *system_name*'s HyperSpin database, or
+    """The casefolded media stems in *system_name*'s HyperSpin database, or
     None when there's no database or it can't be read."""
     from .database import find_database, load_database
+    from .genmedia import media_stem
+    from .rl_rom_paths import _raw_game_names
 
     databases = hyperspin_dir / "Databases"
     if find_database(system_name, databases) is None:
         return None
     try:
-        names = {name.casefold() for name in load_database(system_name, databases).games()}
+        raw = _raw_game_names(system_name, databases)
+        names = {media_stem(raw.get(name, name)).casefold()
+                 for name in load_database(system_name, databases).games()}
     except (OSError, ValueError):
         return None
-    return names or None
+    return names
 
 
 def fill_missing_themes(

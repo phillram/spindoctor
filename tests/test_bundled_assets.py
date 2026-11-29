@@ -341,6 +341,28 @@ class TestFillMissingThemes:
         themes = hs / "Media" / "Main Menu" / "Themes"
         assert sorted(p.name for p in themes.iterdir()) == ["Driving Games.zip", "nokia n-gage 2.0.zip"]
 
+    def test_an_empty_database_leaves_every_video_out(self, tmp_path):
+        hs = _hs_dir(tmp_path)
+        db = hs / "Databases" / "SNES" / "SNES.xml"
+        db.parent.mkdir(parents=True, exist_ok=True)
+        db.write_text("<menu/>", encoding="utf-8")
+        self._make_video(hs, "SNES", "Old Game")
+        assert fill_missing_themes(hs, "SNES", dry_run=False) == {"Old Game": "not_a_game"}
+        assert not (hs / "Media" / "SNES" / "Themes").exists()
+
+    @pytest.mark.parametrize("name, stem", [
+        ("Sample: Quest", "Sample Quest"),
+        ("Some Hack V2 ", "Some Hack V2 "),
+    ])
+    def test_games_use_their_hyperspin_media_names(self, tmp_path, name, stem):
+        hs = _hs_dir(tmp_path)
+        db = hs / "Databases" / "SNES" / "SNES.xml"
+        db.parent.mkdir(parents=True, exist_ok=True)
+        db.write_text(f'<menu><game name="{name}"/></menu>', encoding="utf-8")
+        self._make_video(hs, "SNES", stem)
+        assert fill_missing_themes(hs, "SNES", dry_run=False) == {stem: "installed"}
+        assert (hs / "Media" / "SNES" / "Themes" / f"{stem}.zip").is_file()
+
     def test_an_unreadable_database_leaves_every_video_counted(self, tmp_path):
         hs = _hs_dir(tmp_path)
         db = hs / "Databases" / "SNES" / "SNES.xml"
