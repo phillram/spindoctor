@@ -15,6 +15,42 @@ from spindoctor.config import Config
 
 INPUT_MAP = Path(__file__).resolve().parent.parent / "docs" / "reference" / "LEDBlinkyInputMap.xml"
 
+
+@pytest.mark.parametrize("game, expected", [
+    (" Other Game (USA) ", "Other_Game_(USA)"),
+    (' Tom & Jerry.com "Special" ', 'Tom_&_Jerry.com_"Special"'),
+    ("Game &amp; Watch", "Game_&amp;_Watch"),
+])
+def test_shared_group_name_keeps_xml_escaping_separate(game, expected):
+    from spindoctor import ledblinky as lb
+
+    assert lp.group_name is lb.game_group_name
+    assert lp.group_name(game) == expected
+
+
+@pytest.mark.parametrize("system, expected", [
+    ("mame", True),
+    ("HBMAME", True),
+    ("Super Nintendo", False),
+    ("MA&#77;E", False),
+    ("MAM&quot;E", False),
+])
+def test_shared_mame_name_preserves_raw_wheel_names(system, expected):
+    from spindoctor import ledblinky as lb
+
+    assert lp.is_mame_named is lb.is_mame_named
+    assert lp.is_mame_named(system) is expected
+    assert lb.is_mame_section(system) is expected
+
+
+def test_mame_section_unescapes_xml_attribute():
+    from spindoctor import ledblinky as lb
+
+    assert not lp.is_mame_named("MA&quot;ME")
+    assert lb.is_mame_section("MA&quot;ME") is False
+    assert lb.is_mame_section("MAME&amp;Arcade")
+
+
 ADMIN_P0 = """      <player number="0">
         <control name="CONTROL_JOY8WAY" voice="8-Way Joystick" primaryControl="1" alwaysActive="0" color="" inputCodes="" />
         <control name="UI_CANCEL" voice="" alwaysActive="1" color="Plum" inputCodes="KEYCODE_ESC" />
