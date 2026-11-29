@@ -372,9 +372,6 @@ class LaunchBoxIndex:
             return []
         return [(row, best[1]) for row in self._games(keys[best[0]], platforms)]
 
-    def by_id(self, gid: str) -> Optional[sqlite3.Row]:
-        return self._con.execute("SELECT * FROM games WHERE id = ?", (gid,)).fetchone()
-
     def images(self, gid: str) -> list[sqlite3.Row]:
         return self._con.execute(
             "SELECT type, file, region FROM images WHERE id = ? ORDER BY rowid", (gid,)
