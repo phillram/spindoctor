@@ -76,6 +76,91 @@ SYSTEM_MEDIA_DIR_MAP: dict[str, tuple[str, ...]] = {
 MAIN_MENU_DIR = "Main Menu"
 
 
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def _drop_damaged_png_chunks(data: bytes) -> Optional[bytes]:
+    """*data* without the optional PNG chunks whose checksum is wrong.
+
+    A source's PNG can be whole apart from a bad CRC on an optional
+    ("ancillary") chunk such as the colour profile (``iCCP``); LaunchBox's
+    logo for Final Fantasy Crystal Chronicles - Echoes of Time is one.
+    Pillow refuses the whole file for it. Those chunks only describe the
+    picture, so they can go. Returns None when nothing needs dropping or
+    the file isn't a PNG. Raises ValueError for a cut-short PNG or a damaged
+    required chunk (``IHDR``, ``IDAT``, …: upper-case first letter).
+
+    Pillow's ``ImageFile.LOAD_TRUNCATED_IMAGES`` would skip those checksums
+    too, but it is one process-wide switch that also lets cut-short files
+    through, and ``fetch-media`` downloads on several threads at once.
+    """
+    if not data.startswith(_PNG_SIGNATURE):
+        return None
+    import struct
+    import zlib
+
+    out = [_PNG_SIGNATURE]
+    dropped = False
+    pos = len(_PNG_SIGNATURE)
+    while pos < len(data):
+        if pos + 12 > len(data):
+            raise ValueError("truncated PNG chunk")
+        length, ctype = struct.unpack(">I4s", data[pos:pos + 8])
+        end = pos + 12 + length
+        if end > len(data):
+            raise ValueError("truncated PNG chunk")
+        crc = struct.unpack(">I", data[end - 4:end])[0]
+        if zlib.crc32(data[pos + 4:end - 4]) & 0xFFFFFFFF != crc:
+            if not ctype[0] & 0x20:   # required chunk: nothing to do
+                raise ValueError(f"damaged required PNG chunk: {ctype!r}")
+            dropped = True
+        else:
+            out.append(data[pos:end])
+        pos = end
+        if ctype == b"IEND":
+            if length:
+                raise ValueError("invalid PNG end chunk")
+            return b"".join(out) if dropped else None
+    raise ValueError("PNG has no complete end chunk")
+
+
+def _open_image(path: Path):
+    """Open *path* with Pillow, loaded, as ``(image, repaired_png_bytes)``.
+
+    *repaired_png_bytes* is the PNG without its damaged optional chunks
+    (:func:`_drop_damaged_png_chunks`), else None. Check every PNG chunk
+    before decoding: Pillow's load() ignores IDAT CRCs and a missing IEND.
+    Raises when the PNG is incomplete or the picture can't be decoded.
+    """
+    import io
+
+    from PIL import Image  # type: ignore[import]
+
+    data = path.read_bytes()
+    repaired = _drop_damaged_png_chunks(data)
+    img = Image.open(io.BytesIO(repaired if repaired is not None else data))
+    try:
+        img.load()
+        return img, repaired
+    except Exception:
+        img.close()
+        raise
+
+
+def _image_readable(path: Path) -> Optional[bool]:
+    """Whether Pillow can read *path* as a picture (None without Pillow)."""
+    try:
+        import PIL  # type: ignore[import]  # noqa: F401
+    except ImportError:
+        return None
+    try:
+        img, _repaired = _open_image(path)
+        img.close()
+        return True
+    except Exception:
+        return False
+
+
 def _convert_to_png_inplace(path: Path) -> None:
     """Convert *path* to real PNG bytes in-place when Pillow is available.
 
@@ -83,18 +168,27 @@ def _convert_to_png_inplace(path: Path) -> None:
     serves these as JPEG, so after downloading we need either actual PNG bytes
     or at minimum the .png extension (Windows GDI+ reads format from magic
     bytes, so JPEG content under a .png name works on the cabinet too, but
-    real PNG is cleaner and avoids any renderer edge-cases).
+    real PNG is cleaner and avoids any renderer edge-cases). A PNG that
+    Pillow reads only once its damaged optional chunks are dropped is
+    rewritten without them, so every later step (and the cabinet) reads it.
 
-    No-op when: Pillow is not installed, the file is already PNG, or any
-    error occurs during conversion (the JPEG-named-.png fallback still loads).
+    No-op when: Pillow is not installed, the file is already a sound PNG, or
+    any error occurs during conversion (the JPEG-named-.png fallback still
+    loads).
     """
     try:
-        from PIL import Image  # type: ignore[import]
+        from PIL import Image  # type: ignore[import]  # noqa: F401
     except ImportError:
         return
     try:
-        with Image.open(path) as img:
+        img, repaired = _open_image(path)
+        with img:
             if img.format == "PNG":
+                if repaired is not None:
+                    tmp = path.with_name(path.name + ".fix")
+                    tmp.write_bytes(repaired)
+                    os.replace(tmp, path)
+                    _log.info("Dropped damaged optional PNG chunks from %s", path)
                 return
             out = img.convert("RGBA") if img.mode in ("RGBA", "LA", "P") else img.convert("RGB")
             out.save(path, format="PNG")
@@ -159,19 +253,20 @@ def _fit_wheel_inplace(path: Path, box: tuple[int, int], max_enlarge: float = 2.
     pixels wide), so one wheel mixed thumbnails with logos far wider than the
     screen. The logo keeps its proportions and transparency; a small one is
     enlarged at most *max_enlarge* times. A logo on a solid background first
-    loses it (:func:`_clear_solid_background`). Returns whether the file
-    changed. No-op without Pillow, or on any error (the file stays as
-    downloaded).
+    loses it (:func:`_clear_solid_background`). A PNG Pillow reads only
+    without its damaged optional chunks (:func:`_open_image`) is fitted and
+    saved without them. Returns whether the file changed. No-op without
+    Pillow, or on any error (the file stays as downloaded).
     """
     try:
         from PIL import Image  # type: ignore[import]
     except ImportError:
         return False
     try:
-        with Image.open(path) as img:
-            img.load()
+        img, repaired = _open_image(path)
+        with img:
             rgba = img.convert("RGBA")
-        changed = False
+        changed = repaired is not None   # rewrite it without the damaged chunks
         clear = _clear_solid_background(rgba, box)
         if clear is not None:
             rgba = clear
@@ -908,6 +1003,21 @@ class MediaDownloader:
                         )
                 except OSError:
                     pass
+
+                # A picture Pillow can't read even without damaged optional
+                # chunks would sit in the slot unconverted and unfitted while
+                # counting as downloaded; fail it instead, before it replaces
+                # anything already there.
+                if dest.suffix == ".png" and _image_readable(part) is False:
+                    part.unlink(missing_ok=True)
+                    try:
+                        part_info.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    return DownloadResult(
+                        game_name=label, media_type=media_type, success=False,
+                        error="the downloaded file isn't a picture SpinDoctor can read",
+                    )
 
                 os.replace(part, dest)
                 try:

@@ -37,6 +37,15 @@ class _FakeResp:
         return None
 
 
+@pytest.fixture(autouse=True)
+def _placeholder_bytes_pass_the_picture_check(monkeypatch):
+    """These tests stream placeholder bytes (``b"\\x89PNG fake-content"``), not
+    pictures, to test resuming and renaming; the check that fails a download
+    Pillow can't read (tests/test_fetch_media_damaged_png.py) answers as if
+    Pillow weren't installed."""
+    monkeypatch.setattr("spindoctor.media._image_readable", lambda _path: None)
+
+
 def _make_downloader(tmp_path: Path) -> MediaDownloader:
     cfg = Config()
     cfg.hyperspin_dir = str(tmp_path)

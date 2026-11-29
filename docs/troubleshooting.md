@@ -30,6 +30,7 @@ command-specific; do not delete manifests to silence errors.
 | `update-db` wants to add files you keep off the wheel (a multi-disc game's Disc 2, a light-gun game listed on the gun wheel) | It adds every ROM file that has no entry. Add only the new games with `update-db --system <System> --game "<file name without extension>"` (repeat `--game` for more); a name that matches no file is reported and the command exits 1. Run it without `--apply` first to see the list. |
 | Main Menu XML parse error | Back up the file, fix malformed XML or restore a known-good version. Do not save an empty replacement over it. |
 | No ROMs found | Check extensions, system overrides and effective RocketLauncher `Rom_Path`, including shared/relative/multiple folders. |
+| Games added by `update-db` (or `add-pc-system`, `pc-rename`) show as "Pokemon Xd", "Warioware" or "Persona 3 Fes" | Older versions lowered every letter but the first of each word. A current release keeps the file name's own capitals. Entries made before stay as they are: correct their `<description>` in the wheel's XML, or remove them with `game remove` and run `update-db` again. |
 | ROMs launch but audit misses them | Use a current release; audit now honors configured RL ROM paths and game overrides. Confirm configuration points at that RL install. |
 | Content dupes have different sizes/SHA1s | Recognized NES/FDS/SNES ROM headers are ignored for content pairing. Wrapper equality is not required. |
 | After `update-db` the new games are at the bottom of an A-Z wheel, or the whole list changed (CRLF became LF, a new `<?xml …?>` line, `<genre/>` for `<genre></genre>`) | Older versions re-wrote the whole file when they added games. A current release writes each new `<game>` into the file as it is, in its own newline and indent style, at its A-Z place when the list is in A-Z order (a stray entry or two is allowed), and changes only `<lastlistupdate>` besides. A list in its own order gets new games at the end; `game sort` sorts it. Edits to existing entries (`fetch-meta`, `batch-edit`, `game remove`) still re-write the list. |
@@ -181,6 +182,12 @@ Logs redact some secrets, not all identifying data.
   --launchbox-platform "<platform>"` (LaunchBox's own spelling). Arcade wheels
   named by MAME set (`pacman`) don't match LaunchBox's titles. See
   [media sources](media-sources.md).
+- **LaunchBox gives a mod's or hack's details for the real game** (a 2018 year, an
+  unknown maker, "Not Rated"): LaunchBox files some mods under the game's own name
+  plus a tag, such as "Super Smash Bros. Melee (Slippi)", and the match key ignores
+  tags. Update SpinDoctor: when entries tie, the one whose title has no tag of its own
+  (then the older release) wins. If a wrong match is already written, fix those
+  fields or pin the right ID with `config game-override`, then refetch.
 - **`--source libretro` finds nothing:** the wheel may have no known repository
   (set one with `config system set "<wheel>" --libretro-system "<Maker> - <System>"`,
   as named at github.com/libretro-thumbnails), or the system may have no folder for
@@ -209,6 +216,7 @@ Logs redact some secrets, not all identifying data.
 | Steam trailer is very short/silent/truncated | Use a current release and compatible ffmpeg; inspect full duration and audio streams. HLS quality/segment failures can produce a seemingly successful short file; retry a supported lower quality if needed. |
 | Missing duration but playable file | Built-in header reader covers MP4/M4V/MOV; install ffprobe for other formats. |
 | Zero-byte “present” media | Current audit treats it as missing; fetch-media can re-download. Check failed/partial downloads. |
+| A downloaded logo stays huge, or `fetch-media` logged "PNG conversion failed … cannot identify image file" | The file is a PNG with a damaged optional chunk (a bad checksum on its colour profile, `iCCP`), which Pillow refuses whole. Current builds read it without the damaged chunks, save it without them and fit it as usual; a download that still can't be read as a picture counts as failed, and nothing is left in the slot. On an older build, run `fetch-media … --overwrite --apply` for that game again after updating. |
 | Local videos never play | Inspect `[video defaults] path=`. A redirect replaces the wheel's own Video folder, with no per-game fallback. |
 | Empty wheel despite valid RL ROMs | HyperSpin `roms_only` uses its own path/extensions; RL validation alone does not satisfy that filter. |
 | Game videos look stretched (too wide or too tall) | HyperSpin stretches a theme's 1024×768 layout to the screen, and with `forceaspect="both"` the video fills its `<video>` box whatever its own shape. Give the box the videos' shape on screen: `w` × (screen width ÷ 1024) : `h` × (screen height ÷ 768) = video width : height (on 1920×1080, `w` × 1.875 : `h` × 1.406). A basic full-screen box plays 4:3 videos at 16:9, and tall two-screen DS or 3DS clips very wide. A game with its own `Themes/<game>.zip` plays its video in that theme, not the wheel's `Default.zip`. One box can't fit videos of two shapes: give the games of the other shape their own copy of the theme, with a box of their shape. `doctor` (Theme video shape) lists the wheel themes that do this, judged by the games that use them, and per wheel the games whose own theme does. |
