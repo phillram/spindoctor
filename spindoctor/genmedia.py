@@ -557,13 +557,36 @@ def render_review(stage: Stage) -> str:
 Progress = Callable[[int, int, str], None]
 
 
+#: How ``make_wheel_pictures`` sizes the letters: "even" draws the titles of
+#: one wheel at one letter size, "each" every title as large as it fits.
+LETTER_SIZES = ("even", "each")
+
+
 def make_wheel_pictures(stage: Stage, jobs: list[DrawJob], *, style: str = titleart.DEFAULT_STYLE,
                         size: Optional[tuple[int, int]] = None, font: Optional[Path] = None,
                         config: Optional[Config] = None, progress: Optional[Progress] = None,
-                        colors=None, effect="style", glow_color=None) -> list[str]:
-    """Stage a picture for every job; returns what went wrong."""
+                        colors=None, effect="style", glow_color=None, letters: str = "even") -> list[str]:
+    """Stage a picture for every job; returns what went wrong.
+
+    *letters* "even" (the default) draws the titles of one wheel at one
+    letter size (:func:`titleart.even_letter`), so a wheel's drawn titles
+    look alike: on a real cabinet, "Goony" filled its picture while "House
+    M.D. - Episode 1 - Globetrotting" had letters a third as tall. "each"
+    draws every title as large as its picture allows."""
+    if letters not in LETTER_SIZES:
+        raise ValueError(f"letters must be one of {LETTER_SIZES}, not {letters!r}")
     sizes: dict[str, tuple[int, int]] = {}
+    even: dict[str, Optional[float]] = {}
     errors: list[str] = []
+
+    def size_of(system: str) -> tuple[int, int]:
+        if size is not None:
+            return size
+        if system not in sizes:
+            sizes[system] = (typical_size(config.media_dir / system / "Images" / "Wheel")
+                             if config is not None else titleart.DEFAULT_SIZE)
+        return sizes[system]
+
     for n, job in enumerate(jobs, 1):
         game = job.game
         if progress is not None:
@@ -574,11 +597,15 @@ def make_wheel_pictures(stage: Stage, jobs: list[DrawJob], *, style: str = title
             if job.source:
                 stage.add(item, source=job.source)
                 continue
-            if size is None and game.system not in sizes:
-                sizes[game.system] = (typical_size(config.media_dir / game.system / "Images" / "Wheel")
-                                      if config is not None else titleart.DEFAULT_SIZE)
-            stage.add(item, data=titleart.draw_title(game.title, style, size or sizes[game.system], font,
-                                                     colors=colors, effect=effect, glow_color=glow_color))
+            if letters == "even" and game.system not in even:
+                titles = [j.game.title for j in jobs if not j.source and j.game.system == game.system]
+                try:
+                    even[game.system] = titleart.even_letter(titles, size_of(game.system), font, style, effect)
+                except titleart.TitleArtError:
+                    even[game.system] = None    # a title can't be laid out: each is drawn on its own
+            stage.add(item, data=titleart.draw_title(game.title, style, size_of(game.system), font,
+                                                     colors=colors, effect=effect, glow_color=glow_color,
+                                                     letter=even.get(game.system)))
         except (OSError, titleart.TitleArtError) as exc:
             errors.append(f"{game.system} > {game.name}: {exc}")
     return errors
