@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **`media-scan` gives a file named exactly after a game to that game, also when another game's name differs from it only in a tag.** It looked names up with every `(...)` and `[...]` tag left out, and the first game in the wheel's list took that shortened name, so of two games such as "Dragon Quest Joshou (1991)" and "Dragon Quest Joshou (1995)", or a hack's "(PRG0)" and "(PRG1)" builds, a file named after the second was matched to the first with a score of 1.00: the dry run named the wrong slot, and `--apply` skipped the file as "duplicate target" (on a real cabinet, 8 of 810 scraped videos and logos, on two hack wheels and an X68000 wheel). A file whose name is a game's name, in any case, now matches that game; the tag-free and closest-name matches are used only when no game has that name. Covered by new tests in `tests/test_media_scan.py`.
+
 ## [3.6.0] - 2026-11-29
 
 Emulator settings and LEDBlinky release. New `boot-intros` turns console start-up logos on or off across emulators, `ledblinky profiles` reads keys from many more emulators, `update-db --game` adds only named games, and `fetch-media`, TheGamesDB, ScreenScraper and LaunchBox lookups get fixes.
