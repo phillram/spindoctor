@@ -7,17 +7,22 @@ comments and doctypes. Both parsers preserve comments inside the root.
 """
 from __future__ import annotations
 
+import html
 import os
+import re
 import shutil
 import tempfile
 import warnings
 import xml.etree.ElementTree as ET
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterator, Optional
+from xml.sax.saxutils import escape as _xml_escape
 
 from ._compat import et_indent
+from ._text import read_windows_text_with_encoding
 from ._utils import atomic_write_bytes as _atomic_write_bytes, export_safe_stem, resolve_atomic_tmp_dir, unique_path
 
 # lxml is imported lazily so PyInstaller can exclude it from the lightweight
@@ -158,6 +163,11 @@ class HyperspinDatabase:
         # but saving would update one element and leave the other unchanged.
         self._duplicate_names: set[str] = set()
         self._shadowed_elements: list[Any] = []
+        # What the file held when loaded: its game names in file order and
+        # each entry's values, so a save that only adds games can leave the
+        # rest of the file as it is (_save_additions_in_place).
+        self._loaded_order: list[str] = []
+        self._loaded_keys: dict[str, tuple] = {}
 
     # ── load ───────────────────────────────────────────────────────────────────
 
@@ -166,6 +176,8 @@ class HyperspinDatabase:
         self._game_elements.clear()
         self._duplicate_names.clear()
         self._shadowed_elements.clear()
+        self._loaded_order = []
+        self._loaded_keys = {}
         self._tree = self._root = None
         self._loaded = False
         if not self.xml_path.exists():
@@ -221,6 +233,8 @@ class HyperspinDatabase:
                                   if LET is not None else ET.tostring(game_el, encoding="unicode")),
                 )
                 self._game_elements[name] = game_el
+                self._loaded_order.append(name)
+                self._loaded_keys[name] = _entry_key(self._games[name])
         except ET.ParseError as e:
             raise ValueError(f"Failed to parse {self.xml_path}: {e}") from e
         except Exception as e:  # noqa: BLE001 - re-raise non-parse errors
@@ -393,12 +407,64 @@ class HyperspinDatabase:
         # In-place merge path: an original tree exists, so update it so that
         # comments / unknown elements are preserved.
         if self._tree is not None and self._root is not None:
+            if self._save_additions_in_place(target, tmp_dir=tmp_dir):
+                return target
             self._merge_into_tree()
             self._write_tree(target, tmp_dir=tmp_dir)
         else:
             self._write_fresh(target, tmp_dir=tmp_dir)
 
         return target
+
+    def _save_additions_in_place(self, target: Path,
+                                 tmp_dir: Optional[Path] = None) -> bool:
+        """Write new games into the file's own text when nothing else changed.
+
+        Re-serialising the tree re-indents every entry, turns CRLF into LF,
+        rewrites the XML declaration and collapses ``<genre></genre>`` to
+        ``<genre/>``. When the only edits are added games (``update-db``),
+        each new ``<game>`` block goes into the original text instead, in
+        the file's newline and indent style, at its A-Z place when the list
+        is in A-Z order (else at the end, as before), and ``<lastlistupdate>``
+        changes in place. Everything else stays byte for byte.
+
+        Returns False, having written nothing, when an existing entry was
+        changed, removed or moved, or the text can't be followed safely; the
+        caller then rewrites the tree as before.
+        """
+        if self._enabled_as_attribute or self._preserve_order or not self._loaded_order:
+            return False
+        games = self._games
+        if any(name not in games or _entry_key(games[name]) != key
+               for name, key in self._loaded_keys.items()):
+            return False
+        if [n for n in games if n in self._loaded_keys] != self._loaded_order:
+            return False
+        added = [g for n, g in games.items() if n not in self._loaded_keys]
+        if any(g.extra_attrs or g.xml_template for g in added):
+            return False
+        try:
+            text, encoding = read_windows_text_with_encoding(self.xml_path)
+        except (OSError, UnicodeDecodeError):
+            return False
+        if encoding in ("utf-8", "utf-8-sig") and any(not g.name.isascii() or
+                                                       not (g.description or "").isascii()
+                                                       for g in added):
+            declared = _DECLARED_ENCODING.search(text[:200])
+            if declared and declared.group(1).lower().replace("_", "-") not in ("utf-8", "utf8"):
+                return False
+        existing = [games[n] for n in self._loaded_order]
+        edited = _insert_game_blocks(text, existing, added)
+        if edited is None:
+            return False
+        try:
+            payload = edited.encode(encoding, errors="surrogateescape")
+        except UnicodeEncodeError:
+            return False
+        _atomic_write_bytes(target, payload, tmp_dir=tmp_dir)
+        if Path(target) == Path(self.xml_path):
+            self.load()
+        return True
 
     # Update the existing tree in place to match self._games.
     def _merge_into_tree(self) -> None:
@@ -755,3 +821,183 @@ def _read_enabled(game_el, enabled_as_attribute: bool) -> str:
     if attr:
         return "No" if attr.lower() in ("false", "no", "0", "off") else "Yes"
     return "Yes"
+
+
+# ─── adding games without rewriting the list ──────────────────────────────────
+
+def _entry_key(game: "GameEntry") -> tuple:
+    """Everything a save writes for *game*, to tell whether it was edited."""
+    return (game.name, game.description, game.cloneof, game.crc, game.manufacturer,
+            game.year, game.genre, game.rating, game.players, game.enabled,
+            tuple(sorted((game.extra_attrs or {}).items())))
+
+
+_DECLARED_ENCODING = re.compile(r"""<\?xml[^>]*\bencoding\s*=\s*["']([^"']+)["']""")
+# Comments, CDATA and processing instructions, blanked out (same length) so a
+# commented-out <game> is never taken for a real one.
+_XML_NOT_MARKUP = re.compile(r"<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>", re.S)
+_GAME_START_TAG = re.compile(r"""<game(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>""")
+_GAME_END_TAG = re.compile(r"</game\s*>")
+_NAME_ATTR = re.compile(r"""\sname\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+_LAST_LIST_UPDATE = re.compile(r"(<lastlistupdate(?:\s[^>]*)?>)([^<]*)(</lastlistupdate\s*>)")
+_SORT_ARTICLES = ("the ", "a ", "an ")
+
+
+def _wheel_sort_key(value: str) -> str:
+    """The key ``game sort`` orders a wheel by: lower case, leading article dropped."""
+    lower = value.lower()
+    for article in _SORT_ARTICLES:
+        if lower.startswith(article):
+            return lower[len(article):]
+    return lower
+
+
+def _longest_az_run(keys: list[str]) -> list[int]:
+    """Indices of a longest A-Z (non-decreasing) run through *keys*, in order."""
+    tails: list[int] = []      # tails[k]: last index of the best run of length k + 1
+    tail_keys: list[str] = []
+    prev = [-1] * len(keys)
+    for i, key in enumerate(keys):
+        j = bisect_right(tail_keys, key)
+        if j:
+            prev[i] = tails[j - 1]
+        if j == len(tails):
+            tails.append(i)
+            tail_keys.append(key)
+        else:
+            tails[j] = i
+            tail_keys[j] = key
+    run = []
+    i = tails[-1] if tails else -1
+    while i != -1:
+        run.append(i)
+        i = prev[i]
+    return run[::-1]
+
+
+def _game_spans(text: str) -> Optional[list[tuple[int, int, str]]]:
+    """(start, end, name) of each top-level ``<game>`` element in *text*."""
+    masked = _XML_NOT_MARKUP.sub(lambda m: " " * len(m.group(0)), text)
+    spans = []
+    pos = 0
+    for m in _GAME_START_TAG.finditer(masked):
+        if m.start() < pos:
+            continue
+        if m.group(0).endswith("/>"):
+            end = m.end()
+        else:
+            close = _GAME_END_TAG.search(masked, m.end())
+            if close is None:
+                return None
+            end = close.end()
+        named = _NAME_ATTR.search(m.group(0))
+        name = ""
+        if named:
+            raw = named.group(1) if named.group(1) is not None else named.group(2)
+            name = html.unescape(raw).strip()
+        spans.append((m.start(), end, name))
+        pos = end
+    return spans
+
+
+def _own_line_start(text: str, index: int) -> Optional[int]:
+    """Start of *index*'s line when only spaces or tabs come before it there."""
+    start = text.rfind("\n", 0, index) + 1
+    return start if text[start:index].strip(" \t") == "" else None
+
+
+def _game_block(game: "GameEntry", indent: str, child: str, nl: str,
+                multiline: bool) -> str:
+    """A new ``<game>`` element, fields as ``_update_game_element`` writes them."""
+    parts = []
+    for field_name in _FIELD_ORDER:
+        value = getattr(game, field_name, "") or ""
+        if field_name == "description" and not value:
+            value = game.name
+        if field_name == "enabled" and not value:
+            value = "Yes"
+        if field_name == "players" and not value:
+            continue
+        parts.append(f"<{field_name}>{_xml_escape(value)}</{field_name}>")
+    head = '<game name="{}">'.format(_xml_escape(game.name, {'"': "&quot;"}))
+    if not multiline:
+        return head + "".join(parts) + "</game>"
+    return head + "".join(nl + child + p for p in parts) + nl + indent + "</game>"
+
+
+def _insert_game_blocks(text: str, existing: list["GameEntry"],
+                        added: list["GameEntry"]) -> Optional[str]:
+    """Return *text* with *added* written in, or None if its layout can't be followed.
+
+    *existing* are the file's games in file order; the text must hold exactly
+    those, each starting its own line.
+    """
+    spans = _game_spans(text)
+    if spans is None or [s[2] for s in spans if s[2]] != [g.name for g in existing]:
+        return None
+    if any(not name for _start, _end, name in spans):
+        return None
+    first_start, first_end, _name = spans[0]
+    if _own_line_start(text, first_start) is None:
+        return None
+    indent = text[_own_line_start(text, first_start):first_start]
+    sample = text[first_start:first_end]
+    if "\r\n" in sample or ("\n" not in sample and "\r\n" in text):
+        nl = "\r\n"
+    else:
+        nl = "\n"
+    multiline = "\n" in sample
+    child = None
+    if multiline:
+        inner = re.search(r"\n([ \t]*)<(?!/game)", sample)
+        child = inner.group(1) if inner else None
+    if child is None:
+        child = indent + ("\t" if indent.startswith("\t") else "  ")
+
+    # A-Z place when the list is in A-Z order, by title or else by ROM name.
+    # Real lists often have a stray entry or two (another tool's sort, a game
+    # added at the end by hand), so the order is read from the longest A-Z
+    # run through the list, and the list counts as A-Z when at most 1 entry in
+    # 20 is off it. New games go next to the run's entries; a list that isn't
+    # A-Z gets them at the end, as before.
+    after_last = len(spans) - 1
+    placed: dict[tuple[str, int], list["GameEntry"]] = {}
+    best = None
+    for field_name in ("description", "name"):
+        keys = [_wheel_sort_key(getattr(g, field_name) or g.name) for g in existing]
+        run = _longest_az_run(keys)
+        if len(keys) - len(run) <= len(keys) // 20 and (best is None or len(run) > len(best[2])):
+            best = (field_name, keys, run)
+    if best is None:
+        placed[("after", after_last)] = list(added)
+    else:
+        field_name, keys, run = best
+        run_keys = [keys[i] for i in run]
+
+        def new_key(g):
+            return _wheel_sort_key(getattr(g, field_name) or g.name)
+
+        for game in sorted(added, key=new_key):
+            j = bisect_right(run_keys, new_key(game))
+            spot = ("before", run[j]) if j < len(run) else ("after", run[-1])
+            placed.setdefault(spot, []).append(game)
+
+    edits = []  # (start, end, replacement), none overlapping
+    for (where, idx), games in placed.items():
+        blocks = [_game_block(g, indent, child, nl, multiline) for g in games]
+        if where == "before":
+            at = _own_line_start(text, spans[idx][0])
+            if at is None:
+                return None
+            edits.append((at, at, "".join(indent + b + nl for b in blocks)))
+        else:
+            at = spans[idx][1]
+            edits.append((at, at, "".join(nl + indent + b for b in blocks)))
+    # The header comes before the first game, so before every insertion.
+    head = _XML_NOT_MARKUP.sub(lambda m: " " * len(m.group(0)), text[:first_start])
+    stamp = _LAST_LIST_UPDATE.search(head)
+    if stamp is not None:
+        edits.append((stamp.start(2), stamp.end(2), datetime.now().strftime("%Y-%m-%d")))
+    for start, end, replacement in sorted(edits, key=lambda e: e[0], reverse=True):
+        text = text[:start] + replacement + text[end:]
+    return text
