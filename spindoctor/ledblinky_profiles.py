@@ -1029,12 +1029,16 @@ def cxbxr_keymap(folder: Path) -> Optional[Keymap]:
     if not keyboard:
         return None
     km = Keymap(source="Cxbx-R settings.ini", labels=dict(_XBOX_LABELS), system_actions={"Back"})
+    ports = {player: sections.get(f"input-port-{player - 1}", {}).get("ProfileName", "").strip().strip('"')
+             for player in (1, 2)}
+    reserved = {p for p in ports.values() if p in keyboard}
     used: list[str] = []
     for player in (1, 2):
-        port = sections.get(f"input-port-{player - 1}", {}).get("ProfileName", "").strip().strip('"')
-        pick = port if port in keyboard and port not in used else next((p for p in keyboard if p not in used), None)
+        port = ports[player]
+        pick = port if port in keyboard else next(
+            (p for p in keyboard if p not in used and p not in reserved), None)
         if pick is None:
-            break
+            continue
         used.append(pick)
         for button in _XBOX_LABELS:
             _add_key(km, (player, button), key_from_dinput_name(profiles[pick].get(button, "")))
@@ -2827,6 +2831,10 @@ class ProfileBuilder:
         full, cut = emu_key(system), system_key(system)
         emus = self.doc.emulators()
         if full == cut or full not in emus:
+            return
+        # A second dotted wheel can legitimately reach this name (A.B.C
+        # uses A.B). It is not a stale section belonging to wheel A.B.
+        if any(system_key(w.name) == full for w in load_db(self.config, "Main Menu") or []):
             return
         old_name = _unescape(re.search(r'emuname="([^"]*)"', emus[full]).group(1))
         if cut in emus:
