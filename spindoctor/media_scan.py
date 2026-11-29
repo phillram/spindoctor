@@ -245,7 +245,16 @@ def match_to_database(
     standins = PlaceholderIndex()
 
     db = load_database(system_name, config.databases_dir)
-    candidates = [(name, normalize(name)) for name in db.games()]
+    games = db.games()
+    names = list(games)
+    candidates = [(name, normalize(name)) for name in names]
+    # A file named after a game is that game.  normalize() drops every (...)
+    # and [...] tag, so games that differ only in one ("Game (1991)" and
+    # "Game (1995)", a hack's "(PRG0)" and "(PRG1)") share a normalized key,
+    # and the first would take the other's file too.
+    by_name: dict[str, str] = {}
+    for name in names:
+        by_name.setdefault(name.casefold(), name)
     exact = {}
     for candidate, normalized in candidates:
         exact.setdefault(normalized, candidate)
@@ -266,7 +275,10 @@ def match_to_database(
         stem = f.path.stem
         if stem not in matches:
             normalized = normalize(stem)
-            if normalized in exact and threshold <= 1.0:
+            named = stem if stem in games else by_name.get(stem.casefold())
+            if named is not None and threshold <= 1.0:
+                matches[stem] = (named, 1.0)
+            elif normalized in exact and threshold <= 1.0:
                 matches[stem] = (exact[normalized], 1.0)
             else:
                 matches[stem] = _find_best_normalized_match(normalized, candidates, threshold=threshold)
