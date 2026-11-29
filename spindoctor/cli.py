@@ -11630,9 +11630,9 @@ def ledblinky_colors_randomize(seed, apply_changes, no_backup, verbose):
 @ledblinky_colors_group.command("unify")
 @click.option("--color", "color", required=True, metavar="COLOR",
               help="A Color-RGB.ini color name (see 'ledblinky colors list').")
-@click.option("--system", "-s", default=None, metavar="WHEEL",
-              help="Only this wheel, named as the Main Menu shows it "
-                   "(default: every wheel).")
+@_single_system_option("--system", "-s", default=None, metavar="WHEEL",
+                       help="Only this wheel, named as the Main Menu shows it "
+                            "(default: every wheel).")
 @click.option("--game", "games", multiple=True, metavar="GAME",
               help="Only this game, named as the wheel's database lists it. "
                    "Repeat for more games. Needs --system.")
