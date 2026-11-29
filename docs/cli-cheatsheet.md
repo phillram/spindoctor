@@ -22,6 +22,7 @@ spindoctor find-misplaced
 spindoctor find-orphan-media
 spindoctor check-discs --all
 spindoctor check-archive-ext
+spindoctor mame-inputs --wheel "Driving Games" --report D:\Reports\mame-keys.csv
 spindoctor verify --system MAME --dat D:\DATs\MAME.dat
 spindoctor stats
 spindoctor preview --all --output-dir D:\Preview --open
@@ -63,6 +64,7 @@ move it into place with `mainmenu reorder`.
 
 ```text
 spindoctor update-db --system MAME
+spindoctor update-db --system "Sony Playstation 2" --game "Okami (USA)" --apply
 spindoctor fetch-meta --system MAME --auto-best
 spindoctor fetch-media --system MAME --types wheel,background,video
 spindoctor fetch-steam-media --system "PC Games" --game Hades --steam-id 1145360
