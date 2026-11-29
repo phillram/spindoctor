@@ -34,6 +34,7 @@ from typing import Callable, Optional
 from . import _testrun, clips, gametest
 from .config import Config
 from .genmedia import GameState, Stage, WheelState, matching
+from .not_games import NotGames
 from .rl_rom_paths import _raw_game_names, _RomLookup
 
 KIND = "capture"                # gametest run kind, in run.json
@@ -189,6 +190,7 @@ class CapturePlan:
     states: dict[tuple[str, str], GameState]    # (system, game) -> what it has
     left_hidden: int = 0
     problems: list[tuple[str, str]] = field(default_factory=list)   # (wheel, why nothing is recorded)
+    not_games: list[tuple[str, str, str]] = field(default_factory=list)  # (wheel, title, why): never launched
 
     @property
     def games(self) -> int:
@@ -210,8 +212,11 @@ def plan_capture(config: Config, states: list[WheelState], *, patterns=(), count
     """The games to record: those with no video (a still doesn't count as
     one), or with neither when only stills are wanted, games with nothing
     first.  *patterns* names games, which may then also be clones that play
-    their parent's video; *count* takes the first that can be launched."""
+    their parent's video; *count* takes the first that can be launched.
+    Entries that aren't games (:mod:`spindoctor.not_games`: Shut Down
+    Cabinet and the like) are listed in ``not_games`` and never planned."""
     look = _RomLookup(Path(config.rocketlauncher_dir))
+    nag = NotGames(look)
     out = CapturePlan(gametest.Plan(), {})
     ready = 0
     named = any(p.strip() for p in patterns)
@@ -227,6 +232,10 @@ def plan_capture(config: Config, states: list[WheelState], *, patterns=(), count
         picked = []
         for game in matching(state.games, patterns):
             if not (wants(game, video, overwrite) or (named and game.video == "parent")):
+                continue
+            why = nag.why(state.system, game.name, game.title)
+            if why:
+                out.not_games.append((state.system, game.title or game.name, why))
                 continue
             if game.hidden and not show_hidden:
                 out.left_hidden += 1
@@ -624,8 +633,10 @@ def resumed_settings(info: dict) -> CaptureSettings:
 
 
 def resumed_plan(config: Config, run_dir: Path, states: list[WheelState]) -> CapturePlan:
-    """The games of a run that didn't finish; ``run_plan`` skips the done ones."""
+    """The games of a run that didn't finish; ``run_plan`` skips the done ones
+    (and entries that aren't games, which an older version may have planned)."""
     plan = gametest.plan_from_rows(gametest.read_csv(run_dir / "plan.csv"))
+    gametest.skip_not_games(config, plan)
     games = {(s.system, g.name): g for s in states for g in s.games}
     return CapturePlan(plan, {(g.system, g.game): games[(g.system, g.game)] for g in plan.games
                               if (g.system, g.game) in games})

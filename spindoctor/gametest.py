@@ -253,9 +253,12 @@ def pick_games(
     the ones that can't launch say why.  Random picks (``count`` in total,
     ``per_system`` per wheel) only draw from games that can launch, as the
     PowerShell tester's Quick mode did.  Without ``--system`` a genre or game
-    pattern searches every wheel."""
+    pattern searches every wheel.  Entries that aren't games
+    (:mod:`spindoctor.not_games`: Shut Down Cabinet and the like) are never
+    launched, even on a wheel that is named."""
     from ._wheels import synthetic_names
     from .edit import genre_matches
+    from .not_games import NotGames, not_a_game
 
     systems = list(systems or [])
     genres = [g for g in (genres or []) if g.strip()]
@@ -270,6 +273,7 @@ def pick_games(
         per_system = config.test_per_system
     rng = random.Random(seed)
     look = _RomLookup(Path(config.rocketlauncher_dir))
+    nag = NotGames(look)
     synthetic = {s.lower() for s in synthetic_names(config)} if config.test_skip_custom_wheels else set()
     skip_list = {s.strip().lower() for s in config.test_skip_systems}
 
@@ -308,8 +312,11 @@ def pick_games(
         for e in entries:
             emu, problem, fix = check_game(look, system, e.name, raw, overrides)
             item = PlannedGame(system, e.name, e.description or "", e.genre or "", emu, problem, fix)
-            if (not problem and config.test_skip_pclauncher and not chosen
-                    and emu.lower() == "pclauncher"):
+            why = nag.why(system, e.name, e.description or "")
+            if why:
+                item.reason, item.fix = not_a_game(why), ""
+            elif (not problem and config.test_skip_pclauncher and not chosen
+                  and emu.lower() == "pclauncher"):
                 item.reason = "uses PCLauncher (test_skip_pclauncher)"
             checked.append(item)
         if all_games or (patterns and count is None and per_system is None):
@@ -1081,6 +1088,18 @@ def plan_from_rows(rows: list[dict]) -> Plan:
                                    r.get("Fix", ""), r.get("Doctor", "")) for r in rows])
 
 
+def skip_not_games(config: Config, plan: Plan, look: Optional[_RomLookup] = None) -> None:
+    """Give every entry of *plan* that would launch but isn't a game
+    (:mod:`spindoctor.not_games`) its reason, so it is never launched."""
+    from .not_games import NotGames, not_a_game
+
+    nag = NotGames(look or _RomLookup(Path(config.rocketlauncher_dir)))
+    for g in plan.games:
+        why = nag.why(g.system, g.game, g.description) if g.launch else ""
+        if why:
+            g.reason, g.fix = not_a_game(why), ""
+
+
 def recheck(config: Config, items: list[tuple[str, str]]) -> Plan:
     """A plan for these ``(system, game)`` pairs (``--only-failed``), each
     checked again by :func:`check_game`."""
@@ -1094,6 +1113,7 @@ def recheck(config: Config, items: list[tuple[str, str]]) -> Plan:
         emu, problem, fix = check_game(look, system, game, _raw_game_names(system, config.databases_dir))
         plan.games.append(PlannedGame(system, game, e.description if e else "", e.genre if e else "",
                                       emu, problem, fix))
+    skip_not_games(config, plan, look)
     from .gametest_notes import add_notes
 
     add_notes(config, plan.games, look)
@@ -1158,9 +1178,14 @@ def run_plan(
 
     *runner_class* launches the games, and *kind* and *run_info* go into
     ``run.json``, for runs that do more than judge them
-    (:mod:`spindoctor.gamecapture`)."""
+    (:mod:`spindoctor.gamecapture`).
+
+    An entry that isn't a game (:mod:`spindoctor.not_games`) is never
+    launched, whatever the plan says: one from a run planned by an older
+    version is skipped too."""
     from . import gametest_cleanup, gametest_hyperspin
     rl_dir = Path(config.rocketlauncher_dir)
+    skip_not_games(config, plan)
     resumed = run_dir is not None
     if run_dir is None:
         run_dir = new_run_dir(_testrun.tests_dir(config))
