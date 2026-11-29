@@ -336,6 +336,33 @@ def test_copy_that_changes_nothing_is_not_kept(config, cab):
     assert "Other_Game_(USA)" not in _xml(cab)
 
 
+def test_unify_does_not_keep_noop_clone_when_another_game_changes(config, cab):
+    lb.unify_colors(config, "Cyan", system=SNES, dry_run=False, backup=False)
+    lb.unify_colors(config, "Red", system=SNES, games=["Some Game (USA)"],
+                    dry_run=False, backup=False)
+    result = lb.unify_colors(
+        config, "Cyan", system=SNES, games=["Some Game (USA)", "Other Game (USA)"],
+        dry_run=False, backup=False,
+    )
+    assert result.xml_controls_changed > 0
+    assert result.xml_groups_added == 0
+    assert "Other_Game_(USA)" not in _xml(cab)
+
+
+def test_admin_set_does_not_keep_noop_clone_when_another_game_changes(config, cab):
+    lb.set_admin_led_controls(
+        config, {"exit": "off"}, emulator="Super_Nintendo_Entertainment_System",
+        games=["Some Game (USA)"], dry_run=False, backup=False,
+    )
+    result = lb.set_admin_led_controls(
+        config, {"exit": "Plum"}, emulator="Super_Nintendo_Entertainment_System",
+        games=["Some Game (USA)", "Other Game (USA)"], dry_run=False, backup=False,
+    )
+    assert result.groups_changed > 0
+    assert result.groups_added == 0
+    assert "Other_Game_(USA)" not in _xml(cab)
+
+
 # ── unify_colors: whole cabinet and errors ────────────────────────────────────
 
 def test_every_wheel(config, cab):
