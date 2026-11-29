@@ -595,7 +595,7 @@ Options: `--tool`, `--add-to-system`, `--apply`, `--help`.
 
 Sync Hyperspin XML databases to match ROM directories.
 
-Options: `--system/-s`, `--all`, `--add-missing/--no-add-missing`, `--remove-orphans`, `--apply`, `--output-dir`, `--strip-variant-tags/--keep-variant-tags`, `--help`.
+Options: `--system/-s`, `--all`, `--game/-g`, `--add-missing/--no-add-missing`, `--remove-orphans`, `--apply`, `--output-dir`, `--strip-variant-tags/--keep-variant-tags`, `--help`.
 
 
 ## `verify`

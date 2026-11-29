@@ -63,6 +63,7 @@ move it into place with `mainmenu reorder`.
 
 ```text
 spindoctor update-db --system MAME
+spindoctor update-db --system "Sony Playstation 2" --game "Okami (USA)" --apply
 spindoctor fetch-meta --system MAME --auto-best
 spindoctor fetch-media --system MAME --types wheel,background,video
 spindoctor fetch-steam-media --system "PC Games" --game Hades --steam-id 1145360
