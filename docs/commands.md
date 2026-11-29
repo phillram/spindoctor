@@ -327,7 +327,7 @@ Options: `--help`.
   - `ledblinky admin-leds add`: Add the admin LED buttons to games/consoles that don't have them. Options: `--emulator`, `--exit`, `--pause`, `--select`, `--apply`, `--no-backup`, `--help`.
   - `ledblinky admin-leds randomize`: Assign a random admin color per control group (per-game variety). Options: `--buttons`, `--seed`, `--emulator`, `--games`, `--apply`, `--no-backup`, `--help`.
   - `ledblinky admin-leds remove`: Remove the admin LED buttons (they go dark in-game). Options: `--emulator`, `--apply`, `--no-backup`, `--help`.
-  - `ledblinky admin-leds set`: Set uniform in-game admin colors/state across all games (default mode). Options: `--exit`, `--pause`, `--select`, `--search-off`, `--lmouse-off`, `--rmouse-off`, `--search-on`, `--lmouse-on`, `--rmouse-on`, `--emulator`, `--apply`, `--no-backup`, `--help`.
+  - `ledblinky admin-leds set`: Set uniform in-game admin colors/state across all games (default mode). Options: `--exit`, `--pause`, `--select`, `--search-off`, `--lmouse-off`, `--rmouse-off`, `--search-on`, `--lmouse-on`, `--rmouse-on`, `--emulator`, `--games`, `--add-missing`, `--apply`, `--no-backup`, `--help`.
   - `ledblinky admin-leds show`: Print which admin buttons light in-game, and in what colors. Options: `--emulator`, `--by-console`, `--help`.
 - `ledblinky audit`: Show LEDBlinky coverage of the wheel games: covered / can be added / no data. Options: `--system/-s`, `--all-roms`, `--report`, `--help`.
 - `ledblinky check`: Find LedBlinky process hooks in HyperSpin's menu settings, and wheel sections it can't reach. Options: `--menus`, `--help`.
@@ -339,6 +339,7 @@ Options: `--help`.
   - `ledblinky colors normalize`: Convert hex-format Colors.ini entries to named P1_BUTTON format. Options: `--apply`, `--no-backup`, `--verbose`, `--help`.
   - `ledblinky colors randomize`: Give each game its own random button colors. Options: `--seed`, `--apply`, `--no-backup`, `--verbose`, `--help`.
   - `ledblinky colors sync-players`: Mirror P1 colors to all additional players based on controls.ini. Options: `--apply`, `--no-backup`, `--override`, `--verbose`, `--help`.
+  - `ledblinky colors unify`: Light every lit button of a wheel or game in one color. Options: `--color`, `--system/-s`, `--game`, `--keep-admin`, `--apply`, `--no-backup`, `--verbose`, `--help`.
 - `ledblinky fill-defaults`: Add default Colors.ini entries for ROMs with no LED mapping. Options: `--color`, `--buttons`, `--players`, `--admin-buttons`, `--admin-color`, `--override-uniform`, `--no-add-keys`, `--system`, `--apply`, `--no-backup`, `--verbose`, `--help`.
 - `ledblinky fix`: Comment out LEDBlinky process hooks in HyperSpin's Search / Genre / Favorites menu settings. Options: `--apply`, `--output-dir`, `--no-backup`, `--menus`, `--help`.
 - `ledblinky generate`: Add the missing LEDBlinky controls.ini and Colors.ini entries. Options: `--system/-s`, `--all-roms`, `--overwrite`, `--apply`, `--output-dir`, `--verbose`, `--help`.
@@ -387,6 +388,15 @@ Options: `--help`.
 - `mainmenu show SYSTEM`: Render the menu, or unhide SYSTEM if one is given. Options: `--apply`, `--output-dir`, `--help`.
 - `mainmenu sort STRATEGY`: Sort the menu: alpha, manufacturer, or year. Options: `--apply`, `--output-dir`, `--help`.
 - `mainmenu up SYSTEM`: Move SYSTEM up by one slot. Options: `--apply`, `--output-dir`, `--help`.
+
+## `mame-inputs`
+
+List MAME games' real controls and keys by running MAME with no window; flag keys the panel can't send and keys two controls share.
+
+Arguments: `GAMES`.
+
+Options: `--wheel/-w`, `--mame`, `--rompath`, `--panel-keys`, `--players`, `--controls`, `--timeout`, `--report`, `--work-dir`, `--keep-work-dir`, `--help`.
+
 
 ## `match`
 
@@ -604,7 +614,7 @@ Options: `--tool`, `--add-to-system`, `--apply`, `--help`.
 
 Sync Hyperspin XML databases to match ROM directories.
 
-Options: `--system/-s`, `--all`, `--add-missing/--no-add-missing`, `--remove-orphans`, `--apply`, `--output-dir`, `--strip-variant-tags/--keep-variant-tags`, `--help`.
+Options: `--system/-s`, `--all`, `--game/-g`, `--add-missing/--no-add-missing`, `--remove-orphans`, `--apply`, `--output-dir`, `--strip-variant-tags/--keep-variant-tags`, `--help`.
 
 
 ## `verify`

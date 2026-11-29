@@ -264,6 +264,10 @@ _PAGES_BEFORE_TEST_GAMES = (
 # appears in file paths or output.
 _NOT_IN_WHEEL_SUFFIX = " (Not in wheel)"
 
+# "Whole scope" entries in the LEDBlinky page's one-color Wheel / Game pickers.
+_UC_EVERY_WHEEL = "(every wheel)"
+_UC_EVERY_GAME = "(every game)"
+
 # ─── UI scale helpers (module-level for test access) ──────────────────────────
 
 # Hard clamp for `ui_scale`. Below 0.6 the UI is unreadable; above 2.0 the
@@ -1136,6 +1140,9 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "ledblinky colors randomize",
     "ledblinky colors randomize --apply",
     "ledblinky colors randomize --seed <N> --apply",
+    "ledblinky colors unify --color <COLOR> --system <SYSTEM>",
+    "ledblinky colors unify --color <COLOR> --system <SYSTEM> --apply",
+    "ledblinky colors unify --color <COLOR> --system <SYSTEM> --game <ROM> --apply",
     "ledblinky colors sync-players",
     "ledblinky colors sync-players --apply",
     "ledblinky colors sync-players --apply --verbose",
@@ -6271,6 +6278,13 @@ class _SpinDoctorGUI:
         if initialize and fixexe_game_combo is not None and not fixexe_game_combo["values"]:
             if getattr(self, "_games_system_var", None) and self._games_system_var.get():
                 self._refresh_fixexe_games()
+
+        # LEDBlinky one-color wheel picker: every wheel first, never auto-select.
+        uc_combo = getattr(self, "_uc_system_combo", None)
+        if uc_combo is not None:
+            uc_combo["values"] = [_UC_EVERY_WHEEL] + [
+                s for s in systems if s.lower() != "main menu"
+            ]
 
         # Fill Defaults system combo — populate values but never auto-select;
         # blank = all systems is the intended default.
@@ -11698,6 +11712,59 @@ class _SpinDoctorGUI:
             command=self._run_randomize_entry_colors,
         ).grid(row=2, column=0, columnspan=2, sticky="w", padx=6, pady=(4, 8))
 
+        # ── One color for a wheel or game ────────────────────────────────────
+        # The opposite of Randomize: every lit button of the wheel / game in
+        # one palette color (ledblinky colors unify). Only colors change.
+        uc_frame = self.ttk.LabelFrame(frame, text="One color for a wheel or game")
+        uc_frame.grid(row=6, column=0, columnspan=4, sticky="ew", pady=(12, 0))
+        uc_frame.columnconfigure(1, weight=1)
+
+        self._help_text(
+            uc_frame,
+            text="Light every lit button of a wheel, one game or every wheel in one color. Only colors change: no button is lit or turned off, and dark buttons stay dark. Restart LEDBlinky to see it.",
+        ).grid(row=0, column=0, columnspan=3, sticky="ew", padx=6, pady=(6, 4))
+
+        self.ttk.Label(uc_frame, text="Wheel").grid(row=1, column=0, sticky="w", padx=6, pady=2)
+        self._uc_system_var = self.tk.StringVar(value=_UC_EVERY_WHEEL)
+        self._uc_system_combo = self.ttk.Combobox(
+            uc_frame, textvariable=self._uc_system_var, width=30, state="readonly",
+            values=[_UC_EVERY_WHEEL],
+        )
+        self._uc_system_combo.grid(row=1, column=1, sticky="w", padx=6, pady=2)
+        self._uc_system_combo.bind(
+            "<<ComboboxSelected>>", lambda _e: self._refresh_unify_games(), add=True,
+        )
+
+        self.ttk.Label(uc_frame, text="Game").grid(row=2, column=0, sticky="w", padx=6, pady=2)
+        self._uc_game_var = self.tk.StringVar(value=_UC_EVERY_GAME)
+        self._uc_game_combo = self.ttk.Combobox(
+            uc_frame, textvariable=self._uc_game_var, width=40,
+            values=[_UC_EVERY_GAME],
+        )
+        self._uc_game_combo.grid(row=2, column=1, sticky="w", padx=6, pady=2)
+        self.ttk.Label(
+            uc_frame, text="(a game gets its own copy of the wheel's buttons)",
+            foreground=_FG_DIM,
+        ).grid(row=2, column=2, sticky="w", padx=(0, 6))
+
+        self.ttk.Label(uc_frame, text="Color").grid(row=3, column=0, sticky="w", padx=6, pady=2)
+        self._uc_color_var = self.tk.StringVar(value="White")
+        self._uc_color_combo = self.ttk.Combobox(
+            uc_frame, textvariable=self._uc_color_var, width=16, state="readonly",
+        )
+        self._uc_color_combo.grid(row=3, column=1, sticky="w", padx=6, pady=2)
+
+        self._uc_keep_admin_var = self.tk.BooleanVar(value=False)
+        self.ttk.Checkbutton(
+            uc_frame, text="Leave the in-game Exit / Pause / Select colors as they are",
+            variable=self._uc_keep_admin_var,
+        ).grid(row=4, column=0, columnspan=3, sticky="w", padx=6, pady=2)
+
+        self.ttk.Button(
+            uc_frame, text="Make them one color",
+            command=self._run_unify_colors,
+        ).grid(row=5, column=0, columnspan=2, sticky="w", padx=6, pady=(4, 8))
+
         # ── Step 4 — Admin Button Colors ─────────────────────────────────────
         # In-game admin buttons — the always-on Exit/Pause/Select LEDs lit
         # DURING gameplay, driven by the UI_* controls in LEDBlinkyControls.xml.
@@ -11708,11 +11775,11 @@ class _SpinDoctorGUI:
         ab_frame = self.ttk.LabelFrame(
             frame, text="In-game admin buttons (Exit / Pause / Select)",
         )
-        ab_frame.grid(row=6, column=0, columnspan=4, sticky="ew", pady=(12, 0))
+        ab_frame.grid(row=7, column=0, columnspan=4, sticky="ew", pady=(12, 0))
 
         self._help_text(
             ab_frame,
-            text="Choose in-game Exit, Pause and Select colors, or off (dark). Select one console or all consoles. Restart LEDBlinky to reload.",
+            text="Choose in-game Exit, Pause and Select colors, or off (dark). Select one console or all consoles, and optionally one game. Restart LEDBlinky to reload.",
         ).grid(row=0, column=0, columnspan=9, sticky="ew", padx=6, pady=(6, 6))
 
         self._led_ingame_vars = {}
@@ -11767,14 +11834,33 @@ class _SpinDoctorGUI:
             command=self._refresh_color_list,
         ).grid(row=4, column=3, sticky="w", padx=(4, 4), pady=2)
 
+        # Optional one-game scope (needs a console): the game gets its own
+        # copy of the console's DEFAULT group, so only it changes.
+        self.ttk.Label(ab_frame, text="Game:").grid(
+            row=5, column=0, sticky="e", padx=(8, 2), pady=2,
+        )
+        self._led_ingame_game_var = self.tk.StringVar(value="")
+        self.ttk.Entry(
+            ab_frame, textvariable=self._led_ingame_game_var, width=30,
+        ).grid(row=5, column=1, columnspan=2, sticky="w", padx=(0, 4), pady=2)
+        self.ttk.Label(
+            ab_frame, text="(optional, as the wheel lists it)", foreground=_FG_DIM,
+        ).grid(row=5, column=3, columnspan=3, sticky="w", padx=(4, 4), pady=2)
+
+        self._led_ingame_add_missing_var = self.tk.BooleanVar(value=True)
+        self.ttk.Checkbutton(
+            ab_frame, text="Light a button in games that have no control for it yet",
+            variable=self._led_ingame_add_missing_var,
+        ).grid(row=6, column=0, columnspan=6, sticky="w", padx=6, pady=2)
+
         self.ttk.Button(
             ab_frame, text="Apply in-game admin buttons",
             command=self._run_admin_leds,
-        ).grid(row=5, column=0, columnspan=4, sticky="w", padx=6, pady=(6, 8))
+        ).grid(row=7, column=0, columnspan=4, sticky="w", padx=6, pady=(6, 8))
 
         # ── Step 5 — Brightness ───────────────────────────────────────────────
         br2_frame = self.ttk.LabelFrame(frame, text="Brightness")
-        br2_frame.grid(row=7, column=0, columnspan=4, sticky="ew", pady=(12, 0))
+        br2_frame.grid(row=8, column=0, columnspan=4, sticky="ew", pady=(12, 0))
         br2_frame.columnconfigure(1, weight=1)
 
         self._help_text(
@@ -11898,7 +11984,7 @@ class _SpinDoctorGUI:
         cd_frame = self.ttk.LabelFrame(
             frame, text="Color definitions (Color-RGB.ini)",
         )
-        cd_frame.grid(row=8, column=0, columnspan=4, sticky="ew", pady=(12, 0))
+        cd_frame.grid(row=9, column=0, columnspan=4, sticky="ew", pady=(12, 0))
         cd_frame.columnconfigure(0, weight=1)
 
         self._help_text(
@@ -11983,7 +12069,7 @@ class _SpinDoctorGUI:
         _led_backup_default = getattr(_led_cfg, "backup_dir", "") or ""
 
         br_frame = self.ttk.LabelFrame(frame, text="Back up and restore LEDBlinky files")
-        br_frame.grid(row=9, column=0, columnspan=4, sticky="ew", pady=(12, 0))
+        br_frame.grid(row=10, column=0, columnspan=4, sticky="ew", pady=(12, 0))
         br_frame.columnconfigure(1, weight=1)
 
         self.ttk.Label(br_frame, text="Backup folder").grid(
@@ -12276,6 +12362,14 @@ class _SpinDoctorGUI:
             )
             color_names.append(e.name)
         # Also populate the Fill Defaults color dropdowns (default + admin)
+        dark = lb._dark_color_test(cfg)
+        lit_names = [n for n in color_names if not dark(n)]
+        uc_combo = getattr(self, "_uc_color_combo", None)
+        if uc_combo is not None:
+            # One color: only colors that light (Black would dim every button).
+            uc_combo["values"] = lit_names
+            if lit_names and self._uc_color_var.get() not in lit_names:
+                self._uc_color_var.set("White" if "White" in lit_names else lit_names[0])
         for combo_attr, var_attr in (
             ("_fd_color_combo", "_fd_color_var"),
             ("_fd_admin_color_combo", "_fd_admin_color_var"),
@@ -12515,10 +12609,63 @@ class _SpinDoctorGUI:
             )
             return
         emu = self._led_ingame_emu_var.get().strip()
+        game = getattr(self, "_led_ingame_game_var", None)
+        game = game.get().strip() if game is not None else ""
+        if game and (not emu or emu == "(all consoles)"):
+            self._flash_validation("Pick the game's console first, then the game.")
+            return
         if emu and emu != "(all consoles)":
             args += ["--emulator", emu]
+        if game:
+            args += ["--games", game]
+        add_missing = getattr(self, "_led_ingame_add_missing_var", None)
+        if add_missing is not None and add_missing.get():
+            args.append("--add-missing")
         if self._global_apply_var.get():
             args.append("--apply")
+        self._run_cli("spindoctor", args)
+
+    def _refresh_unify_games(self) -> None:
+        """Fill the one-color Game picker with the chosen wheel's games."""
+        system = self._uc_system_var.get().strip()
+        games: list[str] = []
+        if system and system != _UC_EVERY_WHEEL:
+            try:
+                cfg = load_config()
+                games = list(self._database_summary(system, cfg.databases_dir)[0])
+            except Exception:  # noqa: BLE001 - missing / bad XML: no game list
+                games = []
+        self._uc_game_combo["values"] = [_UC_EVERY_GAME] + sorted(games, key=str.lower)
+        self._uc_game_var.set(_UC_EVERY_GAME)
+
+    def _run_unify_colors(self) -> None:
+        """Run ``ledblinky colors unify`` for the chosen wheel / game."""
+        color = self._uc_color_var.get().strip()
+        if not color:
+            self._flash_validation("Pick a color.")
+            return
+        system = self._uc_system_var.get().strip()
+        if system.endswith(_NOT_IN_WHEEL_SUFFIX):
+            system = system[: -len(_NOT_IN_WHEEL_SUFFIX)]
+        game = self._uc_game_var.get().strip()
+        if game == _UC_EVERY_GAME:
+            game = ""
+        if system == _UC_EVERY_WHEEL:
+            system = ""
+        if game and not system:
+            self._flash_validation("Pick the game's wheel first, then the game.")
+            return
+        args = ["ledblinky", "colors", "unify", "--color", color]
+        if system:
+            args += ["--system", system]
+        if game:
+            args += ["--game", game]
+        if self._uc_keep_admin_var.get():
+            args.append("--keep-admin")
+        if self._global_apply_var.get():
+            args.append("--apply")
+        if self._global_verbose_var.get():
+            args.append("--verbose")
         self._run_cli("spindoctor", args)
 
     # ── Lightgun tab ──────────────────────────────────────────────────────────
