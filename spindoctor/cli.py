@@ -233,10 +233,24 @@ def _auto_export_audit(
         console.print(f"\n[dim]Audit report:[/dim] {report_path}")
 
 
+def _one_system(ctx, param, value):
+    """``--system`` here takes one wheel. Click keeps only the last of several,
+    which would quietly skip the others (``generate-media`` takes several), so a
+    second one is refused instead."""
+    if len(value) > 1:
+        raise click.BadParameter(
+            f"takes one wheel, but was given {len(value)} ({', '.join(value)}). "
+            "Run the command once per wheel, or use --all.",
+            ctx=ctx, param=param,
+        )
+    return value[0] if value else None
+
+
 def _system_options(func):
     """The shared ``--system/-s`` + ``--all`` pair, in that order."""
     func = click.option("--all", "all_systems", is_flag=True)(func)
-    return click.option("--system", "-s", default=None)(func)
+    return click.option("--system", "-s", default=None, multiple=True,
+                        callback=_one_system)(func)
 
 
 _LB_APPLY_HELP = "Commit writes (default: dry-run preview)."
