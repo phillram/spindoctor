@@ -2918,7 +2918,7 @@ def game_group_name(game: str) -> str:
     return game.strip().replace(" ", "_")
 
 
-def emulator_for_wheel(config: Config, system: str) -> "Optional[str]":
+def _emulator_in_text(text: str, system: str) -> "Optional[str]":
     """The ``emuname`` of the LEDBlinkyControls.xml section LEDBlinky uses for
     a HyperSpin wheel, or None when the file has none.
 
@@ -2926,11 +2926,6 @@ def emulator_for_wheel(config: Config, system: str) -> "Optional[str]":
     last dot (``Tiger Game.com`` -> ``Tiger_Game``), and compares it without
     case; the uncut name is tried after that.  Returned as written in the
     file, so it can be passed on as ``emulator``."""
-    text = _read_editable_text(_require_controls_xml(config))
-    return _emulator_in_text(text, system)
-
-
-def _emulator_in_text(text: str, system: str) -> "Optional[str]":
     key = system.strip().replace(" ", "_")
     wanted = []
     if "." in key:
@@ -3001,13 +2996,15 @@ def _scoped_region(text: str, emulator: "Optional[str]") -> "tuple[str, str, str
     return text[: m.start(2)], m.group(2), text[m.end(2):]
 
 
-def _transform_control_groups(text, emulator, fn, groups=None):
+def _transform_control_groups(text, emulator, fn, groups=None, cloned_groups=None):
     """Apply *fn(group_block) -> new_block* to every ``<controlGroup>`` in the
     scoped region. Returns ``(new_text, groups_changed)``. Global control
     definitions (outside any controlGroup) are never seen by *fn*.
 
     *groups*, when given, is a set of lower-case ``groupName`` values: only
-    those groups are passed to *fn* (one game's group, not its whole wheel)."""
+    those groups are passed to *fn* (one game's group, not its whole wheel).
+    *cloned_groups* is an optional mutable set of newly cloned group names:
+    unchanged clones are removed from the text and set, preserving inheritance."""
     pre, region, post = _scoped_region(text, emulator)
     changed = 0
 
@@ -3020,6 +3017,12 @@ def _transform_control_groups(text, emulator, fn, groups=None):
         new = fn(m.group(0))
         if new != m.group(0):
             changed += 1
+        elif cloned_groups:
+            gm = _GROUP_NAME_RE.match(m.group(0))
+            name = _xml_unescape(gm.group(1)).lower() if gm else None
+            if name in cloned_groups:
+                cloned_groups.remove(name)
+                return ""
         return new
 
     region = _CONTROLGROUP_RE.sub(_one, region)
@@ -3191,6 +3194,7 @@ def set_admin_led_controls(
 
     text = _read_editable_text(xml_path)
     only_groups = None
+    cloned_groups = set()
     if games:
         pre, region, post = _scoped_region(text, emulator)
         mame = is_mame_section(emulator)
@@ -3204,7 +3208,7 @@ def set_admin_led_controls(
                 "MAME games light the buttons Controls.ini lists, and a copy of "
                 "DEFAULT would light DEFAULT's instead, so it can't be changed alone."
             )
-        result.groups_added = len(cloned)
+        cloned_groups = {_xml_unescape(names[g]).lower() for g in cloned}
         text = pre + region + post
         only_groups = {_xml_unescape(n).lower() for n in names.values()}
     matched_off: "set[str]" = set()
@@ -3236,9 +3240,8 @@ def set_admin_led_controls(
         return block
 
     text, result.groups_changed = _transform_control_groups(
-        text, emulator, _fn, groups=only_groups)
-    if not (result.active_changes or result.color_changes or result.keycode_changes):
-        result.groups_added = 0  # a game's copy of DEFAULT that changes nothing isn't kept
+        text, emulator, _fn, groups=only_groups, cloned_groups=cloned_groups)
+    result.groups_added = len(cloned_groups)
     result.already_dark = [b for b in off_buttons if b not in matched_off]
     # on-buttons that found no host control to attach to (can't be lit here)
     result.no_host = [b for b in on_buttons if b not in matched_on]
@@ -4211,7 +4214,7 @@ def unify_colors(
     LEDBlinkyControls.xml and every Colors.ini section changes.  With it:
 
     * LEDBlinkyControls.xml: every group in the wheel's section (found as
-      LEDBlinky finds it, see :func:`emulator_for_wheel`), i.e. its DEFAULT
+      LEDBlinky finds it, see :func:`_emulator_in_text`), i.e. its DEFAULT
       and each game's own group.
     * Colors.ini: the sections named after the wheel's games (MAME ROMs).
       Colors.ini is keyed by ROM, so a ROM on two MAME wheels changes on both.
@@ -4275,6 +4278,7 @@ def unify_colors(
         text = _read_editable_text(xml_path)
         emulator = None
         only_groups = None
+        cloned_groups = set()
         proceed = True
         if system:
             emulator = _emulator_in_text(text, system)
@@ -4286,7 +4290,7 @@ def unify_colors(
                 # DEFAULT would light other buttons: only existing groups change.
                 region, group_names, cloned = _ensure_game_groups(
                     region, games, clone=not is_mame_section(emulator))
-                result.xml_groups_added = len(cloned)
+                cloned_groups = {_xml_unescape(group_names[g]).lower() for g in cloned}
                 result.games_without_group = [g for g in games if g not in group_names]
                 text = pre + region + post
                 only_groups = {_xml_unescape(n).lower() for n in group_names.values()}
@@ -4294,10 +4298,9 @@ def unify_colors(
             text, result.xml_groups_changed = _transform_control_groups(
                 text, emulator,
                 lambda b: _unify_group_block(b, color, is_dark, keep_admin, result),
-                groups=only_groups,
+                groups=only_groups, cloned_groups=cloned_groups,
             )
-            if not result.xml_controls_changed:
-                result.xml_groups_added = 0  # a copy of DEFAULT that changes nothing isn't kept
+            result.xml_groups_added = len(cloned_groups)
             if not dry_run and result.xml_controls_changed:
                 if backup:
                     result.xml_backup_path = _backup(xml_path, _config_backup_dir(config))
