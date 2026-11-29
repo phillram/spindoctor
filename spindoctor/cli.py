@@ -185,8 +185,12 @@ def _auto_export_audit(
     game_filter: Optional[str] = None,
     explicit_path: Optional[Path] = None,
     auto: bool = True,
+    borrow_log: Optional[dict] = None,
 ) -> None:
     """Write an audit CSV to an explicit path and/or the auto_audit_export_dir.
+
+    ``borrow_log`` (``game_name → platform``) adds a ``wheel_borrowed_from``
+    column: the LaunchBox platform whose version of the game lent its logo.
 
     ``download_log`` is an optional mapping of
     ``game_name → {media_type → status_str}`` produced by fetch-media runs.
@@ -229,6 +233,7 @@ def _auto_export_audit(
     for report_path in paths_to_write:
         _write_audit_csv(
             results, report_path, download_log=download_log, before_log=before_log,
+            borrow_log=borrow_log,
         )
         console.print(f"\n[dim]Audit report:[/dim] {report_path}")
 
@@ -1227,6 +1232,7 @@ def _write_audit_csv(
     path: Path,
     download_log: Optional[dict] = None,
     before_log: Optional[dict] = None,
+    borrow_log: Optional[dict] = None,
 ) -> None:
     """Write the audit CSV.
 
@@ -1238,7 +1244,9 @@ def _write_audit_csv(
     any downloads complete), so when ``before_log`` is also provided —
     the same shape, captured before downloads started — extra
     ``{slot}_before`` columns are appended so the row shows both sides
-    of the change rather than just the after-state.
+    of the change rather than just the after-state. ``borrow_log``
+    (``game_name → platform``) appends ``wheel_borrowed_from``: the
+    LaunchBox platform whose version of the game lent its wheel logo.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", newline="", encoding="utf-8") as f:
@@ -1252,6 +1260,8 @@ def _write_audit_csv(
             headers += [f"{t}_result" for t in MEDIA_TYPES]
         if before_log is not None:
             headers += [f"{t}_before" for t in MEDIA_TYPES]
+        if borrow_log is not None:
+            headers.append("wheel_borrowed_from")
         writer.writerow(headers)
         fuzzy_by_rom: dict[tuple, tuple] = {}
         for result in results:
@@ -1277,6 +1287,8 @@ def _write_audit_csv(
                 if before_log is not None:
                     game_before = before_log.get(entry.rom_name, {})
                     row += [game_before.get(t, "") for t in MEDIA_TYPES]
+                if borrow_log is not None:
+                    row.append(borrow_log.get(entry.rom_name, ""))
                 writer.writerow(row)
 
         # Consolidated footer: every game that came up short this run, in
@@ -6731,7 +6743,7 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
 
     from .audit import MediaIndex, check_media
     from .media import MediaDownloader
-    from .scraper import MetadataError, build_client
+    from .scraper import MetadataError, borrowed_from, build_client
 
     media_types = [t.strip() for t in types.split(",") if t.strip() in MEDIA_TYPES]
     if not media_types:
@@ -6762,6 +6774,8 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
     # Same shape, captured before any downloads run, so the audit CSV can
     # show before/after instead of just the post-run snapshot.
     before_log: dict[str, dict[str, str]] = {}
+    # game_name → LaunchBox platform whose version lent the wheel logo.
+    borrow_log: dict[str, str] = {}
 
     for sys_name in systems:
         console.print(f"\n[blue bold]{sys_name}[/blue bold]")
@@ -6887,6 +6901,13 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                         prog.console.print("    [green]→ resolved[/green]" +
                                            (f" [dim]({src})[/dim]" if src else "") +
                                            ovr_note)
+                    lent = borrowed_from(chosen, "wheel") if "wheel" in needed[game.name] else ""
+                    if lent:
+                        borrow_log[game.name] = lent
+                        if verbose:
+                            prog.console.print(
+                                f"    [cyan]→ wheel logo borrowed from the {lent} version[/cyan] "
+                                "[dim](none on this wheel's own entry)[/dim]")
                     consecutive_net_errors = 0
                     if pick_media:
                         for mt in needed[game.name]:
@@ -6966,6 +6987,8 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                         console.print(
                             f"    [cyan]{mt:<12}[/cyan]  would download  {dest}"
                         )
+                        if mt == "wheel" and gname in borrow_log:
+                            console.print(f"    {'':12}  [dim]logo of the {borrow_log[gname]} version[/dim]")
                         total_ok += 1
                     else:
                         console.print(
@@ -7080,6 +7103,8 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                         console.print(
                             f"    [green]{mt:<12}[/green]  downloaded    {r.path}"
                         )
+                        if mt == "wheel" and gname in borrow_log:
+                            console.print(f"    {'':12}  [dim]logo of the {borrow_log[gname]} version[/dim]")
                         if r.warning:
                             console.print(f"    [yellow]{'':12}  ⚠ {r.warning}[/yellow]")
                         game_log[mt] = "downloaded"
@@ -7141,6 +7166,7 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
         # The automatic export is a post-write audit; a dry run writes
         # nothing, so only an explicit --report is written then.
         auto=apply_changes,
+        borrow_log=borrow_log or None,
     )
 
 

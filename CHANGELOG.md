@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **`fetch-media --source launchbox` takes a game's wheel logo from another version of the same game when its own entry has none.** LaunchBox often has no Clear Logo on a game's entry for the wheel's platform while the same game on another platform has one: on a real cabinet, 37 of the 80 new PlayStation Vita games LaunchBox lists for the Vita, 22 of which now get one from the PS4, PS3, Switch, Wii U or PC version. Only the logo is taken (box art and screenshots differ between platforms), and only from an entry with the same title and a developer or publisher in common, compared without "The", "Inc", "SARL", "Games" and the like, so the Atari 2600 "Boss!", the Commodore 64 "Bastion" and the Amiga "Access Denied" (other games) are never used. The wheel's own platforms come first, then the same platform maker, then the ROM's region, then the nearest year. `fetch-media` notes each one ("logo of the Sony Playstation 4 version"), and `--report` gains a `wheel_borrowed_from` column. [docs/media-sources.md](docs/media-sources.md) has the rules.
+
 ## [3.6.0] - 2026-11-29
 
 Emulator settings and LEDBlinky release. New `boot-intros` turns console start-up logos on or off across emulators, `ledblinky profiles` reads keys from many more emulators, `update-db --game` adds only named games, and `fetch-media`, TheGamesDB, ScreenScraper and LaunchBox lookups get fixes.
