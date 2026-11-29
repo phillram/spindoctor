@@ -124,6 +124,7 @@ def test_jobs_for_metadata_includes_new_types(tmp_path):
 
 def test_download_writes_to_correct_slot(tmp_path, monkeypatch):
     """Stub the network and confirm the downloader writes to Artwork4/Themes/Sound."""
+    monkeypatch.setattr("spindoctor.media._image_readable", lambda _p: None)  # placeholder bytes, not pictures
     cfg = Config()
     cfg.hyperspin_dir = str(tmp_path)
     dl = MediaDownloader(cfg)
