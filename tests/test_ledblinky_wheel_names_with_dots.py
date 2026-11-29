@@ -153,6 +153,17 @@ def test_profiles_creates_a_new_section_under_the_cut_name(tmp_path, monkeypatch
     assert not any(n.startswith("Nokia_N-Gage_2.") for n in names)
 
 
+@pytest.mark.parametrize("cut_exists", [False, True])
+def test_profiles_does_not_rename_or_condemn_another_wheels_section(tmp_path, monkeypatch, cut_exists):
+    shared = OLD_SECTION.replace("Tiger_Game.com", "A.B")
+    cut = OLD_SECTION.replace("Tiger_Game.com", "A") if cut_exists else ""
+    cfg = _cabinet(tmp_path, monkeypatch, extra=shared + cut, wheels=("A.B", "A.B.C"))
+    b = lp.plan_profiles(cfg)
+    assert b.doc.emulators()["A.B"] == shared
+    assert not any("never used" in w for w in b.result.warnings)
+    assert not any("renamed" in a.action for a in b.result.actions)
+
+
 def test_profiles_written_file_has_no_unreachable_section(tmp_path, monkeypatch):
     cfg = _cabinet(tmp_path, monkeypatch)
     assert [s["emuname"] for s in ledblinky.unreachable_sections(cfg)] == ["Tiger_Game.com"]

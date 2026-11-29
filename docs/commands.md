@@ -72,6 +72,16 @@ Edit metadata fields across many games in one shot.
 Options: `--system/-s`, `--filter`, `--set`, `--clear`, `--append`, `--prepend`, `--apply`, `--report`, `--undo`, `--list-manifests`, `--output-dir`, `--help`.
 
 
+## `boot-intros`
+
+Turn consoles' own start-up logos on or off, emulator by emulator.
+
+Options: `--help`.
+
+- `boot-intros list`: List the emulators with a start-up logo setting, and whether it is on. Options: `--help`.
+- `boot-intros off NAMES`: Skip the consoles' start-up logos (all emulators, or the NAMEs given). Options: `--game-files`, `--apply`, `--help`.
+- `boot-intros on NAMES`: Play the consoles' start-up logos (all emulators, or the NAMEs given). Options: `--game-files`, `--apply`, `--help`.
+
 ## `check-archive-ext`
 
 Scan ROM archives and report inner files whose extensions are not in the RocketLauncher config.
@@ -119,7 +129,7 @@ Options: `--help`.
 - `config system`: Per-system overrides for ROM extensions, scraper IDs, layout, emulator. Options: `--help`.
   - `config system clear SYSTEM_NAME`: Remove all overrides for SYSTEM_NAME (falls back to built-in defaults). Options: `--help`.
   - `config system list`: Show all per-system overrides. Options: `--help`.
-  - `config system set SYSTEM_NAME`: Add or update overrides for SYSTEM_NAME. Options: `--screenscraper-id`, `--thegamesdb-id`, `--rom-extensions`, `--layout`, `--emulator`, `--rom-path`, `--help`.
+  - `config system set SYSTEM_NAME`: Add or update overrides for SYSTEM_NAME. Options: `--screenscraper-id`, `--thegamesdb-id`, `--rom-extensions`, `--layout`, `--emulator`, `--rom-path`, `--launchbox-platform`, `--libretro-system`, `--help`.
 - `config verify-credentials`: Probe ScreenScraper and TheGamesDB to check the configured credentials. Options: `--ss-user`, `--ss-pass`, `--ss-devid`, `--ss-devpassword`, `--tgdb-key`, `--json`, `--help`.
 
 ## `curate`
@@ -172,7 +182,7 @@ Options: `--help`.
 
 Download media assets for games in the database.
 
-Options: `--system/-s`, `--all`, `--game/-g`, `--types`, `--source`, `--overwrite`, `--pick-media`, `--skip-ambiguous`, `--apply`, `--verbose/-v`, `--output-dir`, `--report`, `--help`.
+Options: `--system/-s`, `--all`, `--game/-g`, `--types`, `--source`, `--overwrite`, `--pick-media`, `--skip-ambiguous`, `--apply`, `--verbose/-v`, `--output-dir`, `--report`, `--no-fit`, `--help`.
 
 
 ## `fetch-meta`
@@ -248,14 +258,14 @@ Options: `--help`.
 
 - `generate-media fonts`: List the fonts installed on this PC, by the name --font takes. Options: `--find`, `--help`.
 - `generate-media list`: Show what each wheel is missing, judged the way HyperSpin looks for it. Options: `--system/-s`, `--all`, `--game/-g`, `--details`, `--json`, `--csv`, `--help`.
-- `generate-media menu-video`: Make a wheel's Main Menu video from its own game videos. Options: `--system/-s`, `--all`, `--game/-g`, `--count`, `--seconds`, `--stage-dir`, `--overwrite`, `--put-in`, `--apply`, `--help`.
+- `generate-media menu-video`: Make a wheel's Main Menu video from its own game videos. Options: `--system/-s`, `--all`, `--game/-g`, `--count`, `--seconds`, `--from`, `--stage-dir`, `--overwrite`, `--put-in`, `--apply`, `--help`.
 - `generate-media placeholders`: Make "No video found" placeholders for games with no video and no still. Options: `--system/-s`, `--all`, `--game/-g`, `--no-video-clip`, `--kind`, `--background`, `--text`, `--show-hidden`, `--redo`, `--stage-dir`, `--verbose/-v`, `--put-in`, `--apply`, `--help`.
 - `generate-media put-in BATCH`: Copy a staged batch into HyperSpin's media (default: the newest waiting). Options: `--system/-s`, `--game/-g`, `--stage-dir`, `--all`, `--overwrite`, `--verbose/-v`, `--apply`, `--help`.
 - `generate-media record`: Launch games and record the videos (or stills) a wheel is missing. Options: `--system/-s`, `--game/-g`, `--count`, `--seconds`, `--wait`, `--settle`, `--minutes`, `--screenshots`, `--no-sound`, `--crop`, `--press`, `--play`, `--keys-file`, `--show-hidden`, `--cleanup`, `--resume`, `--stage-dir`, `--verbose/-v`, `--yes/-y`, `--overwrite`, `--put-in`, `--apply`, `--help`.
 - `generate-media remove`: Take placeholders (and drawn titles) out of HyperSpin's media again. Options: `--system/-s`, `--all`, `--game/-g`, `--kind`, `--apply`, `--help`.
 - `generate-media stages`: List the staged batches, newest first. Options: `--stage-dir`, `--help`.
 - `generate-media undo`: Take the last batch that was put in out of HyperSpin's media again. Options: `--apply`, `--help`.
-- `generate-media wheel-pictures`: Make wheel pictures for games that have none. Options: `--system/-s`, `--all`, `--game/-g`, `--style`, `--font`, `--colors`, `--effect`, `--glow-color`, `--size`, `--show-hidden`, `--redraw`, `--no-copy`, `--count`, `--stage-dir`, `--verbose/-v`, `--overwrite`, `--put-in`, `--apply`, `--help`.
+- `generate-media wheel-pictures`: Make wheel pictures for games that have none. Options: `--system/-s`, `--all`, `--game/-g`, `--style`, `--font`, `--colors`, `--effect`, `--glow-color`, `--size`, `--letters`, `--show-hidden`, `--redraw`, `--no-copy`, `--count`, `--stage-dir`, `--verbose/-v`, `--overwrite`, `--put-in`, `--apply`, `--help`.
 
 ## `ignore`
 
@@ -295,6 +305,15 @@ Options: `--help`.
 - `introvideo restore FILENAMES`: Put one or more disabled videos back into rotation. Options: `--apply`, `--help`.
 - `introvideo swap`: Pick a random enabled video and copy it over intro_video_target. Options: `--apply`, `--help`.
 - `introvideo uninstall-autorun`: Remove the Windows logon task registered by 'install-autorun'. Options: `--apply`, `--help`.
+
+## `launchbox-db`
+
+The local copy of the LaunchBox Games Database (--source launchbox).
+
+Options: `--help`.
+
+- `launchbox-db status`: Show the local copy, and LaunchBox's current one. Options: `--offline`, `--help`.
+- `launchbox-db update`: Download LaunchBox's Metadata.zip and index it for --source launchbox. Options: `--force`, `--apply`, `--help`.
 
 ## `ledblinky`
 
@@ -432,7 +451,7 @@ Options: `--no-pclauncher`, `--overwrite-pclauncher`, `--no-interactive`, `--app
 
 Generate visual previews of a system's wheels / themes / media.
 
-Options: `--system/-s`, `--all`, `--output-dir/-o`, `--format`, `--columns`, `--include-missing`, `--game`, `--open`, `--help`.
+Options: `--system/-s`, `--all`, `--output-dir/-o`, `--format`, `--columns`, `--include-missing`, `--game`, `--open`, `--media-dir`, `--help`.
 
 
 ## `recent`
