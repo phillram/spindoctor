@@ -3191,6 +3191,165 @@ def introvideo_uninstall_autorun(apply_changes):
         console.print(f"[dim]{result.output}[/dim]")
 
 
+@cli.group("boot-intros")
+def boot_intros_group():
+    """Turn consoles' own start-up logos on or off, emulator by emulator.
+
+    \b
+    A console's start-up logo (the Game Boy's "Nintendo", the PlayStation
+    logo, the GameCube cube) comes from its boot ROM or BIOS, and each
+    emulator has its own setting for playing it before a game. 'list' shows
+    every emulator RocketLauncher starts that has such a setting; 'on' and
+    'off' change it for all of them, or only for the ones named. Both
+    preview until --apply. Turning a logo on is refused where the boot ROM
+    or BIOS it needs isn't found, and the missing file is named instead.
+    Close the emulators first: some write their settings back on exit.
+    """
+
+
+def _boot_intro_state(target) -> str:
+    if target.problem:
+        return "[yellow]?[/yellow]"
+    state = target.state
+    if state is None:
+        return "[yellow]mixed[/yellow]"
+    return "[green]on[/green]" if state else "[dim]off[/dim]"
+
+
+def _boot_intro_needs(target) -> str:
+    if not target.setting.has_needs:
+        return "[dim]nothing extra[/dim]"
+    if not target.missing:
+        return "[green]found[/green]"
+    missing = ", ".join(target.missing_short())
+    if target.found:
+        return f"[yellow]missing {missing}[/yellow]"
+    return f"[red]missing {missing}[/red]"
+
+
+@boot_intros_group.command("list")
+def boot_intros_list():
+    """List the emulators with a start-up logo setting, and whether it is on."""
+    from .boot_intros import survey
+
+    found = survey(_cfg())
+    if not found.targets and not found.no_setting:
+        console.print("[dim]No emulators found. Check rocketlauncher_dir (or emulators_dir) "
+                      "with 'spindoctor config show'.[/dim]")
+        return
+    if found.targets:
+        tbl = Table(title="Console start-up logos", box=box.ROUNDED)
+        tbl.add_column("Name", style="cyan")
+        tbl.add_column("Emulator")
+        tbl.add_column("Consoles")
+        tbl.add_column("Logo")
+        tbl.add_column("Boot ROM / BIOS")
+        for t in found.targets:
+            tbl.add_row(t.setting.id, t.label, t.setting.consoles,
+                        _boot_intro_state(t), _boot_intro_needs(t))
+        console.print(tbl)
+        for t in found.targets:
+            if t.problem:
+                console.print(f"[yellow]{t.label}:[/yellow] {t.problem}")
+            off, on = t.games_off_on()
+            if off or on:
+                console.print(f"[dim]{t.label}: {len(t.game_files)} game(s) have their own options "
+                              f"file, which RetroArch reads instead ({len(on)} on, {len(off)} off)[/dim]")
+    if found.no_setting:
+        console.print("[dim]No start-up logo setting: "
+                      + ", ".join(sorted({n.name for n in found.no_setting})) + "[/dim]")
+    console.print("[dim]Change them with 'boot-intros on' / 'boot-intros off' "
+                  "(all, or NAME ...), then --apply.[/dim]")
+
+
+def _boot_intros_set(names, apply_changes: bool, turn_on: bool, game_files: bool) -> None:
+    from .boot_intros import BootIntroError, plan, select, survey, write_plan
+
+    config = _cfg()
+    try:
+        targets = select(survey(config), names)
+    except BootIntroError as exc:
+        err_console.print(f"[red]{exc}[/red]")
+        sys.exit(1)
+    if not targets:
+        console.print("[dim]No emulator with a start-up logo setting found.[/dim]")
+        return
+    result = plan(targets, turn_on, game_files=game_files)
+    word = "on" if turn_on else "off"
+    for t in result.targets():
+        console.print(f"[cyan]{t.label}[/cyan] [dim]({t.setting.consoles})[/dim]")
+        for c in (c for c in result.changes if c.target is t):
+            was = "not set" if c.old is None else c.old
+            verb = "Set" if apply_changes else "Would set"
+            console.print(f"  {verb} {c.key} = {c.new} (now {was}) in {c.file}")
+        if turn_on and t.missing:
+            console.print(f"  [yellow]note:[/yellow] not found, so those games start without "
+                          f"it: {'; '.join(t.missing)}")
+    for t in result.already:
+        console.print(f"[dim]already {word}: {t.label}[/dim]")
+    for t, why in result.refused:
+        console.print(f"[yellow]not changed:[/yellow] {t.label}: {why}")
+    for t, paths in result.kept:
+        state = "off" if turn_on else "on"
+        console.print(f"[dim]kept {state} by their own options file ({t.label}; --game-files "
+                      f"changes them too): {', '.join(p.stem for p in paths)}[/dim]")
+    if not result.changes:
+        return
+    if not apply_changes:
+        console.print("[dim]Re-run with --apply to commit.[/dim]")
+        return
+    failed = False
+    for w in write_plan(result, config):
+        if w.error:
+            failed = True
+            err_console.print(f"[red]Could not write {w.file}:[/red] {w.error}")
+        elif w.backup:
+            console.print(f"[green]✓[/green] {w.file} [dim](backup: {w.backup.name})[/dim]")
+        else:
+            console.print(f"[green]✓[/green] {w.file}")
+    if failed:
+        sys.exit(1)
+
+
+_GAME_FILES_HELP = ("Also change the per-game and per-folder .opt files beside a RetroArch "
+                    "core's own. RetroArch reads those instead of the core's file, and one "
+                    "can keep a game the console BIOS refuses off it, so by default they "
+                    "keep their own setting.")
+
+
+@boot_intros_group.command("on")
+@click.argument("names", nargs=-1)
+@click.option("--game-files", is_flag=True, help=_GAME_FILES_HELP)
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="Write the settings. Without this flag, only a preview is printed.")
+def boot_intros_on(names, game_files, apply_changes):
+    """Play the consoles' start-up logos (all emulators, or the NAMEs given).
+
+    \b
+    NAME is a name from 'boot-intros list' (gambatte, duckstation, ...),
+    an emulator folder or a RocketLauncher emulator name. An emulator whose
+    boot ROM or BIOS isn't found is left as it is, and the file is named.
+    Like the real consoles, a BIOS can refuse some games: the Genesis TMSS
+    ROM locks up a cartridge without "SEGA" in its header.
+    """
+    _boot_intros_set(names, apply_changes, turn_on=True, game_files=game_files)
+
+
+@boot_intros_group.command("off")
+@click.argument("names", nargs=-1)
+@click.option("--game-files", is_flag=True, help=_GAME_FILES_HELP)
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="Write the settings. Without this flag, only a preview is printed.")
+def boot_intros_off(names, game_files, apply_changes):
+    """Skip the consoles' start-up logos (all emulators, or the NAMEs given).
+
+    \b
+    NAME is a name from 'boot-intros list' (gambatte, duckstation, ...),
+    an emulator folder or a RocketLauncher emulator name.
+    """
+    _boot_intros_set(names, apply_changes, turn_on=False, game_files=game_files)
+
+
 @cli.group("stats-report", invoke_without_command=True)
 @click.option("--system", default=None,
               help="Restrict the view to one source system.")
@@ -4420,7 +4579,12 @@ def theme_fill(system, all_systems, default_theme, apply, verbose):
         raise SystemExit(1)
     hs_path = Path(hs_dir)
 
-    _STATUS_COLOUR = {"installed": "green", "dry_run": "cyan", "skipped": "dim", "no_asset": "red"}
+    _STATUS_COLOUR = {"installed": "green", "dry_run": "cyan", "skipped": "dim", "no_asset": "red",
+                      "not_a_game": "yellow"}
+
+    def _not_games(results: dict[str, str]) -> str:
+        n = sum(1 for s in results.values() if s == "not_a_game")
+        return f", {n} video(s) of no game on the wheel left out" if n else ""
 
     # ── Console-level default.zip mode ────────────────────────────────────────
     if default_theme:
@@ -4480,10 +4644,12 @@ def theme_fill(system, all_systems, default_theme, apply, verbose):
             console.print(f"  [dim]{sys_name}[/dim] — no videos found")
             return
         if apply:
-            console.print(f"  [bold]{sys_name}[/bold]: {installed_n} installed, {skipped_n} already present")
+            console.print(f"  [bold]{sys_name}[/bold]: {installed_n} installed, {skipped_n} already present"
+                          f"{_not_games(results)}")
         else:
             console.print(
                 f"  [bold]{sys_name}[/bold]: {would_install} would install, {skipped_n} already present"
+                f"{_not_games(results)}"
             )
         if verbose:
             for game, status in sorted(results.items()):
@@ -4538,11 +4704,12 @@ def theme_fill(system, all_systems, default_theme, apply, verbose):
     would_install = sum(1 for s in results.values() if s == "dry_run")
     skipped_n = sum(1 for s in results.values() if s == "skipped")
     if apply:
-        console.print(f"\n[green]✓[/green] {installed_n} theme(s) installed, {skipped_n} already present.")
+        console.print(f"\n[green]✓[/green] {installed_n} theme(s) installed, {skipped_n} already present"
+                      f"{_not_games(results)}.")
     else:
         console.print(
             f"\n[dim]Dry-run:[/dim] {would_install} theme(s) would be installed, "
-            f"{skipped_n} already present. Pass [cyan]--apply[/cyan] to write."
+            f"{skipped_n} already present{_not_games(results)}. Pass [cyan]--apply[/cyan] to write."
         )
 
 
@@ -7379,6 +7546,11 @@ def _parse_size(_ctx, _param, value):
               help="The glow's color (default: the style's glow, else its middle color).")
 @click.option("--size", callback=_parse_size, default=None, metavar="WIDTHxHEIGHT",
               help="Picture size (default: the usual size of that wheel's pictures, else 400x175).")
+@click.option("--letters", type=click.Choice(["even", "each"]), default="even", show_default=True,
+              help="even: the titles drawn for one wheel get one letter size, the size most of them fit "
+                   "(only the longest go smaller), so they look alike; draw a wheel's titles in one batch "
+                   "(or again with --redraw) to keep them so. each: every title as large as its picture "
+                   "allows.")
 @click.option("--show-hidden", is_flag=True,
               help="Also games the wheel hides for having no picture: they appear once they have one.")
 @click.option("--redraw", is_flag=True, help="Draw titles again that SpinDoctor drew earlier.")
@@ -7394,8 +7566,8 @@ def _parse_size(_ctx, _param, value):
                    "places (or stand-ins), and generate-media undo takes it out.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Make the pictures, in a staging folder. Without it, only list them.")
-def generate_media_wheel(systems, all_systems, games, style, font, colors, effect, glow_color, size, show_hidden,
-                         redraw, no_copy,
+def generate_media_wheel(systems, all_systems, games, style, font, colors, effect, glow_color, size, letters,
+                         show_hidden, redraw, no_copy,
                          count, stage_dir, verbose, overwrite, put_in_after, apply_changes):
     """Make wheel pictures for games that have none.
 
@@ -7451,7 +7623,7 @@ def generate_media_wheel(systems, all_systems, games, style, font, colors, effec
         task = prog.add_task("Drawing…", total=len(jobs))
         errors = genmedia.make_wheel_pictures(
             stage, jobs, style=style, size=size, font=font_path, config=config, colors=palette,
-            effect=effect or "style", glow_color=glow,
+            effect=effect or "style", glow_color=glow, letters=letters,
             progress=lambda n, _total, title: prog.update(task, completed=n, description=escape(title[:40])))
     stage.finish()
     _gen_staged(stage, errors, config=config, put_in=put_in_after, overwrite=overwrite)
@@ -7725,6 +7897,9 @@ def generate_media_fonts(find):
 @click.option("--count", type=click.IntRange(2, 30), default=8, show_default=True, help="How many clips.")
 @click.option("--seconds", type=click.FloatRange(2, 30), default=7.5, show_default=True,
               help="Seconds of each clip.")
+@click.option("--from", "start", type=click.FloatRange(0, 600), default=8.0, show_default=True,
+              help="Where in each clip its part starts, in seconds: later for recordings that open on menus "
+                   "(a clip too short for that gives its last part).")
 @click.option("--stage-dir", type=click.Path(file_okay=False), default=None, help=_GEN_STAGE_HELP)
 @click.option("--overwrite", is_flag=True,
               help="Also replace media the games already have (with --put-in, or later with put-in --overwrite). The old files are kept, and undo puts them back.")
@@ -7733,7 +7908,7 @@ def generate_media_fonts(find):
                    "places (or stand-ins), and generate-media undo takes it out.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Make them, in a staging folder. Without it, only list the clips.")
-def generate_media_menu_video(systems, all_systems, games, count, seconds, stage_dir, overwrite, put_in_after,
+def generate_media_menu_video(systems, all_systems, games, count, seconds, start, stage_dir, overwrite, put_in_after,
                               apply_changes):
     """Make a wheel's Main Menu video from its own game videos.
 
@@ -7752,11 +7927,14 @@ def generate_media_menu_video(systems, all_systems, games, count, seconds, stage
     jobs = [genmedia.plan_menu_video(menu, s, games=games, count=count, overwrite=overwrite) for s in states]
     ready = [j for j in jobs if j.clips]
     for job in jobs:
-        if job.clips:
+        if len(job.clips) == 1:
+            console.print(f"  {escape(job.system)}: 1 clip ({escape(job.titles[0])}), "
+                          f"{seconds * genmedia.ONE_CLIP_PARTS:g} s of it")
+        elif job.clips:
             console.print(f"  {escape(job.system)}: {len(job.clips)} clips ({escape(', '.join(job.titles))})")
         elif not all_systems or "has a video" not in job.why:
             console.print(f"  [yellow]{escape(job.system)}:[/yellow] not made: {escape(job.why)}")
-    console.print(f"{len(ready)} Main Menu video(s) to make, {seconds:g} s of each clip.")
+    console.print(f"{len(ready)} Main Menu video(s) to make, {seconds:g} s of each clip from {start:g} s in.")
     if not ready:
         return
     if not apply_changes:
@@ -7771,7 +7949,7 @@ def generate_media_menu_video(systems, all_systems, games, count, seconds, stage
     errors: list = []
     for job in ready:
         try:
-            genmedia.make_menu_video(stage, job, tools=tools, seconds=seconds)
+            genmedia.make_menu_video(stage, job, tools=tools, seconds=seconds, start=start)
         except (clips.ClipError, OSError) as exc:
             errors.append(f"{job.system}: {exc}")
     stage.finish()
@@ -11298,10 +11476,13 @@ def ledblinky_profiles(apply_changes, no_backup, verbose):
 
     \b
       - Consoles: each system's DEFAULT lights the pad's buttons as the
-        emulator maps them (RetroArch, DeSmuME, SSF, PokeMini, MESS).
+        emulator maps them (RetroArch, DeSmuME, SSF, PokeMini, MESS, Flycast).
+      - Wheels whose emulator keys can't be read (PC game launchers, Flash
+        players) light the keys each game's AHK keymapper profile remaps.
       - Arcade wheels LEDBlinky doesn't treat as MAME (CPS, Neo Geo, CAVE,
         ST-V, Zinc, gun and driving wheels…) get one profile per game.
-      - Existing Naomi / Model 2 / Model 3 / Type X profiles are re-keyed.
+      - Existing Naomi / Model 2 / Model 3 / Type X profiles are re-keyed
+        (Naomi and Atomiswave on Demul or Flycast).
       - HBMAME / PacMAME / MAME ROMs missing from Controls.ini borrow their
         parent's entry; the community controls.dat button count is used
         where it disagrees with MAME's.

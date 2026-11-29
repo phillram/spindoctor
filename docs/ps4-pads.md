@@ -51,6 +51,11 @@ v2's starts with `HID\{00001124-0000-1000-8000-00805f9b34fb}_VID&0002054c_PID&09
   `cxbxr-ldr.exe` in each Cxbx-R folder. A RocketLauncher module that counts the real pads
   before a start needs `RocketLauncher.exe` and `RocketLauncherGame.exe` on it too. A
   program moved to another folder needs adding again (`--app-list` shows the list).
+- **Whatever runs inside an allowed program sees the real pads too.** A RocketLauncher
+  key-remap profile (the Internal AHK method) runs in `RocketLauncher.exe`, so Windows'
+  joystick list there holds the real pads (`054C:09CC`) before DS4Windows' copies, and
+  while DS4Windows reads them they report no buttons. A profile that reads pads player
+  by player should take only `054C:05C4`: [hold-to-fire turbo](controller-input.md#hold-to-fire-turbo).
 - **A new or re-paired pad** needs hiding again (`--dev-list` shows the hidden ones).
 - **Check what a game sees** with a program that isn't on the list. Through Windows'
   joystick API (`joyGetDevCaps`) it should find one `054C:05C4` per pad that is on, and no
