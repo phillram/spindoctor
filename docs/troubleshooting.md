@@ -179,6 +179,12 @@ Logs redact some secrets, not all identifying data.
   --launchbox-platform "<platform>"` (LaunchBox's own spelling). Arcade wheels
   named by MAME set (`pacman`) don't match LaunchBox's titles. See
   [media sources](media-sources.md).
+- **LaunchBox gives a mod's or hack's details for the real game** (a 2018 year, an
+  unknown maker, "Not Rated"): LaunchBox files some mods under the game's own name
+  plus a tag, such as "Super Smash Bros. Melee (Slippi)", and the match key ignores
+  tags. Update SpinDoctor: when entries tie, the one whose title has no tag of its own
+  (then the older release) wins. If a wrong match is already written, fix those
+  fields or pin the right ID with `config game-override`, then refetch.
 - **Matched game, no media URL:** provider search results can be sparse.
   Use the current release, check the detailed provider lookup, try another
   configured source or import local media. Not every provider supplies videos/themes.
