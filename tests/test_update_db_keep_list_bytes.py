@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
 from click.testing import CliRunner
 
 from spindoctor import database
@@ -222,3 +223,36 @@ def test_update_db_keeps_a_crlf_list_and_adds_in_place(tmp_path, config_home, mo
     expected = HYPERLIST.replace("05/13/2015", "2026-11-04").replace(
         '  <game name="Okami', _block("God Hand (USA)") + '  <game name="Okami')
     assert xml.read_bytes() == expected.encode("utf-8")
+
+
+@pytest.mark.parametrize("stdlib", [False, True])
+@pytest.mark.parametrize("encoding,maker", [("ISO-8859-1", "Montréal"), ("windows-1251", "Москва")])
+def test_declared_encoding_applies_to_every_new_field(tmp_path, monkeypatch, stdlib, encoding, maker):
+    if stdlib:
+        monkeypatch.setattr(database, "_LET", None)
+    text = HYPERLIST.replace('<?xml version="1.0"?>',
+                             f'<?xml version="1.0" encoding="{encoding}"?>')
+    path = _write(tmp_path, text, encoding=encoding)
+    db = HyperspinDatabase("x", path)
+    db.load()
+    db.upsert_game(GameEntry(name="Zack", description="Zack", manufacturer=maker))
+
+    db.save(backup=False)
+
+    assert HyperspinDatabase("x", path).get("Zack").manufacturer == maker
+    assert maker.encode(encoding) in path.read_bytes()
+    assert b"<genre></genre>" in path.read_bytes()
+
+
+@pytest.mark.parametrize("stdlib", [False, True])
+def test_nested_custom_game_cannot_take_the_new_root_entry(tmp_path, monkeypatch, stdlib):
+    if stdlib:
+        monkeypatch.setattr(database, "_LET", None)
+    text = ('<menu>\n  <game name="Alpha"><description>Alpha</description>'
+            '<custom><game name="Nested"></game></custom></game>\n</menu>')
+    path = _write(tmp_path, text)
+
+    _add(path, "Zulu")
+
+    assert set(HyperspinDatabase("x", path).games()) == {"Alpha", "Zulu"}
+    assert b'<game name="Nested"' in path.read_bytes()

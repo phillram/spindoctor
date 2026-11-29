@@ -445,14 +445,16 @@ class HyperspinDatabase:
             return False
         try:
             text, encoding = read_windows_text_with_encoding(self.xml_path)
-        except (OSError, UnicodeDecodeError):
+            declared = _DECLARED_ENCODING.match(text)
+            # The Windows reader guesses UTF-8 / cp1252 for BOM-less text,
+            # but XML's declaration is authoritative, for every field.
+            # Keep explicit BOM codecs so UTF-16 endianness is unchanged.
+            if declared and encoding not in ("utf-8-sig", "utf-16-le", "utf-16-be"):
+                raw = text.encode(encoding, errors="surrogateescape")
+                encoding = declared.group(1)
+                text = raw.decode(encoding)
+        except (OSError, UnicodeError, LookupError):
             return False
-        if encoding in ("utf-8", "utf-8-sig") and any(not g.name.isascii() or
-                                                       not (g.description or "").isascii()
-                                                       for g in added):
-            declared = _DECLARED_ENCODING.search(text[:200])
-            if declared and declared.group(1).lower().replace("_", "-") not in ("utf-8", "utf8"):
-                return False
         existing = [games[n] for n in self._loaded_order]
         edited = _insert_game_blocks(text, existing, added)
         if edited is None:
@@ -832,7 +834,7 @@ def _entry_key(game: "GameEntry") -> tuple:
             tuple(sorted((game.extra_attrs or {}).items())))
 
 
-_DECLARED_ENCODING = re.compile(r"""<\?xml[^>]*\bencoding\s*=\s*["']([^"']+)["']""")
+_DECLARED_ENCODING = re.compile(r"""\A\ufeff?<\?xml[^>]*\bencoding\s*=\s*["']([^"']+)["']""")
 # Comments, CDATA and processing instructions, blanked out (same length) so a
 # commented-out <game> is never taken for a real one.
 _XML_NOT_MARKUP = re.compile(r"<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>", re.S)
@@ -888,6 +890,10 @@ def _game_spans(text: str) -> Optional[list[tuple[int, int, str]]]:
         else:
             close = _GAME_END_TAG.search(masked, m.end())
             if close is None:
+                return None
+            # Unknown children can themselves contain <game>. The first
+            # closing tag would then belong to that child, not this entry.
+            if _GAME_START_TAG.search(masked, m.end(), close.start()) is not None:
                 return None
             end = close.end()
         named = _NAME_ATTR.search(m.group(0))
