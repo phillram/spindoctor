@@ -665,16 +665,18 @@ class Tools:
             seconds = 0.0
         return seconds, any(s.get("codec_type") == "audio" for s in data.get("streams") or ())
 
-    def make_montage(self, clips: list[Path], out: Path, *, seconds: float = MONTAGE_PIECE) -> Path:
+    def make_montage(self, clips: list[Path], out: Path, *, seconds: float = MONTAGE_PIECE,
+                     start: float = MONTAGE_FROM) -> Path:
         """A Main Menu video from *clips*: :func:`montage_command`, each part
-        from where :func:`piece_start` puts it. One clip shorter than
-        *seconds* gives all it has, so picture and sound end together."""
+        from *start* seconds in, or as :func:`piece_start` moves it for a
+        short clip. One clip shorter than *seconds* gives all it has, so
+        picture and sound end together."""
         pieces = []
         for clip in clips:
             length, sound = self.clip_info(clip)
             if len(clips) == 1 and length > 0:
                 seconds = min(seconds, length)
-            pieces.append(Piece(clip, piece_start(length, seconds), sound))
+            pieces.append(Piece(clip, piece_start(length, seconds, start), sound))
         return self._make(montage_command(self.ffmpeg, pieces, out, seconds=seconds), out, 600)
 
 
