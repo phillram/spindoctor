@@ -35,6 +35,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **New games' titles keep the capitals of their file names.** `update-db`, `add-pc-system` and `pc-rename` raised each word's first letter with `str.capitalize()`, which also lowered the rest of the word, so on a real GameCube, Wii and PS2 library the new entries read "Pokemon Xd", "Shining Force Exa", "Persona 3 Fes", "Warioware", "Madworld", "Punch-out!!" and "Dot Hack G.u.". Only the first letter is raised now, and the word's other letters stay as written; roman numerals are still upper-cased. With `--strip-variant-tags` the title came from the lower-case matching key, so it also lost its dashes and dots ("Punch Out", "G U Vol 1"); the tags are now dropped from the name as written. Titles already in a database aren't changed.
 - **`audit` no longer takes a PC game's uninstaller or crash handler for the game.** A recursive scan picks one program per game folder and puts installers and helpers last, but its list lacked `unins`, so Inno Setup's `unins000.exe` at the top of an install won over a game whose program sits in a subfolder (`bin\Game.exe`) or sorts after it, and Unity's `UnityCrashHandler64.exe` could win the same way. Its list now starts from the one the PCLauncher INI writer already uses (`_EXE_EXCLUSION_PREFIXES`: `unins`, `unitycrashhandler`, `updater`, `helper`, …), plus its own extra names, so the two can't drift apart again. Covered in `tests/test_recursive_scan.py`.
 
 ## [3.5.0] - 2026-11-25
