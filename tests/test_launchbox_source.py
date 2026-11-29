@@ -228,6 +228,43 @@ def test_a_poor_match_fills_nothing_and_a_good_later_one_leads():
     assert (meta.source, meta.wheel_url) == ("b", "w-b")
 
 
+def test_wanted_types_do_not_stop_at_a_poor_match():
+    a = _Fake("a", score=0.5, wheel_url="wrong-logo")
+    b = _Fake("b", wheel_url="right-logo")
+    chain = ChainedMetadataClient([a, b])
+    chain.wanted_types = {"wheel"}
+
+    meta = chain.fetch_with_search("G", "Sys")[0]
+
+    assert b.asked == 1
+    assert (meta.source, meta.wheel_url) == ("b", "right-logo")
+
+
+def test_index_lookups_use_fixed_parameterized_queries(index):
+    idx = lb.LaunchBoxIndex(index)
+    connection = idx._con
+
+    class FixedQueries:
+        def execute(self, sql, values):
+            # No generated placeholder lists or values formatted into SQL.
+            assert sql in {
+                "SELECT id FROM names WHERE key = ?",
+                "SELECT * FROM games WHERE id = ?",
+                "SELECT n.key, n.id FROM names n JOIN games g ON g.id = n.id WHERE g.platform = ?",
+            }
+            return connection.execute(sql, values)
+
+    idx._con = FixedQueries()
+    try:
+        platforms = ["Sony PSP Minis", "Nintendo DS", "Unknown'); DROP TABLE games;--"]
+        assert [r["id"] for r in idx.exact(platforms, lb.name_key("Brainpipe"))] == ["201"]
+        assert [r["id"] for r, _ in idx.fuzzy(platforms, lb.name_key("007 Bloodstone"), 0.8)] == ["101"]
+        assert idx.exact(platforms, "x' OR 1=1 --") == []
+        assert [r["id"] for r in idx._games(["101", "201", "101"], platforms)] == ["201", "101"]
+    finally:
+        connection.close()
+
+
 def test_errors_count_only_when_nothing_was_found():
     good, bad = _Fake("a", wheel_url="w"), _Fake("b", error="HTTP 403")
     assert ChainedMetadataClient([bad, good]).fetch_with_search("G", "S")[0].wheel_url == "w"

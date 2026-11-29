@@ -17,12 +17,17 @@ CLI examples use `spindoctor` (pip); Windows binaries use `spindoctor-cli`.
 | Configure synthetic-wheel art and sound | [Synthetic-wheel media](synthetic-wheel-media.md) |
 | Put several programs on one wheel | [Combined wheels](combined-wheels.md) |
 | Tour consoles while idle | [Idle tour](idle-tour.md) |
+| Show or skip consoles' start-up logos | [Start-up logos](start-up-logos.md) |
 | Run Xbox games | [Cxbx-Reloaded](xbox.md) |
 | Run Nintendo 3DS games | [Azahar](nintendo-3ds.md) |
 | Run Nintendo DS and DSi games | [melonDS](nintendo-ds.md) |
+| Run DSiWare (Nintendo DSi download games) | [RetroArch's melonDS DS core](nintendo-dsi.md) |
+| Run Nokia N-Gage and N-Gage 2.0 games | [EKA2L1](nokia-ngage.md) |
 | Run PlayStation 2 games | [PCSX2 2.x](playstation-2.md) |
 | Run Atari Jaguar games | [BigPEmu](atari-jaguar.md) |
-| Configure guns or controllers | [Light guns](lightgun.md), [DS4Windows example](controller-input.md) |
+| Run Sega Dreamcast, Naomi and Atomiswave games | [Flycast](sega-dreamcast-naomi.md) |
+| Run PlayStation Vita games | [Vita3K](playstation-vita.md) |
+| Configure guns or controllers | [Light guns](lightgun.md), [DS4Windows example](controller-input.md), [PS4 pads with HidHide](ps4-pads.md) |
 | Start pinball programs | [Future Pinball and Visual Pinball X](pinball.md) |
 | Show Vectrex games' colour overlays | [Vectrex overlays in MESS](vectrex-overlays.md) |
 | Diagnose failures | [Troubleshooting](troubleshooting.md), [files and storage](spindoctor-files.md) |
