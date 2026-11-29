@@ -54,7 +54,96 @@ command-specific; do not delete manifests to silence errors.
 | Panel buttons move BAM's camera or open its menu in Future Pinball | Its default keys are letters: [change them in `bam.cfg`](pinball.md#future-pinball-with-bam). |
 | A 3DS game stops at a message that it is encrypted | Azahar runs decrypted `.3ds` / `.cci` dumps only, and `.cia` files must be installed: [3DS games](nintendo-3ds.md#games). |
 | DS saves are gone after moving from DeSmuME to melonDS | DeSmuME's `.dsv` adds a footer, and melonDS reads `<name>.sav` from its own save folder: [convert them](nintendo-ds.md#saves-from-desmume). |
+| PS2 games on PCSX2 2.x come up small in the middle of the bezel, or RocketLauncher's PCSX2 module waits and errors | The stock module is for PCSX2 1.x, and 2.x's main window is there from the start, only hidden: [wait for the game's window](playstation-2.md#starting-games-from-rocketlauncher). A `.gz` game's first start also builds its index before the window appears. |
+| Atari Jaguar games on BigPEmu open in a small window, or full screen over the bezel | RocketLauncher has no BigPEmu module, and BigPEmu applies a display mode set with `-setcfgprop` only after its window opens: [give the window its place and size](atari-jaguar.md#starting-games-from-rocketlauncher) on the command line. |
+| A Naomi game on Flycast stops with "Cannot open" a ROM, BIOS or `.chd`, though it ran on Demul | Flycast knows sets by their name in a recent MAME and checks every file: sets dumped for older Demul builds, and GD-ROM discs not in a folder named after the set, don't load: [Naomi and Atomiswave sets](sega-dreamcast-naomi.md#naomi-and-atomiswave-sets). |
+| 3DS games on Azahar have no Miis to pick from | A new install's Mii list, `CFL_DB.dat`, is empty: [fill it from shared Mii QR codes](nintendo-3ds.md#an-empty-mii-list). |
+| Miis in a 3DS game (Miitopia) have a red "no entry" sign for a head, and Azahar's log says "Mii data file missing" | The console's Mii face data, system title `0004009B00010202`, isn't installed, and an old Citra `00000000.app.romfs` dump alone is ignored: [Mii face data](nintendo-3ds.md#mii-heads-show-a-red-no-entry-sign). |
+| A PlayStation Vita game from a No-Intro `.psv` won't install in Vita3K | The image is the raw cartridge without the cartridge key, so its license can't be opened: [add the game's NoNpDrm license](playstation-vita.md#no-intro-cartridge-images-psv). |
+| Vita games show "N pipelines compiled" in a corner, or a first start stops at a setup or welcome window | Vita3K's defaults: [the settings a cabinet wants](playstation-vita.md#settings). |
+| A DSiWare game sits on a white screen in melonDS | melonDS runs DSiWare only once it is installed into the NAND; the melonDS DS core does that per game: [why the core](nintendo-dsi.md#why-the-core-not-melonds). |
+| RetroArch says "Could not read content file" for a DSiWare zip, or RocketLauncher finds no game in it | The zip holds a file named `00000000` (or similar) with no extension: [rename it inside the zip](nintendo-dsi.md#game-files). |
+| A RetroArch game plays behind the frontend, then RocketLauncher stops with "error waiting for the window RetroArch ahk_class RetroArch to become active" | The stock RetroArch module waits for the window to come forward but never brings it forward: [bring it forward](nintendo-dsi.md#starting-games-from-rocketlauncher). |
+| An N-Gage game stops at start with "System error" in EKA2L1 | The card dump lacks N-Gage libraries other games install to the phone: [missing system libraries](nokia-ngage.md#missing-system-libraries). |
+| An N-Gage game says "Unable to create save game space", or quits right after it starts | EKA2L1 mounts a card read-only unless told otherwise, and the game writes to its card: [writable cards](nokia-ngage.md#game-files-memory-cards). |
+| EKA2L1 shows "New update available" over a game, or leaves a console window on screen | Its update check at start, and the console it opens for command-line options: [starting games](nokia-ngage.md#starting-games-from-rocketlauncher). |
 | Disc games (Saturn, Neo Geo CD, PC-FX, …) start without their own disc, and DAEMON Tools says “Close all running applications which may use your virtual drive” | An emulator was closed by force while it read the mounted disc, and DAEMON Tools Lite now refuses every mount and unmount, though no program shows a handle on the drive. Restart its “Disc Soft Lite Bus Service” as administrator. That frees the disc but also removes the virtual drive, so add it back (`DTCommandLine.exe --add --type "dt"`) and check its letter (`--get_letter --type "dt" --number 0`): RocketLauncher mounts on SCSI drive 0, else DT drive 0. Close emulators with the exit key, not by ending the process, while a disc is mounted. |
+| The screen freezes when a game starts, and only turning the PC off gets out of it | RocketLauncher waits for the game's script with no time limit, so an AutoHotkey or Windows error box behind the frontend can leave it waiting: [the cabinet freezes when a game starts](#the-cabinet-freezes-when-a-game-starts-rocketlauncher). |
+
+### The cabinet freezes when a game starts (RocketLauncher)
+
+RocketLauncher 1.2 builds one AutoHotkey script for each launch: its own settings,
+the module, its library files, the User Functions files and, last, the game's
+key-remap profile from `Profiles\AHK`, added word for word. The profile is the first
+of `<System>\<game>.ahk`, `<System>\<emulator>.ahk`, `<System>.ahk` and
+`_Default.ahk` that exists. RocketLauncher runs the script in its own `AutoHotkey.dll`
+(AutoHotkey_H 1.1.13) with `ahktextdll`, then waits for it with no time limit, so
+whatever stops the script stops the cabinet. Before turning the PC off, press Alt+Tab:
+it can show a box hidden behind the frontend. Then check these:
+
+- **An AutoHotkey load error.** One bad line anywhere in the built script, such as
+  the same hotkey twice in a profile (“Duplicate hotkey”) or a line this old
+  AutoHotkey doesn't know, makes it refuse the whole script with an “AutoHotkey.dll”
+  error box. `ahktextdll` doesn't return until that box is closed, and the box opens
+  behind the frontend, so the cabinet looks frozen. A fault in a module hangs every
+  game that uses it; one in a profile, the games that load that profile. `doctor`'s
+  **Keymapper hotkeys** check reads the same profiles for hotkeys that RocketLauncher's
+  menu keys switch off.
+- **An AutoHotkey runtime error.** An error while the script runs (its box ends
+  “The current thread will exit”) stops the module, but the script stays loaded for
+  its hotkeys and timers, so RocketLauncher keeps waiting. This box opens behind the
+  frontend too. One of these is “Failed attempt to launch program or document” from
+  PCLauncher: RocketLauncher's `Process.Run()` starts the program by its bare file
+  name inside the start folder, without `UseErrorLevel`, so a `WorkingFolder` that
+  doesn't hold the program fails this way. Set `WorkingFolder` to the program's own
+  folder, or leave it out to get that folder.
+- **A game that can't start.** A program that needs a DLL that isn't there ends at
+  once with exit code `0xC0000135`, and Windows shows “System Error … was not found”,
+  also when RocketLauncher started it. On a cabinet that box can sit behind the
+  frontend. Windows logs each such box in the System log as event 26 from
+  “Application Popup”. When a module gives up waiting for a program's window, it
+  shows RocketLauncher's own full-screen error screen (`ScriptError` in
+  `Lib\Shared.ahk`), which ends by calling `ExitModule()`. RocketLauncher's own
+  comment there warns that this has a small chance of looping back into
+  `ScriptError`; that is read from the code, not seen on a cabinet. To find the
+  missing file, start the game's program from Windows once, or list the boxes
+  Windows logged:
+
+  ```powershell
+  Get-WinEvent -LogName System -FilterXPath "*[System[Provider[@Name='Application Popup'] and (EventID=26)]]" -MaxEvents 20 |
+      Format-List TimeCreated, Message
+  ```
+
+- **Antivirus took a game file.** Antivirus programs often quarantine `steam_api.dll`,
+  `steam_api64.dll` and similar files from game folders, and the game then can't
+  start (above). Defender's own list (`Get-MpThreatDetection`) can have dropped
+  detections that its event log still holds: events 1116 (found) and 1117 (action
+  taken) in `Microsoft-Windows-Windows Defender/Operational`, with the file after
+  “Path:”. This lists the files it quarantined:
+
+  ```powershell
+  Get-WinEvent -LogName 'Microsoft-Windows-Windows Defender/Operational' -FilterXPath '*[System[(EventID=1117)]]' |
+      Where-Object { $_.Message -match 'Action: Quarantine' } |
+      ForEach-Object { '{0:yyyy-MM-dd HH:mm}  {1}' -f $_.TimeCreated, [regex]::Match($_.Message, 'Path:\s*(.+)').Groups[1].Value.Trim() }
+  ```
+
+  Restore or replace only files you trust: some are named as trojans, not only as
+  cracks.
+- **Finding where it stopped.** Below `Logging_Level=10` (under `[Logging]` in
+  `Settings\RocketLauncher.ini`), RocketLauncher keeps its log lines in memory and
+  writes them to `RocketLauncher.log` only at a few points. One is just before the
+  module starts, so after a forced power-off the log can end at “Main - Running
+  module”, however far the launch got. At level 10 each line is written as it is
+  logged. Set it back afterwards: a high level slows every launch, and `doctor`'s
+  **RocketLauncher settings** check notes level 4 or higher.
+- **A box asking which AutoHotkey version to run.** Once AutoHotkey v2 is installed,
+  `.ahk` files open through its launcher, which picks v1 or v2 from the script and
+  can ask in a box when it can't tell. A box like that over a running game takes its
+  keyboard focus. Give scripts that run on their own `#Requires AutoHotkey v1.1` (or
+  `v2.0`) as their first line, or start them with the right `AutoHotkey.exe`. Never
+  put it in RocketLauncher's modules, profiles or User Functions: AutoHotkey 1.1.13
+  is older than `#Requires` (added in 1.1.33) and refuses the line (“This line does
+  not contain a recognized action”), which is the first cause above.
 
 ## Metadata and scraping
 
@@ -184,7 +273,19 @@ Task registration is Windows-only and separate from startup wheel refresh.
 | PS4 pads do nothing in Xbox games | Cxbx-R misses a virtual Xbox pad that appears as it starts: [bind the real pads](xbox.md#ps4-pads). |
 | Panel or pad does nothing in 3DS games | Azahar binds each button to one source, so its profile is the panel or the pad; the module can pick per start: [3DS panel and pads](nintendo-3ds.md#panel-and-pads). |
 | PS4 pad does nothing in DS games (melonDS) | melonDS binds the pad by SDL's raw joystick numbers, with the D-pad as buttons: [DS panel and pad](nintendo-ds.md#panel-and-pad). |
+| Panel does nothing in PS2 games on PCSX2 2.x, but the PS4 pad works | PCSX2 2.x reads keys only while its game window has the keyboard, and after a start from a frontend the focus can drop to no window: [keep the focus on it](playstation-2.md#panel-and-pads). |
+| Coin or start buttons do odd things in Jaguar games on BigPEmu (press a game button, open a chat box), or a PS4 pad stops working after re-pairing | BigPEmu's default keys are letters a keyboard encoder sends for other buttons, and it binds pads by DirectInput instance GUID: [Jaguar panel and pads](atari-jaguar.md#panel-and-pads). |
+| Panel buttons do odd things in Flycast (open its menu, fast-forward), player 2's controls do nothing, or fighting games feel slow on the stick | Flycast's default keys clash with a keyboard encoder, the keyboard drives one port unless it is set to all ports, and keys move the analog stick over about 0.1 s: [Flycast panel and pads](sega-dreamcast-naomi.md#panel-and-pads). |
 | Saturn keys are right in most games but wrong in a few, or an SSF setting doesn't take for one game | SSF keeps each game's settings, keys included, in its own file once the game has run, and uses it over `SSF.ini`: [SSF per-game settings](cabinet-architecture-reference.md#ssf-per-game-settings). |
+| Panel or pad does nothing in Amiga CD32 games (WinUAE) | WinUAE 3.x drops every custom input bind in a config RocketLauncher loads as it starts it, so the ports fall back to a mouse and the numeric keypad: [Amiga CD32 controls](#amiga-cd32-controls-do-nothing-winuae). |
+| Taps do nothing in Vita games, or panel buttons press odd Vita buttons | Vita3K takes the mouse as touch (left button front, right button rear), but `Hide_Cursor=true` hides the pointer; its default keys are letters a keyboard encoder sends: [Vita panel and pads](playstation-vita.md#panel-and-pads). |
+| DSi games (melonDS DS core) show no stylus, only a white square, or a button combination closes the lid | RetroArch hides the Windows pointer in full screen: [the stylus pointer](nintendo-dsi.md#the-stylus-pointer). The lid is Y while L2 is held, the microphone L3: [DSi panel and pad](nintendo-dsi.md#panel-and-pad). |
+| Games see four PS4 pads, or "pad 2" is sometimes a copy of pad 1 | Games see the real pads and DS4Windows' copies of them: [hide the real pads with HidHide](ps4-pads.md#each-pad-once-hidhide), then check the emulators' [pad numbers](ps4-pads.md#pad-numbers). |
+| PS4 pads do nothing in RetroArch, though Windows lists them | RetroArch's `sdl2` joypad driver may list no DS4Windows pads: use `dinput` ([emulators and the copies](ps4-pads.md#emulators-and-the-dualshock-4-copies)). |
+| PS4 pads do nothing in EKA2L1 (N-Gage), though its key file binds them | The `SDL2.dll` that comes with it (2.0.20) lists no DS4Windows pads: [N-Gage panel and pads](nokia-ngage.md#panel-and-pads). |
+| PS4 pads do nothing in an emulator bound to the panel's keys (MAME, Model 2, Project64, Supermodel), or a pad bind there took a panel button away | It holds one input per control, or reads only Xbox pads: [let the pads press the panel's keys](ps4-pads.md#pads-as-panel-keys). |
+| A DS4Windows or AutoHotkey key profile does nothing in an older MAME, HBMAME or MESS | Raw input doesn't see keys a program sends: [`keyboardprovider dinput`, or a newer build](ps4-pads.md#builds-that-ignore-keys-a-program-sends). |
+| The second PS4 pad does nothing in HyperSpin's menus | Its controller in HyperSpin's Auto Profiles rule has no profile: [both pads in the menus](ps4-pads.md#the-frontends-menus-with-both-pads). |
 | DemulShooter not found | Set its explicit path, verify the installation and run detection. |
 | Gun fails after configure | Check target, per-game ROM requirements, native RL gun settings and duplicate User Functions startup. |
 | Gun audit says partial coverage | Only some games/emulators have recognized direct startup. Indirect scripts may work but are not proof for the inspector. |
@@ -224,6 +325,47 @@ public static class FpTypeLib {
 "@
 [FpTypeLib]::Register($exe)
 ```
+
+### Amiga CD32 controls do nothing (WinUAE)
+
+RocketLauncher's WinUAE module starts a CD32 or CDTV game with
+`-f "<emulator>\Configurations\host\cd32host.uae"` (or `cdtvhost.uae`) and
+`-s quickstart=cd32,0`. WinUAE 3.x reads that file before it lists the PC's
+input devices and drops every custom input bind in it: the `joyport0=custom` /
+`joyport1=custom` ports and their `input.4.*` lines, whether the device names in
+them still match or not. Both game ports then fall back to their defaults, a
+mouse in port 1 and keyboard layout A (the numeric keypad) in port 2, so the
+panel, the stick and any pad do nothing. Loading the same file later from
+WinUAE's own Configurations page keeps every bind, so it looks right while you
+set it up.
+
+- **Fix:** use WinUAE 4.x or later. 6.0.3 keeps the binds when it starts with
+  `-f`, and saves them as `joyport0=custom0` with a `joyportcustom0=` line (the
+  same for port 1). The module works unchanged: point `Emu_Path` at
+  `winuae64.exe` in a new folder, with the Kickstart ROMs, `cd32.nvr` (the CD32's
+  saves) and the `Configurations` folder copied over.
+- **Check what WinUAE loaded:** in a game, open its settings window (F12) and
+  save the configuration under a new name. `joyport0=custom0` and
+  `joyportcustom0=` lines mean the binds are in; `joyport0=mouse` and
+  `joyport1=kbd1` mean they were dropped.
+- **Keep `winuae.ini`.** Started with `-portable`, WinUAE keeps its settings and
+  the list of Kickstart ROMs it found in `winuae.ini` beside the program. Without
+  it, every start scans the ROM folder and shows "Scanning ROM image files..."
+  over the game.
+- **Mouse games:** the module starts a game marked `UseMouse=true` in its system
+  file (`Modules\WinUAE\<system>.ini`) with `host\cd32mousehost.uae` instead.
+  If that file doesn't exist, the game starts on WinUAE's defaults with no binds.
+  Create it, or set `UseMouse=false` so the game uses the pad config; CD32 games
+  were made to work with the pad.
+- **PS4 pads through DS4Windows:** WinUAE reads each DualShock 4 copy as a raw
+  HID device named "Wireless Controller" and matches binds by its unique device
+  name, so each pad keeps its own player. Its button numbers: 0 Square, 1 Cross,
+  2 Circle, 3 Triangle, 4 L1, 5 R1, 6 L2, 7 R2, 8 Share, 9 Options. After the
+  14 buttons come the axes as pairs of buttons: 14 to 17 are the left stick's
+  left, right, up and down, and 26 to 29 the D-pad's.
+- **"This software is for an NTSC system":** WinUAE's CD32 is a PAL console.
+  Add `VideoMode=NTSC` under that game's section in the module's system file;
+  the module then adds `-s ntsc=true` for that game only.
 
 ## LEDBlinky
 
@@ -274,6 +416,19 @@ Check internal emulator paths, not only `Rom_Path`.
   melonDS writes `melonDS.toml` back when it closes, screen smoothing is now a
   per-window setting, and F9 opens a file box: [melonDS settings](nintendo-ds.md#settings),
   [save states](nintendo-ds.md#starting-games-from-rocketlauncher).
+- **After moving from PCSX2 1.x to 2.x, the module, pad binds or save states don't
+  carry over:** 2.x has no plugins and a new settings file; the BIOS and memory cards
+  carry over, save states don't: [moving from PCSX2 1.x](playstation-2.md#moving-from-pcsx2-1x).
+- **After moving Atari Jaguar games from Phoenix to BigPEmu, keys and save states don't
+  carry over:** BigPEmu has its own settings file and needs no game library or BIOS;
+  Phoenix's save states don't load: [moving from Phoenix](atari-jaguar.md#moving-from-phoenix).
+- **After moving Dreamcast games from NullDC, Demul or Redream to Flycast, saves seem
+  gone or a multi-disc game can't reach its next disc:** Flycast names each game's VMU by
+  its product number, and changes discs only from its own menu: [moving to Flycast](sega-dreamcast-naomi.md#moving-from-nulldc-demul-and-redream),
+  [multi-disc games](sega-dreamcast-naomi.md#multi-disc-games).
+- **After moving 3DS games from Citra to Azahar, Mii heads show a red "no entry" sign:**
+  Azahar 2127 ignores an old `00000000.app.romfs` system dump with no `00000000.app`
+  beside it: [old Citra dumps](nintendo-3ds.md#old-citra-dumps-are-ignored).
 - **After moving to a newer RetroArch, panel buttons slow the game or start netplay,
   a game-name popup shows at every start, the picture sits off-centre, or saves
   seem gone:** the config came from the older version, and newer versions sort

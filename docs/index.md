@@ -19,7 +19,13 @@ CLI examples use `spindoctor` (pip); Windows binaries use `spindoctor-cli`.
 | Run Xbox games | [Cxbx-Reloaded](xbox.md) |
 | Run Nintendo 3DS games | [Azahar](nintendo-3ds.md) |
 | Run Nintendo DS and DSi games | [melonDS](nintendo-ds.md) |
-| Configure guns or controllers | [Light guns](lightgun.md), [DS4Windows example](controller-input.md) |
+| Run DSiWare (Nintendo DSi download games) | [RetroArch's melonDS DS core](nintendo-dsi.md) |
+| Run Nokia N-Gage games | [EKA2L1](nokia-ngage.md) |
+| Run PlayStation 2 games | [PCSX2 2.x](playstation-2.md) |
+| Run Atari Jaguar games | [BigPEmu](atari-jaguar.md) |
+| Run Sega Dreamcast, Naomi and Atomiswave games | [Flycast](sega-dreamcast-naomi.md) |
+| Run PlayStation Vita games | [Vita3K](playstation-vita.md) |
+| Configure guns or controllers | [Light guns](lightgun.md), [DS4Windows example](controller-input.md), [PS4 pads with HidHide](ps4-pads.md) |
 | Start pinball programs | [Future Pinball and Visual Pinball X](pinball.md) |
 | Show Vectrex games' colour overlays | [Vectrex overlays in MESS](vectrex-overlays.md) |
 | Diagnose failures | [Troubleshooting](troubleshooting.md), [files and storage](spindoctor-files.md) |
