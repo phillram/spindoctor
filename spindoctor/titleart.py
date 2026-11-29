@@ -256,13 +256,31 @@ def _load(path: Optional[Path], size: int):
 
 #: A word ending in one of these ends a phrase, so a line may end after it.
 _PHRASE_END = ":;!?,"
+#: A title with a subtitle keeps its main title and subtitles whole while
+#: their letters are at least this share as tall as the largest split's
+#: ("Atelier Ayesha Plus" / "The Alchemist of Dusk" at 0.88, not "Atelier
+#: Ayesha Plus" / "The Alchemist" / "Of Dusk").
+_WHOLE_PARTS = 0.85
+#: Words that lead into the next one: one alone on a line below the first
+#: reads as the end of the line above ("E.T." / "The" / "Extra-Terrestrial").
+#: Alone on the first line it's fine ("The" / "Terminator").
+_JOINING = frozenset({"THE", "A", "AN", "OF", "TO", "IN", "ON", "AT", "FOR", "AND", "OR", "WITH", "BY",
+                      "FROM", "&", "+"})
+
+
+def _at_dash(words: list[str], cut: int) -> bool:
+    """Whether the line break before ``words[cut]`` is at a subtitle's dash."""
+    return words[cut - 1].rsplit(" ", 1)[-1] == "-" or words[cut].split(" ", 1)[0] == "-"
 
 
 def _splits(words: list[str]):
     """Every way to put the words on up to four lines, without the dash a
-    line would start or end with: ``(lines, breaks between phrases)``, the
-    second counting the line ends at a subtitle's dash or after a word that
-    ends a phrase ("Tales to Enjoy!" / "The Ugly Duckling")."""
+    line would start or end with: ``(lines, breaks between phrases, breaks
+    inside a part, lone words)``.  The second counts the line ends at a
+    subtitle's dash or after a word that ends a phrase ("Tales to Enjoy!" /
+    "The Ugly Duckling"); the third, the line ends that aren't at a
+    subtitle's dash; the fourth, the lines below the first that are one
+    :data:`_JOINING` word."""
     for n in range(1, min(_MAX_LINES, len(words)) + 1):
         for cuts in itertools.combinations(range(1, len(words)), n - 1):
             edges = (0,) + cuts + (len(words),)
@@ -270,19 +288,28 @@ def _splits(words: list[str]):
             if n > 1:
                 lines = [line.strip(" -") for line in lines]
             if all(lines):
-                yield lines, sum(1 for c in cuts if "-" in (words[c - 1], words[c])
-                                 or words[c - 1][-1] in _PHRASE_END)
+                dashes = sum(1 for c in cuts if _at_dash(words, c))
+                yield (lines, dashes + sum(1 for c in cuts if not _at_dash(words, c)
+                                           and words[c - 1][-1] in _PHRASE_END), len(cuts) - dashes,
+                       sum(1 for line in lines[1:] if line.upper() in _JOINING))
 
 
 def layout(text: str, font: Optional[Path], width: int, height: int,
            largest: float) -> tuple[list[str], int]:
     """``(lines, letter size)``: the split that allows the largest letters in
-    *width* x *height*, at most *largest*.  Among splits about that large
-    (within 2 %): one that keeps no subtitle dash inside a line when the title
-    takes several lines ("G.G Series" / "The Spiky" / "Blowfish", not "G.G
-    Series - The" / "Spiky Blowfish"), then the one with fewer lines, then
-    the one whose lines end where phrases do (at a subtitle's dash, after "!"
-    or ":"), then the one with the shortest longest line."""
+    *width* x *height*, at most *largest*.
+
+    A title with a subtitle that takes several lines starts a line at each
+    subtitle's dash, which is left out ("Assassin's Creed III" /
+    "Liberation", not "Assassin's Creed" / "III - Liberation").  Its main
+    title and subtitles are each split on their own only when, kept whole,
+    their letters would be less than :data:`_WHOLE_PARTS` as tall, and never
+    so that "The", "of" or another :data:`_JOINING` word is left alone on a
+    line ("E.T." / "The Extra-Terrestrial").  Among splits about that large
+    (within 2 %): the one with fewer lines, then the one whose lines end
+    where phrases do (at a subtitle's dash, after "!" or ":"), then the one
+    with the shortest longest line, then the one with no such word alone on
+    a line ("Street Fighter II:" / "The World" / "Warrior")."""
     words = text.split()
     if not words:
         raise TitleArtError("There's no title to draw.")
@@ -293,18 +320,26 @@ def layout(text: str, font: Optional[Path], width: int, height: int,
         words = [" ".join(words[i:i + step]) for i in range(0, len(words), step)]
     ref = _load(font, 100)
     widths: dict[str, float] = {}
-    found: list[tuple[float, list[str], float, int]] = []
-    for lines, phrases in _splits(words):
+    found: list[tuple[float, list[str], float, int, int, int]] = []
+    for lines, phrases, inside, lone in _splits(words):
         for line in lines:
             if line not in widths:
                 widths[line] = max(1.0, ref.getlength(line))
         widest = max(widths[line] for line in lines)
         found.append((min(width * 100.0 / widest, height / (_LINE * len(lines)), largest),
-                      lines, widest, phrases))
-    top = max(size for size, *_rest in found)
-    size, lines, _widest, _phrases = min(
+                      lines, widest, phrases, inside, lone))
+    clean = [f for f in found if len(f[1]) > 1 and not any(" - " in line for line in f[1])]
+    if " - " in " ".join(words) and clean:
+        # Every subtitle's dash can end a line, so each does, and the parts
+        # are broken further only for clearly larger letters.
+        found = [f for f in found if len(f[1]) == 1] + ([f for f in clean if not f[5]] or clean)
+        top = max(f[0] for f in found)
+        fewest = min(f[4] for f in found if f[0] >= top * _WHOLE_PARTS)
+        found = [f for f in found if f[4] <= fewest]
+    top = max(f[0] for f in found)
+    size, lines, *_rest = min(
         (f for f in found if f[0] >= top * 0.98),
-        key=lambda f: (len(f[1]) > 1 and any(" - " in line for line in f[1]), len(f[1]), -f[3], f[2]))
+        key=lambda f: (len(f[1]), -f[3], f[2], f[5]))
     return lines, max(8, int(size))
 
 
