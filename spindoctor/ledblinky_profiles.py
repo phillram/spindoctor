@@ -42,6 +42,8 @@ from .ledblinky import (
     CONTROLS_XML_NAME,
     _backup,
     _config_backup_dir,
+    game_group_name as group_name,
+    is_mame_named as is_mame_named,
     wheel_section_name,
 )
 from .ledblinky_library import Library, RawIni, find_community_controls, render_section
@@ -53,11 +55,6 @@ CONTROLS_INI_FILE = "Controls.ini"
 
 #: Wheels whose games are other wheels' games; profiles are copied per game.
 COLLECTION_SYSTEMS = ("Favorites", "Most Played", "Recently Played")
-
-#: Wheels LEDBlinky already treats as MAME (Controls.ini + MAME's cfg).
-def is_mame_named(system: str) -> bool:
-    return "MAME" in system.upper()
-
 
 def emu_key(system: str) -> str:
     """LEDBlinky's emulator / game key: upper-case, spaces -> underscores."""
@@ -71,10 +68,6 @@ def system_key(system: str) -> str:
     (``wheel_section_name``), so ``Tiger Game.com`` is ``TIGER_GAME``.
     """
     return emu_key(wheel_section_name(system))
-
-
-def group_name(game: str) -> str:
-    return game.strip().replace(" ", "_")
 
 
 # ── Key-code normalisation ─────────────────────────────────────────────────────
