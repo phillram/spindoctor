@@ -233,10 +233,34 @@ def _auto_export_audit(
         console.print(f"\n[dim]Audit report:[/dim] {report_path}")
 
 
+def _one_system(ctx, param, value):
+    """``--system`` here takes one wheel. Click keeps only the last of several,
+    which would quietly skip the others (``generate-media`` takes several), so a
+    second one is refused instead."""
+    if len(value) > 1:
+        has_all = any(isinstance(p, click.Option) and "--all" in p.opts
+                      and p.name == "all_systems" for p in ctx.command.params)
+        advice = "Run the command once per wheel" + (", or use --all." if has_all else ".")
+        raise click.BadParameter(
+            f"takes one wheel, but was given {len(value)} ({', '.join(value)}). "
+            + advice,
+            ctx=ctx, param=param,
+        )
+    return value[0] if value else None
+
+
+def _single_system_option(*param_decls, **kwargs):
+    """A scalar system option that rejects repeats, preserving its scalar default."""
+    default = kwargs.get("default")
+    if default is not None:
+        kwargs["default"] = (default,)
+    return click.option(*param_decls, multiple=True, callback=_one_system, **kwargs)
+
+
 def _system_options(func):
     """The shared ``--system/-s`` + ``--all`` pair, in that order."""
     func = click.option("--all", "all_systems", is_flag=True)(func)
-    return click.option("--system", "-s", default=None)(func)
+    return _single_system_option("--system", "-s", default=None)(func)
 
 
 _LB_APPLY_HELP = "Commit writes (default: dry-run preview)."
@@ -908,7 +932,7 @@ def config_game_override_clear(system_name, game_name):
 
 
 @config_game_override_group.command("list")
-@click.option("--system", default=None, help="Limit to one system.")
+@_single_system_option("--system", default=None, help="Limit to one system.")
 def config_game_override_list(system):
     """Show all per-game scraper-ID overrides."""
     config = _cfg()
@@ -1501,7 +1525,7 @@ def _print_detailed_section(
 # ─── inspect ──────────────────────────────────────────────────────────────────
 
 @cli.command("inspect")
-@click.option("--system", "-s", required=True, help="System to inspect.")
+@_single_system_option("--system", "-s", required=True, help="System to inspect.")
 @click.option("--game", "-g", default=None,
               help="Single game (ROM stem) to inspect.")
 @click.option("--all", "all_games", is_flag=True,
@@ -2230,7 +2254,7 @@ def check_discs_cmd(system, all_systems):
 
 
 @cli.command("check-archive-ext")
-@click.option("--system", "-s", default=None,
+@_single_system_option("--system", "-s", default=None,
               help="Scan a single system by name.")
 @click.option("--all", "all_systems", is_flag=True,
               help="Scan every configured system.")
@@ -2321,7 +2345,7 @@ def check_archive_ext(system, all_systems):
 
 
 @cli.command("verify")
-@click.option("--system", "-s", required=True, help="System to verify.")
+@_single_system_option("--system", "-s", required=True, help="System to verify.")
 @click.option("--dat", "dat_path", type=click.Path(exists=True), required=True,
               help="No-Intro / Redump / TOSEC DAT XML file.")
 @click.option("--show-good", is_flag=True,
@@ -2396,7 +2420,7 @@ def verify_cmd(system, dat_path, show_good, match_mode):
 
 
 @cli.command("stats")
-@click.option("--system", "-s", default=None)
+@_single_system_option("--system", "-s", default=None)
 @click.option("--all", "all_systems", is_flag=True, default=True,
               help="Aggregate across all systems (default).")
 def stats_cmd(system, all_systems):
@@ -3375,7 +3399,7 @@ def boot_intros_off(names, game_files, apply_changes):
 
 
 @cli.group("stats-report", invoke_without_command=True)
-@click.option("--system", default=None,
+@_single_system_option("--system", default=None,
               help="Restrict the view to one source system.")
 @click.option("--top", "top_n", type=int, default=10,
               help="How many entries in the Top tables (default 10).")
@@ -4193,7 +4217,7 @@ def _uninstall_startup_helpers(config, helpers, apply_changes: bool) -> None:
 
 
 @cli.command("theme-scan")
-@click.option("--system", "-s", default=None,
+@_single_system_option("--system", "-s", default=None,
               help="Restrict to one system's Special A/B buckets. "
                    "Without this, also includes universal Frontend art.")
 @click.option("--keyword", "-k", default=None,
@@ -4534,7 +4558,7 @@ def theme_pack_create(output_dir, target):
 
 
 @cli.command("theme-fill")
-@click.option("--system", "-s", default=None,
+@_single_system_option("--system", "-s", default=None,
               help="HyperSpin system name (e.g. 'MAME', 'SNES'). "
                    "Mutually exclusive with --all.")
 @click.option("--all", "all_systems", is_flag=True,
@@ -5624,7 +5648,7 @@ def ignore_group():
 
 @ignore_group.command("add")
 @click.argument("game_name")
-@click.option("--system", "-s", default="_global",
+@_single_system_option("--system", "-s", default="_global",
               help="System name, or _global for all systems (default: _global).")
 def ignore_add(game_name: str, system: str):
     """Add a game to the ignore list."""
@@ -5637,7 +5661,7 @@ def ignore_add(game_name: str, system: str):
 
 @ignore_group.command("remove")
 @click.argument("game_name")
-@click.option("--system", "-s", default="_global")
+@_single_system_option("--system", "-s", default="_global")
 def ignore_remove(game_name: str, system: str):
     """Remove a game from the ignore list."""
     config = _cfg()
@@ -5649,7 +5673,7 @@ def ignore_remove(game_name: str, system: str):
 
 
 @ignore_group.command("list")
-@click.option("--system", "-s", default=None, help="Filter by system.")
+@_single_system_option("--system", "-s", default=None, help="Filter by system.")
 def ignore_list(system: Optional[str]):
     """List all ignored games."""
     config = _cfg()
@@ -5674,7 +5698,7 @@ def ignore_list(system: Optional[str]):
 
 
 @ignore_group.command("clear")
-@click.option("--system", "-s", default=None, help="Clear only this system's list.")
+@_single_system_option("--system", "-s", default=None, help="Clear only this system's list.")
 @click.confirmation_option(prompt="Clear all ignore entries?")
 def ignore_clear(system: Optional[str]):
     """Clear ignore list entries."""
@@ -6071,7 +6095,7 @@ def match_group():
 
 
 @match_group.command("list")
-@click.option("--system", "-s", default=None)
+@_single_system_option("--system", "-s", default=None)
 def match_list(system: Optional[str]):
     """Show cached match selections."""
     from .matcher import list_cache, SKIP_SENTINEL
@@ -6091,7 +6115,7 @@ def match_list(system: Optional[str]):
 
 
 @match_group.command("clear")
-@click.option("--system", "-s", default=None, help="Clear only this system.")
+@_single_system_option("--system", "-s", default=None, help="Clear only this system.")
 @click.confirmation_option(prompt="Clear cached match decisions?")
 def match_clear(system: Optional[str]):
     """Delete cached match selections so games are re-evaluated."""
@@ -6992,7 +7016,7 @@ _STEAM_MEDIA_TYPES = ("video", "snap", "background", "artwork", "wheel")
 
 
 @cli.command("fetch-steam-media")
-@click.option("--system", "-s", required=True, help="System name.")
+@_single_system_option("--system", "-s", required=True, help="System name.")
 @click.option("--game", "-g", required=True,
               help="ROM/game name (exact, no extension).")
 @click.option("--steam-id", "steam_id_raw", default=None,
@@ -7214,7 +7238,7 @@ def fetch_steam_media(system, game, steam_id_raw, types,
 # ─── media add ────────────────────────────────────────────────────────────────
 
 @cli.command("media-add")
-@click.option("--system", "-s", required=True, help="System name.")
+@_single_system_option("--system", "-s", required=True, help="System name.")
 @click.option("--game", "-g", required=True, help="ROM/game name (no extension).")
 @click.option("--type", "media_type", required=True,
               type=click.Choice(MEDIA_TYPES), help="Media type.")
@@ -7285,7 +7309,7 @@ def media_add(system, game, media_type, source_file, move, overwrite,
 @cli.command("media-scan")
 @click.argument("source_dir", type=click.Path(exists=True, file_okay=False),
                 required=False)
-@click.option("--system", "-s", default=None,
+@_single_system_option("--system", "-s", default=None,
               help="Match against this system's database.")
 @click.option("--all", "all_systems", is_flag=True,
               help="Match against every configured system.")
@@ -8488,7 +8512,7 @@ def _generate_config_backup(target: Path, config) -> Path:
 @cli.command("generate-config")
 @click.option("--all", "all_systems", is_flag=True, default=False,
               help="Generate config for all detected systems.")
-@click.option("--system", "-s", default=None, help="Target a single system.")
+@_single_system_option("--system", "-s", default=None, help="Target a single system.")
 @click.option("--rl/--no-rl", "gen_rl", default=True,
               help="Generate RocketLauncher system INI files (default: on).")
 @click.option("--main-menu/--no-main-menu", "gen_menu", default=True,
@@ -10068,7 +10092,7 @@ def _print_generate_counts(result, verbose: bool) -> None:
 
 
 @ledblinky_group.command("generate")
-@click.option("--system", "-s", default=None,
+@_single_system_option("--system", "-s", default=None,
               help="Only this wheel's games (with --all-roms: this system's ROM folder; default MAME).")
 @click.option("--all-roms", is_flag=True,
               help="Every ROM file in <roms_dir>\\<system> (and every entry in SpinDoctor's library), "
@@ -10409,7 +10433,7 @@ def ledblinky_inspect_rom(rom_name):
 
 
 @ledblinky_group.command("audit")
-@click.option("--system", "-s", default=None,
+@_single_system_option("--system", "-s", default=None,
               help="Only this wheel's games (with --all-roms: this system's ROM folder; default MAME).")
 @click.option("--all-roms", is_flag=True,
               help="Audit every ROM file in <roms_dir>\\<system> (and every entry in SpinDoctor's "
@@ -10656,7 +10680,7 @@ def report(system, all_systems, fmt, output, no_media, no_fuzzy):
 # ─── preview ──────────────────────────────────────────────────────────────────
 
 @cli.command("preview")
-@click.option("--system", "-s", default=None,
+@_single_system_option("--system", "-s", default=None,
               help="System to render (use --all to do every system).")
 @click.option("--all", "all_systems", is_flag=True,
               help="One subfolder per system inside --output-dir.")
@@ -11606,9 +11630,9 @@ def ledblinky_colors_randomize(seed, apply_changes, no_backup, verbose):
 @ledblinky_colors_group.command("unify")
 @click.option("--color", "color", required=True, metavar="COLOR",
               help="A Color-RGB.ini color name (see 'ledblinky colors list').")
-@click.option("--system", "-s", default=None, metavar="WHEEL",
-              help="Only this wheel, named as the Main Menu shows it "
-                   "(default: every wheel).")
+@_single_system_option("--system", "-s", default=None, metavar="WHEEL",
+                       help="Only this wheel, named as the Main Menu shows it "
+                            "(default: every wheel).")
 @click.option("--game", "games", multiple=True, metavar="GAME",
               help="Only this game, named as the wheel's database lists it. "
                    "Repeat for more games. Needs --system.")
@@ -11891,7 +11915,7 @@ def _sync_ledblinky_collection(config, target_system: str, apply_changes: bool) 
               help="When overriding, only replace values of keys already "
                    "present — do not insert new P*_BUTTON/JOYSTICK/START/COIN "
                    "keys.  Only meaningful with --override-uniform.")
-@click.option("--system", default=None, metavar="SYSTEM",
+@_single_system_option("--system", default=None, metavar="SYSTEM",
               help="Process only this HyperSpin system.  Default: all systems "
                    "(including Favorites / Recently Played / Most Played).")
 @_apply_backup_options(_LB_APPLY_HELP, _LB_BACKUP_HELP)
@@ -15203,7 +15227,7 @@ def _print_edit_table(plan: dict, title: str) -> None:
 
 
 @cli.command("batch-edit")
-@click.option("--system", "-s", required=False, default=None,
+@_single_system_option("--system", "-s", required=False, default=None,
               help="System whose database to edit.")
 @click.option("--filter", "filters", multiple=True,
               help="Filter clause: name=*Mario*, genre=Action, year=1980-1989, "
@@ -15485,7 +15509,7 @@ def _do_rename_or_clone(*, clone: bool, system, game, to, display_name,
 
 
 @cli.command("rename")
-@click.option("--system", "-s", default=None, help="System where the game lives.")
+@_single_system_option("--system", "-s", default=None, help="System where the game lives.")
 @click.option("--game", default=None, help="Existing ROM/DB name to rename.")
 @click.option("--to", "to_name", default=None, help="New ROM/DB name.")
 @click.option("--display-name", default=None,
@@ -15523,7 +15547,7 @@ def rename_cmd(system, game, to_name, display_name, apply_changes, undo_manifest
 
 
 @cli.command("clone")
-@click.option("--system", "-s", default=None, help="System where the game lives.")
+@_single_system_option("--system", "-s", default=None, help="System where the game lives.")
 @click.option("--game", default=None, help="Existing ROM/DB name to duplicate.")
 @click.option("--to", "to_name", default=None, help="Name for the duplicate.")
 @click.option("--display-name", default=None,
@@ -15568,7 +15592,7 @@ def game_group():
 
 
 @game_group.command("list")
-@click.option("--system", "-s", required=True, help="System whose games to list.")
+@_single_system_option("--system", "-s", required=True, help="System whose games to list.")
 @click.option("--verbose", "-v", is_flag=True,
               help="Show full metadata (year, manufacturer, genre, enabled).")
 def game_list_cmd(system, verbose):
@@ -15606,7 +15630,7 @@ def game_list_cmd(system, verbose):
 
 
 @game_group.command("remove")
-@click.option("--system", "-s", required=True, help="System to remove the game from.")
+@_single_system_option("--system", "-s", required=True, help="System to remove the game from.")
 @click.argument("game_name")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Commit the removal. Without this flag, dry-run only.")
@@ -15765,7 +15789,7 @@ def _game_move_impl(system, game_name, direction_or_pos, apply_changes, verbose,
 
 
 @game_group.command("move")
-@click.option("--system", "-s", required=True, help="System containing the game.")
+@_single_system_option("--system", "-s", required=True, help="System containing the game.")
 @click.argument("game_name")
 @click.argument("position", type=int)
 @_game_move_options
@@ -15783,7 +15807,7 @@ def game_move_cmd(system, game_name, position, apply_changes, verbose, output_di
 
 
 @game_group.command("move-up")
-@click.option("--system", "-s", required=True, help="System containing the game.")
+@_single_system_option("--system", "-s", required=True, help="System containing the game.")
 @click.argument("game_name")
 @_game_move_options
 def game_move_up_cmd(system, game_name, apply_changes, verbose, output_dir):
@@ -15798,7 +15822,7 @@ def game_move_up_cmd(system, game_name, apply_changes, verbose, output_dir):
 
 
 @game_group.command("move-down")
-@click.option("--system", "-s", required=True, help="System containing the game.")
+@_single_system_option("--system", "-s", required=True, help="System containing the game.")
 @click.argument("game_name")
 @_game_move_options
 def game_move_down_cmd(system, game_name, apply_changes, verbose, output_dir):
@@ -15813,7 +15837,7 @@ def game_move_down_cmd(system, game_name, apply_changes, verbose, output_dir):
 
 
 @game_group.command("sort")
-@click.option("--system", "-s", required=True, help="System whose games to sort.")
+@_single_system_option("--system", "-s", required=True, help="System whose games to sort.")
 @click.option("--by", "sort_by", default="description",
               type=click.Choice(["description", "name"], case_sensitive=False),
               show_default=True,
@@ -15880,7 +15904,7 @@ def game_sort_cmd(system, sort_by, apply_changes, verbose, output_dir):
 
 
 @game_group.command("save-order")
-@click.option("--system", "-s", required=True, help="System whose game order to save.")
+@_single_system_option("--system", "-s", required=True, help="System whose game order to save.")
 @click.option("--order-file", "order_file", required=True, type=click.Path(exists=True),
               help="Path to a UTF-8 text file with one ROM name per line, in the "
                    "desired order. Games not listed are appended after those that are.")
@@ -16150,7 +16174,7 @@ def lightgun_audit():
 
 
 @lightgun_group.command("configure")
-@click.option("--system", "-s", required=True,
+@_single_system_option("--system", "-s", required=True,
               help="HyperSpin system name to wire up.")
 @click.option("--target", default=None,
               help="DemulShooter -target value. Auto-detected for known systems.")
