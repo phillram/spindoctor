@@ -8204,6 +8204,14 @@ def generate_media_record(systems, games, count, seconds, wait, settle, minutes,
         for g in plan.plan.games if verbose or len(plan.plan.games) <= 20 else ():
             why = f"  [red]{escape(g.reason)}[/red]" if g.reason else ""
             console.print(f"  {escape(g.system)} > {escape(g.description or g.game)}{why}")
+        if plan.not_games:
+            from .not_games import not_a_game
+
+            n = len(plan.not_games)
+            console.print("1 wheel entry isn't a game, so it is never launched." if n == 1 else
+                          f"{n} wheel entries aren't games, so they are never launched.")
+            for wheel, title, why in plan.not_games if verbose or n <= 20 else ():
+                console.print(f"  {escape(wheel)} > {escape(title)}  [yellow]{escape(not_a_game(why))}[/yellow]")
         if plan.left_hidden:
             console.print(f"[dim]{plan.left_hidden} game(s) are hidden from their wheel and left out "
                           "(--show-hidden records them too).[/dim]")
