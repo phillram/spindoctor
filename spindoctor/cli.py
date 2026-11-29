@@ -358,9 +358,11 @@ def config_set(key: str, value: str):
       screenscraper_user        ScreenScraper username
       screenscraper_pass        ScreenScraper password
       thegamesdb_key            TheGamesDB API key
-      default_metadata_source   auto | screenscraper | thegamesdb | both
-                                (default auto: both when both are configured,
-                                else whichever is)
+      default_metadata_source   auto | screenscraper | thegamesdb | launchbox | libretro |
+                                arcadedb | both,
+                                or a comma list asked in that order
+                                (e.g. launchbox,thegamesdb). Default auto: both
+                                when both are configured, else whichever is
       backup_before_modify      true | false
       match_threshold           0.0–1.0 fuzzy match confidence (default 0.80)
       interactive_matching      true | false
@@ -418,15 +420,22 @@ def config_set(key: str, value: str):
         "test_hyperspin_timeout": (10, 3600),
     }
     current = getattr(config, key)
-    _metadata_sources = ("auto", "screenscraper", "thegamesdb", "both")
     if key == "default_metadata_source":
+        from .scraper import SINGLE_SOURCES, SOURCE_ALIASES, parse_source_list
+        _metadata_sources = ("auto",) + SINGLE_SOURCES + ("both",)
         value = value.strip().lower()
-        if value not in _metadata_sources:
+        try:
+            parts = parse_source_list(value)
+        except ValueError:
+            parts = []
+        if not parts or (len(parts) == 1 and parts[0] not in SOURCE_ALIASES + SINGLE_SOURCES):
             err_console.print(
                 f"[red]Invalid value for[/red] {key}: {value!r} "
-                f"(expected one of: {', '.join(_metadata_sources)})"
+                f"(expected one of: {', '.join(_metadata_sources)}, "
+                f"or a comma list such as launchbox,thegamesdb)"
             )
             sys.exit(1)
+        value = ",".join(parts)
     if key == "test_cleanup":
         from .gametest_cleanup import MODES
         value = value.strip().lower()
@@ -667,8 +676,17 @@ def config_system_group():
               help="Exact ROM folder path for this system. Used by generate-config "
                    "as Rom_Path= instead of roms_dir/<SystemName>. Useful when ROMs "
                    "share a folder (e.g. MAME variants) or live under a non-standard name.")
+@click.option("--launchbox-platform", "launchbox_platforms", multiple=True,
+              help="LaunchBox platform name(s) to search for this wheel, in order "
+                   "(e.g. \"Sony PSP Minis\"). Repeatable. Default: the wheel's own "
+                   "name, then SpinDoctor's known aliases.")
+@click.option("--libretro-system", "libretro_systems", multiple=True,
+              help="libretro-thumbnails repository for this wheel, in order "
+                   "(e.g. \"Nintendo - Nintendo DS\"). Repeatable. Default: "
+                   "SpinDoctor's table, then \"<Maker> - <Rest>\" of the wheel's name.")
 def config_system_set(system_name, screenscraper_id, thegamesdb_id,
-                      rom_extensions, layout, emulator, rom_path):
+                      rom_extensions, layout, emulator, rom_path, launchbox_platforms,
+                      libretro_systems):
     """Add or update overrides for SYSTEM_NAME.
 
     \b
@@ -706,12 +724,18 @@ def config_system_set(system_name, screenscraper_id, thegamesdb_id,
         entry["emulator"] = emulator
     if rom_path is not None:
         entry["rom_path"] = rom_path
+    if launchbox_platforms:
+        names = [p.strip() for p in launchbox_platforms if p.strip()]
+        entry["launchbox_platform"] = names[0] if len(names) == 1 else names
+    if libretro_systems:
+        names = [p.strip() for p in libretro_systems if p.strip()]
+        entry["libretro_system"] = names[0] if len(names) == 1 else names
 
     if not entry:
         err_console.print(
             "[red]Nothing to set.[/red] Pass at least one of "
             "--screenscraper-id / --thegamesdb-id / --rom-extensions / --layout / "
-            "--emulator / --rom-path."
+            "--emulator / --rom-path / --launchbox-platform / --libretro-system."
         )
         sys.exit(1)
 
@@ -3191,6 +3215,165 @@ def introvideo_uninstall_autorun(apply_changes):
         console.print(f"[dim]{result.output}[/dim]")
 
 
+@cli.group("boot-intros")
+def boot_intros_group():
+    """Turn consoles' own start-up logos on or off, emulator by emulator.
+
+    \b
+    A console's start-up logo (the Game Boy's "Nintendo", the PlayStation
+    logo, the GameCube cube) comes from its boot ROM or BIOS, and each
+    emulator has its own setting for playing it before a game. 'list' shows
+    every emulator RocketLauncher starts that has such a setting; 'on' and
+    'off' change it for all of them, or only for the ones named. Both
+    preview until --apply. Turning a logo on is refused where the boot ROM
+    or BIOS it needs isn't found, and the missing file is named instead.
+    Close the emulators first: some write their settings back on exit.
+    """
+
+
+def _boot_intro_state(target) -> str:
+    if target.problem:
+        return "[yellow]?[/yellow]"
+    state = target.state
+    if state is None:
+        return "[yellow]mixed[/yellow]"
+    return "[green]on[/green]" if state else "[dim]off[/dim]"
+
+
+def _boot_intro_needs(target) -> str:
+    if not target.setting.has_needs:
+        return "[dim]nothing extra[/dim]"
+    if not target.missing:
+        return "[green]found[/green]"
+    missing = ", ".join(target.missing_short())
+    if target.found:
+        return f"[yellow]missing {missing}[/yellow]"
+    return f"[red]missing {missing}[/red]"
+
+
+@boot_intros_group.command("list")
+def boot_intros_list():
+    """List the emulators with a start-up logo setting, and whether it is on."""
+    from .boot_intros import survey
+
+    found = survey(_cfg())
+    if not found.targets and not found.no_setting:
+        console.print("[dim]No emulators found. Check rocketlauncher_dir (or emulators_dir) "
+                      "with 'spindoctor config show'.[/dim]")
+        return
+    if found.targets:
+        tbl = Table(title="Console start-up logos", box=box.ROUNDED)
+        tbl.add_column("Name", style="cyan")
+        tbl.add_column("Emulator")
+        tbl.add_column("Consoles")
+        tbl.add_column("Logo")
+        tbl.add_column("Boot ROM / BIOS")
+        for t in found.targets:
+            tbl.add_row(t.setting.id, t.label, t.setting.consoles,
+                        _boot_intro_state(t), _boot_intro_needs(t))
+        console.print(tbl)
+        for t in found.targets:
+            if t.problem:
+                console.print(f"[yellow]{t.label}:[/yellow] {t.problem}")
+            off, on = t.games_off_on()
+            if off or on:
+                console.print(f"[dim]{t.label}: {len(t.game_files)} game(s) have their own options "
+                              f"file, which RetroArch reads instead ({len(on)} on, {len(off)} off)[/dim]")
+    if found.no_setting:
+        console.print("[dim]No start-up logo setting: "
+                      + ", ".join(sorted({n.name for n in found.no_setting})) + "[/dim]")
+    console.print("[dim]Change them with 'boot-intros on' / 'boot-intros off' "
+                  "(all, or NAME ...), then --apply.[/dim]")
+
+
+def _boot_intros_set(names, apply_changes: bool, turn_on: bool, game_files: bool) -> None:
+    from .boot_intros import BootIntroError, plan, select, survey, write_plan
+
+    config = _cfg()
+    try:
+        targets = select(survey(config), names)
+    except BootIntroError as exc:
+        err_console.print(f"[red]{exc}[/red]")
+        sys.exit(1)
+    if not targets:
+        console.print("[dim]No emulator with a start-up logo setting found.[/dim]")
+        return
+    result = plan(targets, turn_on, game_files=game_files)
+    word = "on" if turn_on else "off"
+    for t in result.targets():
+        console.print(f"[cyan]{t.label}[/cyan] [dim]({t.setting.consoles})[/dim]")
+        for c in (c for c in result.changes if c.target is t):
+            was = "not set" if c.old is None else c.old
+            verb = "Set" if apply_changes else "Would set"
+            console.print(f"  {verb} {c.key} = {c.new} (now {was}) in {c.file}")
+        if turn_on and t.missing:
+            console.print(f"  [yellow]note:[/yellow] not found, so those games start without "
+                          f"it: {'; '.join(t.missing)}")
+    for t in result.already:
+        console.print(f"[dim]already {word}: {t.label}[/dim]")
+    for t, why in result.refused:
+        console.print(f"[yellow]not changed:[/yellow] {t.label}: {why}")
+    for t, paths in result.kept:
+        state = "off" if turn_on else "on"
+        console.print(f"[dim]kept {state} by their own options file ({t.label}; --game-files "
+                      f"changes them too): {', '.join(p.stem for p in paths)}[/dim]")
+    if not result.changes:
+        return
+    if not apply_changes:
+        console.print("[dim]Re-run with --apply to commit.[/dim]")
+        return
+    failed = False
+    for w in write_plan(result, config):
+        if w.error:
+            failed = True
+            err_console.print(f"[red]Could not write {w.file}:[/red] {w.error}")
+        elif w.backup:
+            console.print(f"[green]✓[/green] {w.file} [dim](backup: {w.backup.name})[/dim]")
+        else:
+            console.print(f"[green]✓[/green] {w.file}")
+    if failed:
+        sys.exit(1)
+
+
+_GAME_FILES_HELP = ("Also change the per-game and per-folder .opt files beside a RetroArch "
+                    "core's own. RetroArch reads those instead of the core's file, and one "
+                    "can keep a game the console BIOS refuses off it, so by default they "
+                    "keep their own setting.")
+
+
+@boot_intros_group.command("on")
+@click.argument("names", nargs=-1)
+@click.option("--game-files", is_flag=True, help=_GAME_FILES_HELP)
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="Write the settings. Without this flag, only a preview is printed.")
+def boot_intros_on(names, game_files, apply_changes):
+    """Play the consoles' start-up logos (all emulators, or the NAMEs given).
+
+    \b
+    NAME is a name from 'boot-intros list' (gambatte, duckstation, ...),
+    an emulator folder or a RocketLauncher emulator name. An emulator whose
+    boot ROM or BIOS isn't found is left as it is, and the file is named.
+    Like the real consoles, a BIOS can refuse some games: the Genesis TMSS
+    ROM locks up a cartridge without "SEGA" in its header.
+    """
+    _boot_intros_set(names, apply_changes, turn_on=True, game_files=game_files)
+
+
+@boot_intros_group.command("off")
+@click.argument("names", nargs=-1)
+@click.option("--game-files", is_flag=True, help=_GAME_FILES_HELP)
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="Write the settings. Without this flag, only a preview is printed.")
+def boot_intros_off(names, game_files, apply_changes):
+    """Skip the consoles' start-up logos (all emulators, or the NAMEs given).
+
+    \b
+    NAME is a name from 'boot-intros list' (gambatte, duckstation, ...),
+    an emulator folder or a RocketLauncher emulator name.
+    """
+    _boot_intros_set(names, apply_changes, turn_on=False, game_files=game_files)
+
+
 @cli.group("stats-report", invoke_without_command=True)
 @click.option("--system", default=None,
               help="Restrict the view to one source system.")
@@ -4420,7 +4603,12 @@ def theme_fill(system, all_systems, default_theme, apply, verbose):
         raise SystemExit(1)
     hs_path = Path(hs_dir)
 
-    _STATUS_COLOUR = {"installed": "green", "dry_run": "cyan", "skipped": "dim", "no_asset": "red"}
+    _STATUS_COLOUR = {"installed": "green", "dry_run": "cyan", "skipped": "dim", "no_asset": "red",
+                      "not_a_game": "yellow"}
+
+    def _not_games(results: dict[str, str]) -> str:
+        n = sum(1 for s in results.values() if s == "not_a_game")
+        return f", {n} video(s) of no game on the wheel left out" if n else ""
 
     # ── Console-level default.zip mode ────────────────────────────────────────
     if default_theme:
@@ -4480,10 +4668,12 @@ def theme_fill(system, all_systems, default_theme, apply, verbose):
             console.print(f"  [dim]{sys_name}[/dim] — no videos found")
             return
         if apply:
-            console.print(f"  [bold]{sys_name}[/bold]: {installed_n} installed, {skipped_n} already present")
+            console.print(f"  [bold]{sys_name}[/bold]: {installed_n} installed, {skipped_n} already present"
+                          f"{_not_games(results)}")
         else:
             console.print(
                 f"  [bold]{sys_name}[/bold]: {would_install} would install, {skipped_n} already present"
+                f"{_not_games(results)}"
             )
         if verbose:
             for game, status in sorted(results.items()):
@@ -4538,11 +4728,12 @@ def theme_fill(system, all_systems, default_theme, apply, verbose):
     would_install = sum(1 for s in results.values() if s == "dry_run")
     skipped_n = sum(1 for s in results.values() if s == "skipped")
     if apply:
-        console.print(f"\n[green]✓[/green] {installed_n} theme(s) installed, {skipped_n} already present.")
+        console.print(f"\n[green]✓[/green] {installed_n} theme(s) installed, {skipped_n} already present"
+                      f"{_not_games(results)}.")
     else:
         console.print(
             f"\n[dim]Dry-run:[/dim] {would_install} theme(s) would be installed, "
-            f"{skipped_n} already present. Pass [cyan]--apply[/cyan] to write."
+            f"{skipped_n} already present{_not_games(results)}. Pass [cyan]--apply[/cyan] to write."
         )
 
 
@@ -5909,15 +6100,44 @@ def match_clear(system: Optional[str]):
     console.print(f"[green]✓[/green] Cleared {n} cache file(s).")
 
 
+# ─── metadata sources ─────────────────────────────────────────────────────────
+
+class _SourceParam(click.ParamType):
+    """``--source``: one source, or a comma list asked in that order."""
+
+    name = "source"
+
+    def get_metavar(self, param, ctx=None):  # click < 8.2 passes no ctx
+        return "[screenscraper|thegamesdb|launchbox|libretro|arcadedb|both|A,B,...]"
+
+    def convert(self, value, param, ctx):
+        from .scraper import SINGLE_SOURCES, SOURCE_ALIASES, parse_source_list
+        if value is None or value == "":
+            return None
+        try:
+            parts = parse_source_list(str(value))
+        except ValueError as e:
+            self.fail(str(e), param, ctx)
+        if len(parts) == 1 and parts[0] not in SOURCE_ALIASES + SINGLE_SOURCES:
+            self.fail(
+                f"{value!r} is not a source (use {', '.join(SINGLE_SOURCES + ('both',))}, "
+                f"or a comma list such as launchbox,thegamesdb)", param, ctx,
+            )
+        return ",".join(parts) or None
+
+
+_SOURCE_HELP = ("Scraper to use, or a comma list asked in that order, each "
+                "filling what the ones before it lack (e.g. launchbox,thegamesdb). "
+                "Default: both when credentials exist, else whichever is configured.")
+
+
 # ─── fetch-meta ───────────────────────────────────────────────────────────────
 
 @cli.command("fetch-meta")
 @_system_options
 @click.option("--game", "-g", default=None,
               help="Limit to a single game name (exact match, no extension). Requires --system.")
-@click.option("--source", default=None,
-              type=click.Choice(["screenscraper", "thegamesdb", "both"]),
-              help="Scraper to use (default: both when credentials exist, else whichever is configured).")
+@click.option("--source", default=None, type=_SourceParam(), help=_SOURCE_HELP)
 @click.option("--all-games", "fetch_all", is_flag=True,
               help="Refresh metadata for every game, even complete ones.")
 @click.option("--interactive/--auto-best", "interactive", default=None,
@@ -5960,7 +6180,9 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
         cache = build_metadata_cache(config)
         src = source or None
         sys_name = system if system else None
-        n = cache.clear(source=src, system=sys_name)
+        # A list clears each of its sources' caches.
+        n = sum(cache.clear(source=s, system=sys_name)
+                for s in (src.split(",") if src else [None]))
         scope = (
             f"all systems for {src}" if src and not sys_name else
             f"{sys_name} ({src or 'all sources'})" if sys_name else
@@ -6185,9 +6407,7 @@ def _is_network_error(msg: str) -> bool:
               help="Limit to a single game name (exact match, no extension). Requires --system.")
 @click.option("--types", default=",".join(MEDIA_TYPES),
               help=f"Comma-separated types. Options: {', '.join(MEDIA_TYPES)}")
-@click.option("--source", default=None,
-              type=click.Choice(["screenscraper", "thegamesdb", "both"]),
-              help="Scraper to use (default: both when credentials exist, else whichever is configured).")
+@click.option("--source", default=None, type=_SourceParam(), help=_SOURCE_HELP)
 @click.option("--overwrite", is_flag=True)
 @click.option("--pick-media", "pick_media", is_flag=True,
               help="Interactively preview & pick when a media slot has multiple "
@@ -6205,8 +6425,12 @@ def _is_network_error(msg: str) -> bool:
 @click.option("--report", "report_csv", type=click.Path(), default=None,
               help="Write a post-fetch audit CSV to this path (includes before/after "
                    "download results per media slot).")
+@click.option("--no-fit", "no_fit", is_flag=True,
+              help="Keep downloaded wheel logos at their own size. By default their "
+                   "transparent margins are trimmed and they are fitted to the size of "
+                   "the wheel's other pictures, which HyperSpin shows as they are.")
 def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
-                skip_ambiguous, apply_changes, verbose, output_dir, report_csv):
+                skip_ambiguous, apply_changes, verbose, output_dir, report_csv, no_fit):
     """Download media assets for games in the database.
 
     Only downloads media that is missing unless --overwrite is passed.
@@ -6245,6 +6469,7 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
 
     out_path = Path(output_dir) if output_dir else None
     downloader = MediaDownloader(config, output_dir_override=out_path)
+    downloader.fit_wheels = not no_fit
     workers = max(1, config.max_concurrent_downloads)
 
     _print_dry_run(apply_changes)
@@ -6351,6 +6576,11 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                     prog.console.print(f"  [dim]Fetching:[/dim] {game.name}")
                 else:
                     prog.update(task, description=f"[dim]meta · {game.name[:35]}[/dim]")
+                if hasattr(client, "wanted_types"):
+                    # A source list stops asking once this game's missing
+                    # types are all found, so a quota-limited source last
+                    # in the list is asked only for what the others lack.
+                    client.wanted_types = set(needed[game.name])
                 try:
                     meta = client.fetch_with_search(game.name, sys_name,
                                                     threshold=config.match_threshold)
@@ -6633,6 +6863,127 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
         # nothing, so only an explicit --report is written then.
         auto=apply_changes,
     )
+
+
+# ─── launchbox-db ─────────────────────────────────────────────────────────────
+
+@cli.group("launchbox-db")
+def launchbox_db_group():
+    """The local copy of the LaunchBox Games Database (--source launchbox).
+
+    LaunchBox publishes its whole games database as one Metadata.zip (about
+    100 MB, rebuilt daily; no key or account). `update --apply` downloads it
+    into ~/.spindoctor/launchbox and indexes it; every lookup is then local.
+    """
+
+
+def _launchbox_paths():
+    from . import launchbox as lb
+    base = lb.LAUNCHBOX_DIR
+    return base / lb.ZIP_NAME, base / lb.INDEX_NAME, base / (lb.ZIP_NAME + ".source")
+
+
+@launchbox_db_group.command("status")
+@click.option("--offline", is_flag=True, help="Don't ask LaunchBox for its current file.")
+def launchbox_db_status(offline):
+    """Show the local copy, and LaunchBox's current one."""
+    from . import launchbox as lb
+    from ._net import make_session
+    from .backup import format_bytes
+
+    st = lb.local_status()
+    z = st.get("zip")
+    console.print(
+        f"  Metadata.zip:  {format_bytes(z['size'])}, saved {z['modified']}" if z
+        else "  Metadata.zip:  not downloaded (spindoctor launchbox-db update --apply)"
+    )
+    idx = st.get("index")
+    if idx:
+        console.print(f"  Index:         {int(idx.get('games', 0)):,} games on "
+                      f"{st.get('platforms', 0)} platforms, built {idx.get('built', '?')}")
+    elif st.get("index_error"):
+        console.print(f"  Index:         [red]unreadable:[/red] {st['index_error']}")
+    else:
+        console.print("  Index:         none")
+    if offline:
+        return
+    try:
+        size, modified = lb.remote_info(make_session())
+    except lb.LaunchBoxError as e:
+        err_console.print(f"[yellow]{e}[/yellow]")
+        return
+    console.print(f"  LaunchBox now: {format_bytes(size) if size else '? MB'}, published {modified or '?'}")
+
+
+@launchbox_db_group.command("update")
+@click.option("--force", is_flag=True, help="Download again even when the local copy is current.")
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="Download and index (default: say what would be downloaded).")
+def launchbox_db_update(force, apply_changes):
+    """Download LaunchBox's Metadata.zip and index it for --source launchbox.
+
+    Downloads only when LaunchBox has published a newer file (or --force),
+    then rebuilds the index, which takes a minute or two.
+    """
+    from . import launchbox as lb
+    from ._net import make_session
+    from .backup import format_bytes
+
+    zip_path, index_path, stamp_path = _launchbox_paths()
+    session = make_session()
+    try:
+        size, modified = lb.remote_info(session)
+    except lb.LaunchBoxError as e:
+        err_console.print(f"[red]{e}[/red]")
+        sys.exit(1)
+    stamp = f"{size}|{modified}"
+    have = stamp_path.read_text(encoding="utf-8").strip() if stamp_path.is_file() else ""
+    current = zip_path.is_file() and have == stamp and not force
+    stale_index = (not index_path.is_file()
+                   or (zip_path.is_file() and zip_path.stat().st_mtime > index_path.stat().st_mtime))
+    console.print(f"  LaunchBox Metadata.zip: {format_bytes(size) if size else '? MB'}, "
+                  f"published {modified or '?'} ({lb.METADATA_URL})")
+    if current:
+        console.print("  The local copy is current.")
+
+    if not apply_changes:
+        _print_dry_run(False, "Nothing will be downloaded.")
+        if not current:
+            console.print(f"  Would download it to {zip_path}")
+        if not current or stale_index:
+            console.print(f"  Would build the index {index_path}")
+        return
+
+    if not current:
+        with _make_progress(bar=True) as prog:
+            task = prog.add_task("Downloading Metadata.zip…", total=size or None)
+            lb_bytes = 0
+
+            def _tick(done, total):
+                nonlocal lb_bytes
+                prog.update(task, completed=done, total=total)
+                lb_bytes = done
+            try:
+                lb.download(session, zip_path, progress=_tick)
+            except lb.LaunchBoxError as e:
+                err_console.print(f"[red]{e}[/red]")
+                sys.exit(1)
+        stamp_path.write_text(stamp, encoding="utf-8")
+        console.print(f"  [green]✓[/green] Downloaded {format_bytes(lb_bytes)}")
+    if current and not stale_index:
+        console.print("  [green]✓[/green] Nothing to do.")
+        return
+    import sqlite3
+    import zipfile
+    from xml.etree.ElementTree import ParseError
+
+    console.print("  Indexing Metadata.xml (a minute or two)…")
+    try:
+        games = lb.build_index(zip_path, index_path)
+    except (lb.LaunchBoxError, OSError, ParseError, sqlite3.Error, zipfile.BadZipFile) as e:
+        err_console.print(f"[red]Indexing failed:[/red] {e}")
+        sys.exit(1)
+    console.print(f"  [green]✓[/green] {games:,} games indexed into {index_path}")
 
 
 # ─── fetch-steam-media ────────────────────────────────────────────────────────
@@ -7379,6 +7730,11 @@ def _parse_size(_ctx, _param, value):
               help="The glow's color (default: the style's glow, else its middle color).")
 @click.option("--size", callback=_parse_size, default=None, metavar="WIDTHxHEIGHT",
               help="Picture size (default: the usual size of that wheel's pictures, else 400x175).")
+@click.option("--letters", type=click.Choice(["even", "each"]), default="even", show_default=True,
+              help="even: the titles drawn for one wheel get one letter size, the size most of them fit "
+                   "(only the longest go smaller), so they look alike; draw a wheel's titles in one batch "
+                   "(or again with --redraw) to keep them so. each: every title as large as its picture "
+                   "allows.")
 @click.option("--show-hidden", is_flag=True,
               help="Also games the wheel hides for having no picture: they appear once they have one.")
 @click.option("--redraw", is_flag=True, help="Draw titles again that SpinDoctor drew earlier.")
@@ -7394,8 +7750,8 @@ def _parse_size(_ctx, _param, value):
                    "places (or stand-ins), and generate-media undo takes it out.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Make the pictures, in a staging folder. Without it, only list them.")
-def generate_media_wheel(systems, all_systems, games, style, font, colors, effect, glow_color, size, show_hidden,
-                         redraw, no_copy,
+def generate_media_wheel(systems, all_systems, games, style, font, colors, effect, glow_color, size, letters,
+                         show_hidden, redraw, no_copy,
                          count, stage_dir, verbose, overwrite, put_in_after, apply_changes):
     """Make wheel pictures for games that have none.
 
@@ -7451,7 +7807,7 @@ def generate_media_wheel(systems, all_systems, games, style, font, colors, effec
         task = prog.add_task("Drawing…", total=len(jobs))
         errors = genmedia.make_wheel_pictures(
             stage, jobs, style=style, size=size, font=font_path, config=config, colors=palette,
-            effect=effect or "style", glow_color=glow,
+            effect=effect or "style", glow_color=glow, letters=letters,
             progress=lambda n, _total, title: prog.update(task, completed=n, description=escape(title[:40])))
     stage.finish()
     _gen_staged(stage, errors, config=config, put_in=put_in_after, overwrite=overwrite)
@@ -7725,6 +8081,9 @@ def generate_media_fonts(find):
 @click.option("--count", type=click.IntRange(2, 30), default=8, show_default=True, help="How many clips.")
 @click.option("--seconds", type=click.FloatRange(2, 30), default=7.5, show_default=True,
               help="Seconds of each clip.")
+@click.option("--from", "start", type=click.FloatRange(0, 600), default=8.0, show_default=True,
+              help="Where in each clip its part starts, in seconds: later for recordings that open on menus "
+                   "(a clip too short for that gives its last part).")
 @click.option("--stage-dir", type=click.Path(file_okay=False), default=None, help=_GEN_STAGE_HELP)
 @click.option("--overwrite", is_flag=True,
               help="Also replace media the games already have (with --put-in, or later with put-in --overwrite). The old files are kept, and undo puts them back.")
@@ -7733,7 +8092,7 @@ def generate_media_fonts(find):
                    "places (or stand-ins), and generate-media undo takes it out.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Make them, in a staging folder. Without it, only list the clips.")
-def generate_media_menu_video(systems, all_systems, games, count, seconds, stage_dir, overwrite, put_in_after,
+def generate_media_menu_video(systems, all_systems, games, count, seconds, start, stage_dir, overwrite, put_in_after,
                               apply_changes):
     """Make a wheel's Main Menu video from its own game videos.
 
@@ -7752,11 +8111,14 @@ def generate_media_menu_video(systems, all_systems, games, count, seconds, stage
     jobs = [genmedia.plan_menu_video(menu, s, games=games, count=count, overwrite=overwrite) for s in states]
     ready = [j for j in jobs if j.clips]
     for job in jobs:
-        if job.clips:
+        if len(job.clips) == 1:
+            console.print(f"  {escape(job.system)}: 1 clip ({escape(job.titles[0])}), "
+                          f"{seconds * genmedia.ONE_CLIP_PARTS:g} s of it")
+        elif job.clips:
             console.print(f"  {escape(job.system)}: {len(job.clips)} clips ({escape(', '.join(job.titles))})")
         elif not all_systems or "has a video" not in job.why:
             console.print(f"  [yellow]{escape(job.system)}:[/yellow] not made: {escape(job.why)}")
-    console.print(f"{len(ready)} Main Menu video(s) to make, {seconds:g} s of each clip.")
+    console.print(f"{len(ready)} Main Menu video(s) to make, {seconds:g} s of each clip from {start:g} s in.")
     if not ready:
         return
     if not apply_changes:
@@ -7771,7 +8133,7 @@ def generate_media_menu_video(systems, all_systems, games, count, seconds, stage
     errors: list = []
     for job in ready:
         try:
-            genmedia.make_menu_video(stage, job, tools=tools, seconds=seconds)
+            genmedia.make_menu_video(stage, job, tools=tools, seconds=seconds, start=start)
         except (clips.ClipError, OSError) as exc:
             errors.append(f"{job.system}: {exc}")
     stage.finish()
@@ -10160,6 +10522,11 @@ def ledblinky_prune(apply_changes, no_backup, verbose):
     `ledblinky generate` puts an entry back, exactly as it was, when its game
     is added to a wheel, and `ledblinky generate --all-roms --apply` puts them
     all back. Dry-run by default.
+
+    It stops, changing nothing, when a wheel or genre database is missing or
+    can't be read. A Genre menu's built-in "All Games" entry needs no file,
+    and a wheel folder with no game list of its own (a wheel with no games
+    yet) counts as empty, with a warning, unless its games are MAME ROM names.
     """
     config = _checked_cfg()
 
@@ -10306,8 +10673,12 @@ def report(system, all_systems, fmt, output, no_media, no_fuzzy):
               help="Render only this game's card (no contact sheet).")
 @click.option("--open", "open_in_browser", is_flag=True,
               help="Open the index in the default browser when done.")
+@click.option("--media-dir", "media_dir", type=click.Path(exists=True, file_okay=False),
+              default=None,
+              help="Read media from this folder instead of HyperSpin's Media, e.g. a "
+                   "fetch-media --output-dir folder, to look at a batch before it goes in.")
 def preview_cmd(system, all_systems, output_dir, fmt, columns,
-                include_missing, single_game, open_in_browser):
+                include_missing, single_game, open_in_browser, media_dir):
     """Generate visual previews of a system's wheels / themes / media.
 
     \b
@@ -10321,6 +10692,7 @@ def preview_cmd(system, all_systems, output_dir, fmt, columns,
       spindoctor preview --all --output-dir D:\\Preview --format both
       spindoctor preview --system NES --output-dir D:\\Out --game "Super Mario Bros"
       spindoctor preview --system NES --output-dir D:\\Out --open
+      spindoctor preview --system NES --media-dir D:\\Staged --output-dir D:\\Out
     """
     import webbrowser
 
@@ -10330,9 +10702,11 @@ def preview_cmd(system, all_systems, output_dir, fmt, columns,
         render_game_card_html,
         render_system_overview,
         pillow_available,
+        resolve_media_base,
     )
 
     config = _checked_cfg()
+    media_base = resolve_media_base(Path(media_dir)) if media_dir else None
 
     if fmt in ("png", "both") and not pillow_available():
         console.print(
@@ -10362,9 +10736,9 @@ def preview_cmd(system, all_systems, output_dir, fmt, columns,
 
     for sys_name in systems:
         items = (
-            collect_previews_including_missing(sys_name, config)
+            collect_previews_including_missing(sys_name, config, media_base)
             if include_missing
-            else collect_previews(sys_name, config)
+            else collect_previews(sys_name, config, media_base)
         )
 
         if single_game:

@@ -115,10 +115,16 @@ These are manual integration checks, not promises that migration rewrites them.
 
 | Emulator/module | Important boundary |
 |---|---|
-| MAME/HBMAME | Effective `mame.ini`/`hbmame.ini` controls `cfg_directory`, `ctrlr`, `ctrlrpath`. Empty/crash-truncated `default.cfg` can silently reset the panel. Preserve a working map. |
+| MAME/HBMAME | Effective `mame.ini`/`hbmame.ini` controls `cfg_directory`, `ctrlr`, `ctrlrpath`. Empty/crash-truncated `default.cfg` can silently reset the panel. Preserve a working map. Keys a program sends (DS4Windows, AutoHotkey) need `keyboardprovider dinput`; builds before 0.172 can't take them: [PS4 pads](ps4-pads.md#builds-that-ignore-keys-a-program-sends). |
 | Cxbx-Reloaded | `settings.ini` beside `cxbx.exe` (else the user's AppData) holds the core setting, pads and profiles; the module can set them per game. A second build needs its own emulator entry. [Xbox games](xbox.md). |
-| Azahar (3DS) | Portable when `user\` sits beside `azahar.exe`; `user\config\qt-config.ini` ignores any value whose `\default` line says `true`. Hidden helper windows: wait for the game window's title. Decrypted dumps only. [3DS games](nintendo-3ds.md). |
-| melonDS (DS, DSi) | Portable: `melonDS.toml` beside `melonDS.exe`, written back when melonDS closes, so edit it only while it is closed. No stock module; a module sets screen rotation and DS/DSi mode in the file before each start. F9 and Shift+F9 open file boxes: pause-menu save states 1–8 only. [DS games](nintendo-ds.md). |
+| Azahar (3DS) | Portable when `user\` sits beside `azahar.exe`; `user\config\qt-config.ini` ignores any value whose `\default` line says `true`. Hidden helper windows: wait for the game window's title. Decrypted dumps only. The Mii list starts empty, and the Mii face data (system title `0004009B00010202`) must come from your own console: [3DS Miis](nintendo-3ds.md#miis). [3DS games](nintendo-3ds.md). |
+| melonDS (DS, DSi) | Portable: `melonDS.toml` beside `melonDS.exe`, written back when melonDS closes, so edit it only while it is closed. No stock module; a module sets screen rotation and DS/DSi mode in the file before each start. F9 and Shift+F9 open file boxes: pause-menu save states 1–8 only. DSiWare doesn't start in it (white screen). [DS games](nintendo-ds.md). |
+| melonDS DS core (DSi, RetroArch) | Runs DSiWare: installs each game into the NAND image for the session (TMD from Nintendo's update server once), saves outside it. `dsi_bios7.bin`, `dsi_bios9.bin`, the NAND and DSi firmware in RetroArch's `system`. RocketLauncher's RetroArch module needs a "Nintendo DSi" line and has to bring the window forward; a borderless window (`Fullscreen=false` in the module's per-system INI) lets a stylus cursor show. DSiWare zips with a hex-named file need it renamed to `<game>.nds`. [DSi games](nintendo-dsi.md). |
+| EKA2L1 (N-Gage) | Portable: `config.yml`, `bindings\default.yml` and `Data\` beside `eka2l1_qt.exe`; both files are written back when it closes. No stock module: `--mount writeable "<card folder>" --runng --fullscreen` (`--run <UID>` for a card with other apps); a zip card is mounted read-only and unpacked afresh at every start. Hide the console it opens for command-line options, and switch off its update check at start (`noAutoCheckUpdate`). Some card dumps lack N-Gage system libraries ("System error"). Its bundled SDL 2.0.20 lists no DS4Windows pads. [N-Gage games](nokia-ngage.md). |
+| PCSX2 2.x (PS2) | Portable with `portable.ini` beside `pcsx2-qt.exe`: `inis\PCSX2.ini`, written back when PCSX2 closes. The stock module is for 1.x (wx windows, plugins). Start with `-batch -nogui`, wait for the window titled with the game (the main window is there from the start, hidden), and keep the keyboard focus on it for a panel. `ConfirmShutdown = false` and no Escape hotkey. [PS2 games](playstation-2.md). |
+| BigPEmu (Jaguar) | With `-localdata`, `UserData\BigPEmuConfig.bigpcfg` (JSON) beside `BigPEmu.exe`, written back every time BigPEmu closes. No stock module: `BigPEmu.exe "<game>" -localdata`, the game first; give the window its place and size on the command line (`-noborder -windowx -windowy -forcewidth -forceheight`), because `-setcfgprop` can't switch the display mode at start. Its default keys are letters; pads are bound by DirectInput instance GUID. [Jaguar games](atari-jaguar.md). |
+| Flycast (Dreamcast, Naomi, Atomiswave) | Portable: `emu.cfg` and `mappings\` beside `flycast.exe`; BIOS, VMU saves and NVRAM in `data\`. `emu.cfg` is written back when Flycast closes; `-config` values on the command line last one run. No stock module: `flycast.exe "<game>"`, a Dreamcast disc unpacked first, a Naomi or Atomiswave zip as it is (Flycast knows the set by the zip's name). No disc hotkey or playlist. [Dreamcast and Naomi games](sega-dreamcast-naomi.md). |
+| Vita3K (PlayStation Vita) | Portable when `portable\` sits beside `Vita3K.exe`: `portable\config.yml` and the Vita file system `portable\fs` (games in `ux0\app\<title ID>`). Runs installed games only, by title ID: `--frontend sdl -w -r <title ID> -F`; `-w` keeps `config.yml` from being written back. No stock module. No-Intro `.psv` cartridge images lack the cartridge key and need each game's NoNpDrm license. [PlayStation Vita](playstation-vita.md). |
 | Casual Games | `gamePath` override or `<Rom_Path>/<game>.exe` / `<game>/<game>.exe` must resolve. A placeholder alone is insufficient; stray text files can match the wrong title. |
 | Daphne | `.txt` framefile contains real timing data; first line is the video directory. Chip ROMs live under `<homedir>/roms`. A framefile is not an empty placeholder. |
 | Daphne Singe | Module expects matching `.singe` and `.txt`; script-relative assets depend on the emulator working directory. Action Max and ALG layouts differ. |
@@ -186,13 +192,19 @@ one moves.
   RetroArch then ignores the config's save folders and keeps that system's saves
   in `saves\` and `states\` beside `retroarch.exe`.
 - **Core options:** each core keeps its own `config\<core name>\<core name>.opt`.
-  When a core is replaced (4DO by Opera for 3DO, for example), copy the old
+  With `game_specific_options = "true"`, a game's own `config\<core name>\<content
+  name>.opt` is read instead, for every option: those it lacks take the core's
+  defaults, not the core file's values, and RetroArch writes every option into it
+  when the game closes. So a change to the core's file has to go into each game's
+  file too. When a core is replaced (4DO by Opera for 3DO, for example), copy the old
   options under the new core's names. Opera boots a built-in BIOS unless
   `opera_bios` names the real one in `system\`.
-- **Pads:** with DS4Windows' virtual DualShock 4 pads, the `sdl2` joypad driver and
-  RetroArch's own "PS4 Controller" profile give pad 1 to player 1 and pad 2 to
-  player 2. Leave the pad binds in the system config `nul`, so the profile applies,
-  and keep the panel's keyboard binds beside them.
+- **Pads:** with DS4Windows' virtual DualShock 4 pads, the `dinput` joypad driver and
+  RetroArch's `autoconfig\dinput\DUALSHOCK_4.cfg` profile give pad 1 to player 1 and
+  pad 2 to player 2. The `sdl2` driver of RetroArch 1.22's Windows build (SDL 2.0.14)
+  listed no DS4Windows pads on the cabinet checked. Leave the pad binds in the system
+  config `nul`, so the profile applies, and keep the panel's keyboard binds beside them:
+  [PS4 pads](ps4-pads.md#emulators-and-the-dualshock-4-copies).
 - **Bezels:** overlays named with full paths still point at the old copy's
   `overlays` folder, and so may other emulators that borrow a bezel from it. Copy
   them into the new folder and repoint the module INIs' `Overlay=` lines before
@@ -221,11 +233,68 @@ load `<game>.sfc` and look beside it for `<game>.msu` and `<game>-N.pcm`.
   `<game>-N.pcm` open, so opening that file exclusively fails. That shows MSU-1
   working in a muted or hidden test.
 
+#### PC Engine turbo (Beetle cores)
+
+The PC Engine pad has a turbo switch for each button, and RetroArch's Beetle PCE Fast
+and Beetle SuperGrafx cores copy the switch, not a button you hold (from the cores'
+source):
+
+- **PCE Fast:** with `pce_fast_turbo_toggling = "enabled"`, RetroPad X switches turbo
+  on or off for button I, and Y for II ("Pad 1 Button II Turbo ON"); holding the
+  button then fires it every few frames (`pce_fast_turbo_delay`).
+  `pce_fast_turbo_toggle_hotkey` moves the switches to L3 and R3.
+- **SuperGrafx:** `sgx_turbo_toggle = "switch"` works the same. `"dedicated"` makes X
+  and Y fire I and II while held, but by the core's code only on the first pad: the
+  flag that turns it on is shared, and player 1 uses it up.
+- **On a cabinet** that means a press of the switch button in every game, as each start
+  begins with turbo off, and neither core's turbo works in 6-button mode.
+- **RetroArch's own turbo** (`input_turbo_mode`) doesn't fill the gap: its Classic
+  modes are a chord (hold the button, tap Turbo), and its Single Button modes fire one
+  button (`input_turbo_button`, the same for every player), so a player gets turbo on
+  I or II, not both.
+- **For turbo while held,** leave the switches off and let a key file fire the panel's
+  own I and II keys: [hold-to-fire turbo](controller-input.md#hold-to-fire-turbo).
+- **Old option names do nothing:** option files from older cores can hold
+  `pce_p0_turbo_I_enable` to `pce_p4_turbo_II_enable`, `pce_Turbo_Toggling` and
+  `pce_Turbo_Delay`; current cores read only the names above.
+- **A game with its own options file** keeps its own values: see core options above.
+
+**L2 is the Mode Switch.** Both cores put the 2/6-button switch on RetroPad L2
+("6-button mode selected for pad 1"), and RetroArch's DualShock 4 profile puts the
+pad's L2 trigger there, so a light squeeze flips the game into 6-button mode. A core
+remap file switches it off for every game on the core, with the other RetroPad
+buttons a 2-button game doesn't use (on a DualShock 4, Square and Triangle are X and
+Y). It is `config\remaps\Beetle PCE Fast\Beetle PCE Fast.rmp` (SuperGrafx:
+`config\remaps\Beetle SuperGrafx\Beetle SuperGrafx.rmp`), with these eight lines for
+player 1 and the same for `input_player2_…`:
+
+```ini
+input_player1_btn_x = "-1"
+input_player1_btn_y = "-1"
+input_player1_btn_l = "-1"
+input_player1_btn_r = "-1"
+input_player1_btn_l2 = "-1"
+input_player1_btn_r2 = "-1"
+input_player1_btn_l3 = "-1"
+input_player1_btn_r3 = "-1"
+```
+
+- **RetroArch reads remap files only with `auto_remaps_enable = "true"`** in the
+  system's config.
+- **It rewrites the file:** with `remap_save_on_exit = "true"` it writes the remap back
+  when a game closes, in its own form: lines for buttons the core doesn't list are
+  dropped, and device, port and turbo lines are added. The buttons stay off.
+- **A game made for the 6-button pad** can start in that mode instead:
+  `pce_fast_default_joypad_type_p1 = "6 Buttons"` (`sgx_default_joypad_type_p1` on
+  SuperGrafx) in its own options file.
+
 ## Input
 
 Keyboard encoders, virtual pads and keymappers are independent layers. Keep one
 intentional menu-mapping path and inspect RocketLauncher User Functions for
 extra mapper launches. [DS4Windows example](controller-input.md).
+Two PS4 pads with DualShock 4 output, HidHide, and pads that press the panel's keys:
+[PS4 pads](ps4-pads.md).
 
 RetroArch can accept keyboard and controller bindings together. Explicit `nul`
 entries disable a binding rather than restoring autodetect; system configs and
