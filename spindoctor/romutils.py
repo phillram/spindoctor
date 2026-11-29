@@ -150,6 +150,9 @@ _ROMAN = ("II", "III", "IV", "VI", "VII", "VIII", "IX", "XI")
 
 
 def _title_case_base(text: str) -> str:
+    # Raise each word's first letter and keep the rest as the file name has it:
+    # str.capitalize() lowered the rest too ("XD" -> "Xd", "WarioWare" ->
+    # "Warioware", "Punch-Out!!" -> "Punch-out!!", "G.U." -> "G.u.").
     words = re.split(r'[\s_]+', text.strip())
     titled = []
     for w in words:
@@ -158,7 +161,7 @@ def _title_case_base(text: str) -> str:
         if len(w) <= 3 and w.upper() in _ROMAN:
             titled.append(w.upper())
         else:
-            titled.append(w.capitalize())
+            titled.append(w[:1].upper() + w[1:])
     return " ".join(titled)
 
 
@@ -216,7 +219,9 @@ def clean_display_name(rom_name: str, strip_variants: bool = False) -> str:
     name is collapsed to its base form (``1942 (Japan)`` → ``1942``).
     """
     if strip_variants:
-        return _title_case_base(parse_variant(rom_name)["clean"])
+        # Drop the tags from the name as written, not from its lower-case,
+        # punctuation-free match key, so "Punch-Out!!" and "G.U." survive.
+        return _title_case_base(_VARIANT_SEGMENT.sub(" ", rom_name))
 
     parts = _VARIANT_SEGMENT.split(rom_name)
     rebuilt = []
