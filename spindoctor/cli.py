@@ -4579,7 +4579,12 @@ def theme_fill(system, all_systems, default_theme, apply, verbose):
         raise SystemExit(1)
     hs_path = Path(hs_dir)
 
-    _STATUS_COLOUR = {"installed": "green", "dry_run": "cyan", "skipped": "dim", "no_asset": "red"}
+    _STATUS_COLOUR = {"installed": "green", "dry_run": "cyan", "skipped": "dim", "no_asset": "red",
+                      "not_a_game": "yellow"}
+
+    def _not_games(results: dict[str, str]) -> str:
+        n = sum(1 for s in results.values() if s == "not_a_game")
+        return f", {n} video(s) of no game on the wheel left out" if n else ""
 
     # ── Console-level default.zip mode ────────────────────────────────────────
     if default_theme:
@@ -4639,10 +4644,12 @@ def theme_fill(system, all_systems, default_theme, apply, verbose):
             console.print(f"  [dim]{sys_name}[/dim] — no videos found")
             return
         if apply:
-            console.print(f"  [bold]{sys_name}[/bold]: {installed_n} installed, {skipped_n} already present")
+            console.print(f"  [bold]{sys_name}[/bold]: {installed_n} installed, {skipped_n} already present"
+                          f"{_not_games(results)}")
         else:
             console.print(
                 f"  [bold]{sys_name}[/bold]: {would_install} would install, {skipped_n} already present"
+                f"{_not_games(results)}"
             )
         if verbose:
             for game, status in sorted(results.items()):
@@ -4697,11 +4704,12 @@ def theme_fill(system, all_systems, default_theme, apply, verbose):
     would_install = sum(1 for s in results.values() if s == "dry_run")
     skipped_n = sum(1 for s in results.values() if s == "skipped")
     if apply:
-        console.print(f"\n[green]✓[/green] {installed_n} theme(s) installed, {skipped_n} already present.")
+        console.print(f"\n[green]✓[/green] {installed_n} theme(s) installed, {skipped_n} already present"
+                      f"{_not_games(results)}.")
     else:
         console.print(
             f"\n[dim]Dry-run:[/dim] {would_install} theme(s) would be installed, "
-            f"{skipped_n} already present. Pass [cyan]--apply[/cyan] to write."
+            f"{skipped_n} already present{_not_games(results)}. Pass [cyan]--apply[/cyan] to write."
         )
 
 
