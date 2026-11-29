@@ -22,6 +22,7 @@ spindoctor find-misplaced
 spindoctor find-orphan-media
 spindoctor check-discs --all
 spindoctor check-archive-ext
+spindoctor mame-inputs --wheel "Driving Games" --report D:\Reports\mame-keys.csv
 spindoctor verify --system MAME --dat D:\DATs\MAME.dat
 spindoctor stats
 spindoctor preview --all --output-dir D:\Preview --open

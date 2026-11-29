@@ -310,6 +310,15 @@ can overwrite global edits on launch.
 For raw-input Supermodel, use distinct numbered mice and real keyboard keys.
 AHK profile precedence and gun details are in [light guns](lightgun.md).
 
+MAME's files don't show every key a game uses. `-listxml` counts a game's buttons
+but doesn't say which ones it uses, and has no keys; a game's cfg names only the
+inputs whose keys differ from the default; and a driver can give an input a key of
+its own (`PORT_CODE`: Z, Space, Shift, Alt), which no cfg names and `default.cfg`
+can't move, so it can only be moved in that game's own cfg (Tab > Input (this
+Machine)). `spindoctor mame-inputs` runs MAME with no window and lists the keys each
+game really uses, with the controls on keys the panel doesn't send and keys two
+controls share: [commands](commands.md#mame-inputs).
+
 ## LEDBlinky
 
 | File | Purpose |
@@ -331,6 +340,16 @@ do not delete that library as a cache.
 keys; inspect coverage rather than assuming every emulator has a MAME schema.
 Where an emulator's own keys can't be read (PC game launchers, Flash players),
 it lights the keys each game's AHK keymapper profile remaps or binds.
+LEDBlinky finds a wheel's `<emulator emuname>` section by the wheel name with
+spaces as `_`, cut at its last dot (`Nokia N-Gage 2.0` is `Nokia_N-Gage_2`,
+`Tiger Game.com` is `Tiger_Game`); game group names keep their dots.
+PPSSPP, DuckStation, PCSX2 2.x and Vita3K keys come from their portable
+folders (`memstick\PSP\SYSTEM\controls.ini`, `settings.ini`, `inis\PCSX2.ini`,
+`config.yml`), and so do EKA2L1's (`bindings\*.yml`), Cxbx-R's (`settings.ini`),
+WinUAE's (`Configurations\host\*.uae`) and BigPEmu's (`UserData\BigPEmuConfig.bigpcfg`).
+SNESGT (`SNESGT.ini`), Project64's N-Rage (`Config\NRage.ini`) and each Mugen
+game's own `data\mugen.cfg` are read too; Mugen `.7z` reads are cached in
+`ledblinky_mugen_cfg_cache.json`.
 Flycast's keys come from its `mappings\SDL_Keyboard*.cfg` files.
 Color brightness commands normalize/scale named colors, not Windows display
 brightness.
