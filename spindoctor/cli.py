@@ -8626,6 +8626,9 @@ def generate_media_undo(apply_changes):
 
 @cli.command("update-db")
 @_system_options
+@click.option("--game", "-g", "games", multiple=True,
+              help="Only this ROM (file name, no extension; repeat for more). "
+                   "Requires --system. Other files without an entry are left out.")
 @click.option("--add-missing/--no-add-missing", "add_missing", default=True,
               help="Add stub DB entries for ROMs missing from the database "
                    "(default: on; --no-add-missing to skip).")
@@ -8640,17 +8643,27 @@ def generate_media_undo(apply_changes):
     help="Strip region/revision tags from stub display names "
          "(default: keep, e.g. '1942 (Japan)').",
 )
-def update_db(system, all_systems, add_missing, remove_orphans, apply_changes,
+def update_db(system, all_systems, games, add_missing, remove_orphans, apply_changes,
               output_dir, strip_variants_cli):
     """Sync Hyperspin XML databases to match ROM directories.
 
     Adds stub entries for ROMs not in the database; optionally removes entries
     with no matching ROM.  Variant ROM names (region, version, revision) are
     each written as their own individual database entry.
+
+    With --game, only the named ROMs are added (or removed): files kept off
+    the wheel on purpose, such as a multi-disc game's Disc 2 or a light-gun
+    game listed on another wheel, stay off it.
     """
+    if games and (not system or all_systems):
+        err_console.print("[red]--game requires --system NAME (one system at a time).[/red]")
+        sys.exit(1)
     config = _checked_cfg()
     systems = _resolve_systems(config, system, all_systems)
     out_base = Path(output_dir) if output_dir else None
+    # casefolded ROM name -> the name as typed, for the --game filter
+    wanted = {g.casefold(): g for g in games} if games else None
+    unmatched_games = 0
 
     strip_variants = (
         strip_variants_cli
@@ -8672,10 +8685,15 @@ def update_db(system, all_systems, add_missing, remove_orphans, apply_changes,
 
         added = removed = 0
 
+        if wanted is not None:
+            unmatched_games += _report_update_db_games(
+                wanted, result, db, add_missing, remove_orphans)
+
         if add_missing:
             roms_to_add = [
                 e for e in result.roms_only
                 if not config.is_ignored(e.rom_name, sys_name)
+                and (wanted is None or e.rom_name.casefold() in wanted)
             ]
             if roms_to_add:
                 console.print(f"  Adding [cyan]{len(roms_to_add)}[/cyan] stub entries…")
@@ -8694,6 +8712,7 @@ def update_db(system, all_systems, add_missing, remove_orphans, apply_changes,
             orphans = [
                 e for e in result.db_only
                 if not config.is_ignored(e.rom_name, sys_name)
+                and (wanted is None or e.rom_name.casefold() in wanted)
             ]
             if orphans:
                 console.print(f"  Removing [cyan]{len(orphans)}[/cyan] orphan entries…")
@@ -8729,6 +8748,45 @@ def update_db(system, all_systems, add_missing, remove_orphans, apply_changes,
             parts.append(f"[dim]{grand_in_sync} already in sync[/dim]")
         if parts:
             console.print("\n[bold]Grand total:[/bold] " + "  ".join(parts))
+
+    if unmatched_games:
+        err_console.print(
+            f"[red]{unmatched_games} --game name(s) matched no ROM file "
+            "(file name without its extension).[/red]"
+        )
+        sys.exit(1)
+
+
+def _report_update_db_games(wanted, result, db, add_missing, remove_orphans) -> int:
+    """Say what ``update-db --game`` does with each named ROM.
+
+    Returns how many names matched no ROM file and no entry to remove.
+    """
+    roms = {e.rom_name.casefold(): e.rom_name for e in result.roms_only}
+    orphans = {e.rom_name.casefold(): e.rom_name for e in result.db_only}
+    listed = {name.casefold(): name for name in db.games()}
+    ignored = {e.rom_name.casefold(): e.rom_name for e in result.entries if e.ignored}
+    unmatched = 0
+    for key, typed in wanted.items():
+        if key in ignored:
+            console.print(f"  [yellow]![/yellow] {escape(ignored[key])}: on the ignore list, left out")
+        elif key in roms:
+            name = roms[key]
+            if not add_missing:
+                console.print(f"  [yellow]![/yellow] {escape(name)}: no entry, but --no-add-missing")
+        elif key in orphans:
+            name = orphans[key]
+            if not remove_orphans:
+                console.print(
+                    f"  [yellow]![/yellow] {escape(name)}: listed, but its ROM file is missing "
+                    "(--remove-orphans removes the entry)"
+                )
+        elif key in listed:
+            console.print(f"  [dim]=[/dim] {escape(listed[key])}: already listed")
+        else:
+            err_console.print(f"  [red]✗[/red] {escape(typed)}: no ROM file by that name")
+            unmatched += 1
+    return unmatched
 
 
 # ─── generate-config ──────────────────────────────────────────────────────────
