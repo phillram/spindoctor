@@ -2344,6 +2344,261 @@ def check_archive_ext(system, all_systems):
         )
 
 
+_MAME_INPUTS_FIELDS = ["mame", "game", "description", "wheels", "player", "control", "class",
+                       "type", "kind", "analog", "standard", "increment", "decrement", "problem"]
+
+
+def _mame_inputs_game(exe, name, on, result, panel, show_controls, rows) -> tuple[bool, bool]:
+    """Print one game's findings and add its CSV rows; ``(off the panel, shared key)``."""
+    from .mame_inputs import check_controls, checked_controls, key_name, keys_text, sorted_controls
+    from .mame_inputs import panel_player, player_control
+
+    dump = result.dump
+    title = name + (f" - {dump.description}" if dump and dump.description else "")
+    title += f" ({', '.join(on)})" if on else ""
+    base = {"mame": str(exe), "game": name, "wheels": "; ".join(on),
+            "description": dump.description if dump else ""}
+    found = check_controls(name, dump.controls, panel, dump.description)
+    checked = checked_controls(found.controls)
+    notes: dict[int, list[str]] = {}
+    for o in found.off_panel:
+        notes.setdefault(id(o.control), []).append(
+            f"off the panel: {' '.join(key_name(k) for k in o.keys)}")
+    for s in found.shared:
+        for c in s.controls:
+            others = " and ".join(x.name for x in s.controls if x is not c)
+            notes.setdefault(id(c), []).append(
+                f"{' '.join(key_name(k) for k in s.keys)} also presses {others}")
+    for c in found.device_only:
+        notes.setdefault(id(c), []).append("only a joystick, mouse or gun")
+    for c in found.unbound:
+        notes.setdefault(id(c), []).append("no key")
+
+    if found.problems:
+        console.print(f"  [yellow]![/yellow] {escape(title)}")
+    else:
+        good = "each on a key the panel sends, " if panel else ""
+        console.print(f"  [green]✓[/green] {escape(title)}: {len(checked)} control(s), "
+                      f"{good}no key on two")
+    for o in found.off_panel:
+        how = f" ({o.seq_type})" if o.control.analog else ""
+        console.print(f"      [yellow]off the panel:[/yellow] {escape(o.control.name)}{how} on "
+                      f"{escape(', '.join(key_name(k) for k in o.keys))}")
+    for s in found.shared:
+        console.print(f"      [yellow]one key, two controls:[/yellow] "
+                      f"{escape(', '.join(key_name(k) for k in s.keys))}: "
+                      f"{escape(' and '.join(c.name for c in s.controls))}")
+    extra = []
+    if found.device_only:
+        extra.append(f"{len(found.device_only)} only on a joystick, mouse or gun")
+    if found.unbound:
+        extra.append(f"{len(found.unbound)} with no key")
+    if found.other_players and panel is not None:
+        extra.append(f"{found.other_players} of players beyond {panel.players}, not counted")
+    if extra:
+        console.print(f"      [dim]{escape('; '.join(extra))}[/dim]")
+    for c in sorted_controls(checked):
+        if show_controls:
+            console.print(f"      [dim]{escape(c.name)}:[/dim] {escape(keys_text(c))}")
+        if panel is not None and player_control(c) and panel_player(c) > panel.players:
+            notes.setdefault(id(c), []).append(f"player {panel_player(c)}: not on the panel")
+        rows.append(dict(base, player=c.player, control=c.name, type=c.type, kind=c.kind,
+                         analog="yes" if c.analog else "",
+                         standard=c.seqs.get("standard", ""),
+                         increment=c.seqs.get("increment", "") if c.analog else "",
+                         decrement=c.seqs.get("decrement", "") if c.analog else "",
+                         problem="; ".join(notes.get(id(c), [])), **{"class": c.cls}))
+    return bool(found.off_panel), bool(found.shared)
+
+
+@cli.command("mame-inputs")
+@click.argument("games", nargs=-1)
+@click.option("--wheel", "-w", "wheels", multiple=True,
+              help="Every MAME game on this wheel (repeatable); with GAMES, only those of them.")
+@click.option("--mame", "mame_exe", type=click.Path(dir_okay=False), default=None,
+              help="Run this MAME program instead of the one RocketLauncher starts the games with.")
+@click.option("--rompath", "rompaths", multiple=True,
+              help="Another folder MAME looks for the ROMs in (repeatable).")
+@click.option("--panel-keys", default=None,
+              help='Keys the panel sends, e.g. "A,B,C,UP,DOWN" (default: LEDBlinky\'s input map '
+                   "plus the sticks' keys in that MAME's default.cfg).")
+@click.option("--players", type=click.IntRange(1, 8), default=None,
+              help="Players on the panel (default: as many as LEDBlinky's input map names, else 2).")
+@click.option("--controls", "show_controls", is_flag=True,
+              help="Also list every control of each game with its keys.")
+@click.option("--timeout", type=click.FloatRange(5, 600), default=60.0, show_default=True,
+              help="Seconds to wait for one game before stopping MAME.")
+@click.option("--report", "report_csv", type=click.Path(dir_okay=False), default=None,
+              help="Write every control, its keys and what was found to this CSV file.")
+@click.option("--work-dir", type=click.Path(file_okay=False), default=None,
+              help="Make the temporary working folder in here (default: the system's temp "
+                   "folder; never inside MAME's folder).")
+@click.option("--keep-work-dir", is_flag=True,
+              help="Keep the working folder (MAME's lists and the cfgs it saved) afterwards.")
+def mame_inputs_cmd(games, wheels, mame_exe, rompaths, panel_keys, players, show_controls,
+                    timeout, report_csv, work_dir, keep_work_dir):
+    """List MAME games' real controls and keys by running MAME with no window; flag keys the panel can't send and keys two controls share.
+
+    \b
+    MAME's files can't say which keys a game uses: -listxml has no keys,
+    a game's cfg names only what differs from the default, and a driver can
+    give a control a key of its own (Z, Space, Shift, Alt) that no cfg
+    names and default.cfg can't move.  So this starts MAME itself, one game
+    at a time, with no window or sound and a small Lua plugin that writes
+    every control with the keys MAME really uses (after default.cfg, the
+    ctrlr file and the game's own cfg), then quits.
+
+    \b
+    Two checks:
+      - off the panel: a control whose keys are none the panel sends
+        (players beyond the panel's, and the operator's Service, Test and
+        Tilt inputs, aren't counted)
+      - one key, two controls: one key alone presses two different
+        controls of the game, so one press does both
+
+    \b
+    The panel's keys come from LEDBlinky's LEDBlinkyInputMap.xml (its
+    buttons) plus the sticks' keys in that MAME folder's default.cfg (or
+    MAME's own), or from --panel-keys.  Without either, only shared keys
+    are checked.
+
+    \b
+    Read-only for the cabinet: MAME runs with -noreadconfig in a new
+    temporary folder, with copies of default.cfg and the game's cfg, and
+    every folder MAME writes points there; it is deleted afterwards.
+    Nothing is written to MAME's folder.  While it runs, RocketLauncher
+    can't start that MAME, and a MAME already running stops it.
+
+    \b
+    Examples:
+      spindoctor mame-inputs toutrun hcrash
+      spindoctor mame-inputs --wheel "Driving Games" --report keys.csv
+      spindoctor mame-inputs --mame "D:\\Arcade\\Emulators\\MAME\\mame64.exe" toutrun --controls
+    """
+    from .mame_inputs import MameBusy, MameGroup, MameRunner, parse_panel_keys, panel_from_input_map
+    from .mame_inputs import valid_set_name, wheel_groups
+
+    bad = [g for g in games if not valid_set_name(g)]
+    if bad:
+        raise click.UsageError(f"not a MAME set name: {', '.join(bad)} "
+                               "(use the short name MAME and the wheel use, e.g. toutrun)")
+    if not games and not wheels:
+        raise click.UsageError("name one or more games, or a wheel with --wheel")
+    if mame_exe and not Path(mame_exe).is_file():
+        raise click.BadParameter(f"{mame_exe} not found", param_hint="--mame")
+    panel_override = None
+    if panel_keys:
+        try:
+            panel_override = parse_panel_keys(panel_keys, players or 0)
+        except ValueError as exc:
+            raise click.BadParameter(str(exc), param_hint="--panel-keys")
+
+    config = _cfg()
+    groups: list = []
+    if wheels or not mame_exe:
+        _check_config(config)
+        if not config.rocketlauncher_dir:
+            err_console.print("[red]rocketlauncher_dir isn't set[/red]: SpinDoctor needs it to know "
+                              "which MAME starts each game (or name the program with --mame).")
+            sys.exit(1)
+        groups = wheel_groups(config, list(wheels) or None)
+        if games:
+            wanted = {g.lower() for g in games}
+            for g in groups:
+                g.games = {k: v for k, v in g.games.items() if k in wanted}
+            groups = [g for g in groups if g.games]
+            seen = {k for g in groups for k in g.games}
+            missing = [g for g in games if g.lower() not in seen]
+            if missing and not mame_exe:
+                console.print(f"[yellow]Not on a visible wheel that starts it with MAME:[/yellow] "
+                              f"{escape(', '.join(missing))} (name the program with --mame)")
+        if wheels and not groups:
+            console.print(f"[yellow]No MAME games on {escape(', '.join(wheels))}[/yellow] "
+                          "(hidden wheels and MESS console wheels are left out).")
+            return
+    if mame_exe:
+        merged = MameGroup(exe=Path(mame_exe), emulators=[Path(mame_exe).name])
+        for g in groups:
+            for k, value in g.games.items():
+                merged.games.setdefault(k, value)
+            merged.rompaths += [p for p in g.rompaths if p not in merged.rompaths]
+        if not wheels:
+            for name in games:
+                merged.games.setdefault(name.lower(), (name, []))
+        groups = [merged] if merged.games else []
+    if not groups:
+        console.print("[yellow]Nothing to run.[/yellow]")
+        return
+
+    rows: list[dict] = []
+    read = off = shared = failed = 0
+    panel_known = False
+    console.print("[dim]MAME runs with no window, one game at a time; RocketLauncher can't start "
+                  "that MAME until this is done.[/dim]")
+    for group in groups:
+        exe = group.exe
+        names = sorted(group.games.values(), key=lambda v: v[0].lower())
+        console.print(Panel(f" {escape(str(exe))} ({escape(', '.join(group.emulators))}) ",
+                            style="bold blue"))
+        if not exe.is_file():
+            console.print(f"  [red]✗[/red] {escape(str(exe))} not found: {len(names)} game(s) not read")
+            failed += len(names)
+            continue
+        panel = panel_override or panel_from_input_map(config.ledblinky_dir, exe.parent, exe.name,
+                                                       players or 0)
+        if panel is not None:
+            panel_known = True
+            console.print(f"  [dim]Panel keys: {escape(panel.source)}[/dim]")
+        else:
+            console.print("  [yellow]No LEDBlinkyInputMap.xml and no --panel-keys[/yellow]: "
+                          "only keys two controls share are checked.")
+        try:
+            with MameRunner(exe, list(rompaths) + group.rompaths,
+                            Path(work_dir) if work_dir else None, timeout, keep_work_dir) as runner:
+                if keep_work_dir:
+                    console.print(f"  [dim]Working folder: {escape(str(runner.work))}[/dim]")
+                for name, on in names:
+                    result = runner.run(name)
+                    if result.state != "ok":
+                        dump = result.dump
+                        why = result.state + (f": {dump.error}" if dump and dump.error else "")
+                        title = name + (f" ({', '.join(on)})" if on else "")
+                        console.print(f"  [red]✗[/red] {escape(title)}: no list ({escape(why)})")
+                        rows.append({"mame": str(exe), "game": name, "wheels": "; ".join(on),
+                                     "problem": why})
+                        failed += 1
+                        continue
+                    read += 1
+                    game_off, game_shared = _mame_inputs_game(exe, name, on, result, panel,
+                                                              show_controls, rows)
+                    off += game_off
+                    shared += game_shared
+        except MameBusy as exc:
+            err_console.print(f"[red]{escape(str(exc))}[/red]")
+            sys.exit(1)
+        except (OSError, ValueError) as exc:
+            console.print(f"  [red]✗[/red] {escape(str(exc))}")
+            failed += len(names)
+
+    console.print()
+    summary = f"{read} game(s) read"
+    if panel_known:
+        summary += f": {off} with a control on a key the panel doesn't send,"
+    else:
+        summary += " (panel keys unknown):"
+    summary += f" {shared} with one key on two controls"
+    if failed:
+        summary += f"; {failed} not read"
+    console.print(summary + ".")
+    if off or shared:
+        console.print("[dim]Fix: while the game runs, MAME's menu (Tab) > Input (this Machine); or, "
+                      "with MAME closed, that control's <port> in the game's cfg. A key the driver "
+                      "sets itself can only be moved per game, not in default.cfg.[/dim]")
+    if report_csv:
+        _write_dict_csv(Path(report_csv), _MAME_INPUTS_FIELDS, rows, extrasaction="ignore")
+        console.print(f"Report: {escape(str(report_csv))}")
+
+
 @cli.command("verify")
 @_single_system_option("--system", "-s", required=True, help="System to verify.")
 @click.option("--dat", "dat_path", type=click.Path(exists=True), required=True,
