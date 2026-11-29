@@ -10,7 +10,7 @@ from __future__ import annotations
 import shutil
 import xml.etree.ElementTree as ET
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -183,6 +183,34 @@ def _voices(group):
 
 
 # ── readers ───────────────────────────────────────────────────────────────────
+
+def test_launcher_preserves_posix_absolute_paths(monkeypatch):
+    # Exercise POSIX path semantics even on Windows: PureWindowsPath treats a
+    # /cabinet/... path as rooted but not absolute, and must not prefix rl_dir.
+    monkeypatch.setattr(lp, "Path", PurePosixPath)
+    index = object.__new__(lp.RocketLauncherIndex)
+    index.rl_dir = PurePosixPath("/cabinet/RocketLauncher")
+    index.emulators_dir = None
+    index.global_emus = {}
+    index._system_inis = {"Mugen": {"MUGEN": {
+        "Emu_Path": "/cabinet/Games/Mugen/PCLauncher.exe", "Module": "MUGEN.ahk",
+    }}}
+    launcher = index.launcher("MUGEN", "Mugen")
+    assert launcher.folder == PurePosixPath("/cabinet/Games/Mugen")
+    assert launcher.exe == "PCLauncher.exe"
+
+
+def test_mugen_cache_distinguishes_launcher_modules(cabinet):
+    resolver = lp.KeymapResolver(cabinet)
+    launcher = resolver.system_launcher("Mugen")
+    usual = resolver.for_launcher(launcher, "Mugen", "Fighters Two")
+    alternate = lp.Launcher(launcher.emulator, launcher.folder, launcher.exe, "MUGEN Alternate.ahk")
+    # No alternate gamePath: this module uses Fighters Two/data/mugen.cfg
+    # instead of the usual module's Fighters Two/bin/data/mugen.cfg.
+    other = resolver.for_launcher(alternate, "Mugen", "Fighters Two")
+    assert usual.get(1, "A") == ["KEYCODE_A"]
+    assert other.get(1, "A") == ["KEYCODE_D"]
+
 
 @pytest.mark.parametrize("code,expected", [
     (97, "KEYCODE_A"), (122, "KEYCODE_Z"), (48, "KEYCODE_0"), (13, "KEYCODE_ENTER"), (32, "KEYCODE_SPACE"),

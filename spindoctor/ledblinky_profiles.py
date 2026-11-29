@@ -1628,7 +1628,11 @@ class RocketLauncherIndex:
         p = PureWindowsPath(sec["Emu_Path"])
         folder: Optional[Path]
         parts = [x for x in p.parent.parts if x not in ("..", ".")]
-        if not p.is_absolute() and parts and parts[0].lower() == "emulators" and self.emulators_dir:
+        if Path(sec["Emu_Path"]).is_absolute():
+            # Keep native POSIX absolute paths native instead of joining a
+            # PureWindowsPath's root ("\\") beneath RocketLauncher.
+            folder = Path(sec["Emu_Path"]).parent
+        elif not p.is_absolute() and parts and parts[0].lower() == "emulators" and self.emulators_dir:
             folder = self.emulators_dir.joinpath(*parts[1:])
         elif p.is_absolute():
             folder = Path(str(p.parent))
@@ -1720,7 +1724,7 @@ class KeymapResolver:
         self._flycast: dict[tuple[Path, bool], Optional[Keymap]] = {}
         self._mapping_files: dict[Path, dict[str, Path]] = {}
         self._uae: dict[Path, Keymap] = {}
-        self._mugen: dict[tuple[str, str], Optional[Keymap]] = {}
+        self._mugen: dict[tuple[str, str, str, Optional[Path], str], Optional[Keymap]] = {}
         self._roms: Optional[_RomLookup] = None
         self.config = config
         #: The panel's key -> port label (``ProfileBuilder`` sets it): which
@@ -1803,7 +1807,7 @@ class KeymapResolver:
         (``Modules\\MUGEN\\MUGEN.ini``), else ``<game>\\MUGEN.exe``, inside the
         game's folder, ``.zip`` or ``.7z`` (``py7zr``) under the wheel's ``Rom_Path``.
         """
-        key = (system.lower(), game.lower())
+        key = (system.lower(), game.lower(), launcher.emulator.lower(), launcher.folder, launcher.module.lower())
         if key in self._mugen:
             return self._mugen[key]
         stem = Path(launcher.module).stem or "MUGEN"
