@@ -67,6 +67,8 @@ command-specific; do not delete manifests to silence errors.
 | An N-Gage game stops at start with "System error" in EKA2L1 | The card dump lacks N-Gage libraries other games install to the phone: [missing system libraries](nokia-ngage.md#missing-system-libraries). |
 | An N-Gage game says "Unable to create save game space", or quits right after it starts | EKA2L1 mounts a card read-only unless told otherwise, and the game writes to its card: [writable cards](nokia-ngage.md#game-files-memory-cards). |
 | EKA2L1 shows "New update available" over a game, or leaves a console window on screen | Its update check at start, and the console it opens for command-line options: [starting games](nokia-ngage.md#starting-games-from-rocketlauncher). |
+| The N-Gage 2.0 app in EKA2L1 says "There was an error validating your certificate", or calls every game "File is corrupted" | Its certificate ran out in 2009, and EKA2L1 can't open the games' protected content: install each game's own package and start it with `--run` ([N-Gage 2.0 games](nokia-ngage.md#n-gage-20-games)). |
+| An N-Gage 2.0 game started with `--run` shows EKA2L1's phone menu instead ("imported DLL ArenaEnv.dll not found" in `EKA2L1.log`) | The games load the N-Gage app's libraries: keep the app installed on the phone ([N-Gage 2.0 games](nokia-ngage.md#n-gage-20-games)). |
 | Disc games (Saturn, Neo Geo CD, PC-FX, …) start without their own disc, and DAEMON Tools says “Close all running applications which may use your virtual drive” | An emulator was closed by force while it read the mounted disc, and DAEMON Tools Lite now refuses every mount and unmount, though no program shows a handle on the drive. Restart its “Disc Soft Lite Bus Service” as administrator. That frees the disc but also removes the virtual drive, so add it back (`DTCommandLine.exe --add --type "dt"`) and check its letter (`--get_letter --type "dt" --number 0`): RocketLauncher mounts on SCSI drive 0, else DT drive 0. Close emulators with the exit key, not by ending the process, while a disc is mounted. |
 | The screen freezes when a game starts, and only turning the PC off gets out of it | RocketLauncher waits for the game's script with no time limit, so an AutoHotkey or Windows error box behind the frontend can leave it waiting: [the cabinet freezes when a game starts](#the-cabinet-freezes-when-a-game-starts-rocketlauncher). |
 
@@ -245,6 +247,12 @@ If logon swap fails, test `introvideo swap` manually (preview, then Apply),
 check the task's stored EXE path and regenerate autorun after moves/upgrades.
 Task registration is Windows-only and separate from startup wheel refresh.
 
+A console's own start-up logo (Game Boy, PlayStation, GameCube) is the emulator's
+setting, not HyperSpin's. `boot-intros list` shows it for each emulator. If it is
+on but no logo plays, the boot ROM or BIOS isn't where the emulator looks (the
+**Boot ROM / BIOS** column names it); if it changes back by itself, the emulator was
+running and wrote its settings on exit. See [start-up logos](start-up-logos.md).
+
 ## Launch tests
 
 - **Ranked wheels refuse unfinished test:** run `test --recover`; do not erase
@@ -283,6 +291,7 @@ Task registration is Windows-only and separate from startup wheel refresh.
 | Games see four PS4 pads, or "pad 2" is sometimes a copy of pad 1 | Games see the real pads and DS4Windows' copies of them: [hide the real pads with HidHide](ps4-pads.md#each-pad-once-hidhide), then check the emulators' [pad numbers](ps4-pads.md#pad-numbers). |
 | PS4 pads do nothing in RetroArch, though Windows lists them | RetroArch's `sdl2` joypad driver may list no DS4Windows pads: use `dinput` ([emulators and the copies](ps4-pads.md#emulators-and-the-dualshock-4-copies)). |
 | PS4 pads do nothing in EKA2L1 (N-Gage), though its key file binds them | The `SDL2.dll` that comes with it (2.0.20) lists no DS4Windows pads: [N-Gage panel and pads](nokia-ngage.md#panel-and-pads). |
+| An N-Gage 2.0 game ignores the panel's buttons in its menus (only the soft keys work) | These games confirm with OK, not 5: bind OK (167) to the main button ([N-Gage 2.0 games](nokia-ngage.md#n-gage-20-games)). |
 | PS4 pads do nothing in an emulator bound to the panel's keys (MAME, Model 2, Project64, Supermodel), or a pad bind there took a panel button away | It holds one input per control, or reads only Xbox pads: [let the pads press the panel's keys](ps4-pads.md#pads-as-panel-keys). |
 | A DS4Windows or AutoHotkey key profile does nothing in an older MAME, HBMAME or MESS | Raw input doesn't see keys a program sends: [`keyboardprovider dinput`, or a newer build](ps4-pads.md#builds-that-ignore-keys-a-program-sends). |
 | The second PS4 pad does nothing in HyperSpin's menus | Its controller in HyperSpin's Auto Profiles rule has no profile: [both pads in the menus](ps4-pads.md#the-frontends-menus-with-both-pads). |
@@ -380,6 +389,8 @@ set it up.
 | One board blinks constantly | Possible onboard flash speeds; reset-button-lights is a live PAC-LED64 operation. |
 | Controls/colors wrong | Check emulator/ROM names, file schema and the physical input map; run audit/profiles/calibration as appropriate. |
 | Coin/Start dark after remapping | Regenerate profiles with current AHK-remap handling and inspect effective keys. |
+| A PC game or Flash wheel lights only Exit and Pause | Its emulator's keys can't be read, so `ledblinky profiles` lights the keys the game's AHK keymapper profile remaps or binds. RocketLauncher loads one file only, the first it finds: `Profiles\AHK\<wheel>\<game>.ahk` (the wheel's game name exactly), `<wheel>\<emulator>.ahk`, `<wheel>.ahk`, `_Default.ahk`. Check that the right one exists and that the wheel's `Keymapper_AHK_Method` is on. With the Internal method a plain hotkey on a menu navigation key (`w::Send {Up}`) never fires and stays dark; `*w::` works. |
+| Dreamcast, Naomi or Atomiswave buttons on Flycast light wrong | `ledblinky profiles` reads Flycast's `mappings\SDL_Keyboard.cfg` (Dreamcast) and `SDL_Keyboard_arcade.cfg` (Naomi, Atomiswave); binds ending in `1` are player 2. A Naomi cartridge's own `SDL_Keyboard_<title>_arcade.cfg` is matched through the title in the ROM zip's header. Dreamcast games' own files (named after the disc's product number), GD-ROM, encrypted and Atomiswave sets' files can't be matched and use the general file; neither are driving games' pedals on the triggers lit. Light those by hand. |
 | LEDs/ServoStik start late | Inspect LEDBlinky startup log/config workload and duplicate startup, not only SpinDoctor. |
 
 Pruned custom controls live in `.spindoctor/ledblinky_library`; preserve them.
