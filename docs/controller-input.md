@@ -3,6 +3,8 @@
 This is an adaptable PS4-pad example, not automatic SpinDoctor configuration.
 Use one mapping path: keyboard output while HyperSpin is focused, virtual
 Xbox/XInput output in games.
+For DualShock 4 output in games instead, with HidHide so that each pad shows up
+once, see [PS4 pads with DS4Windows and HidHide](ps4-pads.md).
 
 ## Profiles
 
@@ -72,15 +74,20 @@ PCSX2 2.x (PlayStation 2) reads a keyboard encoder only while its game window ha
 focus, though its SDL pads work in the background: [PS2 panel and pads](playstation-2.md#panel-and-pads).
 BigPEmu (Atari Jaguar) binds a pad by its DirectInput instance GUID and can put the
 Jaguar's keypad behind a held button: [Jaguar panel and pads](atari-jaguar.md#panel-and-pads).
+Flycast (Dreamcast, Naomi) reads one key map for the whole keyboard, so two players on a
+panel need it on all ports, and one key drives one action per port: [Flycast panel and pads](sega-dreamcast-naomi.md#panel-and-pads).
 Dolphin can combine keyboard-encoder and pad inputs, but GameCube keyboard
 bindings need explicit device qualifiers when the selected pad is disconnected.
 Per-game Dolphin profiles can overwrite global controller edits.
 SSF (Sega Saturn) keeps each game's keys in the game's own settings file once it
 has run, so a layout changed in `SSF.ini` must be copied there too:
 [SSF per-game settings](cabinet-architecture-reference.md#ssf-per-game-settings).
-A current RetroArch reads the virtual pads through its `sdl2` joypad driver and its
-own "PS4 Controller" profile when the system config leaves the pad binds `nul`:
+A current RetroArch reads DS4Windows' DualShock 4 copies through its `dinput` joypad
+driver and its `DUALSHOCK_4.cfg` profile when the system config leaves the pad binds
+`nul`; its `sdl2` driver may list none:
 [moving to a current RetroArch](cabinet-architecture-reference.md#moving-retroarch-wheels-to-a-current-retroarch).
+Emulators that hold one input per control, or read only Xbox pads, can get the pads as
+the panel's keys: [pads as panel keys](ps4-pads.md#pads-as-panel-keys).
 
 See [cabinet input reference](cabinet-architecture-reference.md#input) and
 [gun/remap precedence](lightgun.md#two-guns-model-3-and-sinden).
