@@ -336,9 +336,12 @@ class LaunchBoxIndex:
         ids = list(dict.fromkeys(ids))
         if not ids or not platforms:
             return []
-        q = (f"SELECT * FROM games WHERE id IN ({','.join('?' * len(ids))}) "
-             f"AND platform IN ({','.join('?' * len(platforms))})")
-        rows = self._con.execute(q, [*ids, *platforms]).fetchall()
+        # IDs use the primary-key index; keep SQL fixed and bind every value.
+        rows = []
+        for gid in ids:
+            row = self._con.execute("SELECT * FROM games WHERE id = ?", (gid,)).fetchone()
+            if row is not None and row["platform"] in platforms:
+                rows.append(row)
         order = {p: i for i, p in enumerate(platforms)}   # earlier platform first
         return sorted(rows, key=lambda r: order.get(r["platform"], len(order)))
 
@@ -353,10 +356,12 @@ class LaunchBoxIndex:
         keys = self._keys.get(pkey)
         if keys is None:
             keys = {}
-            q = (f"SELECT n.key, n.id FROM names n JOIN games g ON g.id = n.id "
-                 f"WHERE g.platform IN ({','.join('?' * len(platforms))})")
-            for k, gid in self._con.execute(q, platforms):
-                keys.setdefault(k, []).append(gid)
+            for platform in dict.fromkeys(platforms):
+                for k, gid in self._con.execute(
+                    "SELECT n.key, n.id FROM names n JOIN games g ON g.id = n.id WHERE g.platform = ?",
+                    (platform,),
+                ):
+                    keys.setdefault(k, []).append(gid)
             self._keys[pkey] = keys
             self._numbers[pkey] = {k: title_numbers(k) for k in keys}
         numbers = self._numbers[pkey]
@@ -366,9 +371,6 @@ class LaunchBoxIndex:
         if not best or not close_enough(key, best[0], best[1]):
             return []
         return [(row, best[1]) for row in self._games(keys[best[0]], platforms)]
-
-    def by_id(self, gid: str) -> Optional[sqlite3.Row]:
-        return self._con.execute("SELECT * FROM games WHERE id = ?", (gid,)).fetchone()
 
     def images(self, gid: str) -> list[sqlite3.Row]:
         return self._con.execute(
