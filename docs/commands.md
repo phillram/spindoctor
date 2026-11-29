@@ -379,6 +379,15 @@ Options: `--help`.
 - `mainmenu sort STRATEGY`: Sort the menu: alpha, manufacturer, or year. Options: `--apply`, `--output-dir`, `--help`.
 - `mainmenu up SYSTEM`: Move SYSTEM up by one slot. Options: `--apply`, `--output-dir`, `--help`.
 
+## `mame-inputs`
+
+List MAME games' real controls and keys by running MAME with no window; flag keys the panel can't send and keys two controls share.
+
+Arguments: `GAMES`.
+
+Options: `--wheel/-w`, `--mame`, `--rompath`, `--panel-keys`, `--players`, `--controls`, `--timeout`, `--report`, `--work-dir`, `--keep-work-dir`, `--help`.
+
+
 ## `match`
 
 Manage cached metadata match decisions.
