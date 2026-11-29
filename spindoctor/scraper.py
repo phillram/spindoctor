@@ -2208,8 +2208,10 @@ class ChainedMetadataClient:
         found: list[list[GameMetadata]] = []
         errors: list[str] = []
         for name, client in zip(self.names, self.clients):
-            if found and self._covered(self._merge(found, threshold)):
-                break
+            if found:
+                merged = self._merge(found, threshold)
+                if merged.match_score >= threshold and self._covered(merged):
+                    break
             try:
                 results = client.fetch_with_search(game_name, system_name, threshold=threshold)
             except MetadataError as e:
