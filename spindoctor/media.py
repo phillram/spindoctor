@@ -102,6 +102,55 @@ def _convert_to_png_inplace(path: Path) -> None:
         _log.warning("PNG conversion failed for %s: %s", path, exc)
 
 
+def _clear_solid_background(rgba, box: tuple[int, int]):
+    """A logo drawn on one solid colour, with that colour made transparent.
+
+    Some sources' "clear logos" aren't clear: TheGamesDB's logo for the DSi
+    game 1001 BlockBusters is the logo on opaque white, which a wheel shows
+    as a white box. When a picture has no transparent pixel and its four
+    corners are one colour, the area of that colour reached from the corners
+    is cleared, and the pixels along its edge fade by how close they are to
+    it, so no fringe of it stays. Colour inside the logo that the background
+    doesn't reach (a white highlight) stays. A picture bigger than twice
+    *box* is first shrunk to that, as the flood fill goes pixel by pixel.
+    Returns the new RGBA image, or None for a picture that isn't one of
+    these: one with transparency, corners of different colours, or where
+    clearing would take under 5 % of it (no real background) or over 90 %
+    (it's all that colour).
+    """
+    from PIL import Image, ImageChops, ImageDraw, ImageFilter  # type: ignore[import]
+
+    if rgba.getchannel("A").getextrema()[0] < 255:
+        return None
+    w, h = rgba.size
+    corners = ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1))
+    bg = rgba.getpixel(corners[0])[:3]
+    if any(max(abs(a - b) for a, b in zip(rgba.getpixel(c)[:3], bg)) > 12 for c in corners[1:]):
+        return None
+    limit = (2 * box[0], 2 * box[1])
+    if w > limit[0] or h > limit[1]:
+        scale = min(limit[0] / w, limit[1] / h)
+        resample = getattr(Image, "Resampling", Image).LANCZOS
+        rgba = rgba.resize((max(1, round(w * scale)), max(1, round(h * scale))), resample)
+        w, h = rgba.size
+        corners = ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1))
+    filled = rgba.copy()
+    for xy in corners:
+        if filled.getpixel(xy)[3]:
+            ImageDraw.floodfill(filled, xy, (0, 0, 0, 0), thresh=60)
+    cleared = filled.getchannel("A").point(lambda v: 255 if v == 0 else 0)
+    share = cleared.histogram()[255] / (w * h)
+    if share < 0.05 or share > 0.90:
+        return None
+    # Opaque pixels touching the cleared area: alpha by their distance from
+    # the background colour (twice the largest channel difference).
+    edge = ImageChops.subtract(cleared.filter(ImageFilter.MaxFilter(3)), cleared)
+    r, g, b = ImageChops.difference(filled.convert("RGB"), Image.new("RGB", (w, h), bg)).split()
+    fade = ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda v: min(255, 2 * v))
+    filled.putalpha(Image.composite(fade, filled.getchannel("A"), edge))
+    return filled
+
+
 def _fit_wheel_inplace(path: Path, box: tuple[int, int], max_enlarge: float = 2.0) -> bool:
     """Trim a wheel logo's transparent margins and fit it into *box*.
 
@@ -109,8 +158,10 @@ def _fit_wheel_inplace(path: Path, box: tuple[int, int], max_enlarge: float = 2.
     come at any size (LaunchBox's clear logos run from 140 to over 8,000
     pixels wide), so one wheel mixed thumbnails with logos far wider than the
     screen. The logo keeps its proportions and transparency; a small one is
-    enlarged at most *max_enlarge* times. Returns whether the file changed.
-    No-op without Pillow, or on any error (the file stays as downloaded).
+    enlarged at most *max_enlarge* times. A logo on a solid background first
+    loses it (:func:`_clear_solid_background`). Returns whether the file
+    changed. No-op without Pillow, or on any error (the file stays as
+    downloaded).
     """
     try:
         from PIL import Image  # type: ignore[import]
@@ -121,6 +172,10 @@ def _fit_wheel_inplace(path: Path, box: tuple[int, int], max_enlarge: float = 2.
             img.load()
             rgba = img.convert("RGBA")
         changed = False
+        clear = _clear_solid_background(rgba, box)
+        if clear is not None:
+            rgba = clear
+            changed = True
         bbox = rgba.getchannel("A").getbbox()
         if bbox and bbox != (0, 0, rgba.width, rgba.height):
             rgba = rgba.crop(bbox)
