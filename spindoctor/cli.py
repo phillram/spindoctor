@@ -10673,8 +10673,12 @@ def report(system, all_systems, fmt, output, no_media, no_fuzzy):
               help="Render only this game's card (no contact sheet).")
 @click.option("--open", "open_in_browser", is_flag=True,
               help="Open the index in the default browser when done.")
+@click.option("--media-dir", "media_dir", type=click.Path(exists=True, file_okay=False),
+              default=None,
+              help="Read media from this folder instead of HyperSpin's Media, e.g. a "
+                   "fetch-media --output-dir folder, to look at a batch before it goes in.")
 def preview_cmd(system, all_systems, output_dir, fmt, columns,
-                include_missing, single_game, open_in_browser):
+                include_missing, single_game, open_in_browser, media_dir):
     """Generate visual previews of a system's wheels / themes / media.
 
     \b
@@ -10688,6 +10692,7 @@ def preview_cmd(system, all_systems, output_dir, fmt, columns,
       spindoctor preview --all --output-dir D:\\Preview --format both
       spindoctor preview --system NES --output-dir D:\\Out --game "Super Mario Bros"
       spindoctor preview --system NES --output-dir D:\\Out --open
+      spindoctor preview --system NES --media-dir D:\\Staged --output-dir D:\\Out
     """
     import webbrowser
 
@@ -10697,9 +10702,11 @@ def preview_cmd(system, all_systems, output_dir, fmt, columns,
         render_game_card_html,
         render_system_overview,
         pillow_available,
+        resolve_media_base,
     )
 
     config = _checked_cfg()
+    media_base = resolve_media_base(Path(media_dir)) if media_dir else None
 
     if fmt in ("png", "both") and not pillow_available():
         console.print(
@@ -10729,9 +10736,9 @@ def preview_cmd(system, all_systems, output_dir, fmt, columns,
 
     for sys_name in systems:
         items = (
-            collect_previews_including_missing(sys_name, config)
+            collect_previews_including_missing(sys_name, config, media_base)
             if include_missing
-            else collect_previews(sys_name, config)
+            else collect_previews(sys_name, config, media_base)
         )
 
         if single_game:
