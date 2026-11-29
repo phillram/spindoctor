@@ -254,9 +254,15 @@ def _load(path: Optional[Path], size: int):
 
 # ─── layout ───────────────────────────────────────────────────────────────────
 
+#: A word ending in one of these ends a phrase, so a line may end after it.
+_PHRASE_END = ":;!?,"
+
+
 def _splits(words: list[str]):
     """Every way to put the words on up to four lines, without the dash a
-    line would start or end with."""
+    line would start or end with: ``(lines, breaks between phrases)``, the
+    second counting the line ends at a subtitle's dash or after a word that
+    ends a phrase ("Tales to Enjoy!" / "The Ugly Duckling")."""
     for n in range(1, min(_MAX_LINES, len(words)) + 1):
         for cuts in itertools.combinations(range(1, len(words)), n - 1):
             edges = (0,) + cuts + (len(words),)
@@ -264,33 +270,42 @@ def _splits(words: list[str]):
             if n > 1:
                 lines = [line.strip(" -") for line in lines]
             if all(lines):
-                yield lines
+                yield lines, sum(1 for c in cuts if "-" in (words[c - 1], words[c])
+                                 or words[c - 1][-1] in _PHRASE_END)
 
 
 def layout(text: str, font: Optional[Path], width: int, height: int,
            largest: float) -> tuple[list[str], int]:
     """``(lines, letter size)``: the split that allows the largest letters in
-    *width* x *height*, at most *largest*.  When splits are about equal: the
-    one with fewer lines, then the one with the shortest longest line."""
+    *width* x *height*, at most *largest*.  Among splits about that large
+    (within 2 %): one that keeps no subtitle dash inside a line when the title
+    takes several lines ("G.G Series" / "The Spiky" / "Blowfish", not "G.G
+    Series - The" / "Spiky Blowfish"), then the one with fewer lines, then
+    the one whose lines end where phrases do (at a subtitle's dash, after "!"
+    or ":"), then the one with the shortest longest line."""
     words = text.split()
     if not words:
         raise TitleArtError("There's no title to draw.")
+    if width <= 0 or height <= 0:
+        raise TitleArtError("There's no room for the title inside the picture's margins; use a larger --size.")
     if len(words) > 18:  # a very long title has too many splits to try them all
         step = -(-len(words) // 18)
         words = [" ".join(words[i:i + step]) for i in range(0, len(words), step)]
     ref = _load(font, 100)
     widths: dict[str, float] = {}
-    best: Optional[tuple[float, list[str], float]] = None
-    for lines in _splits(words):
+    found: list[tuple[float, list[str], float, int]] = []
+    for lines, phrases in _splits(words):
         for line in lines:
             if line not in widths:
                 widths[line] = max(1.0, ref.getlength(line))
         widest = max(widths[line] for line in lines)
-        size = min(width * 100.0 / widest, height / (_LINE * len(lines)), largest)
-        if best is None or size > best[0] * 1.02 or (
-                size >= best[0] * 0.98 and len(lines) == len(best[1]) and widest < best[2]):
-            best = (size, lines, widest)
-    return best[1], max(8, int(best[0]))
+        found.append((min(width * 100.0 / widest, height / (_LINE * len(lines)), largest),
+                      lines, widest, phrases))
+    top = max(size for size, *_rest in found)
+    size, lines, _widest, _phrases = min(
+        (f for f in found if f[0] >= top * 0.98),
+        key=lambda f: (len(f[1]) > 1 and any(" - " in line for line in f[1]), len(f[1]), -f[3], f[2]))
+    return lines, max(8, int(size))
 
 
 def _png(img) -> bytes:
@@ -318,14 +333,69 @@ def default_effect(style: str) -> str:
     return "glow" if style in GLOWS else "shadow"
 
 
+#: The tallest letters a title gets, as a share of the picture's height.
+LARGEST_LETTER = 0.62
+#: With even letters, the share of a wheel's titles drawn at the common size;
+#: the longest of the rest go smaller.
+EVEN_SHARE = 0.8
+
+
+def _frame(title: str, size: tuple[int, int], font: Optional[Path], glows: bool):
+    """``(text, font path, width, height, margin)`` of *title*'s picture,
+    drawn :data:`_SCALE` times larger."""
+    text = title.upper()
+    path = font_for(text, font)
+    w, h = size[0] * _SCALE, size[1] * _SCALE
+    margin = max(8, size[0] // 40) * _SCALE
+    if glows:
+        margin += round(h * 0.08)     # room for the glow, so the picture's edge doesn't cut it off
+    return text, path, w, h, margin
+
+
+def _glows(style: str, effect: str) -> bool:
+    return (default_effect(style) if effect == "style" else effect) == "glow"
+
+
+def letter_share(title: str, size: tuple[int, int] = DEFAULT_SIZE, font: Optional[Path] = None,
+                 style: str = DEFAULT_STYLE, effect: str = "style") -> float:
+    """How tall *title*'s letters can be on its own, as a share of the
+    picture's height (at most :data:`LARGEST_LETTER`)."""
+    _need_pillow()
+    text, path, w, h, margin = _frame(title, size, font, _glows(style, effect))
+    _lines, letter = layout(text, path, w - 2 * margin, h - 2 * margin, h * LARGEST_LETTER)
+    return letter / h
+
+
+def even_letter(titles: Sequence[str], size: tuple[int, int] = DEFAULT_SIZE,
+                font: Optional[Path] = None, style: str = DEFAULT_STYLE, effect: str = "style",
+                share: float = EVEN_SHARE) -> float:
+    """One letter size for *titles* drawn for one wheel, so they look alike:
+    the largest that *share* of them reach (a share of the picture's height).
+    The rest, the longest titles, are drawn as large as they fit."""
+    shares = []
+    for title in titles:
+        try:
+            shares.append(letter_share(title, size, font, style, effect))
+        except TitleArtError:
+            pass    # drawing it says why; it doesn't decide the others' size
+    shares.sort()
+    if not shares:
+        return LARGEST_LETTER
+    return shares[int((1 - share) * (len(shares) - 1) + 0.5)]
+
+
 def draw_title(title: str, style: str = DEFAULT_STYLE, size: tuple[int, int] = DEFAULT_SIZE,
                font: Optional[Path] = None, colors: Optional[Sequence[RGB]] = None,
-               effect: str = "style", glow_color: Optional[RGB] = None) -> bytes:
+               effect: str = "style", glow_color: Optional[RGB] = None,
+               letter: Optional[float] = None) -> bytes:
     """*title* as a transparent PNG of *size*: heavy letters in *style*'s
     colors with a dark edge.  *colors* (top, middle, bottom) replace the
     style's.  *effect*: "shadow" (dark and soft), "glow" (in *glow_color*,
     else the style's glow color, else its middle color), "flat" (the edge
-    only), or "style" for the style's own (:func:`default_effect`)."""
+    only), or "style" for the style's own (:func:`default_effect`).
+    *letter*: the tallest the letters may be, as a share of the picture's
+    height (:func:`even_letter` for a wheel's titles); default
+    :data:`LARGEST_LETTER`."""
     _need_pillow()
     from PIL import Image, ImageDraw, ImageFilter
 
@@ -338,13 +408,9 @@ def draw_title(title: str, style: str = DEFAULT_STYLE, size: tuple[int, int] = D
     if effect not in EFFECTS:
         raise TitleArtError(f"Unknown effect {effect!r}: use {', '.join(EFFECTS)}.")
     halo = (tuple(glow_color) if glow_color else GLOWS.get(style, palette[1])) if effect == "glow" else None
-    text = title.upper()
-    path = font_for(text, font)
-    w, h = size[0] * _SCALE, size[1] * _SCALE
-    margin = max(8, size[0] // 40) * _SCALE
-    if halo is not None:
-        margin += round(h * 0.08)     # room for the glow, so the picture's edge doesn't cut it off
-    lines, letter = layout(text, path, w - 2 * margin, h - 2 * margin, h * 0.62)
+    text, path, w, h, margin = _frame(title, size, font, halo is not None)
+    largest = h * min(LARGEST_LETTER, letter if letter is not None else LARGEST_LETTER)
+    lines, letter = layout(text, path, w - 2 * margin, h - 2 * margin, largest)
     face = _load(path, letter)
     edge = max(_SCALE, round(letter * 0.07))
     step = letter * _LINE

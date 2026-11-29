@@ -56,6 +56,19 @@ command-specific; do not delete manifests to silence errors.
 | DS saves are gone after moving from DeSmuME to melonDS | DeSmuME's `.dsv` adds a footer, and melonDS reads `<name>.sav` from its own save folder: [convert them](nintendo-ds.md#saves-from-desmume). |
 | PS2 games on PCSX2 2.x come up small in the middle of the bezel, or RocketLauncher's PCSX2 module waits and errors | The stock module is for PCSX2 1.x, and 2.x's main window is there from the start, only hidden: [wait for the game's window](playstation-2.md#starting-games-from-rocketlauncher). A `.gz` game's first start also builds its index before the window appears. |
 | Atari Jaguar games on BigPEmu open in a small window, or full screen over the bezel | RocketLauncher has no BigPEmu module, and BigPEmu applies a display mode set with `-setcfgprop` only after its window opens: [give the window its place and size](atari-jaguar.md#starting-games-from-rocketlauncher) on the command line. |
+| A Naomi game on Flycast stops with "Cannot open" a ROM, BIOS or `.chd`, though it ran on Demul | Flycast knows sets by their name in a recent MAME and checks every file: sets dumped for older Demul builds, and GD-ROM discs not in a folder named after the set, don't load: [Naomi and Atomiswave sets](sega-dreamcast-naomi.md#naomi-and-atomiswave-sets). |
+| 3DS games on Azahar have no Miis to pick from | A new install's Mii list, `CFL_DB.dat`, is empty: [fill it from shared Mii QR codes](nintendo-3ds.md#an-empty-mii-list). |
+| Miis in a 3DS game (Miitopia) have a red "no entry" sign for a head, and Azahar's log says "Mii data file missing" | The console's Mii face data, system title `0004009B00010202`, isn't installed, and an old Citra `00000000.app.romfs` dump alone is ignored: [Mii face data](nintendo-3ds.md#mii-heads-show-a-red-no-entry-sign). |
+| A PlayStation Vita game from a No-Intro `.psv` won't install in Vita3K | The image is the raw cartridge without the cartridge key, so its license can't be opened: [add the game's NoNpDrm license](playstation-vita.md#no-intro-cartridge-images-psv). |
+| Vita games show "N pipelines compiled" in a corner, or a first start stops at a setup or welcome window | Vita3K's defaults: [the settings a cabinet wants](playstation-vita.md#settings). |
+| A DSiWare game sits on a white screen in melonDS | melonDS runs DSiWare only once it is installed into the NAND; the melonDS DS core does that per game: [why the core](nintendo-dsi.md#why-the-core-not-melonds). |
+| RetroArch says "Could not read content file" for a DSiWare zip, or RocketLauncher finds no game in it | The zip holds a file named `00000000` (or similar) with no extension: [rename it inside the zip](nintendo-dsi.md#game-files). |
+| A RetroArch game plays behind the frontend, then RocketLauncher stops with "error waiting for the window RetroArch ahk_class RetroArch to become active" | The stock RetroArch module waits for the window to come forward but never brings it forward: [bring it forward](nintendo-dsi.md#starting-games-from-rocketlauncher). |
+| An N-Gage game stops at start with "System error" in EKA2L1 | The card dump lacks N-Gage libraries other games install to the phone: [missing system libraries](nokia-ngage.md#missing-system-libraries). |
+| An N-Gage game says "Unable to create save game space", or quits right after it starts | EKA2L1 mounts a card read-only unless told otherwise, and the game writes to its card: [writable cards](nokia-ngage.md#game-files-memory-cards). |
+| EKA2L1 shows "New update available" over a game, or leaves a console window on screen | Its update check at start, and the console it opens for command-line options: [starting games](nokia-ngage.md#starting-games-from-rocketlauncher). |
+| The N-Gage 2.0 app in EKA2L1 says "There was an error validating your certificate", or calls every game "File is corrupted" | Its certificate ran out in 2009, and EKA2L1 can't open the games' protected content: install each game's own package and start it with `--run` ([N-Gage 2.0 games](nokia-ngage.md#n-gage-20-games)). |
+| An N-Gage 2.0 game started with `--run` shows EKA2L1's phone menu instead ("imported DLL ArenaEnv.dll not found" in `EKA2L1.log`) | The games load the N-Gage app's libraries: keep the app installed on the phone ([N-Gage 2.0 games](nokia-ngage.md#n-gage-20-games)). |
 | Disc games (Saturn, Neo Geo CD, PC-FX, …) start without their own disc, and DAEMON Tools says “Close all running applications which may use your virtual drive” | An emulator was closed by force while it read the mounted disc, and DAEMON Tools Lite now refuses every mount and unmount, though no program shows a handle on the drive. Restart its “Disc Soft Lite Bus Service” as administrator. That frees the disc but also removes the virtual drive, so add it back (`DTCommandLine.exe --add --type "dt"`) and check its letter (`--get_letter --type "dt" --number 0`): RocketLauncher mounts on SCSI drive 0, else DT drive 0. Close emulators with the exit key, not by ending the process, while a disc is mounted. |
 | The screen freezes when a game starts, and only turning the PC off gets out of it | RocketLauncher waits for the game's script with no time limit, so an AutoHotkey or Windows error box behind the frontend can leave it waiting: [the cabinet freezes when a game starts](#the-cabinet-freezes-when-a-game-starts-rocketlauncher). |
 
@@ -245,6 +258,12 @@ If logon swap fails, test `introvideo swap` manually (preview, then Apply),
 check the task's stored EXE path and regenerate autorun after moves/upgrades.
 Task registration is Windows-only and separate from startup wheel refresh.
 
+A console's own start-up logo (Game Boy, PlayStation, GameCube) is the emulator's
+setting, not HyperSpin's. `boot-intros list` shows it for each emulator. If it is
+on but no logo plays, the boot ROM or BIOS isn't where the emulator looks (the
+**Boot ROM / BIOS** column names it); if it changes back by itself, the emulator was
+running and wrote its settings on exit. See [start-up logos](start-up-logos.md).
+
 ## Launch tests
 
 - **Ranked wheels refuse unfinished test:** run `test --recover`; do not erase
@@ -275,13 +294,26 @@ Task registration is Windows-only and separate from startup wheel refresh.
 | PS4 pad does nothing in DS games (melonDS) | melonDS binds the pad by SDL's raw joystick numbers, with the D-pad as buttons: [DS panel and pad](nintendo-ds.md#panel-and-pad). |
 | Panel does nothing in PS2 games on PCSX2 2.x, but the PS4 pad works | PCSX2 2.x reads keys only while its game window has the keyboard, and after a start from a frontend the focus can drop to no window: [keep the focus on it](playstation-2.md#panel-and-pads). |
 | Coin or start buttons do odd things in Jaguar games on BigPEmu (press a game button, open a chat box), or a PS4 pad stops working after re-pairing | BigPEmu's default keys are letters a keyboard encoder sends for other buttons, and it binds pads by DirectInput instance GUID: [Jaguar panel and pads](atari-jaguar.md#panel-and-pads). |
+| Panel buttons do odd things in Flycast (open its menu, fast-forward), player 2's controls do nothing, or fighting games feel slow on the stick | Flycast's default keys clash with a keyboard encoder, the keyboard drives one port unless it is set to all ports, and keys move the analog stick over about 0.1 s: [Flycast panel and pads](sega-dreamcast-naomi.md#panel-and-pads). |
 | Saturn keys are right in most games but wrong in a few, or an SSF setting doesn't take for one game | SSF keeps each game's settings, keys included, in its own file once the game has run, and uses it over `SSF.ini`: [SSF per-game settings](cabinet-architecture-reference.md#ssf-per-game-settings). |
 | Panel or pad does nothing in Amiga CD32 games (WinUAE) | WinUAE 3.x drops every custom input bind in a config RocketLauncher loads as it starts it, so the ports fall back to a mouse and the numeric keypad: [Amiga CD32 controls](#amiga-cd32-controls-do-nothing-winuae). |
+| Taps do nothing in Vita games, or panel buttons press odd Vita buttons | Vita3K takes the mouse as touch (left button front, right button rear), but `Hide_Cursor=true` hides the pointer; its default keys are letters a keyboard encoder sends: [Vita panel and pads](playstation-vita.md#panel-and-pads). |
+| DSi games (melonDS DS core) show no stylus, only a white square, or a button combination closes the lid | RetroArch hides the Windows pointer in full screen: [the stylus pointer](nintendo-dsi.md#the-stylus-pointer). The lid is Y while L2 is held, the microphone L3: [DSi panel and pad](nintendo-dsi.md#panel-and-pad). |
+| Games see four PS4 pads, or "pad 2" is sometimes a copy of pad 1 | Games see the real pads and DS4Windows' copies of them: [hide the real pads with HidHide](ps4-pads.md#each-pad-once-hidhide), then check the emulators' [pad numbers](ps4-pads.md#pad-numbers). |
+| PS4 pads do nothing in RetroArch, though Windows lists them | RetroArch's `sdl2` joypad driver may list no DS4Windows pads: use `dinput` ([emulators and the copies](ps4-pads.md#emulators-and-the-dualshock-4-copies)). |
+| PS4 pads do nothing in EKA2L1 (N-Gage), though its key file binds them | The `SDL2.dll` that comes with it (2.0.20) lists no DS4Windows pads: [N-Gage panel and pads](nokia-ngage.md#panel-and-pads). |
+| An N-Gage 2.0 game ignores the panel's buttons in its menus (only the soft keys work) | These games confirm with OK, not 5: bind OK (167) to the main button ([N-Gage 2.0 games](nokia-ngage.md#n-gage-20-games)). |
+| PS4 pads do nothing in an emulator bound to the panel's keys (MAME, Model 2, Project64, Supermodel), or a pad bind there took a panel button away | It holds one input per control, or reads only Xbox pads: [let the pads press the panel's keys](ps4-pads.md#pads-as-panel-keys). |
+| A DS4Windows or AutoHotkey key profile does nothing in an older MAME, HBMAME or MESS | Raw input doesn't see keys a program sends: [`keyboardprovider dinput`, or a newer build](ps4-pads.md#builds-that-ignore-keys-a-program-sends). |
+| The second PS4 pad does nothing in HyperSpin's menus | Its controller in HyperSpin's Auto Profiles rule has no profile: [both pads in the menus](ps4-pads.md#the-frontends-menus-with-both-pads). |
+| PS4 pad buttons do nothing in an AHK key profile that reads the pads, though its panel keys work | The profile runs inside RocketLauncher, which is on HidHide's allow list, so it also sees the real pads, first in the list and with no buttons: read only DS4Windows' copies ([PS4 pads](ps4-pads.md#each-pad-once-hidhide)). |
 | DemulShooter not found | Set its explicit path, verify the installation and run detection. |
 | Gun fails after configure | Check target, per-game ROM requirements, native RL gun settings and duplicate User Functions startup. |
 | Gun audit says partial coverage | Only some games/emulators have recognized direct startup. Indirect scripts may work but are not proof for the inspector. |
 | Player 2 gun controls player 1 | Supermodel needs raw input and distinct numbered mouse bindings; device order can change. |
 | Super Scope starts single-shot | Snes9x turbo starts off; toggle after load and use matching automatic recoil. |
+| PC Engine games have no turbo button to hold, or a turbo option does nothing (RetroArch's Beetle cores) | The cores' turbo is an on/off switch (RetroPad X and Y), older `pce_pN_turbo_*` names are ignored, and a game's own `.opt` file replaces the core's: [PC Engine turbo](cabinet-architecture-reference.md#pc-engine-turbo-beetle-cores). For turbo while held, use [a key profile](controller-input.md#hold-to-fire-turbo). |
+| PC Engine games switch to 6-button mode by themselves ("6-button mode selected for pad 1") | RetroPad L2 is the Beetle cores' Mode Switch, and a PS4 pad's L2 trigger presses it: [switch it off with a core remap file](cabinet-architecture-reference.md#pc-engine-turbo-beetle-cores). |
 | A hotkey in an AHK key profile does nothing | RocketLauncher's menu navigation keys replace a plain `key::` in an Internal profile. `doctor` lists them; write `*key::` or a remap (`key::other`). |
 | One panel button does two things in a game | The game read the key before RocketLauncher's keymapper could block it: see [games that read the keyboard first](controller-input.md#games-that-read-the-keyboard-first). |
 | Future Pinball tables ignore coin, start and flippers | The table's script never started. `doctor` warns when the library is missing: [register it](#register-future-pinballs-type-library). |
@@ -371,7 +403,10 @@ set it up.
 | One board blinks constantly | Possible onboard flash speeds; reset-button-lights is a live PAC-LED64 operation. |
 | Controls/colors wrong | Check emulator/ROM names, file schema and the physical input map; run audit/profiles/calibration as appropriate. |
 | Coin/Start dark after remapping | Regenerate profiles with current AHK-remap handling and inspect effective keys. |
+| A PC game or Flash wheel lights only Exit and Pause | Its emulator's keys can't be read, so `ledblinky profiles` lights the keys the game's AHK keymapper profile remaps or binds. RocketLauncher loads one file only, the first it finds: `Profiles\AHK\<wheel>\<game>.ahk` (the wheel's game name exactly), `<wheel>\<emulator>.ahk`, `<wheel>.ahk`, `_Default.ahk`. Check that the right one exists and that the wheel's `Keymapper_AHK_Method` is on. With the Internal method a plain hotkey on a menu navigation key (`w::Send {Up}`) never fires and stays dark; `*w::` works. |
+| Dreamcast, Naomi or Atomiswave buttons on Flycast light wrong | `ledblinky profiles` reads Flycast's `mappings\SDL_Keyboard.cfg` (Dreamcast) and `SDL_Keyboard_arcade.cfg` (Naomi, Atomiswave); binds ending in `1` are player 2. A Naomi cartridge's own `SDL_Keyboard_<title>_arcade.cfg` is matched through the title in the ROM zip's header. Dreamcast games' own files (named after the disc's product number), GD-ROM, encrypted and Atomiswave sets' files can't be matched and use the general file; neither are driving games' pedals on the triggers lit. Light those by hand. |
 | LEDs/ServoStik start late | Inspect LEDBlinky startup log/config workload and duplicate startup, not only SpinDoctor. |
+| `ledblinky prune` stops with "Cannot safely prune" | It changes nothing while a wheel's `<Wheel>.xml`, a list its `Genre.xml` names, or `Main Menu.xml` is missing or isn't a `<menu>` database, or while the Main Menu names a wheel with no `Databases` folder. Restore or repair the file it names. A Genre menu's `All Games` entry needs no file, and a wheel folder with no list of its own counts as a wheel with no games (prune names it in a warning), except for a wheel of MAME ROM names: restore its list, or save an empty `<menu></menu>` if it has no games yet. |
 
 Pruned custom controls live in `.spindoctor/ledblinky_library`; preserve them.
 Flash-check classifications are not a medical safety guarantee.
@@ -412,6 +447,13 @@ Check internal emulator paths, not only `Rom_Path`.
 - **After moving Atari Jaguar games from Phoenix to BigPEmu, keys and save states don't
   carry over:** BigPEmu has its own settings file and needs no game library or BIOS;
   Phoenix's save states don't load: [moving from Phoenix](atari-jaguar.md#moving-from-phoenix).
+- **After moving Dreamcast games from NullDC, Demul or Redream to Flycast, saves seem
+  gone or a multi-disc game can't reach its next disc:** Flycast names each game's VMU by
+  its product number, and changes discs only from its own menu: [moving to Flycast](sega-dreamcast-naomi.md#moving-from-nulldc-demul-and-redream),
+  [multi-disc games](sega-dreamcast-naomi.md#multi-disc-games).
+- **After moving 3DS games from Citra to Azahar, Mii heads show a red "no entry" sign:**
+  Azahar 2127 ignores an old `00000000.app.romfs` system dump with no `00000000.app`
+  beside it: [old Citra dumps](nintendo-3ds.md#old-citra-dumps-are-ignored).
 - **After moving to a newer RetroArch, panel buttons slow the game or start netplay,
   a game-name popup shows at every start, the picture sits off-centre, or saves
   seem gone:** the config came from the older version, and newer versions sort
@@ -419,6 +461,9 @@ Check internal emulator paths, not only `Rom_Path`.
 - **MSU-1 (SNES CD) games black, or without their CD music, after a RetroArch
   upgrade:** current cores don't read `.bml` manifests, and bsnes shows these packs
   black: [MSU-1 packs](cabinet-architecture-reference.md#msu-1-snes-cd-packs).
+- **A RetroArch core option doesn't take in some games:** a game's own `.opt` file is
+  read instead of the core's, for every option, and written back when the game closes:
+  [core options](cabinet-architecture-reference.md#moving-retroarch-wheels-to-a-current-retroarch).
 - **Restoring to new drive letters:** preview `backup restore --use-current-paths`.
 
 SpinDoctor cannot universally rewrite third-party emulator internals.
