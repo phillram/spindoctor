@@ -42,6 +42,7 @@ import subprocess
 import sys
 import threading
 import xml.etree.ElementTree as ET
+import xml.sax.saxutils as _xml_saxutils
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -2897,6 +2898,11 @@ class AdminLedPatchResult:
     already_dark: "list[str]" = field(default_factory=list)
     # on-buttons with no host control to attach to (can't be lit on this cabinet)
     no_host: "list[str]" = field(default_factory=list)
+    # buttons asked to light whose key is on no LEDBlinkyInputMap.xml port, so
+    # LEDBlinky has no LED to light for them: friendly -> the key(s) it wants
+    no_port: "dict[str, str]" = field(default_factory=dict)
+    # admin controls added to groups that had none (``add_missing``)
+    controls_added: int = 0
 
 
 def _summarise_admin_led_text(text: str) -> "list[AdminLedControlState]":
@@ -2957,6 +2963,42 @@ def read_admin_led_state_by_emulator(
 #: One <controlGroup>…</controlGroup> block (non-greedy).
 _CONTROLGROUP_RE = re.compile(r"<controlGroup\b.*?</controlGroup>", re.S)
 
+#: A control group's ``groupName`` (the game, or ``DEFAULT``).
+_GROUP_NAME_RE = re.compile(r'<controlGroup\b[^>]*?\bgroupName="([^"]*)"')
+
+
+def _xml_unescape(value: str) -> str:
+    """An attribute value as text (``Game_&amp;_Watch`` -> ``Game_&_Watch``)."""
+    return _xml_saxutils.unescape(value, {"&quot;": '"', "&apos;": "'"})
+
+
+def _xml_attr(value: str) -> str:
+    """Text made safe inside a double-quoted XML attribute."""
+    return _xml_saxutils.escape(value, {'"': "&quot;"})
+
+
+def game_group_name(game: str) -> str:
+    """The ``groupName`` LEDBlinky looks up for a game: its name as the wheel
+    lists it, with spaces as underscores (dots kept)."""
+    return game.strip().replace(" ", "_")
+
+
+def _emulator_in_text(text: str, system: str) -> "Optional[str]":
+    """The ``emuname`` of the LEDBlinkyControls.xml section LEDBlinky uses for
+    a HyperSpin wheel, or None when the file has none.
+
+    LEDBlinky takes the wheel's name with spaces as underscores, cut at its
+    last dot (``Tiger Game.com`` -> ``Tiger_Game``), and compares it without
+    case; the uncut name is tried after that.  Returned as written in the
+    file, so it can be passed on as ``emulator``."""
+    wanted = [wheel_section_name(system).lower(), system.strip().replace(" ", "_").lower()]
+    names = re.findall(r'<emulator emuname="([^"]+)"', text)
+    for w in wanted:
+        for n in names:
+            if _xml_unescape(n).lower() == w:
+                return n
+    return None
+
 
 def _require_controls_xml(config: Config) -> Path:
     xml_path = _controls_xml_path(config)
@@ -3015,18 +3057,33 @@ def _scoped_region(text: str, emulator: "Optional[str]") -> "tuple[str, str, str
     return text[: m.start(2)], m.group(2), text[m.end(2):]
 
 
-def _transform_control_groups(text, emulator, fn):
+def _transform_control_groups(text, emulator, fn, groups=None, cloned_groups=None):
     """Apply *fn(group_block) -> new_block* to every ``<controlGroup>`` in the
     scoped region. Returns ``(new_text, groups_changed)``. Global control
-    definitions (outside any controlGroup) are never seen by *fn*."""
+    definitions (outside any controlGroup) are never seen by *fn*.
+
+    *groups*, when given, is a set of lower-case ``groupName`` values: only
+    those groups are passed to *fn* (one game's group, not its whole wheel).
+    *cloned_groups* is an optional mutable set of newly cloned group names:
+    unchanged clones are removed from the text and set, preserving inheritance."""
     pre, region, post = _scoped_region(text, emulator)
     changed = 0
 
     def _one(m):
         nonlocal changed
+        if groups is not None:
+            gm = _GROUP_NAME_RE.match(m.group(0))
+            if gm is None or _xml_unescape(gm.group(1)).lower() not in groups:
+                return m.group(0)
         new = fn(m.group(0))
         if new != m.group(0):
             changed += 1
+        elif cloned_groups:
+            gm = _GROUP_NAME_RE.match(m.group(0))
+            name = _xml_unescape(gm.group(1)).lower() if gm else None
+            if name in cloned_groups:
+                cloned_groups.remove(name)
+                return ""
         return new
 
     region = _CONTROLGROUP_RE.sub(_one, region)
@@ -3118,6 +3175,8 @@ def set_admin_led_controls(
     emulator: "Optional[str]" = None,
     dry_run: bool = True,
     backup: bool = True,
+    games: "Optional[list[str]]" = None,
+    add_missing: bool = False,
 ) -> AdminLedPatchResult:
     """Set the in-game admin LED controls uniformly across control groups.
 
@@ -3133,19 +3192,30 @@ def set_admin_led_controls(
     on any lit control is reported in ``result.already_dark``.
 
     Every group gets the same treatment (the "uniform" mode). Pass ``emulator``
-    to restrict to one emulator's groups. Only elements already present are
-    rewritten (use :func:`add_admin_led_controls` to create missing ones);
-    LedBlinky's bare global control definitions are left untouched. Colors are
-    validated against ``Color-RGB.ini`` when it is present.
+    to restrict to one emulator's groups, and ``games`` (with ``emulator``) to
+    restrict it to those games: a game with no group of its own first gets a
+    copy of the emulator's ``DEFAULT`` group, so only that game changes.
+    Only elements already present are rewritten unless ``add_missing`` is
+    set, which adds a lit Exit / Pause / Select control (with its own key) to
+    groups in scope that have none; LedBlinky's bare global control
+    definitions are left untouched. Colors are validated against
+    ``Color-RGB.ini`` when it is present.
+
+    A button asked to light whose key no ``LEDBlinkyInputMap.xml`` port lists
+    can't light at all (LEDBlinky lights the port that lists a control's key);
+    it is reported in ``result.no_port``.
     """
     updates = dict(updates or {})
     off_buttons = list(off_buttons or [])
     on_buttons = list(on_buttons or [])
+    games = [g for g in (games or []) if g.strip()]
     result = AdminLedPatchResult(dry_run=dry_run)
     xml_path = _require_controls_xml(config)
     result.controls_xml_path = xml_path
     if not updates and not off_buttons and not on_buttons:
         raise ValueError("No admin LED updates requested.")
+    if games and not emulator:
+        raise ValueError("--games requires --emulator (a game's group is in its wheel's section).")
 
     unknown = [k for k in updates if k not in ADMIN_LED_CONTROLS]
     if unknown:
@@ -3174,11 +3244,46 @@ def set_admin_led_controls(
     for b in on_buttons:
         result.requested[b] = "on"
 
+    lit = {f: v for f, v in updates.items() if not (isinstance(v, str) and v.lower() == "off")}
+    port_codes = _input_map_codes(config)
+    if port_codes is not None:
+        wanted = [(f, ADMIN_LED_OWN_KEYCODES[f]) for f in lit]
+        wanted += [(b, (ADMIN_LED_KEYCODES[b],)) for b in on_buttons]
+        for friendly, keys in wanted:
+            if not any(k.upper() in port_codes for k in keys):
+                result.no_port[friendly] = " or ".join(keys)
+
     text = _read_editable_text(xml_path)
+    only_groups = None
+    cloned_groups = set()
+    if games:
+        pre, region, post = _scoped_region(text, emulator)
+        mame = is_mame_section(emulator)
+        region, names, cloned = _ensure_game_groups(region, games, clone=not mame)
+        missing = [g for g in games if g not in names]
+        if missing:
+            # A MAME game's group lists the buttons it lights; a copy of
+            # DEFAULT would light DEFAULT's buttons instead of the game's.
+            raise ValueError(
+                f"{', '.join(missing)}: no group of its own in the {emulator} section. "
+                "MAME games light the buttons Controls.ini lists, and a copy of "
+                "DEFAULT would light DEFAULT's instead, so it can't be changed alone."
+            )
+        cloned_groups = {_xml_unescape(names[g]).lower() for g in cloned}
+        text = pre + region + post
+        only_groups = {_xml_unescape(n).lower() for n in names.values()}
     matched_off: "set[str]" = set()
     matched_on: "set[str]" = set()
 
     def _fn(block):
+        if add_missing and lit:
+            missing = {f: str(v) for f, v in lit.items()
+                       if f'name="{ADMIN_LED_CONTROLS[f]}"' not in block}
+            if missing:
+                block = _insert_admin_controls(block, missing)
+                result.controls_added += len(missing)
+                result.active_changes += len(missing)
+                result.color_changes += len(missing)
         for friendly, value in updates.items():
             block, ac, cc = _recolor_admin_in_block(block, friendly, value)
             result.active_changes += ac
@@ -3195,7 +3300,9 @@ def set_admin_led_controls(
                 result.keycode_changes += kc
         return block
 
-    text, result.groups_changed = _transform_control_groups(text, emulator, _fn)
+    text, result.groups_changed = _transform_control_groups(
+        text, emulator, _fn, groups=only_groups, cloned_groups=cloned_groups)
+    result.groups_added = len(cloned_groups)
     result.already_dark = [b for b in off_buttons if b not in matched_off]
     # on-buttons that found no host control to attach to (can't be lit here)
     result.no_host = [b for b in on_buttons if b not in matched_on]
@@ -3203,38 +3310,122 @@ def set_admin_led_controls(
     return result
 
 
-def _clone_default_for_games(region: str, games: "list[str]") -> "tuple[str, list[str]]":
-    """Within one emulator's body *region*, give each ROM in *games* its own
-    control group by cloning the emulator's ``DEFAULT`` group (renamed), unless a
-    group with that name already exists. Returns ``(new_region, cloned_games)``.
+def _input_map_codes(config: Config) -> "Optional[set[str]]":
+    """Every input code a ``LEDBlinkyInputMap.xml`` port lists (upper case),
+    or None when the file is absent or unreadable.  LEDBlinky lights the port
+    that lists one of a control's ``inputCodes``; a key on no port lights
+    nothing."""
+    if not config.ledblinky_dir:
+        return None
+    path = Path(config.ledblinky_dir) / "LEDBlinkyInputMap.xml"
+    try:
+        text = _read_editable_text(path)
+    except (OSError, ValueError):
+        return None
+    codes: "set[str]" = set()
+    for m in re.finditer(r'<port\b[^>]*?\binputCodes="([^"]*)"', text):
+        codes.update(t.strip().upper() for t in m.group(1).split("|") if t.strip())
+    return codes
 
-    Cloning DEFAULT means the game inherits DEFAULT's controls verbatim — same
-    game buttons and the same admin block — so it behaves identically until its
-    colors are changed. Raises ValueError if there's no DEFAULT group to clone.
+
+def _insert_admin_controls(block: str, colors: "dict[str, str]") -> str:
+    """Add lit Exit / Pause / Select controls (friendly -> color) to one
+    group's player-0 block, making the block first if the group has none."""
+    nl = "\r\n" if "\r\n" in block else "\n"
+    lines = "".join(
+        f'{nl}        <control name="{ADMIN_LED_CONTROLS[f]}" voice="" '
+        f'alwaysActive="1" color="{_xml_attr(c)}" '
+        f'inputCodes="{_ADMIN_LED_INPUTCODES[f]}" />'
+        for f, c in colors.items()
+    )
+    pm = re.search(r'(<player number="0">)(.*?)(</player>)', block, re.S)
+    if pm:
+        # Insert before the closing </player> of the player-0 block.
+        return block[: pm.start(3)] + lines + nl + "      " + block[pm.start(3):]
+    pm = re.search(r'<player number="0"\s*/>', block)
+    if pm:
+        return (block[: pm.start()] + f'<player number="0">{lines}{nl}      </player>'
+                + block[pm.end():])
+    # No player-0 block — create one right after the <controlGroup …> tag.
+    gm = re.match(r'(<controlGroup\b[^>]*>)', block)
+    player0 = f'{nl}      <player number="0">{lines}{nl}      </player>'
+    return block[: gm.end(1)] + player0 + block[gm.end(1):]
+
+
+def is_mame_named(system: str) -> bool:
+    """Whether LEDBlinky treats a wheel's name as MAME."""
+    return "MAME" in system.upper()
+
+
+def is_mame_section(emulator: str) -> bool:
+    """LEDBlinky treats an emulator with ``MAME`` in its name as MAME: a
+    game's buttons come from Controls.ini and MAME's own keys, and a game's
+    group in LEDBlinkyControls.xml lists the controls it lights."""
+    return is_mame_named(_xml_unescape(emulator))
+
+
+def _ensure_game_groups(
+    region: str, games: "list[str]", clone: bool = True,
+) -> "tuple[str, dict[str, str], list[str]]":
+    """Within one emulator's body *region*, make sure each game in *games* has
+    its own control group, cloning the emulator's ``DEFAULT`` group (renamed)
+    for a game that has none.
+
+    A game's group is named the way LEDBlinky looks it up
+    (:func:`game_group_name`: spaces as underscores) and an existing group is
+    matched without case.  Returns ``(new_region, {game: groupName as written},
+    cloned_games)``.  Cloning DEFAULT means the game inherits DEFAULT's
+    controls verbatim, so it lights exactly as before until its colors change.
+    With ``clone=False`` nothing is added and a game with no group is left
+    out of the mapping.  Raises ValueError if a game needs a group and there's
+    no DEFAULT to clone.
     """
-    dm = re.search(r'<controlGroup groupName="DEFAULT".*?</controlGroup>', region, re.S)
+    existing = {
+        _xml_unescape(n).lower(): n
+        for n in re.findall(r'<controlGroup\b[^>]*?\bgroupName="([^"]*)"', region)
+    }
+    names: "dict[str, str]" = {}
+    todo: "list[tuple[str, str]]" = []
+    for game in games:
+        gname = game_group_name(game)
+        hit = existing.get(gname.lower())
+        if hit is None:
+            if not clone:
+                continue
+            hit = _xml_attr(gname)
+            existing[gname.lower()] = hit
+            todo.append((game, hit))
+        names[game] = hit
+    if not todo:
+        return region, names, []
+    dm = re.search(r'<controlGroup\b[^>]*?\bgroupName="DEFAULT".*?</controlGroup>', region, re.S)
     if dm is None:
         raise ValueError(
             "Cannot create per-game groups: this emulator has no DEFAULT "
             "control group to clone."
         )
     default_block = dm.group(0)
-    existing = set(re.findall(r'<controlGroup groupName="([^"]+)"', region))
-    cloned: "list[str]" = []
+    nl = "\r\n" if "\r\n" in default_block else "\n"
     additions = ""
-    for game in games:
-        if game in existing:
-            continue
-        clone = default_block
-        clone = re.sub(r'(<controlGroup groupName=")DEFAULT(")', rf'\g<1>{game}\g<2>', clone, count=1)
+    for game, attr in todo:
+        voice = _xml_attr(game.strip())
+        clone = re.sub(r'(\bgroupName=")DEFAULT(")', lambda m: m.group(1) + attr + m.group(2),
+                       default_block, count=1)
         # Update the voice/description attr to the game name if present.
-        clone = re.sub(r'(<controlGroup groupName="' + re.escape(game) + r'"[^>]*?\bvoice=")[^"]*(")',
-                       rf'\g<1>{game}\g<2>', clone, count=1)
-        additions += "\n    " + clone
-        cloned.append(game)
-        existing.add(game)
-    if additions:
-        region = region[: dm.end()] + additions + region[dm.end():]
+        clone = re.sub(r'(<controlGroup\b[^>]*?\bvoice=")[^"]*(")',
+                       lambda m: m.group(1) + voice + m.group(2), clone, count=1)
+        additions += nl + "    " + clone
+    region = region[: dm.end()] + additions + region[dm.end():]
+    return region, names, [g for g, _a in todo]
+
+
+def _clone_default_for_games(region: str, games: "list[str]") -> "tuple[str, list[str]]":
+    """Within one emulator's body *region*, give each ROM in *games* its own
+    control group by cloning the emulator's ``DEFAULT`` group (renamed), unless a
+    group with that name already exists. Returns ``(new_region, cloned_games)``.
+    See :func:`_ensure_game_groups`.
+    """
+    region, _names, cloned = _ensure_game_groups(region, games)
     return region, cloned
 
 
@@ -3350,22 +3541,9 @@ def add_admin_led_controls(
         missing = [f for f, c in ADMIN_LED_CONTROLS.items() if f'name="{c}"' not in block]
         if not missing:
             return block
-        lines = "".join(
-            f'\n        <control name="{ADMIN_LED_CONTROLS[f]}" voice="" '
-            f'alwaysActive="1" color="{colors[f]}" '
-            f'inputCodes="{_ADMIN_LED_INPUTCODES[f]}" />'
-            for f in missing
-        )
         result.active_changes += len(missing)
         result.color_changes += len(missing)
-        pm = re.search(r'(<player number="0">)(.*?)(</player>)', block, re.S)
-        if pm:
-            # Insert before the closing </player> of the player-0 block.
-            return block[: pm.start(3)] + lines + "\n      " + block[pm.start(3):]
-        # No player-0 block — create one right after the <controlGroup …> tag.
-        gm = re.match(r'(<controlGroup\b[^>]*>)', block)
-        player0 = f'\n      <player number="0">{lines}\n      </player>'
-        return block[: gm.end(1)] + player0 + block[gm.end(1):]
+        return _insert_admin_controls(block, {f: colors[f] for f in missing})
 
     text, result.groups_changed = _transform_control_groups(text, emulator, _fn)
     _write_xml(result, xml_path, text, config, dry_run, backup)
@@ -3909,5 +4087,305 @@ def sync_player_colors(
         if backup:
             result.backup_path = _backup(colors_ini_path, _config_backup_dir(config))
         _write_windows_text(colors_ini_path, "".join(parts))
+
+    return result
+
+
+# ─── One color for a wheel, a game or the whole cabinet ───────────────────────
+#
+# ``colors randomize`` and ``admin-leds randomize`` spread colors out; this goes
+# the other way: every button that lights for the games in scope gets the same
+# palette color, in LEDBlinkyControls.xml (consoles and other non-MAME wheels,
+# plus every wheel's in-game admin buttons) and Colors.ini (MAME ROMs).
+#
+# Only colors change.  Which buttons light is never touched: a control's
+# inputCodes and alwaysActive, and the keys a Colors.ini section lists, stay as
+# they are.  A button that is dark on purpose keeps its dark color (Black, or
+# 0,0,0 / an all-zero palette entry), and a control with a blank color and no
+# keys (it never lights) is left blank.
+
+#: The in-game admin controls (Exit / Pause / Select) ``keep_admin`` leaves alone.
+_ADMIN_CONTROL_NAMES = frozenset(ADMIN_LED_CONTROLS.values())
+
+#: One Colors.ini player key line: (prefix incl. "=", value, trailing spaces).
+_PLAYER_KEY_LINE_RE = re.compile(
+    r"^(\s*P\d+_(?:BUTTON\d+|JOYSTICK|START|COIN)\s*=\s*)(.*?)(\s*)$",
+    re.IGNORECASE,
+)
+
+
+@dataclass
+class UnifyColorsResult:
+    """Outcome of :func:`unify_colors`."""
+
+    dry_run: bool
+    color: str = ""
+    system: Optional[str] = None
+    games: "list[str]" = field(default_factory=list)
+    keep_admin: bool = False
+    controls_xml_path: Optional[Path] = None
+    colors_ini_path: Optional[Path] = None
+    #: The LEDBlinkyControls.xml section the wheel maps to (None: none found).
+    emulator: Optional[str] = None
+    #: Games in the wheel's database (None: no system, or no readable database).
+    wheel_games: Optional[int] = None
+    xml_groups_changed: int = 0
+    xml_controls_changed: int = 0
+    xml_groups_added: int = 0          # per-game groups copied from DEFAULT
+    #: MAME games with no XML group of their own (only Colors.ini changes)
+    games_without_group: "list[str]" = field(default_factory=list)
+    ini_sections_changed: int = 0
+    ini_keys_changed: int = 0
+    ini_sections_old_format: int = 0   # ledcolorN= hex sections (not changed)
+    kept_dark: int = 0                 # lit-able buttons left dark on purpose
+    #: old color -> how many buttons had it (what the run replaces)
+    replaced: "dict[str, int]" = field(default_factory=dict)
+    xml_backup_path: Optional[Path] = None
+    ini_backup_path: Optional[Path] = None
+
+    @property
+    def changes(self) -> int:
+        return self.xml_controls_changed + self.ini_keys_changed + self.xml_groups_added
+
+
+def _dark_color_test(config: Config):
+    """Return ``is_dark(value)``: True for a color that shows as off or a dim
+    glow — ``Black``, an all-zero palette entry, ``0,0,0`` or ``000000``."""
+    palette: "dict[str, tuple[int, int, int]]" = {}
+    path = Path(config.ledblinky_dir) / COLOR_RGB_NAME if config.ledblinky_dir else None
+    if path is not None and path.exists():
+        _, entries = parse_color_rgb_ini(path)
+        palette = {e.name.lower(): (e.r, e.g, e.b) for e in entries}
+
+    def is_dark(value: str) -> bool:
+        v = value.strip()
+        if v.lower() == "black":
+            return True
+        rgb = palette.get(v.lower())
+        if rgb is not None:
+            return not any(rgb)
+        h = v[1:] if v.startswith("#") else v
+        if re.fullmatch(r"[0-9A-Fa-f]{6}", h):
+            return int(h, 16) == 0
+        parts = [p.strip() for p in v.split(",")]
+        if len(parts) >= 3 and all(p.isdigit() for p in parts):
+            return not any(int(p) for p in parts[:3])
+        return False
+
+    return is_dark
+
+
+def _unify_group_block(block: str, color: str, is_dark, keep_admin: bool,
+                       result: UnifyColorsResult) -> str:
+    """Give every control in one ``<controlGroup>`` that lights *color*."""
+    def _one(m):
+        ctrl = m.group(0)
+        nm = re.search(r'\bname="([^"]*)"', ctrl)
+        if keep_admin and nm and nm.group(1) in _ADMIN_CONTROL_NAMES:
+            return ctrl
+        cm = re.search(r'\bcolor="([^"]*)"', ctrl)
+        if cm is None:
+            return ctrl
+        old = _xml_unescape(cm.group(1))
+        if old == color:
+            return ctrl
+        im = re.search(r'\binputCodes="([^"]*)"', ctrl)
+        has_keys = bool(im and im.group(1).replace("|", "").strip())
+        if not old.strip():
+            if not has_keys:
+                return ctrl  # blank color and no key: it never lights
+        elif is_dark(old):
+            if has_keys:
+                result.kept_dark += 1
+            return ctrl
+        result.xml_controls_changed += 1
+        label = old or "(blank)"
+        result.replaced[label] = result.replaced.get(label, 0) + 1
+        return ctrl[: cm.start(1)] + _xml_attr(color) + ctrl[cm.end(1):]
+
+    return re.sub(r"<control\b[^>]*/>", _one, block)
+
+
+def _unify_colors_ini_text(text: str, sections: "Optional[set[str]]", color: str,
+                           is_dark, result: UnifyColorsResult) -> str:
+    """Give every player key of the Colors.ini sections in *sections* (lower
+    case; None = every section) *color*.  Only existing keys change."""
+    parts: "list[str]" = []
+    for name, header, body in _split_ini_by_sections(text):
+        if name is not None:
+            parts.append(header)
+        if name is None or (sections is not None and name.lower() not in sections):
+            parts.extend(body)
+            continue
+        changed = 0
+        player_keys = False
+        new_body: "list[str]" = []
+        for line in body:
+            content = line.rstrip("\r\n")
+            ending = line[len(content):]
+            m = _PLAYER_KEY_LINE_RE.match(content)
+            if m is None:
+                new_body.append(line)
+                continue
+            player_keys = True
+            old = m.group(2)
+            if not old or old == color:
+                new_body.append(line)
+                continue
+            if is_dark(old):
+                result.kept_dark += 1
+                new_body.append(line)
+                continue
+            changed += 1
+            result.replaced[old] = result.replaced.get(old, 0) + 1
+            new_body.append(m.group(1) + color + m.group(3) + ending)
+        if not player_keys and any(
+            _LEDCOLOR_RE.match(ln.split("=", 1)[0].strip()) for ln in body if "=" in ln
+        ):
+            result.ini_sections_old_format += 1
+        if changed:
+            result.ini_sections_changed += 1
+            result.ini_keys_changed += changed
+        parts.extend(new_body)
+    return "".join(parts)
+
+
+def _wheel_game_names(config: Config, system: str) -> "Optional[list[str]]":
+    """The game names in a wheel's HyperSpin database, or None if it can't be read."""
+    if not config.databases_dir or not Path(config.databases_dir).exists():
+        return None
+    from .database import find_database, load_database
+
+    if find_database(system, Path(config.databases_dir)) is None:
+        return None
+    try:
+        return list(load_database(system, Path(config.databases_dir)).games())
+    except Exception:  # noqa: BLE001 - an unreadable database means "unknown"
+        return None
+
+
+def unify_colors(
+    config: Config,
+    color: str,
+    system: "Optional[str]" = None,
+    games: "Optional[list[str]]" = None,
+    keep_admin: bool = False,
+    dry_run: bool = True,
+    backup: bool = True,
+) -> UnifyColorsResult:
+    """Give every lit button of one wheel, some of its games, or the whole
+    cabinet the same palette color, without lighting or darkening any button.
+
+    *system* is a HyperSpin wheel name.  Without it every control group in
+    LEDBlinkyControls.xml and every Colors.ini section changes.  With it:
+
+    * LEDBlinkyControls.xml: every group in the wheel's section (found as
+      LEDBlinky finds it, see :func:`_emulator_in_text`), i.e. its DEFAULT
+      and each game's own group.
+    * Colors.ini: the sections named after the wheel's games (MAME ROMs).
+      Colors.ini is keyed by ROM, so a ROM on two MAME wheels changes on both.
+
+    *games* (needs *system*) narrows that to those games, as the wheel's
+    database names them.  A game that has no group of its own in the XML gets
+    a copy of the wheel's DEFAULT first, so the rest of the wheel keeps its
+    colors, except in a MAME section (:func:`is_mame_section`), where a game's
+    group lists the buttons it lights: there only an existing group changes,
+    and the game's Colors.ini section.  *keep_admin* leaves the in-game
+    Exit / Pause / Select colors as they are.
+
+    Raises ValueError for an unknown or dark color, *games* without *system*,
+    games the wheel's database doesn't list, or when neither file exists.
+    """
+    games = [g.strip() for g in (games or []) if g.strip()]
+    result = UnifyColorsResult(dry_run=dry_run, system=system, games=list(games),
+                               keep_admin=keep_admin)
+    if not config.ledblinky_dir:
+        raise ValueError(
+            "ledblinky_dir not configured. Run: spindoctor config set ledblinky_dir <path>"
+        )
+    if games and not system:
+        raise ValueError("--game needs --system (the wheel the game is on).")
+    color = (color or "").strip()
+    if not color:
+        raise ValueError("Pick a color.")
+    names = _palette_names(config)
+    if names:
+        by_lower = {n.lower(): n for n in names}
+        if color.lower() not in by_lower:
+            raise ValueError(
+                f"Unknown color {color!r}. Available: {', '.join(sorted(names))}"
+            )
+        color = by_lower[color.lower()]
+    is_dark = _dark_color_test(config)
+    if is_dark(color):
+        raise ValueError(f"{color} shows as off or a dim glow; pick a color that lights.")
+    result.color = color
+
+    led_dir = Path(config.ledblinky_dir)
+    xml_path = led_dir / CONTROLS_XML_NAME
+    ini_path = led_dir / COLORS_INI_NAME
+    if not xml_path.exists() and not ini_path.exists():
+        raise ValueError(f"Neither {CONTROLS_XML_NAME} nor {COLORS_INI_NAME} found in {led_dir}")
+
+    wheel_games = _wheel_game_names(config, system) if system else None
+    result.wheel_games = None if wheel_games is None else len(wheel_games)
+    if games and wheel_games is not None:
+        listed = {g.lower() for g in wheel_games}
+        missing = [g for g in games if g.lower() not in listed]
+        if missing:
+            raise ValueError(
+                f"Not on the {system} wheel: {', '.join(missing)}. "
+                "Use the game's name as the wheel's database lists it."
+            )
+
+    # ── LEDBlinkyControls.xml ────────────────────────────────────────────────
+    if xml_path.exists():
+        result.controls_xml_path = xml_path
+        text = _read_editable_text(xml_path)
+        emulator = None
+        only_groups = None
+        cloned_groups = set()
+        proceed = True
+        if system:
+            emulator = _emulator_in_text(text, system)
+            result.emulator = emulator
+            proceed = emulator is not None
+            if proceed and games:
+                pre, region, post = _scoped_region(text, emulator)
+                # A MAME game's group lists the buttons it lights, so a copy of
+                # DEFAULT would light other buttons: only existing groups change.
+                region, group_names, cloned = _ensure_game_groups(
+                    region, games, clone=not is_mame_section(emulator))
+                cloned_groups = {_xml_unescape(group_names[g]).lower() for g in cloned}
+                result.games_without_group = [g for g in games if g not in group_names]
+                text = pre + region + post
+                only_groups = {_xml_unescape(n).lower() for n in group_names.values()}
+        if proceed:
+            text, result.xml_groups_changed = _transform_control_groups(
+                text, emulator,
+                lambda b: _unify_group_block(b, color, is_dark, keep_admin, result),
+                groups=only_groups, cloned_groups=cloned_groups,
+            )
+            result.xml_groups_added = len(cloned_groups)
+            if not dry_run and result.xml_controls_changed:
+                if backup:
+                    result.xml_backup_path = _backup(xml_path, _config_backup_dir(config))
+                _write_windows_text(xml_path, text)
+
+    # ── Colors.ini ───────────────────────────────────────────────────────────
+    if ini_path.exists():
+        sections: "Optional[set[str]]" = None
+        if games:
+            sections = {g.lower() for g in games}
+        elif system:
+            sections = {g.lower() for g in (wheel_games or [])}
+        if sections is None or sections:
+            result.colors_ini_path = ini_path
+            text = _read_editable_text(ini_path)
+            new_text = _unify_colors_ini_text(text, sections, color, is_dark, result)
+            if not dry_run and new_text != text:
+                if backup:
+                    result.ini_backup_path = _backup(ini_path, _config_backup_dir(config))
+                _write_windows_text(ini_path, new_text)
 
     return result

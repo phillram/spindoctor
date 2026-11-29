@@ -148,6 +148,27 @@ def close_enough(key: str, other: str, score: float) -> bool:
     return bool(short) and short <= long_
 
 
+def _tie_rank(row, key: Optional[str]) -> tuple:
+    """How a LaunchBox row ranks among rows that share a match key.
+
+    :func:`name_key` drops ``(...)`` tags, so a mod or hack filed under the
+    game's own name plus a tag ("Super Smash Bros. Melee (Slippi)", 2018)
+    ties with the game itself ("Super Smash Bros. Melee", 2001). The game
+    comes first: a title with no tag of its own, then one matched by its main
+    name rather than an alternate name, then the older release, then the
+    older (smaller) database ID. IDs are text, so they're compared as numbers.
+    """
+    name = row["name"] or ""
+    year = (row["year"] or "")[:4]
+    gid = str(row["id"] or "")
+    return (
+        bool(_TAGS.search(name)),
+        key is not None and name_key(name) != key,
+        int(year) if year.isdigit() else 9999,
+        (0, int(gid)) if gid.isdigit() else (1, gid),
+    )
+
+
 def region_order(game_name: str) -> tuple[str, ...]:
     """LaunchBox image regions to prefer for *game_name*'s region tags."""
     tags = " ".join(t.lower() for t in re.findall(r"\(([^)]*)\)", game_name or ""))
@@ -332,7 +353,8 @@ class LaunchBoxIndex:
             }
         return self._platforms
 
-    def _games(self, ids: Iterable[str], platforms: list[str]) -> list[sqlite3.Row]:
+    def _games(self, ids: Iterable[str], platforms: list[str],
+               key: Optional[str] = None) -> list[sqlite3.Row]:
         ids = list(dict.fromkeys(ids))
         if not ids or not platforms:
             return []
@@ -343,11 +365,12 @@ class LaunchBoxIndex:
             if row is not None and row["platform"] in platforms:
                 rows.append(row)
         order = {p: i for i, p in enumerate(platforms)}   # earlier platform first
-        return sorted(rows, key=lambda r: order.get(r["platform"], len(order)))
+        return sorted(rows, key=lambda r: (order.get(r["platform"], len(order)),
+                                           *_tie_rank(r, key)))
 
     def exact(self, platforms: list[str], key: str) -> list[sqlite3.Row]:
         ids = [r[0] for r in self._con.execute("SELECT id FROM names WHERE key = ?", (key,))]
-        return self._games(ids, platforms)
+        return self._games(ids, platforms, key)
 
     def fuzzy(self, platforms: list[str], key: str, threshold: float) -> list[tuple[sqlite3.Row, float]]:
         """The closest title on *platforms* at or above *threshold* with the
@@ -370,7 +393,7 @@ class LaunchBoxIndex:
             key, ((k, k) for k in keys if numbers[k] == want), threshold)
         if not best or not close_enough(key, best[0], best[1]):
             return []
-        return [(row, best[1]) for row in self._games(keys[best[0]], platforms)]
+        return [(row, best[1]) for row in self._games(keys[best[0]], platforms, best[0])]
 
     def images(self, gid: str) -> list[sqlite3.Row]:
         return self._con.execute(
