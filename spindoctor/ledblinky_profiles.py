@@ -975,12 +975,16 @@ def cxbxr_keymap(folder: Path) -> Optional[Keymap]:
     if not keyboard:
         return None
     km = Keymap(source="Cxbx-R settings.ini", labels=dict(_XBOX_LABELS), system_actions={"Back"})
+    ports = {player: sections.get(f"input-port-{player - 1}", {}).get("ProfileName", "").strip().strip('"')
+             for player in (1, 2)}
+    reserved = {p for p in ports.values() if p in keyboard}
     used: list[str] = []
     for player in (1, 2):
-        port = sections.get(f"input-port-{player - 1}", {}).get("ProfileName", "").strip().strip('"')
-        pick = port if port in keyboard and port not in used else next((p for p in keyboard if p not in used), None)
+        port = ports[player]
+        pick = port if port in keyboard else next(
+            (p for p in keyboard if p not in used and p not in reserved), None)
         if pick is None:
-            break
+            continue
         used.append(pick)
         for button in _XBOX_LABELS:
             _add_key(km, (player, button), key_from_dinput_name(profiles[pick].get(button, "")))
