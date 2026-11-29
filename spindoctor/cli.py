@@ -10338,6 +10338,11 @@ def ledblinky_prune(apply_changes, no_backup, verbose):
     `ledblinky generate` puts an entry back, exactly as it was, when its game
     is added to a wheel, and `ledblinky generate --all-roms --apply` puts them
     all back. Dry-run by default.
+
+    It stops, changing nothing, when a wheel or genre database is missing or
+    can't be read. A Genre menu's built-in "All Games" entry needs no file,
+    and a wheel folder with no game list of its own (a wheel with no games
+    yet) counts as empty, with a warning, unless its games are MAME ROM names.
     """
     config = _checked_cfg()
 
