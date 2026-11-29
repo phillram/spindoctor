@@ -100,12 +100,14 @@ def test_a_miss_asks_each_name_once():
 
 
 def test_a_low_score_match_costs_one_lookup_and_one_gallery():
-    game = {"id": 42, "game_title": "Something Else Entirely"}
+    # A longer title that can still be this game (a title sharing none of
+    # its words is no candidate at all: tests/test_tgdb_close_titles.py).
+    game = {"id": 42, "game_title": "James Bond 007: Blood Stone"}
     client, asked = _client({"007: Blood Stone": [game]})
 
     results = client.fetch_with_search("007 - Blood Stone (USA)", "Nintendo DS", threshold=0.99)
 
-    assert results and results[0].name == "Something Else Entirely"
+    assert results and results[0].name == "James Bond 007: Blood Stone"
     assert asked == [("byname", "007: Blood Stone"), ("images", "42")]
 
 
