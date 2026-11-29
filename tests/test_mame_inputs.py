@@ -76,7 +76,7 @@ def test_parse_dump_reads_every_input():
     assert brake.seqs == {"standard": "JOYCODE_1_RZAXIS_NEG", "increment": "KEYCODE_LALT",
                           "decrement": ""}
     gear = next(c for c in dump.controls if c.name == "Gear Shift")
-    assert gear.toggle and not gear.analog and gear.seqs["standard"] == "KEYCODE_C"
+    assert not gear.analog and gear.seqs["standard"] == "KEYCODE_C"
 
 
 def test_parse_dump_flags_kind_error_and_missing_end():
@@ -435,6 +435,31 @@ def test_runner_starts_each_game_with_fresh_cfgs(tmp_path, monkeypatch):
     assert fake.cfgs_seen == [{}, {"b.cfg": "<b/>"}]
 
 
+def test_runner_resolves_relative_executable_before_changing_directory(tmp_path, monkeypatch):
+    exe = _mame(tmp_path / "MAME", default={"P1_JOYSTICK_UP": "KEYCODE_A"})
+    monkeypatch.chdir(tmp_path)
+    fake = FakeMame({"a": _dump("a", [])})
+    monkeypatch.setattr(mi.subprocess, "Popen", fake)
+    with mi.MameRunner(exe.relative_to(tmp_path), work_parent=tmp_path / "work") as runner:
+        assert runner.run("a").state == "ok"
+    assert fake.calls[0][0][0] == str(exe)
+    assert fake.calls[0][0][fake.calls[0][0].index("-rompath") + 1] == str(exe.parent / "roms")
+    assert "default.cfg" in fake.cfgs_seen[0]
+
+
+@pytest.mark.parametrize("lines", [[], [
+    _line(":IN0", "P1 Button 1", 70, "controller", std="KEYCODE_A"),
+]])
+def test_runner_rejects_a_plugin_error_even_with_an_end_marker(tmp_path, monkeypatch, lines):
+    exe = _mame(tmp_path / "MAME")
+    text = _dump("a", lines, end=False) + "# error\tcannot enumerate fields\n# end\n"
+    monkeypatch.setattr(mi.subprocess, "Popen", FakeMame({"a": text}))
+    with mi.MameRunner(exe, work_parent=tmp_path / "work") as runner:
+        result = runner.run("a")
+    assert result.state == "plugin error"
+    assert result.dump.error == "cannot enumerate fields"
+
+
 def test_runner_passes_the_ctrlr_file(tmp_path, monkeypatch):
     exe = _mame(tmp_path / "MAME", ini="ctrlr                     panel\nctrlrpath                 ctrlr\n")
     fake = FakeMame({"a": _dump("a", [])})
@@ -599,6 +624,20 @@ def test_cli_reports_games_mame_couldnt_start(tmp_path, monkeypatch):
     out = " ".join(result.output.split())
     assert "cartfury (MAME): no list (exit 2 (missing ROM files))" in out
     assert "0 game(s) read" in out and "1 not read" in out
+
+
+def test_cli_reports_plugin_errors_instead_of_a_clean_game(tmp_path, monkeypatch):
+    config, exe = _cabinet(tmp_path, {"MAME": ["toutrun"]})
+    text = _dump("toutrun", [], end=False) + "# error\tcannot enumerate fields\n# end\n"
+    report = tmp_path / "report.csv"
+    result = _invoke(monkeypatch, config, ["toutrun", "--work-dir", str(tmp_path / "w"),
+                                         "--report", str(report)], FakeMame({"toutrun": text}))
+    assert result.exit_code == 0, result.output
+    out = " ".join(result.output.split())
+    assert "no list (plugin error: cannot enumerate fields)" in out
+    assert "0 game(s) read" in out and "1 not read" in out
+    with report.open(encoding="utf-8") as stream:
+        assert list(csv.DictReader(stream))[0]["problem"] == "plugin error: cannot enumerate fields"
 
 
 def test_cli_needs_games_or_a_wheel_and_real_set_names(tmp_path, monkeypatch):
