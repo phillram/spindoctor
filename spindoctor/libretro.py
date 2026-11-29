@@ -114,10 +114,6 @@ KNOWN_REPOS = frozenset({
 _KNOWN_CASEFOLD = {r.casefold(): r for r in KNOWN_REPOS}
 
 
-class LibretroError(Exception):
-    """A repository couldn't be listed or a file couldn't be checked."""
-
-
 def file_stem(game_name: str) -> str:
     """The name libretro gives *game_name*'s thumbnail files."""
     return _UNSAFE.sub("_", game_name)
