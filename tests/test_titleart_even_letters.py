@@ -80,3 +80,9 @@ def test_a_glowing_style_measures_with_its_glow_margin():
     assert titleart.letter_share("Goony", style="vfd") <= titleart.letter_share("Goony", style="chrome")
     assert titleart.even_letter(["Goony", "Astro"], style="neon") == min(
         titleart.letter_share(t, style="neon") for t in ("Goony", "Astro"))
+
+
+def test_a_picture_smaller_than_its_margins_reports_a_drawing_error():
+    # --size accepts this size, but its margins leave a negative layout height.
+    with pytest.raises(titleart.TitleArtError, match="no room"):
+        titleart.draw_title("Goony", size=(400, 10))

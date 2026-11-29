@@ -286,6 +286,8 @@ def layout(text: str, font: Optional[Path], width: int, height: int,
     words = text.split()
     if not words:
         raise TitleArtError("There's no title to draw.")
+    if width <= 0 or height <= 0:
+        raise TitleArtError("There's no room for the title inside the picture's margins; use a larger --size.")
     if len(words) > 18:  # a very long title has too many splits to try them all
         step = -(-len(words) // 18)
         words = [" ".join(words[i:i + step]) for i in range(0, len(words), step)]
