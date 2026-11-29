@@ -3291,11 +3291,16 @@ def _insert_admin_controls(block: str, colors: "dict[str, str]") -> str:
     return block[: gm.end(1)] + player0 + block[gm.end(1):]
 
 
+def is_mame_named(system: str) -> bool:
+    """Whether LEDBlinky treats a wheel's name as MAME."""
+    return "MAME" in system.upper()
+
+
 def is_mame_section(emulator: str) -> bool:
     """LEDBlinky treats an emulator with ``MAME`` in its name as MAME: a
     game's buttons come from Controls.ini and MAME's own keys, and a game's
     group in LEDBlinkyControls.xml lists the controls it lights."""
-    return "MAME" in _xml_unescape(emulator).upper()
+    return is_mame_named(_xml_unescape(emulator))
 
 
 def _ensure_game_groups(
