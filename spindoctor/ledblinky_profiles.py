@@ -2266,6 +2266,10 @@ class ProfileBuilder:
         emus = self.doc.emulators()
         if full == cut or full not in emus:
             return
+        # A second dotted wheel can legitimately reach this name (A.B.C
+        # uses A.B). It is not a stale section belonging to wheel A.B.
+        if any(system_key(w.name) == full for w in load_db(self.config, "Main Menu") or []):
+            return
         old_name = _unescape(re.search(r'emuname="([^"]*)"', emus[full]).group(1))
         if cut in emus:
             self.result.warnings.append(
