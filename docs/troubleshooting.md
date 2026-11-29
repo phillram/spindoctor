@@ -216,6 +216,7 @@ Logs redact some secrets, not all identifying data.
 | Reports call a game's media missing though a file is there | Only a SpinDoctor placeholder or drawn title is (`inspect` says so); real media replaces it. `generate-media remove` takes placeholders out. |
 | `generate-media record` saves nothing | Its reason is in the output: black or frozen picture, another window in front, or the game closed. Try a longer `--wait`; close overlays; black on every game means the capture can't see that display mode. |
 | `generate-media record` stops at once | A key, control-panel button or mouse click stops it. Leave the PC alone, and check for a stuck button. |
+| `generate-media record` lists an entry as "not a game" | It is never launched: it is one of SpinDoctor's `install-tools` helpers (Shut Down Cabinet, Refresh All …) or an entry that shuts down, restarts or leaves the PC, which launching it would do. The reason says what gave it away: its PCLauncher program (a helper's `.bat`, `shutdown.exe`, a program given `restart` or `shutdown`) or its name. On a PCLauncher wheel a power word alone ("Exit", "Shutdown", "Reboot") counts too, so a PC game with only such a name has to be recorded by hand. [Guide](generate-media.md#recording-games). |
 | `put-in` or `media-scan --apply` stopped with `[WinError 5] Access is denied: '...tmp' -> '...import-....json'` | Another program (a virus scanner, the search indexer) had the undo record open for a moment. Current builds wait for it and finish the run, with a warning if the record still couldn't be saved. On an older build, run the same `put-in --apply` again for the files it didn't reach. |
 | Game hidden or shown as text | Check exact media stem/case/spaces, `wheels_only`, `parents_only`, enabled status and wheel art. |
 | Hidden Main Menu wheels show again after `add-system` or `generate-config` | Older builds rewrote `Main Menu.xml` with names only. Hide them again with `mainmenu hide SYSTEM --apply`; both commands now keep `enabled="False"`. |
@@ -283,6 +284,9 @@ running and wrote its settings on exit. See [start-up logos](start-up-logos.md).
   `test_hyperspin_timeout`; skip-intro depends on logged state.
 - **New saves/configs remain:** default cleanup is `report`. `remove` backs up
   eligible newly created files; existing files are never cleanup candidates.
+- **An entry is skipped as "not a game":** a Toolkit helper or a shut down,
+  restart or exit entry, which testing it would carry out. It is never
+  launched, even on a wheel named with `--system`.
 
 [Test workflow and reports](workflows.md#launch-tests).
 

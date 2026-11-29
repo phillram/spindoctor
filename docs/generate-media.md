@@ -148,6 +148,14 @@ Before it starts:
 - It refuses while HyperSpin or a game is open, and waits until nobody has
   used the keyboard or mouse for 15 seconds.
 - It starts no new game after `--minutes` (30). `--resume` carries on later.
+- It never launches a wheel entry that isn't a game, which the plan lists as
+  "not a game" with the reason: SpinDoctor's own `install-tools` helpers (Shut
+  Down Cabinet, Restart Cabinet, Refresh All …), entries whose PCLauncher
+  program is one of their `.bat` files, `shutdown.exe` or a program given
+  `shutdown` or `restart`, and names that read as a power action ("Exit To
+  Windows", "Restart PC"; on a PCLauncher wheel also a power word alone, such
+  as "Shutdown"). Recording a Toolkit wheel would otherwise restart or switch
+  off the PC. `spindoctor test` skips them the same way.
 
 While it runs, leave the PC alone. Any key, control-panel button or mouse click
 stops it and closes the game; so do **Stop**, **Stop after this game** and
