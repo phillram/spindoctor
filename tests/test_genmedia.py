@@ -61,8 +61,9 @@ class FakeTools:
 
     make_card_flv = make_card_clip
 
-    def make_montage(self, clips: list, out: Path, *, seconds: float = 7.5) -> Path:
+    def make_montage(self, clips: list, out: Path, *, seconds: float = 7.5, start: float = 8.0) -> Path:
         self.montages = getattr(self, "montages", []) + [([c.name for c in clips], seconds)]
+        self.starts = getattr(self, "starts", []) + [start]
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(b"montage of " + b", ".join(c.stem.encode() for c in clips))
         return out
@@ -251,6 +252,34 @@ def test_pictures_are_sized_like_the_wheels_others(cabinet):
     assert genmedia.typical_size(cabinet.media_dir / "Hidden" / "Images" / "Wheel") == (400, 175)  # one is too few
     stage = _draw(cabinet, "MAME")
     assert Image.open(stage.target(stage.items[0])).size == (500, 210)
+
+
+def test_titles_drawn_for_one_wheel_share_one_letter_size(cabinet, monkeypatch):
+    from spindoctor import titleart
+
+    _wheel(cabinet, "NES", [("Alpha", ""), ("Go", ""), ("Hotel India Juliet Kilo Lima Mike November", ""),
+                            ("Oscar Papa", "")])
+    drawn = []
+    real = titleart.draw_title
+    monkeypatch.setattr(titleart, "draw_title",
+                        lambda title, *a, **kw: drawn.append((title, kw.get("letter"))) or real(title, *a, **kw))
+    nes = genmedia.plan_wheel_pictures(_state(cabinet))[0]
+    mame = genmedia.plan_wheel_pictures(_state(cabinet, "MAME"))[0]
+
+    assert genmedia.make_wheel_pictures(_stage(cabinet), nes + mame, config=cabinet) == []
+    titles = [j.game.title for j in nes]
+    want = titleart.even_letter(titles, (400, 175))
+    assert [letter for _t, letter in drawn[:len(nes)]] == [want] * len(nes)
+    assert want < titleart.letter_share("Go")                   # the short title is held back
+    assert drawn[-1] == ("alpha", titleart.even_letter(["alpha"], (400, 175)))  # MAME: its own size
+
+    drawn.clear()
+    assert genmedia.make_wheel_pictures(_stage(cabinet), nes, config=cabinet, letters="each") == []
+    assert {letter for _t, letter in drawn} == {None}
+    with pytest.raises(ValueError):
+        genmedia.make_wheel_pictures(_stage(cabinet), nes, config=cabinet, letters="huge")
+    assert "--letters" in _run("wheel-pictures", "--help").output
+    assert _run("wheel-pictures", "-s", "NES", "--letters", "huge", "--apply").exit_code == 2
 
 
 # ─── staging ─────────────────────────────────────────────────────────────────
@@ -749,14 +778,14 @@ def _videos(cfg, *names, system="NES"):
 def test_menu_video_picks_the_wheels_own_clips(cabinet):
     menu = _state(cabinet, genmedia.MAIN_MENU)
     job = genmedia.plan_menu_video(menu, _state(cabinet))
-    assert job.why == "1 of its games has a video; it takes 2 or more" and not job.clips   # Bravo's is a still
+    assert not job.why and [p.name for p in job.clips] == ["Alpha.mp4"]      # one is enough; Bravo's is a still
     _videos(cabinet, "Charlie", "Echo")         # Echo is switched off: not on the wheel
     _file(cabinet.media_dir / "NES" / "Video" / "Delta.png", b"a still")
     job = genmedia.plan_menu_video(menu, _state(cabinet))
     assert [p.name for p in job.clips] == ["Alpha.mp4", "Charlie.mp4"] and job.titles == ["Alpha", "Charlie"]
     job = genmedia.plan_menu_video(menu, _state(cabinet), games=["char*", "alpha", "nothing"])
     assert [p.stem for p in job.clips] == ["Charlie", "Alpha"]                # the order asked for
-    assert genmedia.plan_menu_video(menu, _state(cabinet), count=1).why     # 1 clip is too few
+    assert len(genmedia.plan_menu_video(menu, _state(cabinet), count=1).clips) == 1
     assert genmedia.plan_menu_video(menu, _state(cabinet, "Off")).why == "it isn't on the Main Menu"
     _file(cabinet.media_dir / "Main Menu" / "Video" / "NES.mp4")
     menu = _state(cabinet, genmedia.MAIN_MENU)
@@ -784,8 +813,32 @@ def test_menu_video_command(cabinet, monkeypatch):
     assert video.read_bytes() == b"montage of Alpha, Charlie"
     assert "has a video for it already" in _run("menu-video", "-s", "NES").output
     every = _run("menu-video", "--all").output
-    assert "NES" not in every and "Hidden: not made: 0 of its games have a video" in every   # quietly skipped
+    assert "NES" not in every and "Hidden: not made: none of its games have a video" in every   # quietly skipped
     assert "1 file(s) undone" in _run("undo", "--apply").output and not video.exists()
+
+
+def test_a_one_game_wheel_gets_a_longer_part_of_its_clip(cabinet, monkeypatch):
+    # A wheel with one game (here: one with a video) used to get no Main Menu
+    # video at all, as the montage took 2 or more.
+    tools = FakeTools()
+    monkeypatch.setattr(clips, "find_tools", lambda config: tools)
+    dry = _run("menu-video", "-s", "NES").output
+    assert "NES: 1 clip (Alpha), 22.5 s of it" in dry and "1 Main Menu video(s) to make" in dry
+    out = _run("menu-video", "-s", "NES", "--seconds", "5", "--apply").output
+    assert "1 file(s) made" in out and tools.montages == [(["Alpha.mp4"], 15.0)]
+
+
+def test_menu_video_parts_can_start_later(cabinet, monkeypatch):
+    # Recordings often open on menus: on a real N-Gage 2.0 wheel 1 of 22 clips
+    # was in play 10 s in, and 8 were 22 s in.
+    tools = FakeTools()
+    monkeypatch.setattr(clips, "find_tools", lambda config: tools)
+    _videos(cabinet, "Charlie")
+    assert "7.5 s of each clip from 8 s in" in _run("menu-video", "-s", "NES").output
+    assert "from 22 s in" in _run("menu-video", "-s", "NES", "--from", "22").output
+    _run("menu-video", "-s", "NES", "--from", "22", "--apply")
+    assert tools.starts == [22.0]
+    assert _run("menu-video", "-s", "NES", "--from", "-1").exit_code == 2
 
 
 def test_placeholder_commands(cabinet, monkeypatch):
