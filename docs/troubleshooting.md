@@ -174,6 +174,21 @@ Logs redact some secrets, not all identifying data.
   the ROM name without its region tags and with ` - ` as `: `, then the title's
   parts, longest first (at most three names, each one request). If it still misses,
   look the game up on thegamesdb.net and pin its ID with `config game-override`.
+- **`--source launchbox` finds nothing:** run `spindoctor launchbox-db status`; with no
+  index, run `spindoctor launchbox-db update --apply` (about 100 MB, once). A wheel
+  whose name isn't a LaunchBox platform needs `config system set "<wheel>"
+  --launchbox-platform "<platform>"` (LaunchBox's own spelling). Arcade wheels
+  named by MAME set (`pacman`) don't match LaunchBox's titles. See
+  [media sources](media-sources.md).
+- **`--source libretro` finds nothing:** the wheel may have no known repository
+  (set one with `config system set "<wheel>" --libretro-system "<Maker> - <System>"`,
+  as named at github.com/libretro-thumbnails), or the system may have no folder for
+  that type (many have no logos). After GitHub's anonymous limit of 60 listings an
+  hour, only exact file names are found until the hour is up.
+- **`--source arcadedb` finds nothing:** it asks only for games named like a MAME
+  set (`pacman`); a wheel whose database uses titles ("Pac-Man (Midway)") sends
+  nothing. Check the set at `adb.arcadeitalia.net/?mame=<set>`: some machines (many
+  Naomi discs) have no video there.
 - **Matched game, no media URL:** provider search results can be sparse.
   Use the current release, check the detailed provider lookup, try another
   configured source or import local media. Not every provider supplies videos/themes.
@@ -276,6 +291,7 @@ running and wrote its settings on exit. See [start-up logos](start-up-logos.md).
 |---|---|
 | Coin/Start fails in one game | Check game-specific device-only binds and effective AHK remap; bind to the key the emulator actually receives. |
 | A MAME driving game won't brake from the panel, or one button does two things in it | Its cfg may keep only a steering wheel's axis for a pedal (increment `NONE`), or put two inputs on one key. `doctor`'s **MAME driving keys** check lists both; set the key in the game's Tab > Input (this Machine). Keys a driver gives its own inputs (often player 2's) never reach a cfg: check that menu too. |
+| A MAME control does nothing on the panel, or one press does two things, though the game's cfg and `default.cfg` look right | The driver may give the control a key of its own (`PORT_CODE`: Z, Space, Shift, Alt), which no cfg names and `default.cfg` can't move, or an input the cfg never names still has MAME's default key. `spindoctor mame-inputs <game>` (or `--wheel <wheel>`) runs MAME with no window and lists the keys MAME really uses, with controls on keys the panel doesn't send and keys two controls share; move them in the game's Tab > Input (this Machine). |
 | Panel stops working while a controller is on | Some emulators read one input source: [panel and controller together](controller-input.md#panel-and-controller-together). |
 | Every game in one MAME loses panel keys | Inspect `default.cfg` for 0-byte/empty maps and a preserved controller/backup map. `doctor` warns about vulnerable old MAME pad codes; repair from a known-good map while closed. |
 | Daphne volume key pauses/quits | A zero key slot in `dapinput.ini` can match unmapped media keys. Assign valid deliberate SDL keys; back up first. |
@@ -392,10 +408,18 @@ set it up.
 | Some animation buttons stay white | `LightFEControls=1` can override active frontend controls. |
 | One board blinks constantly | Possible onboard flash speeds; reset-button-lights is a live PAC-LED64 operation. |
 | Controls/colors wrong | Check emulator/ROM names, file schema and the physical input map; run audit/profiles/calibration as appropriate. |
+| A wheel's buttons light in many different colors | Preview `ledblinky colors unify --color <name> --system "<wheel>"` (add `--game "<game>"` for one game), then `--apply`; GUI: LEDBlinky page → One color for a wheel or game. Only colors change: no button is lit or darkened, and Black or `0,0,0` buttons stay dark. `--keep-admin` leaves Exit / Pause / Select. |
+| A top-row button (a mouse click, Search) never lights | LEDBlinky lights the `LEDBlinkyInputMap.xml` port that lists one of a control's keys, so a port with no input codes lights for nothing; `admin-leds set --lmouse-on` (or the GUI box) says "Can't light". Give that port its key in LEDBlinky's Config Wizard (Input Map), e.g. `MOUSECODE_1_BUTTON1` for the left click. |
+| Exit / Pause / Select stay dark in some games after `admin-leds set` | Those games' groups have no such control, and `set` only changes the ones there; add `--add-missing` (the GUI box ticks it) or run `admin-leds add`. For one game only: `--emulator <section> --games "<game>"`. |
 | Coin/Start dark after remapping | Regenerate profiles with current AHK-remap handling and inspect effective keys. |
 | A PC game or Flash wheel lights only Exit and Pause | Its emulator's keys can't be read, so `ledblinky profiles` lights the keys the game's AHK keymapper profile remaps or binds. RocketLauncher loads one file only, the first it finds: `Profiles\AHK\<wheel>\<game>.ahk` (the wheel's game name exactly), `<wheel>\<emulator>.ahk`, `<wheel>.ahk`, `_Default.ahk`. Check that the right one exists and that the wheel's `Keymapper_AHK_Method` is on. With the Internal method a plain hotkey on a menu navigation key (`w::Send {Up}`) never fires and stays dark; `*w::` works. |
 | Dreamcast, Naomi or Atomiswave buttons on Flycast light wrong | `ledblinky profiles` reads Flycast's `mappings\SDL_Keyboard.cfg` (Dreamcast) and `SDL_Keyboard_arcade.cfg` (Naomi, Atomiswave); binds ending in `1` are player 2. A Naomi cartridge's own `SDL_Keyboard_<title>_arcade.cfg` is matched through the title in the ROM zip's header. Dreamcast games' own files (named after the disc's product number), GD-ROM, encrypted and Atomiswave sets' files can't be matched and use the general file; neither are driving games' pedals on the triggers lit. Light those by hand. |
+| A wheel with a dot in its name (`Nokia N-Gage 2.0`, `Tiger Game.com`) lights nothing of its own | LEDBlinky cuts the wheel name at its last dot before it looks for a section (`NOKIA_N-GAGE_2`, `TIGER_GAME` in `UnknownGames.dat`), so a section named `Nokia_N-Gage_2.0` or `Tiger_Game.com` is never used. Game names keep their dots. `ledblinky check` and `doctor` ("Wheel sections") list such sections; rename `emuname` to the cut name, or run `ledblinky profiles --apply`, which renames it and keeps its groups. |
+| PSP, PlayStation, PlayStation 2 or Vita buttons light wrong | `ledblinky profiles` reads the emulator's own keyboard binds from its portable folder: PPSSPP `memstick\PSP\SYSTEM\controls.ini` (`[ControlMapping]`, device `1-` is the keyboard, Android key codes), DuckStation `settings.ini` and PCSX2 2.x `inis\PCSX2.ini` (`[Pad1]` / `[Pad2]` lines `Cross = Keyboard/D`), Vita3K `portable\config.yml` or `config.yml` (`keyboard-button-cross: KeyD`). Key combinations, hotkeys (disc change, fast-forward) and per-game input profiles aren't read; an install that keeps its settings in Documents isn't found. |
+| N-Gage, Xbox, Amiga or Jaguar buttons light wrong | `ledblinky profiles` reads EKA2L1's `bindings\<profile>.yml` (the profile `config.yml` names), Cxbx-R's keyboard input profiles in `settings.ini` (a port set to a pad lights the next keyboard profile), WinUAE's `Configurations\<game>.uae` or the wheel's host config (`Configurations\host\cd32host.uae` and the others RocketLauncher's module uses; `input.4.keyboard...` lines, `JOY2_` is player 1) and BigPEmu's `UserData\BigPEmuConfig.bigpcfg` (a `-localdata` install; one in AppData isn't found). Change the keys in the emulator, then run `ledblinky profiles` again. |
+| Satellaview, N64, Mugen or MESS console buttons light wrong | `ledblinky profiles` reads SNESGT's `SNESGT.ini [key_config]`, Project64's `Config\NRage.ini` (the N-Rage input plugin only), each Mugen game's own `data\mugen.cfg` (beside the exe its `gamePath` in `Modules\MUGEN\MUGEN.ini` names, in its folder, `.zip` or `.7z`; a `Jump` other than 200 or 273 isn't understood), and a MESS driver's `cfg\<driver>.cfg`, Start, Select and keypad ports included. The first run over a Mugen wheel in `.7z` builds is slow (each archive is decompressed up to that file); later runs use the cache until an archive changes. |
 | LEDs/ServoStik start late | Inspect LEDBlinky startup log/config workload and duplicate startup, not only SpinDoctor. |
+| `ledblinky prune` stops with "Cannot safely prune" | It changes nothing while a wheel's `<Wheel>.xml`, a list its `Genre.xml` names, or `Main Menu.xml` is missing or isn't a `<menu>` database, or while the Main Menu names a wheel with no `Databases` folder. Restore or repair the file it names. A Genre menu's `All Games` entry needs no file, and a wheel folder with no list of its own counts as a wheel with no games (prune names it in a warning), except for a wheel of MAME ROM names: restore its list, or save an empty `<menu></menu>` if it has no games yet. |
 
 Pruned custom controls live in `.spindoctor/ledblinky_library`; preserve them.
 Flash-check classifications are not a medical safety guarantee.
