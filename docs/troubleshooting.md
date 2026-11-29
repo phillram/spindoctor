@@ -301,11 +301,14 @@ running and wrote its settings on exit. See [start-up logos](start-up-logos.md).
 | PS4 pads do nothing in an emulator bound to the panel's keys (MAME, Model 2, Project64, Supermodel), or a pad bind there took a panel button away | It holds one input per control, or reads only Xbox pads: [let the pads press the panel's keys](ps4-pads.md#pads-as-panel-keys). |
 | A DS4Windows or AutoHotkey key profile does nothing in an older MAME, HBMAME or MESS | Raw input doesn't see keys a program sends: [`keyboardprovider dinput`, or a newer build](ps4-pads.md#builds-that-ignore-keys-a-program-sends). |
 | The second PS4 pad does nothing in HyperSpin's menus | Its controller in HyperSpin's Auto Profiles rule has no profile: [both pads in the menus](ps4-pads.md#the-frontends-menus-with-both-pads). |
+| PS4 pad buttons do nothing in an AHK key profile that reads the pads, though its panel keys work | The profile runs inside RocketLauncher, which is on HidHide's allow list, so it also sees the real pads, first in the list and with no buttons: read only DS4Windows' copies ([PS4 pads](ps4-pads.md#each-pad-once-hidhide)). |
 | DemulShooter not found | Set its explicit path, verify the installation and run detection. |
 | Gun fails after configure | Check target, per-game ROM requirements, native RL gun settings and duplicate User Functions startup. |
 | Gun audit says partial coverage | Only some games/emulators have recognized direct startup. Indirect scripts may work but are not proof for the inspector. |
 | Player 2 gun controls player 1 | Supermodel needs raw input and distinct numbered mouse bindings; device order can change. |
 | Super Scope starts single-shot | Snes9x turbo starts off; toggle after load and use matching automatic recoil. |
+| PC Engine games have no turbo button to hold, or a turbo option does nothing (RetroArch's Beetle cores) | The cores' turbo is an on/off switch (RetroPad X and Y), older `pce_pN_turbo_*` names are ignored, and a game's own `.opt` file replaces the core's: [PC Engine turbo](cabinet-architecture-reference.md#pc-engine-turbo-beetle-cores). For turbo while held, use [a key profile](controller-input.md#hold-to-fire-turbo). |
+| PC Engine games switch to 6-button mode by themselves ("6-button mode selected for pad 1") | RetroPad L2 is the Beetle cores' Mode Switch, and a PS4 pad's L2 trigger presses it: [switch it off with a core remap file](cabinet-architecture-reference.md#pc-engine-turbo-beetle-cores). |
 | A hotkey in an AHK key profile does nothing | RocketLauncher's menu navigation keys replace a plain `key::` in an Internal profile. `doctor` lists them; write `*key::` or a remap (`key::other`). |
 | One panel button does two things in a game | The game read the key before RocketLauncher's keymapper could block it: see [games that read the keyboard first](controller-input.md#games-that-read-the-keyboard-first). |
 | Future Pinball tables ignore coin, start and flippers | The table's script never started. `doctor` warns when the library is missing: [register it](#register-future-pinballs-type-library). |
@@ -398,6 +401,7 @@ set it up.
 | A PC game or Flash wheel lights only Exit and Pause | Its emulator's keys can't be read, so `ledblinky profiles` lights the keys the game's AHK keymapper profile remaps or binds. RocketLauncher loads one file only, the first it finds: `Profiles\AHK\<wheel>\<game>.ahk` (the wheel's game name exactly), `<wheel>\<emulator>.ahk`, `<wheel>.ahk`, `_Default.ahk`. Check that the right one exists and that the wheel's `Keymapper_AHK_Method` is on. With the Internal method a plain hotkey on a menu navigation key (`w::Send {Up}`) never fires and stays dark; `*w::` works. |
 | Dreamcast, Naomi or Atomiswave buttons on Flycast light wrong | `ledblinky profiles` reads Flycast's `mappings\SDL_Keyboard.cfg` (Dreamcast) and `SDL_Keyboard_arcade.cfg` (Naomi, Atomiswave); binds ending in `1` are player 2. A Naomi cartridge's own `SDL_Keyboard_<title>_arcade.cfg` is matched through the title in the ROM zip's header. Dreamcast games' own files (named after the disc's product number), GD-ROM, encrypted and Atomiswave sets' files can't be matched and use the general file; neither are driving games' pedals on the triggers lit. Light those by hand. |
 | LEDs/ServoStik start late | Inspect LEDBlinky startup log/config workload and duplicate startup, not only SpinDoctor. |
+| `ledblinky prune` stops with "Cannot safely prune" | It changes nothing while a wheel's `<Wheel>.xml`, a list its `Genre.xml` names, or `Main Menu.xml` is missing or isn't a `<menu>` database, or while the Main Menu names a wheel with no `Databases` folder. Restore or repair the file it names. A Genre menu's `All Games` entry needs no file, and a wheel folder with no list of its own counts as a wheel with no games (prune names it in a warning), except for a wheel of MAME ROM names: restore its list, or save an empty `<menu></menu>` if it has no games yet. |
 
 Pruned custom controls live in `.spindoctor/ledblinky_library`; preserve them.
 Flash-check classifications are not a medical safety guarantee.
@@ -452,6 +456,9 @@ Check internal emulator paths, not only `Rom_Path`.
 - **MSU-1 (SNES CD) games black, or without their CD music, after a RetroArch
   upgrade:** current cores don't read `.bml` manifests, and bsnes shows these packs
   black: [MSU-1 packs](cabinet-architecture-reference.md#msu-1-snes-cd-packs).
+- **A RetroArch core option doesn't take in some games:** a game's own `.opt` file is
+  read instead of the core's, for every option, and written back when the game closes:
+  [core options](cabinet-architecture-reference.md#moving-retroarch-wheels-to-a-current-retroarch).
 - **Restoring to new drive letters:** preview `backup restore --use-current-paths`.
 
 SpinDoctor cannot universally rewrite third-party emulator internals.

@@ -4594,7 +4594,12 @@ def theme_fill(system, all_systems, default_theme, apply, verbose):
         raise SystemExit(1)
     hs_path = Path(hs_dir)
 
-    _STATUS_COLOUR = {"installed": "green", "dry_run": "cyan", "skipped": "dim", "no_asset": "red"}
+    _STATUS_COLOUR = {"installed": "green", "dry_run": "cyan", "skipped": "dim", "no_asset": "red",
+                      "not_a_game": "yellow"}
+
+    def _not_games(results: dict[str, str]) -> str:
+        n = sum(1 for s in results.values() if s == "not_a_game")
+        return f", {n} video(s) of no game on the wheel left out" if n else ""
 
     # ── Console-level default.zip mode ────────────────────────────────────────
     if default_theme:
@@ -4654,10 +4659,12 @@ def theme_fill(system, all_systems, default_theme, apply, verbose):
             console.print(f"  [dim]{sys_name}[/dim] — no videos found")
             return
         if apply:
-            console.print(f"  [bold]{sys_name}[/bold]: {installed_n} installed, {skipped_n} already present")
+            console.print(f"  [bold]{sys_name}[/bold]: {installed_n} installed, {skipped_n} already present"
+                          f"{_not_games(results)}")
         else:
             console.print(
                 f"  [bold]{sys_name}[/bold]: {would_install} would install, {skipped_n} already present"
+                f"{_not_games(results)}"
             )
         if verbose:
             for game, status in sorted(results.items()):
@@ -4712,11 +4719,12 @@ def theme_fill(system, all_systems, default_theme, apply, verbose):
     would_install = sum(1 for s in results.values() if s == "dry_run")
     skipped_n = sum(1 for s in results.values() if s == "skipped")
     if apply:
-        console.print(f"\n[green]✓[/green] {installed_n} theme(s) installed, {skipped_n} already present.")
+        console.print(f"\n[green]✓[/green] {installed_n} theme(s) installed, {skipped_n} already present"
+                      f"{_not_games(results)}.")
     else:
         console.print(
             f"\n[dim]Dry-run:[/dim] {would_install} theme(s) would be installed, "
-            f"{skipped_n} already present. Pass [cyan]--apply[/cyan] to write."
+            f"{skipped_n} already present{_not_games(results)}. Pass [cyan]--apply[/cyan] to write."
         )
 
 
@@ -7708,6 +7716,11 @@ def _parse_size(_ctx, _param, value):
               help="The glow's color (default: the style's glow, else its middle color).")
 @click.option("--size", callback=_parse_size, default=None, metavar="WIDTHxHEIGHT",
               help="Picture size (default: the usual size of that wheel's pictures, else 400x175).")
+@click.option("--letters", type=click.Choice(["even", "each"]), default="even", show_default=True,
+              help="even: the titles drawn for one wheel get one letter size, the size most of them fit "
+                   "(only the longest go smaller), so they look alike; draw a wheel's titles in one batch "
+                   "(or again with --redraw) to keep them so. each: every title as large as its picture "
+                   "allows.")
 @click.option("--show-hidden", is_flag=True,
               help="Also games the wheel hides for having no picture: they appear once they have one.")
 @click.option("--redraw", is_flag=True, help="Draw titles again that SpinDoctor drew earlier.")
@@ -7723,8 +7736,8 @@ def _parse_size(_ctx, _param, value):
                    "places (or stand-ins), and generate-media undo takes it out.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Make the pictures, in a staging folder. Without it, only list them.")
-def generate_media_wheel(systems, all_systems, games, style, font, colors, effect, glow_color, size, show_hidden,
-                         redraw, no_copy,
+def generate_media_wheel(systems, all_systems, games, style, font, colors, effect, glow_color, size, letters,
+                         show_hidden, redraw, no_copy,
                          count, stage_dir, verbose, overwrite, put_in_after, apply_changes):
     """Make wheel pictures for games that have none.
 
@@ -7780,7 +7793,7 @@ def generate_media_wheel(systems, all_systems, games, style, font, colors, effec
         task = prog.add_task("Drawing…", total=len(jobs))
         errors = genmedia.make_wheel_pictures(
             stage, jobs, style=style, size=size, font=font_path, config=config, colors=palette,
-            effect=effect or "style", glow_color=glow,
+            effect=effect or "style", glow_color=glow, letters=letters,
             progress=lambda n, _total, title: prog.update(task, completed=n, description=escape(title[:40])))
     stage.finish()
     _gen_staged(stage, errors, config=config, put_in=put_in_after, overwrite=overwrite)
@@ -8054,6 +8067,9 @@ def generate_media_fonts(find):
 @click.option("--count", type=click.IntRange(2, 30), default=8, show_default=True, help="How many clips.")
 @click.option("--seconds", type=click.FloatRange(2, 30), default=7.5, show_default=True,
               help="Seconds of each clip.")
+@click.option("--from", "start", type=click.FloatRange(0, 600), default=8.0, show_default=True,
+              help="Where in each clip its part starts, in seconds: later for recordings that open on menus "
+                   "(a clip too short for that gives its last part).")
 @click.option("--stage-dir", type=click.Path(file_okay=False), default=None, help=_GEN_STAGE_HELP)
 @click.option("--overwrite", is_flag=True,
               help="Also replace media the games already have (with --put-in, or later with put-in --overwrite). The old files are kept, and undo puts them back.")
@@ -8062,7 +8078,7 @@ def generate_media_fonts(find):
                    "places (or stand-ins), and generate-media undo takes it out.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Make them, in a staging folder. Without it, only list the clips.")
-def generate_media_menu_video(systems, all_systems, games, count, seconds, stage_dir, overwrite, put_in_after,
+def generate_media_menu_video(systems, all_systems, games, count, seconds, start, stage_dir, overwrite, put_in_after,
                               apply_changes):
     """Make a wheel's Main Menu video from its own game videos.
 
@@ -8081,11 +8097,14 @@ def generate_media_menu_video(systems, all_systems, games, count, seconds, stage
     jobs = [genmedia.plan_menu_video(menu, s, games=games, count=count, overwrite=overwrite) for s in states]
     ready = [j for j in jobs if j.clips]
     for job in jobs:
-        if job.clips:
+        if len(job.clips) == 1:
+            console.print(f"  {escape(job.system)}: 1 clip ({escape(job.titles[0])}), "
+                          f"{seconds * genmedia.ONE_CLIP_PARTS:g} s of it")
+        elif job.clips:
             console.print(f"  {escape(job.system)}: {len(job.clips)} clips ({escape(', '.join(job.titles))})")
         elif not all_systems or "has a video" not in job.why:
             console.print(f"  [yellow]{escape(job.system)}:[/yellow] not made: {escape(job.why)}")
-    console.print(f"{len(ready)} Main Menu video(s) to make, {seconds:g} s of each clip.")
+    console.print(f"{len(ready)} Main Menu video(s) to make, {seconds:g} s of each clip from {start:g} s in.")
     if not ready:
         return
     if not apply_changes:
@@ -8100,7 +8119,7 @@ def generate_media_menu_video(systems, all_systems, games, count, seconds, stage
     errors: list = []
     for job in ready:
         try:
-            genmedia.make_menu_video(stage, job, tools=tools, seconds=seconds)
+            genmedia.make_menu_video(stage, job, tools=tools, seconds=seconds, start=start)
         except (clips.ClipError, OSError) as exc:
             errors.append(f"{job.system}: {exc}")
     stage.finish()
@@ -10489,6 +10508,11 @@ def ledblinky_prune(apply_changes, no_backup, verbose):
     `ledblinky generate` puts an entry back, exactly as it was, when its game
     is added to a wheel, and `ledblinky generate --all-roms --apply` puts them
     all back. Dry-run by default.
+
+    It stops, changing nothing, when a wheel or genre database is missing or
+    can't be read. A Genre menu's built-in "All Games" entry needs no file,
+    and a wheel folder with no game list of its own (a wheel with no games
+    yet) counts as empty, with a warning, unless its games are MAME ROM names.
     """
     config = _checked_cfg()
 
