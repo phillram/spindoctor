@@ -171,9 +171,23 @@ def _build_item(name: str, entry: Optional[GameEntry], media_root: Path) -> Prev
     )
 
 
-def collect_previews(system_name: str, config: Config) -> list[PreviewItem]:
-    """Build a PreviewItem per DB game; skip games with zero media on disk."""
-    media_root = config.media_dir / system_name
+def resolve_media_base(path: Path) -> Path:
+    """The ``Media`` folder for ``preview --media-dir``: *path* itself, or
+    its ``Media`` subfolder when it holds one (a ``fetch-media --output-dir``
+    folder holds ``Media\\<System>\\…``)."""
+    sub = path / "Media"
+    return sub if sub.is_dir() else path
+
+
+def collect_previews(
+    system_name: str, config: Config, media_base: Optional[Path] = None,
+) -> list[PreviewItem]:
+    """Build a PreviewItem per DB game; skip games with zero media on disk.
+
+    *media_base* reads another ``Media`` folder than HyperSpin's (a staged
+    batch, before it goes in).
+    """
+    media_root = (media_base or config.media_dir) / system_name
     db = load_database(system_name, config.databases_dir)
 
     items: list[PreviewItem] = []
@@ -187,10 +201,10 @@ def collect_previews(system_name: str, config: Config) -> list[PreviewItem]:
 
 
 def collect_previews_including_missing(
-    system_name: str, config: Config,
+    system_name: str, config: Config, media_base: Optional[Path] = None,
 ) -> list[PreviewItem]:
     """Like :func:`collect_previews` but keeps games with no media."""
-    media_root = config.media_dir / system_name
+    media_root = (media_base or config.media_dir) / system_name
     db = load_database(system_name, config.databases_dir)
     items = [
         _build_item(name, entry, media_root)

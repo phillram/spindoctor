@@ -229,6 +229,22 @@ def test_cxbxr_with_no_keyboard_profile_is_none(tmp_path):
     assert lp.cxbxr_keymap(_write(tmp_path / "settings.ini", text).parent) is None
 
 
+def test_cxbxr_fallback_does_not_steal_a_later_ports_explicit_profile(tmp_path):
+    before, profiles = CXBXR_SETTINGS.split("[input-profile-1]", 1)
+    first, second = profiles.split("[input-profile-2]", 1)
+    text = before + "[input-profile-2]" + second + "\n[input-profile-1]" + first
+    km = lp.cxbxr_keymap(_write(tmp_path / "settings.ini", text).parent)
+    assert km.get(1, "A") == ["KEYCODE_D"]
+    assert km.get(2, "A") == ["KEYCODE_J"]
+
+
+def test_cxbxr_keeps_later_explicit_port_when_no_fallback_is_free(tmp_path):
+    text = CXBXR_SETTINGS.replace('ProfileName = "Panel P1"', 'ProfileName = "PS4 Pad"')
+    km = lp.cxbxr_keymap(_write(tmp_path / "settings.ini", text).parent)
+    assert km.get(1, "A") == []
+    assert km.get(2, "A") == ["KEYCODE_J"]
+
+
 # ── WinUAE ────────────────────────────────────────────────────────────────────
 
 def test_winuae_reads_the_game_port_set(tmp_path):
