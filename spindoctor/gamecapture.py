@@ -12,7 +12,9 @@ close the game.  By itself it presses nothing: most arcade and console games
 show their own demo.  Games that sit still until someone plays (handheld
 electronic games, many computer games) can be given keys: ones pressed a set
 time after each game's window opens (Start, a coin), and ones pressed at random
-while it waits and records, so the clip shows the game being played.
+while it waits and records, so the clip shows the game being played.  A key
+can also be a click at a point of the game's window, which an emulator of a
+touch-screen handheld takes for a tap of the stylus.
 
 A take is only used when it is a moving picture of the game: a black or frozen
 one, or one with another window in front, never becomes its video.  A frozen
@@ -25,6 +27,7 @@ from __future__ import annotations
 
 import fnmatch
 import random
+import re
 import shlex
 import shutil
 from dataclasses import asdict, dataclass, field
@@ -106,8 +109,52 @@ def chord(text: str) -> list[int]:
     return vks if all(vk >= 0 for vk in vks) else []
 
 
+@dataclass(frozen=True)
+class Click:
+    """A click at a point of the game's window, which an emulator of a touch
+    screen (DS, 3DS, PS Vita) takes for a tap: *x* and *y* in percent of the
+    window's width and height (0 to 100), with the left button or the right."""
+    x: float
+    y: float
+    right: bool = False
+
+    def point(self, area: tuple[int, int, int, int]) -> tuple[int, int]:
+        """The screen pixel of this point in *area* (``left, top, width,
+        height``): 0% is its first pixel, 100% its last."""
+        left, top, width, height = area
+        return (left + min(max(width, 1) - 1, int(width * self.x / 100.0)),
+                top + min(max(height, 1) - 1, int(height * self.y / 100.0)))
+
+
+# ``Click@50%,75%`` / ``RightClick@50%,75%``; the % signs may be left out (a
+# .bat file reads % as its own).
+_CLICK_RE = re.compile(r"(right)?click@(\d+(?:\.\d+)?)%?,(\d+(?:\.\d+)?)%?", re.I)
+_LOOKS_LIKE_CLICK = re.compile(r"(?:right)?click(?:@|$)", re.I)
+# One key of a list: apart at spaces and commas, but a click keeps its own comma.
+_KEY_WORD = re.compile(r"[^\s,]*?(?:right)?click@[^\s,]*,[^\s,]*|[^\s,]+", re.I)
+_CLICK_HOW = ("X and Y from 0 to 100 percent of the game's window, across and down "
+              "(the % signs may be left out)")
+
+
+def click_of(text: str) -> Optional[Click]:
+    """``Click@50%,75%`` -> ``Click(50.0, 75.0)``, ``RightClick@...`` with
+    ``right``; None for anything else, keys among them."""
+    m = _CLICK_RE.fullmatch(text.strip())
+    if not m:
+        return None
+    x, y = float(m.group(2)), float(m.group(3))
+    return Click(x, y, bool(m.group(1))) if x <= 100 and y <= 100 else None
+
+
+def split_keys(text: str) -> list[str]:
+    """The keys in *text*, apart at spaces and commas, with a click's own
+    comma kept: ``"Up,Down Click@50%,75%"`` -> ``["Up", "Down", "Click@50%,75%"]``."""
+    return _KEY_WORD.findall(text)
+
+
 def parse_presses(texts) -> list[tuple[float, str]]:
-    """``12:Enter`` -> ``(12.0, "Enter")``; :class:`CaptureError` for anything else."""
+    """``12:Enter`` -> ``(12.0, "Enter")``, ``30:Click@50%,75%`` -> ``(30.0,
+    "Click@50%,75%")``; :class:`CaptureError` for anything else."""
     out = []
     for text in texts:
         at, _colon, key = text.partition(":")
@@ -115,23 +162,32 @@ def parse_presses(texts) -> list[tuple[float, str]]:
             seconds = float(at)
         except ValueError:
             seconds = -1.0
-        if seconds < 0 or not chord(key):
+        if seconds >= 0 and _LOOKS_LIKE_CLICK.match(key.strip()) and not click_of(key):
+            raise CaptureError(f"{text!r} is not a click: use SECONDS:Click@X%,Y% or SECONDS:RightClick@X%,Y%, "
+                               f"{_CLICK_HOW}, like 30:Click@50%,75%.")
+        if seconds < 0 or not (chord(key) or click_of(key)):
             raise CaptureError(f"{text!r} is not a key press: use SECONDS:KEY, like 12:Enter or 15:F1, "
-                               "or 2:Left+R for keys held together.")
+                               "or 2:Left+R for keys held together, or 30:Click@50%,75% for a click "
+                               "in the game's window.")
         out.append((seconds, key.strip()))
     return sorted(out)
 
 
 def parse_play(texts) -> list[str]:
     """``["Up,Down", "A"]`` or ``["Up Down A"]`` -> ``["Up", "Down", "A"]``: the
-    keys ``--play`` presses at random (``Left+A`` holds two together);
-    :class:`CaptureError` for an unknown one."""
+    keys ``--play`` presses at random (``Left+A`` holds two together,
+    ``Click@50%,75%`` clicks in the game's window); :class:`CaptureError`
+    for an unknown one."""
     keys: list[str] = []
     for text in texts:
-        for key in text.replace(",", " ").split():
-            if not chord(key):
+        for key in split_keys(text):
+            if _LOOKS_LIKE_CLICK.match(key) and not click_of(key):
+                raise CaptureError(f"{key!r} is not a click: use Click@X%,Y% or RightClick@X%,Y%, "
+                                   f"{_CLICK_HOW}, like Click@50%,75%.")
+            if not (chord(key) or click_of(key)):
                 raise CaptureError(f"{key!r} is not a key: use names like Up, Left, A, 1, Enter or Space, "
-                                   "or Left+A for keys held together.")
+                                   "or Left+A for keys held together, or Click@50%,75% for a click in the "
+                                   "game's window.")
             if key not in keys:
                 keys.append(key)
     return keys
@@ -346,10 +402,30 @@ class CaptureRunner(gametest.Runner):
         while self._pending and self.platform.now() - opened_at >= self._pending[0][0]:
             _at, key = self._pending.pop(0)
             if self._game_in_front(proc, state):
-                self.platform.press_keys(chord(key), 80)
+                self._press(key, 80, state)
         if self._play and not self._pending and self._game_in_front(proc, state):
             key = self._rng.choice(self._play)
-            self.platform.press_keys(chord(key), self._rng.randint(*PLAY_HOLD_MS))
+            self._press(key, self._rng.randint(*PLAY_HOLD_MS), state)
+
+    def _press(self, key: str, hold_ms: int, state) -> None:
+        """Press *key*, or make the click it names (the pointer goes back
+        where it was afterwards, so it isn't left over the picture)."""
+        spot = click_of(key)
+        if spot is None:
+            self.platform.press_keys(chord(key), hold_ms)
+            return
+        x, y = spot.point(self._click_area(state))
+        self.platform.click(x, y, hold_ms, spot.right)
+
+    def _click_area(self, state) -> tuple[int, int, int, int]:
+        """What a click's percentages are of: the inside (client area) of the
+        game's front window, else the primary screen."""
+        for win in state.game_windows:  # front first
+            area = self.platform.client_rect(win.hwnd)
+            if area:
+                return area
+        width, height = self.platform.screen_size()
+        return 0, 0, width, height
 
     def _game_in_front(self, proc, state) -> bool:
         fg = self.platform.foreground_pid()
