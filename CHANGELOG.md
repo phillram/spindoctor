@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **`spindoctor test` and `generate-media record` close a game RocketLauncher left running, and say so.** On a real cabinet a PCLauncher entry's `Application` was an AutoHotkey script that runs the game, waits two seconds and quits. RocketLauncher waited for the script and closed after 5 seconds, and `record` said "Game didn't start: RocketLauncher closed after 5 seconds" while the game kept running through the next 21 recordings. The launch stopped watching the moment RocketLauncher closed, and it only looked down from RocketLauncher through running processes, so a game whose launcher had quit was out of reach. Now, two seconds after RocketLauncher closes by itself, the launch looks once more, also from every process it saw RocketLauncher start (running or not) and from the PIDs RocketLauncher's log says it waits for. What is still running is named in the result and closed, with the same name check as before: "RocketLauncher closed after 5 seconds, but Sanae.exe, which it started, is still running: RocketLauncher isn't waiting for the game (for PCLauncher, set AppWaitExe=Sanae.exe or FadeTitle)". The game still fails, and `record` saves nothing. A launch whose RocketLauncher stays open takes no more programs for its own than before. Covered by new `tests/test_gametest_left_running.py`.
+
 ## [3.6.0] - 2026-11-29
 
 Emulator settings and LEDBlinky release. New `boot-intros` turns console start-up logos on or off across emulators, `ledblinky profiles` reads keys from many more emulators, `update-db --game` adds only named games, and `fetch-media`, TheGamesDB, ScreenScraper and LaunchBox lookups get fixes.
