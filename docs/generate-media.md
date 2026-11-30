@@ -271,6 +271,20 @@ placeholder without `--overwrite`. `doctor` reports what HyperSpin shows, so a
 drawn title counts there. `remove` deletes only files that haven't changed;
 `--kind drawn` removes drawn titles.
 
+Real media that `fetch-media`, `media-add`, `media-scan --apply` or `put-in`
+brings over a placeholder takes it out of the list, and their undo puts it back.
+A file replaced some other way (copied in by hand, or by SpinDoctor 3.6 or
+older) stays listed; `tidy` takes out the entries whose file is gone or isn't
+the one SpinDoctor made any more, and leaves every file as it is:
+
+```text
+spindoctor generate-media tidy --all
+spindoctor generate-media tidy --all --apply
+```
+
+Undo an import made with an older SpinDoctor before you tidy, if you still mean
+to: afterwards its placeholder would come back unlisted, as real media.
+
 ## Limits
 
 - Recording sees what is on the primary monitor. A game that can't be captured

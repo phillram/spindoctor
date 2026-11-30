@@ -25,7 +25,7 @@ import requests
 from ._net import make_session
 from ._utils import win_safe_stem as _win_safe_stem
 from .config import Config
-from .placeholders import taken as _taken
+from .placeholders import forget as _forget, taken as _taken
 
 
 # Maps media type → tuple of path segments under <Media>/<System>/
@@ -289,6 +289,16 @@ def _fit_wheel_inplace(path: Path, box: tuple[int, int], max_enlarge: float = 2.
     except Exception as exc:
         _log.warning("Fitting wheel logo %s failed: %s", path, exc)
         return False
+
+
+def _forget_standin(path: Path) -> None:
+    """Real media is at *path* now: the stand-in list beside it, if any, stops
+    naming it (:mod:`spindoctor.placeholders`)."""
+    try:
+        _forget(path)
+    except OSError as exc:
+        # The list goes on naming it; only its size then tells the two apart.
+        _log.warning("Couldn't take %s out of its stand-in list: %s", path, exc)
 
 
 def _open_in_default_app(path: Path) -> None:
@@ -818,6 +828,7 @@ class MediaDownloader:
                 _log.debug("ffmpeg HLS OK for %s (%d bytes):\n%s",
                            label, size, stderr_text[-2000:])
                 os.replace(tmp, dest)
+                _forget_standin(dest)
                 duration = _probe_hls_duration(dest, ffprobe)
                 trunc_warn = _hls_truncation_warning(label, size, duration, stderr_text)
                 audio_warn = _maybe_fix_video_audio(dest, media_type, ffmpeg_hint)
@@ -1020,6 +1031,7 @@ class MediaDownloader:
                     )
 
                 os.replace(part, dest)
+                _forget_standin(dest)
                 try:
                     part_info.unlink(missing_ok=True)
                 except OSError:
@@ -1265,6 +1277,7 @@ class MediaDownloader:
                 shutil.move(str(source_path), dest)
             else:
                 shutil.copy2(source_path, dest)
+            _forget_standin(dest)
             return DownloadResult(game_name=game_name, media_type=media_type,
                                   success=True, path=dest)
         except (OSError, shutil.Error) as e:

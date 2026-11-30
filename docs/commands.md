@@ -264,6 +264,7 @@ Options: `--help`.
 - `generate-media record`: Launch games and record the videos (or stills) a wheel is missing. Options: `--system/-s`, `--game/-g`, `--count`, `--seconds`, `--wait`, `--settle`, `--minutes`, `--screenshots`, `--no-sound`, `--crop`, `--press`, `--play`, `--keys-file`, `--show-hidden`, `--cleanup`, `--resume`, `--stage-dir`, `--verbose/-v`, `--yes/-y`, `--overwrite`, `--put-in`, `--apply`, `--help`.
 - `generate-media remove`: Take placeholders (and drawn titles) out of HyperSpin's media again. Options: `--system/-s`, `--all`, `--game/-g`, `--kind`, `--apply`, `--help`.
 - `generate-media stages`: List the staged batches, newest first. Options: `--stage-dir`, `--help`.
+- `generate-media tidy`: Take files that real media replaced out of the placeholder lists. Options: `--system/-s`, `--all`, `--game/-g`, `--apply`, `--help`.
 - `generate-media undo`: Take the last batch that was put in out of HyperSpin's media again. Options: `--apply`, `--help`.
 - `generate-media wheel-pictures`: Make wheel pictures for games that have none. Options: `--system/-s`, `--all`, `--game/-g`, `--style`, `--font`, `--colors`, `--effect`, `--glow-color`, `--size`, `--letters`, `--show-hidden`, `--redraw`, `--no-copy`, `--count`, `--stage-dir`, `--verbose/-v`, `--overwrite`, `--put-in`, `--apply`, `--help`.
 
