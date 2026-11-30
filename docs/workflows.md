@@ -122,7 +122,9 @@ Leave the cabinet idle; screenshots can include the whole monitor.
 Default sampling is three games per system. PCLauncher, custom wheels and
 configured skipped systems are excluded unless requested. Entries that aren't
 games (SpinDoctor's Toolkit helpers, shut down / restart / exit entries) are
-never launched, even when their wheel is named. Options include
+never launched, even when their wheel is named; nor are PCLauncher entries
+whose program is an uninstaller, installer, runtime installer or crash handler
+instead of the game (`pc-fix-exe` points them at the game). Options include
 genre/game selection, duration, resume and re-testing failures.
 Reports are in `~/.spindoctor/tests/<run>/report.html`, with CSV/JSON and logs.
 
