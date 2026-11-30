@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **`generate-media record` judges black and frozen on the part of the take it keeps, and `--crop auto` drops a still border such as a bezel.** RetroArch can draw a lit console bezel down both sides of a 4:3 game. A picture is black only when 99.99 % of it is dark, and that was judged on the whole take, where the bezel is lit: on a real cabinet's Super Nintendo hacks wheel (92 games), three games that showed only a black picture inside the bezel were saved as stills. `--crop 4:3` cut the bezel off but judged before cutting, and `--crop auto` kept it, since it dropped only black bars. Now `4:3` judges the 4:3 middle in the same ffmpeg run. `auto` also reads the take's darkest picture beside its brightest, and drops a band down both sides that is lit but never changes (with one above and below too, when that is what frames the game) when the rest is within 3 % of 4:3 or 16:9 (cut to exactly that shape) and looks like a game (a quarter of it changed, or it stayed dark); the narrower side's band comes off both sides, so a game's own still panel on one side stays in, and a handheld's artwork round its screen is left whole. A take `auto` cuts, bars or border, is read once more for the black and frozen checks on the part kept. `full` judges and keeps the whole screen, as before. Covered by new `tests/test_record_bezel.py`; [docs/generate-media.md](docs/generate-media.md) explains it.
+
 ## [3.6.0] - 2026-11-29
 
 Emulator settings and LEDBlinky release. New `boot-intros` turns console start-up logos on or off across emulators, `ledblinky profiles` reads keys from many more emulators, `update-db --game` adds only named games, and `fetch-media`, TheGamesDB, ScreenScraper and LaunchBox lookups get fixes.
