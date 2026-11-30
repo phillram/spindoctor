@@ -518,6 +518,12 @@ class WindowsPlatform:
     def press_keys(self, vks: list[int], hold_ms: int) -> None:
         self._w.press_keys(vks, hold_ms)
 
+    def click(self, x: int, y: int, hold_ms: int, right: bool = False) -> None:
+        self._w.click(x, y, hold_ms, right)
+
+    def client_rect(self, hwnd: int) -> Optional[tuple[int, int, int, int]]:
+        return self._w.client_rect(hwnd)
+
     def type_keys(self, vks: list[int]) -> None:
         self._w.type_keys(vks)
 
