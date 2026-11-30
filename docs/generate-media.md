@@ -166,7 +166,8 @@ becomes its video. A picture is black when 99.99% of it is dark, so a
 handheld's small screen on black, or a pinball's few lit LEDs, is not. A picture
 that changes nowhere for 2 seconds is standing still; a small change counts (a
 ball, a few LEDs), and a take that stands still most of the time makes a still
-instead, unless it's black.
+instead, unless it's black. Both are judged on the part of the picture that is
+kept (`--crop`, below), so a black game inside a lit bezel is black.
 
 Most arcade and console games show their own demo, and that is what gets
 recorded. Games that do nothing until someone plays (handheld electronic games,
@@ -212,7 +213,19 @@ that. The clip is H.264 Main with AAC, at most 640x480, at 30 frames a second.
 `--crop auto` drops black bars, read from the brightest picture of the whole
 take, so a score line or a row of LEDs on black stays in, and a tall game (a
 handheld's portrait screen, at least 60% of the height) or a wide one keeps its
-shape; `4:3` keeps the middle; `full` keeps the whole screen, bezel and all.
+shape. It also drops a still border, read from the brightest and darkest
+pictures: a band down both sides (and above and below too, when that is what
+frames the game) that is lit but never changes, like the console bezel
+RetroArch can draw beside a 4:3 game. It goes only when what is left is within
+3% of 4:3 or 16:9 (and is then cut to exactly that shape) and looks like a
+game: at least a quarter of it changed, or it stayed dark (a black game). The
+narrower side's band comes off both sides, so a game's own
+score panel that never changes on one side stays in, and a handheld's artwork
+round its screen, mostly lit and still, keeps everything. A take `auto` cuts is
+read a second time, for the black and frozen checks on the part kept. A game
+whose own picture stands still at both edges can hide the bezel from `auto`:
+for a wheel known to have one, `4:3` is surer. `4:3` keeps the middle, judged
+in the same run; `full` keeps the whole screen, bezel and all.
 `--screenshots` takes a still only. MAME writes `cfg\<game>.cfg` when a game closes: `--cleanup remove`
 takes such files out again (see [launch tests](workflows.md#launch-tests)).
 
