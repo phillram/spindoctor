@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **`generate-media record --skip-stills` records only games with nothing.** A still in the video's place doesn't count as a video, so `record` picked every game showing a still too (last), and there was no way to leave them out short of naming every other game with `--game`: on a real cabinet a hacks wheel planned 581 games where only 1 had nothing and 580 had a still. `--skip-stills` (the GUI's **Skip games with a still**) leaves those games out, and the dry run now says how many of its games only have a still. `--screenshots` is unchanged. [docs/generate-media.md](docs/generate-media.md#recording-games) has it.
+
 ## [3.6.0] - 2026-11-29
 
 Emulator settings and LEDBlinky release. New `boot-intros` turns console start-up logos on or off across emulators, `ledblinky profiles` reads keys from many more emulators, `update-db --game` adds only named games, and `fetch-media`, TheGamesDB, ScreenScraper and LaunchBox lookups get fixes.
