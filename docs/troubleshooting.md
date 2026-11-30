@@ -286,6 +286,17 @@ running and wrote its settings on exit. See [start-up logos](start-up-logos.md).
 - **Game works manually but test fails:** inspect its screenshot, RL log and
   selected emulator. Raise launch timeout for slow extraction; distinguish
   helper EXEs from the actual game using `test_helper_processes`.
+- **"RocketLauncher closed after N seconds, but Game.exe, which it started, is
+  still running":** RocketLauncher waited for a launcher, not the game: a
+  PCLauncher `Application` that is a script, a `.bat` or a program that starts
+  the game and quits. From HyperSpin the wheel comes back while the game keeps
+  running. Two seconds after RocketLauncher closes, SpinDoctor looks again for
+  what the launch started, including programs whose launcher has already
+  quit, and closes them; the game fails, and `generate-media record` saves
+  nothing. Set PCLauncher's `AppWaitExe` to the program named (or a
+  `FadeTitle` for its window), so RocketLauncher waits for the game. Older
+  versions said "Game didn't start" (or "Game closed by itself") and could
+  leave the game running through the rest of the run.
 - **False log/window error:** inspect first, then narrowly configure ignored
   log substrings/helper processes/error-window rules. Do not blanket-ignore errors.
 - **HyperSpin startup timeout:** check live `log.txt`, intro behavior and
