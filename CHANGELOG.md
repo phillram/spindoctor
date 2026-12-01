@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **`generate-media record` no longer turns a dark scene into a strip of the game.** `--crop auto` (the default) cropped a take to whatever lit up during it, and took a wide, short part for a wide game, so a game whose demo stayed dark apart from a score bar, or a picture off to one side, came out as that strip: on a real cabinet 14 of 580 recorded Casino stills, down to 640x86 for a game whose only lit part was its "POINTS 0000" bar. The black bars that scaling leaves are the same on both sides, so `auto` now drops only those, for videos and stills alike (`clips.centred_crop`): a dark band wider on one side is the game's own screen and stays. The narrower one goes, from both sides, only when the picture fills the take the other way and what is left is a whole screen (4:3, 3:4, 16:9, or two 4:3 screens side by side), so a game dark down one edge still loses just the screen's bars. Two-screen, stacked, vertical and handheld games, which sit in the middle, keep their crop. Covered by new `tests/test_record_crop_dark_strip.py`; [docs/generate-media.md](docs/generate-media.md) explains it.
+
 ## [3.6.0] - 2026-11-29
 
 Emulator settings and LEDBlinky release. New `boot-intros` turns console start-up logos on or off across emulators, `ledblinky profiles` reads keys from many more emulators, `update-db --game` adds only named games, and `fetch-media`, TheGamesDB, ScreenScraper and LaunchBox lookups get fixes.
