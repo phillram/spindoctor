@@ -741,16 +741,16 @@ def plan_menu_video(menu: WheelState, state: WheelState, games: Iterable[str] = 
 
 
 def make_menu_video(stage: Stage, job: MenuVideoJob, *, tools, seconds: float = clips.MONTAGE_PIECE,
-                    start: float = clips.MONTAGE_FROM) -> StageItem:
+                    start: float = clips.MONTAGE_FROM, size: tuple[int, int] = clips.CLIP_SIZE) -> StageItem:
     """Stage ``Media\\Main Menu\\Video\\<wheel>.mp4``, *seconds* of each clip of
-    *job* from *start* seconds in, one after another
+    *job* from *start* seconds in, one after another, at *size*
     (:meth:`clips.Tools.make_montage`). A job of one clip takes
     :data:`ONE_CLIP_PARTS` times as long of it (as much as the clip has)."""
     one = len(job.clips) == 1
     item = stage.new_item(MAIN_MENU, job.system, job.system, "video", "montage", media_stem(job.system), ".mp4",
                           f"{len(job.clips)} clip{'' if one else 's'}: " + ", ".join(job.titles))
     tools.make_montage(job.clips, stage.target(item), seconds=seconds * ONE_CLIP_PARTS if one else seconds,
-                       start=start)
+                       start=start, size=tuple(size))
     stage.add(item)
     return item
 

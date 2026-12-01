@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **`generate-media menu-video --size WIDTHxHEIGHT` sets the Main Menu video's size** (GUI: the 16:9 box beside Make Main Menu video, 1280x720). It was always 640x480, so 16:9 clips were letterboxed into a 4:3 frame. The blank Main Menu theme `theme-fill` installs stretches its video over the whole screen, so on a 16:9 screen that frame came out a third too wide, black bars and all. `--size 1280x720` fits it; the default stays 640x480 for console themes with a 4:3 video box.
+
 ## [3.6.0] - 2026-11-29
 
 Emulator settings and LEDBlinky release. New `boot-intros` turns console start-up logos on or off across emulators, `ledblinky profiles` reads keys from many more emulators, `update-db --game` adds only named games, and `fetch-media`, TheGamesDB, ScreenScraper and LaunchBox lookups get fixes.
