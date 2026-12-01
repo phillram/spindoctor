@@ -17,6 +17,11 @@ from spindoctor.media_scan import (
 )
 
 
+#: How a PNG picture starts: a file in a slot that holds no picture at all
+#: (spindoctor.mediafiles) is replaced like a stand-in, so real ones start so.
+PNG = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
+
+
 @pytest.fixture
 def isolated_config(config_home, monkeypatch):
     monkeypatch.setattr(media_scan_mod, "MANIFEST_DIR", config_home / "media_imports")
@@ -54,7 +59,7 @@ def _build_layout(tmp_path: Path) -> tuple[Config, Path]:
     # Pre-fill the Luigi wheel so it counts as a "replacement".
     luigi_slot = hs / "Media" / "nes" / "Images" / "Wheel"
     luigi_slot.mkdir(parents=True)
-    (luigi_slot / "Luigi.png").write_text("existing", encoding="utf-8")
+    (luigi_slot / "Luigi.png").write_bytes(PNG + b"existing")
 
     src = tmp_path / "source"
     (src / "Wheels").mkdir(parents=True)
@@ -191,13 +196,13 @@ def test_import_skips_existing_without_overwrite(isolated_config, tmp_path):
         Path(cfg.hyperspin_dir) / "Media" / "nes" / "Images" / "Wheel" / "Mario.png"
     )
     mario_slot.parent.mkdir(parents=True, exist_ok=True)
-    mario_slot.write_text("preexisting", encoding="utf-8")
+    mario_slot.write_bytes(PNG + b"preexisting")
 
     rep = match_to_database(files, "nes", cfg)
     # Without --overwrite (include_replacements=False) we don't touch them.
     result = import_media(rep, cfg, action="copy")
     # Pre-existing content should be untouched
-    assert mario_slot.read_text(encoding="utf-8") == "preexisting"
+    assert mario_slot.read_bytes() == PNG + b"preexisting"
     # Mario is now in replacement bucket, only Sonic should import
     assert len(result.imported) == 1
     assert result.imported[0][1].name == "Sonic.png"

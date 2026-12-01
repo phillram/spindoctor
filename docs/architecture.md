@@ -13,7 +13,7 @@ Pip console scripts and source wrappers call the same implementations.
 | Area | Main modules |
 |---|---|
 | Configuration/discovery | `config`, `database`, `rocketlauncher`, `rl_rom_paths` |
-| Inspection/integrity | `audit`, `health`, `self_doctor`, `fileinfo`, `verify`, `romheaders` |
+| Inspection/integrity | `audit`, `health`, `self_doctor`, `fileinfo`, `verify`, `romheaders`, `mediafiles` |
 | Metadata/media | `scraper`, `matcher`, `media`, `media_scan` |
 | Generated media | `genmedia` (gaps, staging, putting in), `titleart`, `clips`, `gamecapture`, `_loopback`, `placeholders` |
 | Editing/organization | `edit`, `mainmenu`, `wheel_start`, `organize`, `curate`, `misplaced` |

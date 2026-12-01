@@ -20,6 +20,9 @@ from spindoctor.config import save_config
 from tests.gametest_helpers import FakeWindows, GameBehaviour, build_cabinet
 
 MOVING = dict(seconds=35.0, width=1280, height=720, crop=(960, 720, 160, 0))
+#: How an MP4 video and a PNG picture start: what is put in must hold one (spindoctor.mediafiles).
+MP4 = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2"
+PNG = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
 
 
 class Desktop(FakeWindows):
@@ -112,12 +115,12 @@ class FakeTools:
     def make_clip(self, take, out, **kwargs):
         self.clips.append(kwargs)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(b"video")
+        out.write_bytes(MP4 + b"video")
         return out
 
     def make_still(self, take, out, **kwargs):
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(b"still")
+        out.write_bytes(PNG + b"still")
         return out
 
 
@@ -179,8 +182,8 @@ def test_only_games_missing_a_video_are_planned(tmp_path, home):
     cfg, _fake, _tools = _setup(tmp_path)
     video = cfg.media_dir / "NES" / "Video"
     video.mkdir(parents=True)
-    (video / "Alpha.mp4").write_bytes(b"real")
-    (video / "Bravo.png").write_bytes(b"still")
+    (video / "Alpha.mp4").write_bytes(MP4 + b"real")
+    (video / "Bravo.png").write_bytes(PNG + b"still")
     plan = _plan(cfg)
     assert [(g.game, bool(g.reason)) for g in plan.plan.games] == [
         ("Charlie", False), ("Missing", True), ("Bravo", False)]   # a still only: last
