@@ -538,6 +538,13 @@ class CaptureRunner(gametest.Runner):
             if lit is not None and lit < clips.NEARLY_BLACK:
                 return self._judged(result, gametest.FAIL,
                                     f"{NOTHING}: the picture was nearly black (only {lit:.1%} of it lit)")
+        if self.capture.video and not a.is_frozen:
+            # A loading icon on black is neither black (it is lit) nor frozen (it spins).
+            spot = self.tools.video_spot(take.video, crop=crop)
+            if spot is not None:
+                why = (f"the picture was nearly black (only {spot:.1%} of it ever lit, in one small spot)"
+                       if spot >= 0.0005 else "the picture was black")
+                return self._judged(result, gametest.FAIL, f"{NOTHING}: {why}")
         try:
             if self.capture.video and not a.is_frozen:
                 return self._judged(result, gametest.PASS, self._save_clip(item, title, stem, take, a, crop, size))

@@ -180,6 +180,18 @@ that changes nowhere for 2 seconds is standing still; a small change counts (a
 ball, a few LEDs), and a take that stands still most of the time makes a still
 instead, unless it's black.
 
+A nearly black video isn't saved either: "the picture was nearly black". That is
+a take in which nothing but a spot ever lit up: less than 5% of the picture,
+with nothing lit outside a box too small to be a game, such as a loading icon
+turning in a corner of a black screen (neither black, since the icon is lit,
+nor standing still, since it turns). The take is judged on everything it showed
+at any moment, cut as the clip would be, so a game's dark scenes are kept: one
+moment of a game can be a few words on black, but over a whole take a game
+lights up a box the size of a game, however little of it (a handheld's LEDs, a
+vector game's lines, words down the screen). `--settle`
+doesn't wait past such a loader, since it moves: give those games a longer
+`--wait`.
+
 Most arcade and console games show their own demo, and that is what gets
 recorded. Games that do nothing until someone plays (handheld electronic games,
 many computer games) need keys:
