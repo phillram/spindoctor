@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **`theme-fill` sizes each blank theme's video box to its video's shape, so 4:3 videos and stills no longer play a third too wide on a 16:9 screen.** The bundled blank theme's `<video>` box was the whole 1024×768 canvas with `forceaspect="both"`, which HyperSpin stretches to the screen: on a real 16:9 cabinet 530 of a Casino wheel's stills and three 4:3 Main Menu videos played 16:9. Each theme it writes now gets the largest box of its video's shape on HyperSpin's screen (`[Resolution]` in `Settings\Settings.ini`, or new `--screen WIDTHxHEIGHT`), centred: 768×768 for a 4:3 video on 1920×1080, 432×768 for a vertical arcade game, the whole canvas for 16:9. The shape is the one the file is shown at (MP4 track header, FLV `onMetaData`, PNG header), except that a frame at a TV's or monitor's own pixel grid (304×224, 320×200, 512×448, 720×480 and the like) counts as 4:3, but not on handheld and other own-screen wheels, matched by name (a Game Boy Advance at 3x is 720×480 too). Main Menu entries are judged by their own wheel's name. `--default` sizes `default.zip` to the shape most of the wheel's videos and stills share (25 read). When the screen or a video's size isn't known (AVI, MKV), the box fills the canvas as before, and a 16:9 video on a 16:9 screen still gets the bundled zip byte for byte. New `--refit` re-sizes blank themes an earlier run wrote (the bundled zip, unchanged but for its box) and never touches other themes. A 640×480 `menu-video` then needs no 16:9 remake for this theme. The new `video_box` module does the sizing; the output names each box. [docs/synthetic-wheel-media.md](docs/synthetic-wheel-media.md) explains it. Covered by new `tests/test_theme_fill_video_box.py`.
+
 ## [3.6.0] - 2026-11-29
 
 Emulator settings and LEDBlinky release. New `boot-intros` turns console start-up logos on or off across emulators, `ledblinky profiles` reads keys from many more emulators, `update-db --game` adds only named games, and `fetch-media`, TheGamesDB, ScreenScraper and LaunchBox lookups get fixes.

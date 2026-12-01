@@ -8582,7 +8582,7 @@ class _SpinDoctorGUI:
         fill_frame.pack(fill="x", pady=(4, 4))
         self._help_text(
             fill_frame,
-            text="Install blank themes to play videos full-screen. Fill missing game themes adds one per video; Fill console default theme provides the fallback. Existing themes are preserved. Turn on Apply changes to write.",
+            text="Install blank themes that play each video as large as the screen allows, in its own shape (sized for HyperSpin's [Resolution]). Fill missing game themes adds one per video; Fill console default theme provides the fallback. Existing themes are preserved. Turn on Apply changes to write.",
         ).pack(fill="x", padx=6, pady=(4, 4))
         fill_btns = self.ttk.Frame(fill_frame)
         fill_btns.pack(anchor="w", padx=6, pady=(0, 6))

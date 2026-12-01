@@ -12,6 +12,7 @@ from typing import Optional
 from ._compat import et_indent
 from .config import Config, get_rom_extensions, get_system_overrides
 from .mainmenu import _main_menu_path
+from . import video_box
 from ._utils import atomic_write_bytes
 from ._text import (
     read_editable_text,
@@ -1346,28 +1347,89 @@ def _database_game_names(hyperspin_dir: Path, system_name: str) -> Optional[set]
     return names
 
 
+#: What a Video folder can hold for a game, in the order one is picked for
+#: the shape of a wheel's default theme (a ``.png`` still is shown in the
+#: video box when a game has no video).
+_WHEEL_MEDIA_ORDER = (".mp4", ".flv", ".avi", ".mkv", ".png")
+
+
+def _plain_theme(
+    template: bytes,
+    box: "Optional[video_box.VideoBox]",
+    made: "dict[tuple[float, float], bytes]",
+) -> bytes:
+    """The plain theme zip with the video box *box*: *template* itself (the
+    bundled zip) when there's no box or it is the whole canvas.  *made*
+    keeps the copies already made, one per box."""
+    if box is None or box.whole:
+        return template
+    key = (box.w, box.h)
+    if key not in made:
+        made[key] = video_box.theme_with_box(template, box) or template
+    return made[key]
+
+
+def _existing_plain_theme(dest: Path, template: bytes) -> "Optional[bytes]":
+    """*dest*'s bytes when it is a plain theme an earlier ``theme-fill``
+    wrote (:func:`video_box.is_plain_theme`); None for any other theme.
+    A zip much bigger than the plain one (a real theme, with pictures)
+    isn't read."""
+    try:
+        if dest.stat().st_size > len(template) + 4096:
+            return None
+        data = dest.read_bytes()
+    except OSError:
+        return None
+    return data if video_box.is_plain_theme(data, template) else None
+
+
+def _write_plain_theme(src: Path, template: bytes, data: bytes, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if data == template:
+        shutil.copy2(src, dest)
+    else:
+        atomic_write_bytes(dest, data)
+
+
 def fill_missing_themes(
     hyperspin_dir: Path,
     system_name: str,
     *,
     dry_run: bool = False,
+    screen: "Optional[tuple[int, int]]" = None,
+    refit: bool = False,
+    boxes: "Optional[dict[str, video_box.VideoBox]]" = None,
 ) -> dict[str, str]:
     """Install a blank theme zip for every game that has a video but no theme.
 
     Walks ``Media/<system_name>/Video/`` for files with a recognised video
     extension, then checks ``Media/<system_name>/Themes/<game>.zip``.  When
-    the zip is absent the bundled ``assets/theme_blank.zip`` is copied in its
-    place so HyperSpin plays the video fullscreen with no other decoration.
-    Existing theme zips are never touched.  Only videos of games in the
-    wheel's database count: a Video folder also holds other files (an
-    ``.alt`` copy, a "(cine theme)" video) that HyperSpin never asks a theme
-    for.  With no readable database every video counts, as before.
+    the zip is absent the bundled ``assets/theme_blank.zip`` is written in
+    its place so HyperSpin plays the video with no other decoration.  Its
+    video box is sized to the video's shape on HyperSpin's screen: the
+    largest box of that shape on the 1024x768 canvas, centred, with
+    ``forceaspect="both"`` (:mod:`video_box`), so a 4:3 video on a 16:9
+    screen plays 4:3 with dark sides instead of a third too wide.  *screen*
+    is ``(width, height)``; None reads ``[Resolution]`` from HyperSpin's
+    ``Settings\\Settings.ini``.  When the screen or the video's size isn't
+    known (AVI, MKV) the box is the whole canvas, the bundled zip as it is.
+    Existing theme zips are never touched, except with *refit*: a plain
+    theme an earlier ``theme-fill`` wrote (the bundled zip, or a copy with
+    another box) whose box isn't its video's shape is written again.  Only
+    videos of games in the wheel's database count: a Video folder also
+    holds other files (an ``.alt`` copy, a "(cine theme)" video) that
+    HyperSpin never asks a theme for.  With no readable database every
+    video counts, as before.  *boxes*, when given, gets the
+    :class:`video_box.VideoBox` of each theme written (or to be written).
 
     Returns a mapping of ``{game_name: status}`` where *status* is one of:
 
     * ``"installed"`` — blank theme zip written.
-    * ``"skipped"`` — theme zip already exists.
+    * ``"skipped"`` — theme zip already exists (with *refit*: and isn't a
+      plain theme, or its box is already right or the video can't be read).
     * ``"dry_run"`` — would install but *dry_run* is True.
+    * ``"refitted"`` / ``"dry_run_refit"`` — a plain theme's box changed
+      (would change) to its video's shape.
     * ``"no_asset"`` — ``theme_blank.zip`` is missing from the package.
     * ``"not_a_game"`` — the video's name isn't a game in the database.
     """
@@ -1385,6 +1447,10 @@ def fill_missing_themes(
     if not video_dir.is_dir():
         return {}
 
+    if screen is None:
+        screen = video_box.screen_size(hyperspin_dir)
+    template = src.read_bytes()
+    made: "dict[tuple[float, float], bytes]" = {}
     games = _database_game_names(hyperspin_dir, system_name)
     results: dict[str, str] = {}
     for video_file in sorted(video_dir.iterdir()):
@@ -1394,15 +1460,48 @@ def fill_missing_themes(
         dest = themes_dir / f"{game_name}.zip"
         if games is not None and game_name.casefold() not in games:
             results[game_name] = "not_a_game"
-        elif dest.exists():
+            continue
+        old = None
+        if dest.exists():
+            old = _existing_plain_theme(dest, template) if refit else None
+            if old is None:
+                results[game_name] = "skipped"
+                continue
+        box = video_box.box_for(video_box.media_shape(video_file, system_name), screen)
+        data = _plain_theme(template, box, made)
+        if old is not None and (box is None or video_box.same_theme(data, old)):
             results[game_name] = "skipped"
-        elif dry_run:
-            results[game_name] = "dry_run"
-        else:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dest)
-            results[game_name] = "installed"
+            continue
+        if boxes is not None and box is not None:
+            boxes[game_name] = box
+        if dry_run:
+            results[game_name] = "dry_run" if old is None else "dry_run_refit"
+            continue
+        _write_plain_theme(src, template, data, dest)
+        results[game_name] = "installed" if old is None else "refitted"
     return results
+
+
+def _wheel_media(hyperspin_dir: Path, system_name: str) -> "list[Path]":
+    """One video or still per game in ``Media/<system_name>/Video`` (a
+    video before a ``.png``), only games in the wheel's database when it
+    can be read."""
+    folder = hyperspin_dir / "Media" / system_name / "Video"
+    picked: "dict[str, Path]" = {}
+    try:
+        files = sorted(folder.iterdir())
+    except OSError:
+        return []
+    rank = {ext: n for n, ext in enumerate(_WHEEL_MEDIA_ORDER)}
+    for path in files:
+        ext = path.suffix.lower()
+        if ext not in rank or not path.is_file():
+            continue
+        key = path.stem.casefold()
+        if key not in picked or rank[ext] < rank[picked[key].suffix.lower()]:
+            picked[key] = path
+    games = _database_game_names(hyperspin_dir, system_name)
+    return [p for key, p in picked.items() if games is None or key in games]
 
 
 def fill_default_theme(
@@ -1410,15 +1509,23 @@ def fill_default_theme(
     system_name: str,
     *,
     dry_run: bool = False,
+    screen: "Optional[tuple[int, int]]" = None,
+    refit: bool = False,
+    boxes: "Optional[dict[str, video_box.VideoBox]]" = None,
 ) -> str:
     """Install a blank console-level ``default.zip`` theme when one is absent.
 
     Scans ``Media/<system_name>/Themes/`` for ``default.zip`` and, when it is
-    missing, copies the bundled ``assets/theme_blank.zip`` into place.  HyperSpin
+    missing, writes the bundled ``assets/theme_blank.zip`` into place.  HyperSpin
     falls back to ``default.zip`` for any game in the system that has no theme of
-    its own, so this gives the whole console a full-screen video/background theme
-    in one file instead of one zip per game.  An existing ``default.zip`` is
-    never overwritten.
+    its own, so this gives the whole console a video/background theme in one
+    file instead of one zip per game.  Its video box is sized, as in
+    :func:`fill_missing_themes`, to the shape most of the wheel's videos and
+    stills share (up to :data:`video_box.WHEEL_SAMPLE` read); the whole
+    canvas when the wheel has none yet or the screen isn't known.  An
+    existing ``default.zip`` is never overwritten, except with *refit* when
+    it is a plain theme an earlier ``theme-fill`` wrote.  *boxes*, when
+    given, gets ``{"default": VideoBox}``.
 
     Complements :func:`fill_missing_themes`, which writes a per-game
     ``<game>.zip`` for every video.
@@ -1428,19 +1535,37 @@ def fill_default_theme(
     * ``"installed"`` — blank ``default.zip`` written.
     * ``"skipped"`` — ``default.zip`` already exists.
     * ``"dry_run"`` — would install but *dry_run* is True.
+    * ``"refitted"`` / ``"dry_run_refit"`` — a plain ``default.zip``'s box
+      changed (would change) to the videos' shape.
     * ``"no_asset"`` — ``theme_blank.zip`` is missing from the package.
     """
     dest = hyperspin_dir / "Media" / system_name / "Themes" / "default.zip"
-    if dest.exists():
+    if dest.exists() and not refit:
         return "skipped"
     src = Path(__file__).parent / "assets" / "theme_blank.zip"
     if not src.exists():
-        return "no_asset"
+        return "skipped" if dest.exists() else "no_asset"
+    template = src.read_bytes()
+    old = None
+    if dest.exists():
+        old = _existing_plain_theme(dest, template)
+        if old is None:
+            return "skipped"
+    if screen is None:
+        screen = video_box.screen_size(hyperspin_dir)
+    box = None
+    if screen:
+        shape, read = video_box.wheel_shape(_wheel_media(hyperspin_dir, system_name), system_name)
+        box = video_box.box_for(shape, screen, read)
+    data = _plain_theme(template, box, {})
+    if old is not None and (box is None or video_box.same_theme(data, old)):
+        return "skipped"
+    if boxes is not None and box is not None:
+        boxes["default"] = box
     if dry_run:
-        return "dry_run"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(src, dest)
-    return "installed"
+        return "dry_run" if old is None else "dry_run_refit"
+    _write_plain_theme(src, template, data, dest)
+    return "installed" if old is None else "refitted"
 
 
 # ─── HyperSpin Main Menu XML ──────────────────────────────────────────────────
