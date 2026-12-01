@@ -123,6 +123,9 @@ class FakeTools:
     def still_lit(self, take, crop=None):
         return 0.3      # a lit picture
 
+    def video_spot(self, take, crop=None):
+        return None     # more than a spot lit up
+
 
 class FakeSound:
     made: list = []

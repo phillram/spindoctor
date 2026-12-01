@@ -8143,9 +8143,9 @@ def generate_media_record(systems, games, count, seconds, wait, settle, minutes,
 
     Takes over the screen. Each game is launched through RocketLauncher, runs
     --wait seconds, is recorded once its picture moves (a still once it isn't
-    black or nearly black), and is closed. A black or frozen picture, or
-    another window in front, is never saved as the video. Play statistics are
-    put back after every game.
+    black or nearly black), and is closed. A black, nearly black or frozen
+    picture, or another window in front, is never saved as the video. Play
+    statistics are put back after every game.
 
     Won't start while HyperSpin or a game is open, or until nobody has used
     the PC for 15 seconds. Any key, control-panel button or mouse click stops
