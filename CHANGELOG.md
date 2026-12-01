@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Videos that play black in HyperSpin, with their sound, are fixed as they come in, and new `check-videos` fixes the ones already there.** HyperSpin's player shows an H.264 video black when its header sets `constraint_set5`, a flag that was reserved in older H.264. On a real cabinet 13 of 26,400 videos did (ScreenScraper clips of PlayStation Vita and Commodore 64 games; Adventures of Mana and Angry Birds Trilogy were black on screen), and the same files with only that flag cleared played. `fetch-media`, `media-add`, `media-scan --apply` and `generate-media put-in` now clear it with ffmpeg's `h264_metadata` filter as a video comes in: the streams are copied, nothing is re-encoded, and the video is replaced only when the copy reads clear and has the same streams, frames and length; when ffmpeg is missing or fails, the video is kept with a warning. `check-videos -s WHEEL` or `--all` lists such videos already in HyperSpin's media, reading a few header bytes (no ffmpeg); `--apply` fixes them, keeping each original, and `--undo --apply` puts them back. `doctor` names them ("Black videos"). `constraint_set4` alone plays, so it is left alone.
+
 ## [3.6.0] - 2026-11-29
 
 Emulator settings and LEDBlinky release. New `boot-intros` turns console start-up logos on or off across emulators, `ledblinky profiles` reads keys from many more emulators, `update-db --game` adds only named games, and `fetch-media`, TheGamesDB, ScreenScraper and LaunchBox lookups get fixes.

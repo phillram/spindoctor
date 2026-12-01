@@ -163,6 +163,7 @@ command-specific, not universal guarantees.
 | XML/INI edits with a `.bak` | Inspect `backup sidecar --help`, or restore a reviewed backup |
 | Migration | `migrate --undo latest` or a manifest path, with `--apply` to commit |
 | Curation archive | `curate --undo --apply` (latest supported archive run) |
+| Black-video fix | `check-videos --undo --apply` (the originals of the last fix) |
 | Media import | `media-scan --undo --apply` |
 | Generated media | `generate-media undo --apply` (the last batch put in) |
 | Batch edit / rename / clone | Owning command's `--undo <manifest>` and Apply gate |
