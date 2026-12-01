@@ -13238,6 +13238,7 @@ class _SpinDoctorGUI:
         self._gm_put_all_btn = self.ttk.Button(row, command=self._gm_put_in_all)
         self._gm_put_all_btn.pack(side="left", padx=(6, 0))
         self.ttk.Button(row, text="Undo last", command=self._gm_undo).pack(side="left", padx=6)
+        self.ttk.Button(row, text="Undo these games", command=self._gm_undo_games).pack(side="left")
         self._gm_putin_var = self.tk.BooleanVar(value=False)
         self.ttk.Checkbutton(box, text="Put each new batch in when it's made (pictures, recordings, placeholders, Main Menu videos)",
                              variable=self._gm_putin_var).pack(anchor="w", padx=6)
@@ -13249,7 +13250,9 @@ class _SpinDoctorGUI:
             box,
             text="All waiting: every batch not put in yet, at once. Each game gets the best file of them all "
                  "(real media over a drawn title or placeholder, a video over a still, then the newest), "
-                 "so the order batches were made in doesn't matter. Undo last takes them all out again.",
+                 "so the order batches were made in doesn't matter. Undo last takes them all out again. "
+                 "Undo these games takes out only the system's games named in Game names above, from "
+                 "whichever put-in brought them; the rest stays in.",
         ).pack(fill="x", padx=6, pady=(0, 4))
 
         self._gm_stage_names: list[str] = []
@@ -13706,6 +13709,19 @@ class _SpinDoctorGUI:
 
     def _gm_undo(self) -> None:
         self._gm_run(["undo"])
+
+    def _gm_undo_games(self) -> None:
+        """``undo --system --game``: the games named above, from any put-in."""
+        system = self._gm_system_var.get().strip()
+        names = [name.strip() for name in self._gm_games_var.get().split("|") if name.strip()]
+        if not system or self._gm_all_var.get() or not names:
+            self._flash_validation("Pick one system in the sidebar and type the games to take out in "
+                                   "Game names.")
+            return
+        args = ["undo", "--system", system]
+        for name in names:
+            args += ["--game", name]
+        self._gm_run(args)
 
     # ── Tools tab (Custom wheels + Install wheel helpers) ─────────────────────
 

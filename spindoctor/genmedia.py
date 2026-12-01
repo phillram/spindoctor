@@ -1009,6 +1009,220 @@ def undo_put_in(manifest_dir: Optional[Path] = None) -> Optional[tuple[Path, dic
     return manifest, summary
 
 
+def gone_files(data: dict) -> list[tuple[Path, bool]]:
+    """The files a put-in's record (*data*, an import manifest) lists that are
+    no longer there, taken out by hand: ``(path, whether undo brings back a
+    file it replaced)``.  Undo has nothing to take out there."""
+    pending = set(data.get("pending") or [])
+    out = []
+    for entry in data.get("imports") or []:
+        if not isinstance(entry, dict) or not entry.get("dest") or entry["dest"] in pending:
+            continue
+        dest = Path(entry["dest"])
+        if entry.get("action", "copy") in ("copy", "link") and not (dest.exists() or dest.is_symlink()):
+            out.append((dest, bool(entry.get("backup"))))
+    return out
+
+
+# ─── taking single games back out ─────────────────────────────────────────────
+
+@dataclass
+class PutInFile:
+    """One file a put-in copied into HyperSpin's media, from that put-in's
+    import manifest."""
+    manifest: Path
+    entry: dict
+    when: str = ""      # when it was put in, as the manifest says
+    title: str = ""     # the game's title when it was staged
+    batch: str = ""     # the staged batch it came from, while that is still there
+    later: str = ""     # a newer import (not a put-in) that put another file in its place: its manifest
+
+    @property
+    def system(self) -> str:
+        return str(self.entry.get("system") or "")
+
+    @property
+    def game(self) -> str:
+        return str(self.entry.get("game") or "")
+
+    @property
+    def dest(self) -> Path:
+        return Path(self.entry["dest"])
+
+    @property
+    def backup(self) -> Optional[Path]:
+        """The file it replaced, kept for undo."""
+        return Path(self.entry["backup"]) if self.entry.get("backup") else None
+
+    @property
+    def gone(self) -> bool:
+        return not (self.dest.exists() or self.dest.is_symlink())
+
+    def matches(self, pattern: str) -> bool:
+        """Whether *pattern* (* and ? wildcards, any case) names its game or title."""
+        pattern = pattern.strip().lower()
+        return any(fnmatch.fnmatchcase(text.lower(), pattern) for text in (self.game, self.title or self.game))
+
+
+def _when(stamp: str) -> str:
+    try:
+        return datetime.strptime(stamp, "%Y%m%d_%H%M%S").strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        return stamp
+
+
+class _StagedTitles:
+    """Each staged file's batch and game title, read from the batch's
+    ``stage.json`` once per batch.  The manifest keeps only the game's name."""
+
+    def __init__(self):
+        self.batches: dict[Path, dict[str, str]] = {}
+
+    def find(self, src: str) -> tuple[str, str]:
+        """``(title, batch name)``, or empty ones once the batch is gone."""
+        path = Path(src)
+        # Staged files lie in <batch>\Media\<system>\Video or ...\Images\Wheel.
+        for folder in list(path.parents)[3:5]:
+            if folder not in self.batches and (folder / STAGE_FILE).is_file():
+                try:
+                    stage = Stage.load(folder)
+                except GenMediaError:
+                    continue
+                self.batches[folder] = {item.file.lower(): item.title for item in stage.items}
+            if folder in self.batches:
+                rel = path.relative_to(folder).as_posix().lower()
+                return self.batches[folder].get(rel, ""), folder.name
+        return "", ""
+
+
+def find_put_in_files(systems: Iterable[str], games: Iterable[str],
+                      manifest_dir: Optional[Path] = None) -> list[PutInFile]:
+    """The files put in for *games* (names or titles, * and ? wildcards) of
+    *systems*, from any put-in that is still in, newest put-in first.
+
+    Each place counts once, with the file there now: the newest put-in that
+    filled it.  An older put-in's file for the same place isn't listed;
+    taking the newer one out brings it back.  A place a later import (not a
+    put-in) filled is listed with :attr:`PutInFile.later` set, and is left
+    alone."""
+    from .media_scan import list_manifests
+
+    wanted = {s.strip().lower() for s in systems if s.strip()}
+    patterns = [p.strip().lower() for p in games if p.strip()]
+    if not wanted or not patterns:
+        return []
+    newer: dict[str, tuple[str, bool]] = {}     # place -> (manifest, whether a put-in) of the newest import
+    titles = _StagedTitles()
+    out: list[PutInFile] = []
+    for path in reversed(list_manifests(manifest_dir)):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        ours = str(data.get("label", "")).startswith("generate-media")
+        when = _when(str(data.get("timestamp") or ""))
+        for entry in reversed(data.get("imports") or []):
+            if not isinstance(entry, dict) or not entry.get("dest"):
+                continue
+            place = os.path.normcase(os.path.normpath(str(entry["dest"])))
+            later = newer.get(place)
+            newer.setdefault(place, (path.name, ours))
+            if not ours or str(entry.get("system") or "").lower() not in wanted:
+                continue
+            if later is not None and later[1]:
+                continue    # a newer put-in filled it: that one is listed
+            title, batch = titles.find(str(entry.get("src") or ""))
+            found = PutInFile(path, entry, when, title, batch, later=later[0] if later else "")
+            if any(found.matches(p) for p in patterns):
+                out.append(found)
+    return out
+
+
+def undo_put_in_files(files: Iterable[PutInFile]) -> dict:
+    """Take *files* (from :func:`find_put_in_files`) out of HyperSpin's media
+    again and bring back what each replaced.  Each leaves its put-in's
+    manifest, so a later undo of that whole put-in doesn't touch its place
+    again; a manifest left with nothing in it goes.  A file that is already
+    gone (taken out by hand) only leaves the manifest; one a later import
+    replaced is left alone.
+
+    Returns ``{"reverted": n, "restored": [path], "gone": [path], "left":
+    [PutInFile], "errors": [text]}``.  The staged files stay, and the batches
+    stay put in: ``put-in BATCH --game GAME`` puts one back."""
+    from .media_scan import undo_import
+
+    summary: dict = {"reverted": 0, "restored": [], "gone": [], "left": [], "errors": []}
+    by_manifest: dict[Path, list[PutInFile]] = {}
+    for f in files:
+        if f.later:
+            summary["left"].append(f)
+        else:
+            by_manifest.setdefault(f.manifest, []).append(f)
+    for manifest, group in by_manifest.items():
+        try:
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            summary["errors"].append(f"Couldn't read the undo record {manifest.name}: {exc}")
+            continue
+        wanted = {str(f.entry["dest"]) for f in group}
+        entries = [e for e in data.get("imports") or [] if isinstance(e, dict) and e.get("dest") in wanted]
+        if not entries:
+            continue
+        gone = {str(dest) for dest, _replaced in gone_files({**data, "imports": entries})}
+        # The one undo every import has, on a record of only these entries.  It
+        # isn't named import-*, so no undo ever lists it.
+        part = manifest.with_name("undo-" + manifest.name)
+        try:
+            checkpoint(part, {**data, "imports": entries,
+                              "pending": [d for d in data.get("pending") or [] if d in wanted]})
+        except OSError as exc:
+            summary["errors"].append(f"Couldn't write {part.name}: {exc}")
+            continue
+        result = undo_import(part)
+        summary["errors"] += result["errors"]
+        left: set[str] = set()
+        if part.exists():   # what it couldn't undo stays listed in it
+            try:
+                left = {str(e.get("dest")) for e in json.loads(part.read_text(encoding="utf-8")).get("imports", [])}
+            except (OSError, ValueError, AttributeError):
+                left = set(wanted)
+            try:
+                part.unlink()
+            except OSError:
+                pass
+        done = [e for e in entries if e["dest"] not in left]
+        if not done:
+            continue
+        summary["reverted"] += len(done)
+        summary["gone"] += [Path(e["dest"]) for e in done if e["dest"] in gone]
+        summary["restored"] += [Path(e["dest"]) for e in done if e.get("backup")]
+        out = {e["dest"] for e in done}
+        data["imports"] = [e for e in data.get("imports") or [] if not (isinstance(e, dict) and e.get("dest") in out)]
+        data["pending"] = [d for d in data.get("pending") or [] if d not in out]
+        try:
+            if data["imports"]:
+                checkpoint(manifest, data)
+            else:
+                manifest.unlink()
+        except OSError as exc:
+            # The files are out but the manifest still lists them: a later undo
+            # finds them gone and restores the same backups, so keep those.
+            summary["errors"].append(f"Couldn't update the undo record {manifest.name}: {exc}")
+            continue
+        for entry in done:
+            if entry.get("backup"):
+                try:
+                    Path(entry["backup"]).unlink()
+                except OSError:
+                    pass
+        backup_dir = manifest.with_suffix(".files")
+        if not data["imports"] and backup_dir.is_dir():
+            shutil.rmtree(backup_dir, ignore_errors=True)
+    return summary
+
+
 # ─── taking stand-ins out ─────────────────────────────────────────────────────
 
 def standin_folders(config: Config, systems: Iterable[str]) -> list[tuple[str, Path]]:

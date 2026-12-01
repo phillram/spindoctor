@@ -4672,6 +4672,22 @@ def test_generate_media_placeholders(monkeypatch):
     assert _genmedia_args(app) == ["undo", "--apply"]
 
 
+def test_generate_media_undoes_only_the_games_named(monkeypatch):
+    app = _genmedia_logic_app(monkeypatch)
+    app._gm_undo_games()            # no game names
+    app._gm_games_var.set("Bug Out | Mad*")
+    app._gm_all_var.set(True)
+    app._gm_undo_games()            # not one system
+    assert app._flash_validation.call_count == 2
+    app._run_cli.assert_not_called()
+    app._gm_all_var.set(False)
+    app._gm_undo_games()
+    assert _genmedia_args(app) == ["undo", "--system", "NES", "--game", "Bug Out", "--game", "Mad*"]
+    app._global_apply_var.set(True)
+    app._gm_undo_games()
+    assert _genmedia_args(app)[-1] == "--apply"
+
+
 def test_generate_media_batches_waiting_come_first(monkeypatch, tmp_path):
     from spindoctor import genmedia
     from spindoctor.config import Config

@@ -126,7 +126,8 @@ an interrupted run. Leave the cabinet alone while tests run.
 
 Show what a wheel is missing; draw wheel pictures, record videos or screenshots
 from the games, and make "No video found" placeholders; then look at the batch,
-put it in, or undo the last one. With Apply on, **Record games** asks first and
+put it in, or undo the last one (**Undo these games**: only the games typed in
+Game names, from any put-in). With Apply on, **Record games** asks first and
 takes over the screen. Works without internet.
 [Guide](generate-media.md).
 
