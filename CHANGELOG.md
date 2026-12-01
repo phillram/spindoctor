@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **`generate-media record --screenshots` waits `--settle` for a picture.** `--settle` was ignored for stills: the wait for a picture that isn't black and moves ran only for videos, so a still was taken right after `--wait` whatever `--settle` said (a run at `--wait 20 --settle 100` spent the same 32-35 seconds on each game as one at the default 40). A still now waits up to `--settle` for a picture that isn't black or nearly black; it needn't move, so a title screen that stands still isn't held up. A still that is nearly black even then (less than 0.5% of it lit: a few letters on black) isn't saved, with the reason "the picture was nearly black"; a game's own screen of a few words, or a handheld's LCD on black, is more than that and is kept. `--settle 0` takes the still at once, as before. The `--settle` help, the plan and the GUI's "Then for a picture" say so; a loader or notice that shows a picture still needs a longer `--wait`.
+
 ## [3.6.0] - 2026-11-29
 
 Emulator settings and LEDBlinky release. New `boot-intros` turns console start-up logos on or off across emulators, `ledblinky profiles` reads keys from many more emulators, `update-db --game` adds only named games, and `fetch-media`, TheGamesDB, ScreenScraper and LaunchBox lookups get fixes.

@@ -8103,7 +8103,9 @@ def generate_media_wheel(systems, all_systems, games, style, font, colors, effec
 @click.option("--wait", type=click.IntRange(1, 600), default=20, show_default=True,
               help="Seconds a game runs before recording may start.")
 @click.option("--settle", type=click.IntRange(0, 600), default=40, show_default=True,
-              help="Seconds more to wait for a moving picture before recording anyway (0 = record at once).")
+              help="Seconds more to wait for a moving picture before recording anyway (0 = record at once). "
+                   "With --screenshots, for a picture that isn't black or nearly black (it needn't move); "
+                   "a still that is nearly black even then isn't saved (0 = take it at once, as it is).")
 @click.option("--minutes", type=click.IntRange(0), default=30, show_default=True,
               help="Start no new game after this many minutes (0 = no limit). --resume carries on.")
 @click.option("--screenshots", is_flag=True, help="Take a still picture only, for games with no video and no still.")
@@ -8140,9 +8142,10 @@ def generate_media_record(systems, games, count, seconds, wait, settle, minutes,
     """Launch games and record the videos (or stills) a wheel is missing.
 
     Takes over the screen. Each game is launched through RocketLauncher, runs
-    --wait seconds, is recorded once its picture moves, and is closed. A
-    black or frozen picture, or another window in front, is never saved as
-    the video. Play statistics are put back after every game.
+    --wait seconds, is recorded once its picture moves (a still once it isn't
+    black or nearly black), and is closed. A black or frozen picture, or
+    another window in front, is never saved as the video. Play statistics are
+    put back after every game.
 
     Won't start while HyperSpin or a game is open, or until nobody has used
     the PC for 15 seconds. Any key, control-panel button or mouse click stops
@@ -8225,6 +8228,9 @@ def generate_media_record(systems, games, count, seconds, wait, settle, minutes,
     limit = (f" It stops after {capture.minutes} minutes; --resume carries on."
              if capture.minutes and left * capture.per_game() > capture.minutes * 60 else "")
     console.print(f"That takes over the screen for about {need}.{limit}")
+    if not capture.video and capture.settle:
+        console.print(f"[dim]A game whose picture is still black or nearly black after --wait gets up to "
+                      f"{capture.settle} s more (--settle).[/dim]")
     if not apply_changes:
         _print_dry_run(False, "Nothing was launched.")
         return
