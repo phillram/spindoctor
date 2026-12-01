@@ -216,6 +216,19 @@ shape; `4:3` keeps the middle; `full` keeps the whole screen, bezel and all.
 `--screenshots` takes a still only. MAME writes `cfg\<game>.cfg` when a game closes: `--cleanup remove`
 takes such files out again (see [launch tests](workflows.md#launch-tests)).
 
+The black bars that scaling leaves are the same on both sides, and `auto`
+drops only those. A dark band wider on one side than the other is part of the
+game's own screen that stayed dark all through the take: a dark scene whose
+only lit part was a score bar at the top, or a picture off to one side. That
+way the whole screen is kept, not a strip of it. The narrower band goes, from
+both sides, only when the picture fills the take the other way and what is
+left is a whole screen (4:3, 3:4, 16:9, or two 4:3 screens side by side): then
+it was the screen's bar, and a game whose own edge stays dark on one side
+loses only that. Two-screen, stacked, vertical and handheld games sit in the
+middle, so they keep their shape. A dark scene whose lit part happens to sit
+in the middle can still be taken for the game's screen; record such a game
+again with `--crop 4:3` or `full`.
+
 Stills go into the video folder, where HyperSpin shows them in the video's
 place. Artwork slots hold boxes, cartridges or discs depending on the theme, so
 nothing is put there.
