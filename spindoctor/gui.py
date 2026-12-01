@@ -13142,7 +13142,7 @@ class _SpinDoctorGUI:
         for label, var, low, high in (("Games at most", self._gm_count_var, 1, 100000),
                                       ("Seconds", self._gm_seconds_var, 5, 600),
                                       ("Wait first", self._gm_wait_var, 1, 600),
-                                      ("Then for movement", self._gm_settle_var, 0, 600),
+                                      ("Then for a picture", self._gm_settle_var, 0, 600),
                                       ("Stop after minutes (0 = don't)", self._gm_minutes_var, 0, 10000)):
             self.ttk.Label(row, text=label).pack(side="left")
             self.ttk.Spinbox(row, from_=low, to=high, width=6, textvariable=var).pack(side="left", padx=(4, 12))
@@ -13574,7 +13574,7 @@ class _SpinDoctorGUI:
                 ("--count", self._gm_count_var, "Games at most", 1, 100000),
                 ("--seconds", self._gm_seconds_var, "Seconds", 5, 600),
                 ("--wait", self._gm_wait_var, "Wait first", 1, 600),
-                ("--settle", self._gm_settle_var, "Then for movement", 0, 600),
+                ("--settle", self._gm_settle_var, "Then for a picture", 0, 600),
                 ("--minutes", self._gm_minutes_var, "Stop after minutes", 0, 10000)):
             text = var.get().strip()
             if not text.isdigit() or not low <= int(text) <= high:
