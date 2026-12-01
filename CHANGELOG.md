@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **`generate-media undo --system WHEEL --game GAME` takes out only those games' files, from any put-in still in.** `undo` could only take out the whole last put-in, so one bad take found afterwards meant undoing every file that went in with it (and every later put-in first, when it wasn't the last), or moving the file out by hand, which the put-in's undo record never heard of. On a real cabinet, 4 of 211 recordings put in by one `put-in --all` per wheel were bad (an error screen, a near-black clip, two first-run menus), on 3 wheels, and `undo` could reach only the last wheel's whole run of 47. Now `--game` (by name or title, `*` and `?`, repeatable) finds each game's file in whichever put-in brought it, the newest for each place, takes it out and brings back the file it replaced. It leaves that put-in's record, so a later `undo` of the rest doesn't touch the place again; a record left empty goes. A place another import filled since is left alone, and without `--apply` it only lists the files. The take stays in its batch: `put-in BATCH --game GAME --apply` puts it back. The GUI's Generate Media page gets **Undo these games** for the games typed in Game names. A whole `undo` now also names files already taken out by hand and carries on; it used to count them as undone without a word.
+
 ## [3.6.0] - 2026-11-29
 
 Emulator settings and LEDBlinky release. New `boot-intros` turns console start-up logos on or off across emulators, `ledblinky profiles` reads keys from many more emulators, `update-db --game` adds only named games, and `fetch-media`, TheGamesDB, ScreenScraper and LaunchBox lookups get fixes.
