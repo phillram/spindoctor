@@ -4388,6 +4388,15 @@ def test_generate_media_puts_each_batch_in_when_asked(monkeypatch):
     assert "--put-in" not in _genmedia_args(app)                     # a dry run puts nothing in
 
 
+def test_generate_media_menu_video_16_9(monkeypatch):
+    app = _genmedia_logic_app(monkeypatch, apply=True)
+    app._gm_menu_video()
+    assert _genmedia_args(app) == ["menu-video", "--system", "NES", "--apply"]          # 640x480, as before
+    app._gm_menu_wide_var = _Value(True)
+    app._gm_menu_video()
+    assert _genmedia_args(app) == ["menu-video", "--system", "NES", "--size", "1280x720", "--apply"]
+
+
 def test_generate_media_replaces_existing_media_when_asked(monkeypatch):
     app = _genmedia_logic_app(monkeypatch, apply=True)
     app._gm_overwrite_var = _Value(True)

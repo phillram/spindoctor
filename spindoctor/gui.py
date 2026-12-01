@@ -13192,9 +13192,13 @@ class _SpinDoctorGUI:
                         command=self._test_stop_after_game).pack(side="left")
         self._gm_menu_btn = self.ttk.Button(row, command=self._gm_menu_video)
         self._gm_menu_btn.pack(side="left", padx=(18, 0))
+        self._gm_menu_wide_var = self.tk.BooleanVar(value=False)
+        self.ttk.Checkbutton(row, text="16:9", variable=self._gm_menu_wide_var).pack(side="left", padx=6)
         self._help_text(
             box, text="Main Menu video: a few seconds of 8 of the wheel's own videos, one after another, "
-                      "for the wheel on the Main Menu. Put its recordings in first.",
+                      "for the wheel on the Main Menu. Put its recordings in first. 16:9 makes it 1280x720 "
+                      "(not 640x480), for a Main Menu theme whose video fills the screen, like the blank one "
+                      "Theme Fill installs.",
         ).pack(fill="x", padx=6, pady=(0, 4))
 
         box = self.ttk.LabelFrame(frame, text="4. Placeholders for games with no video and no picture")
@@ -13636,7 +13640,8 @@ class _SpinDoctorGUI:
     def _gm_menu_video(self) -> None:
         args = self._gm_selection()
         if args is not None:
-            self._gm_run(["menu-video"] + args)
+            wide = getattr(self, "_gm_menu_wide_var", None)
+            self._gm_run(["menu-video"] + args + (["--size", "1280x720"] if wide is not None and wide.get() else []))
 
     def _gm_placeholders(self) -> None:
         args = self._gm_selection()
