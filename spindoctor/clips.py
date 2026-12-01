@@ -457,6 +457,44 @@ def still_look_command(ffmpeg: str, take: Path, out: Path, *, crop=None,
             "-vf", ",".join(filters), "-frames:v", "1", "-f", "rawvideo", str(out)]
 
 
+# A video is nearly black when all that lit up at any moment of its take is a
+# spot: less than this share of the part kept, with nothing lit outside a box
+# too small to be a game (see plausible_crop).  A loading icon in a corner is
+# (1.4%, in a box 11% x 19% of the picture).  The take's brightest picture is
+# judged, not its moments: one moment of a game is often a few words on black,
+# but over a take a game lights up a box a game fills, however little of it (a
+# handheld's LEDs 2.8%, Spacewar's lines 3.2%).
+SPOT = 0.05
+
+
+def lit_spot(pixels: bytes, size: tuple[int, int] = LOOK_SIZE) -> Optional[float]:
+    """How much of the RGB picture *pixels* (*size*) is lit (:func:`lit_share`)
+    when that is only a spot: less than :data:`SPOT`, with nothing lit outside
+    a box too small to be a game.  None when more of it is lit."""
+    share = lit_share(pixels)
+    if share >= SPOT:
+        return None
+    w, h = size
+    box = content_box(w, h, bytes(map(max, pixels[0::3], pixels[1::3], pixels[2::3])))
+    if box is not None and plausible_crop(box[2] - box[0], box[3] - box[1], w, h):
+        return None
+    return share
+
+
+def video_look_command(ffmpeg: str, take: Path, out: Path, *, crop=None,
+                       size: tuple[int, int] = LOOK_SIZE) -> list[str]:
+    """The take's brightest picture, cut as :func:`clip_command` cuts it,
+    small, as raw RGB: each pixel's brightest colour at any moment, 4 frames a
+    second (``lagfun`` with no decay, on the red, green and blue planes).  What
+    :func:`lit_spot` judges a video on."""
+    filters = ["fps=4"]
+    if crop:
+        filters.append("crop={}:{}:{}:{}".format(*crop))
+    filters += [f"scale={size[0]}:{size[1]}:flags=area", "format=gbrp", "lagfun=decay=1", "format=rgb24"]
+    return [ffmpeg, "-y", "-hide_banner", "-nostdin", "-loglevel", "error", "-i", str(take),
+            "-vf", ",".join(filters), "-an", "-update", "1", "-f", "image2", "-c:v", "rawvideo", str(out)]
+
+
 def card_clip_command(ffmpeg: str, card: Path, out: Path,
                       seconds: int = PLACEHOLDER_SECONDS) -> list[str]:
     """A still card as an MP4.  No B-frames: with a picture that never changes
@@ -693,6 +731,26 @@ class Tools:
             pass
         w, h = LOOK_SIZE
         return lit_share(data) if len(data) == w * h * 3 else None
+
+    def video_spot(self, take: Path, crop=None) -> Optional[float]:
+        """How much of the clip :meth:`make_clip` makes of *take* with *crop*
+        ever lit up, when that is only a spot (:func:`lit_spot` of its
+        brightest picture); None when more lit up, or ffmpeg can't say."""
+        self.methods()      # reads the filter list once
+        if " lagfun " not in (self._filters or ""):
+            return None
+        look = take.with_name(take.stem + ".brightest.rgb")
+        try:
+            done = self._run(video_look_command(self.ffmpeg, take, look, crop=crop), 180)
+            data = look.read_bytes() if done.returncode == 0 else b""
+        except (ClipError, OSError):
+            data = b""
+        try:
+            look.unlink()
+        except OSError:
+            pass
+        w, h = LOOK_SIZE
+        return lit_spot(data) if len(data) == w * h * 3 else None
 
     def make_card_clip(self, card: Path, out: Path) -> Path:
         return self._make(card_clip_command(self.ffmpeg, card, out), out, 60)
