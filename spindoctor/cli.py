@@ -418,7 +418,8 @@ def config_set(key: str, value: str):
       test_skip_intro_video     true | false (default true): skip HyperSpin's intro
       test_cleanup              report | remove | off (default report): files the
                                 test's games create
-      test_cleanup_skip         Folders the cleanup leaves alone (relative to hyperspin_dir)
+      test_cleanup_skip         Folders the cleanup leaves alone (relative to hyperspin_dir);
+                                HyperSpin's Media and Databases always are
     """
     config = _cfg()
     if not hasattr(config, key) or key in (

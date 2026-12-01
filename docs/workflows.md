@@ -129,6 +129,8 @@ Reports are in `~/.spindoctor/tests/<run>/report.html`, with CSV/JSON and logs.
 RocketLauncher statistics are backed up and restored after each game.
 `--cleanup report` lists new files (default); `remove` backs up and removes
 eligible new files, never pre-existing ones; `off` disables tracking.
+HyperSpin's `Media` and `Databases` are never looked in: games don't write
+there, and another program may add wheel media or lists during a run.
 Use **Stop after this game** for a clean end. After a crash/forced stop, run
 `spindoctor test --recover`; ranked-wheel rebuilds refuse unfinished runs.
 

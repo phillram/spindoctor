@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **The file cleanup of `spindoctor test` and `generate-media record` never looks in HyperSpin's `Media` and `Databases`.** On a real cabinet another program copied about 60 videos into `Media\Apple II\Video` while a recording run launched a game, and the cleanup listed them all as files that game created. With `test_cleanup = remove` it would have backed up and deleted another program's new wheel media in the middle of the run. No game writes into those two folders, so they are now left out whatever `test_cleanup_skip` says: a list saved by an older version, which replaces the default list, gets the protection too, and so does the recovery of a run an older version started. They are found as the config's own `media_dir` and `databases_dir`, also in the resolved form the cleanup watches. Covered by new `tests/test_gametest_cleanup_hyperspin_folders.py`.
+
 ## [3.6.0] - 2026-11-29
 
 Emulator settings and LEDBlinky release. New `boot-intros` turns console start-up logos on or off across emulators, `ledblinky profiles` reads keys from many more emulators, `update-db --game` adds only named games, and `fetch-media`, TheGamesDB, ScreenScraper and LaunchBox lookups get fixes.
