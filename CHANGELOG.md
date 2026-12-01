@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **`doctor` "Theme video shape" judges every `forceaspect`, the Main Menu, stills in Video slots and pictures at a console's own pixel grid.** It judged only boxes with `forceaspect="both"`, but HyperSpin 1.5 fills the `<video>` box with `"none"` and `"horizontal"` too, and with no `forceaspect` it keeps each clip's own shape on the 1024×768 canvas, which a 16:9 screen then draws a third wider, whatever the box (both seen on screen); other values aren't judged. It skipped the Main Menu (`Media/Main Menu/Themes/<wheel>.zip` against `Media/Main Menu/Video/<wheel>`) and the `.png` stills HyperSpin shows in the same box when a game has no video. It took a file's frame as the clip's shape, so a 320×200 computer screen or a 304×224 arcade snap, both made for a 4:3 screen, looked 16:10 or wider: such pixel grids, and any 224-line picture 240 to 384 wide, now count as 4:3 (3:4 upright), and `introvideo.video_frame_size` applies a pixel shape an MP4 gives only in its sample entry (a `pasp` box, else the H.264 picture's `aspect_ratio_idc`), so 1280×720 clips with 3:4 pixels read as the 4:3 they are. It read the first `Theme.xml` in a theme zip, not the one at the root that HyperSpin reads. And it warned only at 1.3x, which let a DS clip a quarter too tall pass: now 10% or more out of shape warns, 5-9% is listed as INFO, and the fix names the largest box of the videos' shape inside the current one. On a cabinet whose old 4:3 themes use `forceaspect="none"`, the check had passed over 16,000 games and 51 Main Menu entries out of shape. Diagnosis only. Covered by `tests/test_doctor_theme_video_shape.py`.
+
 ## [3.6.0] - 2026-11-29
 
 Emulator settings and LEDBlinky release. New `boot-intros` turns console start-up logos on or off across emulators, `ledblinky profiles` reads keys from many more emulators, `update-db --game` adds only named games, and `fetch-media`, TheGamesDB, ScreenScraper and LaunchBox lookups get fixes.
