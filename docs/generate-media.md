@@ -179,6 +179,17 @@ many computer games) need keys:
 - Join keys with `+` to hold them together, in either option: `--press 6:Left+R`
   presses Start while Left is held, which Coleco's Head to Head games need to
   begin.
+- A key can also be a click in the game's window, in either option and in a
+  keys file: `Click@X%,Y%` clicks X percent across and Y percent down its
+  inside (the primary screen if no game window is found), `RightClick@X%,Y%`
+  with the right button (Vita3K's rear touch pad). Emulators of touch-screen
+  handhelds (melonDS, RetroArch's melonDS DS core, Azahar, Vita3K) take it
+  for a tap of the stylus, so a game waiting on "Touch to start", a profile
+  or a language screen gets going. With a DS's touch screen below the top
+  one, `--press 25:Click@50%,75%` taps its middle, and
+  `--play "A B Click@50%,70%"` keeps tapping it while the game is played.
+  After each click the mouse pointer goes back where it was, so it isn't left
+  over the picture. The % signs may be left out (a `.bat` file needs that).
 - `--keys-file handheld-keys.txt` gives games their own keys, so one run can
   record a whole wheel of games that each start differently. One game per line:
   its name or title (`*` and `?` work; quote a title with spaces), then
@@ -200,11 +211,12 @@ many computer games) need keys:
   keeps the file's keys; the GUI's field is "Games' own keys (file)".
 
 Use the keys the games are set to (the control panel's, on a cabinet). The
-recorder's own key presses don't stop the run; arrow, Home, End, Page Up/Down,
-Insert and Delete reach the game as those keys, not the number pad's. Keys that
-quit or pause the game don't belong in `--play`. Games like Simon end at the
-first wrong key: give them Start in `--play` too, so a new game starts often.
-`--settle 3` keeps such runs short, since the game starts moving once played.
+recorder's own key presses and clicks don't stop the run; arrow, Home, End,
+Page Up/Down, Insert and Delete reach the game as those keys, not the number
+pad's. Keys that quit or pause the game don't belong in `--play`. Games like
+Simon end at the first wrong key: give them Start in `--play` too, so a new game
+starts often. `--settle 3` keeps such runs short, since the game starts moving
+once played.
 
 Sound is the PC's own output, through Windows' loopback, brought to about
 -20 dB. Without a usable sound device the clip is silent; `--no-sound` asks for

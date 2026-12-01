@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **`generate-media record` can click in the game's window: `--press 30:Click@50%,75%`, `--play "A Click@50%,70%"`.** `--press`, `--play` and keys files took only keys, so touch-screen games (DS, DSi, 3DS, PS Vita under emulators that take a mouse click for a stylus tap) stayed on "Touch to start", profile or language screens and became stills: on a real cabinet 4 of 6 DS games did. `Click@X%,Y%` clicks X percent across and Y percent down the inside (client area) of the game's front window, or the primary screen when there is none, and `RightClick@X%,Y%` uses the right button; the % signs may be left out. The click is sent with `SendInput` (move, button down, held like a key, up), so the run's input watcher still doesn't take it for a person, and the mouse pointer goes back where it was after each click. A malformed click is refused before anything launches, and the GUI's "Keys after it opens" field keeps a click's comma. [docs/generate-media.md](docs/generate-media.md#recording-games) has a DS example. Covered by `tests/test_record_press_click.py`.
+
 ## [3.6.0] - 2026-11-29
 
 Emulator settings and LEDBlinky release. New `boot-intros` turns console start-up logos on or off across emulators, `ledblinky profiles` reads keys from many more emulators, `update-db --game` adds only named games, and `fetch-media`, TheGamesDB, ScreenScraper and LaunchBox lookups get fixes.
