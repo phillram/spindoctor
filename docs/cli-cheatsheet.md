@@ -79,6 +79,7 @@ spindoctor generate-config
 spindoctor theme-scan --keyword controller
 spindoctor theme-apply D:\Packs\Buttons
 spindoctor theme-fill --system MAME --default
+spindoctor theme-fill --all --refit
 ```
 
 `--auto-best` accepts ambiguous provider matches. Use per-game overrides for

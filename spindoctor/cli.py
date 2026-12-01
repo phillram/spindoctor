@@ -4823,6 +4823,16 @@ def theme_pack_create(output_dir, target):
               help="Fill the console-level Themes/default.zip instead of a "
                    "per-game zip. Installs one blank fallback theme for the "
                    "whole system when default.zip is absent.")
+@click.option("--screen", "screen_size", default=None, metavar="WIDTHxHEIGHT",
+              callback=lambda _ctx, _param, value: _parse_screen_size(value),
+              help="The screen HyperSpin is shown on, to size each video "
+                   "box for (e.g. 1920x1080). Default: [Resolution] Width "
+                   "and Height in HyperSpin's Settings\\Settings.ini.")
+@click.option("--refit", is_flag=True,
+              help="Also re-size the video box of plain themes an earlier "
+                   "theme-fill wrote (the bundled zip, unchanged but for "
+                   "its box) to their video's shape. Other themes are "
+                   "never touched.")
 @click.option("--apply", is_flag=True,
               help="Write the blank theme zips. Without this flag the "
                    "command lists what would be installed (dry-run).")
@@ -4830,20 +4840,32 @@ def theme_pack_create(output_dir, target):
               help="With --all, also print the per-game table for each "
                    "system. Otherwise print the full destination path for "
                    "each theme zip installed or that would be installed.")
-def theme_fill(system, all_systems, default_theme, apply, verbose):
+def theme_fill(system, all_systems, default_theme, screen_size, refit, apply, verbose):
     """Install a blank theme zip for every game that has a video but no theme.
 
     \b
     Walks Media/<SYSTEM>/Video/ and for each video file that has no matching
-    Media/<SYSTEM>/Themes/<game>.zip copies the bundled theme_blank.zip
-    (background image + full-screen video overlay) into place.  Existing
-    theme zips are never overwritten.
+    Media/<SYSTEM>/Themes/<game>.zip writes the bundled theme_blank.zip
+    (background image + video) into place.  Existing theme zips are never
+    overwritten.
+
+    \b
+    HyperSpin stretches a theme's 1024x768 canvas to the screen, so each
+    theme's video box is sized to its video's shape on the screen: the
+    largest box of that shape, centred, with forceaspect="both".  A 4:3
+    video on a 16:9 screen plays 4:3 with dark sides, not a third too wide.
+    A frame at a TV's or monitor's own pixel grid (320x224, 320x200,
+    512x448, 720x480) counts as 4:3, except on handheld wheels.  The
+    screen is HyperSpin's [Resolution] (or --screen); when it isn't known,
+    or a video's size can't be read (AVI, MKV), the box fills the canvas.
+    --refit re-sizes the box of plain themes an earlier theme-fill wrote.
 
     \b
     With --default the command instead fills the console-level
     Media/<SYSTEM>/Themes/default.zip — HyperSpin's fallback theme for any
     game in the system without a theme of its own — writing one blank zip per
-    console rather than one per game. An existing default.zip is left alone.
+    console rather than one per game, its box the shape most of the wheel's
+    videos and stills share. An existing default.zip is left alone.
 
     \b
     Without --apply the command is a dry-run: it lists what would be installed
@@ -4860,6 +4882,8 @@ def theme_fill(system, all_systems, default_theme, apply, verbose):
       spindoctor theme-fill --system MAME --default --apply
       spindoctor theme-fill --all --default --apply
       spindoctor theme-fill --all --verbose
+      spindoctor theme-fill --system "Main Menu" --refit --apply
+      spindoctor theme-fill --system Casino --default --screen 1920x1080
     """
     from pathlib import Path
     from .rocketlauncher import (
@@ -4867,6 +4891,7 @@ def theme_fill(system, all_systems, default_theme, apply, verbose):
         fill_default_theme,
         fill_missing_themes,
     )
+    from .video_box import screen_size as hyperspin_screen, shape_text
 
     if not system and not all_systems:
         console.print("[red]Provide --system SYSTEM or --all.[/red]")
@@ -4882,64 +4907,111 @@ def theme_fill(system, all_systems, default_theme, apply, verbose):
         raise SystemExit(1)
     hs_path = Path(hs_dir)
 
+    screen = screen_size or hyperspin_screen(hs_path)
+    if screen:
+        source = "--screen" if screen_size else "HyperSpin's Settings.ini, \\[Resolution]"
+        console.print(f"Video boxes: each video's own shape on the {screen[0]}x{screen[1]} screen ({source}).")
+    else:
+        console.print("[yellow]Screen size unknown[/yellow] (no \\[Resolution] Width / Height in HyperSpin's "
+                      "Settings\\Settings.ini): video boxes fill the whole canvas, so videos of another "
+                      "shape than the screen play out of shape. Pass [cyan]--screen WIDTHxHEIGHT[/cyan].")
+
     _STATUS_COLOUR = {"installed": "green", "dry_run": "cyan", "skipped": "dim", "no_asset": "red",
-                      "not_a_game": "yellow"}
+                      "not_a_game": "yellow", "refitted": "green", "dry_run_refit": "cyan"}
 
     def _not_games(results: dict[str, str]) -> str:
         n = sum(1 for s in results.values() if s == "not_a_game")
         return f", {n} video(s) of no game on the wheel left out" if n else ""
+
+    def _refits(results: dict[str, str]) -> str:
+        n = sum(1 for s in results.values() if s in ("refitted", "dry_run_refit"))
+        return f", {n} {'re-sized' if apply else 'would be re-sized'}" if n else ""
+
+    def _box_text(box) -> str:
+        if box is None:
+            return "the whole canvas" + (" (size not read)" if screen else "")
+        return (f"{shape_text(box.shape)} box {box.w:g}x{box.h:g}"
+                + (" (the whole canvas)" if box.whole else ""))
+
+    def _box_counts(results: dict[str, str], boxes: dict) -> str:
+        written = [g for g, s in results.items() if s in ("installed", "dry_run", "refitted", "dry_run_refit")]
+        if not written:
+            return ""
+        counts: dict[str, int] = {}
+        for game in written:
+            box = boxes.get(game)
+            key = shape_text(box.shape) if box else "size not read (whole canvas)"
+            counts[key] = counts.get(key, 0) + 1
+        return "; video boxes: " + ", ".join(f"{n} {k}" for k, n in sorted(counts.items(), key=lambda kv: -kv[1]))
 
     # ── Console-level default.zip mode ────────────────────────────────────────
     if default_theme:
         _DEFAULT_MSG = {
             "installed": "[green]installed[/green]",
             "dry_run":   "[cyan]would install[/cyan]",
+            "refitted":  "[green]video box re-sized[/green]",
+            "dry_run_refit": "[cyan]would re-size its video box[/cyan]",
             "skipped":   "[dim]already present[/dim]",
             "no_asset":  "[red]theme_blank.zip missing from package[/red]",
         }
+
+        def _default_line(status: str, box) -> str:
+            line = _DEFAULT_MSG.get(status, status)
+            if status in ("installed", "dry_run", "refitted", "dry_run_refit"):
+                if box is not None:
+                    line += f", {_box_text(box)} (the usual shape of {box.read} video(s) or still(s) read)"
+                else:
+                    line += ", the whole canvas" + (" (no video or still read)" if screen else "")
+            return line
+
         if all_systems:
             mm_path = hs_path / "Databases" / "Main Menu" / "Main Menu.xml"
             systems = _read_main_menu_systems(mm_path)
             if not systems:
                 console.print(f"[yellow]No systems found in[/yellow] [cyan]{mm_path}[/cyan]")
                 return
-            installed_n = would_n = skipped_n = 0
+            installed_n = would_n = skipped_n = refit_n = 0
             for sys_name in systems:
-                status = fill_default_theme(hs_path, sys_name, dry_run=not apply)
-                console.print(f"  [bold]{sys_name}[/bold]: {_DEFAULT_MSG.get(status, status)}")
+                boxes: dict = {}
+                status = fill_default_theme(hs_path, sys_name, dry_run=not apply, screen=screen, refit=refit,
+                                            boxes=boxes)
+                console.print(f"  [bold]{sys_name}[/bold]: {_default_line(status, boxes.get('default'))}")
                 if verbose:
                     dest = hs_path / "Media" / sys_name / "Themes" / "default.zip"
                     console.print(f"      [dim]{dest}[/dim]")
                 installed_n += status == "installed"
                 would_n     += status == "dry_run"
                 skipped_n   += status == "skipped"
+                refit_n     += status in ("refitted", "dry_run_refit")
+            refit_text = f", {refit_n} {'re-sized' if apply else 'would be re-sized'}" if refit_n else ""
             console.print()
             if apply:
                 console.print(
                     f"[green]✓[/green] Default theme: {installed_n} installed, "
-                    f"{skipped_n} already present."
+                    f"{skipped_n} already present{refit_text}."
                 )
             else:
                 console.print(
                     f"[dim]Dry-run:[/dim] {would_n} default theme(s) would be installed "
-                    f"across {len(systems)} system(s). Pass [cyan]--apply[/cyan] to write."
+                    f"across {len(systems)} system(s){refit_text}. Pass [cyan]--apply[/cyan] to write."
                 )
             return
 
         # Single system
-        status = fill_default_theme(hs_path, system, dry_run=not apply)
-        console.print(f"[bold]{system}[/bold] default.zip: {_DEFAULT_MSG.get(status, status)}")
+        boxes = {}
+        status = fill_default_theme(hs_path, system, dry_run=not apply, screen=screen, refit=refit, boxes=boxes)
+        console.print(f"[bold]{system}[/bold] default.zip: {_default_line(status, boxes.get('default'))}")
         if verbose:
             dest = hs_path / "Media" / system / "Themes" / "default.zip"
             console.print(f"  [dim]{dest}[/dim]")
-        if status == "dry_run":
+        if status in ("dry_run", "dry_run_refit"):
             console.print("Pass [cyan]--apply[/cyan] to write.")
         return
 
-    def _run_one(sys_name: str) -> dict[str, str]:
-        return fill_missing_themes(hs_path, sys_name, dry_run=not apply)
+    def _run_one(sys_name: str, boxes: dict) -> dict[str, str]:
+        return fill_missing_themes(hs_path, sys_name, dry_run=not apply, screen=screen, refit=refit, boxes=boxes)
 
-    def _print_system(sys_name: str, results: dict[str, str]) -> None:
+    def _print_system(sys_name: str, results: dict[str, str], boxes: dict) -> None:
         would_install = sum(1 for s in results.values() if s == "dry_run")
         installed_n = sum(1 for s in results.values() if s == "installed")
         skipped_n = sum(1 for s in results.values() if s == "skipped")
@@ -4948,16 +5020,17 @@ def theme_fill(system, all_systems, default_theme, apply, verbose):
             return
         if apply:
             console.print(f"  [bold]{sys_name}[/bold]: {installed_n} installed, {skipped_n} already present"
-                          f"{_not_games(results)}")
+                          f"{_refits(results)}{_not_games(results)}{_box_counts(results, boxes)}")
         else:
             console.print(
                 f"  [bold]{sys_name}[/bold]: {would_install} would install, {skipped_n} already present"
-                f"{_not_games(results)}"
+                f"{_refits(results)}{_not_games(results)}{_box_counts(results, boxes)}"
             )
         if verbose:
             for game, status in sorted(results.items()):
                 colour = _STATUS_COLOUR.get(status, "white")
-                console.print(f"      [dim]·[/dim] {game}: [{colour}]{status}[/{colour}]")
+                box = f", {_box_text(boxes.get(game))}" if game in boxes else ""
+                console.print(f"      [dim]·[/dim] {game}: [{colour}]{status}[/{colour}]{box}")
 
     if all_systems:
         mm_path = hs_path / "Databases" / "Main Menu" / "Main Menu.xml"
@@ -4965,25 +5038,30 @@ def theme_fill(system, all_systems, default_theme, apply, verbose):
         if not systems:
             console.print(f"[yellow]No systems found in[/yellow] [cyan]{mm_path}[/cyan]")
             return
-        total_installed = total_would = total_skipped = 0
+        total_installed = total_would = total_skipped = total_refit = 0
         for sys_name in systems:
-            results = _run_one(sys_name)
-            _print_system(sys_name, results)
+            boxes = {}
+            results = _run_one(sys_name, boxes)
+            _print_system(sys_name, results, boxes)
             total_installed += sum(1 for s in results.values() if s == "installed")
             total_would     += sum(1 for s in results.values() if s == "dry_run")
             total_skipped   += sum(1 for s in results.values() if s == "skipped")
+            total_refit     += sum(1 for s in results.values() if s in ("refitted", "dry_run_refit"))
+        refit_text = f", {total_refit} {'re-sized' if apply else 'would be re-sized'}" if total_refit else ""
         console.print()
         if apply:
-            console.print(f"[green]✓[/green] Total: {total_installed} installed, {total_skipped} already present.")
+            console.print(f"[green]✓[/green] Total: {total_installed} installed, {total_skipped} already present"
+                          f"{refit_text}.")
         else:
             console.print(
-                f"[dim]Dry-run:[/dim] {total_would} would install across {len(systems)} system(s). "
+                f"[dim]Dry-run:[/dim] {total_would} would install across {len(systems)} system(s){refit_text}. "
                 f"Pass [cyan]--apply[/cyan] to write."
             )
         return
 
     # Single system
-    results = _run_one(system)
+    boxes = {}
+    results = _run_one(system, boxes)
     if not results:
         console.print(
             f"[yellow]No video files found[/yellow] in "
@@ -4994,9 +5072,11 @@ def theme_fill(system, all_systems, default_theme, apply, verbose):
     tbl = Table(show_header=True, header_style="bold")
     tbl.add_column("Game")
     tbl.add_column("Status")
+    tbl.add_column("Video box")
     for game, status in sorted(results.items()):
         colour = _STATUS_COLOUR.get(status, "white")
-        tbl.add_row(game, f"[{colour}]{status}[/{colour}]")
+        box = _box_text(boxes.get(game)) if status in ("installed", "dry_run", "refitted", "dry_run_refit") else ""
+        tbl.add_row(game, f"[{colour}]{status}[/{colour}]", box)
     console.print(tbl)
     if verbose:
         for game in sorted(results):
@@ -5008,12 +5088,24 @@ def theme_fill(system, all_systems, default_theme, apply, verbose):
     skipped_n = sum(1 for s in results.values() if s == "skipped")
     if apply:
         console.print(f"\n[green]✓[/green] {installed_n} theme(s) installed, {skipped_n} already present"
-                      f"{_not_games(results)}.")
+                      f"{_refits(results)}{_not_games(results)}{_box_counts(results, boxes)}.")
     else:
         console.print(
             f"\n[dim]Dry-run:[/dim] {would_install} theme(s) would be installed, "
-            f"{skipped_n} already present{_not_games(results)}. Pass [cyan]--apply[/cyan] to write."
+            f"{skipped_n} already present{_refits(results)}{_not_games(results)}{_box_counts(results, boxes)}. "
+            f"Pass [cyan]--apply[/cyan] to write."
         )
+
+
+def _parse_screen_size(value: "Optional[str]") -> "Optional[tuple[int, int]]":
+    """``--screen WIDTHxHEIGHT`` as ``(width, height)``; None when not given.
+    A usage error (exit 2) for anything else."""
+    if value is None:
+        return None
+    m = re.fullmatch(r"\s*(\d{2,5})\s*[xX]\s*(\d{2,5})\s*", value)
+    if not m or not int(m.group(1)) or not int(m.group(2)):
+        raise click.BadParameter(f"{value!r} isn't WIDTHxHEIGHT, e.g. 1920x1080", param_hint="'--screen'")
+    return int(m.group(1)), int(m.group(2))
 
 
 def _resolve_tools_output_dir(add_to_system: str, rl_dir: "Path") -> "Path":
