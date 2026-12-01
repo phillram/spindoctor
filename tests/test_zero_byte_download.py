@@ -139,7 +139,7 @@ def test_import_media_skips_real_existing_target_without_overwrite(tmp_path):
     target_dir = tmp_path / "dest"
     target_dir.mkdir()
     target = target_dir / "Zelda.png"
-    target.write_bytes(b"\x89PNG existing content")  # real file
+    target.write_bytes(b"\x89PNG\r\n\x1a\n existing content")  # real file
 
     sm = _make_scan_match(src, target)
     sm.bucket = "matched"
