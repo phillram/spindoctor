@@ -8603,15 +8603,31 @@ def _gen_put_in_all(config, systems, games, stage_dir, verbose, apply_changes, o
 
 
 @generate_media_group.command("undo")
+@click.option("--system", "-s", "systems", multiple=True,
+              help="With --game: the wheel whose games' files go. Repeatable.")
+@click.option("--game", "-g", "games", multiple=True,
+              help="Take out only these games' files, from whichever put-in brought them (the newest for each "
+                   "place), not the whole last put-in: by name or title (* and ? wildcards). Repeatable; "
+                   "needs --system.")
 @click.option("--apply", "apply_changes", is_flag=True, help="Undo it. Without it, only say what would be undone.")
-def generate_media_undo(apply_changes):
-    """Take the last batch that was put in out of HyperSpin's media again.
+def generate_media_undo(systems, games, apply_changes):
+    """Take the last put-in, or only some games' files, out of HyperSpin's media again.
 
     Files it replaced come back. The staged files stay, so the batch can be
-    put in again.
+    put in again. With --system and --game only those games' files go, from
+    any put-in still in; the rest of each put-in stays in, and undoing it
+    later leaves those games alone. Files already taken out by hand are
+    named, and only their record goes.
     """
     from . import genmedia
 
+    if bool(systems) != bool(games):
+        err_console.print("[red]Give the wheel (--system) and the games (--game) together, or neither to "
+                          "take out the whole last put-in.[/red]")
+        sys.exit(2)
+    if games:
+        _gen_undo_games(systems, games, apply_changes)
+        return
     manifest = genmedia.last_put_in()
     if manifest is None:
         console.print("Nothing to undo: no generated media has been put in.")
@@ -8619,6 +8635,14 @@ def generate_media_undo(apply_changes):
     data = json.loads(manifest.read_text(encoding="utf-8"))
     console.print(f"{len(data.get('imports', []))} file(s) put in {escape(str(data.get('timestamp', '')))} "
                   f"from {escape(Path(data.get('source_dir') or '').name)}")
+    gone = genmedia.gone_files(data)
+    if gone:
+        one = len(gone) == 1
+        console.print(f"[yellow]{len(gone)} of them {'is' if one else 'are'} no longer there (taken out by "
+                      f"hand?): undo only drops {'its' if one else 'their'} record.[/yellow]")
+        for dest, replaced in gone:
+            note = " [dim](the file it replaced comes back)[/dim]" if replaced else ""
+            console.print(f"  [yellow]already gone:[/yellow] {escape(str(dest))}{note}")
     if not apply_changes:
         _print_dry_run(False, "Nothing was undone.")
         return
@@ -8628,6 +8652,50 @@ def generate_media_undo(apply_changes):
         err_console.print(f"  [red]{escape(line)}[/red]")
     if summary["errors"]:
         sys.exit(1)
+
+
+def _gen_undo_games(systems, games, apply_changes) -> None:
+    """``undo --system --game``: those games' files, from any put-in."""
+    from . import genmedia
+
+    files = genmedia.find_put_in_files(systems, games)
+    wheels = " / ".join(systems)
+    for pattern in games:
+        if not any(f.matches(pattern) for f in files):
+            console.print(f"[yellow]No file put in for {escape(pattern)} on {escape(wheels)}.[/yellow]")
+    if not files:
+        console.print("Nothing to undo for those games.")
+        return
+    console.print(f"{len(files)} file(s) put in for those games:")
+    for f in files:
+        if f.later:
+            what = f"left alone: a later import ({f.later}) put another file there"
+        elif f.gone:
+            what = "already gone (taken out by hand?): only its record goes"
+        else:
+            what = "taken out"
+        if f.backup is not None and not f.later:
+            what += ", and the file it replaced comes back"
+        source = f" from {f.batch}" if f.batch else ""
+        console.print(f"  {escape(f.system)} > {escape(f.title or f.game)}  {escape(str(f.dest))}  "
+                      f"[dim](put in {escape(f.when + source)}: {escape(what)})[/dim]")
+    if not apply_changes:
+        _print_dry_run(False, "Nothing was undone.")
+        return
+    summary = genmedia.undo_put_in_files(files)
+    console.print(f"[green]{summary['reverted']} file(s) undone.[/green]")
+    for dest in summary["gone"]:
+        console.print(f"  [yellow]already gone:[/yellow] {escape(str(dest))}; its record is dropped")
+    for f in summary["left"]:
+        console.print(f"  [yellow]left alone:[/yellow] {escape(str(f.dest))}: a later import ({escape(f.later)}) "
+                      "put another file there")
+    for line in summary["errors"]:
+        err_console.print(f"  [red]{escape(line)}[/red]")
+    if summary["errors"]:
+        sys.exit(1)
+    if summary["reverted"]:
+        console.print("The staged files stay in their batches: [cyan]spindoctor generate-media put-in BATCH "
+                      "--game GAME --apply[/cyan] puts one back.")
 
 
 # ─── update-db ────────────────────────────────────────────────────────────────

@@ -164,7 +164,7 @@ command-specific, not universal guarantees.
 | Migration | `migrate --undo latest` or a manifest path, with `--apply` to commit |
 | Curation archive | `curate --undo --apply` (latest supported archive run) |
 | Media import | `media-scan --undo --apply` |
-| Generated media | `generate-media undo --apply` (the last batch put in) |
+| Generated media | `generate-media undo --apply` (the last batch put in); `undo --system WHEEL --game GAME --apply` (only those games' files, from any put-in) |
 | Batch edit / rename / clone | Owning command's `--undo <manifest>` and Apply gate |
 | Misplaced / restructure | Owning command's undo; manifests live in the ROM tree |
 | Theme swap | `theme-apply --undo latest` |
