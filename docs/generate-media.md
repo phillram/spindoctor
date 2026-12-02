@@ -161,6 +161,18 @@ While it runs, leave the PC alone. Any key, control-panel button or mouse click
 stops it and closes the game; so do **Stop**, **Stop after this game** and
 Ctrl+C. Game pads are not watched.
 
+It also stops after `--stop-after-failures` games (5) in a row that didn't
+start: RocketLauncher closed or showed an error, or nothing opened, before any
+picture. That is almost always the emulator or its module failing for every
+game (a missing BIOS, a file the emulator downloads on a game's first start
+while the PC is offline, a broken setting), and the run would otherwise go
+through every game left with nothing to show. It says what RocketLauncher said
+about the last one: start one of those games by hand to see what goes wrong,
+fix that, and `--resume` carries on. Only games that never opened count; a
+game that opened starts the count again, whatever came of it (a black picture,
+a still only, a game that closed by itself). `--stop-after-failures 0` never
+stops; the GUI's runs use the default.
+
 A black or frozen picture, or another window in front of the game, never
 becomes its video. A picture is black when 99.99% of it is dark, so a
 handheld's small screen on black, or a pinball's few lit LEDs, is not. A picture

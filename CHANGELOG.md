@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **`generate-media record` stops after games in a row that didn't start, instead of trying every game left.** When the emulator fails for every game (a missing BIOS, a file it downloads on a game's first start while the PC is offline, a broken module), each game ended in "Game didn't start: RocketLauncher closed after 46 seconds" and the run went on: one run spent 2.5 hours on 175 such games with nothing to show. After 5 games in a row that never opened (RocketLauncher closed or showed an error, nothing opened, a crash) the run now stops after the game it is at, as a stop request does, and says why: "5 games in a row didn't start, so the emulator may not be starting any game", what RocketLauncher said about the last one, and to start one by hand and fix that first. `--resume` carries on. A game that opened starts the count again, whatever came of it: a black picture, a still only or a game that closed by itself doesn't count. New `--stop-after-failures N` sets how many (default 5, 0 = never); a resumed run keeps its own.
+- **A `generate-media record` run that stopped early before it made anything can be carried on.** It said `--resume` carries on, then deleted its empty batch folder, so `--resume` said there was no unfinished recording (after the time limit ran out, a key was pressed, or now games didn't start, during the first games). The empty batch now stays, with "Nothing was made yet.", and `--resume` fills it.
+
 ## [3.6.0] - 2026-11-29
 
 Emulator settings and LEDBlinky release. New `boot-intros` turns console start-up logos on or off across emulators, `ledblinky profiles` reads keys from many more emulators, `update-db --game` adds only named games, and `fetch-media`, TheGamesDB, ScreenScraper and LaunchBox lookups get fixes.

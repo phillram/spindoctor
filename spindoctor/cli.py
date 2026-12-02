@@ -8106,6 +8106,10 @@ def generate_media_wheel(systems, all_systems, games, style, font, colors, effec
               help="Seconds more to wait for a moving picture before recording anyway (0 = record at once).")
 @click.option("--minutes", type=click.IntRange(0), default=30, show_default=True,
               help="Start no new game after this many minutes (0 = no limit). --resume carries on.")
+@click.option("--stop-after-failures", type=click.IntRange(0), default=5, show_default=True,
+              help="Stop the run after this many games in a row didn't start (RocketLauncher closed or "
+                   "showed an error before any picture), since the emulator is then most likely failing "
+                   "for every game (0 = never). --resume carries on.")
 @click.option("--screenshots", is_flag=True, help="Take a still picture only, for games with no video and no still.")
 @click.option("--no-sound", is_flag=True, help="Don't record the PC's sound.")
 @click.option("--crop", type=click.Choice(["auto", "4:3", "full"]), default="auto", show_default=True,
@@ -8136,7 +8140,7 @@ def generate_media_wheel(systems, all_systems, games, style, font, colors, effec
               help="Launch the games and record them. Without it, only list them.")
 def generate_media_record(systems, games, count, seconds, wait, settle, minutes, screenshots, no_sound, crop,
                           presses, play, keys_file, show_hidden, cleanup_mode, resume, stage_dir, verbose, yes,
-                          overwrite, put_in_after, apply_changes):
+                          overwrite, put_in_after, apply_changes, stop_after_failures):
     """Launch games and record the videos (or stills) a wheel is missing.
 
     Takes over the screen. Each game is launched through RocketLauncher, runs
@@ -8146,7 +8150,8 @@ def generate_media_record(systems, games, count, seconds, wait, settle, minutes,
 
     Won't start while HyperSpin or a game is open, or until nobody has used
     the PC for 15 seconds. Any key, control-panel button or mouse click stops
-    it. Windows only, with ffmpeg.
+    it, and so do 5 games in a row that didn't start (--stop-after-failures).
+    Windows only, with ffmpeg.
 
     \b
     Examples:
@@ -8184,7 +8189,8 @@ def generate_media_record(systems, games, count, seconds, wait, settle, minutes,
             capture = gamecapture.CaptureSettings(
                 wait=wait, settle=settle, seconds=seconds, minutes=minutes, video=not screenshots, sound=not no_sound,
                 crop=crop, presses=gamecapture.parse_presses(presses), play=gamecapture.parse_play(play),
-                own_keys=gamecapture.parse_keys_file(keys_file) if keys_file else [])
+                own_keys=gamecapture.parse_keys_file(keys_file) if keys_file else [],
+                stop_after_failures=stop_after_failures)
             if not systems:
                 raise genmedia.GenMediaError("Name the wheel to record with --system.")
             plan = gamecapture.plan_capture(config, _gen_states(config, systems, False), patterns=games,
@@ -8271,6 +8277,10 @@ def generate_media_record(systems, games, count, seconds, wait, settle, minutes,
     if not done.run.finished:
         console.print(f"Stopped early: {escape(done.halted or 'not every game was recorded')}. "
                       "[cyan]spindoctor generate-media record --resume --apply[/cyan] carries on.")
+        if not stage.items:
+            # --resume carries on in this batch, so an empty one stays.
+            console.print("Nothing was made yet.")
+            return
     _gen_staged(stage, [], config=config, put_in=put_in_after, overwrite=overwrite)
 
 
