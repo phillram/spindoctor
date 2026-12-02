@@ -18,8 +18,9 @@ A take is only used when it is a moving picture of the game: a black or frozen
 one, or one with another window in front, never becomes its video.  A frozen
 but not black one still makes a still.
 
-The run ends between games when its time is up, and at once when someone uses
-the keyboard, a control panel or a mouse button.
+The run ends between games when its time is up, or when several games in a
+row didn't start (the emulator is then most likely failing for every game),
+and at once when someone uses the keyboard, a control panel or a mouse button.
 """
 from __future__ import annotations
 
@@ -50,6 +51,7 @@ IDLE_LIMIT = 300
 STILL_SECONDS = 4               # how much is recorded when only a still is wanted
 
 SAVED, STILL_ONLY, NOTHING = "Recorded", "Still only", "Nothing saved"
+_DIDNT_START = "Game didn't start: "    # how the tester's reasons for a game that never opened begin
 
 
 class CaptureError(RuntimeError):
@@ -68,6 +70,7 @@ class CaptureSettings:
     presses: list = field(default_factory=list)     # (seconds after the window opened, key text), every game
     play: list = field(default_factory=list)        # key texts pressed at random while waiting and recording
     own_keys: list = field(default_factory=list)    # [pattern, presses, play]: games' own keys (--keys-file)
+    stop_after_failures: int = 5    # the run stops after this many games in a row didn't start; 0 = never
 
     def own_keys_for(self, game: str, title: str = "") -> Optional[tuple[list, list]]:
         """*game*'s own presses and play keys: the first line of the keys file
@@ -295,6 +298,8 @@ class CaptureRunner(gametest.Runner):
         self.tools = tools
         self.inputs = inputs
         self.halted = ""            # why the run was stopped early
+        self.not_started = 0        # games in a row that didn't start
+        self._opened = False        # whether this game's window opened
         self._asked = stop_requested
         self._sound_factory = sound_factory
         self._began = platform.now()
@@ -321,6 +326,28 @@ class CaptureRunner(gametest.Runner):
             except OSError:
                 pass
 
+    def _count_start(self, item: gametest.PlannedGame, result: gametest.LaunchResult) -> None:
+        """Count the games in a row that didn't start: the tester failed them
+        before their window opened (RocketLauncher closed or showed an error,
+        nothing opened, a crash).  After ``stop_after_failures`` of them the
+        run stops, as a stop request does: the emulator is then most likely
+        failing for every game (a missing BIOS, a file it fetches online on
+        first start, a broken module), and the rest would fail the same way.
+        A game that opened, whatever came of it, starts the count again."""
+        if self._opened or result.status != gametest.FAIL:
+            self.not_started = 0
+            return
+        self.not_started += 1
+        limit = self.capture.stop_after_failures
+        if not limit or self.not_started < limit:
+            return
+        why = result.reason
+        if why.startswith(_DIDNT_START):
+            why = why[len(_DIDNT_START):]
+        self._halt(f"{self.not_started} games in a row didn't start, so the emulator may not be starting any "
+                   f"game. The last, {item.system} > {item.description or item.game}: {why.rstrip('. ')}. "
+                   "Start one of them by hand to see what goes wrong, and fix that first")
+
     # -- the launch
 
     def launch(self, item: gametest.PlannedGame) -> Optional[gametest.LaunchResult]:
@@ -330,11 +357,15 @@ class CaptureRunner(gametest.Runner):
         if self._stop_now():
             return None
         self._take = None
+        self._opened = False
         self._pending, self._play = self.capture.keys_for(item.game, item.description)
         self._rng = random.Random(f"{item.system}\0{item.game}")  # the same game is played the same way
         try:
             result = super().launch(item)
-            return None if result is None else self._finish(item, result)
+            if result is None:
+                return None
+            self._count_start(item, result)     # before _finish puts "Nothing saved" in front of the reason
+            return self._finish(item, result)
         finally:
             shutil.rmtree(self.run_dir / "takes", ignore_errors=True)
 
@@ -343,6 +374,7 @@ class CaptureRunner(gametest.Runner):
         while the game is in front.  Called about once a second."""
         if opened_at is None:
             return
+        self._opened = True
         while self._pending and self.platform.now() - opened_at >= self._pending[0][0]:
             _at, key = self._pending.pop(0)
             if self._game_in_front(proc, state):
