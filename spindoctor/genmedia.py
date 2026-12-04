@@ -12,7 +12,12 @@ What is missing is judged the way HyperSpin looks for it, per wheel:
 * with ``[themes] use_parent_vids=true`` a clone without a video plays its
   parent's, so it isn't missing one (and a stand-in would hide that video);
 * with no video at all HyperSpin plays its own ``Media\\Frontend\\Video\\No
-  Video.flv``.
+  Video.flv``;
+* a game on several disks, sides or tapes is one entry per part ("(Disk 2)",
+  "(Side B)"), and only its first boots into the game: a later part booted
+  alone shows "FILE NOT FOUND" or garbage.  Such a part can take the first
+  part's video instead (``WheelState.from_part``), copied into staging like
+  anything made.
 
 Nothing is written to the media folders until it is *put in*.  Everything made
 lands in a staging folder of its own with a ``review.html`` to look at;
@@ -29,6 +34,7 @@ import fnmatch
 import html
 import json
 import os
+import re
 import shutil
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
@@ -88,6 +94,13 @@ class WheelState:
     wheels_only: bool = False
     problem: str = ""           # why nothing can be made for this wheel
     video_problem: str = ""     # why no video or still can be put in
+    #: Later disks, sides and tapes by name: the first part of the same game
+    #: with a video or still, which they can take (:func:`link_parts`).
+    parts: dict[str, GameState] = field(default_factory=dict)
+
+    def from_part(self, game: GameState) -> Optional[GameState]:
+        """The part whose video (or still) *game*, a later part, can take."""
+        return self.parts.get(game.name)
 
     def count(self, **want: str) -> int:
         return sum(1 for g in self.games
@@ -195,6 +208,7 @@ def wheel_state(config: Config, system: str) -> WheelState:
         titles = titleart.tell_apart([described[i] for i in group], state.games[group[0]].title)
         for i, title in zip(group, titles):
             state.games[i].title = title
+    state.parts = link_parts(state.games)
     if not state.games:
         state.problem = "HyperSpin lists no games on it"
     return state
@@ -244,6 +258,121 @@ def matching(games: Iterable[GameState], patterns: Iterable[str]) -> list[GameSt
     return [g for g in games
             if any(fnmatch.fnmatchcase(text, p) for p in wanted
                    for text in (g.name.lower(), g.title.lower()))]
+
+
+# ─── disks, sides and tapes of one game ───────────────────────────────────────
+
+#: Where a name starts naming one part of a game that comes on several:
+#: "(Disk 2)", "(Side B)", "(Disk 1 Side B)", "(Disk 1sb)", "(Tape 2)", "(Disc 2)".
+#: A number or a single letter follows the word, so "(Diskette)" isn't one.
+_PART = re.compile(r"\s*\((?:dis[kc]|side|tape)\s*(?:\d|[a-z](?![a-z]))", re.I)
+_PART_NUMBER = re.compile(r"\b(?:dis[kc]|tape)\s*(\d+|[a-z](?![a-z]))", re.I)
+_PART_SIDE = re.compile(r"\bside\s*(\d+|[a-z](?![a-z]))|\d\s*s([a-z])(?![a-z])", re.I)
+
+
+def part_base(name: str) -> str:
+    """The whole game a disk, side or tape belongs to: *name* up to its first
+    "(Disk", "(Side", "(Tape" or "(Disc" ("Realms of Darkness (USA) (Disk 2)
+    (Adventure 2)" -> "Realms of Darkness (USA)"); "" for a name that names
+    no part."""
+    match = _PART.search(name)
+    return name[:match.start()].strip() if match else ""
+
+
+def part_rank(name: str) -> tuple[int, int]:
+    """``(disk, side)`` of a part, by number or letter (A = 1); 1 for what
+    the name doesn't say.  Disk 1 / Side A is ``(1, 1)``, "(Side B)" ``(1, 2)``,
+    "(Disk 1sb)" ``(1, 2)``, "(Disk 2)" ``(2, 1)``."""
+    def value(text: str) -> int:
+        return int(text) if text.isdigit() else ord(text.lower()) - ord("a") + 1
+
+    match = _PART.search(name)
+    rest = name[match.start():] if match else ""
+    disk = _PART_NUMBER.search(rest)
+    side = _PART_SIDE.search(rest)
+    return (value(disk.group(1)) if disk else 1,
+            value(side.group(1) or side.group(2)) if side else 1)
+
+
+def link_parts(games: Iterable[GameState]) -> dict[str, GameState]:
+    """The later disks, sides and tapes of every game whose parts are on one
+    wheel, by name, each with the first part (by :func:`part_rank`, so Disk 1
+    / Side A) that has a video or still of its own.  HyperSpin shows a part's
+    own media only, and a later part booted alone shows little of the game
+    ("FILE NOT FOUND", a data disk's garbage), so its first part's video is
+    the one to show.  Parts before that one, and every part of a game none of
+    whose parts has media, aren't in it."""
+    groups: dict[str, list[GameState]] = {}
+    for game in games:
+        base = part_base(game.name)
+        if base:
+            groups.setdefault(base.lower(), []).append(game)
+    out: dict[str, GameState] = {}
+    for group in groups.values():
+        have = [g for g in group if g.video in ("yes", "still")]
+        if not have or len(group) < 2:
+            continue
+        source = min(have, key=lambda g: (part_rank(g.name), len(g.name), g.name.lower()))
+        for game in group:
+            if game is not source and part_rank(game.name) >= part_rank(source.name):
+                out[game.name] = source
+    return out
+
+
+def takes_part_video(game: GameState, source: Optional[GameState]) -> bool:
+    """Whether copying *source*'s video (or still: :meth:`WheelState.from_part`)
+    fills a gap of *game*: it shows no video of its own, or a still where
+    *source* has a video."""
+    if source is None or game.video in ("yes", "parent"):
+        return False
+    return game.video != "still" or source.video == "yes"
+
+
+@dataclass
+class PartCopy:
+    """A later part that gets *source*'s video or still (*file*) copied."""
+    game: GameState
+    source: GameState
+    file: Path
+
+    @property
+    def media(self) -> str:
+        return "video" if self.file.suffix.lower() in _HS_VIDEO_EXTS else "still"
+
+
+def media_file(state: WheelState, game: GameState,
+               index: Optional[placeholders.PlaceholderIndex] = None) -> Optional[Path]:
+    """*game*'s own video file, else its own still (not a placeholder), or None."""
+    index = index or placeholders.PlaceholderIndex()
+    found = _video_file(state, game, index)
+    if found is not None:
+        return found
+    for ext in STILL_EXTS:
+        path = state.video_dir / (game.stem + ext)
+        try:
+            if path.is_file() and path.stat().st_size > 0 and not index.is_placeholder(path):
+                return path
+        except OSError:
+            continue
+    return None
+
+
+def make_part_copies(stage: Stage, copies: list[PartCopy], progress: Optional[Progress] = None) -> list[str]:
+    """Stage each later part's copy of its first part's video or still, under
+    its own name; returns what went wrong.  ``put-in`` then fills only places
+    that are still empty, and ``undo`` takes them out, as for anything made."""
+    errors: list[str] = []
+    for n, copy in enumerate(copies, 1):
+        game = copy.game
+        if progress is not None:
+            progress(n, len(copies), game.title)
+        item = stage.new_item(game.system, game.name, game.title, copy.media, "copied", game.stem,
+                              copy.file.suffix.lower(), f"{copy.source.name}'s {copy.media}")
+        try:
+            stage.add(item, source=copy.file)
+        except OSError as exc:
+            errors.append(f"{game.system} > {game.name}: {exc}")
+    return errors
 
 
 # ─── wheel pictures ───────────────────────────────────────────────────────────
@@ -544,7 +673,9 @@ def render_review(stage: Stage) -> str:
                 media = "<span class=note>Flash video: open it from the folder</span>"
             else:
                 media = f'<img loading=lazy src="{src}" alt="">'
-            note = said.get(item.kind, item.kind) + (f"; {item.note}" if item.note else "")
+            done = (f"{item.media} already on the PC" if item.kind == "copied" and item.media != "wheel"
+                    else said.get(item.kind, item.kind))
+            note = done + (f"; {item.note}" if item.note else "")
             parts += ["<div class=card><div class=pic>", media, "</div><div class=name>",
                       html.escape(item.title or item.game), "</div><div class=note>",
                       html.escape(f"{item.game} · {note}"), "</div></div>"]

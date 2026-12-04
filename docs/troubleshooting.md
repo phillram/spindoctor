@@ -235,6 +235,7 @@ Logs redact some secrets, not all identifying data.
 | Recently Played or Most Played lost games or art after a wheel was retired | They read the list and media of the system the statistics name: [retire the old wheels](combined-wheels.md#retire-the-old-wheels). |
 | Missing synthetic art after move | Verify source media, redirects and mirror mode, then rebuild. Hardlinks cannot cross filesystems; auto mode falls back to copies. |
 | Custom logo not replaced by installer | Intentional: existing art is preserved. Back it up and remove/replace it deliberately. |
+| A game's later disk or side was recorded as "FILE NOT FOUND", "SYNTAX ERROR", garbage or a blank screen | Launched alone, only a game's first disk, side or tape starts it. Current builds don't launch a later part whose first part has a video or still: `generate-media record` copies that to it. For a part recorded before, `generate-media record -s "<wheel>" -g "<its name>" --overwrite --apply --put-in` copies the first part's over it (the old file is kept for `undo`). When no part of a game has media yet, every part is recorded: record its first disk on its own (`-g`) first, and the next run copies that to the rest. [Guide](generate-media.md#games-on-several-disks). |
 
 HyperSpin favorites are per-system lists; `fav sync` imports them, and
 `fav rebuild --apply` publishes the cross-system wheel. Recent sorts by last

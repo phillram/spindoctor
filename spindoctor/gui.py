@@ -13156,6 +13156,9 @@ class _SpinDoctorGUI:
         self._gm_crop_var = self.tk.StringVar(value="auto")
         self.ttk.Combobox(row, textvariable=self._gm_crop_var, state="readonly", width=6,
                           values=("auto", "4:3", "full")).pack(side="left", padx=6)
+        self._gm_part_copy_var = self.tk.BooleanVar(value=True)
+        self.ttk.Checkbutton(row, text="Later disks and sides get the first one's video",
+                             variable=self._gm_part_copy_var).pack(side="left", padx=(6, 0))
         row = self.ttk.Frame(box)
         row.pack(fill="x", padx=6, pady=2)
         self.ttk.Label(row, text="Keys after it opens").pack(side="left")
@@ -13581,6 +13584,8 @@ class _SpinDoctorGUI:
                 self._flash_validation(f"{label} must be a whole number from {low} to {high}.")
                 return None
             args += [option, text]
+        if not self._gm_part_copy_var.get():
+            args.append("--no-copy")
         if not self._gm_sound_var.get():
             args.append("--no-sound")
         if self._gm_still_var.get():

@@ -31,9 +31,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import _testrun, clips, gametest
+from . import _testrun, clips, gametest, placeholders
 from .config import Config
-from .genmedia import GameState, Stage, WheelState, matching
+from .genmedia import GameState, PartCopy, Stage, WheelState, matching, media_file, takes_part_video
 from .not_games import NotGames
 from .rl_rom_paths import _raw_game_names, _RomLookup
 
@@ -191,6 +191,9 @@ class CapturePlan:
     left_hidden: int = 0
     problems: list[tuple[str, str]] = field(default_factory=list)   # (wheel, why nothing is recorded)
     not_games: list[tuple[str, str, str]] = field(default_factory=list)  # (wheel, title, why): never launched
+    #: Later disks, sides and tapes that get their first part's video copied, not launched.
+    copies: list[PartCopy] = field(default_factory=list)
+    left_parts: int = 0     # later parts left out: their first part's media is no better than theirs
 
     @property
     def games(self) -> int:
@@ -208,18 +211,26 @@ def wants(game: GameState, video: bool, overwrite: bool = False) -> bool:
 
 
 def plan_capture(config: Config, states: list[WheelState], *, patterns=(), count: Optional[int] = None,
-                 video: bool = True, show_hidden: bool = False, overwrite: bool = False) -> CapturePlan:
+                 video: bool = True, show_hidden: bool = False, overwrite: bool = False,
+                 copy_parts: bool = True) -> CapturePlan:
     """The games to record: those with no video (a still doesn't count as
     one), or with neither when only stills are wanted, games with nothing
     first.  *patterns* names games, which may then also be clones that play
     their parent's video; *count* takes the first that can be launched.
     Entries that aren't games (:mod:`spindoctor.not_games`: Shut Down
-    Cabinet and the like) are listed in ``not_games`` and never planned."""
+    Cabinet and the like) are listed in ``not_games`` and never planned.
+
+    A later disk, side or tape of a game whose first part has a video or
+    still (``WheelState.from_part``) shows little when launched alone, so with
+    *copy_parts* it isn't launched: it is in ``copies``, to get that part's
+    file, or counted in ``left_parts`` when that is no better than its own
+    (a still).  *count* counts only the games launched."""
     look = _RomLookup(Path(config.rocketlauncher_dir))
     nag = NotGames(look)
     out = CapturePlan(gametest.Plan(), {})
     ready = 0
     named = any(p.strip() for p in patterns)
+    index = placeholders.PlaceholderIndex()
     for state in states:
         why = state.problem or state.video_problem
         if not why and gametest._hyperspin_launches_itself(config, state.system):
@@ -242,6 +253,8 @@ def plan_capture(config: Config, states: list[WheelState], *, patterns=(), count
                 continue
             picked.append(game)
         picked.sort(key=lambda g: g.video == "still")  # nothing at all first
+        if copy_parts:
+            picked = _launch_not_copy(out, state, picked, overwrite, index)
         raw = _raw_game_names(state.system, config.databases_dir)
         overrides = look.game_overrides(state.system)
         for game in picked:
@@ -253,6 +266,26 @@ def plan_capture(config: Config, states: list[WheelState], *, patterns=(), count
                                                        problem, fix))
             out.states[(state.system, game.name)] = game
     return out
+
+
+def _launch_not_copy(out: CapturePlan, state: WheelState, games: list[GameState], overwrite: bool,
+                     index: placeholders.PlaceholderIndex) -> list[GameState]:
+    """*games* less the later parts that get their first part's video or
+    still (added to ``out.copies``) or would gain nothing from it (counted in
+    ``out.left_parts``): the games to launch."""
+    launch = []
+    for game in games:
+        source = state.from_part(game)
+        if source is not None:
+            if not (overwrite or takes_part_video(game, source)):
+                out.left_parts += 1
+                continue
+            found = media_file(state, source, index)
+            if found is not None:
+                out.copies.append(PartCopy(game, source, found))
+                continue
+        launch.append(game)
+    return launch
 
 
 # ─── one game ─────────────────────────────────────────────────────────────────
