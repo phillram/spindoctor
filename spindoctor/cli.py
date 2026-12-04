@@ -406,6 +406,8 @@ def config_set(key: str, value: str):
                                 added to the built-in list; !name removes one
       test_ignore_log_errors    Harmless RocketLauncher log errors (substrings)
       test_error_window_words   Regex for pop-up titles that mean trouble
+      test_popup_grace          Seconds a dialog box without such a word may stay
+                                before it counts as a pop-up (default 5; 0 = at once)
       test_game_seconds         Seconds a game runs before it is judged (default 20)
       test_launch_timeout       Seconds to wait for a game window (default 90)
       test_close_timeout        Seconds to wait after the exit key (default 25)
@@ -442,6 +444,7 @@ def config_set(key: str, value: str):
         "test_per_system": (1, 100000),
         "test_screenshot_width": (64, 3840),
         "test_hyperspin_timeout": (10, 3600),
+        "test_popup_grace": (0, 120),
     }
     current = getattr(config, key)
     if key == "default_metadata_source":

@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **`test` and `generate-media record` no longer fail a game for a start box that its starter answers.** Every small dialog-class window (`#32770`) from the game's programs failed the launch on the first look, so a game whose engine shows a box as it starts, which its own starter answers with Enter two seconds later, always failed, and `record` saved nothing: on a real cabinet, "Nothing saved: Pop-up window appeared: 'ZG-Engine v2.3.5'". A dialog box with no error word in its title now gets `test_popup_grace` seconds (5; `0` fails it at once, as before). One that goes while the game keeps running doesn't count, and the result's details name it; one still up after that, or one that goes and takes the game with it, fails the game with the same reason as before, and the game isn't judged while one is in its grace. A small window with an error word in its title and a Windows crash report still fail at once. `record`'s `--press` and `--play` keys wait while such a box is up, so they reach the game, not the box; recording starts once it has gone, and a box that comes up during a take spoils that take.
+
 ## [3.6.0] - 2026-11-29
 
 Emulator settings and LEDBlinky release. New `boot-intros` turns console start-up logos on or off across emulators, `ledblinky profiles` reads keys from many more emulators, `update-db --game` adds only named games, and `fetch-media`, TheGamesDB, ScreenScraper and LaunchBox lookups get fixes.
