@@ -119,6 +119,14 @@ error windows/logs, hangs and black screens, save a screenshot, then close the
 game. These heuristics do not prove that gameplay or controls work.
 Leave the cabinet idle; screenshots can include the whole monitor.
 
+A small dialog box the game shows as it starts, with no error word in its
+title (an engine's version box that the game's starter answers a moment
+later), gets `test_popup_grace` seconds (5) to go. If it goes and the game
+keeps running, it doesn't count, and the report's details name it. A box still
+up after that, or one that goes and takes the game with it, fails the game; so
+do, at once, a small window with an error word in its title and a Windows crash
+report.
+
 Default sampling is three games per system. PCLauncher, custom wheels and
 configured skipped systems are excluded unless requested. Entries that aren't
 games (SpinDoctor's Toolkit helpers, shut down / restart / exit entries) are
