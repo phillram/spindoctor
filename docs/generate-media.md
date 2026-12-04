@@ -64,6 +64,7 @@ without an `output_dir`; `--stage-dir` names another. Batches stay there after
 | Hidden | Not on the wheel because of that: `wheels_only=true` |
 | Drawn | Only a title SpinDoctor drew |
 | No video | No `.mp4`, `.flv` or still where HyperSpin plays the video |
+| From disk | Of those, a later disk, side or tape whose first part has a video or still, which `record` copies to it ([Games on several disks](#games-on-several-disks)) |
 | Still | A `.png` in the video folder, which HyperSpin shows instead of a video |
 | Placeh. | Only a placeholder |
 
@@ -148,6 +149,9 @@ Before it starts:
 - It refuses while HyperSpin or a game is open, and waits until nobody has
   used the keyboard or mouse for 15 seconds.
 - It starts no new game after `--minutes` (30). `--resume` carries on later.
+- It launches no later disk, side or tape of a game whose first part has a
+  video or still: it copies that to it
+  ([Games on several disks](#games-on-several-disks)).
 - It never launches a wheel entry that isn't a game, which the plan lists as
   "not a game" with the reason: SpinDoctor's own `install-tools` helpers (Shut
   Down Cabinet, Restart Cabinet, Refresh All …), entries whose PCLauncher
@@ -219,6 +223,35 @@ takes such files out again (see [launch tests](workflows.md#launch-tests)).
 Stills go into the video folder, where HyperSpin shows them in the video's
 place. Artwork slots hold boxes, cartridges or discs depending on the theme, so
 nothing is put there.
+
+## Games on several disks
+
+A computer game on several disks, sides or tapes is one wheel entry per part:
+`Realms of Darkness (USA) (Disk 2) (Adventure 2)`, `Hollywood Squares (USA)
+(Side B)`, `... (Disk 1 Side B)`, `... (Tape 2)`. Only the first part starts
+the game. Launched alone, a later one shows "FILE NOT FOUND", "SYNTAX ERROR", a
+data disk's garbage or a blank screen, so its recording would be no use.
+
+So `record` gives a later part the video (or still) of its game's first part
+instead, the way wheel pictures reuse the same game's picture. The parts of one
+game are the entries on the wheel whose names match up to their first
+`(Disk`, `(Side`, `(Tape` or `(Disc`, and the first part is the lowest disk,
+then side (Disk 1 / Side A) that has a video or still. Each part after it that
+has no video gets a copy of that file under its own name, in the batch, so
+`put-in` puts it in and `undo` takes it out like anything made; one with a
+still gets the first part's video, and is left out when that part has only a
+still too. A part before it with no media (Disk 1, when only Disk 2 has a
+video) is recorded as usual, and so is every part of a game none of whose
+parts has media: record the first disk on its own (`--game`) first, and the
+next run copies its video to the others.
+
+The plan names each copy ("uses ... (Disk 1)'s video") and its size. Copies
+don't count towards `--count`, and a run of copies alone launches nothing, so it
+needs no ffmpeg, no quiet PC and no Windows. `--overwrite` copies the first
+part's media over a later part's own. `--no-copy` launches every part as before
+(GUI: untick **Later disks and sides get the first one's video**). `list`
+counts these games as From disk, `--details` names the part copied, and
+`--json` / `--csv` carry it as `from_part`.
 
 ## A wheel's Main Menu video
 

@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **`generate-media record` gives a game's later disks, sides and tapes their first part's video instead of launching them.** A game on several disks is one wheel entry per part, and only the first starts the game: on a real cabinet, Commodore 64 "Hollywood Squares (USA) (Side B)" and "Realms of Darkness (USA) (Disk 2) (Adventure 2)" and Apple II "Under Fire (USA) (Disk 6) (Play)" were recorded as garbage, "FILE NOT FOUND" and "SYNTAX ERROR", and 352 of one Commodore 64 wheel's 359 games without a video were such later parts whose first disk had one. Like wheel pictures, which reuse the same game's picture, a part now takes the video (or still) of the first part of its game (the entries whose names match up to their first `(Disk`, `(Side`, `(Tape` or `(Disc`; the lowest disk, then side, with media, so Disk 1 / Side A wins), copied into the batch under its own name, so `put-in` puts it in and `undo` takes it out. A part that has a still gets the first part's video; one with a still whose first part has only a still is left out; a part before the first with media, and every part of a game none of whose parts has media, is recorded as before. The plan lists each copy and its size, copies don't count towards `--count`, a run of copies alone launches nothing, `--overwrite` copies over a later part's own media, and new `--no-copy` launches every part (GUI: "Later disks and sides get the first one's video"). `list` counts them in a From disk column, names the part under `--details`, and `--json` / `--csv` carry `from_part`. Covered by new `tests/test_genmedia_later_parts.py`; [docs/generate-media.md](docs/generate-media.md) explains it, and a troubleshooting row says how to replace a later part recorded before.
+
 ## [3.6.0] - 2026-11-29
 
 Emulator settings and LEDBlinky release. New `boot-intros` turns console start-up logos on or off across emulators, `ledblinky profiles` reads keys from many more emulators, `update-db --game` adds only named games, and `fetch-media`, TheGamesDB, ScreenScraper and LaunchBox lookups get fixes.
