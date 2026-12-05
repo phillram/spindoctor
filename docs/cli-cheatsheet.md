@@ -76,6 +76,7 @@ spindoctor generate-media record --system MAME --count 5
 spindoctor generate-media placeholders --no-video-clip
 spindoctor generate-media put-in
 spindoctor generate-media undo
+spindoctor generate-media undo --system MAME --game pacman
 spindoctor generate-config
 spindoctor theme-scan --keyword controller
 spindoctor theme-apply D:\Packs\Buttons

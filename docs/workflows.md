@@ -177,7 +177,7 @@ command-specific, not universal guarantees.
 | Curation archive | `curate --undo --apply` (latest supported archive run) |
 | Black-video fix | `check-videos --undo --apply` (the originals of the last fix) |
 | Media import | `media-scan --undo --apply` |
-| Generated media | `generate-media undo --apply` (the last batch put in) |
+| Generated media | `generate-media undo --apply` (the last batch put in); `undo --system WHEEL --game GAME --apply` (only those games' files, from any put-in) |
 | Batch edit / rename / clone | Owning command's `--undo <manifest>` and Apply gate |
 | Misplaced / restructure | Owning command's undo; manifests live in the ROM tree |
 | Theme swap | `theme-apply --undo latest` |
