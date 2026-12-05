@@ -107,6 +107,8 @@ class GameBehaviour:
     title: str = "Nestopia"
     quits_after: Optional[float] = None    # RocketLauncher (and the emulator) end by themselves
     popup: Optional[tuple] = None          # (seconds, title, class, width, height)
+    popup_closes_after: Optional[float] = None  # the pop-up goes this long after it appeared
+    popup_ends_game: bool = False          # ... and the emulator ends with it (RocketLauncher stays)
     crash_after: Optional[float] = None    # WerFault appears for the emulator
     hung: bool = False
     black: bool = False
@@ -408,7 +410,13 @@ class FakeWindows:
                     self.hung.add(cur["emu"])
         if b.popup and not cur["popup"] and e >= b.popup[0] and cur["emu"]:
             cur["popup"] = True
-            self.add_window(cur["emu"], b.popup[1], b.popup[2], (700, 400, b.popup[3], b.popup[4]))
+            cur["box"] = (self.add_window(cur["emu"], b.popup[1], b.popup[2], (700, 400, b.popup[3], b.popup[4])), e)
+        box = cur.get("box")
+        if box and b.popup_closes_after is not None and e >= box[1] + b.popup_closes_after:
+            cur["box"] = None
+            self.windows = [w for w in self.windows if w.hwnd != box[0]]
+            if b.popup_ends_game:
+                self.remove(cur["emu"])
         if b.crash_after is not None and not cur["crash"] and e >= b.crash_after and cur["emu"]:
             cur["crash"] = True
             wer = self.add_proc("WerFault.exe", 900)
