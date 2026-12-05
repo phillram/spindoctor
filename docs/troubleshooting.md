@@ -292,6 +292,10 @@ running and wrote its settings on exit. See [start-up logos](start-up-logos.md).
   `test_hyperspin_timeout`; skip-intro depends on logged state.
 - **New saves/configs remain:** default cleanup is `report`. `remove` backs up
   eligible newly created files; existing files are never cleanup candidates.
+  Older versions also counted wheel media or lists another program added to
+  HyperSpin's `Media` or `Databases` during the run as the game's files, and
+  `remove` moved them to the run's backup folder; those two folders are now
+  never looked in.
 - **An entry is skipped as "not a game":** a Toolkit helper or a shut down,
   restart or exit entry, which testing it would carry out. It is never
   launched, even on a wheel named with `--system`. A PC game is skipped so
