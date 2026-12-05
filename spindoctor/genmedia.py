@@ -35,7 +35,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
-from . import clips, placeholders, titleart
+from . import clips, mediafiles, placeholders, titleart
 from ._undo import checkpoint
 from ._utils import atomic_write_bytes, is_within, unique_path, win_safe_stem
 from .config import CONFIG_DIR, Config
@@ -74,9 +74,12 @@ class GameState:
     clone_of: str = ""
     year: str = ""
     manufacturer: str = ""
-    wheel: str = "no"       # "yes", "drawn" (a title SpinDoctor drew) or "no"
-    video: str = "no"       # "yes", "parent", "still", "placeholder" or "no"
+    wheel: str = "no"       # "yes", "drawn" (a title SpinDoctor drew), "broken" or "no"
+    video: str = "no"       # "yes", "parent", "still", "placeholder", "broken" or "no"
     hidden: bool = False    # not on the wheel, because it has no wheel picture
+    #: "wheel" / "video": ``(file name, what it holds)`` of the file there that
+    #: holds no picture or video ("broken": an empty file, a scraper's NOMEDIA text).
+    broken: dict[str, tuple[str, str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -98,8 +101,9 @@ class WheelState:
         return sum(1 for g in self.games if g.hidden)
 
 
-def _files(folder: Path, exts: tuple[str, ...]) -> dict[str, list[Path]]:
-    """The non-empty files in *folder* ending in one of *exts*, by lower-case stem."""
+def _files(folder: Path, exts: tuple[str, ...], empty: bool = False) -> dict[str, list[Path]]:
+    """The non-empty files in *folder* ending in one of *exts*, by lower-case stem;
+    with *empty*, the empty ones too, for callers that judge what a file holds."""
     out: dict[str, list[Path]] = {}
     try:
         with os.scandir(folder) as entries:
@@ -108,7 +112,7 @@ def _files(folder: Path, exts: tuple[str, ...]) -> dict[str, list[Path]]:
                 if ext.lower() not in exts:
                     continue
                 try:
-                    if e.is_file() and e.stat().st_size > 0:
+                    if e.is_file() and (empty or e.stat().st_size > 0):
                         out.setdefault(stem.lower(), []).append(Path(e.path))
                 except OSError:
                     continue
@@ -154,12 +158,29 @@ def wheel_state(config: Config, system: str) -> WheelState:
             state.video_problem = (f"HyperSpin reads its videos from a relative path, {redirect} "
                                    f"([video defaults] path= in Settings\\{system}.ini)")
     index = placeholders.PlaceholderIndex()
-    art = _files(state.wheel_dir, _HS_WHEEL_ART_EXTS)
-    videos = _files(state.video_dir, _HS_VIDEO_EXTS) if not state.video_problem else {}
-    stills = _files(state.video_dir, STILL_EXTS) if not state.video_problem else {}
+    # An empty file is media to HyperSpin, which finds it by name and shows
+    # nothing: `broken` below, not a place another name's file can fill.
+    art = _files(state.wheel_dir, _HS_WHEEL_ART_EXTS, empty=True)
+    videos = _files(state.video_dir, _HS_VIDEO_EXTS, empty=True) if not state.video_problem else {}
+    stills = _files(state.video_dir, STILL_EXTS, empty=True) if not state.video_problem else {}
+    looked: dict[Path, mediafiles.FileCheck] = {}
+
+    def look(p: Path) -> mediafiles.FileCheck:
+        """What *p* holds, read once (only the first bytes)."""
+        if p not in looked:
+            looked[p] = mediafiles.check_file(p)
+        return looked[p]
 
     def real(paths: Optional[list[Path]]) -> bool:
-        return any(not index.is_placeholder(p) for p in paths or ())
+        return any(not index.is_placeholder(p) and look(p).counts for p in paths or ())
+
+    def broken(paths: Optional[list[Path]]) -> Optional[tuple[str, str]]:
+        """``(name, what it holds)`` of the first of *paths* that holds no
+        picture or video (HyperSpin shows nothing for it), or None."""
+        for p in paths or ():
+            if not look(p).counts:
+                return p.name, look(p).problem
+        return None
 
     raw = _raw_game_names(system, config.databases_dir)
     described: list[str] = []
@@ -173,16 +194,28 @@ def wheel_state(config: Config, system: str) -> WheelState:
                          clone if is_clone else "", (e.year or "").strip(), (e.manufacturer or "").strip())
         low = game.stem.lower()
         if art.get(low):
-            game.wheel = "yes" if real(art[low]) else "drawn"
+            bad = broken(art[low])
+            game.wheel = "yes" if real(art[low]) else "broken" if bad else "drawn"
+            if game.wheel == "broken":
+                game.broken["wheel"] = bad
+        # HyperSpin plays a video file before a still, and a game's own file
+        # before its parent's video, even when that file holds nothing.
+        bad = broken(videos.get(low)) or broken(stills.get(low))
         if real(videos.get(low)):
             game.video = "yes"
+        elif broken(videos.get(low)):
+            game.video = "broken"
         elif real(stills.get(low)):
             game.video = "still"
+        elif bad:
+            game.video = "broken"
         elif parent_videos and is_clone and (real(videos.get(media_stem(clone).lower()))
                                              or real(stills.get(media_stem(clone).lower()))):
             game.video = "parent"
         elif videos.get(low) or stills.get(low):
             game.video = "placeholder"
+        if game.video == "broken":
+            game.broken["video"] = bad
         game.hidden = state.wheels_only and game.wheel == "no"
         state.games.append(game)
         described.append(e.description or "")
@@ -293,6 +326,15 @@ class LocalPictures:
         self._index: dict[str, placeholders.PlaceholderIndex] = {}
         self._games: dict[str, dict] = {}
         self._spare: dict[str, dict[str, list[Path]]] = {}
+        self._looked: dict[Path, bool] = {}
+
+    def _shows(self, paths: Optional[list[Path]]) -> list[Path]:
+        """*paths* without the files that hold no picture (:mod:`spindoctor.mediafiles`),
+        each read once, and only when it would be used."""
+        for p in paths or ():
+            if p not in self._looked:
+                self._looked[p] = mediafiles.check_file(p).counts
+        return [p for p in paths or () if self._looked[p]]
 
     def _wheels(self) -> list[str]:
         if self._systems is None:
@@ -335,13 +377,13 @@ class LocalPictures:
         """``(picture, where it's from)``, or ``(None, "")``."""
         own = self._pictures(game.system)
         if game.clone_of:
-            hit = own.get(media_stem(game.clone_of).lower())
+            hit = self._shows(own.get(media_stem(game.clone_of).lower()))
             if hit:
                 return hit[0], f"its parent's, {game.clone_of}"
         spares = self._spares(game.system)
         for key in (normalize(game.name), normalize(game.title)):
-            hit = spares.get(key) if key else None
-            if hit and len(hit) == 1:
+            hit = self._shows(spares.get(key)) if key else []
+            if len(hit) == 1:
                 return hit[0], f"saved as {hit[0].name}"
         if game.year and game.manufacturer:
             low = game.stem.lower()
@@ -351,7 +393,9 @@ class LocalPictures:
                 e = self._entries(system).get(game.name.strip().lower())
                 if (e is not None and (e.year or "").strip() == game.year
                         and (e.manufacturer or "").strip().lower() == game.manufacturer.lower()):
-                    return self._pictures(system)[low][0], f"from the {system} wheel"
+                    hit = self._shows(self._pictures(system)[low])
+                    if hit:
+                        return hit[0], f"from the {system} wheel"
         return None, ""
 
 
@@ -618,7 +662,7 @@ def plan_placeholders(state: WheelState, *, games: Iterable[str] = (), show_hidd
     if state.problem or state.video_problem:
         return []
     return [g for g in matching(state.games, games)
-            if (g.video == "no" or (redo and g.video == "placeholder")) and (show_hidden or not g.hidden)]
+            if (g.video in ("no", "broken") or (redo and g.video == "placeholder")) and (show_hidden or not g.hidden)]
 
 
 def make_placeholders(stage: Stage, games: list[GameState], *, kind: str = "clip",
@@ -689,11 +733,13 @@ class MenuVideoJob:
 
 
 def _video_file(state: WheelState, game: GameState, index: placeholders.PlaceholderIndex) -> Optional[Path]:
-    """*game*'s own video file (not a placeholder), or None."""
+    """*game*'s own video file (not a placeholder, nor a file that holds no
+    video), or None."""
     for ext in _HS_VIDEO_EXTS:
         path = state.video_dir / (game.stem + ext)
         try:
-            if path.is_file() and path.stat().st_size > 0 and not index.is_placeholder(path):
+            if (path.is_file() and path.stat().st_size > 0 and not index.is_placeholder(path)
+                    and mediafiles.check_file(path).counts):
                 return path
         except OSError:
             continue
@@ -813,7 +859,25 @@ def _place(state: WheelState, game: Optional[GameState], item: StageItem, source
         return skip("the game isn't on the wheel any more")
     standin = item.kind in STANDIN_KINDS
     replace_real = overwrite and item.kind not in PLACEHOLDER_KINDS
+
+    def over_broken(slot: str) -> PutIn:
+        """Where the place holds a file with no picture or video in it
+        (``game.broken``): that file is replaced, kept for undo, when it has
+        the staged file's name; a video goes in beside such a still, as
+        HyperSpin plays a video before a still; else it must go first."""
+        name, holds = game.broken[slot]
+        sort = "video" if os.path.splitext(name)[1].lower() in _HS_VIDEO_EXTS else "picture"
+        if name.lower() == target.name.lower():
+            return PutIn(item, source, target, "replace",
+                         f"replaces {name}, which holds no {sort} ({holds}; kept for undo)")
+        if slot == "video" and item.media == "video" and sort == "picture":
+            return PutIn(item, source, target, "new", f"plays instead of {name}, which holds no picture ({holds})")
+        return skip(f"{name} there holds no {sort} ({holds}) and would still be shown: "
+                    f"move it out of {target.parent}, then put this in")
+
     if item.media == "wheel":
+        if game.wheel == "broken":
+            return over_broken("wheel")
         if game.wheel == "yes":
             if replace_real and target.is_file():
                 return PutIn(item, source, target, "replace", "replaces its wheel picture (kept for undo)")
@@ -824,6 +888,8 @@ def _place(state: WheelState, game: Optional[GameState], item: StageItem, source
         return PutIn(item, source, target, "replace" if game.wheel == "drawn" else "new")
     if state.video_problem:
         return skip(state.video_problem)
+    if game.video == "broken":
+        return over_broken("video")
     if game.video == "yes" or (game.video == "still" and item.media == "still"):
         if replace_real and target.is_file():
             return PutIn(item, source, target, "replace", "replaces its video (kept for undo)")

@@ -80,11 +80,27 @@ without an `output_dir`; `--stage-dir` names another. Batches stay there after
 | No video | No `.mp4`, `.flv` or still where HyperSpin plays the video |
 | Still | A `.png` in the video folder, which HyperSpin shows instead of a video |
 | Placeh. | Only a placeholder |
+| Bad pic / Bad video | A file is there, but holds no picture or video |
 
 Videos are looked for in `Media\<System>\Video`, or only in the folder that
 `[video defaults] path=` names. A clone that plays its parent's video
 (`use_parent_vids=true`) isn't missing one. Games HyperSpin doesn't list, and
 games on the ignore list, are left out. `--details` names the games.
+
+A file's name isn't enough: scrapers leave files that hold nothing HyperSpin
+can show, an empty file, a few bytes, or text such as `NOMEDIA` where a site
+had no video (one was `CORE (Europe).mp4`, 7 bytes). HyperSpin goes by the
+name, finds the file and shows nothing. So `list` reads the first bytes of
+each file, and one that holds no picture or video counts as missing: Bad pic
+or Bad video, with the file and what it holds under `--details` (`--json` and
+`--csv` carry it as `bad_files`). `wheel-pictures` draws those games, `record`
+records them (the dry run names the file), `placeholders` gives them one, and
+`put-in` replaces such a file and keeps it for `undo`. A video goes in beside
+such a still, as HyperSpin plays the video first; another file of that kind
+under another name has to be moved out first, and `put-in` says so. `doctor`
+(Media file contents) lists every such file in `Media`, boxes and backgrounds
+included. A file of another kind than its name (an MP4 video named `.flv`, a
+JPEG picture named `.png`) shows all the same and counts as media.
 
 What `list` counts is what HyperSpin shows now. When some of it is made and
 waiting in staging, `list` says how much and how to put it in, `--details`

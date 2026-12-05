@@ -272,8 +272,8 @@ def wants(game: GameState, video: bool, overwrite: bool = False) -> bool:
     if overwrite:
         return True
     if video:
-        return game.video in ("no", "placeholder", "still")
-    return game.video in ("no", "placeholder")
+        return game.video in ("no", "placeholder", "broken", "still")
+    return game.video in ("no", "placeholder", "broken")
 
 
 def plan_capture(config: Config, states: list[WheelState], *, patterns=(), count: Optional[int] = None,

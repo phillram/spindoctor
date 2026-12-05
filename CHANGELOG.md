@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **`generate-media` no longer counts a file that holds nothing as a game's media.** Any file with a video's or picture's name counted, so a scraper's `NOMEDIA` placeholder (7 bytes of text named `CORE (Europe).mp4`) made `list` and `record` treat the game as having a video while HyperSpin played nothing. Files are now judged by their first bytes (new `mediafiles` module, standard library only): an empty file, a few bytes, text, or a header no video or picture has counts as missing, shown by `list` as Bad pic / Bad video with the file and what it holds (`--details`, `--json`, `--csv`). `wheel-pictures`, `record` (its dry run names the file) and `placeholders` take those games, a wheel picture is never reused from such a file, `menu-video` never takes one as a clip, and `put-in` (or `media-scan --apply`) replaces such a file without `--overwrite`, kept for undo. A file of another kind than its name (an MP4 video named `.flv`, a JPEG picture named `.png`) still counts: HyperSpin shows it. New `doctor` check **Media file contents** lists every such file in the media folders, with what it holds, and counts the files of another kind than their name.
 ### Added
 
 - **`generate-media menu-video --size WIDTHxHEIGHT` sets the Main Menu video's size** (GUI: the 16:9 box beside Make Main Menu video, 1280x720). It was always 640x480, so 16:9 clips were letterboxed into a 4:3 frame. The blank Main Menu theme `theme-fill` installs stretches its video over the whole screen, so on a 16:9 screen that frame came out a third too wide, black bars and all. `--size 1280x720` fits it; the default stays 640x480 for console themes with a 4:3 video box.

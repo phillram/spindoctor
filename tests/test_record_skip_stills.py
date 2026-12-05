@@ -19,6 +19,10 @@ from spindoctor.config import save_config
 
 from tests.gametest_helpers import build_cabinet
 
+MP4 = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2" + b"\x00" * 16
+PNG = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
+JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00" + b"\x00" * 12
+
 
 @pytest.fixture
 def cfg(tmp_path, monkeypatch):
@@ -36,7 +40,7 @@ def cfg(tmp_path, monkeypatch):
                              ("MAME", "galaga", "png"), ("MAME", "pacman", "jpg")):
         video = config.media_dir / wheel / "Video"
         video.mkdir(parents=True, exist_ok=True)
-        (video / f"{name}.{ext}").write_bytes(b"media")
+        (video / f"{name}.{ext}").write_bytes({"mp4": MP4, "png": PNG, "jpg": JPEG}[ext])
     return config
 
 
@@ -83,7 +87,7 @@ def test_screenshots_never_pick_a_still_so_nothing_is_left_out(cfg):
 def test_only_games_that_will_be_launched_count_as_stills(cfg, tmp_path):
     assert _plan(cfg, count=1).stills == 0          # Charlie: nothing at all comes first
     assert _plan(cfg, count=2).stills == 1
-    (cfg.media_dir / "NES" / "Video" / "Charlie.png").write_bytes(b"still")
+    (cfg.media_dir / "NES" / "Video" / "Charlie.png").write_bytes(PNG)
     (tmp_path / "roms" / "NES" / "Bravo.nes").unlink()     # Bravo can't be launched now
     plan = _plan(cfg)
     assert [(g.game, bool(g.launch)) for g in plan.plan.games] == [

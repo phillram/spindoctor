@@ -23,6 +23,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Optional
 
+from . import mediafiles
 from .config import CONFIG_DIR, Config, MEDIA_TYPES
 from .database import load_database
 from .media import MEDIA_DIR_MAP, MEDIA_EXTENSIONS
@@ -89,6 +90,13 @@ def _nonempty(path: Path) -> bool:
         return path.stat().st_size > 0
     except OSError:
         return False
+
+
+def holds_no_media(path: Path) -> bool:
+    """Whether *path* is a file whose name says video or picture but that
+    holds neither (:mod:`spindoctor.mediafiles`): a scraper's ``NOMEDIA``
+    text, a few bytes.  Nothing is lost by replacing it."""
+    return path.is_file() and not mediafiles.check_file(path).counts
 
 
 def _detect_type_from_path(path: Path) -> Optional[str]:
@@ -294,7 +302,8 @@ def match_to_database(
             config, system_name, game_name, f.media_type,
             f.path.suffix, output_dir=output_dir,
         )
-        target_has_content = _nonempty(target) and not standins.is_placeholder(target)
+        target_has_content = (_nonempty(target) and not standins.is_placeholder(target)
+                              and not holds_no_media(target))
         sm = ScanMatch(
             local=f, system=system_name,
             game_name=game_name, score=score,
@@ -395,6 +404,9 @@ def import_media(
     subsequent ``undo_import`` call can reverse the operation.  *label* goes
     into the manifest, for callers that look for their own.
 
+    A target that holds no picture or video at all (:func:`holds_no_media`,
+    such as a scraper's ``NOMEDIA`` text) is replaced like a stand-in.
+
     A target that is only a stand-in (:mod:`spindoctor.placeholders`) is
     replaced without *overwrite*, after a backup like any overwritten file.
     Whatever was there, the stand-in lists stop naming an imported file; the
@@ -458,7 +470,7 @@ def import_media(
             result.skipped.append((sm.local.path, f"target is a directory: {target}"))
             continue
         if ((_nonempty(target) or target.is_symlink()) and not overwrite
-                and not is_placeholder(target)):
+                and not is_placeholder(target) and not holds_no_media(target)):
             result.skipped.append((sm.local.path, f"exists: {target}"))
             continue
         lists = folder_lists.get(target.parent)
