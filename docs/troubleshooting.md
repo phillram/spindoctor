@@ -188,6 +188,12 @@ Logs redact some secrets, not all identifying data.
   tags. Update SpinDoctor: when entries tie, the one whose title has no tag of its own
   (then the older release) wins. If a wrong match is already written, fix those
   fields or pin the right ID with `config game-override`, then refetch.
+- **A LaunchBox wheel logo says "logo of the … version"** (or `--report`'s
+  `wheel_borrowed_from` names a platform): the game's own LaunchBox entry has no Clear
+  Logo, so it came from the same game, by the same developer or publisher, on that
+  platform. If it's still the wrong game, delete the picture and pin the right ID with
+  `config game-override`. A game whose other versions have no developer or publisher,
+  or none in common, gets no logo this way: try another `--source`.
 - **`--source libretro` finds nothing:** the wheel may have no known repository
   (set one with `config system set "<wheel>" --libretro-system "<Maker> - <System>"`,
   as named at github.com/libretro-thumbnails), or the system may have no folder for

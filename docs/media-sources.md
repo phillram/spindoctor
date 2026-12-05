@@ -84,6 +84,17 @@ published a newer file (`--force` always), then rebuilds the index (a minute or 
   Screenshot - Game Title → title, Fanart - Background → background. The ROM's
   region picks the image region (USA → North America, then World). LaunchBox has no
   videos or themes HyperSpin can use.
+- **Logos from another version:** when the matched entry has no Clear Logo, the
+  wheel logo comes from the same game on another platform (a Vita game's PS4, PS3,
+  Switch or PC entry), as a game's logo is the same everywhere. Only the logo: box
+  art and screenshots stay the matched entry's own. The other entry must have the same
+  title and a developer or publisher in common (spelling aside: "Sanuk Games SARL" is
+  "Sanuk Games", "The Digital Lounge" is "Digital Lounge"), so a different game with
+  the same title (a 1990 Commodore 64 "Bastion") never lends its logo; an entry with
+  no developer or publisher is never used. The wheel's own platforms come first, then
+  the same platform maker (Sony for a Vita wheel), then the ROM's region, then the
+  nearest release year. `fetch-media` says "logo of the … version" for each one, `-v`
+  as each game resolves, and `--report` has a `wheel_borrowed_from` column.
 
 ## libretro-thumbnails
 
