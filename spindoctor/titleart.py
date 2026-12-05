@@ -316,8 +316,14 @@ def layout(text: str, font: Optional[Path], width: int, height: int,
     if width <= 0 or height <= 0:
         raise TitleArtError("There's no room for the title inside the picture's margins; use a larger --size.")
     if len(words) > 18:  # a very long title has too many splits to try them all
+        subtitles = words.count("-")
         step = -(-len(words) // 18)
         words = [" ".join(words[i:i + step]) for i in range(0, len(words), step)]
+        if 0 < subtitles < _MAX_LINES:
+            # Grouping must not hide a subtitle dash inside an indivisible
+            # group. At most three dashes add six groups, keeping splits bounded.
+            words = [part.strip() for group in words
+                     for part in re.split(r"(?<!\S)(-)(?!\S)", group) if part.strip()]
     ref = _load(font, 100)
     widths: dict[str, float] = {}
     found: list[tuple[float, list[str], float, int, int, int]] = []
