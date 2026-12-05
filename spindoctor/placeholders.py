@@ -10,9 +10,12 @@ Each media folder that holds stand-ins has one or more small list files
 (``spindoctor-placeholders*.json``) naming them with their size and SHA1.  A
 file is a stand-in only while its name *and size* match its entry, so a file
 someone put there by hand is never mistaken for one, and a list that outlived
-its files does no harm.  The lists sit beside the files, so they move with the
-media folder.  Every staged batch brings a list of its own name, so copying a
-batch in by hand keeps the marks of earlier ones.
+its files does no harm.  Real media that SpinDoctor downloads or imports over a
+stand-in takes the stand-in's entry out (:func:`forget`), and an import's undo
+puts it back; ``generate-media tidy`` takes out entries whose file was
+replaced some other way (:func:`tidy`).  The lists sit beside the files, so
+they move with the media folder.  Every staged batch brings a list of its own
+name, so copying a batch in by hand keeps the marks of earlier ones.
 
 Standard library only.
 """
@@ -60,6 +63,15 @@ def list_files(folder: Path) -> list[Path]:
         return []
 
 
+def _row(entry: Placeholder) -> dict:
+    return {"name": entry.name, "size": entry.size, "sha1": entry.sha1, "kind": entry.kind, "game": entry.game}
+
+
+def _entry(row: dict) -> Placeholder:
+    return Placeholder(str(row["name"]), int(row["size"]), str(row.get("sha1", "")),
+                       str(row.get("kind", "")), str(row.get("game", "")))
+
+
 def read_list(path: Path) -> dict[str, Placeholder]:
     """One list, by lower-case file name.  An unreadable list is an empty one:
     its files then count as real media, which is the safe way round."""
@@ -68,8 +80,7 @@ def read_list(path: Path) -> dict[str, Placeholder]:
         rows = data.get("files", []) if isinstance(data, dict) else []
         out = {}
         for row in rows:
-            entry = Placeholder(str(row["name"]), int(row["size"]), str(row.get("sha1", "")),
-                                str(row.get("kind", "")), str(row.get("game", "")))
+            entry = _entry(row)
             out[entry.name.casefold()] = entry
         return out
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
@@ -120,8 +131,7 @@ def taken(path: Path) -> bool:
 
 
 def _write(path: Path, entries: Iterable[Placeholder]) -> None:
-    rows = [{"name": e.name, "size": e.size, "sha1": e.sha1, "kind": e.kind, "game": e.game}
-            for e in sorted(entries, key=lambda e: e.name.casefold())]
+    rows = [_row(e) for e in sorted(entries, key=lambda e: e.name.casefold())]
     data = {
         "about": "Files SpinDoctor made to stand in for missing media. Missing-media reports "
                  "still count these games. `spindoctor generate-media remove --apply` "
@@ -149,21 +159,112 @@ def _matches(folder: Path, entry: Placeholder) -> bool:
         return False
 
 
-def forget(path: Path) -> None:
-    """Take *path* out of its folder's lists: real media is there now."""
+def _save(list_path: Path, entries: list[Placeholder]) -> None:
+    """Write a list again, or delete it once it names nothing."""
+    if entries:
+        _write(list_path, entries)
+        return
+    try:
+        list_path.unlink()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        _write(list_path, [])
+
+
+def listed_as(path: Path, lists: Optional[Iterable[Path]] = None) -> list[dict]:
+    """The entries naming *path* in its folder's lists, each with its list's
+    file name under ``"list"``: what :func:`forget` takes out, for an undo
+    record (:func:`relist` puts them back).  *lists* are the folder's
+    :func:`list_files`, for callers that have them already."""
     key = path.name.casefold()
-    for list_path in list_files(path.parent):
+    out = []
+    for list_path in (list_files(path.parent) if lists is None else lists):
+        entry = read_list(list_path).get(key)
+        if entry is not None:
+            out.append(dict(_row(entry), list=list_path.name))
+    return out
+
+
+def forget(path: Path, lists: Optional[Iterable[Path]] = None) -> None:
+    """Take *path* out of its folder's lists: real media is there now.
+    *lists* as for :func:`listed_as`."""
+    key = path.name.casefold()
+    for list_path in (list_files(path.parent) if lists is None else lists):
         listed = read_list(list_path)
         if key not in listed:
             continue
         del listed[key]
-        if listed:
-            _write(list_path, listed.values())
-        else:
-            try:
-                list_path.unlink()
-            except OSError:
-                _write(list_path, [])
+        _save(list_path, list(listed.values()))
+
+
+def relist(path: Path, rows: Iterable[dict], lists: Optional[Iterable[Path]] = None) -> None:
+    """Undo for :func:`forget`: the lists name *path* again as they did when
+    :func:`listed_as` gave *rows* (none: not at all).  *lists* as for
+    :func:`listed_as`: a list this creates names only *path*, so a caller
+    undoing many files can go on with the lists it looked up first."""
+    forget(path, lists)
+    by_list: dict[str, list[Placeholder]] = {}
+    for row in rows:
+        try:
+            entry = _entry(row)
+            name = Path(str(row.get("list") or LIST_NAME)).name
+        except (ValueError, TypeError, KeyError, AttributeError):
+            continue
+        if entry.name.casefold() != path.name.casefold():
+            continue
+        by_list.setdefault(name if is_list_name(name) else LIST_NAME, []).append(entry)
+    for name, entries in by_list.items():
+        record(path.parent, entries, name)
+
+
+def _still_there(folder: Path, entry: Placeholder, sums: dict[str, str]) -> bool:
+    """Whether *entry*'s file is the one SpinDoctor wrote: same size and SHA1.
+    A file that can't be read now (another program has it open) counts as
+    still there."""
+    path = folder / entry.name
+    try:
+        if path.stat().st_size != entry.size:
+            return False
+        if not entry.sha1:
+            return True
+        key = entry.name.casefold()
+        if key not in sums:
+            with open(path, "rb") as fh:
+                sums[key] = hash_stream(fh)[0] or ""
+        return sums[key] == entry.sha1
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+def _stale(folder: Path, names: Optional[Iterable[str]], apply: bool) -> list[Placeholder]:
+    wanted = {n.casefold() for n in names} if names is not None else None
+    sums: dict[str, str] = {}
+    out: dict[str, Placeholder] = {}
+    for list_path in list_files(folder):
+        listed = read_list(list_path)
+        gone = {key: e for key, e in listed.items()
+                if (wanted is None or e.game.casefold() in wanted) and not _still_there(folder, e, sums)}
+        for key, e in gone.items():
+            out.setdefault(key, e)
+        if gone and apply:
+            _save(list_path, [e for key, e in listed.items() if key not in gone])
+    return [out[key] for key in sorted(out)]
+
+
+def stale(folder: Path, names: Optional[Iterable[str]] = None) -> list[Placeholder]:
+    """The entries in *folder*'s lists (with *names*, only those games') that
+    name no stand-in any more: the file is gone, or isn't the one SpinDoctor
+    wrote (another size or SHA1), because real media replaced it."""
+    return _stale(folder, names, apply=False)
+
+
+def tidy(folder: Path, names: Optional[Iterable[str]] = None) -> list[Placeholder]:
+    """Take the :func:`stale` entries out of *folder*'s lists, and return
+    them.  The files are left as they are."""
+    return _stale(folder, names, apply=True)
 
 
 @dataclass
