@@ -13,6 +13,12 @@ it says: recording such a wheel would restart or switch off the PC.
 - its PCLauncher program is one of the helpers' ``.bat`` files, or reads as
   a power action: ``shutdown.exe``, ``Restart PC.bat``, or any program given
   ``shutdown`` or ``restart`` as its ``Parameters``;
+- its PCLauncher program is never the game itself, by the start of its file
+  name (:data:`spindoctor.rocketlauncher.NOT_GAME_PROGRAMS`): an uninstaller
+  (Inno Setup's ``unins000.exe``, whose "remove completely?" box has Yes as its
+  default button, so a key the recorder plays could uninstall the game), an
+  installer, a runtime installer or a crash handler.  The reason names the
+  ``pc-fix-exe`` command that points the entry at the game;
 - its name or title is a helper's name, however it is written
   (``shutdown_cabinet``, ``ShutDownCabinet`` and "Shut Down Cabinet" are all
   Shut Down Cabinet);
@@ -29,6 +35,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Optional
 
 from .rl_rom_paths import _RomLookup
+from .rocketlauncher import NOT_GAME_PROGRAMS
 from .toolkit_helpers import ALL_NAMES
 
 NOT_A_GAME = "not a game"
@@ -47,6 +54,12 @@ _BARE = re.compile(rf"(?:{_VERBS})")
 # not part of another word (``-norestart``).
 _POWER_WORD = re.compile(r"(?<![a-z0-9])(?:shut ?down|power ?off|restart|reboot|log ?off|hibernate)(?![a-z0-9])")
 _SCRIPTS = (".bat", ".cmd")
+# Prefixes of NOT_GAME_PROGRAMS that also start ordinary words, as a game's
+# program can ("Installation01.exe", "Redistricting.exe"), so they count only
+# as a whole word: followed by nothing, a digit or sign, a capital
+# ("SetupReg.exe", "InstallEOSServices.bat") or "er" ("Installer.exe").
+# The others start no word a game's name would.
+_WHOLE_WORD = ("setup", "install", "redist")
 
 
 def _words(text: str) -> str:
@@ -87,9 +100,40 @@ def title_reason(name: str, title: str = "", *, pclauncher: bool = False) -> str
     return ""
 
 
-def program_reason(application: str, parameters: str = "") -> str:
+def _word_ends(stem: str, at: int) -> bool:
+    """Whether the word *stem* starts with ends at *at*, or at an "er" there."""
+    if stem[at:at + 2].lower() == "er":
+        at += 2
+    after = stem[at:at + 1]
+    return not after.isalpha() or (after.isupper() and not stem[:at].isupper())
+
+
+def program_kind(application: str) -> str:
+    """What the PCLauncher program *application* is when it is never the game
+    itself, judged by the start of its file name ("an uninstaller" for Inno
+    Setup's ``unins000.exe``); "" when it may be the game."""
+    app = (application or "").strip().strip('"').strip()
+    if not app or "://" in app:
+        return ""
+    stem = PureWindowsPath(PureWindowsPath(app).name).stem
+    low = stem.lower()
+    for prefix, kind in NOT_GAME_PROGRAMS.items():
+        if low.startswith(prefix) and (prefix not in _WHOLE_WORD or _word_ends(stem, len(prefix))):
+            return kind
+    return ""
+
+
+def fix_exe_command(system: str, game: str) -> str:
+    """The command that shows (and, with ``--apply``, sets) the program a
+    PCLauncher entry should start."""
+    return f'spindoctor pc-fix-exe "{system}" "{game}"'
+
+
+def program_reason(application: str, parameters: str = "", *, system: str = "", game: str = "") -> str:
     """Why a PCLauncher entry that runs *application* with *parameters*
-    isn't a game; "" when it may be one."""
+    isn't a game; "" when it may be one.  For a program that is never the
+    game (:func:`program_kind`), *system* (whose settings PCLauncher reads)
+    and *game* (the entry's database name) add the command that fixes it."""
     app = (application or "").strip().strip('"').strip()
     if not app:
         return ""
@@ -99,6 +143,11 @@ def program_reason(application: str, parameters: str = "") -> str:
         helper = _HELPER_NAMES.get(_compact(stem))
         if helper:
             return f'it runs SpinDoctor\'s "{helper}" helper ({file})'
+    kind = program_kind(app)
+    if kind:
+        fix = (f"; point it at the game's own program with {fix_exe_command(system, game)}"
+               if system and game else "")
+        return f"it runs {kind} ({file}) instead of the game{fix}"
     words = _words(stem)
     if _POWER.fullmatch(words) or _BARE.fullmatch(words) or _POWER_WORD.search(_words(parameters)):
         shown = f"{file} {(parameters or '').strip()}".strip()
@@ -138,7 +187,7 @@ class NotGames:
             module, settings = pc
             app, _ini = self.look.module_setting(module, settings, name, [name], "Application")
             params, _ini = self.look.module_setting(module, settings, name, [name], "Parameters")
-            why = program_reason(app, params)
+            why = program_reason(app, params, system=settings, game=name)
             if why:
                 return why
         return title_reason(name, title, pclauncher=pc is not None)
