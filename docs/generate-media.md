@@ -141,6 +141,11 @@ game.
 
 Before it starts:
 
+- It picks the games with no video, those with nothing at all first. A still
+  in the video's place doesn't count as a video, so those games are picked
+  too, last, and the plan says how many of them only have a still.
+  `--skip-stills` (the GUI's **Skip games with a still**) leaves them out and
+  records only games with nothing; `--screenshots` already does.
 - It launches nothing without `--apply`, and asks first (`--yes` skips that).
   The plan says how many games and how long: the wait, half the settle time and
   the recording, plus about 18 seconds per game (launch, close, cleanup and the
@@ -155,7 +160,14 @@ Before it starts:
   `shutdown` or `restart`, and names that read as a power action ("Exit To
   Windows", "Restart PC"; on a PCLauncher wheel also a power word alone, such
   as "Shutdown"). Recording a Toolkit wheel would otherwise restart or switch
-  off the PC. `spindoctor test` skips them the same way.
+  off the PC. Nor is a PCLauncher entry launched whose program is never the
+  game: an uninstaller (Inno Setup's `unins000.exe`, whose "remove
+  completely?" box has Yes as its default button, so a key played to the game
+  could uninstall it), an installer (`setup.exe`), a runtime installer
+  (`vcredist_x64.exe`, `DXSETUP.exe`) or a crash handler
+  (`UnityCrashHandler64.exe`). Its reason gives the `pc-fix-exe` command that
+  points the entry at the game's own program. `spindoctor test` skips them
+  the same way.
 
 While it runs, leave the PC alone. Any key, control-panel button or mouse click
 stops it and closes the game; so do **Stop**, **Stop after this game** and
@@ -166,7 +178,8 @@ becomes its video. A picture is black when 99.99% of it is dark, so a
 handheld's small screen on black, or a pinball's few lit LEDs, is not. A picture
 that changes nowhere for 2 seconds is standing still; a small change counts (a
 ball, a few LEDs), and a take that stands still most of the time makes a still
-instead, unless it's black.
+instead, unless it's black. Both are judged on the part of the picture that is
+kept (`--crop`, below), so a black game inside a lit bezel is black.
 
 Most arcade and console games show their own demo, and that is what gets
 recorded. Games that do nothing until someone plays (handheld electronic games,
@@ -179,6 +192,17 @@ many computer games) need keys:
 - Join keys with `+` to hold them together, in either option: `--press 6:Left+R`
   presses Start while Left is held, which Coleco's Head to Head games need to
   begin.
+- A key can also be a click in the game's window, in either option and in a
+  keys file: `Click@X%,Y%` clicks X percent across and Y percent down its
+  inside (the primary screen if no game window is found), `RightClick@X%,Y%`
+  with the right button (Vita3K's rear touch pad). Emulators of touch-screen
+  handhelds (melonDS, RetroArch's melonDS DS core, Azahar, Vita3K) take it
+  for a tap of the stylus, so a game waiting on "Touch to start", a profile
+  or a language screen gets going. With a DS's touch screen below the top
+  one, `--press 25:Click@50%,75%` taps its middle, and
+  `--play "A B Click@50%,70%"` keeps tapping it while the game is played.
+  After each click the mouse pointer goes back where it was, so it isn't left
+  over the picture. The % signs may be left out (a `.bat` file needs that).
 - `--keys-file handheld-keys.txt` gives games their own keys, so one run can
   record a whole wheel of games that each start differently. One game per line:
   its name or title (`*` and `?` work; quote a title with spaces), then
@@ -199,12 +223,19 @@ many computer games) need keys:
   put its start keys in `--play` too, where they are held longer. `--resume`
   keeps the file's keys; the GUI's field is "Games' own keys (file)".
 
+A dialog box the game shows as it starts (an engine's version box that its
+starter answers a moment later) gets `test_popup_grace` seconds (5) to go, as
+in [launch tests](workflows.md#launch-tests). Keys wait while it is up, so they
+reach the game, not the box, and recording starts once it has gone. A box that
+comes up while it records spoils that take.
+
 Use the keys the games are set to (the control panel's, on a cabinet). The
-recorder's own key presses don't stop the run; arrow, Home, End, Page Up/Down,
-Insert and Delete reach the game as those keys, not the number pad's. Keys that
-quit or pause the game don't belong in `--play`. Games like Simon end at the
-first wrong key: give them Start in `--play` too, so a new game starts often.
-`--settle 3` keeps such runs short, since the game starts moving once played.
+recorder's own key presses and clicks don't stop the run; arrow, Home, End,
+Page Up/Down, Insert and Delete reach the game as those keys, not the number
+pad's. Keys that quit or pause the game don't belong in `--play`. Games like
+Simon end at the first wrong key: give them Start in `--play` too, so a new game
+starts often. `--settle 3` keeps such runs short, since the game starts moving
+once played.
 
 Sound is the PC's own output, through Windows' loopback, brought to about
 -20 dB. Without a usable sound device the clip is silent; `--no-sound` asks for
@@ -212,7 +243,19 @@ that. The clip is H.264 Main with AAC, at most 640x480, at 30 frames a second.
 `--crop auto` drops black bars, read from the brightest picture of the whole
 take, so a score line or a row of LEDs on black stays in, and a tall game (a
 handheld's portrait screen, at least 60% of the height) or a wide one keeps its
-shape; `4:3` keeps the middle; `full` keeps the whole screen, bezel and all.
+shape. It also drops a still border, read from the brightest and darkest
+pictures: a band down both sides (and above and below too, when that is what
+frames the game) that is lit but never changes, like the console bezel
+RetroArch can draw beside a 4:3 game. It goes only when what is left is within
+3% of 4:3 or 16:9 (and is then cut to exactly that shape) and looks like a
+game: at least a quarter of it changed, or it stayed dark (a black game). The
+narrower side's band comes off both sides, so a game's own
+score panel that never changes on one side stays in, and a handheld's artwork
+round its screen, mostly lit and still, keeps everything. A take `auto` cuts is
+read a second time, for the black and frozen checks on the part kept. A game
+whose own picture stands still at both edges can hide the bezel from `auto`:
+for a wheel known to have one, `4:3` is surer. `4:3` keeps the middle, judged
+in the same run; `full` keeps the whole screen, bezel and all.
 `--screenshots` takes a still only. MAME writes `cfg\<game>.cfg` when a game closes: `--cleanup remove`
 takes such files out again (see [launch tests](workflows.md#launch-tests)).
 

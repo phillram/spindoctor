@@ -188,6 +188,12 @@ Logs redact some secrets, not all identifying data.
   tags. Update SpinDoctor: when entries tie, the one whose title has no tag of its own
   (then the older release) wins. If a wrong match is already written, fix those
   fields or pin the right ID with `config game-override`, then refetch.
+- **A LaunchBox wheel logo says "logo of the … version"** (or `--report`'s
+  `wheel_borrowed_from` names a platform): the game's own LaunchBox entry has no Clear
+  Logo, so it came from the same game, by the same developer or publisher, on that
+  platform. If it's still the wrong game, delete the picture and pin the right ID with
+  `config game-override`. A game whose other versions have no developer or publisher,
+  or none in common, gets no logo this way: try another `--source`.
 - **`--source libretro` finds nothing:** the wheel may have no known repository
   (set one with `config system set "<wheel>" --libretro-system "<Maker> - <System>"`,
   as named at github.com/libretro-thumbnails), or the system may have no folder for
@@ -213,19 +219,21 @@ Logs redact some secrets, not all identifying data.
 | Symptom | Check / action |
 |---|---|
 | Video plays silently | Inspect audio codec; compatible ffmpeg/ffprobe can repair MP3-in-MP4 to AAC. |
+| Video black, sound plays | HyperSpin's player shows an H.264 video black when its header sets `constraint_set5`, a flag that was reserved in older H.264 (some scraped videos set it, such as ScreenScraper clips of PlayStation Vita and Commodore 64 games). `doctor` (Black videos) and `check-videos --all` list them, reading a few header bytes (no ffmpeg). `check-videos --all --apply` clears the flag with ffmpeg's `h264_metadata` filter: the streams are copied, nothing is re-encoded, and `check-videos --undo --apply` puts the originals back. `fetch-media`, `media-add`, `media-scan --apply` and `generate-media put-in` clear it in the videos they bring in, and warn when ffmpeg is missing. `constraint_set4` alone plays. |
 | Steam trailer is very short/silent/truncated | Use a current release and compatible ffmpeg; inspect full duration and audio streams. HLS quality/segment failures can produce a seemingly successful short file; retry a supported lower quality if needed. |
 | Missing duration but playable file | Built-in header reader covers MP4/M4V/MOV; install ffprobe for other formats. |
 | Zero-byte “present” media | Current audit treats it as missing; fetch-media can re-download. Check failed/partial downloads. |
 | A downloaded logo stays huge, or `fetch-media` logged "PNG conversion failed … cannot identify image file" | The file is a PNG with a damaged optional chunk (a bad checksum on its colour profile, `iCCP`), which Pillow refuses whole. Current builds read it without the damaged chunks, save it without them and fit it as usual; a download that still can't be read as a picture counts as failed, and nothing is left in the slot. On an older build, run `fetch-media … --overwrite --apply` for that game again after updating. |
 | Local videos never play | Inspect `[video defaults] path=`. A redirect replaces the wheel's own Video folder, with no per-game fallback. |
+| Videos or stills in SpinDoctor's blank theme play stretched (4:3 a third too wide on a 16:9 screen) | Blank themes from older `theme-fill` builds have the whole 1024×768 canvas as their video box, which HyperSpin stretches to the screen. Current builds size the box to each video's shape on HyperSpin's `[Resolution]`; `theme-fill --system <wheel> --refit --apply` (add `--default` for `default.zip`, or `--system "Main Menu"`) re-sizes the blank themes already there and leaves other themes alone. [Guide](synthetic-wheel-media.md#blank-fallback-themes). |
 | Empty wheel despite valid RL ROMs | HyperSpin `roms_only` uses its own path/extensions; RL validation alone does not satisfy that filter. |
-| Game videos look stretched (too wide or too tall) | HyperSpin stretches a theme's 1024×768 layout to the screen, and with `forceaspect="both"` the video fills its `<video>` box whatever its own shape. Give the box the videos' shape on screen: `w` × (screen width ÷ 1024) : `h` × (screen height ÷ 768) = video width : height (on 1920×1080, `w` × 1.875 : `h` × 1.406). A basic full-screen box plays 4:3 videos at 16:9, and tall two-screen DS or 3DS clips very wide. A game with its own `Themes/<game>.zip` plays its video in that theme, not the wheel's `Default.zip`. One box can't fit videos of two shapes: give the games of the other shape their own copy of the theme, with a box of their shape. `doctor` (Theme video shape) lists the wheel themes that do this, judged by the games that use them, and per wheel the games whose own theme does. |
+| Game videos look stretched (too wide or too tall) | HyperSpin stretches a theme's 1024×768 layout to the screen. With `forceaspect="both"`, `"none"` or `"horizontal"` the video (or the `.png` still in a game's Video slot) fills its `<video>` box whatever its own shape; with no `forceaspect` it keeps its own shape on the 1024×768 canvas, so a 16:9 screen plays every clip a third too wide whatever the box. Set `forceaspect="both"` and give the box the videos' shape on screen: `w` × (screen width ÷ 1024) : `h` × (screen height ÷ 768) = video width : height (on 1920×1080, `w` × 1.875 : `h` × 1.406). A picture at a console's own pixel grid (a 320×200 computer screen, a 304×224 arcade snap) is meant to be 4:3. A basic full-screen box plays 4:3 videos at 16:9, and tall two-screen DS or 3DS clips very wide. A game with its own `Themes/<game>.zip` plays its video in that theme, not the wheel's `Default.zip`; the Main Menu plays each wheel's in `Media/Main Menu/Themes/<wheel>.zip`. One box can't fit videos of two shapes: give the games of the other shape their own copy of the theme, with a box of their shape. `doctor` (Theme video shape) lists the Main Menu and wheel themes that do this, judged by the games that use them, and per wheel the games whose own theme does: 10% or more out of shape warns, 5-9% is listed. |
 | TV snow or "No Video" plays for a game | HyperSpin plays `Media/Frontend/Video/No Video.flv` when a game has no video. `generate-media list` shows which; `placeholders --no-video-clip` makes a clearer clip. [Guide](generate-media.md). |
 | Reports call a game's media missing though a file is there | Only a SpinDoctor placeholder or drawn title is (`inspect` says so); real media replaces it. `generate-media remove` takes placeholders out. |
 | `generate-media record` saves nothing | Its reason is in the output: black or frozen picture, another window in front, or the game closed. Try a longer `--wait`; close overlays; black on every game means the capture can't see that display mode. |
 | A video or still from `generate-media record` is a strip of the game (only a score bar, the top of a dark scene) | Older builds' `--crop auto` cut the take down to whatever lit up during it, so a game that stayed dark apart from that strip became the strip. Current builds drop only black bars that are the same on both sides and keep the game's whole screen. Record the game again (`-g`), or with `--crop 4:3` or `--crop full`. [Guide](generate-media.md#recording-games). |
 | `generate-media record` stops at once | A key, control-panel button or mouse click stops it. Leave the PC alone, and check for a stuck button. |
-| `generate-media record` lists an entry as "not a game" | It is never launched: it is one of SpinDoctor's `install-tools` helpers (Shut Down Cabinet, Refresh All …) or an entry that shuts down, restarts or leaves the PC, which launching it would do. The reason says what gave it away: its PCLauncher program (a helper's `.bat`, `shutdown.exe`, a program given `restart` or `shutdown`) or its name. On a PCLauncher wheel a power word alone ("Exit", "Shutdown", "Reboot") counts too, so a PC game with only such a name has to be recorded by hand. [Guide](generate-media.md#recording-games). |
+| `generate-media record` lists an entry as "not a game" | It is never launched: it is one of SpinDoctor's `install-tools` helpers (Shut Down Cabinet, Refresh All …) or an entry that shuts down, restarts or leaves the PC, which launching it would do. The reason says what gave it away: its PCLauncher program (a helper's `.bat`, `shutdown.exe`, a program given `restart` or `shutdown`) or its name. On a PCLauncher wheel a power word alone ("Exit", "Shutdown", "Reboot") counts too, so a PC game with only such a name has to be recorded by hand. A PC game is listed too when its PCLauncher program is an uninstaller, installer, runtime installer or crash handler instead of the game (`unins000.exe`, `setup.exe`, `vcredist_x64.exe`, `UnityCrashHandler64.exe`, judged by how the file name starts, so `Installation01.exe` and `GameSetup.exe` still run). Run the `spindoctor pc-fix-exe` command its reason gives: it shows the program it would set, and `--apply` sets it (`--exe` names another). [Guide](generate-media.md#recording-games). |
 | `put-in` or `media-scan --apply` stopped with `[WinError 5] Access is denied: '...tmp' -> '...import-....json'` | Another program (a virus scanner, the search indexer) had the undo record open for a moment. Current builds wait for it and finish the run, with a warning if the record still couldn't be saved. On an older build, run the same `put-in --apply` again for the files it didn't reach. |
 | Game hidden or shown as text | Check exact media stem/case/spaces, `wheels_only`, `parents_only`, enabled status and wheel art. |
 | Hidden Main Menu wheels show again after `add-system` or `generate-config` | Older builds rewrote `Main Menu.xml` with names only. Hide them again with `mainmenu hide SYSTEM --apply`; both commands now keep `enabled="False"`. |
@@ -287,15 +295,39 @@ running and wrote its settings on exit. See [start-up logos](start-up-logos.md).
 - **Game works manually but test fails:** inspect its screenshot, RL log and
   selected emulator. Raise launch timeout for slow extraction; distinguish
   helper EXEs from the actual game using `test_helper_processes`.
+- **"RocketLauncher closed after N seconds, but Game.exe, which it started, is
+  still running":** RocketLauncher waited for a launcher, not the game: a
+  PCLauncher `Application` that is a script, a `.bat` or a program that starts
+  the game and quits. From HyperSpin the wheel comes back while the game keeps
+  running. Two seconds after RocketLauncher closes, SpinDoctor looks again for
+  what the launch started, including programs whose launcher has already
+  quit, and closes them; the game fails, and `generate-media record` saves
+  nothing. Set PCLauncher's `AppWaitExe` to the program named (or a
+  `FadeTitle` for its window), so RocketLauncher waits for the game. Older
+  versions said "Game didn't start" (or "Game closed by itself") and could
+  leave the game running through the rest of the run.
 - **False log/window error:** inspect first, then narrowly configure ignored
   log substrings/helper processes/error-window rules. Do not blanket-ignore errors.
+- **"Pop-up window appeared" for a game whose starter answers its start box**
+  (in `test` or `generate-media record`): a dialog box with no error word in its
+  title may stay `test_popup_grace` seconds (5) while the game keeps running.
+  If the starter answers it later than that, raise it
+  (`spindoctor config set test_popup_grace 10`). A box nobody answers stays a
+  failure: answer it in the game's starter or RocketLauncher module.
 - **HyperSpin startup timeout:** check live `log.txt`, intro behavior and
   `test_hyperspin_timeout`; skip-intro depends on logged state.
 - **New saves/configs remain:** default cleanup is `report`. `remove` backs up
   eligible newly created files; existing files are never cleanup candidates.
+  Older versions also counted wheel media or lists another program added to
+  HyperSpin's `Media` or `Databases` during the run as the game's files, and
+  `remove` moved them to the run's backup folder; those two folders are now
+  never looked in.
 - **An entry is skipped as "not a game":** a Toolkit helper or a shut down,
   restart or exit entry, which testing it would carry out. It is never
-  launched, even on a wheel named with `--system`.
+  launched, even on a wheel named with `--system`. A PC game is skipped so
+  when its PCLauncher program is an uninstaller, installer, runtime installer
+  or crash handler (`unins000.exe`, `setup.exe`, `UnityCrashHandler64.exe`):
+  run the `pc-fix-exe` command its reason gives.
 
 [Test workflow and reports](workflows.md#launch-tests).
 
