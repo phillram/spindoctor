@@ -21,6 +21,7 @@ spindoctor generate-media record --system "Sega Naomi" --count 5 --apply
 spindoctor generate-media put-in
 spindoctor generate-media put-in --apply
 spindoctor generate-media undo --apply
+spindoctor generate-media undo --system "Sega Naomi" --game "Virtua Tennis" --apply
 ```
 
 Everything made waits in a staging folder of its own, with a `review.html` to
@@ -29,6 +30,19 @@ still empty or holds a placeholder; a drawn title or placeholder replaces only
 an older one. Delete a file from the staging folder to leave it out. `undo`
 takes the last batch out again and brings back what it replaced; so does
 `media-scan --undo`.
+
+A bad take found after it went in (an error screen, a black clip, a first-run
+menu) comes out on its own: `undo --system WHEEL --game GAME` (GUI: type the
+games in **Game names** and press **Undo these games**) takes out only those
+games' files, by name or title with `*` and `?`, from whichever put-in brought
+them, not just the last. For each place it takes out the file there now and
+brings back what that file replaced. The rest of the put-in stays in, and its
+record forgets those files, so a later `undo` of it doesn't touch them again.
+A place another import has filled since is left alone. Without `--apply` it
+only lists the files. The take stays in its batch, which still counts as put
+in: re-record the game, or `put-in BATCH --game GAME --apply` puts it back.
+If a file was moved out by hand, either `undo` says it is already gone and
+carries on.
 
 After several runs (a re-run of the games that came out badly, a redraw), put
 them all in at once with `put-in --all` (GUI: **Put in all waiting**). Each
@@ -67,11 +81,27 @@ without an `output_dir`; `--stage-dir` names another. Batches stay there after
 | From disk | Of those, a later disk, side or tape whose first part has a video or still, which `record` copies to it ([Games on several disks](#games-on-several-disks)) |
 | Still | A `.png` in the video folder, which HyperSpin shows instead of a video |
 | Placeh. | Only a placeholder |
+| Bad pic / Bad video | A file is there, but holds no picture or video |
 
 Videos are looked for in `Media\<System>\Video`, or only in the folder that
 `[video defaults] path=` names. A clone that plays its parent's video
 (`use_parent_vids=true`) isn't missing one. Games HyperSpin doesn't list, and
 games on the ignore list, are left out. `--details` names the games.
+
+A file's name isn't enough: scrapers leave files that hold nothing HyperSpin
+can show, an empty file, a few bytes, or text such as `NOMEDIA` where a site
+had no video (one was `CORE (Europe).mp4`, 7 bytes). HyperSpin goes by the
+name, finds the file and shows nothing. So `list` reads the first bytes of
+each file, and one that holds no picture or video counts as missing: Bad pic
+or Bad video, with the file and what it holds under `--details` (`--json` and
+`--csv` carry it as `bad_files`). `wheel-pictures` draws those games, `record`
+records them (the dry run names the file), `placeholders` gives them one, and
+`put-in` replaces such a file and keeps it for `undo`. A video goes in beside
+such a still, as HyperSpin plays the video first; another file of that kind
+under another name has to be moved out first, and `put-in` says so. `doctor`
+(Media file contents) lists every such file in `Media`, boxes and backgrounds
+included. A file of another kind than its name (an MP4 video named `.flv`, a
+JPEG picture named `.png`) shows all the same and counts as media.
 
 What `list` counts is what HyperSpin shows now. When some of it is made and
 waiting in staging, `list` says how much and how to put it in, `--details`
@@ -108,8 +138,13 @@ as tall. Draw a wheel's titles in one batch, or again with `--redraw`, to keep
 them alike. `--letters each` draws every title as large as its picture
 allows. Long titles break where their phrases do: at a subtitle's dash, or
 after `!`, `?`, `:`, `;` or `,` ("Tales to Enjoy!" / "The Ugly Duckling"). A
-title on several lines keeps no dash inside a line when a split without one
-is as large ("G.G Series" / "The Spiky" / "Blowfish").
+title with a subtitle that takes several lines starts a line at each dash,
+and the dash is left out ("Assassin's Creed III" / "Liberation"). Its main
+title and subtitle are each split on their own only when, kept whole, their
+letters would be less than 85 % as tall: "Atelier Ayesha Plus" / "The
+Alchemist of Dusk", but "Another World" / "20th Anniversary" / "Edition".
+"The", "of", "&" and the like are never left alone on a line below the
+first ("E.T." / "The Extra-Terrestrial").
 
 In the GUI, **2. Wheel pictures** is a small designer: draw the wheel's games
 or the wheel's own Main Menu logo; pick a style, any installed font (the list
@@ -140,8 +175,25 @@ waits up to `--settle` more (40) for a picture that moves, records `--seconds`
 (35), and closes it with its exit key. Play statistics are put back after every
 game.
 
+With `--screenshots`, `--settle` waits instead for a picture that isn't black
+or nearly black. A still needn't move, and many title screens stand still, so a
+game that shows a picture by the end of `--wait` isn't held up. A still that is
+nearly black even when `--settle` runs out (less than 0.5% of it lit: a few
+letters on black) isn't saved: "the picture was nearly black". A game's own
+screen of a few words on black (about 1% lit), or a handheld's LCD or LEDs on
+black, is more than that, so it is kept. `--settle 0` takes the still at once,
+whatever it shows, except a black one. The plan's time counts none of
+`--settle` for stills, since hardly any game is still dark after its wait. A
+loader, notice or test screen that shows a picture can't be told from the game:
+give such games a longer `--wait`.
+
 Before it starts:
 
+- It picks the games with no video, those with nothing at all first. A still
+  in the video's place doesn't count as a video, so those games are picked
+  too, last, and the plan says how many of them only have a still.
+  `--skip-stills` (the GUI's **Skip games with a still**) leaves them out and
+  records only games with nothing; `--screenshots` already does.
 - It launches nothing without `--apply`, and asks first (`--yes` skips that).
   The plan says how many games and how long: the wait, half the settle time and
   the recording, plus about 18 seconds per game (launch, close, cleanup and the
@@ -159,18 +211,50 @@ Before it starts:
   `shutdown` or `restart`, and names that read as a power action ("Exit To
   Windows", "Restart PC"; on a PCLauncher wheel also a power word alone, such
   as "Shutdown"). Recording a Toolkit wheel would otherwise restart or switch
-  off the PC. `spindoctor test` skips them the same way.
+  off the PC. Nor is a PCLauncher entry launched whose program is never the
+  game: an uninstaller (Inno Setup's `unins000.exe`, whose "remove
+  completely?" box has Yes as its default button, so a key played to the game
+  could uninstall it), an installer (`setup.exe`), a runtime installer
+  (`vcredist_x64.exe`, `DXSETUP.exe`) or a crash handler
+  (`UnityCrashHandler64.exe`). Its reason gives the `pc-fix-exe` command that
+  points the entry at the game's own program. `spindoctor test` skips them
+  the same way.
 
 While it runs, leave the PC alone. Any key, control-panel button or mouse click
 stops it and closes the game; so do **Stop**, **Stop after this game** and
 Ctrl+C. Game pads are not watched.
+
+It also stops after `--stop-after-failures` games (5) in a row that didn't
+start: RocketLauncher closed or showed an error, or nothing opened, before any
+picture. That is almost always the emulator or its module failing for every
+game (a missing BIOS, a file the emulator downloads on a game's first start
+while the PC is offline, a broken setting), and the run would otherwise go
+through every game left with nothing to show. It says what RocketLauncher said
+about the last one: start one of those games by hand to see what goes wrong,
+fix that, and `--resume` carries on. Only games that never opened count; a
+game that opened starts the count again, whatever came of it (a black picture,
+a still only, a game that closed by itself). `--stop-after-failures 0` never
+stops; the GUI's runs use the default.
 
 A black or frozen picture, or another window in front of the game, never
 becomes its video. A picture is black when 99.99% of it is dark, so a
 handheld's small screen on black, or a pinball's few lit LEDs, is not. A picture
 that changes nowhere for 2 seconds is standing still; a small change counts (a
 ball, a few LEDs), and a take that stands still most of the time makes a still
-instead, unless it's black.
+instead, unless it's black. Both are judged on the part of the picture that is
+kept (`--crop`, below), so a black game inside a lit bezel is black.
+
+A nearly black video isn't saved either: "the picture was nearly black". That is
+a take in which nothing but a spot ever lit up: less than 5% of the picture,
+with nothing lit outside a box too small to be a game, such as a loading icon
+turning in a corner of a black screen (neither black, since the icon is lit,
+nor standing still, since it turns). The take is judged on everything it showed
+at any moment, cut as the clip would be, so a game's dark scenes are kept: one
+moment of a game can be a few words on black, but over a whole take a game
+lights up a box the size of a game, however little of it (a handheld's LEDs, a
+vector game's lines, words down the screen). `--settle`
+doesn't wait past such a loader, since it moves: give those games a longer
+`--wait`.
 
 Most arcade and console games show their own demo, and that is what gets
 recorded. Games that do nothing until someone plays (handheld electronic games,
@@ -183,6 +267,17 @@ many computer games) need keys:
 - Join keys with `+` to hold them together, in either option: `--press 6:Left+R`
   presses Start while Left is held, which Coleco's Head to Head games need to
   begin.
+- A key can also be a click in the game's window, in either option and in a
+  keys file: `Click@X%,Y%` clicks X percent across and Y percent down its
+  inside (the primary screen if no game window is found), `RightClick@X%,Y%`
+  with the right button (Vita3K's rear touch pad). Emulators of touch-screen
+  handhelds (melonDS, RetroArch's melonDS DS core, Azahar, Vita3K) take it
+  for a tap of the stylus, so a game waiting on "Touch to start", a profile
+  or a language screen gets going. With a DS's touch screen below the top
+  one, `--press 25:Click@50%,75%` taps its middle, and
+  `--play "A B Click@50%,70%"` keeps tapping it while the game is played.
+  After each click the mouse pointer goes back where it was, so it isn't left
+  over the picture. The % signs may be left out (a `.bat` file needs that).
 - `--keys-file handheld-keys.txt` gives games their own keys, so one run can
   record a whole wheel of games that each start differently. One game per line:
   its name or title (`*` and `?` work; quote a title with spaces), then
@@ -203,12 +298,19 @@ many computer games) need keys:
   put its start keys in `--play` too, where they are held longer. `--resume`
   keeps the file's keys; the GUI's field is "Games' own keys (file)".
 
+A dialog box the game shows as it starts (an engine's version box that its
+starter answers a moment later) gets `test_popup_grace` seconds (5) to go, as
+in [launch tests](workflows.md#launch-tests). Keys wait while it is up, so they
+reach the game, not the box, and recording starts once it has gone. A box that
+comes up while it records spoils that take.
+
 Use the keys the games are set to (the control panel's, on a cabinet). The
-recorder's own key presses don't stop the run; arrow, Home, End, Page Up/Down,
-Insert and Delete reach the game as those keys, not the number pad's. Keys that
-quit or pause the game don't belong in `--play`. Games like Simon end at the
-first wrong key: give them Start in `--play` too, so a new game starts often.
-`--settle 3` keeps such runs short, since the game starts moving once played.
+recorder's own key presses and clicks don't stop the run; arrow, Home, End,
+Page Up/Down, Insert and Delete reach the game as those keys, not the number
+pad's. Keys that quit or pause the game don't belong in `--play`. Games like
+Simon end at the first wrong key: give them Start in `--play` too, so a new game
+starts often. `--settle 3` keeps such runs short, since the game starts moving
+once played.
 
 Sound is the PC's own output, through Windows' loopback, brought to about
 -20 dB. Without a usable sound device the clip is silent; `--no-sound` asks for
@@ -216,9 +318,34 @@ that. The clip is H.264 Main with AAC, at most 640x480, at 30 frames a second.
 `--crop auto` drops black bars, read from the brightest picture of the whole
 take, so a score line or a row of LEDs on black stays in, and a tall game (a
 handheld's portrait screen, at least 60% of the height) or a wide one keeps its
-shape; `4:3` keeps the middle; `full` keeps the whole screen, bezel and all.
+shape. It also drops a still border, read from the brightest and darkest
+pictures: a band down both sides (and above and below too, when that is what
+frames the game) that is lit but never changes, like the console bezel
+RetroArch can draw beside a 4:3 game. It goes only when what is left is within
+3% of 4:3 or 16:9 (and is then cut to exactly that shape) and looks like a
+game: at least a quarter of it changed, or it stayed dark (a black game). The
+narrower side's band comes off both sides, so a game's own
+score panel that never changes on one side stays in, and a handheld's artwork
+round its screen, mostly lit and still, keeps everything. A take `auto` cuts is
+read a second time, for the black and frozen checks on the part kept. A game
+whose own picture stands still at both edges can hide the bezel from `auto`:
+for a wheel known to have one, `4:3` is surer. `4:3` keeps the middle, judged
+in the same run; `full` keeps the whole screen, bezel and all.
 `--screenshots` takes a still only. MAME writes `cfg\<game>.cfg` when a game closes: `--cleanup remove`
 takes such files out again (see [launch tests](workflows.md#launch-tests)).
+
+The black bars that scaling leaves are the same on both sides, and `auto`
+drops only those. A dark band wider on one side than the other is part of the
+game's own screen that stayed dark all through the take: a dark scene whose
+only lit part was a score bar at the top, or a picture off to one side. That
+way the whole screen is kept, not a strip of it. The narrower band goes, from
+both sides, only when the picture fills the take the other way and what is
+left is a whole screen (4:3, 3:4, 16:9, or two 4:3 screens side by side): then
+it was the screen's bar, and a game whose own edge stays dark on one side
+loses only that. Two-screen, stacked, vertical and handheld games sit in the
+middle, so they keep their shape. A dark scene whose lit part happens to sit
+in the middle can still be taken for the game's screen; record such a game
+again with `--crop 4:3` or `full`.
 
 Stills go into the video folder, where HyperSpin shows them in the video's
 place. Artwork slots hold boxes, cartridges or discs depending on the theme, so
@@ -268,9 +395,25 @@ video is left alone. A wheel with only one game video (a one-game wheel) gets a
 longer part of that one clip, three times `--seconds` (22.5 seconds), or all
 of it when it's shorter.
 
+`--size` sets the video's size (640x480 by default; each clip keeps its shape
+inside it, with black bars). Match it to the Main Menu theme the wheel uses.
+A theme whose video fills the whole screen, like the blank theme `theme-fill`
+installs (a 1024x768 video box with `forceaspect="both"`), stretches a 640x480
+video over a 16:9 screen a third wider, black bars and all: use
+`--size 1280x720` for it. A console theme with a 4:3 video box keeps 640x480.
+
 ```text
 spindoctor generate-media menu-video --system "Handheld Electronic Games" --apply
 spindoctor generate-media put-in --apply
+```
+
+For a wheel that gets the blank full-screen theme, make the video at 16:9 and
+put it in first (`theme-fill` themes Main Menu entries that have a video):
+
+```text
+spindoctor generate-media menu-video --system "Sony PlayStation Vita" --size 1280x720 --apply
+spindoctor generate-media put-in --apply
+spindoctor theme-fill --system "Main Menu" --apply
 ```
 
 Its Main Menu logo is a wheel picture like any other:
@@ -303,6 +446,20 @@ games as missing, and `fetch-media`, `media-add` and `media-scan` replace a
 placeholder without `--overwrite`. `doctor` reports what HyperSpin shows, so a
 drawn title counts there. `remove` deletes only files that haven't changed;
 `--kind drawn` removes drawn titles.
+
+Real media that `fetch-media`, `media-add`, `media-scan --apply` or `put-in`
+brings over a placeholder takes it out of the list, and their undo puts it back.
+A file replaced some other way (copied in by hand, or by SpinDoctor 3.6 or
+older) stays listed; `tidy` takes out the entries whose file is gone or isn't
+the one SpinDoctor made any more, and leaves every file as it is:
+
+```text
+spindoctor generate-media tidy --all
+spindoctor generate-media tidy --all --apply
+```
+
+Undo an import made with an older SpinDoctor before you tidy, if you still mean
+to: afterwards its placeholder would come back unlisted, as real media.
 
 ## Limits
 

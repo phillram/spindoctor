@@ -368,6 +368,31 @@ def test_list_shows_no_column_when_no_wheel_has_any(cfg):
     assert "From disk" not in out
 
 
+def test_part_copy_uses_a_valid_still_when_another_picture_is_broken(cfg):
+    video = _wheel(cfg, [SQUARES_A, SQUARES_B], [f"{SQUARES_A}.jpg"])
+    (video / f"{SQUARES_A}.png").write_bytes(b"NOMEDIA")
+    plan = _plan(cfg)
+    assert _copies(plan) == {SQUARES_B: (SQUARES_A, f"{SQUARES_A}.jpg", "still")}
+
+
+def test_list_exports_keep_part_sources_and_broken_media(cfg, tmp_path):
+    video = _wheel(cfg, [REALMS_1, REALMS_2], [f"{REALMS_1}.mp4"])
+    (video / f"{REALMS_2}.mp4").write_bytes(b"NOMEDIA")
+    save_config(cfg)
+    result = _cli("list", "-s", C64, "--json")
+    assert result.exit_code == 0, result.output
+    game = next(g for g in json.loads(result.output)[0]["games"] if g["name"] == REALMS_2)
+    assert game["from_part"] == REALMS_1
+    assert game["bad_files"]["video"] == {"file": f"{REALMS_2}.mp4", "holds": 'text reading "NOMEDIA"'}
+    report = tmp_path / "list.csv"
+    result = _cli("list", "-s", C64, "--csv", str(report))
+    assert result.exit_code == 0, result.output
+    with report.open(encoding="utf-8") as fh:
+        game = next(row for row in csv.DictReader(fh) if row["name"] == REALMS_2)
+    assert game["from_part"] == REALMS_1
+    assert game["bad_files"] == f'{REALMS_2}.mp4: text reading "NOMEDIA"'
+
+
 def test_the_option_is_in_the_help():
     out = _flat(_cli("record", "--help").output)
     assert "--no-copy Launch later disks, sides and tapes too: don't give them a copy of the first part's " \

@@ -17,6 +17,11 @@ from spindoctor.media_scan import (
 )
 
 
+#: How a PNG picture starts: a file in a slot that holds no picture at all
+#: (spindoctor.mediafiles) is replaced like a stand-in, so real ones start so.
+PNG = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
+
+
 @pytest.fixture
 def isolated_config(config_home, monkeypatch):
     monkeypatch.setattr(media_scan_mod, "MANIFEST_DIR", config_home / "media_imports")
@@ -54,7 +59,7 @@ def _build_layout(tmp_path: Path) -> tuple[Config, Path]:
     # Pre-fill the Luigi wheel so it counts as a "replacement".
     luigi_slot = hs / "Media" / "nes" / "Images" / "Wheel"
     luigi_slot.mkdir(parents=True)
-    (luigi_slot / "Luigi.png").write_text("existing", encoding="utf-8")
+    (luigi_slot / "Luigi.png").write_bytes(PNG + b"existing")
 
     src = tmp_path / "source"
     (src / "Wheels").mkdir(parents=True)
@@ -191,13 +196,13 @@ def test_import_skips_existing_without_overwrite(isolated_config, tmp_path):
         Path(cfg.hyperspin_dir) / "Media" / "nes" / "Images" / "Wheel" / "Mario.png"
     )
     mario_slot.parent.mkdir(parents=True, exist_ok=True)
-    mario_slot.write_text("preexisting", encoding="utf-8")
+    mario_slot.write_bytes(PNG + b"preexisting")
 
     rep = match_to_database(files, "nes", cfg)
     # Without --overwrite (include_replacements=False) we don't touch them.
     result = import_media(rep, cfg, action="copy")
     # Pre-existing content should be untouched
-    assert mario_slot.read_text(encoding="utf-8") == "preexisting"
+    assert mario_slot.read_bytes() == PNG + b"preexisting"
     # Mario is now in replacement bucket, only Sonic should import
     assert len(result.imported) == 1
     assert result.imported[0][1].name == "Sonic.png"
@@ -258,3 +263,71 @@ def test_import_matching_indexes_exact_names_and_reuses_repeated_stems(isolated_
                                           config.Config(hyperspin_dir=str(hs)))
     assert len(report.matched) == 2
     assert all(m.game_name == "Mario (USA)" for m in report.matched)
+
+
+# ─── games that differ only in a tag ──────────────────────────────────────────
+
+_YEAR_TWINS = ["Dragon Quest Joshou (1991)(Maker)", "Dragon Quest Joshou (1995)(Maker)"]
+_PRG_TWINS = ["Super Mario Bros. 3 - Peach & Daisy (SMB3 PRG0 Hack)",
+              "Super Mario Bros. 3 - Peach & Daisy (SMB3 PRG1 Hack)"]
+
+
+def _twins_layout(tmp_path: Path, games: list[str], files: list[str]) -> tuple[Config, Path]:
+    """A wheel listing *games* and a Skraper-style pack with one video per name in *files*."""
+    from xml.sax.saxutils import quoteattr
+    hs = tmp_path / "hs"
+    body = "".join(f"<game name={quoteattr(g)}/>" for g in games)
+    _write_bytes(hs / "Databases" / "nes" / "nes.xml", f"<menu>{body}</menu>".encode("utf-8"))
+    source = tmp_path / "pack"
+    for name in files:
+        _write_bytes(source / "Video" / f"{name}.mp4", name.encode("utf-8"))
+    return Config(hyperspin_dir=str(hs), match_threshold=0.80), source
+
+
+@pytest.mark.parametrize("games", [
+    pytest.param(_YEAR_TWINS, id="year-tag"),
+    pytest.param(list(reversed(_YEAR_TWINS)), id="year-tag-later-game-listed-first"),
+    pytest.param(_PRG_TWINS, id="prg-tag"),
+    pytest.param(list(reversed(_PRG_TWINS)), id="prg-tag-later-game-listed-first"),
+])
+def test_file_named_after_a_tag_twin_matches_that_game(isolated_config, tmp_path, games):
+    # Both names normalize to one key; a file named exactly after either game
+    # must still land in that game's own slot, whichever the list names first.
+    cfg, source = _twins_layout(tmp_path, games, games)
+    report = match_to_database(scan_local_media(source), "nes", cfg)
+    assert sorted((m.local.path.stem, m.game_name, m.score) for m in report.matched) == \
+        sorted((g, g, 1.0) for g in games)
+    assert len({m.target_path for m in report.matched}) == 2
+    assert not report.unmatched and not report.replacement
+
+
+@pytest.mark.parametrize("twins", [pytest.param(_YEAR_TWINS, id="year-tag"),
+                                   pytest.param(_PRG_TWINS, id="prg-tag")])
+def test_tag_twins_import_into_their_own_slots(isolated_config, tmp_path, twins):
+    cfg, source = _twins_layout(tmp_path, twins, twins)
+    result = import_media(match_to_database(scan_local_media(source), "nes", cfg), cfg)
+    assert not result.skipped   # no "duplicate target"
+    video = Path(cfg.hyperspin_dir) / "Media" / "nes" / "Video"
+    for game in twins:
+        assert (video / f"{game}.mp4").read_bytes() == game.encode("utf-8")
+
+
+def test_second_twin_alone_is_not_reported_as_the_first(isolated_config, tmp_path):
+    # The dry run named the first game as the target of the second's file.
+    cfg, source = _twins_layout(tmp_path, _PRG_TWINS, [_PRG_TWINS[1]])
+    report = match_to_database(scan_local_media(source), "nes", cfg)
+    assert [m.game_name for m in report.matched] == [_PRG_TWINS[1]]
+    assert report.matched[0].target_path.name == f"{_PRG_TWINS[1]}.mp4"
+
+
+def test_exact_name_ignores_case(isolated_config, tmp_path):
+    games = ["Super Metroid - Exercise (Hard)", "Super Metroid - Exercise (Normal)"]
+    cfg, source = _twins_layout(tmp_path, games, ["super metroid - exercise (normal)"])
+    report = match_to_database(scan_local_media(source), "nes", cfg)
+    assert [(m.game_name, m.score) for m in report.matched] == [(games[1], 1.0)]
+
+
+def test_name_with_an_extra_tag_still_falls_back_to_the_normalized_match(isolated_config, tmp_path):
+    cfg, source = _twins_layout(tmp_path, ["Mario (USA)"], ["Mario (Europe) [!]"])
+    report = match_to_database(scan_local_media(source), "nes", cfg)
+    assert [(m.game_name, m.score) for m in report.matched] == [("Mario (USA)", 1.0)]
