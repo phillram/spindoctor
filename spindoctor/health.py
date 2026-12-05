@@ -4205,6 +4205,44 @@ def check_theme_video_shape(config: Config) -> Check:
     return parent
 
 
+def check_black_videos(config: Config) -> Check:
+    """Videos HyperSpin shows black while their sound plays.
+
+    HyperSpin's player shows an H.264 video black when its header sets
+    ``constraint_set5``, a flag reserved in older H.264 (some scraped videos
+    set it; :mod:`spindoctor.videoflags`).  Every ``Media\\<wheel>\\Video``
+    folder, the Main Menu's too, is read (a few header bytes per MP4 / M4V /
+    MOV / FLV, no ffmpeg): a WARN per wheel with such videos, naming up to
+    three.  ``check-videos --apply`` clears the flag without re-encoding.
+    Diagnosis only.
+    """
+    from .videoflags import find_black_videos, video_folders
+
+    name = "Black videos"
+    if not config.hyperspin_dir or not Path(config.media_dir).is_dir():
+        return Check(name=name, status=Status.INFO, detail="HyperSpin's Media folder not found; skipping")
+    scan = find_black_videos(video_folders(Path(config.media_dir)))
+    if not scan.black:
+        return Check(name=name, status=Status.OK,
+                     detail=(f"{scan.read:,} video{'s' if scan.read != 1 else ''} read, none with the H.264 "
+                             "flag HyperSpin shows black"))
+    by_wheel: dict[str, list[str]] = {}
+    for video in scan.black:
+        by_wheel.setdefault(video.system, []).append(video.path.name)
+    n = len(scan.black)
+    parent = Check(name=name, status=Status.WARN,
+                   detail=(f"{n} of {scan.read:,} videos play black in HyperSpin, sound only (their H.264 "
+                           f"header sets constraint_set5), on {len(by_wheel)} wheel{'s' if len(by_wheel) != 1 else ''}"),
+                   fix="spindoctor check-videos --all --apply")
+    for system, files in by_wheel.items():
+        more = f" and {len(files) - 3} more" if len(files) > 3 else ""
+        parent.children.append(Check(
+            name=system, status=Status.WARN,
+            detail=f"{len(files)} black: {', '.join(files[:3])}{more}",
+            fix=f'spindoctor check-videos -s "{system}" --apply'))
+    return parent
+
+
 def check_lightguns(config: Config) -> Check:
     """Verify DemulShooter wiring for every system marked ``lightgun: true``.
 
@@ -6552,6 +6590,7 @@ def run_health_checks(config: Config, fix: bool = False) -> HealthReport:
     _safe("Wheel art", lambda: check_wheel_art(config))
     _safe("Letter art", lambda: check_letter_art(config))
     _safe("Theme video shape", lambda: check_theme_video_shape(config))
+    _safe("Black videos", lambda: check_black_videos(config))
     _safe("Match cache", lambda: check_match_cache(config, fix, report.fixes_applied))
     _safe("Global Emulators.ini", lambda: check_global_emulators(config, fix, report.fixes_applied))
     _safe("RocketLauncher settings", lambda: check_rocketlauncher_settings(config))
