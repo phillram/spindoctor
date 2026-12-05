@@ -155,7 +155,14 @@ Before it starts:
   `shutdown` or `restart`, and names that read as a power action ("Exit To
   Windows", "Restart PC"; on a PCLauncher wheel also a power word alone, such
   as "Shutdown"). Recording a Toolkit wheel would otherwise restart or switch
-  off the PC. `spindoctor test` skips them the same way.
+  off the PC. Nor is a PCLauncher entry launched whose program is never the
+  game: an uninstaller (Inno Setup's `unins000.exe`, whose "remove
+  completely?" box has Yes as its default button, so a key played to the game
+  could uninstall it), an installer (`setup.exe`), a runtime installer
+  (`vcredist_x64.exe`, `DXSETUP.exe`) or a crash handler
+  (`UnityCrashHandler64.exe`). Its reason gives the `pc-fix-exe` command that
+  points the entry at the game's own program. `spindoctor test` skips them
+  the same way.
 
 While it runs, leave the PC alone. Any key, control-panel button or mouse click
 stops it and closes the game; so do **Stop**, **Stop after this game** and
