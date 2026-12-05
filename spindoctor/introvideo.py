@@ -257,7 +257,11 @@ def video_frame_size(path: Path) -> "Optional[tuple[int, int]]":
     """``(width, height)`` a video is shown at, or ``None``.
 
     MP4 / M4V / MOV: the first track whose header (``tkhd``) gives a size,
-    which is the display size (any pixel aspect already applied).  FLV: the
+    which is meant to be the display size.  Some files put the stored
+    picture's size there and give a pixel shape only in the track's sample
+    entry (a ``pasp`` box, else an H.264 picture's own ``aspect_ratio_idc``):
+    a 1280x720 picture with 3:4 pixels is shown 960x720.  When the header
+    size is the stored size, that pixel shape is applied.  FLV: the
     ``width`` and ``height`` in its ``onMetaData``.  Pure Python, reading a
     few header bytes (no ffprobe).  ``None`` for other containers, a file
     that can't be read, or one that gives no size.
@@ -288,9 +292,138 @@ def video_frame_size(path: Path) -> "Optional[tuple[int, int]]":
                     if len(head) >= at + 8:
                         width, height = struct.unpack(">II", head[at:at + 8])
                         if width >> 16 and height >> 16:
-                            return width >> 16, height >> 16
+                            return _apply_pixel_shape(fh, trak, (width >> 16, height >> 16))
                 pos = trak[1]      # an audio track (no size): try the next
     except (OSError, struct.error):
+        return None
+
+
+def _apply_pixel_shape(fh, trak: "tuple[int, int]", size: "tuple[int, int]") -> "tuple[int, int]":
+    """*size* from a track header, widened or narrowed by the pixel shape in
+    the track's first sample entry when the header gives the stored
+    picture's size (the entry's own ``width`` x ``height``)."""
+    box: "Optional[tuple[int, int]]" = trak
+    for kind in (b"mdia", b"minf", b"stbl", b"stsd"):
+        box = _find_box(fh, box[0], box[1], kind)
+        if box is None:
+            return size
+    # stsd: version, flags and entry count, then the first sample entry.  A
+    # visual entry's width and height sit 32 bytes in; its boxes start at 86.
+    entry = box[0] + 8
+    fh.seek(entry)
+    head = fh.read(36)
+    if len(head) < 36:
+        return size
+    entry_size = struct.unpack(">I", head[:4])[0]
+    if struct.unpack(">HH", head[32:36]) != size or entry_size < 86:
+        return size
+    end = min(entry + entry_size, box[1])
+    pixel = None
+    pasp = _find_box(fh, entry + 86, end, b"pasp")
+    if pasp is not None:
+        fh.seek(pasp[0])
+        raw = fh.read(8)
+        if len(raw) == 8:
+            pixel = struct.unpack(">II", raw)
+    else:
+        avcc = _find_box(fh, entry + 86, end, b"avcC")
+        if avcc is not None:
+            fh.seek(avcc[0])
+            pixel = _avc_pixel_shape(fh.read(min(avcc[1] - avcc[0], 4096)))
+    if not pixel or not pixel[0] or not pixel[1] or pixel[0] == pixel[1]:
+        return size
+    return max(1, int(round(size[0] * pixel[0] / pixel[1]))), size[1]
+
+
+# H.264 aspect_ratio_idc 1-16 (ITU-T H.264 table E-1); 255 gives its own.
+_AVC_PIXEL_SHAPES = ((1, 1), (12, 11), (10, 11), (16, 11), (40, 33), (24, 11), (20, 11), (32, 11),
+                     (80, 33), (18, 11), (15, 11), (64, 33), (160, 99), (4, 3), (3, 2), (2, 1))
+# H.264 profiles whose sequence parameter set carries chroma and scaling-list fields.
+_AVC_HIGH_PROFILES = frozenset({100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135})
+
+
+class _Bits:
+    """Reads an H.264 parameter set bit by bit (Exp-Golomb codes included)."""
+
+    def __init__(self, data: bytes):
+        self.data, self.pos = data, 0
+
+    def u(self, n: int) -> int:
+        value = 0
+        for _ in range(n):
+            byte = self.data[self.pos >> 3]          # IndexError past the end
+            value = (value << 1) | ((byte >> (7 - (self.pos & 7))) & 1)
+            self.pos += 1
+        return value
+
+    def ue(self) -> int:
+        zeros = 0
+        while not self.u(1):
+            zeros += 1
+            if zeros > 31:
+                raise ValueError("bad Exp-Golomb code")
+        return (1 << zeros) - 1 + self.u(zeros)
+
+    def se(self) -> int:
+        k = self.ue()
+        return (k + 1) // 2 if k & 1 else -(k // 2)
+
+
+def _avc_pixel_shape(avcc: bytes) -> "Optional[tuple[int, int]]":
+    """The pixel shape (sample aspect ratio) in the first sequence parameter
+    set of an ``avcC`` box's payload, from its VUI; None when it gives none."""
+    if len(avcc) < 8 or not avcc[5] & 0x1F:
+        return None
+    length = struct.unpack(">H", avcc[6:8])[0]
+    # Drop the NAL header byte and the emulation-prevention bytes (00 00 03).
+    sps = avcc[9:8 + length].replace(b"\x00\x00\x03", b"\x00\x00")
+    try:
+        b = _Bits(sps)
+        profile = b.u(8)
+        b.u(16)                                   # constraint flags, level
+        b.ue()                                    # seq_parameter_set_id
+        if profile in _AVC_HIGH_PROFILES:
+            chroma = b.ue()
+            if chroma == 3:
+                b.u(1)                            # separate_colour_plane_flag
+            b.ue()
+            b.ue()                                # luma / chroma bit depth
+            b.u(1)                                # qpprime_y_zero_transform_bypass
+            if b.u(1):                            # seq_scaling_matrix_present
+                for i in range(12 if chroma == 3 else 8):
+                    if b.u(1):
+                        last = following = 8
+                        for _ in range(16 if i < 6 else 64):
+                            if following:
+                                following = (last + b.se() + 256) % 256
+                            last = following or last
+        b.ue()                                    # log2_max_frame_num_minus4
+        order = b.ue()                            # pic_order_cnt_type
+        if order == 0:
+            b.ue()
+        elif order == 1:
+            b.u(1)
+            b.se()
+            b.se()
+            for _ in range(b.ue()):
+                b.se()
+        b.ue()                                    # max_num_ref_frames
+        b.u(1)
+        b.ue()
+        b.ue()                                    # width / height in macroblocks
+        if not b.u(1):                            # frame_mbs_only_flag
+            b.u(1)
+        b.u(1)                                    # direct_8x8_inference_flag
+        if b.u(1):                                # frame_cropping_flag
+            for _ in range(4):
+                b.ue()
+        if not b.u(1) or not b.u(1):              # VUI, aspect_ratio_info
+            return None
+        idc = b.u(8)
+        if idc == 255:
+            return b.u(16), b.u(16)
+        return _AVC_PIXEL_SHAPES[idc - 1] if 1 <= idc <= len(_AVC_PIXEL_SHAPES) else None
+    except (IndexError, ValueError):
         return None
 
 

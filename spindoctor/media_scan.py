@@ -245,7 +245,16 @@ def match_to_database(
     standins = PlaceholderIndex()
 
     db = load_database(system_name, config.databases_dir)
-    candidates = [(name, normalize(name)) for name in db.games()]
+    games = db.games()
+    names = list(games)
+    candidates = [(name, normalize(name)) for name in names]
+    # A file named after a game is that game.  normalize() drops every (...)
+    # and [...] tag, so games that differ only in one ("Game (1991)" and
+    # "Game (1995)", a hack's "(PRG0)" and "(PRG1)") share a normalized key,
+    # and the first would take the other's file too.
+    by_name: dict[str, str] = {}
+    for name in names:
+        by_name.setdefault(name.casefold(), name)
     exact = {}
     for candidate, normalized in candidates:
         exact.setdefault(normalized, candidate)
@@ -266,7 +275,10 @@ def match_to_database(
         stem = f.path.stem
         if stem not in matches:
             normalized = normalize(stem)
-            if normalized in exact and threshold <= 1.0:
+            named = stem if stem in games else by_name.get(stem.casefold())
+            if named is not None and threshold <= 1.0:
+                matches[stem] = (named, 1.0)
+            elif normalized in exact and threshold <= 1.0:
                 matches[stem] = (exact[normalized], 1.0)
             else:
                 matches[stem] = _find_best_normalized_match(normalized, candidates, threshold=threshold)
@@ -322,6 +334,33 @@ class ImportResult:
     # Set when the manifest on disk couldn't be brought up to date: which
     # how many files it lacks, and why.  Undo leaves those files in place.
     record_error: str = ""
+    # Videos that came in with the H.264 flag HyperSpin shows black
+    # (spindoctor.videoflags): the ones it was cleared in, and a warning for
+    # each one left as it was.
+    videos_cleared: list[Path] = field(default_factory=list)
+    video_warnings: list[str] = field(default_factory=list)
+
+
+def _clear_video_flags(result: ImportResult, target: Path, config: Config) -> None:
+    """Clear the flag HyperSpin shows black in a video just put in: a copy,
+    or a file moved in.  A link points at the user's own file, which isn't
+    changed: that one gets a warning."""
+    from .media import _maybe_fix_video_flags
+    from .videoflags import EXTENSIONS, shows_black
+
+    if target.suffix.lower() not in EXTENSIONS:
+        return
+    if target.is_symlink():
+        if shows_black(target):
+            result.video_warnings.append(
+                f"{target.name} will play black in HyperSpin (its H.264 header sets constraint_set5): it is "
+                "a link to your own file, which SpinDoctor doesn't change; import it with --action copy")
+        return
+    cleared, warning = _maybe_fix_video_flags(target, getattr(config, "ffmpeg_path", "") or "")
+    if cleared:
+        result.videos_cleared.append(target)
+    if warning:
+        result.video_warnings.append(warning)
 
 
 def _do_action(src: Path, dest: Path, action: str) -> None:
@@ -453,6 +492,7 @@ def import_media(
         except (OSError, shutil.Error) as e:
             result.skipped.append((sm.local.path, f"{action} failed: {e}"))
             continue
+        _clear_video_flags(result, target, config)
         result.imported.append((sm.local.path, target))
         save(complete_step, entry)
     if unsaved is not None:
