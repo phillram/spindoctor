@@ -4315,7 +4315,7 @@ def _genmedia_logic_app(monkeypatch, apply=False):
     app = _process_gui(monkeypatch)
     values = {"system": "NES", "all": False, "games": "", "details": False, "style": "chrome",
               "copy": True, "hidden": False, "redraw": False, "count": "5", "seconds": "35", "wait": "20", "settle": "40", "minutes": "30",
-              "sound": True, "still": False, "crop": "auto", "kind": "clip", "background": "blue",
+              "sound": True, "still": False, "skip_stills": False, "crop": "auto", "kind": "clip", "background": "blue",
               "stage": "", "press": "", "play": "", "keys_file": "", "target": "games", "font": "(heavy default)",
               "effect": "shadow", "glow_color": "#00ffe2", "preview_text": "",
               "background_choice": "Dark and light"}

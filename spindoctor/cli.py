@@ -8342,6 +8342,8 @@ def generate_media_wheel(systems, all_systems, games, style, font, colors, effec
 @click.option("--minutes", type=click.IntRange(0), default=30, show_default=True,
               help="Start no new game after this many minutes (0 = no limit). --resume carries on.")
 @click.option("--screenshots", is_flag=True, help="Take a still picture only, for games with no video and no still.")
+@click.option("--skip-stills", is_flag=True,
+              help="Leave out games that already show a still in the video's place: only games with nothing.")
 @click.option("--no-sound", is_flag=True, help="Don't record the PC's sound.")
 @click.option("--crop", type=click.Choice(["auto", "4:3", "full"]), default="auto", show_default=True,
               help="auto drops black bars; 4:3 keeps the middle; full keeps everything.")
@@ -8369,8 +8371,8 @@ def generate_media_wheel(systems, all_systems, games, style, font, colors, effec
                    "places (or stand-ins), and generate-media undo takes it out.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Launch the games and record them. Without it, only list them.")
-def generate_media_record(systems, games, count, seconds, wait, settle, minutes, screenshots, no_sound, crop,
-                          presses, play, keys_file, show_hidden, cleanup_mode, resume, stage_dir, verbose, yes,
+def generate_media_record(systems, games, count, seconds, wait, settle, minutes, screenshots, skip_stills, no_sound,
+                          crop, presses, play, keys_file, show_hidden, cleanup_mode, resume, stage_dir, verbose, yes,
                           overwrite, put_in_after, apply_changes):
     """Launch games and record the videos (or stills) a wheel is missing.
 
@@ -8424,7 +8426,7 @@ def generate_media_record(systems, games, count, seconds, wait, settle, minutes,
                 raise genmedia.GenMediaError("Name the wheel to record with --system.")
             plan = gamecapture.plan_capture(config, _gen_states(config, systems, False), patterns=games,
                                             count=count, video=not screenshots, show_hidden=show_hidden,
-                                            overwrite=overwrite)
+                                            overwrite=overwrite, skip_stills=skip_stills)
             left = plan.games
     except (gamecapture.CaptureError, genmedia.GenMediaError) as exc:
         err_console.print(f"[red]{escape(str(exc))}[/red]")
@@ -8436,6 +8438,14 @@ def generate_media_record(systems, games, count, seconds, wait, settle, minutes,
     if not resume:
         console.print(f"{left} game(s) to record"
                       + (f", {len(unready)} can't be launched" if unready else "") + ".")
+        stills = plan.stills
+        if stills:
+            console.print(f"{stills} of them only {'has' if stills == 1 else 'have'} a still; "
+                          "--skip-stills leaves those out.")
+        if plan.left_stills:
+            n = plan.left_stills
+            console.print(f"[dim]{n} game{'' if n == 1 else 's'} that only {'has' if n == 1 else 'have'} "
+                          f"a still {'is' if n == 1 else 'are'} left out (--skip-stills).[/dim]")
         for g in plan.plan.games if verbose or len(plan.plan.games) <= 20 else ():
             why = f"  [red]{escape(g.reason)}[/red]" if g.reason else ""
             console.print(f"  {escape(g.system)} > {escape(g.description or g.game)}{why}")

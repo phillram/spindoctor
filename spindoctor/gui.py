@@ -13150,8 +13150,11 @@ class _SpinDoctorGUI:
         row.pack(fill="x", padx=6, pady=2)
         self._gm_sound_var = self.tk.BooleanVar(value=True)
         self._gm_still_var = self.tk.BooleanVar(value=False)
+        self._gm_skip_stills_var = self.tk.BooleanVar(value=False)
         self.ttk.Checkbutton(row, text="Sound", variable=self._gm_sound_var).pack(side="left")
         self.ttk.Checkbutton(row, text="Screenshots only", variable=self._gm_still_var).pack(side="left", padx=12)
+        self.ttk.Checkbutton(row, text="Skip games with a still",
+                             variable=self._gm_skip_stills_var).pack(side="left", padx=(0, 12))
         self.ttk.Label(row, text="Picture").pack(side="left")
         self._gm_crop_var = self.tk.StringVar(value="auto")
         self.ttk.Combobox(row, textvariable=self._gm_crop_var, state="readonly", width=6,
@@ -13585,6 +13588,8 @@ class _SpinDoctorGUI:
             args.append("--no-sound")
         if self._gm_still_var.get():
             args.append("--screenshots")
+        if self._gm_skip_stills_var.get():
+            args.append("--skip-stills")
         if self._gm_hidden_var.get():
             args.append("--show-hidden")
         for press in self._gm_press_var.get().replace(",", " ").split():

@@ -141,6 +141,11 @@ game.
 
 Before it starts:
 
+- It picks the games with no video, those with nothing at all first. A still
+  in the video's place doesn't count as a video, so those games are picked
+  too, last, and the plan says how many of them only have a still.
+  `--skip-stills` (the GUI's **Skip games with a still**) leaves them out and
+  records only games with nothing; `--screenshots` already does.
 - It launches nothing without `--apply`, and asks first (`--yes` skips that).
   The plan says how many games and how long: the wait, half the settle time and
   the recording, plus about 18 seconds per game (launch, close, cleanup and the
