@@ -265,7 +265,7 @@ Options: `--help`.
 
 - `generate-media fonts`: List the fonts installed on this PC, by the name --font takes. Options: `--find`, `--help`.
 - `generate-media list`: Show what each wheel is missing, judged the way HyperSpin looks for it. Options: `--system/-s`, `--all`, `--game/-g`, `--details`, `--json`, `--csv`, `--help`.
-- `generate-media menu-video`: Make a wheel's Main Menu video from its own game videos. Options: `--system/-s`, `--all`, `--game/-g`, `--count`, `--seconds`, `--from`, `--stage-dir`, `--overwrite`, `--put-in`, `--apply`, `--help`.
+- `generate-media menu-video`: Make a wheel's Main Menu video from its own game videos. Options: `--system/-s`, `--all`, `--game/-g`, `--count`, `--seconds`, `--from`, `--size`, `--stage-dir`, `--overwrite`, `--put-in`, `--apply`, `--help`.
 - `generate-media placeholders`: Make "No video found" placeholders for games with no video and no still. Options: `--system/-s`, `--all`, `--game/-g`, `--no-video-clip`, `--kind`, `--background`, `--text`, `--show-hidden`, `--redo`, `--stage-dir`, `--verbose/-v`, `--put-in`, `--apply`, `--help`.
 - `generate-media put-in BATCH`: Copy a staged batch into HyperSpin's media (default: the newest waiting). Options: `--system/-s`, `--game/-g`, `--stage-dir`, `--all`, `--overwrite`, `--verbose/-v`, `--apply`, `--help`.
 - `generate-media record`: Launch games and record the videos (or stills) a wheel is missing. Options: `--system/-s`, `--game/-g`, `--count`, `--seconds`, `--wait`, `--settle`, `--minutes`, `--stop-after-failures`, `--screenshots`, `--skip-stills`, `--no-sound`, `--crop`, `--press`, `--play`, `--keys-file`, `--show-hidden`, `--cleanup`, `--resume`, `--stage-dir`, `--verbose/-v`, `--yes/-y`, `--overwrite`, `--put-in`, `--apply`, `--help`.
