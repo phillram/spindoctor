@@ -8230,6 +8230,16 @@ def _parse_size(_ctx, _param, value):
     return int(match.group(1)), int(match.group(2))
 
 
+def _parse_video_size(ctx, param, value):
+    """``--size`` of a video: even numbers (H.264's colour format halves them), 160x120 up to 3840x2160."""
+    size = _parse_size(ctx, param, value)
+    if size is None:
+        return None
+    if not (160 <= size[0] <= 3840 and 120 <= size[1] <= 2160) or size[0] % 2 or size[1] % 2:
+        raise click.BadParameter("use even numbers from 160x120 to 3840x2160, like 1280x720")
+    return size
+
+
 @generate_media_group.command("wheel-pictures")
 @_gen_wheel_options
 @click.option("--style", type=click.Choice(TITLE_STYLES), default="chrome", show_default=True,
@@ -8636,6 +8646,10 @@ def generate_media_fonts(find):
 @click.option("--from", "start", type=click.FloatRange(0, 600), default=8.0, show_default=True,
               help="Where in each clip its part starts, in seconds: later for recordings that open on menus "
                    "(a clip too short for that gives its last part).")
+@click.option("--size", callback=_parse_video_size, default=None, metavar="WIDTHxHEIGHT",
+              help="Video size [default: 640x480]. Each clip keeps its shape inside it (black bars). "
+                   "1280x720 for a Main Menu theme whose video fills the 16:9 screen, like the blank one "
+                   "theme-fill installs: it stretches a 640x480 video a third wider.")
 @click.option("--stage-dir", type=click.Path(file_okay=False), default=None, help=_GEN_STAGE_HELP)
 @click.option("--overwrite", is_flag=True,
               help="Also replace media the games already have (with --put-in, or later with put-in --overwrite). The old files are kept, and undo puts them back.")
@@ -8644,19 +8658,20 @@ def generate_media_fonts(find):
                    "places (or stand-ins), and generate-media undo takes it out.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Make them, in a staging folder. Without it, only list the clips.")
-def generate_media_menu_video(systems, all_systems, games, count, seconds, start, stage_dir, overwrite, put_in_after,
-                              apply_changes):
+def generate_media_menu_video(systems, all_systems, games, count, seconds, start, size, stage_dir, overwrite,
+                              put_in_after, apply_changes):
     """Make a wheel's Main Menu video from its own game videos.
 
     HyperSpin plays Media\\Main Menu\\Video\\<wheel>.mp4 while that wheel is
     picked on the Main Menu. This joins a few seconds of each of the wheel's
     own videos (8 by default, spread over the wheel; not stills, placeholders
-    or parents' videos) with short fades, at 640x480 with their sound. Put the
-    wheel's recordings in first. A wheel that has a Main Menu video is left
-    alone.
+    or parents' videos) with short fades, at 640x480 (--size) with their
+    sound. Put the wheel's recordings in first. A wheel that has a Main Menu
+    video is left alone.
     """
     from . import clips, genmedia
 
+    size = size or clips.CLIP_SIZE
     config = _gen_config()
     states = _gen_states(config, systems, all_systems)
     menu = genmedia.wheel_state(config, genmedia.MAIN_MENU)
@@ -8670,7 +8685,8 @@ def generate_media_menu_video(systems, all_systems, games, count, seconds, start
             console.print(f"  {escape(job.system)}: {len(job.clips)} clips ({escape(', '.join(job.titles))})")
         elif not all_systems or "has a video" not in job.why:
             console.print(f"  [yellow]{escape(job.system)}:[/yellow] not made: {escape(job.why)}")
-    console.print(f"{len(ready)} Main Menu video(s) to make, {seconds:g} s of each clip from {start:g} s in.")
+    console.print(f"{len(ready)} Main Menu video(s) to make, {seconds:g} s of each clip from {start:g} s in, "
+                  f"{size[0]}x{size[1]}.")
     if not ready:
         return
     if not apply_changes:
@@ -8685,7 +8701,7 @@ def generate_media_menu_video(systems, all_systems, games, count, seconds, start
     errors: list = []
     for job in ready:
         try:
-            genmedia.make_menu_video(stage, job, tools=tools, seconds=seconds, start=start)
+            genmedia.make_menu_video(stage, job, tools=tools, seconds=seconds, start=start, size=size)
         except (clips.ClipError, OSError) as exc:
             errors.append(f"{job.system}: {exc}")
     stage.finish()

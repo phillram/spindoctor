@@ -346,9 +346,25 @@ video is left alone. A wheel with only one game video (a one-game wheel) gets a
 longer part of that one clip, three times `--seconds` (22.5 seconds), or all
 of it when it's shorter.
 
+`--size` sets the video's size (640x480 by default; each clip keeps its shape
+inside it, with black bars). Match it to the Main Menu theme the wheel uses.
+A theme whose video fills the whole screen, like the blank theme `theme-fill`
+installs (a 1024x768 video box with `forceaspect="both"`), stretches a 640x480
+video over a 16:9 screen a third wider, black bars and all: use
+`--size 1280x720` for it. A console theme with a 4:3 video box keeps 640x480.
+
 ```text
 spindoctor generate-media menu-video --system "Handheld Electronic Games" --apply
 spindoctor generate-media put-in --apply
+```
+
+For a wheel that gets the blank full-screen theme, make the video at 16:9 and
+put it in first (`theme-fill` themes Main Menu entries that have a video):
+
+```text
+spindoctor generate-media menu-video --system "Sony PlayStation Vita" --size 1280x720 --apply
+spindoctor generate-media put-in --apply
+spindoctor theme-fill --system "Main Menu" --apply
 ```
 
 Its Main Menu logo is a wheel picture like any other:
