@@ -8739,6 +8739,48 @@ def generate_media_remove(systems, all_systems, games, kinds, apply_changes):
         _print_dry_run(False, f"{removed} file(s) would be deleted.")
 
 
+@generate_media_group.command("tidy")
+@_gen_wheel_options
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="Take them out of the lists. Without it, only list them.")
+def generate_media_tidy(systems, all_systems, games, apply_changes):
+    """Take files that real media replaced out of the placeholder lists.
+
+    An entry in a spindoctor-placeholders*.json goes when its file is gone or
+    isn't the one SpinDoctor made any more (another size or checksum): real
+    media copied in by hand, or by an older SpinDoctor. No media file is touched.
+    """
+    from . import genmedia, placeholders
+
+    config = _gen_config()
+    try:
+        wheels = genmedia.resolve_wheels(config, systems, all_systems)
+    except genmedia.GenMediaError as exc:
+        err_console.print(f"[red]{escape(str(exc))}[/red]")
+        sys.exit(1)
+    total = 0
+    for system, folder in genmedia.standin_folders(config, wheels):
+        names = None
+        if games:
+            names = {g.name for g in genmedia.matching(genmedia.wheel_state(config, system).games, games)}
+        try:
+            found = placeholders.tidy(folder, names) if apply_changes else placeholders.stale(folder, names)
+        except OSError as exc:
+            err_console.print(f"[red]{escape(system)}: {escape(str(exc))}[/red]")
+            continue
+        if not found:
+            continue
+        total += len(found)
+        done = "taken out of the list" if apply_changes else "no longer placeholders"
+        console.print(f"{escape(system)}: {len(found)} {done} in {escape(str(folder))}")
+        for entry in found:
+            console.print(f"  [dim]{escape(entry.name)}[/dim]")
+    if not total:
+        console.print("No list entries to tidy.")
+    elif not apply_changes:
+        _print_dry_run(False, f"{total} list entr{'y' if total == 1 else 'ies'} would be taken out.")
+
+
 @generate_media_group.command("stages")
 @click.option("--stage-dir", type=click.Path(file_okay=False), default=None, help=_GEN_STAGE_HELP)
 def generate_media_stages(stage_dir):
