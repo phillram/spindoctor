@@ -13159,6 +13159,10 @@ class _SpinDoctorGUI:
         self._gm_crop_var = self.tk.StringVar(value="auto")
         self.ttk.Combobox(row, textvariable=self._gm_crop_var, state="readonly", width=6,
                           values=("auto", "4:3", "full")).pack(side="left", padx=6)
+        self.ttk.Label(row, text="Size").pack(side="left", padx=(6, 0))
+        self._gm_record_size_var = self.tk.StringVar(value="640x480")
+        self.ttk.Combobox(row, textvariable=self._gm_record_size_var, state="readonly", width=9,
+                          values=("640x480", "1280x720")).pack(side="left", padx=6)
         self._gm_part_copy_var = self.tk.BooleanVar(value=True)
         self.ttk.Checkbutton(row, text="Later disks and sides get the first one's video",
                              variable=self._gm_part_copy_var).pack(side="left", padx=(6, 0))
@@ -13618,7 +13622,12 @@ class _SpinDoctorGUI:
                 self._flash_validation(f"The keys file isn't there: {keys_file}")
                 return None
             args += ["--keys-file", keys_file]
-        return args + ["--crop", self._gm_crop_var.get() or "auto"]
+        args += ["--crop", self._gm_crop_var.get() or "auto"]
+        # 1280x720 for a theme with a large 16:9 video box; 640x480 (the default) passes nothing.
+        size = getattr(self, "_gm_record_size_var", None)
+        if size is not None and size.get() not in ("", "640x480"):
+            args += ["--size", size.get()]
+        return args
 
     def _gm_browse_keys_file(self) -> None:
         path = self.filedialog.askopenfilename(

@@ -8323,6 +8323,17 @@ def _parse_video_size(ctx, param, value):
     return size
 
 
+def _parse_record_size(ctx, param, value):
+    """``record --size``: a video size no larger than 1280x960, as a game is recorded at most 1280 wide."""
+    from .clips import LARGEST_CLIP
+
+    size = _parse_video_size(ctx, param, value)
+    if size is not None and (size[0] > LARGEST_CLIP[0] or size[1] > LARGEST_CLIP[1]):
+        raise click.BadParameter("use at most {}x{}: a game is recorded at most {} wide, so a larger clip "
+                                 "would only be stretched".format(*LARGEST_CLIP, LARGEST_CLIP[0]))
+    return size
+
+
 @generate_media_group.command("wheel-pictures")
 @_gen_wheel_options
 @click.option("--style", type=click.Choice(TITLE_STYLES), default="chrome", show_default=True,
@@ -8447,6 +8458,11 @@ def generate_media_wheel(systems, all_systems, games, style, font, colors, effec
 @click.option("--no-sound", is_flag=True, help="Don't record the PC's sound.")
 @click.option("--crop", type=click.Choice(["auto", "4:3", "full"]), default="auto", show_default=True,
               help="auto drops black bars; 4:3 keeps the middle; full keeps everything.")
+@click.option("--size", callback=_parse_record_size, default=None, metavar="WIDTHxHEIGHT",
+              help="The box each clip and still is fitted into, keeping the game's shape (default: 640x480, "
+                   "the size of most HyperSpin videos). 1280x720 for a theme with a large 16:9 video box: a "
+                   "16:9 game comes out 1280x720, a 4:3 one 960x720. At most 1280x960, as a game is recorded "
+                   "at most 1280 wide. --resume keeps the run's own.")
 @click.option("--press", "presses", multiple=True, metavar="SECONDS:KEY|SECONDS:Click@X%,Y%",
               help="Press a key this long after each game's window opens, like 3:Enter for Start, "
                    "or 2:Left+R for keys held together. Or click a point of the game's window, in "
@@ -8478,7 +8494,7 @@ def generate_media_wheel(systems, all_systems, games, style, font, colors, effec
               help="Launch the games and record them. Without it, only list them.")
 def generate_media_record(systems, games, count, seconds, wait, settle, minutes, screenshots, skip_stills, no_sound,
                           crop, presses, play, keys_file, show_hidden, cleanup_mode, resume, stage_dir, verbose, yes,
-                          overwrite, put_in_after, apply_changes, stop_after_failures, no_copy):
+                          overwrite, put_in_after, apply_changes, stop_after_failures, no_copy, size):
     """Launch games and record the videos (or stills) a wheel is missing.
 
     Takes over the screen. Each game is launched through RocketLauncher, runs
@@ -8504,6 +8520,7 @@ def generate_media_record(systems, games, count, seconds, wait, settle, minutes,
       spindoctor generate-media record -s "Handheld Games" --wait 5 --settle 3 --press 2:Enter --play "Up Down A B" --apply
       spindoctor generate-media record -s "Handheld Games" --play "Up Down A" --keys-file handheld-keys.txt --apply
       spindoctor generate-media record -s "Nintendo DS" --press 25:Click@50%,75% --press 30:A --play "A B Click@50%,70%" --apply
+      spindoctor generate-media record -s "PC Games" --size 1280x720 --apply
       spindoctor generate-media record --resume --apply
     """
     from . import _testrun, clips, gamecapture, gametest, genmedia
@@ -8532,7 +8549,8 @@ def generate_media_record(systems, games, count, seconds, wait, settle, minutes,
         else:
             capture = gamecapture.CaptureSettings(
                 wait=wait, settle=settle, seconds=seconds, minutes=minutes, video=not screenshots, sound=not no_sound,
-                crop=crop, presses=gamecapture.parse_presses(presses), play=gamecapture.parse_play(play),
+                crop=crop, size=size or clips.CLIP_SIZE, presses=gamecapture.parse_presses(presses),
+                play=gamecapture.parse_play(play),
                 own_keys=gamecapture.parse_keys_file(keys_file) if keys_file else [],
                 stop_after_failures=stop_after_failures)
             if not systems:
@@ -8596,6 +8614,9 @@ def generate_media_record(systems, games, count, seconds, wait, settle, minutes,
     limit = (f" It stops after {capture.minutes} minutes; --resume carries on."
              if capture.minutes and left * capture.per_game() > capture.minutes * 60 else "")
     console.print(f"That takes over the screen for about {need}.{limit}")
+    if tuple(capture.size) != clips.CLIP_SIZE:
+        console.print("[dim]Each {} fits inside {}x{}, keeping the game's shape (--size).[/dim]".format(
+            "video and still" if capture.video else "still", *capture.size))
     if not capture.video and capture.settle:
         console.print(f"[dim]A game whose picture is still black or nearly black after --wait gets up to "
                       f"{capture.settle} s more (--settle).[/dim]")
