@@ -13172,7 +13172,9 @@ class _SpinDoctorGUI:
                       "played (handheld games, many computer games): Keys after it opens, as SECONDS:KEY, "
                       "like 3:Enter for Start or 2:5 3:1 for a coin and Start; Play with, keys pressed at "
                       "random while it records, like Up Down Left Right A B. Join keys with + to hold them "
-                      "together, like 2:Left+R.",
+                      "together, like 2:Left+R. Click@X%,Y% clicks that point of the game's window, in "
+                      "percent across and down (a tap on a DS, 3DS or Vita touch screen), like "
+                      "30:Click@50%,75%; RightClick@ uses the right button.",
         ).pack(fill="x", padx=6)
         row = self.ttk.Frame(box)
         row.pack(fill="x", padx=6, pady=2)
@@ -13592,7 +13594,9 @@ class _SpinDoctorGUI:
             args.append("--skip-stills")
         if self._gm_hidden_var.get():
             args.append("--show-hidden")
-        for press in self._gm_press_var.get().replace(",", " ").split():
+        from .gamecapture import split_keys
+
+        for press in split_keys(self._gm_press_var.get()):  # a click keeps its own comma
             args += ["--press", press]
         if self._gm_play_var.get().strip():
             args += ["--play", self._gm_play_var.get().strip()]

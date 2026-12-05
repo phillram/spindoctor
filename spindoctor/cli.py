@@ -8347,13 +8347,15 @@ def generate_media_wheel(systems, all_systems, games, style, font, colors, effec
 @click.option("--no-sound", is_flag=True, help="Don't record the PC's sound.")
 @click.option("--crop", type=click.Choice(["auto", "4:3", "full"]), default="auto", show_default=True,
               help="auto drops black bars; 4:3 keeps the middle; full keeps everything.")
-@click.option("--press", "presses", multiple=True, metavar="SECONDS:KEY",
+@click.option("--press", "presses", multiple=True, metavar="SECONDS:KEY|SECONDS:Click@X%,Y%",
               help="Press a key this long after each game's window opens, like 3:Enter for Start, "
-                   "or 2:Left+R for keys held together. Repeatable.")
+                   "or 2:Left+R for keys held together. Or click a point of the game's window, in "
+                   "percent across and down, like 30:Click@50%,75% (a tap on a DS, 3DS or Vita touch "
+                   "screen; RightClick@ for the right button). Repeatable.")
 @click.option("--play", "play", multiple=True, metavar="KEYS",
               help="Keys to press at random while waiting and recording, like \"Up Down Left Right A B\" "
-                   "(Left+A holds keys together), for games that sit still until someone plays "
-                   "(after any --press keys).")
+                   "(Left+A holds keys together; Click@50%,75% clicks in the game's window), for games "
+                   "that sit still until someone plays (after any --press keys).")
 @click.option("--keys-file", type=click.Path(exists=True, dir_okay=False), default=None,
               help="A text file of games' own keys: one game per line, its name or title, then --press "
                    "and --play as here. Those games get theirs instead of the run's.")
@@ -8392,6 +8394,7 @@ def generate_media_record(systems, games, count, seconds, wait, settle, minutes,
       spindoctor generate-media record -s MAME -g pacman --press 25:5 --press 27:1 --apply
       spindoctor generate-media record -s "Handheld Games" --wait 5 --settle 3 --press 2:Enter --play "Up Down A B" --apply
       spindoctor generate-media record -s "Handheld Games" --play "Up Down A" --keys-file handheld-keys.txt --apply
+      spindoctor generate-media record -s "Nintendo DS" --press 25:Click@50%,75% --press 30:A --play "A B Click@50%,70%" --apply
       spindoctor generate-media record --resume --apply
     """
     from . import _testrun, clips, gamecapture, gametest, genmedia
