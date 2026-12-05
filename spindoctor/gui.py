@@ -8582,7 +8582,7 @@ class _SpinDoctorGUI:
         fill_frame.pack(fill="x", pady=(4, 4))
         self._help_text(
             fill_frame,
-            text="Install blank themes to play videos full-screen. Fill missing game themes adds one per video; Fill console default theme provides the fallback. Existing themes are preserved. Turn on Apply changes to write.",
+            text="Install blank themes that play each video as large as the screen allows, in its own shape (sized for HyperSpin's [Resolution]). Fill missing game themes adds one per video; Fill console default theme provides the fallback. Existing themes are preserved. Turn on Apply changes to write.",
         ).pack(fill="x", padx=6, pady=(4, 4))
         fill_btns = self.ttk.Frame(fill_frame)
         fill_btns.pack(anchor="w", padx=6, pady=(0, 6))
@@ -13142,7 +13142,7 @@ class _SpinDoctorGUI:
         for label, var, low, high in (("Games at most", self._gm_count_var, 1, 100000),
                                       ("Seconds", self._gm_seconds_var, 5, 600),
                                       ("Wait first", self._gm_wait_var, 1, 600),
-                                      ("Then for movement", self._gm_settle_var, 0, 600),
+                                      ("Then for a picture", self._gm_settle_var, 0, 600),
                                       ("Stop after minutes (0 = don't)", self._gm_minutes_var, 0, 10000)):
             self.ttk.Label(row, text=label).pack(side="left")
             self.ttk.Spinbox(row, from_=low, to=high, width=6, textvariable=var).pack(side="left", padx=(4, 12))
@@ -13150,8 +13150,11 @@ class _SpinDoctorGUI:
         row.pack(fill="x", padx=6, pady=2)
         self._gm_sound_var = self.tk.BooleanVar(value=True)
         self._gm_still_var = self.tk.BooleanVar(value=False)
+        self._gm_skip_stills_var = self.tk.BooleanVar(value=False)
         self.ttk.Checkbutton(row, text="Sound", variable=self._gm_sound_var).pack(side="left")
         self.ttk.Checkbutton(row, text="Screenshots only", variable=self._gm_still_var).pack(side="left", padx=12)
+        self.ttk.Checkbutton(row, text="Skip games with a still",
+                             variable=self._gm_skip_stills_var).pack(side="left", padx=(0, 12))
         self.ttk.Label(row, text="Picture").pack(side="left")
         self._gm_crop_var = self.tk.StringVar(value="auto")
         self.ttk.Combobox(row, textvariable=self._gm_crop_var, state="readonly", width=6,
@@ -13169,7 +13172,9 @@ class _SpinDoctorGUI:
                       "played (handheld games, many computer games): Keys after it opens, as SECONDS:KEY, "
                       "like 3:Enter for Start or 2:5 3:1 for a coin and Start; Play with, keys pressed at "
                       "random while it records, like Up Down Left Right A B. Join keys with + to hold them "
-                      "together, like 2:Left+R.",
+                      "together, like 2:Left+R. Click@X%,Y% clicks that point of the game's window, in "
+                      "percent across and down (a tap on a DS, 3DS or Vita touch screen), like "
+                      "30:Click@50%,75%; RightClick@ uses the right button.",
         ).pack(fill="x", padx=6)
         row = self.ttk.Frame(box)
         row.pack(fill="x", padx=6, pady=2)
@@ -13192,9 +13197,13 @@ class _SpinDoctorGUI:
                         command=self._test_stop_after_game).pack(side="left")
         self._gm_menu_btn = self.ttk.Button(row, command=self._gm_menu_video)
         self._gm_menu_btn.pack(side="left", padx=(18, 0))
+        self._gm_menu_wide_var = self.tk.BooleanVar(value=False)
+        self.ttk.Checkbutton(row, text="16:9", variable=self._gm_menu_wide_var).pack(side="left", padx=6)
         self._help_text(
             box, text="Main Menu video: a few seconds of 8 of the wheel's own videos, one after another, "
-                      "for the wheel on the Main Menu. Put its recordings in first.",
+                      "for the wheel on the Main Menu. Put its recordings in first. 16:9 makes it 1280x720 "
+                      "(not 640x480), for a Main Menu theme whose video fills the screen, like the blank one "
+                      "Theme Fill installs.",
         ).pack(fill="x", padx=6, pady=(0, 4))
 
         box = self.ttk.LabelFrame(frame, text="4. Placeholders for games with no video and no picture")
@@ -13238,6 +13247,7 @@ class _SpinDoctorGUI:
         self._gm_put_all_btn = self.ttk.Button(row, command=self._gm_put_in_all)
         self._gm_put_all_btn.pack(side="left", padx=(6, 0))
         self.ttk.Button(row, text="Undo last", command=self._gm_undo).pack(side="left", padx=6)
+        self.ttk.Button(row, text="Undo these games", command=self._gm_undo_games).pack(side="left")
         self._gm_putin_var = self.tk.BooleanVar(value=False)
         self.ttk.Checkbutton(box, text="Put each new batch in when it's made (pictures, recordings, placeholders, Main Menu videos)",
                              variable=self._gm_putin_var).pack(anchor="w", padx=6)
@@ -13249,7 +13259,9 @@ class _SpinDoctorGUI:
             box,
             text="All waiting: every batch not put in yet, at once. Each game gets the best file of them all "
                  "(real media over a drawn title or placeholder, a video over a still, then the newest), "
-                 "so the order batches were made in doesn't matter. Undo last takes them all out again.",
+                 "so the order batches were made in doesn't matter. Undo last takes them all out again. "
+                 "Undo these games takes out only the system's games named in Game names above, from "
+                 "whichever put-in brought them; the rest stays in.",
         ).pack(fill="x", padx=6, pady=(0, 4))
 
         self._gm_stage_names: list[str] = []
@@ -13574,7 +13586,7 @@ class _SpinDoctorGUI:
                 ("--count", self._gm_count_var, "Games at most", 1, 100000),
                 ("--seconds", self._gm_seconds_var, "Seconds", 5, 600),
                 ("--wait", self._gm_wait_var, "Wait first", 1, 600),
-                ("--settle", self._gm_settle_var, "Then for movement", 0, 600),
+                ("--settle", self._gm_settle_var, "Then for a picture", 0, 600),
                 ("--minutes", self._gm_minutes_var, "Stop after minutes", 0, 10000)):
             text = var.get().strip()
             if not text.isdigit() or not low <= int(text) <= high:
@@ -13585,9 +13597,13 @@ class _SpinDoctorGUI:
             args.append("--no-sound")
         if self._gm_still_var.get():
             args.append("--screenshots")
+        if self._gm_skip_stills_var.get():
+            args.append("--skip-stills")
         if self._gm_hidden_var.get():
             args.append("--show-hidden")
-        for press in self._gm_press_var.get().replace(",", " ").split():
+        from .gamecapture import split_keys
+
+        for press in split_keys(self._gm_press_var.get()):  # a click keeps its own comma
             args += ["--press", press]
         if self._gm_play_var.get().strip():
             args += ["--play", self._gm_play_var.get().strip()]
@@ -13636,7 +13652,8 @@ class _SpinDoctorGUI:
     def _gm_menu_video(self) -> None:
         args = self._gm_selection()
         if args is not None:
-            self._gm_run(["menu-video"] + args)
+            wide = getattr(self, "_gm_menu_wide_var", None)
+            self._gm_run(["menu-video"] + args + (["--size", "1280x720"] if wide is not None and wide.get() else []))
 
     def _gm_placeholders(self) -> None:
         args = self._gm_selection()
@@ -13706,6 +13723,19 @@ class _SpinDoctorGUI:
 
     def _gm_undo(self) -> None:
         self._gm_run(["undo"])
+
+    def _gm_undo_games(self) -> None:
+        """``undo --system --game``: the games named above, from any put-in."""
+        system = self._gm_system_var.get().strip()
+        names = [name.strip() for name in self._gm_games_var.get().split("|") if name.strip()]
+        if not system or self._gm_all_var.get() or not names:
+            self._flash_validation("Pick one system in the sidebar and type the games to take out in "
+                                   "Game names.")
+            return
+        args = ["undo", "--system", system]
+        for name in names:
+            args += ["--game", name]
+        self._gm_run(args)
 
     # ── Tools tab (Custom wheels + Install wheel helpers) ─────────────────────
 
