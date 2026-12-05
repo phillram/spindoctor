@@ -89,6 +89,7 @@ class FakeTools:
         self.probes = probes or {}
         self.takes: list = []
         self.clips: list = []
+        self.crops: list = []
         self.sound = (-30.0, -8.0)
 
     def methods(self):
@@ -102,8 +103,9 @@ class FakeTools:
         self.take = FakeTake(self.fake, out, seconds)
         return self.take
 
-    def analyze(self, take):
+    def analyze(self, take, crop="auto"):
         assert take.read_bytes() == b"take"
+        self.crops.append(crop)
         return self.analyzes.pop(0) if self.analyzes else clips.Analysis(**MOVING)
 
     def volume(self, sound, skip, seconds):

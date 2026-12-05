@@ -1,13 +1,18 @@
-"""Tests for the `doctor` check of game themes' video boxes against their videos' shape.
+"""Tests for the `doctor` check of themes' video boxes against their videos' shape.
 
 HyperSpin 1.5 lays a theme out on a 1024x768 canvas and stretches it to the
-screen; with ``forceaspect="both"`` the video fills its ``<video>`` box.  A box
-that isn't the videos' shape on screen plays every clip too wide or too tall.
-A wheel's main theme (``Themes/Default.zip``) is judged by the videos of the
-games that use it, and a game's own theme (``Themes/<game>.zip``) by its video.
+screen; with ``forceaspect="both"``, ``"none"`` or ``"horizontal"`` the video
+fills its ``<video>`` box, and with no ``forceaspect`` it keeps its own shape
+on the canvas.  A box that isn't the videos' shape on screen plays every clip
+too wide or too tall.  A wheel's main theme (``Themes/Default.zip``) is judged
+by the videos of the games that use it, and a game's own theme
+(``Themes/<game>.zip``) by its video; the Main Menu the same way, its games
+being the wheels.  A ``.png`` still in a Video slot counts as the game's clip,
+and a picture at a console's own pixel grid as the 4:3 it was made for.
 
 Also :func:`spindoctor.introvideo.video_frame_size`, which reads the size from
-an MP4 track header or an FLV's ``onMetaData``.
+an MP4 track header (with the pixel shape from its sample entry) or an FLV's
+``onMetaData``.
 
 Each test builds a small cabinet in a temp dir, with header-only video files.
 """
@@ -42,8 +47,77 @@ def _tkhd(width: int, height: int, version: int = 0) -> bytes:
     return _box(b"tkhd", head + b"\x00" * 16 + b"\x00" * 36 + struct.pack(">II", width << 16, height << 16))
 
 
-def _mp4(width: int, height: int, version: int = 0, audio_first: bool = False, mdat_first: bool = True) -> bytes:
-    tracks = _box(b"trak", _tkhd(width, height, version))
+def _sample_entry(width: int, height: int, boxes: bytes = b"") -> bytes:
+    """A track's ``mdia/minf/stbl/stsd`` with one ``avc1`` entry of the stored
+    picture's size, holding *boxes* (``pasp``, ``avcC``)."""
+    visual = (b"\x00" * 6 + b"\x00\x01" + b"\x00" * 16 + struct.pack(">HH", width, height)
+              + b"\x00\x48\x00\x00" * 2 + b"\x00" * 4 + b"\x00\x01" + b"\x00" * 32 + b"\x00\x18\xff\xff")
+    stsd = _box(b"stsd", b"\x00" * 4 + struct.pack(">I", 1) + _box(b"avc1", visual + boxes))
+    return _box(b"mdia", _box(b"minf", _box(b"stbl", stsd)))
+
+
+def _pasp(h: int, v: int) -> bytes:
+    return _box(b"pasp", struct.pack(">II", h, v))
+
+
+class _BitWriter:
+    """Writes an H.264 parameter set bit by bit."""
+
+    def __init__(self):
+        self.bits = []
+
+    def u(self, n: int, value: int) -> "_BitWriter":
+        self.bits += [(value >> (n - 1 - i)) & 1 for i in range(n)]
+        return self
+
+    def ue(self, value: int) -> "_BitWriter":
+        code = value + 1
+        return self.u(code.bit_length() - 1, 0).u(code.bit_length(), code)
+
+    def se(self, value: int) -> "_BitWriter":
+        return self.ue(2 * value - 1 if value > 0 else -2 * value)
+
+    def rbsp(self) -> bytes:
+        bits = self.bits + [1] + [0] * (-(len(self.bits) + 1) % 8)
+        raw = bytes(int("".join(map(str, bits[i:i + 8])), 2) for i in range(0, len(bits), 8))
+        out, zeros = bytearray(), 0          # emulation prevention: 00 00 0x -> 00 00 03 0x
+        for byte in raw:
+            if zeros >= 2 and byte <= 3:
+                out.append(3)
+                zeros = 0
+            out.append(byte)
+            zeros = zeros + 1 if byte == 0 else 0
+        return bytes(out)
+
+
+def _avcc(pixel: "tuple[int, int] | int | None", profile: int = 66) -> bytes:
+    """An ``avcC`` box whose sequence parameter set (1280x720) gives *pixel*:
+    an ``aspect_ratio_idc`` (int), its own ratio (tuple, idc 255), or no VUI."""
+    b = _BitWriter().u(8, profile).u(8, 0).u(8, 31).ue(0)
+    if profile == 100:
+        # 4:2:0, 8-bit, and a scaling matrix whose first list ends at once (delta -8).
+        b.ue(1).ue(0).ue(0).u(1, 0).u(1, 1).u(1, 1).se(-8)
+        for _ in range(7):
+            b.u(1, 0)
+    b.ue(0).ue(0).ue(0)                       # frame_num, poc type 0, its lsb
+    b.ue(1).u(1, 0).ue(79).ue(44)             # refs, gaps, 80 x 45 macroblocks
+    b.u(1, 1).u(1, 1).u(1, 0)                 # frame_mbs_only, direct_8x8, no cropping
+    if pixel is None:
+        b.u(1, 0)
+    elif isinstance(pixel, tuple):
+        b.u(1, 1).u(1, 1).u(8, 255).u(16, pixel[0]).u(16, pixel[1])
+    else:
+        b.u(1, 1).u(1, 1).u(8, pixel)
+    b.u(1, 0).u(1, 0).u(1, 0).u(1, 0).u(1, 0)  # rest of the VUI: nothing
+    sps = b"\x67" + b.rbsp()
+    pps = b"\x68\xce\x38\x80"
+    return _box(b"avcC", bytes([1, profile, 0, 31, 0xFF, 0xE1]) + struct.pack(">H", len(sps)) + sps
+                + b"\x01" + struct.pack(">H", len(pps)) + pps)
+
+
+def _mp4(width: int, height: int, version: int = 0, audio_first: bool = False, mdat_first: bool = True,
+         entry: bytes = b"") -> bytes:
+    tracks = _box(b"trak", _tkhd(width, height, version) + entry)
     if audio_first:
         tracks = _box(b"trak", _tkhd(0, 0)) + tracks
     moov = _box(b"moov", _box(b"mvhd", b"\x00" * 100) + tracks)
@@ -66,27 +140,39 @@ def _write(path, data):
     return path
 
 
-def _theme_zip(path, attrs, forceaspect="both", name="Theme.xml"):
-    attrs = dict(attrs)
-    attrs.setdefault("forceaspect", forceaspect)
-    video = " ".join(f'{k}="{v}"' for k, v in attrs.items())
+def _theme_zip(path, attrs, forceaspect="both", name="Theme.xml", extra=()):
+    """A theme zip whose *name* entry has a ``<video>`` with *attrs*
+    (``forceaspect`` added unless None); *extra* is (name, attrs) of more
+    ``Theme.xml`` entries written before it."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path, "w") as zf:
-        zf.writestr(name, f'<Theme>\r\n    <video {video} type="none"/>\r\n</Theme>\r\n')
+        for entry, more in list(extra) + [(name, attrs)]:
+            more = dict(more)
+            if forceaspect is not None:
+                more.setdefault("forceaspect", forceaspect)
+            video = " ".join(f'{k}="{v}"' for k, v in more.items())
+            zf.writestr(entry, f'<Theme>\r\n    <video {video} type="none"/>\r\n</Theme>\r\n')
     return path
 
 
-def _cabinet(tmp_path, wheels, hidden=(), resolution=(1920, 1080)):
+def _png(width: int, height: int) -> bytes:
+    return b"\x89PNG\r\n\x1a\n" + _box(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+
+
+def _cabinet(tmp_path, wheels, hidden=(), resolution=(1920, 1080), menu=None):
     """A HyperSpin folder.  *wheels* maps wheel name -> dict with ``box``
     (the main theme's ``<video>`` attributes, or None for no theme),
-    ``forceaspect``, ``videos`` (file name -> bytes), ``own`` (game name ->
-    ``<video>`` attributes of its own ``Themes/<game>.zip``), ``art`` (games
-    with wheel art), and the database: ``games`` (names), ``db`` (its XML
-    games, or None for no database), else one game per video."""
+    ``forceaspect`` (None: no attribute), ``videos`` (file name -> bytes),
+    ``own`` (game name -> ``<video>`` attributes of its own
+    ``Themes/<game>.zip``), ``art`` (games with wheel art), and the
+    database: ``games`` (names), ``db`` (its XML games, or None for no
+    database), else one game per video.  *menu* is the Main Menu's media,
+    a dict with ``box`` (its ``Default.zip``), ``own`` (wheel name ->
+    ``<video>`` attributes) and ``videos``."""
     hs = tmp_path / "HyperSpin"
-    menu = "".join(f'<game name="{w}" enabled="False"/>' if w in hidden else f'<game name="{w}"/>'
-                   for w in wheels)
-    _write(hs / "Databases" / "Main Menu" / "Main Menu.xml", f"<menu>{menu}</menu>")
+    listed = "".join(f'<game name="{w}" enabled="False"/>' if w in hidden else f'<game name="{w}"/>'
+                     for w in wheels)
+    _write(hs / "Databases" / "Main Menu" / "Main Menu.xml", f"<menu>{listed}</menu>")
     _write(hs / "Settings" / "Settings.ini",
            "[Main]\nMenu_Mode=hyperspin\n\n"
            + (f"[Resolution]\nFullScreen=true\nWidth={resolution[0]}\nHeight={resolution[1]}\n"
@@ -109,6 +195,16 @@ def _cabinet(tmp_path, wheels, hidden=(), resolution=(1920, 1080)):
             _write(hs / "Media" / wheel / "Video" / name, data)
         for game in spec.get("art", ()):
             _write(hs / "Media" / wheel / "Images" / "Wheel" / f"{game}.png", b"")
+    menu_media = hs / "Media" / "Main Menu"
+    for key, spec in (menu or {}).items():
+        if key == "box":
+            _theme_zip(menu_media / "Themes" / "Default.zip", spec)
+        elif key == "own":
+            for wheel, attrs in spec.items():
+                _theme_zip(menu_media / "Themes" / f"{wheel}.zip", attrs)
+        else:
+            for name, data in spec.items():
+                _write(menu_media / "Video" / name, data)
     return Config(roms_dir=str(tmp_path / "Games"), hyperspin_dir=str(hs)), hs
 
 
@@ -148,10 +244,11 @@ def test_full_screen_box_with_tall_handheld_videos_warns(tmp_path):
     chk = health.check_theme_video_shape(cfg)
     node = _node(chk, "Nintendo DSi")
     assert chk.status == WARN and node.status == WARN
-    assert node.detail == ("its videos play 2.7x too wide: the theme's video box is 16:9 on the "
+    assert node.detail == ("its videos play 2.66x too wide: the theme's video box is 16:9 on the "
                            "1920x1080 screen, its videos are 2:3 (the usual shape of 3 read)")
     assert str(hs / "Media" / "Nintendo DSi" / "Themes" / "Default.zip") in node.fix
     assert 'w x 1.875 : h x 1.406 = video width : height (now w="1024" h="768")' in node.fix
+    assert 'for 2:3 videos w="384" h="768" is the largest such box inside it' in node.fix
     assert chk.detail == "1 of 1 wheel theme checked stretches the videos out of shape"
 
 
@@ -169,24 +266,26 @@ def test_4x3_videos_full_screen_depend_on_the_screen(tmp_path):
     wheels = {"Atari 2600": {"box": FULL_SCREEN, "videos": {"a.mp4": _mp4(640, 480)}}}
     cfg, _hs = _cabinet(tmp_path / "wide", wheels)
     node = _node(health.check_theme_video_shape(cfg), "Atari 2600")
-    assert node.status == WARN and node.detail.startswith("its videos play 1.3x too wide:")
+    assert node.status == WARN and node.detail.startswith("its videos play 1.33x too wide:")
     cfg, _hs = _cabinet(tmp_path / "square", wheels, resolution=(1024, 768))
     chk = health.check_theme_video_shape(cfg)
     assert chk.status == OK and not chk.children
 
 
 def test_wide_videos_in_a_tall_box_are_too_tall(tmp_path):
+    # The Virtual Boy has a screen of its own, so its 384x224 picture keeps its shape.
     cfg, _hs = _cabinet(tmp_path, {"Nintendo Virtual Boy": {
         "box": {"w": "404", "h": "411"}, "videos": {"a.mp4": _mp4(384, 224)}}})
     node = _node(health.check_theme_video_shape(cfg), "Nintendo Virtual Boy")
-    assert node.status == WARN and node.detail.startswith("its videos play 1.3x too tall:")
+    assert node.status == WARN and node.detail.startswith("its videos play 1.30x too tall:")
 
 
 def test_small_differences_pass(tmp_path):
-    # 203.5 x 518.9 units = 0.52:1 on screen for 2:3 clips: 1.27x narrow, under the limit.
+    # 206 x 400 units = 0.69:1 on screen for 2:3 clips: 3% wide, under 5%.
     cfg, _hs = _cabinet(tmp_path, {"Nintendo DS": {
-        "box": {"w": "203.5", "h": "518.9"}, "videos": {"a.mp4": _mp4(256, 384)}}})
-    assert health.check_theme_video_shape(cfg).status == OK
+        "box": {"w": "206", "h": "400"}, "videos": {"a.mp4": _mp4(256, 384)}}})
+    chk = health.check_theme_video_shape(cfg)
+    assert chk.status == OK and not chk.children
 
 
 def test_the_usual_shape_wins(tmp_path):
@@ -219,7 +318,8 @@ def test_skipped_wheels(tmp_path):
     tall = {"a.mp4": _mp4(256, 384)}
     cfg, _hs = _cabinet(tmp_path, {
         "No Theme": {"videos": tall},
-        "Other Aspect": {"box": FULL_SCREEN, "forceaspect": "none", "videos": tall},
+        # Not a forceaspect HyperSpin was seen to draw, so not judged.
+        "Other Aspect": {"box": FULL_SCREEN, "forceaspect": "vertical", "videos": tall},
         "No Videos": {"box": FULL_SCREEN},
         "Unreadable": {"box": FULL_SCREEN, "videos": {"a.mp4": b"junk"}},
         "Bad Box": {"box": {"w": "wide", "h": "768"}, "videos": tall},
@@ -229,7 +329,7 @@ def test_skipped_wheels(tmp_path):
     }, hidden=("Hidden",))
     chk = health.check_theme_video_shape(cfg)
     assert chk.status == OK and not chk.children
-    assert chk.detail == 'no wheel or game theme with forceaspect="both" and readable videos to check'
+    assert chk.detail == "no theme with a video box to judge and readable videos or stills to check"
 
 
 def test_theme_names_and_attributes_in_any_case(tmp_path):
@@ -272,16 +372,16 @@ def test_main_theme_is_judged_by_the_games_that_use_it(tmp_path):
     chk = health.check_theme_video_shape(cfg)
     assert chk.status == OK and not chk.children
     assert chk.detail == "the video box of 1 wheel theme and 5 game themes match the videos' shape"
-    node = health._theme_shape_node(cfg, "CAVE", (1920, 1080), ["a.mp4", "b.flv"])
-    assert node.status == OK and "its videos are 4:3 (the usual shape of 2 read)" in node.detail
+    node, why = health._main_theme_shape(cfg, "CAVE", (1920, 1080), ["a.mp4", "b.flv"])
+    assert node.status == OK and why == "ok" and "its videos are 4:3 (the usual shape of 2 read)" in node.detail
     # By all its videos (the usual shape 3:4), the same main theme would look 1.8x too wide.
-    assert health._theme_shape_node(cfg, "CAVE", (1920, 1080)).status == WARN
+    assert health._main_theme_shape(cfg, "CAVE", (1920, 1080))[0].status == WARN
 
 
 def test_a_game_theme_that_stretches_its_video_warns(tmp_path):
     cfg, hs = _cabinet(tmp_path, {"Sega Naomi": {
         "own": {"wide": FULL_SCREEN, "right": BOX_4X3, "tall": BOX_4X3,
-                "other aspect": dict(FULL_SCREEN, forceaspect="none"), "no video": FULL_SCREEN},
+                "other aspect": dict(FULL_SCREEN, forceaspect="vertical"), "no video": FULL_SCREEN},
         "games": ["wide", "right", "tall", "other aspect", "no video"],
         "videos": {"wide.mp4": _mp4(640, 480), "right.mp4": _mp4(640, 480), "tall.mp4": _mp4(480, 640),
                    "other aspect.mp4": _mp4(640, 480)}}})
@@ -289,7 +389,7 @@ def test_a_game_theme_that_stretches_its_video_warns(tmp_path):
     node = _node(chk, "Sega Naomi (games' own themes)")
     assert chk.status == WARN and node.status == WARN and len(chk.children) == 1
     assert node.detail == ("2 of 3 games' own themes stretch their video: "
-                           '"wide" (1.3x too wide), "tall" (1.8x too wide)')
+                           '"wide" (1.33x too wide), "tall" (1.77x too wide)')
     assert str(hs / "Media" / "Sega Naomi" / "Themes") + "\\<game>.zip" in node.fix
     assert "give <video> its video's shape on screen, w x 1.875 : h x 1.406 = video width : height" in node.fix
     assert chk.detail == "2 of 3 game themes checked stretch the videos out of shape"
@@ -300,7 +400,7 @@ def test_one_game_theme_reads_in_the_singular(tmp_path):
         "own": {"zelda": FULL_SCREEN}, "videos": {"zelda.mp4": _mp4(534, 480)}}})
     chk = health.check_theme_video_shape(cfg)
     assert _node(chk, "Nintendo Game Boy Color (games' own themes)").detail == (
-        "1 of 1 game's own theme stretches its video: \"zelda\" (1.6x too wide)")
+        "1 of 1 game's own theme stretches its video: \"zelda\" (1.59x too wide)")
     assert chk.detail == "1 of 1 game theme checked stretches the videos out of shape"
 
 
@@ -313,7 +413,7 @@ def test_games_not_on_the_wheel_dont_count(tmp_path):
           '<game name="no art"><description>No art</description></game>')
     tall = _mp4(256, 384)
     cfg, _hs = _cabinet(tmp_path, {"Nintendo DSi": {
-        "box": FULL_SCREEN, "db": db, "own": {"a": {"w": "203.5", "h": "518.9"}, "no art": FULL_SCREEN},
+        "box": FULL_SCREEN, "db": db, "own": {"a": {"w": "250", "h": "500"}, "no art": FULL_SCREEN},
         "art": ["a", "off"], "ini": "[filters]\nwheels_only=true\n",
         "videos": {"a.mp4": tall, "gone.mp4": tall, "off.mp4": tall, "no art.mp4": tall}}})
     chk = health.check_theme_video_shape(cfg)
@@ -329,7 +429,7 @@ def test_clones_use_their_parents_theme_and_video_when_set(tmp_path):
     cfg, _hs = _cabinet(tmp_path / "on", {"MAME": on})
     chk = health.check_theme_video_shape(cfg)
     assert _node(chk, "MAME (games' own themes)").detail.startswith(
-        '2 of 2 games\' own themes stretch their video: "pac" (1.3x too wide), "pacc" (1.3x too wide)')
+        '2 of 2 games\' own themes stretch their video: "pac" (1.33x too wide), "pacc" (1.33x too wide)')
     assert chk.detail.endswith("1 wheel theme that no game uses (each has its own) was skipped")
     # Off: the clone has no video of its own, so only the parent's theme is judged.
     cfg, _hs = _cabinet(tmp_path / "off", {"MAME": spec})
@@ -339,7 +439,7 @@ def test_clones_use_their_parents_theme_and_video_when_set(tmp_path):
     vids = dict(spec, ini="[Themes]\nUse_Parent_Vids=TRUE\n")
     cfg, _hs = _cabinet(tmp_path / "vids", {"MAME": vids})
     node = _node(health.check_theme_video_shape(cfg), "MAME")
-    assert node.status == WARN and node.detail.startswith("its videos play 1.8x too tall")
+    assert node.status == WARN and node.detail.startswith("its videos play 1.77x too tall")
 
 
 def test_videos_of_another_shape_on_the_main_theme_are_info(tmp_path):
@@ -364,6 +464,229 @@ def test_no_database_judges_the_main_theme_by_all_videos(tmp_path):
         "box": FULL_SCREEN, "db": None, "videos": {"x.mp4": _mp4(256, 384), "y.mp4": _mp4(256, 384)}}})
     node = _node(health.check_theme_video_shape(cfg), "Nintendo DSi")
     assert node.status == WARN and "(the usual shape of 2 read)" in node.detail
+
+
+# ── every forceaspect HyperSpin draws ───────────────────────────────────────
+
+def test_none_and_horizontal_fill_the_box_like_both(tmp_path):
+    wheels = {name: {"box": FULL_SCREEN, "forceaspect": aspect, "videos": {"a.mp4": _mp4(640, 480)}}
+              for name, aspect in (("Super Nintendo", "none"), ("NES", "Horizontal"), ("SNES", "both"))}
+    chk = health.check_theme_video_shape(_cabinet(tmp_path, wheels)[0])
+    for name in wheels:
+        node = _node(chk, name)
+        assert node.status == WARN and node.detail.startswith(
+            "its videos play 1.33x too wide: the theme's video box is 16:9 on the 1920x1080 screen")
+    assert chk.detail == "3 of 3 wheel themes checked stretch the videos out of shape"
+
+
+def test_no_forceaspect_keeps_the_clip_shape_on_the_canvas(tmp_path):
+    # A box already 4:3 on screen, but with no forceaspect HyperSpin keeps the clip's 4:3 on the
+    # 4:3 canvas, and the 16:9 screen draws that a third wider.
+    wheels = {"Sega Model 2": {"box": BOX_4X3, "forceaspect": None, "videos": {"a.mp4": _mp4(640, 480)},
+                               "games": ["a", "b"]}}
+    cfg, hs = _cabinet(tmp_path / "wide", wheels)
+    # b's own theme, with no forceaspect either.
+    _theme_zip(hs / "Media" / "Sega Model 2" / "Themes" / "b.zip", BOX_4X3, forceaspect=None)
+    _write(hs / "Media" / "Sega Model 2" / "Video" / "b.mp4", _mp4(640, 480))
+    chk = health.check_theme_video_shape(cfg)
+    node = _node(chk, "Sega Model 2")
+    assert node.status == WARN
+    assert node.detail == ("its videos play 1.33x too wide: the theme's <video> has no forceaspect, so each "
+                           "video keeps its own shape on the 1024x768 canvas, which the 1920x1080 screen draws "
+                           "1.33x as wide; its videos are 4:3 (the usual shape of 1 read)")
+    assert ('(now w="480" h="480" and no forceaspect), and forceaspect="both": '
+            'for 4:3 videos w="480" h="480" is the largest such box inside it') in node.fix
+    assert _node(chk, "Sega Model 2 (games' own themes)").detail == (
+        "1 of 1 game's own theme stretches its video: \"b\" (1.33x too wide)")
+    # 16:10: the canvas is drawn 1.2x as wide; 4:3: not stretched at all.
+    cfg, _hs = _cabinet(tmp_path / "1610", wheels, resolution=(1920, 1200))
+    assert _node(health.check_theme_video_shape(cfg), "Sega Model 2").detail.startswith(
+        "its videos play 1.20x too wide")
+    cfg, _hs = _cabinet(tmp_path / "43", wheels, resolution=(1600, 1200))
+    assert health.check_theme_video_shape(cfg).status == OK
+
+
+# ── the Main Menu ───────────────────────────────────────────────────────────
+
+def test_main_menu_themes_are_checked(tmp_path):
+    menu = {"own": {"Nintendo DS": dict(FULL_SCREEN, forceaspect="none"),
+                    "Sega Genesis": dict(BOX_4X3, forceaspect="both"),
+                    "Hidden Wheel": dict(FULL_SCREEN, forceaspect="both")},
+            "videos": {"Nintendo DS.mp4": _mp4(256, 384), "Sega Genesis.mp4": _mp4(640, 480),
+                       "Hidden Wheel.mp4": _mp4(256, 384)}}
+    cfg, hs = _cabinet(tmp_path, {"Nintendo DS": {}, "Sega Genesis": {}, "Hidden Wheel": {}},
+                       hidden=("Hidden Wheel",), menu=menu)
+    chk = health.check_theme_video_shape(cfg)
+    node = _node(chk, "Main Menu (wheels' own themes)")
+    assert chk.status == WARN and node.status == WARN and len(chk.children) == 1
+    assert node.detail == "1 of 2 wheels' own themes stretches its video: \"Nintendo DS\" (2.66x too wide)"
+    assert str(hs / "Media" / "Main Menu" / "Themes") + "\\<wheel>.zip" in node.fix
+    assert chk.detail == "1 of 2 Main Menu themes checked stretches the videos out of shape"
+
+
+def test_main_menu_default_theme_is_judged_by_the_wheels_on_it(tmp_path):
+    menu = {"box": FULL_SCREEN, "own": {"Nintendo DS": {"w": "250", "h": "500", "forceaspect": "both"}},
+            "videos": {"Atari 2600.mp4": _mp4(640, 480), "Atari 7800.flv": _flv(640, 480),
+                       "Nintendo DS.mp4": _mp4(256, 384)}}
+    wheels = {"Atari 2600": {"box": BOX_4X3, "videos": {"a.mp4": _mp4(640, 480)}},
+              "Atari 7800": {}, "Nintendo DS": {}}
+    chk = health.check_theme_video_shape(_cabinet(tmp_path, wheels, menu=menu)[0])
+    node = _node(chk, "Main Menu")
+    assert node.status == WARN and node.detail.startswith("its videos play 1.33x too wide:")
+    assert "(the usual shape of 2 read)" in node.detail
+    # The Main Menu's Default.zip and the DS's own Main Menu theme; Atari 2600's own 4:3 wheel theme.
+    assert chk.detail == ("1 of 2 Main Menu themes and 0 of 1 wheel theme checked stretch the videos "
+                          "out of shape")
+
+
+# ── stills in Video slots ───────────────────────────────────────────────────
+
+def test_png_stills_in_video_slots_are_judged(tmp_path):
+    cfg, _hs = _cabinet(tmp_path, {"Casino": {
+        "box": FULL_SCREEN, "videos": {"a.png": _png(640, 480), "b.png": _png(640, 480), "c.png": b"junk"}}})
+    node = _node(health.check_theme_video_shape(cfg), "Casino")
+    assert node.status == WARN
+    assert node.detail.startswith("its videos play 1.33x too wide:")
+    assert "its videos are 4:3 (the usual shape of 2 read)" in node.detail
+
+
+def test_a_video_is_played_before_a_still(tmp_path):
+    # Each game's own 4:3 theme: right for its 4:3 video, but its 3:4 still would be stretched.
+    cfg, _hs = _cabinet(tmp_path, {"Apple II": {
+        "own": {"g": BOX_4X3, "h": BOX_4X3}, "games": ["g", "h"],
+        "videos": {"g.png": _png(480, 640), "g.mp4": _mp4(640, 480),
+                   "h.png": _png(480, 640), "h.flv": _flv(640, 480)}}})
+    chk = health.check_theme_video_shape(cfg)
+    assert chk.status == OK and not chk.children
+    assert chk.detail == "the video box of 2 game themes match the videos' shape"
+
+
+# ── the real shape of a clip ────────────────────────────────────────────────
+
+def test_clip_shape_of_pixel_grids(tmp_path):
+    def shape(name, data, system="MAME"):
+        found = health._clip_shape(_write(tmp_path / name, data), system)
+        return tuple(round(s, 3) for s in found)
+
+    assert shape("mame.png", _png(304, 224)) == (1.357, 1.333)        # an arcade snap: 4:3
+    assert shape("cps.png", _png(384, 224)) == (1.714, 1.333)
+    assert shape("pac.png", _png(224, 288)) == (0.778, 0.75)          # a vertical game: 3:4
+    assert shape("williams.png", _png(292, 240)) == (1.217, 1.333)
+    assert shape("c64.png", _png(320, 200), "Commodore 64") == (1.6, 1.333)   # 200 lines
+    assert shape("c64b.mp4", _mp4(384, 272), "Commodore 64") == (1.412, 1.333)
+    assert shape("snes.mp4", _mp4(512, 448), "Super Nintendo") == (1.143, 1.333)
+    assert shape("ntsc.mp4", _mp4(720, 480), "Commodore 64") == (1.5, 1.333)
+    assert shape("pal.mp4", _mp4(704, 576), "Amiga") == (1.222, 1.333)
+    # Not a grid: a picture of its own shape, a wide or nearly square one.
+    assert shape("hd.mp4", _mp4(1280, 720)) == (1.778, 1.778)
+    assert shape("wide.mp4", _mp4(426, 240)) == (1.775, 1.775)
+    assert shape("square.png", _png(240, 240)) == (1.0, 1.0)
+    # A wheel with a screen of its own keeps its clips' shape, whatever their size.
+    assert shape("gba.mp4", _mp4(720, 480), "Nintendo Game Boy Advance") == (1.5, 1.5)
+    assert shape("ds.mp4", _mp4(256, 384), "Nintendo DS") == (0.667, 0.667)
+    assert shape("3ds.png", _png(400, 240), "Nintendo 3DS") == (1.667, 1.667)
+    assert shape("ngage.mp4", _mp4(240, 292), "Nokia N-Gage") == (0.822, 0.822)
+    assert shape("vb.mp4", _mp4(384, 224), "Nintendo Virtual Boy") == (1.714, 1.714)
+    # On the Main Menu a clip is its wheel's (the file's name).
+    assert shape("Nintendo Game Boy Advance.mp4", _mp4(720, 480), "Main Menu") == (1.5, 1.5)
+    assert shape("Commodore 64.png", _png(320, 200), "Main Menu") == (1.6, 1.333)
+    assert health._clip_shape(_write(tmp_path / "bad.png", b"junk")) is None
+
+
+def test_pixel_grid_pictures_are_judged_as_4x3(tmp_path):
+    videos = {"a.png": _png(320, 200), "b.png": _png(320, 200), "c.mp4": _mp4(384, 272)}
+    cfg, _hs = _cabinet(tmp_path / "box43", {"Commodore 64": {"box": BOX_4X3, "videos": videos}})
+    chk = health.check_theme_video_shape(cfg)
+    assert chk.status == OK and not chk.children
+    # A full-screen box: 1.33x too wide (by the files' own 16:10 it would look only 1.11x).
+    cfg, _hs = _cabinet(tmp_path / "full", {"Commodore 64": {"box": FULL_SCREEN, "videos": videos}})
+    node = _node(health.check_theme_video_shape(cfg), "Commodore 64")
+    assert node.detail.startswith("its videos play 1.33x too wide:")
+    # A vertical arcade snap in a 3:4 box; a 3:2 Game Boy Advance clip in a 3:2 box.
+    cfg, _hs = _cabinet(tmp_path / "more", {
+        "PacMAME": {"box": BOX_3X4, "videos": {"a.png": _png(224, 256)}},
+        "Nintendo Game Boy Advance": {"box": {"w": "450", "h": "400"}, "videos": {"a.mp4": _mp4(720, 480)}}})
+    chk = health.check_theme_video_shape(cfg)
+    assert chk.status == OK and not chk.children
+
+
+def test_frame_size_applies_the_pixel_shape(tmp_path):
+    def size(name, data):
+        return video_frame_size(_write(tmp_path / name, data))
+
+    # The track header gives the stored size; the sample entry's pasp box gives 3:4 pixels.
+    assert size("a.mp4", _mp4(1280, 720, entry=_sample_entry(1280, 720, _pasp(3, 4)))) == (960, 720)
+    # The header already gives the display size: kept.
+    assert size("b.mp4", _mp4(960, 720, entry=_sample_entry(1280, 720, _pasp(3, 4)))) == (960, 720)
+    assert size("c.mp4", _mp4(1280, 720, entry=_sample_entry(1280, 720, _pasp(1, 1)))) == (1280, 720)
+    assert size("d.mp4", _mp4(1280, 720, entry=_sample_entry(1280, 720))) == (1280, 720)
+    # No pasp: the H.264 picture's own aspect_ratio_idc (255 = its own ratio, 14 = 4:3).
+    assert size("e.mp4", _mp4(1280, 720, entry=_sample_entry(1280, 720, _avcc((3, 4))))) == (960, 720)
+    assert size("f.mp4", _mp4(1280, 720, entry=_sample_entry(1280, 720, _avcc(14, profile=100)))) == (1707, 720)
+    assert size("g.mp4", _mp4(1280, 720, entry=_sample_entry(1280, 720, _avcc(None)))) == (1280, 720)
+    assert size("h.mp4", _mp4(1280, 720, entry=_sample_entry(1280, 720, _avcc(1)))) == (1280, 720)
+    # A cut-off parameter set is ignored.
+    broken = _sample_entry(1280, 720, _box(b"avcC", bytes([1, 66, 0, 31, 0xFF, 0xE1, 0, 3, 0x67, 66, 0])))
+    assert size("i.mp4", _mp4(1280, 720, entry=broken)) == (1280, 720)
+
+
+def test_pixel_shape_counts_in_the_check(tmp_path):
+    # 1280x720 pictures with 3:4 pixels are 4:3: right in a 4:3 box.
+    clip = _mp4(1280, 720, entry=_sample_entry(1280, 720, _pasp(3, 4)))
+    cfg, _hs = _cabinet(tmp_path, {"Flash Games": {"box": BOX_4X3, "videos": {"a.mp4": clip}}})
+    assert health.check_theme_video_shape(cfg).status == OK
+
+
+# ── which Theme.xml ─────────────────────────────────────────────────────────
+
+def test_the_root_theme_xml_is_read(tmp_path):
+    cfg, hs = _cabinet(tmp_path, {"Sega Hikaru": {"videos": {"a.mp4": _mp4(640, 480)}}})
+    theme = hs / "Media" / "Sega Hikaru" / "Themes" / "Default.zip"
+    # An unused copy in a folder comes first in the zip; HyperSpin reads the root one.
+    _theme_zip(theme, BOX_4X3, extra=[("Old/Theme.xml", FULL_SCREEN)])
+    assert health.check_theme_video_shape(cfg).status == OK
+    # With none at the root, the one in a folder is read.
+    _theme_zip(theme, FULL_SCREEN, name="Sega Hikaru/Theme.xml")
+    assert _node(health.check_theme_video_shape(cfg), "Sega Hikaru").status == WARN
+
+
+# ── the 10% line ────────────────────────────────────────────────────────────
+
+def test_ten_percent_warns_and_five_to_nine_is_listed(tmp_path):
+    # 4:3 clips; on screen a w x 400 box is w/400 x 1.333 wide: 440 is 10% too wide, 428 7%, 412 3%.
+    videos = {f"{g}.mp4": _mp4(640, 480) for g in ("a", "b", "c")}
+    own = {"a": {"w": "440", "h": "400"}, "b": {"w": "428", "h": "400"}, "c": {"w": "412", "h": "400"}}
+    cfg, _hs = _cabinet(tmp_path / "own", {"Neo Geo": {"own": own, "videos": videos}})
+    chk = health.check_theme_video_shape(cfg)
+    node = _node(chk, "Neo Geo (games' own themes)")
+    assert node.status == WARN
+    assert node.detail == ('1 of 3 games\' own themes stretches its video: "a" (1.10x too wide); '
+                           '1 more plays its video a little out of shape (5-9%): "b" (1.07x too wide)')
+    assert chk.detail == ("1 of 3 game themes checked stretches the videos out of shape; "
+                          "1 theme shows the videos a little out of shape (5-9%)")
+    # 5-9% only: listed as INFO.
+    cfg, _hs = _cabinet(tmp_path / "slight", {"Neo Geo": {"own": {"b": own["b"]}, "videos": {"b.mp4": _mp4(640, 480)}}})
+    chk = health.check_theme_video_shape(cfg)
+    assert chk.status == INFO
+    assert _node(chk, "Neo Geo (games' own themes)").detail == (
+        '1 of 1 game\'s own theme plays its video a little out of shape (5-9%): "b" (1.07x too wide)')
+    assert chk.detail == ("the video box of 1 game theme is within 10% of the videos' shape; "
+                          "1 theme shows the videos a little out of shape (5-9%)")
+    # A main theme 7% out: INFO, with the box to aim for.
+    cfg, _hs = _cabinet(tmp_path / "main", {"Neo Geo": {"box": own["b"], "videos": videos}})
+    node, why = health._main_theme_shape(cfg, "Neo Geo", (1920, 1080))
+    assert node.status == INFO and why == "slight"
+    assert node.detail.startswith("its videos play 1.07x too wide, 7% out of shape (under 10%): "
+                                  "the theme's video box is 1.43:1 on the 1920x1080 screen")
+    assert 'for 4:3 videos w="400" h="400" is the largest such box inside it' in node.fix
+    # Under 5%: OK.
+    cfg, _hs = _cabinet(tmp_path / "ok", {"Neo Geo": {"box": own["c"], "videos": videos}})
+    assert health.check_theme_video_shape(cfg).status == OK
+    # 9.7% is under the line, and says so (cut to 1.09x, not rounded up to 1.10x).
+    cfg, _hs = _cabinet(tmp_path / "line", {"Neo Geo": {"own": {"d": {"w": "438.8", "h": "400"}},
+                                                        "videos": {"d.mp4": _mp4(640, 480)}}})
+    chk = health.check_theme_video_shape(cfg)
+    assert chk.status == INFO and '"d" (1.09x too wide)' in chk.children[0].detail
 
 
 def test_registered_in_doctor():
