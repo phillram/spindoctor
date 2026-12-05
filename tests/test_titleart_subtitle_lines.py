@@ -90,3 +90,17 @@ def test_more_subtitles_than_lines_are_still_laid_out():
     lines, size = titleart.layout(text, font, int(face.getlength("THREE - FOUR")) + 1, 1000, 100)
     assert 1 < len(lines) <= 4 and size > 8
     assert " ".join(lines).replace(" - ", " ").split() == ["ONE", "TWO", "THREE", "FOUR", "FIVE"]
+
+
+@pytest.mark.parametrize("main_words", [18, 19, 20])
+def test_grouping_a_long_title_keeps_the_subtitle_boundary(main_words):
+    # More than 36 words are grouped three at a time. A dash in the middle
+    # of one such group must still be a possible line break.
+    main = " ".join(["MAIN"] * main_words)
+    subtitle = " ".join(["SUBTITLE"] * 19)
+    text = main + " - " + subtitle
+    font, face = _face(text)
+    lines, _size = titleart.layout(text, font, int(face.getlength(subtitle) / 2), 1000, 100)
+    assert 1 < len(lines) <= 4
+    assert not any("-" in line for line in lines)
+    assert " ".join(lines) == main + " " + subtitle
