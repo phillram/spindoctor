@@ -155,7 +155,14 @@ Before it starts:
   `shutdown` or `restart`, and names that read as a power action ("Exit To
   Windows", "Restart PC"; on a PCLauncher wheel also a power word alone, such
   as "Shutdown"). Recording a Toolkit wheel would otherwise restart or switch
-  off the PC. `spindoctor test` skips them the same way.
+  off the PC. Nor is a PCLauncher entry launched whose program is never the
+  game: an uninstaller (Inno Setup's `unins000.exe`, whose "remove
+  completely?" box has Yes as its default button, so a key played to the game
+  could uninstall it), an installer (`setup.exe`), a runtime installer
+  (`vcredist_x64.exe`, `DXSETUP.exe`) or a crash handler
+  (`UnityCrashHandler64.exe`). Its reason gives the `pc-fix-exe` command that
+  points the entry at the game's own program. `spindoctor test` skips them
+  the same way.
 
 While it runs, leave the PC alone. Any key, control-panel button or mouse click
 stops it and closes the game; so do **Stop**, **Stop after this game** and
@@ -198,6 +205,12 @@ many computer games) need keys:
   starts. If a game still doesn't start, press later (6 s rather than 2 s) and
   put its start keys in `--play` too, where they are held longer. `--resume`
   keeps the file's keys; the GUI's field is "Games' own keys (file)".
+
+A dialog box the game shows as it starts (an engine's version box that its
+starter answers a moment later) gets `test_popup_grace` seconds (5) to go, as
+in [launch tests](workflows.md#launch-tests). Keys wait while it is up, so they
+reach the game, not the box, and recording starts once it has gone. A box that
+comes up while it records spoils that take.
 
 Use the keys the games are set to (the control panel's, on a cabinet). The
 recorder's own key presses don't stop the run; arrow, Home, End, Page Up/Down,
