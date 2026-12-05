@@ -381,6 +381,7 @@ class Config:
     test_cleanup: str = "report"
     # Folders the cleanup leaves alone, relative to hyperspin_dir (or absolute):
     # RocketLauncher's 7-Zip cache and the statistics the run restores itself.
+    # HyperSpin's Media and Databases are left alone whatever this says.
     test_cleanup_skip: list[str] = field(
         default_factory=lambda: ["cache", "RocketLauncher\\Data\\Statistics"])
 
