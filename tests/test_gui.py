@@ -4315,7 +4315,7 @@ def _genmedia_logic_app(monkeypatch, apply=False):
     app = _process_gui(monkeypatch)
     values = {"system": "NES", "all": False, "games": "", "details": False, "style": "chrome",
               "copy": True, "hidden": False, "redraw": False, "count": "5", "seconds": "35", "wait": "20", "settle": "40", "minutes": "30",
-              "sound": True, "still": False, "crop": "auto", "kind": "clip", "background": "blue",
+              "sound": True, "still": False, "skip_stills": False, "crop": "auto", "kind": "clip", "background": "blue",
               "stage": "", "press": "", "play": "", "keys_file": "", "target": "games", "font": "(heavy default)",
               "effect": "shadow", "glow_color": "#00ffe2", "preview_text": "",
               "background_choice": "Dark and light"}
@@ -4679,6 +4679,22 @@ def test_generate_media_placeholders(monkeypatch):
     assert _genmedia_args(app) == ["remove", "--system", "NES", "--apply"]
     app._gm_undo()
     assert _genmedia_args(app) == ["undo", "--apply"]
+
+
+def test_generate_media_undoes_only_the_games_named(monkeypatch):
+    app = _genmedia_logic_app(monkeypatch)
+    app._gm_undo_games()            # no game names
+    app._gm_games_var.set("Bug Out | Mad*")
+    app._gm_all_var.set(True)
+    app._gm_undo_games()            # not one system
+    assert app._flash_validation.call_count == 2
+    app._run_cli.assert_not_called()
+    app._gm_all_var.set(False)
+    app._gm_undo_games()
+    assert _genmedia_args(app) == ["undo", "--system", "NES", "--game", "Bug Out", "--game", "Mad*"]
+    app._global_apply_var.set(True)
+    app._gm_undo_games()
+    assert _genmedia_args(app)[-1] == "--apply"
 
 
 def test_generate_media_batches_waiting_come_first(monkeypatch, tmp_path):

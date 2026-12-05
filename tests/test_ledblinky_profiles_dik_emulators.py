@@ -7,6 +7,7 @@ only the buttons, not Start / Select or the keypads that games start with.
 """
 from __future__ import annotations
 
+import os
 import shutil
 import xml.etree.ElementTree as ET
 import zipfile
@@ -264,8 +265,12 @@ def test_mugen_7z_is_read_once_until_it_changes(tmp_path, monkeypatch):
     assert lp.mugen_game_cfg(arc, "Seven/data/mugen.cfg") == "[P1 Keys]\nJump = 200\n"
     monkeypatch.setattr(lp, "_read_7z_member", lambda *a: pytest.fail("read again"))
     assert lp.mugen_game_cfg(arc, "Seven/data/mugen.cfg") == "[P1 Keys]\nJump = 200\n"
+    before = arc.stat()
     with py7zr.SevenZipFile(arc, "w") as z:
         z.writestr("[P1 Keys]\nJump = 273\n", "Seven/data/mugen.cfg")
+    # Same-sized writes can share a filesystem clock tick on Windows. The
+    # cache is keyed by size and mtime, so change its timestamp explicitly.
+    os.utime(arc, ns=(before.st_atime_ns, before.st_mtime_ns + 2_000_000_000))
     monkeypatch.setattr(lp, "_read_7z_member", lambda *a: b"changed")
     assert lp.mugen_game_cfg(arc, "Seven/data/mugen.cfg") == "changed"
 

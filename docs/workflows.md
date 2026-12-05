@@ -119,16 +119,28 @@ error windows/logs, hangs and black screens, save a screenshot, then close the
 game. These heuristics do not prove that gameplay or controls work.
 Leave the cabinet idle; screenshots can include the whole monitor.
 
+A small dialog box the game shows as it starts, with no error word in its
+title (an engine's version box that the game's starter answers a moment
+later), gets `test_popup_grace` seconds (5) to go. If it goes and the game
+keeps running, it doesn't count, and the report's details name it. A box still
+up after that, or one that goes and takes the game with it, fails the game; so
+do, at once, a small window with an error word in its title and a Windows crash
+report.
+
 Default sampling is three games per system. PCLauncher, custom wheels and
 configured skipped systems are excluded unless requested. Entries that aren't
 games (SpinDoctor's Toolkit helpers, shut down / restart / exit entries) are
-never launched, even when their wheel is named. Options include
+never launched, even when their wheel is named; nor are PCLauncher entries
+whose program is an uninstaller, installer, runtime installer or crash handler
+instead of the game (`pc-fix-exe` points them at the game). Options include
 genre/game selection, duration, resume and re-testing failures.
 Reports are in `~/.spindoctor/tests/<run>/report.html`, with CSV/JSON and logs.
 
 RocketLauncher statistics are backed up and restored after each game.
 `--cleanup report` lists new files (default); `remove` backs up and removes
 eligible new files, never pre-existing ones; `off` disables tracking.
+HyperSpin's `Media` and `Databases` are never looked in: games don't write
+there, and another program may add wheel media or lists during a run.
 Use **Stop after this game** for a clean end. After a crash/forced stop, run
 `spindoctor test --recover`; ranked-wheel rebuilds refuse unfinished runs.
 
@@ -163,8 +175,9 @@ command-specific, not universal guarantees.
 | XML/INI edits with a `.bak` | Inspect `backup sidecar --help`, or restore a reviewed backup |
 | Migration | `migrate --undo latest` or a manifest path, with `--apply` to commit |
 | Curation archive | `curate --undo --apply` (latest supported archive run) |
+| Black-video fix | `check-videos --undo --apply` (the originals of the last fix) |
 | Media import | `media-scan --undo --apply` |
-| Generated media | `generate-media undo --apply` (the last batch put in) |
+| Generated media | `generate-media undo --apply` (the last batch put in); `undo --system WHEEL --game GAME --apply` (only those games' files, from any put-in) |
 | Batch edit / rename / clone | Owning command's `--undo <manifest>` and Apply gate |
 | Misplaced / restructure | Owning command's undo; manifests live in the ROM tree |
 | Theme swap | `theme-apply --undo latest` |

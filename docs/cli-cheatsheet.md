@@ -69,16 +69,19 @@ spindoctor fetch-meta --system MAME --auto-best
 spindoctor fetch-media --system MAME --types wheel,background,video
 spindoctor fetch-steam-media --system "PC Games" --game Hades --steam-id 1145360
 spindoctor media-scan D:\MediaPack --system MAME
+spindoctor check-videos --all
 spindoctor generate-media list --all
 spindoctor generate-media wheel-pictures --system MAME
 spindoctor generate-media record --system MAME --count 5
 spindoctor generate-media placeholders --no-video-clip
 spindoctor generate-media put-in
 spindoctor generate-media undo
+spindoctor generate-media undo --system MAME --game pacman
 spindoctor generate-config
 spindoctor theme-scan --keyword controller
 spindoctor theme-apply D:\Packs\Buttons
 spindoctor theme-fill --system MAME --default
+spindoctor theme-fill --all --refit
 ```
 
 `--auto-best` accepts ambiguous provider matches. Use per-game overrides for
