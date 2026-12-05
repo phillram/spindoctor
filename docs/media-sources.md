@@ -22,6 +22,13 @@ usual size of the wheel's other pictures (400x175 when it has fewer than five),
 enlarging a small one at most twice; `--no-fit` keeps logos as they come. This
 needs Pillow, which the Windows builds include.
 
+Some videos set an H.264 header flag (`constraint_set5`) that HyperSpin's player
+shows black, with the sound playing; ScreenScraper has such clips of PlayStation
+Vita and Commodore 64 games. `fetch-media`, `media-add`, `media-scan --apply` and
+`generate-media put-in` clear it with ffmpeg as the video comes in, copying the
+streams (nothing is re-encoded). `check-videos --all` finds the ones already in
+HyperSpin's media ([troubleshooting](troubleshooting.md#media-and-wheels)).
+
 ## Staging a batch, looking at it, putting it in
 
 ```text

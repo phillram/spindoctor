@@ -219,6 +219,7 @@ Logs redact some secrets, not all identifying data.
 | Symptom | Check / action |
 |---|---|
 | Video plays silently | Inspect audio codec; compatible ffmpeg/ffprobe can repair MP3-in-MP4 to AAC. |
+| Video black, sound plays | HyperSpin's player shows an H.264 video black when its header sets `constraint_set5`, a flag that was reserved in older H.264 (some scraped videos set it, such as ScreenScraper clips of PlayStation Vita and Commodore 64 games). `doctor` (Black videos) and `check-videos --all` list them, reading a few header bytes (no ffmpeg). `check-videos --all --apply` clears the flag with ffmpeg's `h264_metadata` filter: the streams are copied, nothing is re-encoded, and `check-videos --undo --apply` puts the originals back. `fetch-media`, `media-add`, `media-scan --apply` and `generate-media put-in` clear it in the videos they bring in, and warn when ffmpeg is missing. `constraint_set4` alone plays. |
 | Steam trailer is very short/silent/truncated | Use a current release and compatible ffmpeg; inspect full duration and audio streams. HLS quality/segment failures can produce a seemingly successful short file; retry a supported lower quality if needed. |
 | Missing duration but playable file | Built-in header reader covers MP4/M4V/MOV; install ffprobe for other formats. |
 | Zero-byte “present” media | Current audit treats it as missing; fetch-media can re-download. Check failed/partial downloads. |
