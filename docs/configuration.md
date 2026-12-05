@@ -108,7 +108,7 @@ Use `ignore` for exclusions, `match` for cached match decisions, and
 | `test_hyperspin_timeout`, `test_skip_intro_video` | `180` seconds, `true` |
 | `test_ignore_hyperspin_log` | Empty list of harmless log substrings |
 | `test_cleanup` | `report`; alternatives `remove`, `off` |
-| `test_cleanup_skip` | `cache`, `RocketLauncher\Data\Statistics`; statistics/extraction folders also protected |
+| `test_cleanup_skip` | `cache`, `RocketLauncher\Data\Statistics`; statistics/extraction folders and HyperSpin's `Media` and `Databases` also protected, whatever the list says |
 
 See [launch tests](workflows.md#launch-tests) before enabling cleanup removal.
 

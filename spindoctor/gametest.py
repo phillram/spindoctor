@@ -3,9 +3,10 @@
 ``spindoctor test`` picks games from the HyperSpin wheels, checks each one's
 files with the RocketLauncher rules ``doctor`` uses (:mod:`spindoctor.rl_rom_paths`),
 then runs ``RocketLauncher.exe "<system>" "<game>"``, watches what opens and
-judges it: didn't start, closed by itself, an error pop-up, a Windows crash
-report, not responding, errors in RocketLauncher's log, a black screen.  It
-takes a screenshot, closes the game with the system's exit key and moves on.
+judges it: didn't start, closed by itself, RocketLauncher closed with the game
+still running, an error pop-up, a Windows crash report, not responding,
+errors in RocketLauncher's log, a black screen.  It takes a screenshot,
+closes the game with the system's exit key and moves on.
 
 RocketLauncher records every launch in its play statistics, which the
 Recently Played and Most Played wheels are built from.  A run backs those
@@ -34,10 +35,11 @@ import re
 import struct
 import time
 import zlib
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Iterable, Optional
 
 from . import _testrun
 from ._undo import checkpoint
@@ -77,8 +79,13 @@ DEFAULT_ERROR_WORDS = (r"error|fail|missing|not found|exception|crash|cannot|can
 
 PASS, WARN, FAIL, SKIPPED = "PASS", "WARN", "FAIL", "SKIPPED"
 
+# Seconds a launch gets, once RocketLauncher has closed by itself, before the
+# last look for what it left running: a launcher may still be starting the game.
+LEFT_RUNNING_GRACE = 2
+
 _LOG_ERROR_RE = re.compile(r"^\d\d:\d\d:\d\d:\d{3} \| (?:RL|MD) \|\s+ERROR\s+\|[^|]*\|\s*(.+?)\s*$", re.M)
 _LOG_PID_RE = re.compile(r"Process ID: (\d+)")
+_LOG_WAIT_PID_RE = re.compile(r"\bPID:? \"?(\d+)")
 _WER_TARGET_RE = re.compile(r"-p\s+(\d+)")
 
 
@@ -433,6 +440,12 @@ def log_pids(text: str) -> list[int]:
     return [int(m.group(1)) for m in _LOG_PID_RE.finditer(text or "")]
 
 
+def waited_pids(text: str) -> list[int]:
+    """The PIDs RocketLauncher's module says it waits for (PCLauncher's
+    ``Waiting for PID: N`` and ``... PID "N" to close``)."""
+    return [int(m.group(1)) for m in _LOG_WAIT_PID_RE.finditer(text or "")]
+
+
 # ─── screenshots ──────────────────────────────────────────────────────────────
 
 def looks_black(pixels: bytes, width: int, height: int,
@@ -603,7 +616,9 @@ class LaunchWatch:
     descendants, plus the PIDs its log names), minus helpers; *seen* collects
     other new programs with a big window (a game Steam started).  Pop-ups
     are small windows of a dialog class (``#32770``) or with an error word in
-    the title, from those programs, RocketLauncher or WerFault."""
+    the title, from those programs, RocketLauncher or WerFault.  *reached*
+    collects every new descendant seen, helpers included, for
+    :meth:`left_running`."""
 
     def __init__(self, rl_pid: int, before: dict[int, str], settings: RunSettings,
                  screen: tuple[int, int], game_names: list[str],
@@ -618,6 +633,7 @@ class LaunchWatch:
         self.wer_target = wer_target
         self.owned: dict[int, str] = {}
         self.seen: dict[int, str] = {}
+        self.reached: dict[int, str] = {}
         self.wer_hits: dict[int, bool] = {}
         # Given the time (update's *now*), a dialog box with no error word in
         # its title gets popup_grace seconds first: some games show one as they
@@ -692,6 +708,7 @@ class LaunchWatch:
                     continue
                 queue.append(kid)
                 name = alive.get(kid, "")
+                self.reached[kid] = name
                 if name.lower().startswith("7z"):
                     busy = True  # still unpacking the game
                 if name.lower() not in self.helpers:
@@ -750,6 +767,46 @@ class LaunchWatch:
                 crash = crash or self.wer_hits[pid]
         return Observation(game_windows, error_windows, alive_game, crash, busy, alive, popups)
 
+    def left_running(self, procs: list[ProcInfo], roots: Iterable[int] = ()) -> dict[int, str]:
+        """Once RocketLauncher has closed by itself: the programs the launch
+        started that are still running, helpers left out.
+
+        :meth:`update` walks down from RocketLauncher through running
+        processes only, so a game whose launcher has already quit (a script,
+        a ``.bat``, a program that starts another and ends) is out of its
+        reach.  This walks down from every process the launch was seen to
+        start, running or not, and from *roots* (PIDs RocketLauncher's log
+        names).  A start that is still running must have kept its name, and
+        a PID only the log names is followed once it has ended, in case
+        Windows gave the PID to another program.  Programs that were running
+        before the launch are never taken.  What it finds joins *owned*."""
+        alive = {p.pid: p.name for p in procs}
+        children: dict[int, list[int]] = {}
+        for p in procs:
+            if p.pid != p.parent:
+                children.setdefault(p.parent, []).append(p.pid)
+        starts: dict[int, str] = {self.rl_pid: ""}
+        for pid in roots:
+            starts.setdefault(pid, "")
+        starts.update(self.reached)
+        starts.update(self.owned)
+        queue = deque(pid for pid, name in starts.items() if alive.get(pid, name) == name)
+        visited: set[int] = set()
+        while queue:
+            pid = queue.popleft()
+            if pid in visited:
+                continue
+            visited.add(pid)
+            for kid in children.get(pid, ()):
+                if kid in self.before:
+                    continue
+                queue.append(kid)
+                name = alive[kid]
+                self.reached[kid] = name
+                if name.lower() not in self.helpers:
+                    self.owned[kid] = name
+        return {pid: name for pid, name in self.owned.items() if alive.get(pid) == name}
+
 
 def _game_names(item: PlannedGame) -> list[str]:
     """The game's name and description without "(USA)"-style tags, for
@@ -775,6 +832,21 @@ def _safe_name(name: str) -> str:
         digest = hashlib.md5(name.encode("utf-8")).hexdigest()[:8]  # noqa: S324 - a file name, not security
         safe = safe[:80].strip() + "~" + digest
     return safe
+
+
+def _names(names: list[str]) -> str:
+    """``A``, ``A and B``, ``A, B and C``; each name once."""
+    names = list(dict.fromkeys(names))
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _left_running_reason(elapsed: int, names: list[str], pclauncher: bool) -> str:
+    """Why a launch failed whose RocketLauncher closed with the game still running."""
+    names = list(dict.fromkeys(names))
+    verb = "is" if len(names) == 1 else "are"
+    hint = f" (for PCLauncher, set AppWaitExe={names[0]} or FadeTitle)" if pclauncher else ""
+    return (f"RocketLauncher closed after {elapsed} seconds, but {_names(names)}, which it "
+            f"started, {verb} still running: RocketLauncher isn't waiting for the game{hint}")
 
 
 @dataclass
@@ -898,10 +970,14 @@ class Runner:
                 break
 
         result = LaunchResult(PASS, "Opened and ran normally")
+        left: dict[int, str] = {}
         if ended_early:
-            elapsed = int(p.now() - t0)
-            if started:
-                fails.append(f"Game closed by itself {int(p.now() - opened_at)} seconds after it opened")
+            elapsed, ran = int(p.now() - t0), int(p.now() - opened_at)
+            left, pclauncher = self._left_running(item, watch, t0, rl_started)
+            if left:
+                fails.append(_left_running_reason(elapsed, list(left.values()), pclauncher))
+            elif started:
+                fails.append(f"Game closed by itself {ran} seconds after it opened")
             else:
                 fails.append(f"Game didn't start: RocketLauncher closed after {elapsed} seconds")
         elif not stopped:
@@ -915,7 +991,14 @@ class Runner:
             warns.append("The exit key didn't close it; SpinDoctor had to force-close the emulator")
         elif how == "killed":
             warns.append("The exit key didn't close it; SpinDoctor had to force-close RocketLauncher")
-        self._stop_owned(watch)
+        unended = self._stop_owned(watch)
+        if left:
+            closed = [name for pid, name in left.items() if pid not in unended]
+            stuck = [name for pid, name in left.items() if pid in unended]
+            if closed:
+                warns.append(f"SpinDoctor closed {_names(closed)}")
+            if stuck:
+                warns.append(f"SpinDoctor couldn't close {_names(stuck)}; close it by hand")
         for pid, hit in watch.wer_hits.items():
             if hit:
                 p.terminate(pid)
@@ -1015,13 +1098,32 @@ class Runner:
         _wait_exit(p, proc, 5)
         return "killed"
 
-    def _stop_owned(self, watch: LaunchWatch) -> None:
+    def _stop_owned(self, watch: LaunchWatch) -> dict[int, str]:
         """End what RocketLauncher started, checking each PID's name first in
-        case Windows gave it to another program."""
+        case Windows gave it to another program.  Returns those that
+        couldn't be ended."""
         alive = {pr.pid: pr.name for pr in self.platform.list_processes()}
+        unended: dict[int, str] = {}
         for pid, name in list(watch.owned.items()) + list(watch.seen.items()):
-            if alive.get(pid) == name:
-                self.platform.terminate(pid)
+            if alive.get(pid) == name and not self.platform.terminate(pid):
+                unended[pid] = name
+        return unended
+
+    def _left_running(self, item: PlannedGame, watch: LaunchWatch, t0: float,
+                      rl_started: Optional[float]) -> tuple[dict[int, str], bool]:
+        """RocketLauncher closed by itself: wait a moment, then look once more
+        for what the launch left running (:meth:`LaunchWatch.left_running`).
+        Returns those programs, and whether the game runs through PCLauncher."""
+        p = self.platform
+        p.sleep(LEFT_RUNNING_GRACE)
+        text = read_log(self.rl_log, since=t0)
+        known = len(watch.owned)
+        left = watch.left_running(p.list_processes(), log_pids(text) + waited_pids(text))
+        if len(watch.owned) != known:
+            self._record(watch.rl_pid, rl_started, watch)  # so a recovery closes them too
+        pclauncher = (item.emulator.lower() == "pclauncher"
+                      or re.search(r"\\Modules\\PCLauncher\\PCLauncher\.ahk", text, re.I) is not None)
+        return left, pclauncher
 
 
 # ─── play statistics ──────────────────────────────────────────────────────────
