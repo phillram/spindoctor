@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **`doctor` "Theme video shape" warns about a theme with no video box, which shows none of its games' videos.** HyperSpin shows a game's video, or the still in its Video slot, only in its theme's `<video>` box, so a wheel's `Default.zip` whose `Theme.xml` has no `<video>` element shows none on the whole wheel, and `doctor` said nothing (on a real cabinet two wheels of hacks, 641 and 311 games, showed no video at all). It now warns about such a wheel or Main Menu theme when games with a video or still use it, with how many (parent videos count under `use_parent_vids=true`), and lists the games whose own `Themes/<game>.zip` has no `<video>` as INFO, since a game's own theme may be made without a video on purpose. A `<video>` inside an XML comment no longer counts as the theme's box.
+
 ## [3.7.0] - 2026-12-05
 
 Media recording and reliability release. Adds touch-screen clicks, first-disk media reuse, per-game undo, configurable Main Menu video sizes and video repair, with safer launch cleanup, better cropping and content validation.
