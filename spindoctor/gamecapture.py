@@ -12,7 +12,9 @@ close the game.  By itself it presses nothing: most arcade and console games
 show their own demo.  Games that sit still until someone plays (handheld
 electronic games, many computer games) can be given keys: ones pressed a set
 time after each game's window opens (Start, a coin), and ones pressed at random
-while it waits and records, so the clip shows the game being played.
+while it waits and records, so the clip shows the game being played.  A key
+can also be a click at a point of the game's window, which an emulator of a
+touch-screen handheld takes for a tap of the stylus.
 
 A take is only used when it is a moving picture of the game: a black or frozen
 one, or one with another window in front, never becomes its video.  A frozen
@@ -26,6 +28,7 @@ from __future__ import annotations
 
 import fnmatch
 import random
+import re
 import shlex
 import shutil
 from dataclasses import asdict, dataclass, field
@@ -61,7 +64,7 @@ class CaptureError(RuntimeError):
 @dataclass
 class CaptureSettings:
     wait: int = 20              # seconds a game runs before recording may start
-    settle: int = 40            # how much longer to wait for a moving picture
+    settle: int = 40            # how much longer to wait for a moving picture (a still: a lit one)
     seconds: int = 35
     minutes: int = 30           # the run starts no new game after this; 0 = no limit
     video: bool = True          # False: a still only
@@ -88,7 +91,10 @@ class CaptureSettings:
 
     def per_game(self) -> int:
         """About how long one game takes.  A game whose picture never moves
-        waits the whole settle time; one that moves at once, hardly any: half."""
+        waits the whole settle time; one that moves at once, hardly any: half.
+        A still waits only while the picture is black or nearly black, which
+        hardly any game still is after its wait (none of 580 arcade games at
+        20 seconds), so none of the settle time is counted for stills."""
         settle = self.settle // 2 if self.video else 0
         return self.wait + settle + (self.seconds if self.video else STILL_SECONDS) + OVERHEAD_SECONDS
 
@@ -109,8 +115,52 @@ def chord(text: str) -> list[int]:
     return vks if all(vk >= 0 for vk in vks) else []
 
 
+@dataclass(frozen=True)
+class Click:
+    """A click at a point of the game's window, which an emulator of a touch
+    screen (DS, 3DS, PS Vita) takes for a tap: *x* and *y* in percent of the
+    window's width and height (0 to 100), with the left button or the right."""
+    x: float
+    y: float
+    right: bool = False
+
+    def point(self, area: tuple[int, int, int, int]) -> tuple[int, int]:
+        """The screen pixel of this point in *area* (``left, top, width,
+        height``): 0% is its first pixel, 100% its last."""
+        left, top, width, height = area
+        return (left + min(max(width, 1) - 1, int(width * self.x / 100.0)),
+                top + min(max(height, 1) - 1, int(height * self.y / 100.0)))
+
+
+# ``Click@50%,75%`` / ``RightClick@50%,75%``; the % signs may be left out (a
+# .bat file reads % as its own).
+_CLICK_RE = re.compile(r"(right)?click@(\d+(?:\.\d+)?)%?,(\d+(?:\.\d+)?)%?", re.I)
+_LOOKS_LIKE_CLICK = re.compile(r"(?:right)?click(?:@|$)", re.I)
+# One key of a list: apart at spaces and commas, but a click keeps its own comma.
+_KEY_WORD = re.compile(r"[^\s,]*?(?:right)?click@[^\s,]*,[^\s,]*|[^\s,]+", re.I)
+_CLICK_HOW = ("X and Y from 0 to 100 percent of the game's window, across and down "
+              "(the % signs may be left out)")
+
+
+def click_of(text: str) -> Optional[Click]:
+    """``Click@50%,75%`` -> ``Click(50.0, 75.0)``, ``RightClick@...`` with
+    ``right``; None for anything else, keys among them."""
+    m = _CLICK_RE.fullmatch(text.strip())
+    if not m:
+        return None
+    x, y = float(m.group(2)), float(m.group(3))
+    return Click(x, y, bool(m.group(1))) if x <= 100 and y <= 100 else None
+
+
+def split_keys(text: str) -> list[str]:
+    """The keys in *text*, apart at spaces and commas, with a click's own
+    comma kept: ``"Up,Down Click@50%,75%"`` -> ``["Up", "Down", "Click@50%,75%"]``."""
+    return _KEY_WORD.findall(text)
+
+
 def parse_presses(texts) -> list[tuple[float, str]]:
-    """``12:Enter`` -> ``(12.0, "Enter")``; :class:`CaptureError` for anything else."""
+    """``12:Enter`` -> ``(12.0, "Enter")``, ``30:Click@50%,75%`` -> ``(30.0,
+    "Click@50%,75%")``; :class:`CaptureError` for anything else."""
     out = []
     for text in texts:
         at, _colon, key = text.partition(":")
@@ -118,23 +168,32 @@ def parse_presses(texts) -> list[tuple[float, str]]:
             seconds = float(at)
         except ValueError:
             seconds = -1.0
-        if seconds < 0 or not chord(key):
+        if seconds >= 0 and _LOOKS_LIKE_CLICK.match(key.strip()) and not click_of(key):
+            raise CaptureError(f"{text!r} is not a click: use SECONDS:Click@X%,Y% or SECONDS:RightClick@X%,Y%, "
+                               f"{_CLICK_HOW}, like 30:Click@50%,75%.")
+        if seconds < 0 or not (chord(key) or click_of(key)):
             raise CaptureError(f"{text!r} is not a key press: use SECONDS:KEY, like 12:Enter or 15:F1, "
-                               "or 2:Left+R for keys held together.")
+                               "or 2:Left+R for keys held together, or 30:Click@50%,75% for a click "
+                               "in the game's window.")
         out.append((seconds, key.strip()))
     return sorted(out)
 
 
 def parse_play(texts) -> list[str]:
     """``["Up,Down", "A"]`` or ``["Up Down A"]`` -> ``["Up", "Down", "A"]``: the
-    keys ``--play`` presses at random (``Left+A`` holds two together);
-    :class:`CaptureError` for an unknown one."""
+    keys ``--play`` presses at random (``Left+A`` holds two together,
+    ``Click@50%,75%`` clicks in the game's window); :class:`CaptureError`
+    for an unknown one."""
     keys: list[str] = []
     for text in texts:
-        for key in text.replace(",", " ").split():
-            if not chord(key):
+        for key in split_keys(text):
+            if _LOOKS_LIKE_CLICK.match(key) and not click_of(key):
+                raise CaptureError(f"{key!r} is not a click: use Click@X%,Y% or RightClick@X%,Y%, "
+                                   f"{_CLICK_HOW}, like Click@50%,75%.")
+            if not (chord(key) or click_of(key)):
                 raise CaptureError(f"{key!r} is not a key: use names like Up, Left, A, 1, Enter or Space, "
-                                   "or Left+A for keys held together.")
+                                   "or Left+A for keys held together, or Click@50%,75% for a click in the "
+                                   "game's window.")
             if key not in keys:
                 keys.append(key)
     return keys
@@ -192,12 +251,19 @@ class CapturePlan:
     plan: gametest.Plan
     states: dict[tuple[str, str], GameState]    # (system, game) -> what it has
     left_hidden: int = 0
+    left_stills: int = 0        # games with a still, left out by skip_stills
     problems: list[tuple[str, str]] = field(default_factory=list)   # (wheel, why nothing is recorded)
     not_games: list[tuple[str, str, str]] = field(default_factory=list)  # (wheel, title, why): never launched
 
     @property
     def games(self) -> int:
         return len(self.plan.to_launch)
+
+    @property
+    def stills(self) -> int:
+        """How many of the games to launch already show a still."""
+        return sum(1 for g in self.plan.to_launch
+                   if getattr(self.states.get((g.system, g.game)), "video", "") == "still")
 
 
 def wants(game: GameState, video: bool, overwrite: bool = False) -> bool:
@@ -211,11 +277,14 @@ def wants(game: GameState, video: bool, overwrite: bool = False) -> bool:
 
 
 def plan_capture(config: Config, states: list[WheelState], *, patterns=(), count: Optional[int] = None,
-                 video: bool = True, show_hidden: bool = False, overwrite: bool = False) -> CapturePlan:
+                 video: bool = True, show_hidden: bool = False, overwrite: bool = False,
+                 skip_stills: bool = False) -> CapturePlan:
     """The games to record: those with no video (a still doesn't count as
     one), or with neither when only stills are wanted, games with nothing
-    first.  *patterns* names games, which may then also be clones that play
-    their parent's video; *count* takes the first that can be launched.
+    first.  *skip_stills* leaves out games that already show a still (counted
+    in ``left_stills``), even with *overwrite* or by name.  *patterns* names
+    games, which may then also be clones that play their parent's video;
+    *count* takes the first that can be launched.
     Entries that aren't games (:mod:`spindoctor.not_games`: Shut Down
     Cabinet and the like) are listed in ``not_games`` and never planned."""
     look = _RomLookup(Path(config.rocketlauncher_dir))
@@ -242,6 +311,9 @@ def plan_capture(config: Config, states: list[WheelState], *, patterns=(), count
                 continue
             if game.hidden and not show_hidden:
                 out.left_hidden += 1
+                continue
+            if skip_stills and game.video == "still":   # after hidden: the same games the plan's stills counts
+                out.left_stills += 1
                 continue
             picked.append(game)
         picked.sort(key=lambda g: g.video == "still")  # nothing at all first
@@ -283,6 +355,26 @@ def picture_changed(before: bytes, after: bytes, share: float = 0.01) -> bool:
                 + abs(before[i + 2] - after[i + 2])) > 36:
             changed += 1
     return looked > 0 and changed >= max(1, looked * share)
+
+
+def looks_dark(shot, region=None, screen=None) -> bool:
+    """Whether a screen capture is black or nearly black (less than
+    :data:`clips.NEARLY_BLACK` of its thumbnail lit), only the part *region*
+    (``left, top, width, height`` of a *screen* of ``width, height``) covers
+    when given.  No capture counts as dark."""
+    if shot is None or not shot.thumb_width or not shot.thumb_height:
+        return True
+    tw, th = shot.thumb_width, shot.thumb_height
+    x0, y0, x1, y1 = 0, 0, tw, th
+    if region and screen and screen[0] > 0 and screen[1] > 0:
+        left, top, width, height = region
+        sx, sy = tw / screen[0], th / screen[1]
+        x0, y0 = max(0, int(left * sx)), max(0, int(top * sy))
+        x1, y1 = min(tw, int((left + width) * sx + 0.99)), min(th, int((top + height) * sy + 0.99))
+        if x1 - x0 < 8 or y1 - y0 < 6:
+            x0, y0, x1, y1 = 0, 0, tw, th
+    rows = b"".join(shot.thumb[(y * tw + x0) * 4:(y * tw + x1) * 4] for y in range(y0, y1))
+    return clips.lit_share(rows, 4) < clips.NEARLY_BLACK
 
 
 class CaptureRunner(gametest.Runner):
@@ -372,16 +464,36 @@ class CaptureRunner(gametest.Runner):
     def on_poll(self, proc, state, opened_at) -> None:
         """Press the keys that are due, then (with ``play``) one at random, only
         while the game is in front.  Called about once a second."""
-        if opened_at is None:
+        if opened_at is None or state.popups:  # keys wait while its dialog box is up: for the game, not the box
             return
         self._opened = True
         while self._pending and self.platform.now() - opened_at >= self._pending[0][0]:
             _at, key = self._pending.pop(0)
             if self._game_in_front(proc, state):
-                self.platform.press_keys(chord(key), 80)
+                self._press(key, 80, state)
         if self._play and not self._pending and self._game_in_front(proc, state):
             key = self._rng.choice(self._play)
-            self.platform.press_keys(chord(key), self._rng.randint(*PLAY_HOLD_MS))
+            self._press(key, self._rng.randint(*PLAY_HOLD_MS), state)
+
+    def _press(self, key: str, hold_ms: int, state) -> None:
+        """Press *key*, or make the click it names (the pointer goes back
+        where it was afterwards, so it isn't left over the picture)."""
+        spot = click_of(key)
+        if spot is None:
+            self.platform.press_keys(chord(key), hold_ms)
+            return
+        x, y = spot.point(self._click_area(state))
+        self.platform.click(x, y, hold_ms, spot.right)
+
+    def _click_area(self, state) -> tuple[int, int, int, int]:
+        """What a click's percentages are of: the inside (client area) of the
+        game's front window, else the primary screen."""
+        for win in state.game_windows:  # front first
+            area = self.platform.client_rect(win.hwnd)
+            if area:
+                return area
+        width, height = self.platform.screen_size()
+        return 0, 0, width, height
 
     def _game_in_front(self, proc, state) -> bool:
         fg = self.platform.foreground_pid()
@@ -392,10 +504,13 @@ class CaptureRunner(gametest.Runner):
         p = self.platform
         p.sleep(1)
         if proc.poll() is not None:
+            # It ended with a dialog box up, or just after one went: that box is why.
+            fails.extend(f"Pop-up window appeared: '{w.title}'"
+                         for w in watch.ended_with(p.list_processes(), p.list_windows(), p.now()))
             return state, "ended"
         if self.stop_requested():
             return state, "stopped"
-        state = watch.update(p.list_processes(), p.list_windows())
+        state = watch.update(p.list_processes(), p.list_windows(), now=p.now())
         if state.error_windows:
             fails.append(f"Pop-up window appeared: '{state.error_windows[0].title}'")
             return state, "ended"
@@ -414,17 +529,29 @@ class CaptureRunner(gametest.Runner):
             if not self._game_in_front(proc, state):
                 warns.append("Another window stayed in front of the game, so it wasn't recorded")
                 return state, False
-        # A loading screen: wait for a picture that isn't black and moves.
+        # A loading screen: wait for a picture that isn't black and moves.  A
+        # still needs no movement (a title screen often stands still), only a
+        # picture that isn't black or nearly black; with --settle 0 it is taken
+        # at once, as before.
         deadline = p.now() + c.settle
         before = None
-        while c.video:
+        while c.video or c.settle:
             shot = p.capture(160)
-            black = shot is None or gametest.looks_black(shot.pixels, shot.width, shot.height)
-            if not black and before is not None and picture_changed(before, shot.thumb):
-                break
-            before = None if black else shot.thumb
+            if not c.video:
+                if not looks_dark(shot, self._region(state), p.screen_size()):
+                    break
+            else:
+                black = shot is None or gametest.looks_black(shot.pixels, shot.width, shot.height)
+                if not black and before is not None and picture_changed(before, shot.thumb):
+                    break
+                before = None if black else shot.thumb
             if p.now() >= deadline:
                 break
+            state, end = self._poll(proc, watch, state, fails, opened_at)
+            if end:
+                return self._ended(state, end, fails)
+        until = p.now() + self.settings.popup_grace
+        while state.popups and p.now() < until:  # one of its dialog boxes is up: wait until it goes
             state, end = self._poll(proc, watch, state, fails, opened_at)
             if end:
                 return self._ended(state, end, fails)
@@ -449,6 +576,8 @@ class CaptureRunner(gametest.Runner):
                 behind = 0 if self._game_in_front(proc, state) or p.foreground_pid() == 0 else behind + 1
                 if behind >= 2 and not end:
                     take.front = "another window came in front of the game"
+                if state.popups and not end:
+                    take.front = f"a dialog box came up while it was being recorded: '{state.popups[0].title}'"
                 if p.now() >= deadline:
                     break
         finally:
@@ -526,7 +655,7 @@ class CaptureRunner(gametest.Runner):
             why = take.error or take.front
         if why:
             return self._judged(result, gametest.FAIL, f"{NOTHING}: {why}")
-        a = self.tools.analyze(take.video)
+        a = self.tools.analyze(take.video, self.capture.crop)     # judged on the part that is kept
         if a.problem or a.seconds < 1 or a.is_black:
             return self._judged(result, gametest.FAIL, f"{NOTHING}: {a.verdict}")
         game = self.states.get((item.system, item.game))
@@ -534,6 +663,19 @@ class CaptureRunner(gametest.Runner):
         stem = game.stem if game else item.game
         crop = clips.choose_crop(self.capture.crop, a)
         size = clips.fit_size(*(crop[:2] if crop else (a.width, a.height)))
+        if not self.capture.video and self.capture.settle:
+            # --settle waited for a lit picture; one still nearly black isn't the game's still.
+            lit = self.tools.still_lit(take.video, crop=crop)
+            if lit is not None and lit < clips.NEARLY_BLACK:
+                return self._judged(result, gametest.FAIL,
+                                    f"{NOTHING}: the picture was nearly black (only {lit:.1%} of it lit)")
+        if self.capture.video and not a.is_frozen:
+            # A loading icon on black is neither black (it is lit) nor frozen (it spins).
+            spot = self.tools.video_spot(take.video, crop=crop)
+            if spot is not None:
+                why = (f"the picture was nearly black (only {spot:.1%} of it ever lit, in one small spot)"
+                       if spot >= 0.0005 else "the picture was black")
+                return self._judged(result, gametest.FAIL, f"{NOTHING}: {why}")
         try:
             if self.capture.video and not a.is_frozen:
                 return self._judged(result, gametest.PASS, self._save_clip(item, title, stem, take, a, crop, size))
