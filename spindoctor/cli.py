@@ -8106,6 +8106,41 @@ def _gen_staged(stage, errors: list, *, config: Optional[Config] = None, put_in:
         console.print("[cyan]spindoctor generate-media undo --apply[/cyan] takes them out again.")
 
 
+def _gen_print_copies(plan, verbose: bool) -> None:
+    """What ``record`` copies instead of launching: later disks, sides and
+    tapes that get their first part's video or still (and the ones left out)."""
+    from ._utils import format_bytes
+
+    if plan.copies:
+        size = 0
+        for c in plan.copies:
+            try:
+                size += c.file.stat().st_size
+            except OSError:
+                pass
+        console.print(f"{len(plan.copies)} game(s) are a later disk, side or tape of a game whose first part has a "
+                      f"video or still, so that is copied to them ({format_bytes(size)}) instead: launched alone, "
+                      "they show little of the game. --no-copy records them.")
+        for c in plan.copies if verbose or len(plan.copies) <= 20 else ():
+            console.print(f"  {escape(c.game.system)} > {escape(c.game.name)}  "
+                          f"[dim]uses {escape(c.source.name)}'s {c.media}[/dim]")
+    if plan.left_parts:
+        console.print(f"[dim]{plan.left_parts} later disk(s), side(s) or tape(s) are left out: they have a still "
+                      "and their first part has no more than that (--no-copy records them).[/dim]")
+
+
+def _gen_copy_parts(stage, copies) -> list:
+    """Stage *copies* (:func:`genmedia.make_part_copies`) with a progress bar;
+    returns what went wrong."""
+    from . import genmedia
+
+    with _make_progress(count=True) as prog:
+        task = prog.add_task("Copying…", total=len(copies))
+        return genmedia.make_part_copies(
+            stage, copies, progress=lambda n, _total, title: prog.update(task, completed=n,
+                                                                       description=escape(title[:40])))
+
+
 @cli.group("generate-media")
 def generate_media_group():
     """Make the wheel pictures, videos and screenshots a wheel is missing.
@@ -8141,6 +8176,8 @@ def generate_media_list(systems, all_systems, games, details, as_json, csv_path)
     Bad:           a file is there but holds no picture or video (empty,
                    or text such as a scraper's NOMEDIA): it shows nothing.
     Hidden:        not on the wheel, because it lists only games with a picture.
+    From disk:     no video, but a later disk, side or tape of a game whose
+                   first part has one, which record copies to it.
 
     Places with a file made and waiting in staging (not put in yet) are
     counted too, with the command that puts them in.
@@ -8152,6 +8189,15 @@ def generate_media_list(systems, all_systems, games, details, as_json, csv_path)
     rows = [g for s in states for g in genmedia.matching(s.games, games)]
     lacking = [g for g in rows if g.wheel != "yes" or g.video not in ("yes", "parent")]
     staged = genmedia.waiting_files(genmedia.stage_root(config))
+    wheel_of = {s.system: s for s in states}
+
+    def part_source(g):
+        """The first part (disk, side, tape) whose video or still ``record`` copies to *g*, if any."""
+        source = wheel_of[g.system].from_part(g)
+        return source if genmedia.takes_part_video(g, source) else None
+
+    def from_part(g) -> str:
+        return part_source(g).name if part_source(g) else ""
 
     def waiting(g, slot: str) -> str:
         """The batch with a file waiting for *g*'s *slot*, if that place lacks one."""
@@ -8165,17 +8211,18 @@ def generate_media_list(systems, all_systems, games, details, as_json, csv_path)
 
     if csv_path:
         _write_dict_csv(Path(csv_path), ["system", "name", "title", "wheel", "video", "hidden", "waiting",
-                                         "bad_files"],
+                                         "from_part", "bad_files"],
                         [{"system": g.system, "name": g.name, "title": g.title, "wheel": g.wheel,
                           "video": g.video, "hidden": g.hidden,
                           "waiting": " ".join(s for s in ("wheel", "video") if waiting(g, s)),
-                          "bad_files": bad_files(g)} for g in lacking])
+                          "from_part": from_part(g), "bad_files": bad_files(g)} for g in lacking])
     if as_json:
         click.echo(json.dumps([{
             "system": s.system, "problem": s.problem, "video_problem": s.video_problem,
             "wheels_only": s.wheels_only,
             "games": [{"name": g.name, "title": g.title, "wheel": g.wheel, "video": g.video,
                        "hidden": g.hidden, "waiting": {"wheel": waiting(g, "wheel"), "video": waiting(g, "video")},
+                       "from_part": from_part(g),
                        "bad_files": {slot: {"file": name, "holds": holds}
                                      for slot, (name, holds) in g.broken.items()}}
                       for g in genmedia.matching(s.games, games)],
@@ -8186,6 +8233,11 @@ def generate_media_list(systems, all_systems, games, details, as_json, csv_path)
                 s.count(video="no"), s.count(video="still"), s.count(video="placeholder"),
                 s.count(wheel="broken"), s.count(video="broken")] for s in states]
     total = [sum(column) for column in zip(*counted)]
+    # Of those without a video, the later disks, sides and tapes whose first part has one (record copies it).
+    heads += ("From disk",)
+    for s, counts in zip(states, counted):
+        counts.append(sum(1 for g in s.games if part_source(g)))
+    total.append(sum(counts[-1] for counts in counted))
     # What no wheel has needs no column, and fixed columns fit a narrow window.
     shown = [i for i, n in enumerate(total) if n or i in (0, 1, 4)]
     width = min(40, max(len(s.system) for s in states))
@@ -8210,6 +8262,9 @@ def generate_media_list(systems, all_systems, games, details, as_json, csv_path)
                       "NOMEDIA), so HyperSpin shows nothing; --details names it, and put-in replaces it.[/dim]")
     if complete:
         console.print(f"[dim]{complete} wheel(s) are missing nothing.[/dim]")
+    if total[-1]:
+        console.print("[dim]From disk: no video, but a later disk, side or tape of a game whose first part has one: "
+                      "generate-media record copies that to it instead of launching it.[/dim]")
     pictures = sum(1 for g in lacking if waiting(g, "wheel"))
     videos = sum(1 for g in lacking if waiting(g, "video"))
     if pictures or videos:
@@ -8232,6 +8287,9 @@ def generate_media_list(systems, all_systems, games, details, as_json, csv_path)
                     parts.append(f"{what}: {said[state]}")
             if g.hidden:
                 parts.append("hidden")
+            source = part_source(g)
+            if source:
+                parts.append(f"record copies {source.name}'s {'video' if source.video == 'yes' else 'still'}")
             ready = [what for slot, what in (("wheel", "wheel picture"), ("video", "video")) if waiting(g, slot)]
             if ready:
                 parts.append("waiting in staging: " + ", ".join(ready))
@@ -8402,6 +8460,9 @@ def generate_media_wheel(systems, all_systems, games, style, font, colors, effec
               help="A text file of games' own keys: one game per line, its name or title, then --press "
                    "and --play as here. Those games get theirs instead of the run's.")
 @click.option("--show-hidden", is_flag=True, help="Also games the wheel hides for having no picture.")
+@click.option("--no-copy", is_flag=True,
+              help="Launch later disks, sides and tapes too: don't give them a copy of the first part's "
+                   "video (or still).")
 @click.option("--cleanup", "cleanup_mode", type=click.Choice(["report", "remove", "off"]), default=None,
               help="Files the games create, as in `spindoctor test`. Default: test_cleanup (report).")
 @click.option("--resume", is_flag=True, help="Carry on the newest recording that didn't finish.")
@@ -8417,7 +8478,7 @@ def generate_media_wheel(systems, all_systems, games, style, font, colors, effec
               help="Launch the games and record them. Without it, only list them.")
 def generate_media_record(systems, games, count, seconds, wait, settle, minutes, screenshots, skip_stills, no_sound,
                           crop, presses, play, keys_file, show_hidden, cleanup_mode, resume, stage_dir, verbose, yes,
-                          overwrite, put_in_after, apply_changes, stop_after_failures):
+                          overwrite, put_in_after, apply_changes, stop_after_failures, no_copy):
     """Launch games and record the videos (or stills) a wheel is missing.
 
     Takes over the screen. Each game is launched through RocketLauncher, runs
@@ -8425,6 +8486,10 @@ def generate_media_record(systems, games, count, seconds, wait, settle, minutes,
     black or nearly black), and is closed. A black, nearly black or frozen
     picture, or another window in front, is never saved as the video. Play
     statistics are put back after every game.
+
+    A later disk, side or tape of a game ("(Disk 2)", "(Side B)") shows
+    little when launched alone, so when the game's first part has a video
+    or still, that is copied to it instead (--no-copy launches it).
 
     Won't start while HyperSpin or a game is open, or until nobody has used
     the PC for 15 seconds. Any key, control-panel button or mouse click stops
@@ -8474,7 +8539,7 @@ def generate_media_record(systems, games, count, seconds, wait, settle, minutes,
                 raise genmedia.GenMediaError("Name the wheel to record with --system.")
             plan = gamecapture.plan_capture(config, _gen_states(config, systems, False), patterns=games,
                                             count=count, video=not screenshots, show_hidden=show_hidden,
-                                            overwrite=overwrite, skip_stills=skip_stills)
+                                            overwrite=overwrite, copy_parts=not no_copy, skip_stills=skip_stills)
             left = plan.games
     except (gamecapture.CaptureError, genmedia.GenMediaError) as exc:
         err_console.print(f"[red]{escape(str(exc))}[/red]")
@@ -8512,11 +8577,20 @@ def generate_media_record(systems, games, count, seconds, wait, settle, minutes,
         if plan.left_hidden:
             console.print(f"[dim]{plan.left_hidden} game(s) are hidden from their wheel and left out "
                           "(--show-hidden records them too).[/dim]")
+        _gen_print_copies(plan, verbose)
         if keys_file:
             own = sum(1 for g in plan.plan.to_launch if capture.own_keys_for(g.game, g.description) is not None)
             console.print(f"{own} of them get their own keys from {escape(Path(keys_file).name)} "
                           f"({len(capture.own_keys)} line(s)); the rest get this run's.")
     if not left:
+        if plan.copies and not apply_changes:
+            _print_dry_run(False, "Nothing was copied.")
+        elif plan.copies:
+            # Copies only: nothing is launched, so none of the checks below are needed.
+            stage = genmedia.Stage.create(genmedia.stage_root(config, stage_dir or ""), "copied videos")
+            errors = _gen_copy_parts(stage, plan.copies)
+            stage.finish()
+            _gen_staged(stage, errors, config=config, put_in=put_in_after, overwrite=overwrite)
         return
     need = format_duration(capture.estimate(left))
     limit = (f" It stops after {capture.minutes} minutes; --resume carries on."
@@ -8549,6 +8623,8 @@ def generate_media_record(systems, games, count, seconds, wait, settle, minutes,
     if stage is None:
         stage = genmedia.Stage.create(genmedia.stage_root(config, stage_dir or ""),
                                       "screenshots" if screenshots else "recordings")
+    for line in _gen_copy_parts(stage, plan.copies) if plan.copies else ():
+        err_console.print(f"[red]{escape(line)}[/red]")
     console.print("Leave the PC alone now. Any key, button or mouse click stops it, and so does Ctrl+C here.")
 
     from ._loopback import LoopbackRecorder
