@@ -83,6 +83,23 @@ def test_without_a_grace_a_dialog_box_fails_at_once(tmp_path):
     assert result.seconds <= 6
 
 
+def test_a_box_answered_just_before_rocketlauncher_closes_is_not_the_reason(tmp_path):
+    # A starter that sends Enter to the box and quits, which PCLauncher was
+    # waiting for: RocketLauncher ends the same second, the game runs on.
+    runner, fake = _runner(tmp_path, GameBehaviour(popup=BOX, popup_closes_after=2))
+
+    def rl_quits(f):
+        cur = f.current
+        if cur and cur["rl"].returncode is None and cur.get("box") is None and cur["popup"]:
+            f.remove(cur["rl"].pid)
+
+    fake.on_sleep = rl_quits
+    result = runner.launch(ALPHA)
+    assert result.status == "FAIL" and result.reason != REASON
+    assert REASON not in result.details
+    assert f"A dialog box went away after 2 s while the game kept running (not counted): '{TITLE}'" in result.details
+
+
 def test_error_words_and_crash_reports_get_no_grace(tmp_path):
     runner, _fake = _runner(tmp_path, GameBehaviour(popup=(4, "Error", "#32770", 300, 150),
                                                     popup_closes_after=2))
