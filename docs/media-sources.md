@@ -39,7 +39,9 @@ spindoctor media-scan "D:\Staged\Media\Nintendo DS" --system "Nintendo DS" --typ
 
 `--output-dir` keeps the downloads out of HyperSpin's folders. `preview --media-dir`
 shows only what that folder holds, and `media-scan --apply` copies the matched files
-into empty slots (`--undo` takes the last import out again).
+into empty slots (`--undo` takes the last import out again). A file named after a
+game goes to that game; other names are matched with their tags left out, then to
+the closest name above `match_threshold`.
 
 ## Several sources in turn
 
