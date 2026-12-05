@@ -189,12 +189,19 @@ class CapturePlan:
     plan: gametest.Plan
     states: dict[tuple[str, str], GameState]    # (system, game) -> what it has
     left_hidden: int = 0
+    left_stills: int = 0        # games with a still, left out by skip_stills
     problems: list[tuple[str, str]] = field(default_factory=list)   # (wheel, why nothing is recorded)
     not_games: list[tuple[str, str, str]] = field(default_factory=list)  # (wheel, title, why): never launched
 
     @property
     def games(self) -> int:
         return len(self.plan.to_launch)
+
+    @property
+    def stills(self) -> int:
+        """How many of the games to launch already show a still."""
+        return sum(1 for g in self.plan.to_launch
+                   if getattr(self.states.get((g.system, g.game)), "video", "") == "still")
 
 
 def wants(game: GameState, video: bool, overwrite: bool = False) -> bool:
@@ -208,11 +215,14 @@ def wants(game: GameState, video: bool, overwrite: bool = False) -> bool:
 
 
 def plan_capture(config: Config, states: list[WheelState], *, patterns=(), count: Optional[int] = None,
-                 video: bool = True, show_hidden: bool = False, overwrite: bool = False) -> CapturePlan:
+                 video: bool = True, show_hidden: bool = False, overwrite: bool = False,
+                 skip_stills: bool = False) -> CapturePlan:
     """The games to record: those with no video (a still doesn't count as
     one), or with neither when only stills are wanted, games with nothing
-    first.  *patterns* names games, which may then also be clones that play
-    their parent's video; *count* takes the first that can be launched.
+    first.  *skip_stills* leaves out games that already show a still (counted
+    in ``left_stills``), even with *overwrite* or by name.  *patterns* names
+    games, which may then also be clones that play their parent's video;
+    *count* takes the first that can be launched.
     Entries that aren't games (:mod:`spindoctor.not_games`: Shut Down
     Cabinet and the like) are listed in ``not_games`` and never planned."""
     look = _RomLookup(Path(config.rocketlauncher_dir))
@@ -239,6 +249,9 @@ def plan_capture(config: Config, states: list[WheelState], *, patterns=(), count
                 continue
             if game.hidden and not show_hidden:
                 out.left_hidden += 1
+                continue
+            if skip_stills and game.video == "still":   # after hidden: the same games the plan's stills counts
+                out.left_stills += 1
                 continue
             picked.append(game)
         picked.sort(key=lambda g: g.video == "still")  # nothing at all first
