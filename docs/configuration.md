@@ -103,11 +103,12 @@ Use `ignore` for exclusions, `match` for cached match decisions, and
 | `test_helper_processes` | Additional helper EXEs; `!name.exe` removes a built-in exclusion |
 | `test_ignore_log_errors` | `["No CRC defined"]` |
 | `test_error_window_words` | Blank uses built-in error-title regex |
+| `test_popup_grace` | `5` seconds a dialog box without such a word may stay (a game's start box its starter answers); `0` fails it at once |
 | `test_screenshot_width`, `test_results_dir` | `480`; blank uses `.spindoctor/tests` |
 | `test_hyperspin_timeout`, `test_skip_intro_video` | `180` seconds, `true` |
 | `test_ignore_hyperspin_log` | Empty list of harmless log substrings |
 | `test_cleanup` | `report`; alternatives `remove`, `off` |
-| `test_cleanup_skip` | `cache`, `RocketLauncher\Data\Statistics`; statistics/extraction folders also protected |
+| `test_cleanup_skip` | `cache`, `RocketLauncher\Data\Statistics`; statistics/extraction folders and HyperSpin's `Media` and `Databases` also protected, whatever the list says |
 
 See [launch tests](workflows.md#launch-tests) before enabling cleanup removal.
 
