@@ -20,10 +20,12 @@ from .romutils import clean_display_name, derive_pc_title, _find_best_normalized
 # Stems that indicate an installer / helper, not the game itself: every prefix
 # the PCLauncher INI writer leaves out (Inno Setup's ``unins000.exe``, Unity's
 # ``UnityCrashHandler64.exe``, ...), plus a few more found in game folders.
+# Those are only ranked lower, not kept from launching (rocketlauncher's
+# NOT_GAME_PROGRAMS): a game's own program can start the same way ("Patch
+# Quest"), and a game can be started through Uplay.
 _JUNK_STEM_RE = re.compile(
     "^(" + "|".join(re.escape(p) for p in _EXE_EXCLUSION_PREFIXES + (
-        "patch", "redist", "dxwebsetup", "_commonredist", "crashreport",
-        "bugsplat", "easyanticheat", "uplay", "steam_api",
+        "patch", "bugsplat", "easyanticheat", "uplay", "steam_api",
     )) + ")",
     re.IGNORECASE,
 )

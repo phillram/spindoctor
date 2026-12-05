@@ -363,6 +363,9 @@ class Config:
     test_ignore_log_errors: list[str] = field(default_factory=lambda: ["No CRC defined"])
     # Regex for pop-up titles that mean trouble; blank = the built-in list.
     test_error_window_words: str = ""
+    # Seconds a dialog box with no such word may stay (a game's start box its
+    # starter answers) before it counts as a pop-up; 0 = at once.
+    test_popup_grace: int = 5
     test_game_seconds: int = 20      # how long a game runs before it is judged
     test_launch_timeout: int = 90    # how long to wait for a game window
     test_close_timeout: int = 25     # how long to wait after the exit key
@@ -381,6 +384,7 @@ class Config:
     test_cleanup: str = "report"
     # Folders the cleanup leaves alone, relative to hyperspin_dir (or absolute):
     # RocketLauncher's 7-Zip cache and the statistics the run restores itself.
+    # HyperSpin's Media and Databases are left alone whatever this says.
     test_cleanup_skip: list[str] = field(
         default_factory=lambda: ["cache", "RocketLauncher\\Data\\Statistics"])
 
