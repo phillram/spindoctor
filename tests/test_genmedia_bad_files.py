@@ -188,6 +188,32 @@ def test_a_video_file_holding_nothing_is_shown_before_a_real_still(cabinet):
     assert _games(cabinet)["Core"].video == "still"
 
 
+def test_an_empty_file_holds_no_video_either(cabinet):
+    # HyperSpin finds a 0-byte <game>.mp4 by name and plays nothing: it hides
+    # the game's own still and its parent's video, so neither counts.
+    video = cabinet.media_dir / "C64" / "Video"
+    _put(video / "Core.mp4", b"")
+    _put(video / "Core.png", PNG)
+    _put(video / "Kid.mp4", b"")
+    (video / "Kid.png").unlink()
+    _put(cabinet.media_dir / "C64" / "Images" / "Wheel" / "Pixel.png", b"")
+    games = _games(cabinet)
+    for name in ("Core", "Kid"):
+        assert games[name].video == "broken"
+        assert games[name].broken["video"] == (f"{name}.mp4", "empty (0 bytes)")
+        assert gamecapture.wants(games[name], video=True) and gamecapture.wants(games[name], video=False)
+    assert games["Pixel"].wheel == "broken"
+    assert games["Pixel"].broken["wheel"] == ("Pixel.png", "empty (0 bytes)")
+    out = " ".join(_run("list", "-s", "C64", "--details").split())
+    assert "C64 > Core (Core) video: Core.mp4 holds none (empty (0 bytes))" in out
+    assert "C64 > Pixel (Pixel) wheel picture: Pixel.png holds none (empty (0 bytes))" in out
+    # A still would be shown after the empty video, so it waits; the empty
+    # wheel picture is replaced under its own name.
+    assert genmedia.plan_put_in(cabinet, _staged(cabinet, "Core", "still", ".png", PNG))[0].action == "skip"
+    [plan] = genmedia.plan_put_in(cabinet, _staged(cabinet, "Pixel", "wheel", ".png", PNG + b"drawn", kind="drawn"))
+    assert plan.action == "replace" and "Pixel.png, which holds no picture (empty (0 bytes)" in plan.why
+
+
 def test_record_and_placeholders_take_those_games(cabinet):
     state = genmedia.wheel_state(cabinet, "C64")
     for video in (True, False):

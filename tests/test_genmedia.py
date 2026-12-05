@@ -186,7 +186,8 @@ def test_ignored_games_and_broken_databases(cabinet):
 
 def test_an_empty_file_is_not_media(cabinet):
     _file(cabinet.media_dir / "NES" / "Video" / "Charlie.mp4", b"")
-    assert _by_name(_state(cabinet))["Charlie"].video == "no"
+    game = _by_name(_state(cabinet))["Charlie"]
+    assert game.video == "broken" and game.broken["video"] == ("Charlie.mp4", "empty (0 bytes)")
 
 
 def test_resolve_wheels(cabinet):
