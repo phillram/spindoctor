@@ -7729,8 +7729,9 @@ def media_scan_cmd(
 
     \b
     Walks SOURCE_DIR, recognising files by folder name (Wheels, Snaps,
-    Backgrounds, Themes, …) and extension. Each file is fuzzy-matched
-    against games in the chosen system's database and bucketed as:
+    Backgrounds, Themes, …) and extension. Each file is matched against
+    games in the chosen system's database (its exact name first, then
+    with tags left out, then fuzzy) and bucketed as:
 
     \b
       matched      — game found, slot is empty (importable)
