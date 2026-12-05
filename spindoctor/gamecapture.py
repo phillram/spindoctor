@@ -245,12 +245,19 @@ class CapturePlan:
     plan: gametest.Plan
     states: dict[tuple[str, str], GameState]    # (system, game) -> what it has
     left_hidden: int = 0
+    left_stills: int = 0        # games with a still, left out by skip_stills
     problems: list[tuple[str, str]] = field(default_factory=list)   # (wheel, why nothing is recorded)
     not_games: list[tuple[str, str, str]] = field(default_factory=list)  # (wheel, title, why): never launched
 
     @property
     def games(self) -> int:
         return len(self.plan.to_launch)
+
+    @property
+    def stills(self) -> int:
+        """How many of the games to launch already show a still."""
+        return sum(1 for g in self.plan.to_launch
+                   if getattr(self.states.get((g.system, g.game)), "video", "") == "still")
 
 
 def wants(game: GameState, video: bool, overwrite: bool = False) -> bool:
@@ -264,11 +271,14 @@ def wants(game: GameState, video: bool, overwrite: bool = False) -> bool:
 
 
 def plan_capture(config: Config, states: list[WheelState], *, patterns=(), count: Optional[int] = None,
-                 video: bool = True, show_hidden: bool = False, overwrite: bool = False) -> CapturePlan:
+                 video: bool = True, show_hidden: bool = False, overwrite: bool = False,
+                 skip_stills: bool = False) -> CapturePlan:
     """The games to record: those with no video (a still doesn't count as
     one), or with neither when only stills are wanted, games with nothing
-    first.  *patterns* names games, which may then also be clones that play
-    their parent's video; *count* takes the first that can be launched.
+    first.  *skip_stills* leaves out games that already show a still (counted
+    in ``left_stills``), even with *overwrite* or by name.  *patterns* names
+    games, which may then also be clones that play their parent's video;
+    *count* takes the first that can be launched.
     Entries that aren't games (:mod:`spindoctor.not_games`: Shut Down
     Cabinet and the like) are listed in ``not_games`` and never planned."""
     look = _RomLookup(Path(config.rocketlauncher_dir))
@@ -295,6 +305,9 @@ def plan_capture(config: Config, states: list[WheelState], *, patterns=(), count
                 continue
             if game.hidden and not show_hidden:
                 out.left_hidden += 1
+                continue
+            if skip_stills and game.video == "still":   # after hidden: the same games the plan's stills counts
+                out.left_stills += 1
                 continue
             picked.append(game)
         picked.sort(key=lambda g: g.video == "still")  # nothing at all first
@@ -397,7 +410,7 @@ class CaptureRunner(gametest.Runner):
     def on_poll(self, proc, state, opened_at) -> None:
         """Press the keys that are due, then (with ``play``) one at random, only
         while the game is in front.  Called about once a second."""
-        if opened_at is None:
+        if opened_at is None or state.popups:  # keys wait while its dialog box is up: for the game, not the box
             return
         while self._pending and self.platform.now() - opened_at >= self._pending[0][0]:
             _at, key = self._pending.pop(0)
@@ -436,10 +449,13 @@ class CaptureRunner(gametest.Runner):
         p = self.platform
         p.sleep(1)
         if proc.poll() is not None:
+            # It ended with a dialog box up, or just after one went: that box is why.
+            fails.extend(f"Pop-up window appeared: '{w.title}'"
+                         for w in watch.ended_with(p.list_processes(), p.list_windows(), p.now()))
             return state, "ended"
         if self.stop_requested():
             return state, "stopped"
-        state = watch.update(p.list_processes(), p.list_windows())
+        state = watch.update(p.list_processes(), p.list_windows(), now=p.now())
         if state.error_windows:
             fails.append(f"Pop-up window appeared: '{state.error_windows[0].title}'")
             return state, "ended"
@@ -472,6 +488,11 @@ class CaptureRunner(gametest.Runner):
             state, end = self._poll(proc, watch, state, fails, opened_at)
             if end:
                 return self._ended(state, end, fails)
+        until = p.now() + self.settings.popup_grace
+        while state.popups and p.now() < until:  # one of its dialog boxes is up: wait until it goes
+            state, end = self._poll(proc, watch, state, fails, opened_at)
+            if end:
+                return self._ended(state, end, fails)
         region = self._region(state)
         method = self._method(region)
         folder = self.run_dir / "takes"
@@ -493,6 +514,8 @@ class CaptureRunner(gametest.Runner):
                 behind = 0 if self._game_in_front(proc, state) or p.foreground_pid() == 0 else behind + 1
                 if behind >= 2 and not end:
                     take.front = "another window came in front of the game"
+                if state.popups and not end:
+                    take.front = f"a dialog box came up while it was being recorded: '{state.popups[0].title}'"
                 if p.now() >= deadline:
                     break
         finally:
@@ -570,7 +593,7 @@ class CaptureRunner(gametest.Runner):
             why = take.error or take.front
         if why:
             return self._judged(result, gametest.FAIL, f"{NOTHING}: {why}")
-        a = self.tools.analyze(take.video)
+        a = self.tools.analyze(take.video, self.capture.crop)     # judged on the part that is kept
         if a.problem or a.seconds < 1 or a.is_black:
             return self._judged(result, gametest.FAIL, f"{NOTHING}: {a.verdict}")
         game = self.states.get((item.system, item.game))
