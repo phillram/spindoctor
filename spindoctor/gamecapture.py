@@ -62,7 +62,7 @@ class CaptureError(RuntimeError):
 @dataclass
 class CaptureSettings:
     wait: int = 20              # seconds a game runs before recording may start
-    settle: int = 40            # how much longer to wait for a moving picture
+    settle: int = 40            # how much longer to wait for a moving picture (a still: a lit one)
     seconds: int = 35
     minutes: int = 30           # the run starts no new game after this; 0 = no limit
     video: bool = True          # False: a still only
@@ -88,7 +88,10 @@ class CaptureSettings:
 
     def per_game(self) -> int:
         """About how long one game takes.  A game whose picture never moves
-        waits the whole settle time; one that moves at once, hardly any: half."""
+        waits the whole settle time; one that moves at once, hardly any: half.
+        A still waits only while the picture is black or nearly black, which
+        hardly any game still is after its wait (none of 580 arcade games at
+        20 seconds), so none of the settle time is counted for stills."""
         settle = self.settle // 2 if self.video else 0
         return self.wait + settle + (self.seconds if self.video else STILL_SECONDS) + OVERHEAD_SECONDS
 
@@ -351,6 +354,26 @@ def picture_changed(before: bytes, after: bytes, share: float = 0.01) -> bool:
     return looked > 0 and changed >= max(1, looked * share)
 
 
+def looks_dark(shot, region=None, screen=None) -> bool:
+    """Whether a screen capture is black or nearly black (less than
+    :data:`clips.NEARLY_BLACK` of its thumbnail lit), only the part *region*
+    (``left, top, width, height`` of a *screen* of ``width, height``) covers
+    when given.  No capture counts as dark."""
+    if shot is None or not shot.thumb_width or not shot.thumb_height:
+        return True
+    tw, th = shot.thumb_width, shot.thumb_height
+    x0, y0, x1, y1 = 0, 0, tw, th
+    if region and screen and screen[0] > 0 and screen[1] > 0:
+        left, top, width, height = region
+        sx, sy = tw / screen[0], th / screen[1]
+        x0, y0 = max(0, int(left * sx)), max(0, int(top * sy))
+        x1, y1 = min(tw, int((left + width) * sx + 0.99)), min(th, int((top + height) * sy + 0.99))
+        if x1 - x0 < 8 or y1 - y0 < 6:
+            x0, y0, x1, y1 = 0, 0, tw, th
+    rows = b"".join(shot.thumb[(y * tw + x0) * 4:(y * tw + x1) * 4] for y in range(y0, y1))
+    return clips.lit_share(rows, 4) < clips.NEARLY_BLACK
+
+
 class CaptureRunner(gametest.Runner):
     """Launches a game like the tester, records it, and stages what it got."""
 
@@ -474,15 +497,22 @@ class CaptureRunner(gametest.Runner):
             if not self._game_in_front(proc, state):
                 warns.append("Another window stayed in front of the game, so it wasn't recorded")
                 return state, False
-        # A loading screen: wait for a picture that isn't black and moves.
+        # A loading screen: wait for a picture that isn't black and moves.  A
+        # still needs no movement (a title screen often stands still), only a
+        # picture that isn't black or nearly black; with --settle 0 it is taken
+        # at once, as before.
         deadline = p.now() + c.settle
         before = None
-        while c.video:
+        while c.video or c.settle:
             shot = p.capture(160)
-            black = shot is None or gametest.looks_black(shot.pixels, shot.width, shot.height)
-            if not black and before is not None and picture_changed(before, shot.thumb):
-                break
-            before = None if black else shot.thumb
+            if not c.video:
+                if not looks_dark(shot, self._region(state), p.screen_size()):
+                    break
+            else:
+                black = shot is None or gametest.looks_black(shot.pixels, shot.width, shot.height)
+                if not black and before is not None and picture_changed(before, shot.thumb):
+                    break
+                before = None if black else shot.thumb
             if p.now() >= deadline:
                 break
             state, end = self._poll(proc, watch, state, fails, opened_at)
@@ -601,6 +631,12 @@ class CaptureRunner(gametest.Runner):
         stem = game.stem if game else item.game
         crop = clips.choose_crop(self.capture.crop, a)
         size = clips.fit_size(*(crop[:2] if crop else (a.width, a.height)))
+        if not self.capture.video and self.capture.settle:
+            # --settle waited for a lit picture; one still nearly black isn't the game's still.
+            lit = self.tools.still_lit(take.video, crop=crop)
+            if lit is not None and lit < clips.NEARLY_BLACK:
+                return self._judged(result, gametest.FAIL,
+                                    f"{NOTHING}: the picture was nearly black (only {lit:.1%} of it lit)")
         try:
             if self.capture.video and not a.is_frozen:
                 return self._judged(result, gametest.PASS, self._save_clip(item, title, stem, take, a, crop, size))
