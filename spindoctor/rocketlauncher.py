@@ -1625,14 +1625,28 @@ def generate_system_db_stubs(
 # Characters Windows forbids in filenames.
 from ._utils import win_safe_stem as _win_safe_stem
 
+# Lowercase stem-prefixes of programs that are never the game itself, and
+# what each is: Inno Setup's ``unins000.exe``, ``setup.exe``, the Visual C++,
+# DirectX and .NET installers games bring along, crash handlers.
+# ``spindoctor test`` and ``generate-media record`` never launch a PCLauncher
+# entry whose program is one (:mod:`spindoctor.not_games`).
+NOT_GAME_PROGRAMS: dict[str, str] = {
+    "unins": "an uninstaller", "uninst": "an uninstaller",
+    "setup": "an installer", "install": "an installer",
+    "vc_redist": "a runtime installer", "vcredist": "a runtime installer",
+    "dxsetup": "a runtime installer", "dxwebsetup": "a runtime installer",
+    "directx": "a runtime installer", "dotnet": "a runtime installer",
+    "redist": "a runtime installer", "_commonredist": "a runtime installer",
+    "crashpad": "a crash handler", "crashreport": "a crash handler",
+    "unitycrashhandler": "a crash handler",
+}
+
 # Lowercase stem-prefixes that identify non-game executables (uninstallers,
 # setup helpers, redistributables, etc.).  Used by list_exe_candidates and
-# _pick_best_exe to separate "recommended" launches from noise.
-_EXE_EXCLUSION_PREFIXES: tuple[str, ...] = (
-    "unins", "uninst", "setup", "install",
-    "vc_redist", "vcredist", "dxsetup", "directx",
-    "crashpad", "dotnet", "helper", "updater",
-    "unitycrashhandler", "cef",
+# _pick_best_exe to separate "recommended" launches from noise: the programs
+# above, and helpers that aren't the game but may start it or run beside it.
+_EXE_EXCLUSION_PREFIXES: tuple[str, ...] = tuple(NOT_GAME_PROGRAMS) + (
+    "helper", "updater", "cef",
     # NW.js / Electron runtimes bundle chromedriver alongside the real launcher
     "chromedriver", "nwjc", "nacl_irt",
 )
