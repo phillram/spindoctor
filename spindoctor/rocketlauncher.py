@@ -1453,10 +1453,18 @@ def fill_missing_themes(
     made: "dict[tuple[float, float], bytes]" = {}
     games = _database_game_names(hyperspin_dir, system_name)
     results: dict[str, str] = {}
+    # One video per game, the one HyperSpin plays (an .mp4 before an .flv),
+    # so its box is the one the theme gets.
+    rank = {ext: n for n, ext in enumerate(_WHEEL_MEDIA_ORDER)}
+    picked: "dict[str, Path]" = {}
     for video_file in sorted(video_dir.iterdir()):
-        if video_file.suffix.lower() not in _VIDEO_EXTS:
+        ext = video_file.suffix.lower()
+        if ext not in _VIDEO_EXTS:
             continue
-        game_name = video_file.stem
+        have = picked.get(video_file.stem)
+        if have is None or rank[ext] < rank[have.suffix.lower()]:
+            picked[video_file.stem] = video_file
+    for game_name, video_file in picked.items():
         dest = themes_dir / f"{game_name}.zip"
         if games is not None and game_name.casefold() not in games:
             results[game_name] = "not_a_game"
