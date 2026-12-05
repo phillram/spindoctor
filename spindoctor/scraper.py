@@ -808,12 +808,26 @@ class MediaCandidate:
     duration_secs: Optional[float] = None      # video duration in seconds (HLS only)
     estimated_bytes: Optional[int] = None      # best-quality estimate (HLS) or Content-Length (MP4)
     size_by_height: dict[int, int] = field(default_factory=dict)  # HLS only: {height: estimated_bytes}
+    # LaunchBox only: the other platform whose version of the game lent this
+    # logo, when the game's own entry has none (see launchbox.logo_donor).
+    borrowed_from: str = ""
 
     def label(self) -> str:
         bits = [b for b in (self.region.upper() or "—",
                             self.source_type or "",
-                            self.format or "") if b]
+                            self.format or "",
+                            f"from {self.borrowed_from}" if self.borrowed_from else "") if b]
         return " · ".join(bits)
+
+
+def borrowed_from(meta: "GameMetadata", slot: str) -> str:
+    """The platform whose version of the game lent *meta*'s *slot* picture
+    ("" when it is the matched entry's own)."""
+    url = getattr(meta, f"{slot}_url", "")
+    for cand in (meta.media_candidates or {}).get(slot, ()):
+        if url and cand.url == url:
+            return cand.borrowed_from
+    return ""
 
 
 def _fmt_duration(secs: float) -> str:
@@ -2187,7 +2201,14 @@ class LaunchBoxClient:
     def _platforms(self, system_name: str) -> list[str]:
         return self._lb.platforms_for(system_name, self._index.platforms())
 
-    def _meta(self, game_name: str, row, score: float) -> GameMetadata:
+    def _candidate(self, img, donor_platform: str = "") -> MediaCandidate:
+        fname = img["file"]
+        return MediaCandidate(url=self._lb.IMAGE_BASE + quote(fname), region=img["region"] or "",
+                              format=Path(fname).suffix.lstrip(".").lower(),
+                              source_type=img["type"], borrowed_from=donor_platform)
+
+    def _meta(self, game_name: str, row, score: float,
+              platforms: Optional[list[str]] = None) -> GameMetadata:
         lb = self._lb
         prefs = lb.region_order(game_name)
         region_rank = {r: i for i, r in enumerate(prefs)}
@@ -2197,15 +2218,20 @@ class LaunchBoxClient:
             slot = lb.IMAGE_SLOTS.get(img["type"])
             if not slot:
                 continue
-            fname = img["file"]
             found.setdefault(slot, []).append((
                 type_rank[img["type"]], region_rank.get(img["region"] or "", len(prefs)), n,
-                MediaCandidate(url=lb.IMAGE_BASE + quote(fname), region=img["region"] or "",
-                               format=Path(fname).suffix.lstrip(".").lower(),
-                               source_type=img["type"]),
+                self._candidate(img),
             ))
         candidates = {slot: [c[-1] for c in sorted(items, key=lambda c: c[:3])]
                       for slot, items in found.items()}
+        if "wheel" not in candidates:
+            # No logo on the matched entry: the same game's logo from another
+            # version by the same maker (a Vita game's PS4 or PC release).
+            lent = lb.logo_donor(self._index, row, (lb.name_key(game_name), lb.name_key(row["name"])),
+                                 platforms or [row["platform"]], prefs)
+            if lent:
+                donor, logos = lent
+                candidates["wheel"] = [self._candidate(img, donor["platform"]) for img in logos]
         genres = [g.strip() for g in (row["genres"] or "").split(";") if g.strip()]
         meta = GameMetadata(
             name=row["name"],
@@ -2232,8 +2258,9 @@ class LaunchBoxClient:
             return []
         rows = self._index.exact(platforms, key)
         if rows:
-            return [self._meta(game_name, r, 1.0) for r in rows[:5]]
-        return [self._meta(game_name, r, s) for r, s in self._index.fuzzy(platforms, key, threshold)]
+            return [self._meta(game_name, r, 1.0, platforms) for r in rows[:5]]
+        return [self._meta(game_name, r, s, platforms)
+                for r, s in self._index.fuzzy(platforms, key, threshold)]
 
     def fetch(self, game_name: str, system_name: str) -> Optional[GameMetadata]:
         results = self.fetch_with_search(game_name, system_name)
