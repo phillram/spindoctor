@@ -41,7 +41,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
-from . import clips, placeholders, titleart
+from . import clips, mediafiles, placeholders, titleart
 from ._undo import checkpoint
 from ._utils import atomic_write_bytes, is_within, unique_path, win_safe_stem
 from .config import CONFIG_DIR, Config
@@ -80,9 +80,12 @@ class GameState:
     clone_of: str = ""
     year: str = ""
     manufacturer: str = ""
-    wheel: str = "no"       # "yes", "drawn" (a title SpinDoctor drew) or "no"
-    video: str = "no"       # "yes", "parent", "still", "placeholder" or "no"
+    wheel: str = "no"       # "yes", "drawn" (a title SpinDoctor drew), "broken" or "no"
+    video: str = "no"       # "yes", "parent", "still", "placeholder", "broken" or "no"
     hidden: bool = False    # not on the wheel, because it has no wheel picture
+    #: "wheel" / "video": ``(file name, what it holds)`` of the file there that
+    #: holds no picture or video ("broken": an empty file, a scraper's NOMEDIA text).
+    broken: dict[str, tuple[str, str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -111,8 +114,9 @@ class WheelState:
         return sum(1 for g in self.games if g.hidden)
 
 
-def _files(folder: Path, exts: tuple[str, ...]) -> dict[str, list[Path]]:
-    """The non-empty files in *folder* ending in one of *exts*, by lower-case stem."""
+def _files(folder: Path, exts: tuple[str, ...], empty: bool = False) -> dict[str, list[Path]]:
+    """The non-empty files in *folder* ending in one of *exts*, by lower-case stem;
+    with *empty*, the empty ones too, for callers that judge what a file holds."""
     out: dict[str, list[Path]] = {}
     try:
         with os.scandir(folder) as entries:
@@ -121,7 +125,7 @@ def _files(folder: Path, exts: tuple[str, ...]) -> dict[str, list[Path]]:
                 if ext.lower() not in exts:
                     continue
                 try:
-                    if e.is_file() and e.stat().st_size > 0:
+                    if e.is_file() and (empty or e.stat().st_size > 0):
                         out.setdefault(stem.lower(), []).append(Path(e.path))
                 except OSError:
                     continue
@@ -167,12 +171,29 @@ def wheel_state(config: Config, system: str) -> WheelState:
             state.video_problem = (f"HyperSpin reads its videos from a relative path, {redirect} "
                                    f"([video defaults] path= in Settings\\{system}.ini)")
     index = placeholders.PlaceholderIndex()
-    art = _files(state.wheel_dir, _HS_WHEEL_ART_EXTS)
-    videos = _files(state.video_dir, _HS_VIDEO_EXTS) if not state.video_problem else {}
-    stills = _files(state.video_dir, STILL_EXTS) if not state.video_problem else {}
+    # An empty file is media to HyperSpin, which finds it by name and shows
+    # nothing: `broken` below, not a place another name's file can fill.
+    art = _files(state.wheel_dir, _HS_WHEEL_ART_EXTS, empty=True)
+    videos = _files(state.video_dir, _HS_VIDEO_EXTS, empty=True) if not state.video_problem else {}
+    stills = _files(state.video_dir, STILL_EXTS, empty=True) if not state.video_problem else {}
+    looked: dict[Path, mediafiles.FileCheck] = {}
+
+    def look(p: Path) -> mediafiles.FileCheck:
+        """What *p* holds, read once (only the first bytes)."""
+        if p not in looked:
+            looked[p] = mediafiles.check_file(p)
+        return looked[p]
 
     def real(paths: Optional[list[Path]]) -> bool:
-        return any(not index.is_placeholder(p) for p in paths or ())
+        return any(not index.is_placeholder(p) and look(p).counts for p in paths or ())
+
+    def broken(paths: Optional[list[Path]]) -> Optional[tuple[str, str]]:
+        """``(name, what it holds)`` of the first of *paths* that holds no
+        picture or video (HyperSpin shows nothing for it), or None."""
+        for p in paths or ():
+            if not look(p).counts:
+                return p.name, look(p).problem
+        return None
 
     raw = _raw_game_names(system, config.databases_dir)
     described: list[str] = []
@@ -186,16 +207,28 @@ def wheel_state(config: Config, system: str) -> WheelState:
                          clone if is_clone else "", (e.year or "").strip(), (e.manufacturer or "").strip())
         low = game.stem.lower()
         if art.get(low):
-            game.wheel = "yes" if real(art[low]) else "drawn"
+            bad = broken(art[low])
+            game.wheel = "yes" if real(art[low]) else "broken" if bad else "drawn"
+            if game.wheel == "broken":
+                game.broken["wheel"] = bad
+        # HyperSpin plays a video file before a still, and a game's own file
+        # before its parent's video, even when that file holds nothing.
+        bad = broken(videos.get(low)) or broken(stills.get(low))
         if real(videos.get(low)):
             game.video = "yes"
+        elif broken(videos.get(low)):
+            game.video = "broken"
         elif real(stills.get(low)):
             game.video = "still"
+        elif bad:
+            game.video = "broken"
         elif parent_videos and is_clone and (real(videos.get(media_stem(clone).lower()))
                                              or real(stills.get(media_stem(clone).lower()))):
             game.video = "parent"
         elif videos.get(low) or stills.get(low):
             game.video = "placeholder"
+        if game.video == "broken":
+            game.broken["video"] = bad
         game.hidden = state.wheels_only and game.wheel == "no"
         state.games.append(game)
         described.append(e.description or "")
@@ -350,7 +383,8 @@ def media_file(state: WheelState, game: GameState,
     for ext in STILL_EXTS:
         path = state.video_dir / (game.stem + ext)
         try:
-            if path.is_file() and path.stat().st_size > 0 and not index.is_placeholder(path):
+            if (path.is_file() and path.stat().st_size > 0 and not index.is_placeholder(path)
+                    and mediafiles.check_file(path).counts):
                 return path
         except OSError:
             continue
@@ -422,6 +456,15 @@ class LocalPictures:
         self._index: dict[str, placeholders.PlaceholderIndex] = {}
         self._games: dict[str, dict] = {}
         self._spare: dict[str, dict[str, list[Path]]] = {}
+        self._looked: dict[Path, bool] = {}
+
+    def _shows(self, paths: Optional[list[Path]]) -> list[Path]:
+        """*paths* without the files that hold no picture (:mod:`spindoctor.mediafiles`),
+        each read once, and only when it would be used."""
+        for p in paths or ():
+            if p not in self._looked:
+                self._looked[p] = mediafiles.check_file(p).counts
+        return [p for p in paths or () if self._looked[p]]
 
     def _wheels(self) -> list[str]:
         if self._systems is None:
@@ -464,13 +507,13 @@ class LocalPictures:
         """``(picture, where it's from)``, or ``(None, "")``."""
         own = self._pictures(game.system)
         if game.clone_of:
-            hit = own.get(media_stem(game.clone_of).lower())
+            hit = self._shows(own.get(media_stem(game.clone_of).lower()))
             if hit:
                 return hit[0], f"its parent's, {game.clone_of}"
         spares = self._spares(game.system)
         for key in (normalize(game.name), normalize(game.title)):
-            hit = spares.get(key) if key else None
-            if hit and len(hit) == 1:
+            hit = self._shows(spares.get(key)) if key else []
+            if len(hit) == 1:
                 return hit[0], f"saved as {hit[0].name}"
         if game.year and game.manufacturer:
             low = game.stem.lower()
@@ -480,7 +523,9 @@ class LocalPictures:
                 e = self._entries(system).get(game.name.strip().lower())
                 if (e is not None and (e.year or "").strip() == game.year
                         and (e.manufacturer or "").strip().lower() == game.manufacturer.lower()):
-                    return self._pictures(system)[low][0], f"from the {system} wheel"
+                    hit = self._shows(self._pictures(system)[low])
+                    if hit:
+                        return hit[0], f"from the {system} wheel"
         return None, ""
 
 
@@ -749,7 +794,7 @@ def plan_placeholders(state: WheelState, *, games: Iterable[str] = (), show_hidd
     if state.problem or state.video_problem:
         return []
     return [g for g in matching(state.games, games)
-            if (g.video == "no" or (redo and g.video == "placeholder")) and (show_hidden or not g.hidden)]
+            if (g.video in ("no", "broken") or (redo and g.video == "placeholder")) and (show_hidden or not g.hidden)]
 
 
 def make_placeholders(stage: Stage, games: list[GameState], *, kind: str = "clip",
@@ -820,11 +865,13 @@ class MenuVideoJob:
 
 
 def _video_file(state: WheelState, game: GameState, index: placeholders.PlaceholderIndex) -> Optional[Path]:
-    """*game*'s own video file (not a placeholder), or None."""
+    """*game*'s own video file (not a placeholder, nor a file that holds no
+    video), or None."""
     for ext in _HS_VIDEO_EXTS:
         path = state.video_dir / (game.stem + ext)
         try:
-            if path.is_file() and path.stat().st_size > 0 and not index.is_placeholder(path):
+            if (path.is_file() and path.stat().st_size > 0 and not index.is_placeholder(path)
+                    and mediafiles.check_file(path).counts):
                 return path
         except OSError:
             continue
@@ -872,16 +919,16 @@ def plan_menu_video(menu: WheelState, state: WheelState, games: Iterable[str] = 
 
 
 def make_menu_video(stage: Stage, job: MenuVideoJob, *, tools, seconds: float = clips.MONTAGE_PIECE,
-                    start: float = clips.MONTAGE_FROM) -> StageItem:
+                    start: float = clips.MONTAGE_FROM, size: tuple[int, int] = clips.CLIP_SIZE) -> StageItem:
     """Stage ``Media\\Main Menu\\Video\\<wheel>.mp4``, *seconds* of each clip of
-    *job* from *start* seconds in, one after another
+    *job* from *start* seconds in, one after another, at *size*
     (:meth:`clips.Tools.make_montage`). A job of one clip takes
     :data:`ONE_CLIP_PARTS` times as long of it (as much as the clip has)."""
     one = len(job.clips) == 1
     item = stage.new_item(MAIN_MENU, job.system, job.system, "video", "montage", media_stem(job.system), ".mp4",
                           f"{len(job.clips)} clip{'' if one else 's'}: " + ", ".join(job.titles))
     tools.make_montage(job.clips, stage.target(item), seconds=seconds * ONE_CLIP_PARTS if one else seconds,
-                       start=start)
+                       start=start, size=tuple(size))
     stage.add(item)
     return item
 
@@ -944,7 +991,25 @@ def _place(state: WheelState, game: Optional[GameState], item: StageItem, source
         return skip("the game isn't on the wheel any more")
     standin = item.kind in STANDIN_KINDS
     replace_real = overwrite and item.kind not in PLACEHOLDER_KINDS
+
+    def over_broken(slot: str) -> PutIn:
+        """Where the place holds a file with no picture or video in it
+        (``game.broken``): that file is replaced, kept for undo, when it has
+        the staged file's name; a video goes in beside such a still, as
+        HyperSpin plays a video before a still; else it must go first."""
+        name, holds = game.broken[slot]
+        sort = "video" if os.path.splitext(name)[1].lower() in _HS_VIDEO_EXTS else "picture"
+        if name.lower() == target.name.lower():
+            return PutIn(item, source, target, "replace",
+                         f"replaces {name}, which holds no {sort} ({holds}; kept for undo)")
+        if slot == "video" and item.media == "video" and sort == "picture":
+            return PutIn(item, source, target, "new", f"plays instead of {name}, which holds no picture ({holds})")
+        return skip(f"{name} there holds no {sort} ({holds}) and would still be shown: "
+                    f"move it out of {target.parent}, then put this in")
+
     if item.media == "wheel":
+        if game.wheel == "broken":
+            return over_broken("wheel")
         if game.wheel == "yes":
             if replace_real and target.is_file():
                 return PutIn(item, source, target, "replace", "replaces its wheel picture (kept for undo)")
@@ -955,6 +1020,8 @@ def _place(state: WheelState, game: Optional[GameState], item: StageItem, source
         return PutIn(item, source, target, "replace" if game.wheel == "drawn" else "new")
     if state.video_problem:
         return skip(state.video_problem)
+    if game.video == "broken":
+        return over_broken("video")
     if game.video == "yes" or (game.video == "still" and item.media == "still"):
         if replace_real and target.is_file():
             return PutIn(item, source, target, "replace", "replaces its video (kept for undo)")
@@ -1138,6 +1205,220 @@ def undo_put_in(manifest_dir: Optional[Path] = None) -> Optional[tuple[Path, dic
         except OSError:
             pass
     return manifest, summary
+
+
+def gone_files(data: dict) -> list[tuple[Path, bool]]:
+    """The files a put-in's record (*data*, an import manifest) lists that are
+    no longer there, taken out by hand: ``(path, whether undo brings back a
+    file it replaced)``.  Undo has nothing to take out there."""
+    pending = set(data.get("pending") or [])
+    out = []
+    for entry in data.get("imports") or []:
+        if not isinstance(entry, dict) or not entry.get("dest") or entry["dest"] in pending:
+            continue
+        dest = Path(entry["dest"])
+        if entry.get("action", "copy") in ("copy", "link") and not (dest.exists() or dest.is_symlink()):
+            out.append((dest, bool(entry.get("backup"))))
+    return out
+
+
+# ─── taking single games back out ─────────────────────────────────────────────
+
+@dataclass
+class PutInFile:
+    """One file a put-in copied into HyperSpin's media, from that put-in's
+    import manifest."""
+    manifest: Path
+    entry: dict
+    when: str = ""      # when it was put in, as the manifest says
+    title: str = ""     # the game's title when it was staged
+    batch: str = ""     # the staged batch it came from, while that is still there
+    later: str = ""     # a newer import (not a put-in) that put another file in its place: its manifest
+
+    @property
+    def system(self) -> str:
+        return str(self.entry.get("system") or "")
+
+    @property
+    def game(self) -> str:
+        return str(self.entry.get("game") or "")
+
+    @property
+    def dest(self) -> Path:
+        return Path(self.entry["dest"])
+
+    @property
+    def backup(self) -> Optional[Path]:
+        """The file it replaced, kept for undo."""
+        return Path(self.entry["backup"]) if self.entry.get("backup") else None
+
+    @property
+    def gone(self) -> bool:
+        return not (self.dest.exists() or self.dest.is_symlink())
+
+    def matches(self, pattern: str) -> bool:
+        """Whether *pattern* (* and ? wildcards, any case) names its game or title."""
+        pattern = pattern.strip().lower()
+        return any(fnmatch.fnmatchcase(text.lower(), pattern) for text in (self.game, self.title or self.game))
+
+
+def _when(stamp: str) -> str:
+    try:
+        return datetime.strptime(stamp, "%Y%m%d_%H%M%S").strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        return stamp
+
+
+class _StagedTitles:
+    """Each staged file's batch and game title, read from the batch's
+    ``stage.json`` once per batch.  The manifest keeps only the game's name."""
+
+    def __init__(self):
+        self.batches: dict[Path, dict[str, str]] = {}
+
+    def find(self, src: str) -> tuple[str, str]:
+        """``(title, batch name)``, or empty ones once the batch is gone."""
+        path = Path(src)
+        # Staged files lie in <batch>\Media\<system>\Video or ...\Images\Wheel.
+        for folder in list(path.parents)[3:5]:
+            if folder not in self.batches and (folder / STAGE_FILE).is_file():
+                try:
+                    stage = Stage.load(folder)
+                except GenMediaError:
+                    continue
+                self.batches[folder] = {item.file.lower(): item.title for item in stage.items}
+            if folder in self.batches:
+                rel = path.relative_to(folder).as_posix().lower()
+                return self.batches[folder].get(rel, ""), folder.name
+        return "", ""
+
+
+def find_put_in_files(systems: Iterable[str], games: Iterable[str],
+                      manifest_dir: Optional[Path] = None) -> list[PutInFile]:
+    """The files put in for *games* (names or titles, * and ? wildcards) of
+    *systems*, from any put-in that is still in, newest put-in first.
+
+    Each place counts once, with the file there now: the newest put-in that
+    filled it.  An older put-in's file for the same place isn't listed;
+    taking the newer one out brings it back.  A place a later import (not a
+    put-in) filled is listed with :attr:`PutInFile.later` set, and is left
+    alone."""
+    from .media_scan import list_manifests
+
+    wanted = {s.strip().lower() for s in systems if s.strip()}
+    patterns = [p.strip().lower() for p in games if p.strip()]
+    if not wanted or not patterns:
+        return []
+    newer: dict[str, tuple[str, bool]] = {}     # place -> (manifest, whether a put-in) of the newest import
+    titles = _StagedTitles()
+    out: list[PutInFile] = []
+    for path in reversed(list_manifests(manifest_dir)):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        ours = str(data.get("label", "")).startswith("generate-media")
+        when = _when(str(data.get("timestamp") or ""))
+        for entry in reversed(data.get("imports") or []):
+            if not isinstance(entry, dict) or not entry.get("dest"):
+                continue
+            place = os.path.normcase(os.path.normpath(str(entry["dest"])))
+            later = newer.get(place)
+            newer.setdefault(place, (path.name, ours))
+            if not ours or str(entry.get("system") or "").lower() not in wanted:
+                continue
+            if later is not None and later[1]:
+                continue    # a newer put-in filled it: that one is listed
+            title, batch = titles.find(str(entry.get("src") or ""))
+            found = PutInFile(path, entry, when, title, batch, later=later[0] if later else "")
+            if any(found.matches(p) for p in patterns):
+                out.append(found)
+    return out
+
+
+def undo_put_in_files(files: Iterable[PutInFile]) -> dict:
+    """Take *files* (from :func:`find_put_in_files`) out of HyperSpin's media
+    again and bring back what each replaced.  Each leaves its put-in's
+    manifest, so a later undo of that whole put-in doesn't touch its place
+    again; a manifest left with nothing in it goes.  A file that is already
+    gone (taken out by hand) only leaves the manifest; one a later import
+    replaced is left alone.
+
+    Returns ``{"reverted": n, "restored": [path], "gone": [path], "left":
+    [PutInFile], "errors": [text]}``.  The staged files stay, and the batches
+    stay put in: ``put-in BATCH --game GAME`` puts one back."""
+    from .media_scan import undo_import
+
+    summary: dict = {"reverted": 0, "restored": [], "gone": [], "left": [], "errors": []}
+    by_manifest: dict[Path, list[PutInFile]] = {}
+    for f in files:
+        if f.later:
+            summary["left"].append(f)
+        else:
+            by_manifest.setdefault(f.manifest, []).append(f)
+    for manifest, group in by_manifest.items():
+        try:
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            summary["errors"].append(f"Couldn't read the undo record {manifest.name}: {exc}")
+            continue
+        wanted = {str(f.entry["dest"]) for f in group}
+        entries = [e for e in data.get("imports") or [] if isinstance(e, dict) and e.get("dest") in wanted]
+        if not entries:
+            continue
+        gone = {str(dest) for dest, _replaced in gone_files({**data, "imports": entries})}
+        # The one undo every import has, on a record of only these entries.  It
+        # isn't named import-*, so no undo ever lists it.
+        part = manifest.with_name("undo-" + manifest.name)
+        try:
+            checkpoint(part, {**data, "imports": entries,
+                              "pending": [d for d in data.get("pending") or [] if d in wanted]})
+        except OSError as exc:
+            summary["errors"].append(f"Couldn't write {part.name}: {exc}")
+            continue
+        result = undo_import(part)
+        summary["errors"] += result["errors"]
+        left: set[str] = set()
+        if part.exists():   # what it couldn't undo stays listed in it
+            try:
+                left = {str(e.get("dest")) for e in json.loads(part.read_text(encoding="utf-8")).get("imports", [])}
+            except (OSError, ValueError, AttributeError):
+                left = set(wanted)
+            try:
+                part.unlink()
+            except OSError:
+                pass
+        done = [e for e in entries if e["dest"] not in left]
+        if not done:
+            continue
+        summary["reverted"] += len(done)
+        summary["gone"] += [Path(e["dest"]) for e in done if e["dest"] in gone]
+        summary["restored"] += [Path(e["dest"]) for e in done if e.get("backup")]
+        out = {e["dest"] for e in done}
+        data["imports"] = [e for e in data.get("imports") or [] if not (isinstance(e, dict) and e.get("dest") in out)]
+        data["pending"] = [d for d in data.get("pending") or [] if d not in out]
+        try:
+            if data["imports"]:
+                checkpoint(manifest, data)
+            else:
+                manifest.unlink()
+        except OSError as exc:
+            # The files are out but the manifest still lists them: a later undo
+            # finds them gone and restores the same backups, so keep those.
+            summary["errors"].append(f"Couldn't update the undo record {manifest.name}: {exc}")
+            continue
+        for entry in done:
+            if entry.get("backup"):
+                try:
+                    Path(entry["backup"]).unlink()
+                except OSError:
+                    pass
+        backup_dir = manifest.with_suffix(".files")
+        if not data["imports"] and backup_dir.is_dir():
+            shutil.rmtree(backup_dir, ignore_errors=True)
+    return summary
 
 
 # ─── taking stand-ins out ─────────────────────────────────────────────────────

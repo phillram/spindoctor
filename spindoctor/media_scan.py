@@ -23,10 +23,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Optional
 
+from . import mediafiles
 from .config import CONFIG_DIR, Config, MEDIA_TYPES
 from .database import load_database
 from .media import MEDIA_DIR_MAP, MEDIA_EXTENSIONS
-from .placeholders import PlaceholderIndex, is_placeholder
+from .placeholders import PlaceholderIndex, forget, is_placeholder, list_files, listed_as, relist
 from .romutils import _find_best_normalized_match, normalize
 from ._utils import move_no_replace, numbered_path_key, unique_path
 from ._undo import begin_step, checkpoint, complete_step, finish_undo, undo_entries
@@ -89,6 +90,13 @@ def _nonempty(path: Path) -> bool:
         return path.stat().st_size > 0
     except OSError:
         return False
+
+
+def holds_no_media(path: Path) -> bool:
+    """Whether *path* is a file whose name says video or picture but that
+    holds neither (:mod:`spindoctor.mediafiles`): a scraper's ``NOMEDIA``
+    text, a few bytes.  Nothing is lost by replacing it."""
+    return path.is_file() and not mediafiles.check_file(path).counts
 
 
 def _detect_type_from_path(path: Path) -> Optional[str]:
@@ -245,7 +253,16 @@ def match_to_database(
     standins = PlaceholderIndex()
 
     db = load_database(system_name, config.databases_dir)
-    candidates = [(name, normalize(name)) for name in db.games()]
+    games = db.games()
+    names = list(games)
+    candidates = [(name, normalize(name)) for name in names]
+    # A file named after a game is that game.  normalize() drops every (...)
+    # and [...] tag, so games that differ only in one ("Game (1991)" and
+    # "Game (1995)", a hack's "(PRG0)" and "(PRG1)") share a normalized key,
+    # and the first would take the other's file too.
+    by_name: dict[str, str] = {}
+    for name in names:
+        by_name.setdefault(name.casefold(), name)
     exact = {}
     for candidate, normalized in candidates:
         exact.setdefault(normalized, candidate)
@@ -266,7 +283,10 @@ def match_to_database(
         stem = f.path.stem
         if stem not in matches:
             normalized = normalize(stem)
-            if normalized in exact and threshold <= 1.0:
+            named = stem if stem in games else by_name.get(stem.casefold())
+            if named is not None and threshold <= 1.0:
+                matches[stem] = (named, 1.0)
+            elif normalized in exact and threshold <= 1.0:
                 matches[stem] = (exact[normalized], 1.0)
             else:
                 matches[stem] = _find_best_normalized_match(normalized, candidates, threshold=threshold)
@@ -282,7 +302,8 @@ def match_to_database(
             config, system_name, game_name, f.media_type,
             f.path.suffix, output_dir=output_dir,
         )
-        target_has_content = _nonempty(target) and not standins.is_placeholder(target)
+        target_has_content = (_nonempty(target) and not standins.is_placeholder(target)
+                              and not holds_no_media(target))
         sm = ScanMatch(
             local=f, system=system_name,
             game_name=game_name, score=score,
@@ -322,6 +343,33 @@ class ImportResult:
     # Set when the manifest on disk couldn't be brought up to date: which
     # how many files it lacks, and why.  Undo leaves those files in place.
     record_error: str = ""
+    # Videos that came in with the H.264 flag HyperSpin shows black
+    # (spindoctor.videoflags): the ones it was cleared in, and a warning for
+    # each one left as it was.
+    videos_cleared: list[Path] = field(default_factory=list)
+    video_warnings: list[str] = field(default_factory=list)
+
+
+def _clear_video_flags(result: ImportResult, target: Path, config: Config) -> None:
+    """Clear the flag HyperSpin shows black in a video just put in: a copy,
+    or a file moved in.  A link points at the user's own file, which isn't
+    changed: that one gets a warning."""
+    from .media import _maybe_fix_video_flags
+    from .videoflags import EXTENSIONS, shows_black
+
+    if target.suffix.lower() not in EXTENSIONS:
+        return
+    if target.is_symlink():
+        if shows_black(target):
+            result.video_warnings.append(
+                f"{target.name} will play black in HyperSpin (its H.264 header sets constraint_set5): it is "
+                "a link to your own file, which SpinDoctor doesn't change; import it with --action copy")
+        return
+    cleared, warning = _maybe_fix_video_flags(target, getattr(config, "ffmpeg_path", "") or "")
+    if cleared:
+        result.videos_cleared.append(target)
+    if warning:
+        result.video_warnings.append(warning)
 
 
 def _do_action(src: Path, dest: Path, action: str) -> None:
@@ -356,8 +404,13 @@ def import_media(
     subsequent ``undo_import`` call can reverse the operation.  *label* goes
     into the manifest, for callers that look for their own.
 
+    A target that holds no picture or video at all (:func:`holds_no_media`,
+    such as a scraper's ``NOMEDIA`` text) is replaced like a stand-in.
+
     A target that is only a stand-in (:mod:`spindoctor.placeholders`) is
     replaced without *overwrite*, after a backup like any overwritten file.
+    Whatever was there, the stand-in lists stop naming an imported file; the
+    manifest keeps their entries, and undo puts them back.
 
     The manifest is saved whole before and after each file.  Until the first
     save works nothing is imported, and a failure raises; after that, a save
@@ -401,6 +454,7 @@ def import_media(
             saved_upto, unsaved = len(data["imports"]), None
 
     seen_targets = set()
+    folder_lists: dict[Path, list[Path]] = {}   # each target folder's stand-in lists, looked up once
     for sm in items:
         if sm.target_path is None:
             result.skipped.append((sm.local.path, "no target path"))
@@ -416,9 +470,12 @@ def import_media(
             result.skipped.append((sm.local.path, f"target is a directory: {target}"))
             continue
         if ((_nonempty(target) or target.is_symlink()) and not overwrite
-                and not is_placeholder(target)):
+                and not is_placeholder(target) and not holds_no_media(target)):
             result.skipped.append((sm.local.path, f"exists: {target}"))
             continue
+        lists = folder_lists.get(target.parent)
+        if lists is None:
+            lists = folder_lists[target.parent] = list_files(target.parent)
         entry = {
             "src": str(sm.local.path),
             "dest": str(target),
@@ -427,6 +484,9 @@ def import_media(
             "media_type": sm.local.media_type or "",
             "action": action,
             "overwrote": target.exists() or target.is_symlink(),
+            # The stand-in list entries naming the target: real media is
+            # there once it's in, and an undo puts them back.
+            "placeholders": listed_as(target, lists),
         }
         if entry["overwrote"]:
             backup_dir = manifest_path.with_suffix(".files")
@@ -453,7 +513,13 @@ def import_media(
         except (OSError, shutil.Error) as e:
             result.skipped.append((sm.local.path, f"{action} failed: {e}"))
             continue
+        _clear_video_flags(result, target, config)
         result.imported.append((sm.local.path, target))
+        if entry["placeholders"]:
+            try:
+                forget(target, lists)
+            except OSError:
+                pass    # the list goes on naming it; only its size then tells the two apart
         save(complete_step, entry)
     if unsaved is not None:
         save(checkpoint)    # one more try before saying the record lags behind
@@ -477,6 +543,7 @@ def undo_import(manifest_path: Path) -> dict:
     summary: dict = {"reverted": 0, "errors": []}
     completed = set()
     entries = list(undo_entries(data, "imports", completed, summary["errors"]))
+    folder_lists: dict[Path, list[Path]] = {}   # as in import_media
     for entry in reversed(entries):
         src = Path(entry["src"])
         dest = Path(entry["dest"])
@@ -490,9 +557,9 @@ def undo_import(manifest_path: Path) -> dict:
                     summary["errors"].append(f"missing during undo: {dest}")
                     continue
                 move_no_replace(dest, src)
-                if backup is not None:
-                    # A failed backup restore must retry only that restore,
-                    # not move the imported file a second time.
+                if backup is not None or "placeholders" in entry:
+                    # A failed backup or list restore must retry only that
+                    # restore, not move the imported file a second time.
                     entry["action"] = "restore-backup"
                     data["imports"] = [item for item in data["imports"] if item["dest"] not in completed]
                     data["pending"] = [item for item in data.get("pending", []) if item not in completed]
@@ -505,10 +572,22 @@ def undo_import(manifest_path: Path) -> dict:
                 # Retain the backup until all undo work succeeds, so retrying
                 # a failed manifest checkpoint cannot consume the only copy.
                 shutil.copy2(backup, dest, follow_symlinks=False)
-            summary["reverted"] += 1
-            completed.add(entry["dest"])
         except OSError as e:
             summary["errors"].append(f"could not revert {dest}: {e}")
+            continue
+        if "placeholders" in entry:
+            # The stand-in lists name the file again as they did before the
+            # import (records from older versions don't say: left alone).
+            lists = folder_lists.get(dest.parent)
+            if lists is None:
+                lists = folder_lists[dest.parent] = list_files(dest.parent)
+            try:
+                relist(dest, entry["placeholders"], lists)
+            except OSError as e:
+                summary["errors"].append(f"could not put {dest.name} back in its stand-in list: {e}")
+                continue
+        summary["reverted"] += 1
+        completed.add(entry["dest"])
     finish_undo(manifest_path, data, "imports", completed, summary["errors"])
     if not summary["errors"]:
         backup_dir = manifest_path.with_suffix(".files")

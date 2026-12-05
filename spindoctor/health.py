@@ -3638,9 +3638,41 @@ def check_letter_art(config: Config) -> Check:
 
 # HyperSpin 1.5 lays a theme out on this canvas and stretches it to the screen.
 _THEME_CANVAS = (1024, 768)
-# Videos played this much too wide or too tall look plainly stretched.
-# 4:3 videos in a full-screen box on a 16:9 screen are 1.33x too wide.
-_THEME_STRETCH_LIMIT = 1.3
+# How far out of shape a video may play, in whole percent (1.10x too wide is
+# 10%): from 10% it plainly looks stretched and warns, 5-9% is only listed.
+# 4:3 videos in a full-screen box on a 16:9 screen are 33% too wide.
+_THEME_WARN_OFF = 10
+_THEME_SLIGHT_OFF = 5
+# forceaspect values HyperSpin 1.5 was seen to fill the <video> box with, w by
+# h whatever the clip's own shape.  With no forceaspect it keeps each clip's
+# own shape on the canvas, which the screen then stretches.  Other values
+# (vertical, false, ...) weren't seen, so those boxes aren't judged.
+_THEME_FILL_ASPECTS = ("both", "none", "horizontal")
+# What HyperSpin plays from a Video folder, best first: a game with no video
+# shows its .png still in the same box.
+_THEME_CLIP_EXTS = (".mp4", ".flv", ".png")
+# A picture at a TV's or monitor's own low-resolution pixel grid, as emulator
+# snaps and screenshots store it (a 304x224 arcade snap, a 320x200 computer
+# screen), was drawn for a 4:3 screen (3:4 for a vertical game), so that is
+# its real shape.  A frame is one when its shorter side is one of these lines
+# (its width, for an arcade monitor on its side), or it is one of these
+# doubled, interlaced or TV-standard frames (long side, short side), and it
+# is neither wider than _GRID_WIDEST (426x240 is 16:9) nor nearly square.
+_GRID_LINES = frozenset({192, 200, 224, 232, 239, 240, 256, 272, 288})
+_GRID_FRAMES = frozenset({
+    (512, 446), (510, 448), (512, 448), (512, 478), (512, 480), (682, 642), (684, 642), (768, 672),
+    (576, 448), (640, 448), (640, 350), (720, 350), (640, 400), (720, 400), (640, 512), (768, 512),
+    (704, 480), (720, 480), (720, 486), (704, 576), (720, 576)})
+_GRID_WIDEST = 1.75
+_GRID_SQUAREST = 1.05
+# Wheels with a screen of their own (handhelds, LCD games, two-screen and
+# vector consoles), matched as words in the wheel's name: their clips are
+# that screen's shape, so no pixel grid is assumed (a Game Boy at 2x is
+# 320x288, a Game Boy Advance at 3x 720x480, a DS's two screens 256x384).
+_OWN_SCREEN_WORDS = (
+    r"\b(game ?boy|gba|gbc|nintendo ds|nds|dsi|[23]ds|virtual ?boy|game ?gear|lynx|wonderswan|"
+    r"neo ?geo pocket|ngp|psp|vita|pok[eé]mon mini|supervision|mega ?duck|n-gage|game ?& ?watch|"
+    r"game and watch|game\.com|game master|game pocket|handheld|lcd|adventure vision|microvision|vectrex)\b")
 # Videos read per wheel, spread through the folder, to learn their usual shape.
 _THEME_VIDEO_SAMPLE = 25
 # Games named per wheel whose own theme stretches their video.
@@ -3681,15 +3713,17 @@ def _default_theme_zip(folder: Path) -> Optional[Path]:
 
 def _theme_video_box(zip_path: Path) -> Optional[dict]:
     """The ``<video>`` element's attributes (names lower-cased) in a theme
-    zip's ``Theme.xml``; None when there's no readable one.  Read with a
-    pattern, not an XML parser: hand-made themes aren't always valid XML."""
+    zip's ``Theme.xml``; None when there's no readable one.  HyperSpin reads
+    the one at the zip's root; one in a folder is read only when the root
+    has none.  Read with a pattern, not an XML parser: hand-made themes
+    aren't always valid XML."""
     import re
     import zipfile
 
     try:
         with zipfile.ZipFile(zip_path) as zf:
-            entry = next((n for n in zf.namelist()
-                          if n.replace("\\", "/").rsplit("/", 1)[-1].lower() == "theme.xml"), None)
+            found = [n for n in zf.namelist() if n.replace("\\", "/").rsplit("/", 1)[-1].lower() == "theme.xml"]
+            entry = next((n for n in found if "/" not in n.replace("\\", "/")), found[0] if found else None)
             if entry is None:
                 return None
             text = zf.read(entry).decode("utf-8", errors="replace")
@@ -3725,109 +3759,214 @@ def _hs_video_folder(config: Config, system: str) -> Path:
 
 
 def _hs_game_videos(folder: Path) -> "dict[str, str]":
-    """``{game name.lower(): file name}`` of the videos directly in *folder*,
-    one per game (an ``.mp4`` before an ``.flv``); {} if it can't be listed."""
+    """``{game name.lower(): file name}`` of what HyperSpin plays for each
+    game from *folder*: its video (an ``.mp4`` before an ``.flv``), else its
+    ``.png`` still; {} if the folder can't be listed."""
     found: "dict[str, str]" = {}
     try:
         with os.scandir(folder) as it:
             for entry in it:
                 stem, ext = os.path.splitext(entry.name)
-                ext = ext.lower()
-                if ext in _HS_VIDEO_EXTS and entry.is_file() and (stem.lower() not in found or ext == ".mp4"):
-                    found[stem.lower()] = entry.name
+                ext, key = ext.lower(), stem.lower()
+                if ext not in _THEME_CLIP_EXTS or not entry.is_file():
+                    continue
+                have = found.get(key)
+                if have is None or _THEME_CLIP_EXTS.index(ext) < _THEME_CLIP_EXTS.index(
+                        os.path.splitext(have)[1].lower()):
+                    found[key] = entry.name
     except OSError:
         pass
     return found
 
 
-def _video_shapes(folder: Path, files: "list[str]") -> "list[tuple[float, str]]":
-    """``(width / height, game name)`` of up to :data:`_THEME_VIDEO_SAMPLE`
-    of the video *files* in *folder*, spread through them A-Z, sorted by
-    shape; [] if none can be read."""
-    from .introvideo import video_frame_size
+def _clip_shape(path: Path, system: str = "") -> "Optional[tuple[float, float]]":
+    """``(shape, real shape)``, each width / height, of a game's video or
+    ``.png`` still on *system*'s wheel: the shape the file is shown at (its
+    pixel shape applied), and the one it's meant to have, 4:3 (3:4 upright)
+    for a picture at a TV's or monitor's own pixel grid (:data:`_GRID_LINES`,
+    :data:`_GRID_FRAMES`) unless the wheel has a screen of its own
+    (:data:`_OWN_SCREEN_WORDS`; a Main Menu clip is its wheel's); None when
+    its size can't be read."""
+    import re
 
+    if path.suffix.lower() == ".png":
+        from .fileinfo import _png_dimensions
+
+        try:
+            size: "Optional[tuple[int, int]]" = _png_dimensions(path)
+        except (OSError, ValueError):
+            return None
+    else:
+        from .introvideo import video_frame_size
+
+        size = video_frame_size(path)
+    if not size or size[0] <= 0 or size[1] <= 0:
+        return None
+    w, h = size
+    shape = w / h
+    if system == "Main Menu":
+        system = path.stem
+    if re.search(_OWN_SCREEN_WORDS, system, re.IGNORECASE):
+        return shape, shape
+    grid = min(w, h) in _GRID_LINES or (max(w, h), min(w, h)) in _GRID_FRAMES
+    if grid and _GRID_SQUAREST < max(shape, 1 / shape) < _GRID_WIDEST:
+        return shape, (4 / 3 if shape > 1 else 3 / 4)
+    return shape, shape
+
+
+def _video_shapes(folder: Path, files: "list[str]", system: str = "") -> "list[tuple[float, float, str]]":
+    """``(real shape, shape, game name)`` (see :func:`_clip_shape`) of up to
+    :data:`_THEME_VIDEO_SAMPLE` of the video or still *files* in *folder*,
+    spread through them A-Z, sorted by real shape; [] if none can be read."""
     names = sorted(files, key=str.lower)
     step = max(1, len(names) // _THEME_VIDEO_SAMPLE)
     shapes = []
     for file_name in names[::step][:_THEME_VIDEO_SAMPLE]:
-        size = video_frame_size(folder / file_name)
-        if size:
-            shapes.append((size[0] / size[1], os.path.splitext(file_name)[0]))
+        clip = _clip_shape(folder / file_name, system)
+        if clip:
+            shapes.append((clip[1], clip[0], os.path.splitext(file_name)[0]))
     return sorted(shapes)
 
 
-def _theme_box_size(box: Optional[dict]) -> "Optional[tuple[float, float]]":
-    """A ``<video>`` box's ``w``, ``h`` when it has ``forceaspect="both"`` and
-    a usable size; None otherwise (nothing to judge)."""
-    if not box or box.get("forceaspect", "").strip().lower() != "both":
+def _theme_box_size(box: Optional[dict]) -> "Optional[tuple[float, float, bool]]":
+    """A ``<video>`` box's ``w``, ``h`` and whether HyperSpin fills it: True
+    with a ``forceaspect`` in :data:`_THEME_FILL_ASPECTS`, False with none
+    (each clip keeps its own shape on the canvas).  None with another
+    ``forceaspect`` or no usable size (nothing to judge)."""
+    if not box:
+        return None
+    aspect = box.get("forceaspect", "").strip().lower()
+    if aspect and aspect not in _THEME_FILL_ASPECTS:
         return None
     try:
         w, h = float(box.get("w", "")), float(box.get("h", ""))
     except ValueError:
         return None
-    return (w, h) if w > 0 and h > 0 else None
+    return (w, h, bool(aspect)) if w > 0 and h > 0 else None
+
+
+def _theme_scale(screen: "tuple[int, int]") -> "tuple[float, float]":
+    """Screen pixels per canvas unit, across and down."""
+    return screen[0] / _THEME_CANVAS[0], screen[1] / _THEME_CANVAS[1]
+
+
+def _theme_shown(size: "tuple[float, float, bool]", shape: float, screen: "tuple[int, int]") -> float:
+    """The shape on *screen* of a clip of *shape* (as the file is shown) in a
+    box of *size* (:func:`_theme_box_size`): the box's, when HyperSpin fills
+    it; else the clip's own, stretched with the canvas."""
+    sx, sy = _theme_scale(screen)
+    return (size[0] * sx) / (size[1] * sy) if size[2] else shape * sx / sy
+
+
+def _theme_off(stretch: float) -> int:
+    """How far out of shape, in whole percent (cut, not rounded: 9.7% is
+    9), a video shown *stretch* times too wide (below 1: too tall) is."""
+    return int((max(stretch, 1 / stretch) - 1) * 100 + 1e-9)
 
 
 def _theme_fits(stretch: float) -> bool:
     """True when a video shown *stretch* times too wide (below 1: too tall)
-    still looks its own shape."""
-    return 1 / _THEME_STRETCH_LIMIT < stretch < _THEME_STRETCH_LIMIT
+    still looks its own shape (under :data:`_THEME_WARN_OFF`)."""
+    return _theme_off(stretch) < _THEME_WARN_OFF
 
 
 def _theme_stretch_text(stretch: float) -> str:
-    """*stretch* as ``1.3x too wide`` or ``1.8x too tall``."""
-    return f"{stretch:.1f}x too wide" if stretch > 1 else f"{1 / stretch:.1f}x too tall"
+    """*stretch* as ``1.33x too wide`` or ``1.77x too tall``, cut to two
+    decimals as :func:`_theme_off` is (1.097x is ``1.09x``, under 10%)."""
+    times = max(stretch, 1 / stretch)
+    return f"{int(times * 100 + 1e-9) / 100:.2f}x too {'wide' if stretch > 1 else 'tall'}"
 
 
-def _theme_shape_node(config: Config, system: str, screen: "tuple[int, int]",
-                      files: "Optional[list[str]]" = None) -> Optional[Check]:
-    """A wheel's main theme for :func:`check_theme_video_shape` on a *screen*
-    (width, height): OK; INFO when it fits the usual shape but some videos
-    are another; WARN when it stretches the videos.  None when there's
-    nothing to compare (no ``Default.zip``, a ``forceaspect`` other than
-    ``both``, no usable box, or no readable video).
+def _theme_units(value: float) -> str:
+    """A canvas size as a theme writes it: ``341.3``, ``768``."""
+    text = f"{value:.1f}"
+    return text[:-2] if text.endswith(".0") else text
 
-    *files* are the videos of the games that use the main theme (file names
-    in the wheel's video folder); without, all the wheel's videos."""
+
+def _theme_fitted_box(size: "tuple[float, float, bool]", shape: float, screen: "tuple[int, int]") -> str:
+    """``w="..." h="..."``: the largest box inside *size*'s that is *shape*
+    on *screen*.  A box's ``x`` and ``y`` are its centre, so it stays put."""
+    sx, sy = _theme_scale(screen)
+    ratio = shape * sy / sx                     # width / height in canvas units
+    w, h = size[0], size[1]
+    if w / h > ratio:
+        w = h * ratio
+    else:
+        h = w / ratio
+    return f'w="{_theme_units(w)}" h="{_theme_units(h)}"'
+
+
+def _main_theme_shape(config: Config, system: str, screen: "tuple[int, int]",
+                      files: "Optional[list[str]]" = None) -> "Optional[tuple[Check, str]]":
+    """A wheel's main theme (or the Main Menu's) for
+    :func:`check_theme_video_shape` on a *screen* (width, height), and why:
+    OK (``ok``); INFO when its videos play 5-9% out of shape (``slight``),
+    or it fits the usual shape but some videos are another (``odd``); WARN
+    when it stretches the videos 10% or more (``warn``).  None when there's
+    nothing to compare (no ``Default.zip``, a ``forceaspect`` that isn't
+    judged, no usable box, or no readable video).
+
+    *files* are the videos (or stills) of the games that use the main theme
+    (file names in the wheel's video folder); without, all the wheel's."""
     themes = config.media_dir / system / "Themes"
     theme = _default_theme_zip(themes)
     box = _theme_video_box(theme) if theme else None
     size = _theme_box_size(box)
-    if size is None:
+    if size is None or theme is None or box is None:
         return None
     folder = _hs_video_folder(config, system)
     if files is None:
         files = list(_hs_game_videos(folder).values())
-    shapes = _video_shapes(folder, files)
+    shapes = _video_shapes(folder, files, system)
     if not shapes:
         return None
-    clip, read = shapes[len(shapes) // 2][0], len(shapes)
-    sx, sy = screen[0] / _THEME_CANVAS[0], screen[1] / _THEME_CANVAS[1]
-    shown = (size[0] * sx) / (size[1] * sy)
+    clip, file_shape, _game = shapes[len(shapes) // 2]
+    read = len(shapes)
+    sx, sy = _theme_scale(screen)
+    shown = _theme_shown(size, file_shape, screen)
     stretch = shown / clip
-    said = (f"the theme's video box is {_shape_text(shown)} on the {screen[0]}x{screen[1]} screen, "
-            f"its videos are {_shape_text(clip)} (the usual shape of {read} read)")
+    item = "wheel" if system == "Main Menu" else "game"
+    usual = f"its videos are {_shape_text(clip)} (the usual shape of {read} read)"
+    if size[2]:
+        said = f"the theme's video box is {_shape_text(shown)} on the {screen[0]}x{screen[1]} screen, {usual}"
+    else:
+        said = (f"the theme's <video> has no forceaspect, so each video keeps its own shape on the "
+                f"{_THEME_CANVAS[0]}x{_THEME_CANVAS[1]} canvas, which the {screen[0]}x{screen[1]} screen "
+                f"draws {sx / sy:.2f}x as wide; {usual}")
     box_shape = f"w x {sx:.4g} : h x {sy:.4g} = video width : height"
-    own_copy = (f"give those games their own copy of the theme, {themes}\\<game>.zip, "
-                f"with a box of their shape ({box_shape})")
+    both = "" if size[2] else ', and forceaspect="both"'
+    own_copy = (f"give those {item}s their own copy of the theme, {themes}\\<{item}>.zip, "
+                f"with a box of their shape ({box_shape}){both}")
+    now = f'now w="{box.get("w")}" h="{box.get("h")}"' + ("" if size[2] else " and no forceaspect")
+    fix = (f"In Theme.xml in {theme}, give <video> the videos' shape on screen, {box_shape} ({now})"
+           f"{both}: for {_shape_text(clip)} videos {_theme_fitted_box(size, clip, screen)} "
+           "is the largest such box inside it. Or use a theme made for this system")
 
-    def odd_ones(odd: "list[tuple[float, str]]") -> str:
+    def odd_ones(odd: "list[tuple[float, float, str]]") -> str:
         return (f"{len(odd)} of the {read} read {'is' if len(odd) == 1 else 'are'} "
                 f"{_shape_text(odd[len(odd) // 2][0])}: "
-                + _some(sorted((f'"{g}"' for _s, g in odd), key=str.lower), _THEME_GAMES_SHOWN))
+                + _some(sorted((f'"{g}"' for _r, _s, g in odd), key=str.lower), _THEME_GAMES_SHOWN))
 
-    if _theme_fits(stretch):
+    off = _theme_off(stretch)
+    if off < _THEME_WARN_OFF:
         # One box can't fit clips of two shapes: the odd ones need their own.
-        odd = [s for s in shapes if not _theme_fits(shown / s[0])]
+        odd = [s for s in shapes if not _theme_fits(_theme_shown(size, s[1], screen) / s[0])]
+        if off >= _THEME_SLIGHT_OFF:
+            if odd:
+                fix += f". Some videos are another shape ({odd_ones(odd)}): {own_copy}"
+            return Check(
+                name=system, status=Status.INFO,
+                detail=(f"its videos play {_theme_stretch_text(stretch)}, {off}% out of shape "
+                        f"(under {_THEME_WARN_OFF}%): {said}"),
+                fix=fix,
+            ), "slight"
         if not odd:
-            return Check(name=system, status=Status.OK, detail=said)
+            return Check(name=system, status=Status.OK, detail=said), "ok"
         return Check(
             name=system, status=Status.INFO,
             detail=f"some videos are another shape and play stretched ({odd_ones(odd)}); {said}",
             fix=f"One box can't fit videos of two shapes: {own_copy}",
-        )
-    fix = (f"In Theme.xml in {theme}, give <video> the videos' shape on screen, {box_shape} "
-           f'(now w="{box.get("w")}" h="{box.get("h")}"), or use a theme made for this system')
+        ), "odd"
     odd = [s for s in shapes if not _theme_fits(clip / s[0])]
     if odd:
         fix += (f". Not all its videos are that shape ({odd_ones(odd)}), "
@@ -3836,43 +3975,55 @@ def _theme_shape_node(config: Config, system: str, screen: "tuple[int, int]",
         name=system, status=Status.WARN,
         detail=f"its videos play {_theme_stretch_text(stretch)}: {said}",
         fix=fix,
-    )
+    ), "warn"
 
 
 def _game_themes_node(system: str, screen: "tuple[int, int]", themes: Path, folder: Path,
-                      own: "list[tuple[str, Path, str]]") -> "tuple[Optional[Check], int, int]":
-    """Games' own themes on one wheel for :func:`check_theme_video_shape`:
-    *own* lists each game's name, the theme zip it uses and its video's file
-    name in *folder*.  The WARN naming the games whose theme stretches their
-    video (None when none does), how many were checked, and how many stretch."""
-    from .introvideo import video_frame_size
-
-    sx, sy = screen[0] / _THEME_CANVAS[0], screen[1] / _THEME_CANVAS[1]
-    sizes: "dict[Path, Optional[tuple[float, float]]]" = {}
-    checked, bad = 0, []
+                      own: "list[tuple[str, Path, str]]") -> "tuple[Optional[Check], int, int, int]":
+    """Games' own themes on one wheel (wheels' own themes on the Main Menu)
+    for :func:`check_theme_video_shape`: *own* lists each game's name, the
+    theme zip it uses and its video's (or still's) file name in *folder*.
+    The node naming the games whose theme stretches their video, a WARN
+    (None when none does, an INFO when all are only 5-9% out of shape); how
+    many were checked; how many stretch 10% or more; and how many 5-9%."""
+    sx, sy = _theme_scale(screen)
+    sizes: "dict[Path, Optional[tuple[float, float, bool]]]" = {}
+    checked, bad, slight = 0, [], []
     for name, theme, video in own:
         if theme not in sizes:
             sizes[theme] = _theme_box_size(_theme_video_box(theme))
         size = sizes[theme]
-        frame = video_frame_size(folder / video) if size else None
-        if not frame:
+        clip = _clip_shape(folder / video, system) if size else None
+        if not size or not clip:
             continue
         checked += 1
-        stretch = (size[0] * sx) / (size[1] * sy) / (frame[0] / frame[1])
-        if not _theme_fits(stretch):
+        stretch = _theme_shown(size, clip[0], screen) / clip[1]
+        off = _theme_off(stretch)
+        if off >= _THEME_WARN_OFF:
             bad.append(f'"{name}" ({_theme_stretch_text(stretch)})')
-    if not bad:
-        return None, checked, 0
-    n = len(bad)
-    whose = "game's own theme" if checked == 1 else "games' own themes"
+        elif off >= _THEME_SLIGHT_OFF:
+            slight.append(f'"{name}" ({_theme_stretch_text(stretch)})')
+    if not bad and not slight:
+        return None, checked, 0, 0
+    item = "wheel" if system == "Main Menu" else "game"
+    whose = f"{item}'s own theme" if checked == 1 else f"{item}s' own themes"
+    a_little = f"a little out of shape ({_THEME_SLIGHT_OFF}-{_THEME_WARN_OFF - 1}%)"
+    parts = []
+    if bad:
+        n = len(bad)
+        parts.append(f"{n} of {checked} {whose} stretch{'es' if n == 1 else ''} {'its' if n == 1 else 'their'} "
+                     f"video: {_some(bad, _THEME_GAMES_SHOWN)}")
+    if slight:
+        n = len(slight)
+        lead = f"{n} more" if bad else f"{n} of {checked} {whose}"
+        parts.append(f"{lead} play{'s' if n == 1 else ''} {'its' if n == 1 else 'their'} video {a_little}: "
+                     f"{_some(slight, _THEME_GAMES_SHOWN)}")
     return Check(
-        name=f"{system} (games' own themes)", status=Status.WARN,
-        detail=(f"{n} of {checked} {whose} "
-                f"stretch{'es' if n == 1 else ''} {'its' if n == 1 else 'their'} video: "
-                f"{_some(bad, _THEME_GAMES_SHOWN)}"),
-        fix=(f"In Theme.xml in each one's {themes}\\<game>.zip, give <video> its video's shape on screen, "
-             f"w x {sx:.4g} : h x {sy:.4g} = video width : height"),
-    ), checked, n
+        name=f"{system} ({item}s' own themes)", status=Status.WARN if bad else Status.INFO,
+        detail="; ".join(parts),
+        fix=(f"In Theme.xml in each one's {themes}\\<{item}>.zip, give <video> its video's shape on screen, "
+             f'w x {sx:.4g} : h x {sy:.4g} = video width : height, with forceaspect="both"'),
+    ), checked, len(bad), len(slight)
 
 
 def _hs_clone_parents(system: str, databases_dir: Path) -> "dict[str, str]":
@@ -3891,16 +4042,25 @@ def _hs_clone_parents(system: str, databases_dir: Path) -> "dict[str, str]":
 
 
 def _wheel_theme_nodes(config: Config, view: "_HsWheelView", screen: "tuple[int, int]") -> dict:
-    """One wheel for :func:`check_theme_video_shape`: ``main`` (the main
-    theme's node, or None), ``games`` (the games' own themes' WARN, or None),
-    ``games_checked``, ``games_bad``, and ``unused`` (True when no game on
-    the wheel uses its main theme, so it isn't judged)."""
+    """One wheel (or the Main Menu, whose games are the wheels) for
+    :func:`check_theme_video_shape`: ``main`` (the main theme's node, or
+    None) and ``main_why`` (see :func:`_main_theme_shape`), ``games`` (the
+    games' own themes' node, or None), ``games_checked``, ``games_bad``,
+    ``games_slight``, and ``unused`` (True when no game on the wheel uses
+    its main theme, so it isn't judged)."""
     system = view.system
     themes = config.media_dir / system / "Themes"
-    out = {"main": None, "games": None, "games_checked": 0, "games_bad": 0, "unused": False}
+    out = {"main": None, "main_why": "", "games": None, "games_checked": 0, "games_bad": 0, "games_slight": 0,
+           "unused": False}
+
+    def judge_main(files: "Optional[list[str]]" = None) -> None:
+        found = _main_theme_shape(config, system, screen, files)
+        if found:
+            out["main"], out["main_why"] = found
+
     if not view.listed:
         # No readable database: judge the main theme by all the wheel's videos.
-        out["main"] = _theme_shape_node(config, system, screen)
+        judge_main()
         return out
     zips = _theme_zips(themes)
     folder = _hs_video_folder(config, system)
@@ -3926,45 +4086,54 @@ def _wheel_theme_nodes(config: Config, view: "_HsWheelView", screen: "tuple[int,
         elif video:
             own.append((name, theme, video))
     if on_main:
-        out["main"] = _theme_shape_node(config, system, screen, sorted(main_files))
+        judge_main(sorted(main_files))
     elif "default" in zips and _theme_box_size(_theme_video_box(zips["default"])):
         out["unused"] = True
     if own:
-        out["games"], out["games_checked"], out["games_bad"] = _game_themes_node(
+        out["games"], out["games_checked"], out["games_bad"], out["games_slight"] = _game_themes_node(
             system, screen, themes, folder, own)
     return out
 
 
 def check_theme_video_shape(config: Config) -> Check:
-    """Game themes, a wheel's or a game's own, that stretch videos out of shape.
+    """Themes, the Main Menu's, a wheel's or a game's own, that stretch videos out of shape.
 
     A HyperSpin 1.5 theme is laid out on a 1024x768 canvas that is stretched
     to the screen (``[Resolution]`` in ``Settings\\Settings.ini``): on a
     1920x1080 screen one unit is 1.875 pixels across and 1.406 down.  With
-    ``forceaspect="both"`` the video fills its ``<video>`` box, ``w`` by
-    ``h``, whatever the clip's own shape.  So a box that isn't the videos'
-    shape *on screen* pulls every clip wider or taller: a basic full-screen
-    theme turns 4:3 videos into 16:9 ones, and tall two-screen handheld clips
-    (DS, 3DS) into wide smears.
+    ``forceaspect="both"``, ``"none"`` or ``"horizontal"`` the video fills
+    its ``<video>`` box, ``w`` by ``h``, whatever the clip's own shape, so a
+    box that isn't the videos' shape *on screen* pulls every clip wider or
+    taller: a basic full-screen theme turns 4:3 videos into 16:9 ones, and
+    tall two-screen handheld clips (DS, 3DS) into wide smears.  With no
+    ``forceaspect`` the clip keeps its own shape on the canvas, which the
+    screen then stretches: every clip 1.33x too wide on a 16:9 screen,
+    whatever the box.  Other ``forceaspect`` values aren't judged.
 
-    Per visible Main Menu wheel, for the games HyperSpin puts on it (from its
-    database), the theme each one plays its video in: its own
+    For the Main Menu and each visible wheel on it, for the games HyperSpin
+    puts on it (from its database; the Main Menu's are the wheels), the
+    theme each one plays its video in: its own
     ``Media\\<System>\\Themes\\<game>.zip``, else its parent's with
-    ``use_parent_themes=true``, else the wheel's main theme ``Default.zip``.
-    Only boxes with ``forceaspect="both"`` are judged, against the videos
-    (MP4 / M4V / MOV track headers, FLV ``onMetaData``; no ffprobe):
+    ``use_parent_themes=true``, else the main theme ``Default.zip``.  A
+    game's clip is its video, else the ``.png`` still in its Video slot,
+    which HyperSpin shows in the same box.  Sizes are read from the files'
+    headers (MP4 / M4V / MOV track header with its pixel shape, FLV
+    ``onMetaData``, PNG; no ffprobe), and a picture at a console's own pixel
+    grid (a 304x224 MAME snap, a 320x200 computer screen) counts as the
+    4:3 (or 3:4) it was made for.  Only the root ``Theme.xml`` of a theme is
+    read, as HyperSpin does, unless the zip has none there.
 
-    * the main theme against the median shape of up to 25 videos of the
+    * the main theme against the median shape of up to 25 clips of the
       games that use it; not at all when every game has its own theme, as
       nobody sees it then.  INFO when the usual shape fits but some of the
-      videos read are another shape: one box can't fit both, so those games
+      clips read are another shape: one box can't fit both, so those games
       need their own copy of the theme with a box of their shape;
-    * each game's own theme against that game's video, with the games
-      whose theme stretches theirs named per wheel.
+    * each game's own theme against that game's clip, with the games whose
+      theme stretches theirs named per wheel.
 
-    A WARN when videos play 1.3x or more too wide or too tall.  Games with
-    no readable video and other ``forceaspect`` values are skipped; with no
-    readable database the main theme is judged by all the wheel's videos.
+    A WARN when clips play 10% or more too wide or too tall; an INFO lists
+    those 5-9% out.  Games with no readable clip are skipped; with no
+    readable database the main theme is judged by all the wheel's clips.
     Diagnosis only.
     """
     name = "Theme video shape"
@@ -3980,36 +4149,52 @@ def check_theme_video_shape(config: Config) -> Check:
                      detail=("no [Resolution] Width / Height in HyperSpin's Settings\\Settings.ini, "
                              "so how far themes are stretched isn't known; skipping"))
     parent = Check(name=name, status=Status.OK)
-    wheels = wheels_bad = mixed = games = games_bad = unused = 0
+    # [checked, stretching 10% or more] per kind of theme; the Main Menu's
+    # main theme and its wheels' own themes are all "Main Menu" themes.
+    kinds = {"Main Menu theme": [0, 0], "wheel theme": [0, 0], "game theme": [0, 0]}
+    mixed = slight = unused = 0
     for view in views:
-        if view.system == "Main Menu":
-            continue
+        menu = view.system == "Main Menu"
         found = _wheel_theme_nodes(config, view, screen)
         main = found["main"]
         if main is not None:
-            wheels += 1
-            wheels_bad += main.status == Status.WARN
-            mixed += main.status == Status.INFO
+            tally = kinds["Main Menu theme" if menu else "wheel theme"]
+            tally[0] += 1
+            tally[1] += main.status == Status.WARN
+            mixed += found["main_why"] == "odd"
+            slight += found["main_why"] == "slight"
             if main.status != Status.OK:
                 parent.children.append(main)
         if found["games"] is not None:
             parent.children.append(found["games"])
-        games += found["games_checked"]
-        games_bad += found["games_bad"]
-        unused += found["unused"]
-    counts = [(n, bad, what) for n, bad, what in ((wheels, wheels_bad, "wheel theme"), (games, games_bad, "game theme"))
-              if n]
-    if wheels_bad or games_bad:
-        one = len(counts) == 1 and wheels_bad + games_bad == 1
-        parent.detail = (" and ".join(f"{bad:,} of {n:,} {what}{'s' if n != 1 else ''}" for n, bad, what in counts)
+        tally = kinds["Main Menu theme" if menu else "game theme"]
+        tally[0] += found["games_checked"]
+        tally[1] += found["games_bad"]
+        slight += found["games_slight"]
+        if not menu:
+            unused += found["unused"]
+
+    def listed(parts: "list[str]") -> str:
+        return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+
+    counts = [(n, bad, what) for what, (n, bad) in kinds.items() if n]
+    bad_total = sum(bad for _n, bad, _what in counts)
+    if bad_total:
+        one = len(counts) == 1 and bad_total == 1
+        parent.detail = (listed([f"{bad:,} of {n:,} {what}{'s' if n != 1 else ''}" for n, bad, what in counts])
                          + f" checked stretch{'es' if one else ''} the videos out of shape")
     elif counts:
-        one = len(counts) == 1 and wheels + games == 1
+        one = len(counts) == 1 and counts[0][0] == 1
+        fits = (f"{'is' if one else 'are'} within {_THEME_WARN_OFF}% of" if slight
+                else ("matches" if one else "match"))
         parent.detail = ("the video box of "
-                         + " and ".join(f"{n:,} {what}{'s' if n != 1 else ''}" for n, _bad, what in counts)
-                         + f" {'matches' if one else 'match'} the videos' shape")
+                         + listed([f"{n:,} {what}{'s' if n != 1 else ''}" for n, _bad, what in counts])
+                         + f" {fits} the videos' shape")
     else:
-        parent.detail = 'no wheel or game theme with forceaspect="both" and readable videos to check'
+        parent.detail = "no theme with a video box to judge and readable videos or stills to check"
+    if slight:
+        parent.detail += (f"; {slight} theme{'s' if slight != 1 else ''} show{'s' if slight == 1 else ''} the videos "
+                          f"a little out of shape ({_THEME_SLIGHT_OFF}-{_THEME_WARN_OFF - 1}%)")
     if mixed:
         parent.detail += (f"; {mixed} wheel theme{'s' if mixed != 1 else ''} also stretch{'es' if mixed == 1 else ''} "
                           "the videos of another shape than most")
@@ -4017,6 +4202,44 @@ def check_theme_video_shape(config: Config) -> Check:
         parent.detail += (f"; {unused} wheel theme{'s' if unused != 1 else ''} that no game uses "
                           f"(each has its own) {'was' if unused == 1 else 'were'} skipped")
     parent.status = _worst(c.status for c in parent.children)
+    return parent
+
+
+def check_black_videos(config: Config) -> Check:
+    """Videos HyperSpin shows black while their sound plays.
+
+    HyperSpin's player shows an H.264 video black when its header sets
+    ``constraint_set5``, a flag reserved in older H.264 (some scraped videos
+    set it; :mod:`spindoctor.videoflags`).  Every ``Media\\<wheel>\\Video``
+    folder, the Main Menu's too, is read (a few header bytes per MP4 / M4V /
+    MOV / FLV, no ffmpeg): a WARN per wheel with such videos, naming up to
+    three.  ``check-videos --apply`` clears the flag without re-encoding.
+    Diagnosis only.
+    """
+    from .videoflags import find_black_videos, video_folders
+
+    name = "Black videos"
+    if not config.hyperspin_dir or not Path(config.media_dir).is_dir():
+        return Check(name=name, status=Status.INFO, detail="HyperSpin's Media folder not found; skipping")
+    scan = find_black_videos(video_folders(Path(config.media_dir)))
+    if not scan.black:
+        return Check(name=name, status=Status.OK,
+                     detail=(f"{scan.read:,} video{'s' if scan.read != 1 else ''} read, none with the H.264 "
+                             "flag HyperSpin shows black"))
+    by_wheel: dict[str, list[str]] = {}
+    for video in scan.black:
+        by_wheel.setdefault(video.system, []).append(video.path.name)
+    n = len(scan.black)
+    parent = Check(name=name, status=Status.WARN,
+                   detail=(f"{n} of {scan.read:,} videos play black in HyperSpin, sound only (their H.264 "
+                           f"header sets constraint_set5), on {len(by_wheel)} wheel{'s' if len(by_wheel) != 1 else ''}"),
+                   fix="spindoctor check-videos --all --apply")
+    for system, files in by_wheel.items():
+        more = f" and {len(files) - 3} more" if len(files) > 3 else ""
+        parent.children.append(Check(
+            name=system, status=Status.WARN,
+            detail=f"{len(files)} black: {', '.join(files[:3])}{more}",
+            fix=f'spindoctor check-videos -s "{system}" --apply'))
     return parent
 
 
@@ -6292,6 +6515,96 @@ def check_idle_tour(config: Config) -> Check:
     return parent
 
 
+#: How many files a wheel's Media file contents row names.
+_BAD_MEDIA_SHOWN = 10
+
+
+def check_media_file_contents(config: Config) -> Check:
+    """Media files named as a video or picture that hold neither.
+
+    HyperSpin goes by a file's name: ``Media\\<System>\\Video\\<game>.mp4``
+    is the game's video, whatever is in it.  Scrapers leave files there that
+    hold nothing it can show: an empty file, a few bytes, or text such as
+    ``NOMEDIA`` where a site had no video.  HyperSpin then shows nothing
+    (no video, a blank picture), while every check by file name counts the
+    media as there.
+
+    Reads the first bytes (:mod:`spindoctor.mediafiles`) of every video and
+    picture in each ``Media\\<folder>\\Video`` and
+    ``Media\\<folder>\\Images\\<folder>``, the Main Menu's and Frontend's
+    included.  One WARN row per folder of ``Media`` with such files, naming
+    each (where, file, what it holds).  Files of another kind of the same
+    sort (an MP4 video named ``.flv``, a JPEG picture named ``.png``) show, as
+    HyperSpin's Flash player goes by what a file holds: they're only counted,
+    in one INFO row.  Diagnosis only.
+    """
+    from . import mediafiles
+
+    name = "Media file contents"
+    if not config.hyperspin_dir or not Path(config.hyperspin_dir).is_dir():
+        return Check(name=name, status=Status.INFO, detail="hyperspin_dir not configured; skipping")
+    media = Path(config.media_dir)
+
+    def subfolders(folder: Path) -> list[Path]:
+        try:
+            with os.scandir(folder) as it:
+                return sorted((Path(e.path) for e in it if e.is_dir()), key=lambda p: p.name.lower())
+        except OSError:
+            return []
+
+    read = 0
+    bad: dict[str, list[str]] = {}
+    other: dict[tuple[str, str], list[str]] = {}    # (folder, note) -> wheel\file
+    for wheel in subfolders(media):
+        for place in [wheel / "Video"] + subfolders(wheel / "Images"):
+            where = place.name if place.name == "Video" else f"Images\\{place.name}"
+            try:
+                with os.scandir(place) as it:
+                    files = sorted(((e.name, e.path, e.stat().st_size) for e in it
+                                    if os.path.splitext(e.name)[1].lower() in mediafiles.NAMED and e.is_file()),
+                                   key=lambda f: f[0].lower())
+            except OSError:
+                continue
+            for file_name, path, size in files:
+                read += 1
+                found = mediafiles.check_file(Path(path), size)
+                if found.problem:
+                    bad.setdefault(wheel.name, []).append(f"{where}\\{file_name}: {found.problem}")
+                elif found.note:
+                    other.setdefault((place.name, found.note), []).append(f"{wheel.name}\\{file_name}")
+    if not read:
+        return Check(name=name, status=Status.INFO, detail=f"no videos or pictures found under {media}")
+
+    parent = Check(name=name, status=Status.OK)
+    for wheel_name, files in bad.items():
+        shown = files[:_BAD_MEDIA_SHOWN]
+        more = len(files) - len(shown)
+        parent.children.append(Check(
+            name=wheel_name, status=Status.WARN,
+            detail=(f"{len(files)} file{'s' if len(files) != 1 else ''} with no picture or video in "
+                    f"{'it' if len(files) == 1 else 'them'}: " + "; ".join(shown)
+                    + (f"; and {more} more" if more else "")),
+            fix=(f"move {'it' if len(files) == 1 else 'them'} out of {media / wheel_name}: the games then count as "
+                 "missing that media, and fetch-media, media-scan or generate-media can fill it "
+                 "(generate-media put-in and media-scan --apply also replace such a file, kept for undo)")))
+    if other:
+        total = sum(len(v) for v in other.values())
+        parts = [f"{len(v):,} in {folder} ({note}{', ' + v[0] if len(v) == 1 else ''})"
+                 for (folder, note), v in sorted(other.items(), key=lambda kv: -len(kv[1]))]
+        parent.children.append(Check(
+            name="Another kind than the name", status=Status.INFO,
+            detail=(f"{total:,} file{'s' if total != 1 else ''} named as another kind of picture or video, "
+                    "which HyperSpin shows all the same: " + "; ".join(parts))))
+    n = sum(len(v) for v in bad.values())
+    if n:
+        parent.status = Status.WARN
+        parent.detail = (f"{n} of {read:,} media files hold no picture or video, on {len(bad)} "
+                         f"wheel{'s' if len(bad) != 1 else ''}, so HyperSpin shows nothing there")
+    else:
+        parent.detail = f"each of {read:,} media files holds a picture or video"
+    return parent
+
+
 def check_orphan_media(config: Config) -> Check:
     """Report leftover media files with no matching game (disk bloat).
 
@@ -6367,6 +6680,7 @@ def run_health_checks(config: Config, fix: bool = False) -> HealthReport:
     _safe("Wheel art", lambda: check_wheel_art(config))
     _safe("Letter art", lambda: check_letter_art(config))
     _safe("Theme video shape", lambda: check_theme_video_shape(config))
+    _safe("Black videos", lambda: check_black_videos(config))
     _safe("Match cache", lambda: check_match_cache(config, fix, report.fixes_applied))
     _safe("Global Emulators.ini", lambda: check_global_emulators(config, fix, report.fixes_applied))
     _safe("RocketLauncher settings", lambda: check_rocketlauncher_settings(config))
@@ -6388,6 +6702,7 @@ def run_health_checks(config: Config, fix: bool = False) -> HealthReport:
     _safe("SpinDoctor helpers", lambda: check_refresh_helpers(config))
     _safe("Idle tour", lambda: check_idle_tour(config))
     _safe("Orphan media", lambda: check_orphan_media(config))
+    _safe("Media file contents", lambda: check_media_file_contents(config))
     _safe("Metadata APIs", lambda: check_api_creds(config))
     _safe("Media folders", lambda: check_media_skeletons(config, fix, report.fixes_applied))
     return report

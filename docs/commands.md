@@ -96,6 +96,13 @@ Validate multi-disc games and .m3u playlists.
 Options: `--system/-s`, `--all`, `--help`.
 
 
+## `check-videos`
+
+Find videos HyperSpin shows black while their sound plays.
+
+Options: `--system/-s`, `--all`, `--apply`, `--undo`, `--help`.
+
+
 ## `cleanup`
 
 Audit and remove SpinDoctor caches, manifests, and temp files.
@@ -258,13 +265,14 @@ Options: `--help`.
 
 - `generate-media fonts`: List the fonts installed on this PC, by the name --font takes. Options: `--find`, `--help`.
 - `generate-media list`: Show what each wheel is missing, judged the way HyperSpin looks for it. Options: `--system/-s`, `--all`, `--game/-g`, `--details`, `--json`, `--csv`, `--help`.
-- `generate-media menu-video`: Make a wheel's Main Menu video from its own game videos. Options: `--system/-s`, `--all`, `--game/-g`, `--count`, `--seconds`, `--from`, `--stage-dir`, `--overwrite`, `--put-in`, `--apply`, `--help`.
+- `generate-media menu-video`: Make a wheel's Main Menu video from its own game videos. Options: `--system/-s`, `--all`, `--game/-g`, `--count`, `--seconds`, `--from`, `--size`, `--stage-dir`, `--overwrite`, `--put-in`, `--apply`, `--help`.
 - `generate-media placeholders`: Make "No video found" placeholders for games with no video and no still. Options: `--system/-s`, `--all`, `--game/-g`, `--no-video-clip`, `--kind`, `--background`, `--text`, `--show-hidden`, `--redo`, `--stage-dir`, `--verbose/-v`, `--put-in`, `--apply`, `--help`.
 - `generate-media put-in BATCH`: Copy a staged batch into HyperSpin's media (default: the newest waiting). Options: `--system/-s`, `--game/-g`, `--stage-dir`, `--all`, `--overwrite`, `--verbose/-v`, `--apply`, `--help`.
-- `generate-media record`: Launch games and record the videos (or stills) a wheel is missing. Options: `--system/-s`, `--game/-g`, `--count`, `--seconds`, `--wait`, `--settle`, `--minutes`, `--screenshots`, `--no-sound`, `--crop`, `--press`, `--play`, `--keys-file`, `--show-hidden`, `--no-copy`, `--cleanup`, `--resume`, `--stage-dir`, `--verbose/-v`, `--yes/-y`, `--overwrite`, `--put-in`, `--apply`, `--help`.
+- `generate-media record`: Launch games and record the videos (or stills) a wheel is missing. Options: `--system/-s`, `--game/-g`, `--count`, `--seconds`, `--wait`, `--settle`, `--minutes`, `--stop-after-failures`, `--screenshots`, `--skip-stills`, `--no-sound`, `--crop`, `--press`, `--play`, `--keys-file`, `--show-hidden`, `--no-copy`, `--cleanup`, `--resume`, `--stage-dir`, `--verbose/-v`, `--yes/-y`, `--overwrite`, `--put-in`, `--apply`, `--help`.
 - `generate-media remove`: Take placeholders (and drawn titles) out of HyperSpin's media again. Options: `--system/-s`, `--all`, `--game/-g`, `--kind`, `--apply`, `--help`.
 - `generate-media stages`: List the staged batches, newest first. Options: `--stage-dir`, `--help`.
-- `generate-media undo`: Take the last batch that was put in out of HyperSpin's media again. Options: `--apply`, `--help`.
+- `generate-media tidy`: Take files that real media replaced out of the placeholder lists. Options: `--system/-s`, `--all`, `--game/-g`, `--apply`, `--help`.
+- `generate-media undo`: Take the last put-in, or only some games' files, out of HyperSpin's media again. Options: `--system/-s`, `--game/-g`, `--apply`, `--help`.
 - `generate-media wheel-pictures`: Make wheel pictures for games that have none. Options: `--system/-s`, `--all`, `--game/-g`, `--style`, `--font`, `--colors`, `--effect`, `--glow-color`, `--size`, `--letters`, `--show-hidden`, `--redraw`, `--no-copy`, `--count`, `--stage-dir`, `--verbose/-v`, `--overwrite`, `--put-in`, `--apply`, `--help`.
 
 ## `ignore`
@@ -563,7 +571,7 @@ Options: `--target`, `--systems`, `--apply`, `--undo`, `--revert-system`, `--lis
 
 Install a blank theme zip for every game that has a video but no theme.
 
-Options: `--system/-s`, `--all`, `--default`, `--apply`, `--verbose/-v`, `--help`.
+Options: `--system/-s`, `--all`, `--default`, `--screen`, `--refit`, `--apply`, `--verbose/-v`, `--help`.
 
 
 ## `theme-pack-create`
