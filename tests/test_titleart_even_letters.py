@@ -47,9 +47,10 @@ def test_a_title_on_several_lines_keeps_no_dash_inside_one():
     width = int(max(face.getlength("G.G SERIES - THE"), face.getlength("SPIKY BLOWFISH")) * 1.02)
     if face.getlength("THE SPIKY BLOWFISH") <= width * 1.03 or face.getlength("G.G SERIES") > width:
         pytest.skip("this font's widths don't make the case")
-    # Two lines with the dash inside the first, or three clean ones: same letters.
+    # Two lines with the dash inside the first would have the largest
+    # letters; the dash ends the first line instead.
     lines, _size = titleart.layout(text, font, width, 1000, 100)
-    assert lines == ["G.G SERIES", "THE SPIKY", "BLOWFISH"]
+    assert lines[0] == "G.G SERIES" and " ".join(lines[1:]) == "THE SPIKY BLOWFISH"
     # On one line the dash stays.
     one, _size = titleart.layout("G.G SERIES - Z-ONE", font, 100000, 1000, 100)
     assert one == ["G.G SERIES - Z-ONE"]

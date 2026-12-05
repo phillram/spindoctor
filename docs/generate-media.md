@@ -107,8 +107,13 @@ as tall. Draw a wheel's titles in one batch, or again with `--redraw`, to keep
 them alike. `--letters each` draws every title as large as its picture
 allows. Long titles break where their phrases do: at a subtitle's dash, or
 after `!`, `?`, `:`, `;` or `,` ("Tales to Enjoy!" / "The Ugly Duckling"). A
-title on several lines keeps no dash inside a line when a split without one
-is as large ("G.G Series" / "The Spiky" / "Blowfish").
+title with a subtitle that takes several lines starts a line at each dash,
+and the dash is left out ("Assassin's Creed III" / "Liberation"). Its main
+title and subtitle are each split on their own only when, kept whole, their
+letters would be less than 85 % as tall: "Atelier Ayesha Plus" / "The
+Alchemist of Dusk", but "Another World" / "20th Anniversary" / "Edition".
+"The", "of", "&" and the like are never left alone on a line below the
+first ("E.T." / "The Extra-Terrestrial").
 
 In the GUI, **2. Wheel pictures** is a small designer: draw the wheel's games
 or the wheel's own Main Menu logo; pick a style, any installed font (the list
