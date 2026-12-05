@@ -139,6 +139,18 @@ waits up to `--settle` more (40) for a picture that moves, records `--seconds`
 (35), and closes it with its exit key. Play statistics are put back after every
 game.
 
+With `--screenshots`, `--settle` waits instead for a picture that isn't black
+or nearly black. A still needn't move, and many title screens stand still, so a
+game that shows a picture by the end of `--wait` isn't held up. A still that is
+nearly black even when `--settle` runs out (less than 0.5% of it lit: a few
+letters on black) isn't saved: "the picture was nearly black". A game's own
+screen of a few words on black (about 1% lit), or a handheld's LCD or LEDs on
+black, is more than that, so it is kept. `--settle 0` takes the still at once,
+whatever it shows, except a black one. The plan's time counts none of
+`--settle` for stills, since hardly any game is still dark after its wait. A
+loader, notice or test screen that shows a picture can't be told from the game:
+give such games a longer `--wait`.
+
 Before it starts:
 
 - It picks the games with no video, those with nothing at all first. A still

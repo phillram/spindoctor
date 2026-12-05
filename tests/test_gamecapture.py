@@ -122,6 +122,9 @@ class FakeTools:
         out.write_bytes(b"still")
         return out
 
+    def still_lit(self, take, crop=None):
+        return 0.3      # a lit picture
+
 
 class FakeSound:
     made: list = []

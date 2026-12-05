@@ -627,6 +627,40 @@ def still_command(ffmpeg: str, take: Path, out: Path, *, crop=None,
             "-vf", ",".join(filters), "-frames:v", "1", "-update", "1", str(out)]
 
 
+# A still is nearly black when less than this share of it is lit: at 160x120,
+# fewer than 96 pixels with a colour brighter than LIT, so a few letters on
+# black.  Only that: a game's own screen can be a few words on black (1% lit),
+# and a handheld's LCD or LEDs on black more, so neither is refused.
+NEARLY_BLACK = 0.005
+LOOK_SIZE = (160, 120)
+
+
+def lit_share(pixels: bytes, channels: int = 3, lit: int = LIT) -> float:
+    """The share of the pixels of *pixels* (*channels* bytes each: RGB, or
+    BGRA with 4, whose last byte is ignored) with a colour brighter than *lit*.
+    The brightest colour, not the brightness: a blue screen is lit."""
+    n = len(pixels) // channels
+    if not n:
+        return 0.0
+    count = 0
+    for i in range(0, n * channels, channels):
+        if pixels[i] > lit or pixels[i + 1] > lit or pixels[i + 2] > lit:
+            count += 1
+    return count / n
+
+
+def still_look_command(ffmpeg: str, take: Path, out: Path, *, crop=None,
+                       size: tuple[int, int] = LOOK_SIZE) -> list[str]:
+    """The frame :func:`still_command` picks, cut the same way, small, as raw
+    RGB: what :func:`lit_share` judges a still on."""
+    filters = ["thumbnail=300"]
+    if crop:
+        filters.append("crop={}:{}:{}:{}".format(*crop))
+    filters += [f"scale={size[0]}:{size[1]}:flags=area", "format=rgb24"]
+    return [ffmpeg, "-y", "-hide_banner", "-nostdin", "-loglevel", "error", "-i", str(take),
+            "-vf", ",".join(filters), "-frames:v", "1", "-f", "rawvideo", str(out)]
+
+
 def card_clip_command(ffmpeg: str, card: Path, out: Path,
                       seconds: int = PLACEHOLDER_SECONDS) -> list[str]:
     """A still card as an MP4.  No B-frames: with a picture that never changes
@@ -880,6 +914,22 @@ class Tools:
 
     def make_still(self, take: Path, out: Path, **kwargs) -> Path:
         return self._make(still_command(self.ffmpeg, take, out, **kwargs), out, 120)
+
+    def still_lit(self, take: Path, crop=None) -> Optional[float]:
+        """How much of the still :meth:`make_still` makes of *take* with *crop*
+        is lit (:func:`lit_share`); None when ffmpeg can't say."""
+        look = take.with_name(take.stem + ".look.rgb")
+        try:
+            done = self._run(still_look_command(self.ffmpeg, take, look, crop=crop), 120)
+            data = look.read_bytes() if done.returncode == 0 else b""
+        except (ClipError, OSError):
+            data = b""
+        try:
+            look.unlink()
+        except OSError:
+            pass
+        w, h = LOOK_SIZE
+        return lit_share(data) if len(data) == w * h * 3 else None
 
     def make_card_clip(self, card: Path, out: Path) -> Path:
         return self._make(card_clip_command(self.ffmpeg, card, out), out, 60)
