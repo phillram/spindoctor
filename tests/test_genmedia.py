@@ -46,6 +46,12 @@ def home(tmp_path, monkeypatch):
     return folder
 
 
+#: How an MP4 video and a PNG picture start.  generate-media reads the first
+#: bytes of media files (spindoctor.mediafiles), so the stand-ins here do too.
+MP4 = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2"
+PNG = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
+
+
 class FakeTools:
     """clips.Tools that writes a few bytes instead of running ffmpeg."""
 
@@ -56,7 +62,7 @@ class FakeTools:
         assert card.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
         self.made.append(out.name)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(b"clip of " + out.stem.encode())
+        out.write_bytes(MP4 + b"clip of " + out.stem.encode())
         return out
 
     make_card_flv = make_card_clip
@@ -67,7 +73,7 @@ class FakeTools:
         self.starts = getattr(self, "starts", []) + [start]
         self.sizes = getattr(self, "sizes", []) + [size]
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(b"montage of " + b", ".join(c.stem.encode() for c in clips))
+        out.write_bytes(MP4 + b"montage of " + b", ".join(c.stem.encode() for c in clips))
         return out
 
 
@@ -77,7 +83,7 @@ def _png(path: Path, size=(400, 175)) -> Path:
     return path
 
 
-def _file(path: Path, data: bytes = b"real media") -> Path:
+def _file(path: Path, data: bytes = MP4 + b"real media") -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
     return path
@@ -182,7 +188,8 @@ def test_ignored_games_and_broken_databases(cabinet):
 
 def test_an_empty_file_is_not_media(cabinet):
     _file(cabinet.media_dir / "NES" / "Video" / "Charlie.mp4", b"")
-    assert _by_name(_state(cabinet))["Charlie"].video == "no"
+    game = _by_name(_state(cabinet))["Charlie"]
+    assert game.video == "broken" and game.broken["video"] == ("Charlie.mp4", "empty (0 bytes)")
 
 
 def test_resolve_wheels(cabinet):
@@ -355,14 +362,14 @@ def test_put_in_fills_empty_places_and_undo_empties_them(cabinet):
 def test_put_in_never_replaces_real_media(cabinet):
     stage = _draw(cabinet)
     folder = cabinet.media_dir / "NES" / "Images" / "Wheel"
-    logo = _file(folder / "Charlie.png", b"a logo added meanwhile")
+    logo = _file(folder / "Charlie.png", PNG + b"a logo added meanwhile")
     plan = genmedia.plan_put_in(cabinet, stage)
     assert {p.item.game: p.action for p in plan} == {"Bravo": "new", "Charlie": "skip", "Delta": "new"}
     # Even a plan made before the logo came leaves it alone.
     for p in plan:
         p.action = "new"
     result = genmedia.put_in(cabinet, stage, plan)
-    assert logo.read_bytes() == b"a logo added meanwhile"
+    assert logo.read_bytes() == PNG + b"a logo added meanwhile"
     assert len(result.imported) == 2 and "exists" in result.skipped[0][1]
 
 
@@ -609,7 +616,7 @@ def _recorded(cfg, game="Charlie", media="still", ext=".png"):
     state = _by_name(_state(cfg))[game]
     stage = _stage(cfg, "recordings")
     stage.add(stage.new_item("NES", game, state.title, media, "recorded", state.stem, ext),
-              data=b"recorded from the game")
+              data=(MP4 if ext == ".mp4" else PNG) + b"recorded from the game")
     stage.finish()
     return stage
 
@@ -645,7 +652,7 @@ def test_the_frontend_clip_is_replaced_and_undone(cabinet):
     plan = genmedia.plan_put_in(cabinet, stage)
     assert [(p.target, p.action) for p in plan] == [(old, "replace")]
     genmedia.put_in(cabinet, stage, plan)
-    assert old.read_bytes().startswith(b"clip of")
+    assert old.read_bytes().startswith(MP4 + b"clip of")
     assert not placeholders.is_placeholder(old)  # HyperSpin's own file, not a game's
     assert genmedia.undo_put_in()[1]["errors"] == []
     assert old.read_bytes() == b"television snow"
@@ -774,7 +781,7 @@ def test_a_run_says_how_many_drawn_titles_it_leaves(cabinet):
 
 def _videos(cfg, *names, system="NES"):
     for name in names:
-        _file(cfg.media_dir / system / "Video" / f"{name}.mp4", b"a recorded clip of " + name.encode())
+        _file(cfg.media_dir / system / "Video" / f"{name}.mp4", MP4 + b"a recorded clip of " + name.encode())
 
 
 def test_menu_video_picks_the_wheels_own_clips(cabinet):
@@ -782,7 +789,7 @@ def test_menu_video_picks_the_wheels_own_clips(cabinet):
     job = genmedia.plan_menu_video(menu, _state(cabinet))
     assert not job.why and [p.name for p in job.clips] == ["Alpha.mp4"]      # one is enough; Bravo's is a still
     _videos(cabinet, "Charlie", "Echo")         # Echo is switched off: not on the wheel
-    _file(cabinet.media_dir / "NES" / "Video" / "Delta.png", b"a still")
+    _file(cabinet.media_dir / "NES" / "Video" / "Delta.png", PNG + b"a still")
     job = genmedia.plan_menu_video(menu, _state(cabinet))
     assert [p.name for p in job.clips] == ["Alpha.mp4", "Charlie.mp4"] and job.titles == ["Alpha", "Charlie"]
     job = genmedia.plan_menu_video(menu, _state(cabinet), games=["char*", "alpha", "nothing"])
@@ -812,7 +819,7 @@ def test_menu_video_command(cabinet, monkeypatch):
     out = _run("menu-video", "-s", "NES", "--seconds", "5", "--put-in", "--apply").output
     assert "1 file(s) made" in out and "1 file(s) put in" in out and tools.montages == [(["Alpha.mp4", "Charlie.mp4"], 5.0)]
     video = cabinet.media_dir / "Main Menu" / "Video" / "NES.mp4"
-    assert video.read_bytes() == b"montage of Alpha, Charlie"
+    assert video.read_bytes() == MP4 + b"montage of Alpha, Charlie"
     assert "has a video for it already" in _run("menu-video", "-s", "NES").output
     every = _run("menu-video", "--all").output
     assert "NES" not in every and "Hidden: not made: none of its games have a video" in every   # quietly skipped

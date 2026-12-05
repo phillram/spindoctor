@@ -8039,6 +8039,15 @@ def _gen_states(config: Config, systems, all_systems: bool) -> list:
     return [genmedia.wheel_state(config, w) for w in wheels]
 
 
+def _gen_bad_video(game) -> str:
+    """For a game whose video place holds a file with no video or picture in
+    it, that file and what it holds (marked up), else ""."""
+    if game is None or game.video != "broken":
+        return ""
+    name, holds = game.broken["video"]
+    return f"  [yellow]{escape(name)} there holds no video or picture ({escape(holds)})[/yellow]"
+
+
 def _print_record_error(result) -> None:
     """Warn when an import went on although its undo record couldn't be saved."""
     if result is not None and result.record_error:
@@ -8129,6 +8138,8 @@ def generate_media_list(systems, all_systems, games, details, as_json, csv_path)
     Wheel picture: none, or only a title SpinDoctor drew.
     Video:         none, only a still picture, only a placeholder, or the
                    parent game's (which HyperSpin plays, so it isn't missing).
+    Bad:           a file is there but holds no picture or video (empty,
+                   or text such as a scraper's NOMEDIA): it shows nothing.
     Hidden:        not on the wheel, because it lists only games with a picture.
 
     Places with a file made and waiting in staging (not put in yet) are
@@ -8148,23 +8159,32 @@ def generate_media_list(systems, all_systems, games, details, as_json, csv_path)
             return ""
         return staged.get((g.system.lower(), g.name.lower(), slot), "")
 
+    def bad_files(g) -> str:
+        """The files *g* has that hold no picture or video, and what they hold."""
+        return "; ".join(f"{name}: {holds}" for name, holds in g.broken.values())
+
     if csv_path:
-        _write_dict_csv(Path(csv_path), ["system", "name", "title", "wheel", "video", "hidden", "waiting"],
+        _write_dict_csv(Path(csv_path), ["system", "name", "title", "wheel", "video", "hidden", "waiting",
+                                         "bad_files"],
                         [{"system": g.system, "name": g.name, "title": g.title, "wheel": g.wheel,
                           "video": g.video, "hidden": g.hidden,
-                          "waiting": " ".join(s for s in ("wheel", "video") if waiting(g, s))} for g in lacking])
+                          "waiting": " ".join(s for s in ("wheel", "video") if waiting(g, s)),
+                          "bad_files": bad_files(g)} for g in lacking])
     if as_json:
         click.echo(json.dumps([{
             "system": s.system, "problem": s.problem, "video_problem": s.video_problem,
             "wheels_only": s.wheels_only,
             "games": [{"name": g.name, "title": g.title, "wheel": g.wheel, "video": g.video,
-                       "hidden": g.hidden, "waiting": {"wheel": waiting(g, "wheel"), "video": waiting(g, "video")}}
+                       "hidden": g.hidden, "waiting": {"wheel": waiting(g, "wheel"), "video": waiting(g, "video")},
+                       "bad_files": {slot: {"file": name, "holds": holds}
+                                     for slot, (name, holds) in g.broken.items()}}
                       for g in genmedia.matching(s.games, games)],
         } for s in states], indent=2))
         return
-    heads = ("Games", "No pic", "Hidden", "Drawn", "No video", "Still", "Placeh.")
+    heads = ("Games", "No pic", "Hidden", "Drawn", "No video", "Still", "Placeh.", "Bad pic", "Bad video")
     counted = [[len(s.games), s.count(wheel="no"), s.hidden, s.count(wheel="drawn"),
-                s.count(video="no"), s.count(video="still"), s.count(video="placeholder")] for s in states]
+                s.count(video="no"), s.count(video="still"), s.count(video="placeholder"),
+                s.count(wheel="broken"), s.count(video="broken")] for s in states]
     total = [sum(column) for column in zip(*counted)]
     # What no wheel has needs no column, and fixed columns fit a narrow window.
     shown = [i for i, n in enumerate(total) if n or i in (0, 1, 4)]
@@ -8185,6 +8205,9 @@ def generate_media_list(systems, all_systems, games, details, as_json, csv_path)
         line("Total", [f"{total[i]:,}" for i in shown], "bold")
     console.print("[dim]No pic: no wheel picture. Hidden: not on the wheel because of that. "
                   "Still: a picture instead of a video.[/dim]")
+    if total[7] or total[8]:
+        console.print("[dim]Bad: a file is there that holds no picture or video (empty, or text such as "
+                      "NOMEDIA), so HyperSpin shows nothing; --details names it, and put-in replaces it.[/dim]")
     if complete:
         console.print(f"[dim]{complete} wheel(s) are missing nothing.[/dim]")
     pictures = sum(1 for g in lacking if waiting(g, "wheel"))
@@ -8201,10 +8224,12 @@ def generate_media_list(systems, all_systems, games, details, as_json, csv_path)
         said = {"no": "none", "drawn": "drawn", "still": "still only", "placeholder": "placeholder"}
         for g in lacking:
             parts = []
-            if g.wheel != "yes":
-                parts.append(f"wheel picture: {said[g.wheel]}")
-            if g.video not in ("yes", "parent"):
-                parts.append(f"video: {said[g.video]}")
+            for slot, what, state in (("wheel", "wheel picture", g.wheel), ("video", "video", g.video)):
+                if state == "broken":
+                    name, holds = g.broken[slot]
+                    parts.append(f"{what}: {name} holds none ({holds})")
+                elif state not in ("yes", "parent"):
+                    parts.append(f"{what}: {said[state]}")
             if g.hidden:
                 parts.append("hidden")
             ready = [what for slot, what in (("wheel", "wheel picture"), ("video", "video")) if waiting(g, slot)]
@@ -8470,8 +8495,12 @@ def generate_media_record(systems, games, count, seconds, wait, settle, minutes,
             console.print(f"[dim]{n} game{'' if n == 1 else 's'} that only {'has' if n == 1 else 'have'} "
                           f"a still {'is' if n == 1 else 'are'} left out (--skip-stills).[/dim]")
         for g in plan.plan.games if verbose or len(plan.plan.games) <= 20 else ():
-            why = f"  [red]{escape(g.reason)}[/red]" if g.reason else ""
+            why = f"  [red]{escape(g.reason)}[/red]" if g.reason else _gen_bad_video(plan.states.get((g.system, g.game)))
             console.print(f"  {escape(g.system)} > {escape(g.description or g.game)}{why}")
+        bad = sum(1 for s in plan.states.values() if s.video == "broken")
+        if bad:
+            console.print(f"{bad} of them {'has' if bad == 1 else 'have'} a file where the video goes that holds "
+                          "no video or picture, so HyperSpin shows nothing; put-in replaces it (kept for undo).")
         if plan.not_games:
             from .not_games import not_a_game
 

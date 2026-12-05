@@ -6515,6 +6515,96 @@ def check_idle_tour(config: Config) -> Check:
     return parent
 
 
+#: How many files a wheel's Media file contents row names.
+_BAD_MEDIA_SHOWN = 10
+
+
+def check_media_file_contents(config: Config) -> Check:
+    """Media files named as a video or picture that hold neither.
+
+    HyperSpin goes by a file's name: ``Media\\<System>\\Video\\<game>.mp4``
+    is the game's video, whatever is in it.  Scrapers leave files there that
+    hold nothing it can show: an empty file, a few bytes, or text such as
+    ``NOMEDIA`` where a site had no video.  HyperSpin then shows nothing
+    (no video, a blank picture), while every check by file name counts the
+    media as there.
+
+    Reads the first bytes (:mod:`spindoctor.mediafiles`) of every video and
+    picture in each ``Media\\<folder>\\Video`` and
+    ``Media\\<folder>\\Images\\<folder>``, the Main Menu's and Frontend's
+    included.  One WARN row per folder of ``Media`` with such files, naming
+    each (where, file, what it holds).  Files of another kind of the same
+    sort (an MP4 video named ``.flv``, a JPEG picture named ``.png``) show, as
+    HyperSpin's Flash player goes by what a file holds: they're only counted,
+    in one INFO row.  Diagnosis only.
+    """
+    from . import mediafiles
+
+    name = "Media file contents"
+    if not config.hyperspin_dir or not Path(config.hyperspin_dir).is_dir():
+        return Check(name=name, status=Status.INFO, detail="hyperspin_dir not configured; skipping")
+    media = Path(config.media_dir)
+
+    def subfolders(folder: Path) -> list[Path]:
+        try:
+            with os.scandir(folder) as it:
+                return sorted((Path(e.path) for e in it if e.is_dir()), key=lambda p: p.name.lower())
+        except OSError:
+            return []
+
+    read = 0
+    bad: dict[str, list[str]] = {}
+    other: dict[tuple[str, str], list[str]] = {}    # (folder, note) -> wheel\file
+    for wheel in subfolders(media):
+        for place in [wheel / "Video"] + subfolders(wheel / "Images"):
+            where = place.name if place.name == "Video" else f"Images\\{place.name}"
+            try:
+                with os.scandir(place) as it:
+                    files = sorted(((e.name, e.path, e.stat().st_size) for e in it
+                                    if os.path.splitext(e.name)[1].lower() in mediafiles.NAMED and e.is_file()),
+                                   key=lambda f: f[0].lower())
+            except OSError:
+                continue
+            for file_name, path, size in files:
+                read += 1
+                found = mediafiles.check_file(Path(path), size)
+                if found.problem:
+                    bad.setdefault(wheel.name, []).append(f"{where}\\{file_name}: {found.problem}")
+                elif found.note:
+                    other.setdefault((place.name, found.note), []).append(f"{wheel.name}\\{file_name}")
+    if not read:
+        return Check(name=name, status=Status.INFO, detail=f"no videos or pictures found under {media}")
+
+    parent = Check(name=name, status=Status.OK)
+    for wheel_name, files in bad.items():
+        shown = files[:_BAD_MEDIA_SHOWN]
+        more = len(files) - len(shown)
+        parent.children.append(Check(
+            name=wheel_name, status=Status.WARN,
+            detail=(f"{len(files)} file{'s' if len(files) != 1 else ''} with no picture or video in "
+                    f"{'it' if len(files) == 1 else 'them'}: " + "; ".join(shown)
+                    + (f"; and {more} more" if more else "")),
+            fix=(f"move {'it' if len(files) == 1 else 'them'} out of {media / wheel_name}: the games then count as "
+                 "missing that media, and fetch-media, media-scan or generate-media can fill it "
+                 "(generate-media put-in and media-scan --apply also replace such a file, kept for undo)")))
+    if other:
+        total = sum(len(v) for v in other.values())
+        parts = [f"{len(v):,} in {folder} ({note}{', ' + v[0] if len(v) == 1 else ''})"
+                 for (folder, note), v in sorted(other.items(), key=lambda kv: -len(kv[1]))]
+        parent.children.append(Check(
+            name="Another kind than the name", status=Status.INFO,
+            detail=(f"{total:,} file{'s' if total != 1 else ''} named as another kind of picture or video, "
+                    "which HyperSpin shows all the same: " + "; ".join(parts))))
+    n = sum(len(v) for v in bad.values())
+    if n:
+        parent.status = Status.WARN
+        parent.detail = (f"{n} of {read:,} media files hold no picture or video, on {len(bad)} "
+                         f"wheel{'s' if len(bad) != 1 else ''}, so HyperSpin shows nothing there")
+    else:
+        parent.detail = f"each of {read:,} media files holds a picture or video"
+    return parent
+
+
 def check_orphan_media(config: Config) -> Check:
     """Report leftover media files with no matching game (disk bloat).
 
@@ -6612,6 +6702,7 @@ def run_health_checks(config: Config, fix: bool = False) -> HealthReport:
     _safe("SpinDoctor helpers", lambda: check_refresh_helpers(config))
     _safe("Idle tour", lambda: check_idle_tour(config))
     _safe("Orphan media", lambda: check_orphan_media(config))
+    _safe("Media file contents", lambda: check_media_file_contents(config))
     _safe("Metadata APIs", lambda: check_api_creds(config))
     _safe("Media folders", lambda: check_media_skeletons(config, fix, report.fixes_applied))
     return report

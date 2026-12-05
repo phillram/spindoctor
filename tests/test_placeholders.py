@@ -165,6 +165,6 @@ def test_an_import_replaces_a_placeholder_and_undo_puts_it_back(tmp_path):
     assert media_scan.undo_import(result.manifest_path)["errors"] == []
     assert video.read_bytes() == before and placeholders.is_placeholder(video)
     # A second import of real media over real media still needs --overwrite.
-    video.write_bytes(b"somebody's video")
+    video.write_bytes(b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2 somebody's video")
     report = media_scan.match_to_database(found, "NES", cfg)
     assert [m.bucket for m in report.all()] == ["replacement"]
