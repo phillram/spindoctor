@@ -52,5 +52,34 @@ The first previews missing per-game theme zips. `--default` installs one
 `Themes/default.zip` fallback instead. Repeat with `--apply`; existing themes
 are never overwritten. Use the default option when one shared fallback suffices.
 
+HyperSpin stretches a theme's 1024×768 canvas to the screen, and with
+`forceaspect="both"` the video fills its `<video>` box. So each blank theme's
+box is sized to its video's shape on the screen: the largest box of that shape,
+centred. On a 1920×1080 screen a 4:3 video gets a 768×768 box (1440×1080 pixels,
+dark sides), a vertical arcade game's 3:4 one 432×768, and a 16:9 video the whole
+canvas. The screen is `[Resolution]` in HyperSpin's `Settings\Settings.ini`, or
+`--screen 1920x1080`. A frame at a TV's or monitor's own pixel grid (an arcade
+board's 320×224, a Commodore 64's 320×200, a Super Nintendo's 512×448, a DVD's
+720×480) counts as 4:3, as it was drawn for a 4:3 screen, except on handheld and
+other own-screen wheels (Game Boy, DS, N-Gage, Vectrex …), whose videos keep
+their own shape. The `default.zip` box takes the shape most of the wheel's videos
+and stills share (25 read); games of another shape can get their own theme with
+`theme-fill` without `--default`. When the screen isn't known, or a video's size
+can't be read (AVI, MKV), the box fills the canvas as before.
+
+Main Menu entries work the same way (`theme-fill --system "Main Menu"`), each by
+its own wheel's video, so a 640×480 Main Menu video from `generate-media
+menu-video` plays 4:3 with dark sides and needs no 16:9 remake for this theme.
+
+Blank themes from older builds fill the whole canvas, so on a 16:9 screen they
+play 4:3 videos a third too wide. `--refit` sizes their box again (and that of
+any blank theme whose video changed shape since), and touches no other theme:
+
+```text
+spindoctor theme-fill --all --refit
+spindoctor theme-fill --all --refit --apply
+spindoctor theme-fill --all --default --refit --apply
+```
+
 See [wheel setup](standalone-tools.md), [cabinet formats](cabinet-architecture-reference.md)
 and [troubleshooting](troubleshooting.md#media-and-wheels).

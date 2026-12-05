@@ -1,4 +1,4 @@
-"""Windows calls for ``spindoctor test``: processes, windows, keys and the screen.
+"""Windows calls for ``spindoctor test``: processes, windows, keys, the mouse and the screen.
 
 Thin ctypes wrappers with no test policy; :mod:`spindoctor.gametest` decides
 what the results mean.  ``ctypes.wintypes`` is imported inside the functions,
@@ -117,6 +117,16 @@ def _user32():
         lib.GetClassNameW.restype = ctypes.c_int
         lib.GetWindowRect.argtypes = [w.HWND, ctypes.POINTER(w.RECT)]
         lib.GetWindowRect.restype = w.BOOL
+        lib.GetClientRect.argtypes = [w.HWND, ctypes.POINTER(w.RECT)]
+        lib.GetClientRect.restype = w.BOOL
+        lib.ClientToScreen.argtypes = [w.HWND, ctypes.POINTER(w.POINT)]
+        lib.ClientToScreen.restype = w.BOOL
+        lib.GetCursorPos.argtypes = [ctypes.POINTER(w.POINT)]
+        lib.GetCursorPos.restype = w.BOOL
+        lib.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+        lib.SetCursorPos.restype = w.BOOL
+        lib.SendInput.argtypes = [w.UINT, ctypes.c_void_p, ctypes.c_int]
+        lib.SendInput.restype = w.UINT
         lib.GetForegroundWindow.argtypes = []
         lib.GetForegroundWindow.restype = w.HWND
         lib.SetForegroundWindow.argtypes = [w.HWND]
@@ -500,25 +510,8 @@ def type_keys(vks: list[int]) -> None:
     up back to back, as .NET's ``SendKeys`` does.  HyperSpin reacts to keys
     sent this way, not to the held raw events :func:`press_keys` sends games."""
     _require()
-    import ctypes
-    from ctypes import wintypes as w
-
-    class KEYBDINPUT(ctypes.Structure):
-        _fields_ = [("wVk", w.WORD), ("wScan", w.WORD), ("dwFlags", w.DWORD),
-                    ("time", w.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
-
-    class MOUSEINPUT(ctypes.Structure):  # the union's largest member, for its size
-        _fields_ = [("dx", w.LONG), ("dy", w.LONG), ("mouseData", w.DWORD), ("dwFlags", w.DWORD),
-                    ("time", w.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
-
-    class _U(ctypes.Union):
-        _fields_ = [("ki", KEYBDINPUT), ("mi", MOUSEINPUT)]
-
-    class INPUT(ctypes.Structure):
-        _fields_ = [("type", w.DWORD), ("u", _U)]
-
     u = _user32()
-    events = (INPUT * (2 * len(vks)))()
+    events = (_input_type() * (2 * len(vks)))()
     for i, vk in enumerate(vks):
         for j, flags in enumerate((0, 2)):  # down, then KEYEVENTF_KEYUP
             e = events[2 * i + j]
@@ -526,10 +519,40 @@ def type_keys(vks: list[int]) -> None:
             e.u.ki.wVk = vk
             e.u.ki.wScan = u.MapVirtualKeyW(vk, 0) & 0xFFFF
             e.u.ki.dwFlags = flags
-    send = ctypes.WinDLL("user32", use_last_error=True).SendInput
-    send.argtypes = [w.UINT, ctypes.c_void_p, ctypes.c_int]
-    send.restype = w.UINT
-    send(len(events), ctypes.addressof(events), ctypes.sizeof(INPUT))
+    _send_input(events)
+
+
+def _input_type():
+    """ctypes' ``INPUT`` for ``SendInput``: a key or a mouse event.  Made once."""
+    cls = _LIBS.get("INPUT")
+    if cls is None:
+        import ctypes
+        from ctypes import wintypes as w
+
+        class KEYBDINPUT(ctypes.Structure):
+            _fields_ = [("wVk", w.WORD), ("wScan", w.WORD), ("dwFlags", w.DWORD),
+                        ("time", w.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+        class MOUSEINPUT(ctypes.Structure):  # also the union's largest member, for its size
+            _fields_ = [("dx", w.LONG), ("dy", w.LONG), ("mouseData", w.DWORD), ("dwFlags", w.DWORD),
+                        ("time", w.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+        class _U(ctypes.Union):
+            _fields_ = [("ki", KEYBDINPUT), ("mi", MOUSEINPUT)]
+
+        class INPUT(ctypes.Structure):
+            _fields_ = [("type", w.DWORD), ("u", _U)]
+
+        cls = _LIBS["INPUT"] = INPUT
+    return cls
+
+
+def _send_input(events) -> int:
+    """Hand *events* (an array of :func:`_input_type`) to ``SendInput``: how
+    many Windows took."""
+    import ctypes
+
+    return int(_user32().SendInput(len(events), ctypes.addressof(events), ctypes.sizeof(_input_type())))
 
 
 def close_window(hwnd: int) -> None:
@@ -541,6 +564,101 @@ def close_window(hwnd: int) -> None:
     post.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
     post.restype = w.BOOL
     post(hwnd, 0x0010, 0, 0)
+
+
+# ─── the mouse ────────────────────────────────────────────────────────────────
+
+_MOUSE_AT = 0x0001 | 0x4000 | 0x8000  # MOUSEEVENTF_MOVE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_ABSOLUTE
+_BUTTON = {False: (0x0002, 0x0004), True: (0x0008, 0x0010)}  # (down, up): LEFTDOWN/UP, RIGHTDOWN/UP
+
+
+def client_rect(hwnd: int) -> Optional[tuple[int, int, int, int]]:
+    """``(left, top, width, height)`` on the screen of the inside of *hwnd*
+    (its client area: no frame or title bar), None when it is gone or empty."""
+    _require()
+    import ctypes
+    from ctypes import wintypes as w
+
+    if not hwnd:
+        return None
+    u = _user32()
+    r = w.RECT()
+    corner = w.POINT(0, 0)
+    if not u.GetClientRect(hwnd, ctypes.byref(r)) or not u.ClientToScreen(hwnd, ctypes.byref(corner)):
+        return None
+    width, height = r.right - r.left, r.bottom - r.top
+    return (corner.x, corner.y, width, height) if width > 0 and height > 0 else None
+
+
+def desktop_rect() -> tuple[int, int, int, int]:
+    """``(left, top, width, height)`` of the whole desktop, every monitor."""
+    _require()
+    u = _user32()
+    # SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN
+    return u.GetSystemMetrics(76), u.GetSystemMetrics(77), u.GetSystemMetrics(78), u.GetSystemMetrics(79)
+
+
+def absolute_xy(x: int, y: int, desktop: tuple[int, int, int, int]) -> tuple[int, int]:
+    """Screen pixel *x*, *y* as ``SendInput``'s absolute mouse coordinates on
+    *desktop* (:func:`desktop_rect`): 0 to 65535 across and down.  Aimed at
+    the middle of the pixel, so Windows' rounding back lands on it."""
+    left, top, width, height = desktop
+
+    def scale(value: int, start: int, size: int) -> int:
+        if size <= 0:
+            return 0
+        return max(0, min(65535, int((value - start + 0.5) * 65536 / size)))
+
+    return scale(x, left, width), scale(y, top, height)
+
+
+def click_steps(hold_ms: int, right: bool = False) -> list[tuple[int, float]]:
+    """A click's mouse events, as ``(dwFlags, seconds to wait after it)``:
+    move there, the button down, held *hold_ms* (at least 60), and up."""
+    down, up = _BUTTON[bool(right)]
+    return [(_MOUSE_AT, 0.05), (_MOUSE_AT | down, max(60, hold_ms) / 1000.0), (_MOUSE_AT | up, 0.05)]
+
+
+def cursor_pos() -> Optional[tuple[int, int]]:
+    """Where the mouse pointer is, None when Windows won't say."""
+    _require()
+    import ctypes
+    from ctypes import wintypes as w
+
+    p = w.POINT()
+    return (p.x, p.y) if _user32().GetCursorPos(ctypes.byref(p)) else None
+
+
+def set_cursor_pos(x: int, y: int) -> None:
+    """Put the mouse pointer on screen pixel *x*, *y*; clicks nothing."""
+    _require()
+    _user32().SetCursorPos(x, y)
+
+
+def _send_mouse(dx: int, dy: int, flags: int) -> int:
+    """One mouse event at absolute *dx*, *dy* (:func:`absolute_xy`)."""
+    events = (_input_type() * 1)()
+    events[0].type = 0  # INPUT_MOUSE
+    events[0].u.mi.dx, events[0].u.mi.dy, events[0].u.mi.dwFlags = dx, dy, flags
+    return _send_input(events)
+
+
+def click(x: int, y: int, hold_ms: int, right: bool = False) -> None:
+    """Click screen pixel *x*, *y* the way a mouse would (a stylus tap, in an
+    emulator that takes the mouse for a touch screen): move the pointer
+    there, press the left button (or the right), hold it *hold_ms*, let go,
+    then put the pointer back where it was.
+
+    ``SendInput`` events come without a device handle, so the run's own
+    input watcher (:func:`raw_input_source`) doesn't take them for a person."""
+    _require()
+    back = cursor_pos()
+    dx, dy = absolute_xy(x, y, desktop_rect())
+    for flags, pause in click_steps(hold_ms, right):
+        _send_mouse(dx, dy, flags)
+        time.sleep(pause)
+    if back is not None:
+        set_cursor_pos(*back)
 
 
 # ─── screen capture ───────────────────────────────────────────────────────────

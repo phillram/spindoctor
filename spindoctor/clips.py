@@ -46,16 +46,22 @@ def _even(n: float) -> int:
     return max(2, int(n) // 2 * 2)
 
 
+def tv_shape(width: float, height: float) -> Optional[float]:
+    """4:3 or 16:9 when *width* x *height* is within 3% of it, else None."""
+    if width <= 0 or height <= 0:
+        return None
+    return next((shape for shape in (4 / 3, 16 / 9) if abs(width / height / shape - 1) <= 0.03), None)
+
+
 def fit_size(width: int, height: int, box: tuple[int, int] = CLIP_SIZE) -> tuple[int, int]:
     """*width* x *height* scaled to fit inside *box*, with even sides.  A
     picture within 3% of 4:3 or 16:9 (a crop a few lines off) gets exactly
     that shape, as the wheel's other videos have."""
     if width <= 0 or height <= 0:
         return box
-    for shape in (4 / 3, 16 / 9):
-        if abs(width / height / shape - 1) <= 0.03:
-            width, height = shape, 1.0
-            break
+    shape = tv_shape(width, height)
+    if shape:
+        width, height = shape, 1.0
     scale = min(box[0] / width, box[1] / height)
     return (min(box[0], max(2, round(width * scale / 2) * 2)),
             min(box[1], max(2, round(height * scale / 2) * 2)))
@@ -194,12 +200,73 @@ def plausible_crop(w: int, h: int, width: int, height: int) -> bool:
     arcade game, a handheld's portrait screen) is narrow, and its own edges
     often stay dark (an unlit score), so at least 60% of the height and 5% of
     the width is a real picture; likewise a wide, short one.  Anything else
-    under 40% of a side is taken for a dark scene, and the whole frame is kept."""
+    under 40% of a side is taken for a dark scene, and the whole frame is kept.
+    Where the picture sits is judged after this (:func:`centred_crop`)."""
     if not width or not height or w <= 0 or h <= 0:
         return False
     if w >= width * 0.4 and h >= height * 0.4:
         return True
     return (h >= height * 0.6 and w >= width * 0.05) or (w >= width * 0.6 and h >= height * 0.05)
+
+
+# Where the picture sits.  A picture scaled to fit the screen is in the middle
+# of it, so the black bars round it are the same on both sides, and only one
+# way (left and right, or above and below).  A dark band wider on one side is
+# the game's own picture, dark all through the take: a dark scene whose only
+# lit part was a score bar at the top, a score that never lit up.
+EVEN_BARS = 0.02        # bars no further apart than this share of the side (or 8 pixels, rounding) are the same
+THIN_BAR = 0.05         # a bar no wider than this share of the side: the picture fills the take that way
+# Whole screens: 4:3, a vertical 3:4, 16:9, and two 4:3 screens side by side.
+SCREEN_SHAPES = (4 / 3, 3 / 4, 16 / 9, 8 / 3)
+
+
+def _whole_screen(w: int, h: int) -> bool:
+    return w > 0 and h > 0 and any(abs(w / h / shape - 1) <= 0.03 for shape in SCREEN_SHAPES)
+
+
+def centred_crop(crop: tuple[int, int, int, int], width: int,
+                 height: int) -> Optional[tuple[int, int, int, int]]:
+    """The part of a *width* x *height* take to keep, from *crop* (``width,
+    height, x, y`` of what lit up: :func:`crop_from_max_frame`, or
+    cropdetect's), dropping only bars that scaling the picture left.
+
+    Each way (left and right, above and below), bars the same on both sides
+    (:data:`EVEN_BARS`) go, as found.  Where they aren't, the wider one is the
+    game's own picture, dark all through the take, so that way keeps
+    everything: a dark scene whose lit part was a strip at the top, or off to
+    one side, keeps the whole frame rather than becoming that strip.  The
+    narrower bar alone goes, from both sides, only when the picture fills the
+    take the other way (bars of :data:`THIN_BAR` at most there: a picture
+    scaled to fit has bars one way only) and what is left is a whole screen
+    (:data:`SCREEN_SHAPES`, within 3%), with or without those thin bars: then
+    it is the screen's bar, and a game whose own edge stays dark on one side
+    loses only that.
+
+    None when that keeps everything, or when the part kept is too small to be
+    the game (:func:`plausible_crop`)."""
+    w, h, x, y = crop
+    ways = [(x, width - x - w, width), (y, height - y - h, height)]
+    if not width or not height or w <= 0 or h <= 0 or min(min(a, b) for a, b, _side in ways) < 0:
+        return None
+    uneven = [abs(a - b) > max(8, EVEN_BARS * side) for a, b, side in ways]
+    kept = [(0, side) if odd else (a, side - b) for odd, (a, b, side) in zip(uneven, ways)]
+    for i, (a, b, side) in enumerate(ways):
+        bar = min(a, b) // 2 * 2
+        other_a, other_b, other_side = ways[1 - i]
+        if not uneven[i] or not bar or min(other_a, other_b) > THIN_BAR * other_side:
+            continue
+        trial = list(kept)
+        trial[i] = (bar, side - bar)
+        sizes = [end - start for start, end in trial]
+        filled = list(sizes)
+        filled[1 - i] = other_side
+        if _whole_screen(*sizes) or _whole_screen(*filled):
+            kept = trial
+    (left, right), (top, bottom) = kept
+    w, h = _even(right - left), _even(bottom - top)
+    if (w >= width - 8 and h >= height - 8) or not plausible_crop(w, h, width, height):
+        return None
+    return w, h, left, top
 
 
 # The brightest picture of a take, a few frames a second (``lagfun`` with no
@@ -242,11 +309,118 @@ def content_box(width: int, height: int, pixels: bytes, lit: int = LIT,
     return xs[0], ys[0], xs[-1] + 1, ys[-1] + 1
 
 
-def crop_from_max_frame(data: bytes, width: int, height: int) -> Optional[tuple[int, int, int, int]]:
+# A still border: lit, but the same all through the take, like the console
+# bezel RetroArch can draw down both sides of a 4:3 game on a wide screen.  The
+# take's darkest picture (``negate,lagfun,negate``: each pixel's darkest value)
+# beside its brightest tells which pixels ever changed.
+STILL = 16                  # brightest and darkest no further apart than this (of 255): the pixel never changed
+BORDER = 0.02               # a still border is at least this share of the picture's width (height) on each side
+# What a bezel frames is a game: at least this share of it changed (a game
+# playing), or no more than that share is lit and still (a black or dark game).
+# A handheld's artwork round its LCD, kept by mistake, is mostly lit and still.
+GAME_CHANGED = 0.25
+GAME_LIT_STILL = 0.05
+
+
+def _tally(width: int, brightest: bytes, darkest: bytes,
+           box: tuple[int, int, int, int]) -> tuple[list[int], list[int], list[int], list[int]]:
+    """For each column and each row of *box*: how many of its pixels are lit
+    (brighter than :data:`LIT` at their brightest), and how many changed (their
+    brightest and darkest more than :data:`STILL` apart)."""
+    left, top, right, bottom = box
+    cols_lit, cols_moved = [0] * (right - left), [0] * (right - left)
+    rows_lit, rows_moved = [0] * (bottom - top), [0] * (bottom - top)
+    for j, y in enumerate(range(top, bottom)):
+        start = y * width
+        lit = moved = 0
+        for i, (hi, lo) in enumerate(zip(brightest[start + left:start + right], darkest[start + left:start + right])):
+            if hi > LIT:
+                cols_lit[i] += 1
+                lit += 1
+            if hi - lo > STILL:
+                cols_moved[i] += 1
+                moved += 1
+        rows_lit[j], rows_moved[j] = lit, moved
+    return cols_lit, cols_moved, rows_lit, rows_moved
+
+
+def _border(lit: list[int], moved: list[int], backwards: bool = False) -> int:
+    """How many lines from one end (the last, *backwards*) a still border takes:
+    up to its last lit line that never changed, before the first line that
+    changed or the middle.  Dark lines in it (an unlit stripe of the bezel, a
+    black game) don't end it."""
+    n = len(lit)
+    lines = range(n - 1, (n - 1) // 2, -1) if backwards else range(n // 2)
+    reach = 0
+    for k, i in enumerate(lines, 1):
+        if moved[i] >= LIT_PIXELS:
+            break
+        if lit[i] >= LIT_PIXELS:
+            reach = k
+    return reach
+
+
+def _like_a_game(width: int, brightest: bytes, darkest: bytes, box: tuple[int, int, int, int]) -> bool:
+    """Whether *box* changed or stayed dark as a game does (:data:`GAME_CHANGED`,
+    :data:`GAME_LIT_STILL`), rather than being mostly lit and still."""
+    left, top, right, bottom = box
+    changed = lit_still = 0
+    for y in range(top, bottom):
+        start = y * width
+        for hi, lo in zip(brightest[start + left:start + right], darkest[start + left:start + right]):
+            if hi - lo > STILL:
+                changed += 1
+            elif hi > LIT:
+                lit_still += 1
+    pixels = (right - left) * (bottom - top)
+    return pixels > 0 and (changed >= GAME_CHANGED * pixels or lit_still <= GAME_LIT_STILL * pixels)
+
+
+def still_border(width: int, height: int, brightest: bytes, darkest: bytes,
+                 box: tuple[int, int, int, int]) -> Optional[tuple[tuple[int, int, int, int], float]]:
+    """The part of *box* (``left, top, right, bottom`` of the lit picture, from
+    :func:`content_box`) inside a still border, and the shape it has (4:3 or
+    16:9); None when there is no such border.
+
+    The border must run down both sides, at least :data:`BORDER` of the width
+    each; a band above and below as well is dropped with it when what's left is
+    then that shape.  The game is taken to sit in the middle, so the narrower
+    side's band comes off both sides: a game's own score panel that never
+    changed on one side stays in.  And what's left must be within 3% of 4:3 or
+    16:9 (:func:`tv_shape`), the picture a bezel frames; otherwise nothing is
+    dropped, so a game whose own still edges happen to frame a moving middle
+    keeps them.  If that shape is only reached with the dark rows above and
+    below *box* (a black game under a bezel whose top is dark), they are kept.
+    Last, what's left must look like a game (:func:`_like_a_game`): a
+    handheld's artwork can frame a 4:3 part of itself as well."""
+    left, top, right, bottom = box
+    if right - left < 4 or bottom - top < 4 or len(brightest) < width * height or len(darkest) < width * height:
+        return None
+    cols_lit, cols_moved, _rows_lit, _rows_moved = _tally(width, brightest, darkest, box)
+    side = min(_border(cols_lit, cols_moved), _border(cols_lit, cols_moved, backwards=True))
+    if side < max(1, BORDER * (right - left)):
+        return None
+    sides = (left + side, top, right - side, bottom)
+    _cols_lit, _cols_moved, rows_lit, rows_moved = _tally(width, brightest, darkest, sides)
+    end = min(_border(rows_lit, rows_moved), _border(rows_lit, rows_moved, backwards=True))
+    kept = [sides, (left + side, 0, right - side, height)]
+    if end >= max(1, BORDER * (bottom - top)):
+        kept.insert(0, (left + side, top + end, right - side, bottom - end))
+    for part in kept:
+        shape = tv_shape(part[2] - part[0], part[3] - part[1])
+        if shape and _like_a_game(width, brightest, darkest, part):
+            return part, shape
+    return None
+
+
+def crop_from_max_frame(data: bytes, width: int, height: int,
+                        darkest: bytes = b"") -> Optional[tuple[int, int, int, int]]:
     """The crop (``width, height, x, y`` of the take) that drops the black bars
     around a take whose brightest picture is the PGM *data*; None when it keeps
     everything, when the picture is all black, or when what's lit is too small
-    to be the game (see :func:`plausible_crop`)."""
+    to be the game (see :func:`plausible_crop`).  With the take's darkest
+    picture (the PGM *darkest*), a still border (:func:`still_border`) goes
+    too, and the rest is cut to exactly its 4:3 or 16:9."""
     pgm = read_pgm(data)
     if pgm is None or not width or not height:
         return None
@@ -254,17 +428,28 @@ def crop_from_max_frame(data: bytes, width: int, height: int) -> Optional[tuple[
     box = content_box(pw, ph, pixels)
     if box is None:
         return None
-    sx, sy = width / pw, height / ph
+    shape = None
+    low = read_pgm(darkest) if darkest else None
+    if low is not None and low[:2] == (pw, ph):
+        inner = still_border(pw, ph, pixels, low[2], box)
+        if inner is not None:
+            box, shape = inner
     # Outward to whole, even take pixels: a small picture's edge pixel stands for a few of the take's.
-    left = max(0, int(box[0] * sx) // 2 * 2)
-    top = max(0, int(box[1] * sy) // 2 * 2)
-    right = min(width, -(-int(-(-box[2] * sx // 1)) // 2) * 2)
-    bottom = min(height, -(-int(-(-box[3] * sy // 1)) // 2) * 2)
+    # Whole-number sums, so an edge that falls on a take pixel isn't pushed out by a floating-point hair.
+    left = max(0, box[0] * width // pw // 2 * 2)
+    top = max(0, box[1] * height // ph // 2 * 2)
+    right = min(width, -(-box[2] * width // pw // 2) * 2)
+    bottom = min(height, -(-box[3] * height // ph // 2) * 2)
     w, h = _even(right - left), _even(bottom - top)
     if left + w > width:
         left = max(0, width - w)
     if top + h > height:
         top = max(0, height - h)
+    if shape:
+        # Inside a bezel: its exact shape, as tall as found and round the same middle.
+        middle = left + w / 2
+        w = min(_even(width), max(2, round(h * shape / 2) * 2))
+        left = max(0, min(width - w, int(middle - w / 2) // 2 * 2))
     if (w >= width - 8 and h >= height - 8) or not plausible_crop(w, h, width, height):
         return None
     return w, h, left, top
@@ -282,16 +467,15 @@ def gain_db(mean: Optional[float], peak: Optional[float]) -> float:
 
 
 def choose_crop(mode: str, a: Analysis) -> Optional[tuple[int, int, int, int]]:
-    """The part of a take to keep: ``auto`` drops black bars, ``4:3`` keeps the
-    4:3 middle, ``full`` keeps everything."""
+    """The part of a take to keep: ``auto`` drops black bars, only those the
+    same on both sides (:func:`centred_crop`), ``4:3`` keeps the 4:3 middle,
+    ``full`` keeps everything."""
     if not a.width or not a.height or mode == "full":
         return None
     if mode == "4:3":
         w = min(a.width, _even(a.height * 4 / 3))
         return None if w == a.width else (w, a.height, _even((a.width - w) / 2), 0)
-    if a.crop and (a.crop[0] < a.width - 8 or a.crop[1] < a.height - 8):
-        return a.crop
-    return None
+    return centred_crop(a.crop, a.width, a.height) if a.crop else None
 
 
 # ─── command lines (pure, so tests can read them) ─────────────────────────────
@@ -351,18 +535,38 @@ def probe_command(ffmpeg: str, method: str, seconds: float = 1.5,
 CHANGES = "fps=10,mpdecimate=hi=256:lo=128:frac=0.33,showinfo"
 
 
-def analyze_command(ffmpeg: str, take: Path, max_frame: Optional[Path] = None) -> list[str]:
+# The part ``--crop 4:3`` keeps, as ffmpeg works it out: the 4:3 middle, as
+# :func:`choose_crop` cuts it, or all of a take no wider than that.
+MIDDLE_4_3 = "crop=w='min(iw,trunc(ih*2/3)*2)':h=ih:x='trunc((iw-ow)/4)*2':y=0"
+
+
+def part_filter(crop: tuple[int, int, int, int]) -> str:
+    """The ffmpeg filter that keeps *crop* (``width, height, x, y``)."""
+    return "crop={}:{}:{}:{}".format(*crop)
+
+
+def analyze_command(ffmpeg: str, take: Path, max_frame: Optional[Path] = None,
+                    min_frame: Optional[Path] = None, part: str = "") -> list[str]:
     """Black, changing and crop findings in the log; with *max_frame*, also
     the take's brightest picture as a gray PGM there (needs ffmpeg's
-    ``lagfun``), which :func:`crop_from_max_frame` reads the black bars from."""
-    detect = _blackdetect(0.5) + ",cropdetect=limit=24:round=2:reset=0"
+    ``lagfun``), which :func:`crop_from_max_frame` reads the black bars from,
+    and with *min_frame* too its darkest picture, for a still border.  *part*,
+    a crop filter (:data:`MIDDLE_4_3`, :func:`part_filter`), judges only that
+    part of the picture, and then the crop isn't looked for."""
+    detect = _blackdetect(0.5) + ("" if part else ",cropdetect=limit=24:round=2:reset=0")
     cmd = [ffmpeg, "-hide_banner", "-nostdin", "-i", str(take)]
-    graph = f"[0:v]split={3 if max_frame else 2}[d][c]{'[m]' if max_frame else ''};[d]{detect}[dout];[c]{CHANGES}[cout]"
-    cmd += ["-filter_complex", graph if max_frame is None else
-            graph + f";[m]fps=4,scale={MAX_FRAME_WIDTH}:-2:flags=area,format=gray,lagfun=decay=1[mout]"]
+    graph = (f"[0:v]{part + ',' if part else ''}split={3 if max_frame else 2}[d][c]{'[m]' if max_frame else ''};"
+             f"[d]{detect}[dout];[c]{CHANGES}[cout]")
+    if max_frame is not None:
+        graph += f";[m]fps=4,scale={MAX_FRAME_WIDTH}:-2:flags=area,format=gray"
+        graph += (",split[m1][m2];[m1]lagfun=decay=1[mout];[m2]negate,lagfun=decay=1,negate[nout]"
+                  if min_frame is not None else ",lagfun=decay=1[mout]")
+    cmd += ["-filter_complex", graph]
     cmd += ["-map", "[dout]", "-an", "-f", "null", "-", "-map", "[cout]", "-an", "-f", "null", "-"]
     if max_frame is not None:
         cmd += ["-map", "[mout]", "-an", "-update", "1", "-f", "image2", "-y", str(max_frame)]
+        if min_frame is not None:
+            cmd += ["-map", "[nout]", "-an", "-update", "1", "-f", "image2", "-y", str(min_frame)]
     return cmd
 
 
@@ -579,6 +783,22 @@ class Take:
             pass
 
 
+def _read(path: Path) -> bytes:
+    try:
+        return path.read_bytes()
+    except OSError:
+        return b""
+
+
+def _remove(*paths: Optional[Path]) -> None:
+    for path in paths:
+        if path is not None:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+
 @dataclass
 class Tools:
     """ffmpeg on this PC."""
@@ -639,29 +859,46 @@ class Tools:
             raise ClipError(f"Couldn't run ffmpeg ({self.ffmpeg}): {exc}") from exc
         return Take(proc, time.time())
 
-    def analyze(self, take: Path) -> Analysis:
+    def analyze(self, take: Path, crop: str = "auto") -> Analysis:
+        """What *take* shows, black and frozen judged on the part ``--crop``
+        *crop* keeps: with ``4:3`` the middle, in the same run; with ``auto``
+        the part :func:`choose_crop` keeps, judged again on its own when that
+        is less than the whole take, since a lit bezel round a black game
+        makes the whole picture not black."""
         if not take.is_file() or take.stat().st_size == 0:
             return Analysis(problem="nothing was recorded")
         self.methods()      # reads the filter list once
-        max_frame = take.with_name(take.stem + ".max.pgm") if " lagfun " in (self._filters or "") else None
+        pictures = crop == "auto" and " lagfun " in (self._filters or "")
+        max_frame = take.with_name(take.stem + ".max.pgm") if pictures else None
+        min_frame = take.with_name(take.stem + ".min.pgm") if pictures else None
         try:
-            done = self._run(analyze_command(self.ffmpeg, take, max_frame), 180)
+            done = self._run(analyze_command(self.ffmpeg, take, max_frame, min_frame,
+                                             part=MIDDLE_4_3 if crop == "4:3" else ""), 180)
         except ClipError as exc:
+            _remove(max_frame, min_frame)
             return Analysis(problem=str(exc))
         a = parse_analysis(done.stderr)
-        if max_frame is not None and done.returncode == 0:
-            try:
-                data = max_frame.read_bytes()
-            except OSError:
-                data = b""
-            if data and a.width and a.height:
+        if max_frame is not None and min_frame is not None:
+            brightest, darkest = _read(max_frame), _read(min_frame)
+            _remove(max_frame, min_frame)
+            if done.returncode == 0 and brightest and a.width and a.height:
                 # The brightest picture knows the bars better than cropdetect's averages.
-                a.crop = crop_from_max_frame(data, a.width, a.height)
-            try:
-                max_frame.unlink()
-            except OSError:
-                pass
+                a.crop = crop_from_max_frame(brightest, a.width, a.height, darkest)
+        kept = choose_crop(crop, a) if crop == "auto" else None
+        if kept and done.returncode == 0 and not a.problem and a.seconds >= 1:
+            self._judge(take, kept, a)
         return a
+
+    def _judge(self, take: Path, part: tuple[int, int, int, int], a: Analysis) -> None:
+        """*a*'s black and frozen, from *part* of the take alone.  If that
+        can't be read, *a* keeps the whole picture's."""
+        try:
+            done = self._run(analyze_command(self.ffmpeg, take, part=part_filter(part)), 180)
+        except ClipError:
+            return
+        b = parse_analysis(done.stderr)
+        if done.returncode == 0 and b.seconds >= 1:
+            a.black, a.frozen = b.black, b.frozen
 
     def volume(self, sound: SoundFile, skip: float, seconds: float) -> tuple[Optional[float], Optional[float]]:
         """``(mean, peak)`` in dB, ``(None, None)`` when it can't be read."""
