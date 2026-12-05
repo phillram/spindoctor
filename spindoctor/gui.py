@@ -8582,7 +8582,7 @@ class _SpinDoctorGUI:
         fill_frame.pack(fill="x", pady=(4, 4))
         self._help_text(
             fill_frame,
-            text="Install blank themes to play videos full-screen. Fill missing game themes adds one per video; Fill console default theme provides the fallback. Existing themes are preserved. Turn on Apply changes to write.",
+            text="Install blank themes that play each video as large as the screen allows, in its own shape (sized for HyperSpin's [Resolution]). Fill missing game themes adds one per video; Fill console default theme provides the fallback. Existing themes are preserved. Turn on Apply changes to write.",
         ).pack(fill="x", padx=6, pady=(4, 4))
         fill_btns = self.ttk.Frame(fill_frame)
         fill_btns.pack(anchor="w", padx=6, pady=(0, 6))
@@ -13150,8 +13150,11 @@ class _SpinDoctorGUI:
         row.pack(fill="x", padx=6, pady=2)
         self._gm_sound_var = self.tk.BooleanVar(value=True)
         self._gm_still_var = self.tk.BooleanVar(value=False)
+        self._gm_skip_stills_var = self.tk.BooleanVar(value=False)
         self.ttk.Checkbutton(row, text="Sound", variable=self._gm_sound_var).pack(side="left")
         self.ttk.Checkbutton(row, text="Screenshots only", variable=self._gm_still_var).pack(side="left", padx=12)
+        self.ttk.Checkbutton(row, text="Skip games with a still",
+                             variable=self._gm_skip_stills_var).pack(side="left", padx=(0, 12))
         self.ttk.Label(row, text="Picture").pack(side="left")
         self._gm_crop_var = self.tk.StringVar(value="auto")
         self.ttk.Combobox(row, textvariable=self._gm_crop_var, state="readonly", width=6,
@@ -13169,7 +13172,9 @@ class _SpinDoctorGUI:
                       "played (handheld games, many computer games): Keys after it opens, as SECONDS:KEY, "
                       "like 3:Enter for Start or 2:5 3:1 for a coin and Start; Play with, keys pressed at "
                       "random while it records, like Up Down Left Right A B. Join keys with + to hold them "
-                      "together, like 2:Left+R.",
+                      "together, like 2:Left+R. Click@X%,Y% clicks that point of the game's window, in "
+                      "percent across and down (a tap on a DS, 3DS or Vita touch screen), like "
+                      "30:Click@50%,75%; RightClick@ uses the right button.",
         ).pack(fill="x", padx=6)
         row = self.ttk.Frame(box)
         row.pack(fill="x", padx=6, pady=2)
@@ -13585,9 +13590,13 @@ class _SpinDoctorGUI:
             args.append("--no-sound")
         if self._gm_still_var.get():
             args.append("--screenshots")
+        if self._gm_skip_stills_var.get():
+            args.append("--skip-stills")
         if self._gm_hidden_var.get():
             args.append("--show-hidden")
-        for press in self._gm_press_var.get().replace(",", " ").split():
+        from .gamecapture import split_keys
+
+        for press in split_keys(self._gm_press_var.get()):  # a click keeps its own comma
             args += ["--press", press]
         if self._gm_play_var.get().strip():
             args += ["--play", self._gm_play_var.get().strip()]
