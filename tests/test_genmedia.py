@@ -67,9 +67,11 @@ class FakeTools:
 
     make_card_flv = make_card_clip
 
-    def make_montage(self, clips: list, out: Path, *, seconds: float = 7.5, start: float = 8.0) -> Path:
+    def make_montage(self, clips: list, out: Path, *, seconds: float = 7.5, start: float = 8.0,
+                     size: tuple = (640, 480)) -> Path:
         self.montages = getattr(self, "montages", []) + [([c.name for c in clips], seconds)]
         self.starts = getattr(self, "starts", []) + [start]
+        self.sizes = getattr(self, "sizes", []) + [size]
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(MP4 + b"montage of " + b", ".join(c.stem.encode() for c in clips))
         return out
@@ -846,6 +848,23 @@ def test_menu_video_parts_can_start_later(cabinet, monkeypatch):
     _run("menu-video", "-s", "NES", "--from", "22", "--apply")
     assert tools.starts == [22.0]
     assert _run("menu-video", "-s", "NES", "--from", "-1").exit_code == 2
+
+
+def test_menu_video_size_for_a_full_screen_theme(cabinet, monkeypatch):
+    # theme-fill's blank Main Menu theme stretches its video over the whole
+    # 16:9 screen, so a 640x480 video of 16:9 clips came out a third too wide.
+    tools = FakeTools()
+    monkeypatch.setattr(clips, "find_tools", lambda config: tools)
+    _videos(cabinet, "Charlie")
+    assert "from 8 s in, 640x480." in _run("menu-video", "-s", "NES").output
+    _run("menu-video", "-s", "NES", "--apply")
+    assert tools.sizes == [(640, 480)]                                   # as before
+    assert "from 8 s in, 1280x720." in _run("menu-video", "-s", "NES", "--size", "1280x720").output
+    _run("menu-video", "-s", "NES", "--size", "1280X720", "--overwrite", "--apply")
+    assert tools.sizes == [(640, 480), (1280, 720)]
+    for bad in ("1280x721", "1279x720", "100x100", "4000x2160", "1280", "wide"):
+        result = _run("menu-video", "-s", "NES", "--size", bad)
+        assert result.exit_code == 2 and "--size" in result.output, bad
 
 
 def test_placeholder_commands(cabinet, monkeypatch):

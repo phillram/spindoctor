@@ -92,6 +92,7 @@ class FakeTools:
         self.probes = probes or {}
         self.takes: list = []
         self.clips: list = []
+        self.crops: list = []
         self.sound = (-30.0, -8.0)
 
     def methods(self):
@@ -105,8 +106,9 @@ class FakeTools:
         self.take = FakeTake(self.fake, out, seconds)
         return self.take
 
-    def analyze(self, take):
+    def analyze(self, take, crop="auto"):
         assert take.read_bytes() == b"take"
+        self.crops.append(crop)
         return self.analyzes.pop(0) if self.analyzes else clips.Analysis(**MOVING)
 
     def volume(self, sound, skip, seconds):
@@ -122,6 +124,12 @@ class FakeTools:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(PNG + b"still")
         return out
+
+    def still_lit(self, take, crop=None):
+        return 0.3      # a lit picture
+
+    def video_spot(self, take, crop=None):
+        return None     # more than a spot lit up
 
 
 class FakeSound:

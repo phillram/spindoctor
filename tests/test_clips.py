@@ -403,6 +403,20 @@ def test_montage_parts_start_where_asked(tmp_path, monkeypatch):
     assert [seen[0][i + 1] for i, a in enumerate(seen[0]) if a == "-ss"] == ["27.5", "27.5"]
 
 
+def test_montage_size(tmp_path, monkeypatch):
+    tools = clips.Tools("ffmpeg", "ffprobe")
+    monkeypatch.setattr(tools, "clip_info", lambda path: (35.0, True))
+    seen = []
+    monkeypatch.setattr(tools, "_make", lambda cmd, out, timeout: seen.append(cmd) or out)
+    tools.make_montage([tmp_path / "a.mp4", tmp_path / "b.mp4"], tmp_path / "menu.mp4")
+    graph = seen[0][seen[0].index("-filter_complex") + 1]
+    assert graph.count("scale=640:480:") == 2 and graph.count("pad=640:480:") == 2      # as before
+    seen.clear()
+    tools.make_montage([tmp_path / "a.mp4", tmp_path / "b.mp4"], tmp_path / "menu.mp4", size=(1280, 720))
+    graph = seen[0][seen[0].index("-filter_complex") + 1]
+    assert graph.count("scale=1280:720:") == 2 and graph.count("pad=1280:720:") == 2 and "640" not in graph
+
+
 @real
 def test_real_montage(tmp_path):
     tools = clips.Tools(_FFMPEG, shutil.which("ffprobe"))
