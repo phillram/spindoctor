@@ -318,6 +318,12 @@ running and wrote its settings on exit. See [start-up logos](start-up-logos.md).
   failure: answer it in the game's starter or RocketLauncher module.
 - **HyperSpin startup timeout:** check live `log.txt`, intro behavior and
   `test_hyperspin_timeout`; skip-intro depends on logged state.
+- **`generate-media record` stopped: "games in a row didn't start":** the
+  emulator or its module is most likely failing for every game (a missing BIOS,
+  a file it downloads on a game's first start while the PC is offline, a broken
+  setting). Start one of those games from HyperSpin, fix what goes wrong, then
+  `generate-media record --resume --apply`. `--stop-after-failures` sets how
+  many in a row (5; 0 = never).
 - **New saves/configs remain:** default cleanup is `report`. `remove` backs up
   eligible newly created files; existing files are never cleanup candidates.
   Older versions also counted wheel media or lists another program added to
