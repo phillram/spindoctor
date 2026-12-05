@@ -280,6 +280,15 @@ def test_vertical_and_wide_videos(tmp_path):
     assert (themes / "wide.zip").read_bytes() == BUNDLED.read_bytes()
 
 
+def test_a_game_with_an_mp4_and_an_flv_gets_the_mp4s_box(tmp_path):
+    # HyperSpin plays the .mp4; sorted A-Z the .flv came first and set the box.
+    hs = _cabinet(tmp_path, "SNES", {"Game.flv": _flv(640.0, 480.0), "Game.mp4": _mp4(1280, 720)})
+    boxes = {}
+    assert fill_missing_themes(hs, "SNES", dry_run=True, boxes=boxes) == {"Game": "dry_run"}
+    assert boxes["Game"].whole
+    assert fill_missing_themes(hs, "SNES") == {"Game": "installed"}
+    assert (hs / "Media" / "SNES" / "Themes" / "Game.zip").read_bytes() == BUNDLED.read_bytes()
+
 def test_unread_video_or_unknown_screen_keeps_the_whole_canvas(tmp_path):
     hs = _cabinet(tmp_path, "SNES", {"Unread.mp4": b"fake", "Square.mp4": _mp4(640, 480)}, resolution=None)
     boxes = {}
