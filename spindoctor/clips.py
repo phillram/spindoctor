@@ -30,6 +30,7 @@ CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 CLIP_SIZE = (640, 480)          # the size most HyperSpin videos have; a clip fits inside it
 FPS = 30
 TAKE_WIDTH = 1280               # a take is recorded no wider than this
+LARGEST_CLIP = (TAKE_WIDTH, TAKE_WIDTH * 3 // 4)    # record --size: a larger box would only stretch the take
 MEAN_DB = -20.0                 # the loudness a clip's sound is brought to
 PEAK_DB = -1.0
 SILENT_DB = -60.0               # quieter than this is no sound at all

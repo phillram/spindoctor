@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **`generate-media record --size WIDTHxHEIGHT` sets the box each recorded clip and still is fitted into** (GUI: **Size** beside **Picture**, 640x480 or 1280x720). It was always 640x480, though a game is recorded up to 1280 wide, so a 16:9 game came out 640x360, soft in a theme whose 16:9 video box covers half a 1920x1080 screen or more. `--size 1280x720` gives a 16:9 game 1280x720 and a 4:3 one 960x720; the clip keeps the game's shape as before. Sizes go from 160x120 to 1280x960 (larger would only stretch the recording), even numbers, and the default stays 640x480. The size is saved with the run, so `--resume` keeps it, and runs from before it carry on at 640x480. [docs/generate-media.md](docs/generate-media.md#recording-games) has it. Covered by new `tests/test_record_size.py`.
+
 ## [3.7.0] - 2026-12-05
 
 Media recording and reliability release. Adds touch-screen clicks, first-disk media reuse, per-game undo, configurable Main Menu video sizes and video repair, with safer launch cleanup, better cropping and content validation.
