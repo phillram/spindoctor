@@ -189,7 +189,7 @@ def _auto_export_audit(
 ) -> None:
     """Write an audit CSV to an explicit path and/or the auto_audit_export_dir.
 
-    ``borrow_log`` (``game_name → platform``) adds a ``wheel_borrowed_from``
+    ``borrow_log`` (``(system, game_name) → platform``) adds a ``wheel_borrowed_from``
     column: the LaunchBox platform whose version of the game lent its logo.
 
     ``download_log`` is an optional mapping of
@@ -1245,7 +1245,7 @@ def _write_audit_csv(
     the same shape, captured before downloads started — extra
     ``{slot}_before`` columns are appended so the row shows both sides
     of the change rather than just the after-state. ``borrow_log``
-    (``game_name → platform``) appends ``wheel_borrowed_from``: the
+    (``(system, game_name) → platform``) appends ``wheel_borrowed_from``: the
     LaunchBox platform whose version of the game lent its wheel logo.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1288,7 +1288,7 @@ def _write_audit_csv(
                     game_before = before_log.get(entry.rom_name, {})
                     row += [game_before.get(t, "") for t in MEDIA_TYPES]
                 if borrow_log is not None:
-                    row.append(borrow_log.get(entry.rom_name, ""))
+                    row.append(borrow_log.get((result.system_name, entry.rom_name), ""))
                 writer.writerow(row)
 
         # Consolidated footer: every game that came up short this run, in
@@ -6774,8 +6774,9 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
     # Same shape, captured before any downloads run, so the audit CSV can
     # show before/after instead of just the post-run snapshot.
     before_log: dict[str, dict[str, str]] = {}
-    # game_name → LaunchBox platform whose version lent the wheel logo.
-    borrow_log: dict[str, str] = {}
+    # (system, game_name) → LaunchBox platform whose version lent the wheel
+    # logo; keyed by system too, as the same ROM name is on many wheels.
+    borrow_log: dict[tuple[str, str], str] = {}
 
     for sys_name in systems:
         console.print(f"\n[blue bold]{sys_name}[/blue bold]")
@@ -6903,7 +6904,7 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                                            ovr_note)
                     lent = borrowed_from(chosen, "wheel") if "wheel" in needed[game.name] else ""
                     if lent:
-                        borrow_log[game.name] = lent
+                        borrow_log[(sys_name, game.name)] = lent
                         if verbose:
                             prog.console.print(
                                 f"    [cyan]→ wheel logo borrowed from the {lent} version[/cyan] "
@@ -6987,8 +6988,8 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                         console.print(
                             f"    [cyan]{mt:<12}[/cyan]  would download  {dest}"
                         )
-                        if mt == "wheel" and gname in borrow_log:
-                            console.print(f"    {'':12}  [dim]logo of the {borrow_log[gname]} version[/dim]")
+                        if mt == "wheel" and (sys_name, gname) in borrow_log:
+                            console.print(f"    {'':12}  [dim]logo of the {borrow_log[(sys_name, gname)]} version[/dim]")
                         total_ok += 1
                     else:
                         console.print(
@@ -7103,8 +7104,8 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                         console.print(
                             f"    [green]{mt:<12}[/green]  downloaded    {r.path}"
                         )
-                        if mt == "wheel" and gname in borrow_log:
-                            console.print(f"    {'':12}  [dim]logo of the {borrow_log[gname]} version[/dim]")
+                        if mt == "wheel" and (sys_name, gname) in borrow_log:
+                            console.print(f"    {'':12}  [dim]logo of the {borrow_log[(sys_name, gname)]} version[/dim]")
                         if r.warning:
                             console.print(f"    [yellow]{'':12}  ⚠ {r.warning}[/yellow]")
                         game_log[mt] = "downloaded"

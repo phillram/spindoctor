@@ -341,3 +341,36 @@ def test_fetch_media_apply_reports_the_borrowed_logo(tmp_path, config_home, monk
     assert urls["zelda"] == lb.IMAGE_BASE + "zelda-3ds.png"
     assert "logo of the Nintendo 3DS version" in unstyle(result.output)
     assert _report_rows(report)["zelda"] == "Nintendo 3DS"
+
+def test_a_logo_borrowed_on_one_wheel_isnt_noted_on_another(tmp_path, config_home, monkeypatch):
+    import shutil
+
+    from spindoctor import cli as cli_mod
+    from spindoctor import config as config_mod
+    from spindoctor.cli import cli
+
+    _library(tmp_path, monkeypatch, _index_with_zelda(tmp_path))
+    # A second wheel whose LaunchBox platform is the 3DS, where zelda has its own logo.
+    hs, roms = tmp_path / "hs", tmp_path / "roms"
+    shutil.copytree(hs / "Media" / "nes", hs / "Media" / "nes2")
+    shutil.copytree(roms / "nes", roms / "nes2")
+    (hs / "Databases" / "nes2").mkdir()
+    shutil.copy(hs / "Databases" / "nes" / "nes.xml", hs / "Databases" / "nes2" / "nes2.xml")
+    cfg = config_mod.load_config()
+    cfg.system_overrides["nes2"] = {"launchbox_platform": ["Nintendo 3DS"]}
+    config_mod.save_config(cfg)
+    monkeypatch.setattr(config_mod, "_OVERRIDE_CACHE", dict(cfg.system_overrides))
+    monkeypatch.setattr(cli_mod, "get_systems", lambda config: ["nes", "nes2"])
+    report = tmp_path / "report.csv"
+
+    result = CliRunner().invoke(cli, ["fetch-media", "--all", "--types", "wheel",
+                                      "--source", "launchbox", "--report", str(report)])
+
+    assert result.exit_code == 0, result.output
+    out = unstyle(result.output)
+    assert out.count("logo of the Nintendo 3DS version") == 1, out
+    with open(report, encoding="utf-8", newline="") as f:
+        rows = list(csv.reader(f))
+    col = rows[0].index("wheel_borrowed_from")
+    assert {(r[0], r[1]): r[col] for r in rows[1:] if r[1] == "zelda"} == {
+        ("nes", "zelda"): "Nintendo 3DS", ("nes2", "zelda"): ""}
