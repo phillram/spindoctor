@@ -361,7 +361,8 @@ class CaptureRunner(gametest.Runner):
         p.sleep(1)
         if proc.poll() is not None:
             # It ended with a dialog box up, or just after one went: that box is why.
-            fails.extend(f"Pop-up window appeared: '{w.title}'" for w in watch.pending)
+            fails.extend(f"Pop-up window appeared: '{w.title}'"
+                         for w in watch.ended_with(p.list_processes(), p.list_windows(), p.now()))
             return state, "ended"
         if self.stop_requested():
             return state, "stopped"

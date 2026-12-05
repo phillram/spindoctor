@@ -634,6 +634,23 @@ class LaunchWatch:
         isn't judged before they are."""
         return [box[1] for box in self.boxes.values()]
 
+    def ended_with(self, procs: list[ProcInfo], windows: list[WinInfo], now: float) -> list[WinInfo]:
+        """RocketLauncher has ended: the boxes still in their grace that are
+        why, those still on screen and those whose program ended too.  One
+        that went while its program runs on was answered (a starter that
+        sends Enter and quits, which RocketLauncher was waiting for), so it
+        goes in :attr:`answered` instead."""
+        alive = {p.pid: p.name for p in procs}
+        shown = {w.hwnd for w in windows}
+        why: list[WinInfo] = []
+        for hwnd, (first, w, program, gone) in list(self.boxes.items()):
+            if hwnd in shown or alive.get(w.pid) != program:
+                why.append(w)
+            else:
+                self.answered.append((w, int(round((now if gone is None else gone) - first))))
+                del self.boxes[hwnd]
+        return why
+
     def _judge_boxes(self, shown: set[int], alive: dict[int, str], alive_game: dict[int, str],
                      error_windows: list[WinInfo], now: Optional[float]) -> list[WinInfo]:
         """Judge the dialog boxes whose grace is over (into *error_windows* or
@@ -841,7 +858,8 @@ class Runner:
             if proc.poll() is not None:
                 ended_early = True
                 # It ended with a dialog box up, or just after one went: that box is why.
-                fails.extend(popup_message(w, proc.pid) for w in watch.pending)
+                fails.extend(popup_message(w, proc.pid)
+                             for w in watch.ended_with(p.list_processes(), p.list_windows(), p.now()))
                 break
             if self.stop_requested():
                 stopped = True
