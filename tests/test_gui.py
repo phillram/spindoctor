@@ -4318,7 +4318,7 @@ def _genmedia_logic_app(monkeypatch, apply=False):
               "sound": True, "still": False, "skip_stills": False, "crop": "auto", "kind": "clip", "background": "blue",
               "stage": "", "press": "", "play": "", "keys_file": "", "target": "games", "font": "(heavy default)",
               "effect": "shadow", "glow_color": "#00ffe2", "preview_text": "",
-              "background_choice": "Dark and light"}
+              "background_choice": "Dark and light", "part_copy": True}
     for name, value in values.items():
         setattr(app, "_gm_" + name + "_var", _Value(value))
     app._gm_color_vars = [_Value(c) for c in ("#ffffff", "#aacdf0", "#3c6ebe")]     # chrome's
@@ -4627,6 +4627,15 @@ def test_generate_media_recording_asks_first_and_stops_like_a_test_run(monkeypat
     app._gm_refresh_stages.assert_called_once()
     app._gm_resume()
     assert _genmedia_args(app) == ["record", "--resume", "--yes", "--apply"]
+
+
+def test_generate_media_recording_can_launch_later_disks_too(monkeypatch):
+    app = _genmedia_logic_app(monkeypatch)
+    app._gm_record()
+    assert "--no-copy" not in _genmedia_args(app)
+    app._gm_part_copy_var.set(False)
+    app._gm_record()
+    assert "--no-copy" in _genmedia_args(app)
 
 
 def test_generate_media_recording_passes_keys_for_games_that_wait_to_be_played(monkeypatch):
