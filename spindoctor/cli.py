@@ -185,8 +185,12 @@ def _auto_export_audit(
     game_filter: Optional[str] = None,
     explicit_path: Optional[Path] = None,
     auto: bool = True,
+    borrow_log: Optional[dict] = None,
 ) -> None:
     """Write an audit CSV to an explicit path and/or the auto_audit_export_dir.
+
+    ``borrow_log`` (``(system, game_name) → platform``) adds a ``wheel_borrowed_from``
+    column: the LaunchBox platform whose version of the game lent its logo.
 
     ``download_log`` is an optional mapping of
     ``game_name → {media_type → status_str}`` produced by fetch-media runs.
@@ -229,6 +233,7 @@ def _auto_export_audit(
     for report_path in paths_to_write:
         _write_audit_csv(
             results, report_path, download_log=download_log, before_log=before_log,
+            borrow_log=borrow_log,
         )
         console.print(f"\n[dim]Audit report:[/dim] {report_path}")
 
@@ -406,6 +411,8 @@ def config_set(key: str, value: str):
                                 added to the built-in list; !name removes one
       test_ignore_log_errors    Harmless RocketLauncher log errors (substrings)
       test_error_window_words   Regex for pop-up titles that mean trouble
+      test_popup_grace          Seconds a dialog box without such a word may stay
+                                before it counts as a pop-up (default 5; 0 = at once)
       test_game_seconds         Seconds a game runs before it is judged (default 20)
       test_launch_timeout       Seconds to wait for a game window (default 90)
       test_close_timeout        Seconds to wait after the exit key (default 25)
@@ -418,7 +425,8 @@ def config_set(key: str, value: str):
       test_skip_intro_video     true | false (default true): skip HyperSpin's intro
       test_cleanup              report | remove | off (default report): files the
                                 test's games create
-      test_cleanup_skip         Folders the cleanup leaves alone (relative to hyperspin_dir)
+      test_cleanup_skip         Folders the cleanup leaves alone (relative to hyperspin_dir);
+                                HyperSpin's Media and Databases always are
     """
     config = _cfg()
     if not hasattr(config, key) or key in (
@@ -442,6 +450,7 @@ def config_set(key: str, value: str):
         "test_per_system": (1, 100000),
         "test_screenshot_width": (64, 3840),
         "test_hyperspin_timeout": (10, 3600),
+        "test_popup_grace": (0, 120),
     }
     current = getattr(config, key)
     if key == "default_metadata_source":
@@ -1227,6 +1236,7 @@ def _write_audit_csv(
     path: Path,
     download_log: Optional[dict] = None,
     before_log: Optional[dict] = None,
+    borrow_log: Optional[dict] = None,
 ) -> None:
     """Write the audit CSV.
 
@@ -1238,7 +1248,9 @@ def _write_audit_csv(
     any downloads complete), so when ``before_log`` is also provided —
     the same shape, captured before downloads started — extra
     ``{slot}_before`` columns are appended so the row shows both sides
-    of the change rather than just the after-state.
+    of the change rather than just the after-state. ``borrow_log``
+    (``(system, game_name) → platform``) appends ``wheel_borrowed_from``: the
+    LaunchBox platform whose version of the game lent its wheel logo.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", newline="", encoding="utf-8") as f:
@@ -1252,6 +1264,8 @@ def _write_audit_csv(
             headers += [f"{t}_result" for t in MEDIA_TYPES]
         if before_log is not None:
             headers += [f"{t}_before" for t in MEDIA_TYPES]
+        if borrow_log is not None:
+            headers.append("wheel_borrowed_from")
         writer.writerow(headers)
         fuzzy_by_rom: dict[tuple, tuple] = {}
         for result in results:
@@ -1277,6 +1291,8 @@ def _write_audit_csv(
                 if before_log is not None:
                     game_before = before_log.get(entry.rom_name, {})
                     row += [game_before.get(t, "") for t in MEDIA_TYPES]
+                if borrow_log is not None:
+                    row.append(borrow_log.get((result.system_name, entry.rom_name), ""))
                 writer.writerow(row)
 
         # Consolidated footer: every game that came up short this run, in
@@ -4823,6 +4839,16 @@ def theme_pack_create(output_dir, target):
               help="Fill the console-level Themes/default.zip instead of a "
                    "per-game zip. Installs one blank fallback theme for the "
                    "whole system when default.zip is absent.")
+@click.option("--screen", "screen_size", default=None, metavar="WIDTHxHEIGHT",
+              callback=lambda _ctx, _param, value: _parse_screen_size(value),
+              help="The screen HyperSpin is shown on, to size each video "
+                   "box for (e.g. 1920x1080). Default: [Resolution] Width "
+                   "and Height in HyperSpin's Settings\\Settings.ini.")
+@click.option("--refit", is_flag=True,
+              help="Also re-size the video box of plain themes an earlier "
+                   "theme-fill wrote (the bundled zip, unchanged but for "
+                   "its box) to their video's shape. Other themes are "
+                   "never touched.")
 @click.option("--apply", is_flag=True,
               help="Write the blank theme zips. Without this flag the "
                    "command lists what would be installed (dry-run).")
@@ -4830,20 +4856,32 @@ def theme_pack_create(output_dir, target):
               help="With --all, also print the per-game table for each "
                    "system. Otherwise print the full destination path for "
                    "each theme zip installed or that would be installed.")
-def theme_fill(system, all_systems, default_theme, apply, verbose):
+def theme_fill(system, all_systems, default_theme, screen_size, refit, apply, verbose):
     """Install a blank theme zip for every game that has a video but no theme.
 
     \b
     Walks Media/<SYSTEM>/Video/ and for each video file that has no matching
-    Media/<SYSTEM>/Themes/<game>.zip copies the bundled theme_blank.zip
-    (background image + full-screen video overlay) into place.  Existing
-    theme zips are never overwritten.
+    Media/<SYSTEM>/Themes/<game>.zip writes the bundled theme_blank.zip
+    (background image + video) into place.  Existing theme zips are never
+    overwritten.
+
+    \b
+    HyperSpin stretches a theme's 1024x768 canvas to the screen, so each
+    theme's video box is sized to its video's shape on the screen: the
+    largest box of that shape, centred, with forceaspect="both".  A 4:3
+    video on a 16:9 screen plays 4:3 with dark sides, not a third too wide.
+    A frame at a TV's or monitor's own pixel grid (320x224, 320x200,
+    512x448, 720x480) counts as 4:3, except on handheld wheels.  The
+    screen is HyperSpin's [Resolution] (or --screen); when it isn't known,
+    or a video's size can't be read (AVI, MKV), the box fills the canvas.
+    --refit re-sizes the box of plain themes an earlier theme-fill wrote.
 
     \b
     With --default the command instead fills the console-level
     Media/<SYSTEM>/Themes/default.zip — HyperSpin's fallback theme for any
     game in the system without a theme of its own — writing one blank zip per
-    console rather than one per game. An existing default.zip is left alone.
+    console rather than one per game, its box the shape most of the wheel's
+    videos and stills share. An existing default.zip is left alone.
 
     \b
     Without --apply the command is a dry-run: it lists what would be installed
@@ -4860,6 +4898,8 @@ def theme_fill(system, all_systems, default_theme, apply, verbose):
       spindoctor theme-fill --system MAME --default --apply
       spindoctor theme-fill --all --default --apply
       spindoctor theme-fill --all --verbose
+      spindoctor theme-fill --system "Main Menu" --refit --apply
+      spindoctor theme-fill --system Casino --default --screen 1920x1080
     """
     from pathlib import Path
     from .rocketlauncher import (
@@ -4867,6 +4907,7 @@ def theme_fill(system, all_systems, default_theme, apply, verbose):
         fill_default_theme,
         fill_missing_themes,
     )
+    from .video_box import screen_size as hyperspin_screen, shape_text
 
     if not system and not all_systems:
         console.print("[red]Provide --system SYSTEM or --all.[/red]")
@@ -4882,64 +4923,111 @@ def theme_fill(system, all_systems, default_theme, apply, verbose):
         raise SystemExit(1)
     hs_path = Path(hs_dir)
 
+    screen = screen_size or hyperspin_screen(hs_path)
+    if screen:
+        source = "--screen" if screen_size else "HyperSpin's Settings.ini, \\[Resolution]"
+        console.print(f"Video boxes: each video's own shape on the {screen[0]}x{screen[1]} screen ({source}).")
+    else:
+        console.print("[yellow]Screen size unknown[/yellow] (no \\[Resolution] Width / Height in HyperSpin's "
+                      "Settings\\Settings.ini): video boxes fill the whole canvas, so videos of another "
+                      "shape than the screen play out of shape. Pass [cyan]--screen WIDTHxHEIGHT[/cyan].")
+
     _STATUS_COLOUR = {"installed": "green", "dry_run": "cyan", "skipped": "dim", "no_asset": "red",
-                      "not_a_game": "yellow"}
+                      "not_a_game": "yellow", "refitted": "green", "dry_run_refit": "cyan"}
 
     def _not_games(results: dict[str, str]) -> str:
         n = sum(1 for s in results.values() if s == "not_a_game")
         return f", {n} video(s) of no game on the wheel left out" if n else ""
+
+    def _refits(results: dict[str, str]) -> str:
+        n = sum(1 for s in results.values() if s in ("refitted", "dry_run_refit"))
+        return f", {n} {'re-sized' if apply else 'would be re-sized'}" if n else ""
+
+    def _box_text(box) -> str:
+        if box is None:
+            return "the whole canvas" + (" (size not read)" if screen else "")
+        return (f"{shape_text(box.shape)} box {box.w:g}x{box.h:g}"
+                + (" (the whole canvas)" if box.whole else ""))
+
+    def _box_counts(results: dict[str, str], boxes: dict) -> str:
+        written = [g for g, s in results.items() if s in ("installed", "dry_run", "refitted", "dry_run_refit")]
+        if not written:
+            return ""
+        counts: dict[str, int] = {}
+        for game in written:
+            box = boxes.get(game)
+            key = shape_text(box.shape) if box else "size not read (whole canvas)"
+            counts[key] = counts.get(key, 0) + 1
+        return "; video boxes: " + ", ".join(f"{n} {k}" for k, n in sorted(counts.items(), key=lambda kv: -kv[1]))
 
     # ── Console-level default.zip mode ────────────────────────────────────────
     if default_theme:
         _DEFAULT_MSG = {
             "installed": "[green]installed[/green]",
             "dry_run":   "[cyan]would install[/cyan]",
+            "refitted":  "[green]video box re-sized[/green]",
+            "dry_run_refit": "[cyan]would re-size its video box[/cyan]",
             "skipped":   "[dim]already present[/dim]",
             "no_asset":  "[red]theme_blank.zip missing from package[/red]",
         }
+
+        def _default_line(status: str, box) -> str:
+            line = _DEFAULT_MSG.get(status, status)
+            if status in ("installed", "dry_run", "refitted", "dry_run_refit"):
+                if box is not None:
+                    line += f", {_box_text(box)} (the usual shape of {box.read} video(s) or still(s) read)"
+                else:
+                    line += ", the whole canvas" + (" (no video or still read)" if screen else "")
+            return line
+
         if all_systems:
             mm_path = hs_path / "Databases" / "Main Menu" / "Main Menu.xml"
             systems = _read_main_menu_systems(mm_path)
             if not systems:
                 console.print(f"[yellow]No systems found in[/yellow] [cyan]{mm_path}[/cyan]")
                 return
-            installed_n = would_n = skipped_n = 0
+            installed_n = would_n = skipped_n = refit_n = 0
             for sys_name in systems:
-                status = fill_default_theme(hs_path, sys_name, dry_run=not apply)
-                console.print(f"  [bold]{sys_name}[/bold]: {_DEFAULT_MSG.get(status, status)}")
+                boxes: dict = {}
+                status = fill_default_theme(hs_path, sys_name, dry_run=not apply, screen=screen, refit=refit,
+                                            boxes=boxes)
+                console.print(f"  [bold]{sys_name}[/bold]: {_default_line(status, boxes.get('default'))}")
                 if verbose:
                     dest = hs_path / "Media" / sys_name / "Themes" / "default.zip"
                     console.print(f"      [dim]{dest}[/dim]")
                 installed_n += status == "installed"
                 would_n     += status == "dry_run"
                 skipped_n   += status == "skipped"
+                refit_n     += status in ("refitted", "dry_run_refit")
+            refit_text = f", {refit_n} {'re-sized' if apply else 'would be re-sized'}" if refit_n else ""
             console.print()
             if apply:
                 console.print(
                     f"[green]✓[/green] Default theme: {installed_n} installed, "
-                    f"{skipped_n} already present."
+                    f"{skipped_n} already present{refit_text}."
                 )
             else:
                 console.print(
                     f"[dim]Dry-run:[/dim] {would_n} default theme(s) would be installed "
-                    f"across {len(systems)} system(s). Pass [cyan]--apply[/cyan] to write."
+                    f"across {len(systems)} system(s){refit_text}. Pass [cyan]--apply[/cyan] to write."
                 )
             return
 
         # Single system
-        status = fill_default_theme(hs_path, system, dry_run=not apply)
-        console.print(f"[bold]{system}[/bold] default.zip: {_DEFAULT_MSG.get(status, status)}")
+        boxes = {}
+        status = fill_default_theme(hs_path, system, dry_run=not apply, screen=screen, refit=refit, boxes=boxes)
+        console.print(f"[bold]{system}[/bold] default.zip: {_default_line(status, boxes.get('default'))}")
         if verbose:
             dest = hs_path / "Media" / system / "Themes" / "default.zip"
             console.print(f"  [dim]{dest}[/dim]")
-        if status == "dry_run":
+        if status in ("dry_run", "dry_run_refit"):
             console.print("Pass [cyan]--apply[/cyan] to write.")
         return
 
-    def _run_one(sys_name: str) -> dict[str, str]:
-        return fill_missing_themes(hs_path, sys_name, dry_run=not apply)
+    def _run_one(sys_name: str, boxes: dict) -> dict[str, str]:
+        return fill_missing_themes(hs_path, sys_name, dry_run=not apply, screen=screen, refit=refit, boxes=boxes)
 
-    def _print_system(sys_name: str, results: dict[str, str]) -> None:
+    def _print_system(sys_name: str, results: dict[str, str], boxes: dict) -> None:
         would_install = sum(1 for s in results.values() if s == "dry_run")
         installed_n = sum(1 for s in results.values() if s == "installed")
         skipped_n = sum(1 for s in results.values() if s == "skipped")
@@ -4948,16 +5036,17 @@ def theme_fill(system, all_systems, default_theme, apply, verbose):
             return
         if apply:
             console.print(f"  [bold]{sys_name}[/bold]: {installed_n} installed, {skipped_n} already present"
-                          f"{_not_games(results)}")
+                          f"{_refits(results)}{_not_games(results)}{_box_counts(results, boxes)}")
         else:
             console.print(
                 f"  [bold]{sys_name}[/bold]: {would_install} would install, {skipped_n} already present"
-                f"{_not_games(results)}"
+                f"{_refits(results)}{_not_games(results)}{_box_counts(results, boxes)}"
             )
         if verbose:
             for game, status in sorted(results.items()):
                 colour = _STATUS_COLOUR.get(status, "white")
-                console.print(f"      [dim]·[/dim] {game}: [{colour}]{status}[/{colour}]")
+                box = f", {_box_text(boxes.get(game))}" if game in boxes else ""
+                console.print(f"      [dim]·[/dim] {game}: [{colour}]{status}[/{colour}]{box}")
 
     if all_systems:
         mm_path = hs_path / "Databases" / "Main Menu" / "Main Menu.xml"
@@ -4965,25 +5054,30 @@ def theme_fill(system, all_systems, default_theme, apply, verbose):
         if not systems:
             console.print(f"[yellow]No systems found in[/yellow] [cyan]{mm_path}[/cyan]")
             return
-        total_installed = total_would = total_skipped = 0
+        total_installed = total_would = total_skipped = total_refit = 0
         for sys_name in systems:
-            results = _run_one(sys_name)
-            _print_system(sys_name, results)
+            boxes = {}
+            results = _run_one(sys_name, boxes)
+            _print_system(sys_name, results, boxes)
             total_installed += sum(1 for s in results.values() if s == "installed")
             total_would     += sum(1 for s in results.values() if s == "dry_run")
             total_skipped   += sum(1 for s in results.values() if s == "skipped")
+            total_refit     += sum(1 for s in results.values() if s in ("refitted", "dry_run_refit"))
+        refit_text = f", {total_refit} {'re-sized' if apply else 'would be re-sized'}" if total_refit else ""
         console.print()
         if apply:
-            console.print(f"[green]✓[/green] Total: {total_installed} installed, {total_skipped} already present.")
+            console.print(f"[green]✓[/green] Total: {total_installed} installed, {total_skipped} already present"
+                          f"{refit_text}.")
         else:
             console.print(
-                f"[dim]Dry-run:[/dim] {total_would} would install across {len(systems)} system(s). "
+                f"[dim]Dry-run:[/dim] {total_would} would install across {len(systems)} system(s){refit_text}. "
                 f"Pass [cyan]--apply[/cyan] to write."
             )
         return
 
     # Single system
-    results = _run_one(system)
+    boxes = {}
+    results = _run_one(system, boxes)
     if not results:
         console.print(
             f"[yellow]No video files found[/yellow] in "
@@ -4994,9 +5088,11 @@ def theme_fill(system, all_systems, default_theme, apply, verbose):
     tbl = Table(show_header=True, header_style="bold")
     tbl.add_column("Game")
     tbl.add_column("Status")
+    tbl.add_column("Video box")
     for game, status in sorted(results.items()):
         colour = _STATUS_COLOUR.get(status, "white")
-        tbl.add_row(game, f"[{colour}]{status}[/{colour}]")
+        box = _box_text(boxes.get(game)) if status in ("installed", "dry_run", "refitted", "dry_run_refit") else ""
+        tbl.add_row(game, f"[{colour}]{status}[/{colour}]", box)
     console.print(tbl)
     if verbose:
         for game in sorted(results):
@@ -5008,12 +5104,24 @@ def theme_fill(system, all_systems, default_theme, apply, verbose):
     skipped_n = sum(1 for s in results.values() if s == "skipped")
     if apply:
         console.print(f"\n[green]✓[/green] {installed_n} theme(s) installed, {skipped_n} already present"
-                      f"{_not_games(results)}.")
+                      f"{_refits(results)}{_not_games(results)}{_box_counts(results, boxes)}.")
     else:
         console.print(
             f"\n[dim]Dry-run:[/dim] {would_install} theme(s) would be installed, "
-            f"{skipped_n} already present{_not_games(results)}. Pass [cyan]--apply[/cyan] to write."
+            f"{skipped_n} already present{_refits(results)}{_not_games(results)}{_box_counts(results, boxes)}. "
+            f"Pass [cyan]--apply[/cyan] to write."
         )
+
+
+def _parse_screen_size(value: "Optional[str]") -> "Optional[tuple[int, int]]":
+    """``--screen WIDTHxHEIGHT`` as ``(width, height)``; None when not given.
+    A usage error (exit 2) for anything else."""
+    if value is None:
+        return None
+    m = re.fullmatch(r"\s*(\d{2,5})\s*[xX]\s*(\d{2,5})\s*", value)
+    if not m or not int(m.group(1)) or not int(m.group(2)):
+        raise click.BadParameter(f"{value!r} isn't WIDTHxHEIGHT, e.g. 1920x1080", param_hint="'--screen'")
+    return int(m.group(1)), int(m.group(2))
 
 
 def _resolve_tools_output_dir(add_to_system: str, rl_dir: "Path") -> "Path":
@@ -6731,7 +6839,7 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
 
     from .audit import MediaIndex, check_media
     from .media import MediaDownloader
-    from .scraper import MetadataError, build_client
+    from .scraper import MetadataError, borrowed_from, build_client
 
     media_types = [t.strip() for t in types.split(",") if t.strip() in MEDIA_TYPES]
     if not media_types:
@@ -6762,6 +6870,9 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
     # Same shape, captured before any downloads run, so the audit CSV can
     # show before/after instead of just the post-run snapshot.
     before_log: dict[str, dict[str, str]] = {}
+    # (system, game_name) → LaunchBox platform whose version lent the wheel
+    # logo; keyed by system too, as the same ROM name is on many wheels.
+    borrow_log: dict[tuple[str, str], str] = {}
 
     for sys_name in systems:
         console.print(f"\n[blue bold]{sys_name}[/blue bold]")
@@ -6887,6 +6998,13 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                         prog.console.print("    [green]→ resolved[/green]" +
                                            (f" [dim]({src})[/dim]" if src else "") +
                                            ovr_note)
+                    lent = borrowed_from(chosen, "wheel") if "wheel" in needed[game.name] else ""
+                    if lent:
+                        borrow_log[(sys_name, game.name)] = lent
+                        if verbose:
+                            prog.console.print(
+                                f"    [cyan]→ wheel logo borrowed from the {lent} version[/cyan] "
+                                "[dim](none on this wheel's own entry)[/dim]")
                     consecutive_net_errors = 0
                     if pick_media:
                         for mt in needed[game.name]:
@@ -6966,6 +7084,8 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                         console.print(
                             f"    [cyan]{mt:<12}[/cyan]  would download  {dest}"
                         )
+                        if mt == "wheel" and (sys_name, gname) in borrow_log:
+                            console.print(f"    {'':12}  [dim]logo of the {borrow_log[(sys_name, gname)]} version[/dim]")
                         total_ok += 1
                     else:
                         console.print(
@@ -7080,6 +7200,8 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                         console.print(
                             f"    [green]{mt:<12}[/green]  downloaded    {r.path}"
                         )
+                        if mt == "wheel" and (sys_name, gname) in borrow_log:
+                            console.print(f"    {'':12}  [dim]logo of the {borrow_log[(sys_name, gname)]} version[/dim]")
                         if r.warning:
                             console.print(f"    [yellow]{'':12}  ⚠ {r.warning}[/yellow]")
                         game_log[mt] = "downloaded"
@@ -7141,6 +7263,7 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
         # The automatic export is a post-write audit; a dry run writes
         # nothing, so only an explicit --report is written then.
         auto=apply_changes,
+        borrow_log=borrow_log or None,
     )
 
 
@@ -7552,6 +7675,8 @@ def media_add(system, game, media_type, source_file, move, overwrite,
     action = "Moved" if move else "Copied"
     if result.success and not result.skipped:
         console.print(f"[green]✓[/green] {action} → {result.path}")
+        if result.warning:
+            console.print(f"[yellow]⚠ {escape(result.warning)}[/yellow]")
     elif result.skipped:
         console.print(f"[yellow]Skipped:[/yellow] {result.error}")
     else:
@@ -7767,6 +7892,7 @@ def media_scan_cmd(
             )
             for src, reason in result.skipped:
                 console.print(f"  [dim]·[/dim] {src.name} — {reason}")
+        _print_import_videos(result)
         _print_record_error(result)
         if result.manifest_path:
             console.print(
@@ -7778,6 +7904,101 @@ def media_scan_cmd(
             "\n[yellow]Nothing to import.[/yellow] "
             "(Pass --overwrite to also import the 'replacement' bucket.)"
         )
+
+
+# ─── check-videos ─────────────────────────────────────────────────────────────
+
+@cli.command("check-videos")
+@_single_system_option("--system", "-s", default=None, help="Check this wheel's videos (Media\\<wheel>\\Video).")
+@click.option("--all", "all_systems", is_flag=True, help="Check every wheel's videos, the Main Menu's too.")
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="Fix them, keeping each original for --undo (or with --undo, undo). Without this flag, "
+                   "only list them.")
+@click.option("--undo", is_flag=True, help="Put back the originals the last fix replaced.")
+def check_videos(system, all_systems, apply_changes, undo):
+    """Find videos HyperSpin shows black while their sound plays.
+
+    \b
+    HyperSpin's player shows an H.264 video black when its header sets
+    constraint_set5, a flag that was reserved in older H.264 (some scraped
+    videos set it). Finding them needs no ffmpeg. --apply clears the flag
+    with ffmpeg's h264_metadata filter: the streams are copied, nothing is
+    re-encoded. Each original is kept, and --undo --apply puts them back.
+    fetch-media, media-add, media-scan --apply and generate-media put-in
+    clear it in the videos they bring in.
+
+    \b
+    Examples:
+      spindoctor check-videos --all
+      spindoctor check-videos -s "Sony PlayStation Vita" --apply
+      spindoctor check-videos --undo --apply
+    """
+    from . import videoflags
+    from .media import _find_ffmpeg
+
+    if undo:
+        manifest = videoflags.last_fix()
+        if manifest is None:
+            console.print("No check-videos --apply to undo.")
+            return
+        if not apply_changes:
+            names = videoflags.fixed_in(manifest)
+            console.print(f"{escape(manifest.name)} would put back the original{'s' if len(names) != 1 else ''} "
+                          f"of {len(names)} video{'s' if len(names) != 1 else ''}:")
+            for path in names:
+                console.print(f"  {escape(path.parent.parent.name)} > {escape(path.name)}")
+            _print_dry_run(False, "Nothing was changed.")
+            return
+        done = videoflags.undo_last_fix()
+        if done is None:
+            console.print("No check-videos --apply to undo.")
+            return
+        manifest, summary = done
+        console.print(f"Put back {summary['reverted']} original video(s) from {escape(manifest.name)}.")
+        for err in summary["errors"]:
+            err_console.print(f"  [red]✗[/red] {escape(err)}")
+        if summary["errors"]:
+            sys.exit(1)
+        return
+    if not (system or all_systems):
+        err_console.print("[red]Specify --system NAME or --all.[/red]")
+        sys.exit(1)
+    config = _cfg()
+    if not config.hyperspin_dir:
+        err_console.print("[red]Set hyperspin_dir first[/red] ([cyan]spindoctor config set[/cyan]).")
+        sys.exit(1)
+    media_dir = Path(config.media_dir)
+    folders = videoflags.video_folders(media_dir, None if all_systems else [system])
+    if not folders:
+        where = media_dir if all_systems else media_dir / system / "Video"
+        err_console.print(f"[red]No video folder found:[/red] {escape(str(where))}")
+        sys.exit(1)
+    scan = videoflags.find_black_videos(folders)
+    black = len(scan.black)
+    console.print(f"{scan.read:,} video(s) read in {scan.wheels} wheel(s): "
+                  + (f"[yellow]{black} HyperSpin shows black[/yellow] (their H.264 header sets constraint_set5)."
+                     if black else "none that HyperSpin shows black."))
+    for video in scan.black:
+        console.print(f"  {escape(video.system)} > {escape(video.path.name)}")
+    if not black:
+        return
+    if not apply_changes:
+        _print_dry_run(False, "Nothing was changed.")
+        return
+    ffmpeg, ffprobe = _find_ffmpeg(getattr(config, "ffmpeg_path", "") or "")
+    if not (ffmpeg and ffprobe):
+        err_console.print("[red]ffmpeg not found.[/red] Put ffmpeg.exe and ffprobe.exe next to spindoctor.exe, "
+                          "or set ffmpeg_path (spindoctor config set ffmpeg_path <path to ffmpeg.exe>).")
+        sys.exit(1)
+    fix = videoflags.fix_black_videos(config, scan.black, ffmpeg, ffprobe)
+    console.print(f"[green]Fixed {len(fix.fixed)} video(s)[/green] (streams copied, nothing re-encoded).")
+    for path, why in fix.failed:
+        console.print(f"  [yellow]not fixed:[/yellow] {escape(path.name)}: {escape(why)}")
+    _print_record_error(fix.import_result)
+    if fix.fixed:
+        console.print("[cyan]spindoctor check-videos --undo --apply[/cyan] puts the originals back.")
+    if fix.failed:
+        sys.exit(1)
 
 
 # ─── generate-media ───────────────────────────────────────────────────────────
@@ -7823,6 +8044,19 @@ def _print_record_error(result) -> None:
         console.print(f"[yellow]Warning:[/yellow] {escape(result.record_error)}")
 
 
+def _print_import_videos(result) -> None:
+    """Videos an import cleared the H.264 flag HyperSpin shows black in, and
+    the ones it couldn't."""
+    if result is None:
+        return
+    if result.videos_cleared:
+        n = len(result.videos_cleared)
+        console.print(f"Cleared the H.264 flag HyperSpin shows black in {n} video{'s' if n != 1 else ''} "
+                      "(streams copied, nothing re-encoded).")
+    for warning in result.video_warnings:
+        console.print(f"[yellow]Warning:[/yellow] {escape(warning)}")
+
+
 def _gen_staged(stage, errors: list, *, config: Optional[Config] = None, put_in: bool = False,
                 overwrite: bool = False) -> None:
     """What was staged, and what to do with it; with *put_in*, put it in
@@ -7856,6 +8090,7 @@ def _gen_staged(stage, errors: list, *, config: Optional[Config] = None, put_in:
                   + (f", {left} left out (their places are filled)" if left else "") + ".")
     for path, why in result.skipped if result else ():
         console.print(f"  [yellow]left out:[/yellow] {escape(path.name)}: {escape(why)}")
+    _print_import_videos(result)
     _print_record_error(result)
     if result and result.manifest_path:
         console.print("[cyan]spindoctor generate-media undo --apply[/cyan] takes them out again.")
@@ -8563,6 +8798,7 @@ def generate_media_put_in(batch, systems, games, stage_dir, all_batches, overwri
     console.print(f"[green]{len(result.imported)} file(s) put in.[/green]")
     for path, why in result.skipped:
         console.print(f"  [yellow]left out:[/yellow] {escape(path.name)}: {escape(why)}")
+    _print_import_videos(result)
     _print_record_error(result)
     if result.manifest_path:
         console.print("[cyan]spindoctor generate-media undo --apply[/cyan] takes them out again.")
@@ -8607,6 +8843,7 @@ def _gen_put_in_all(config, systems, games, stage_dir, verbose, apply_changes, o
     console.print(f"[green]{len(result.imported)} file(s) put in.[/green]")
     for path, why in result.skipped:
         console.print(f"  [yellow]left out:[/yellow] {escape(path.name)}: {escape(why)}")
+    _print_import_videos(result)
     _print_record_error(result)
     if result.manifest_path:
         console.print("[cyan]spindoctor generate-media undo --apply[/cyan] takes them all out again.")
