@@ -21,6 +21,7 @@ spindoctor generate-media record --system "Sega Naomi" --count 5 --apply
 spindoctor generate-media put-in
 spindoctor generate-media put-in --apply
 spindoctor generate-media undo --apply
+spindoctor generate-media undo --system "Sega Naomi" --game "Virtua Tennis" --apply
 ```
 
 Everything made waits in a staging folder of its own, with a `review.html` to
@@ -29,6 +30,19 @@ still empty or holds a placeholder; a drawn title or placeholder replaces only
 an older one. Delete a file from the staging folder to leave it out. `undo`
 takes the last batch out again and brings back what it replaced; so does
 `media-scan --undo`.
+
+A bad take found after it went in (an error screen, a black clip, a first-run
+menu) comes out on its own: `undo --system WHEEL --game GAME` (GUI: type the
+games in **Game names** and press **Undo these games**) takes out only those
+games' files, by name or title with `*` and `?`, from whichever put-in brought
+them, not just the last. For each place it takes out the file there now and
+brings back what that file replaced. The rest of the put-in stays in, and its
+record forgets those files, so a later `undo` of it doesn't touch them again.
+A place another import has filled since is left alone. Without `--apply` it
+only lists the files. The take stays in its batch, which still counts as put
+in: re-record the game, or `put-in BATCH --game GAME --apply` puts it back.
+If a file was moved out by hand, either `undo` says it is already gone and
+carries on.
 
 After several runs (a re-run of the games that came out badly, a redraw), put
 them all in at once with `put-in --all` (GUI: **Put in all waiting**). Each
