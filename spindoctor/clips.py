@@ -200,12 +200,73 @@ def plausible_crop(w: int, h: int, width: int, height: int) -> bool:
     arcade game, a handheld's portrait screen) is narrow, and its own edges
     often stay dark (an unlit score), so at least 60% of the height and 5% of
     the width is a real picture; likewise a wide, short one.  Anything else
-    under 40% of a side is taken for a dark scene, and the whole frame is kept."""
+    under 40% of a side is taken for a dark scene, and the whole frame is kept.
+    Where the picture sits is judged after this (:func:`centred_crop`)."""
     if not width or not height or w <= 0 or h <= 0:
         return False
     if w >= width * 0.4 and h >= height * 0.4:
         return True
     return (h >= height * 0.6 and w >= width * 0.05) or (w >= width * 0.6 and h >= height * 0.05)
+
+
+# Where the picture sits.  A picture scaled to fit the screen is in the middle
+# of it, so the black bars round it are the same on both sides, and only one
+# way (left and right, or above and below).  A dark band wider on one side is
+# the game's own picture, dark all through the take: a dark scene whose only
+# lit part was a score bar at the top, a score that never lit up.
+EVEN_BARS = 0.02        # bars no further apart than this share of the side (or 8 pixels, rounding) are the same
+THIN_BAR = 0.05         # a bar no wider than this share of the side: the picture fills the take that way
+# Whole screens: 4:3, a vertical 3:4, 16:9, and two 4:3 screens side by side.
+SCREEN_SHAPES = (4 / 3, 3 / 4, 16 / 9, 8 / 3)
+
+
+def _whole_screen(w: int, h: int) -> bool:
+    return w > 0 and h > 0 and any(abs(w / h / shape - 1) <= 0.03 for shape in SCREEN_SHAPES)
+
+
+def centred_crop(crop: tuple[int, int, int, int], width: int,
+                 height: int) -> Optional[tuple[int, int, int, int]]:
+    """The part of a *width* x *height* take to keep, from *crop* (``width,
+    height, x, y`` of what lit up: :func:`crop_from_max_frame`, or
+    cropdetect's), dropping only bars that scaling the picture left.
+
+    Each way (left and right, above and below), bars the same on both sides
+    (:data:`EVEN_BARS`) go, as found.  Where they aren't, the wider one is the
+    game's own picture, dark all through the take, so that way keeps
+    everything: a dark scene whose lit part was a strip at the top, or off to
+    one side, keeps the whole frame rather than becoming that strip.  The
+    narrower bar alone goes, from both sides, only when the picture fills the
+    take the other way (bars of :data:`THIN_BAR` at most there: a picture
+    scaled to fit has bars one way only) and what is left is a whole screen
+    (:data:`SCREEN_SHAPES`, within 3%), with or without those thin bars: then
+    it is the screen's bar, and a game whose own edge stays dark on one side
+    loses only that.
+
+    None when that keeps everything, or when the part kept is too small to be
+    the game (:func:`plausible_crop`)."""
+    w, h, x, y = crop
+    ways = [(x, width - x - w, width), (y, height - y - h, height)]
+    if not width or not height or w <= 0 or h <= 0 or min(min(a, b) for a, b, _side in ways) < 0:
+        return None
+    uneven = [abs(a - b) > max(8, EVEN_BARS * side) for a, b, side in ways]
+    kept = [(0, side) if odd else (a, side - b) for odd, (a, b, side) in zip(uneven, ways)]
+    for i, (a, b, side) in enumerate(ways):
+        bar = min(a, b) // 2 * 2
+        other_a, other_b, other_side = ways[1 - i]
+        if not uneven[i] or not bar or min(other_a, other_b) > THIN_BAR * other_side:
+            continue
+        trial = list(kept)
+        trial[i] = (bar, side - bar)
+        sizes = [end - start for start, end in trial]
+        filled = list(sizes)
+        filled[1 - i] = other_side
+        if _whole_screen(*sizes) or _whole_screen(*filled):
+            kept = trial
+    (left, right), (top, bottom) = kept
+    w, h = _even(right - left), _even(bottom - top)
+    if (w >= width - 8 and h >= height - 8) or not plausible_crop(w, h, width, height):
+        return None
+    return w, h, left, top
 
 
 # The brightest picture of a take, a few frames a second (``lagfun`` with no
@@ -406,16 +467,15 @@ def gain_db(mean: Optional[float], peak: Optional[float]) -> float:
 
 
 def choose_crop(mode: str, a: Analysis) -> Optional[tuple[int, int, int, int]]:
-    """The part of a take to keep: ``auto`` drops black bars, ``4:3`` keeps the
-    4:3 middle, ``full`` keeps everything."""
+    """The part of a take to keep: ``auto`` drops black bars, only those the
+    same on both sides (:func:`centred_crop`), ``4:3`` keeps the 4:3 middle,
+    ``full`` keeps everything."""
     if not a.width or not a.height or mode == "full":
         return None
     if mode == "4:3":
         w = min(a.width, _even(a.height * 4 / 3))
         return None if w == a.width else (w, a.height, _even((a.width - w) / 2), 0)
-    if a.crop and (a.crop[0] < a.width - 8 or a.crop[1] < a.height - 8):
-        return a.crop
-    return None
+    return centred_crop(a.crop, a.width, a.height) if a.crop else None
 
 
 # ─── command lines (pure, so tests can read them) ─────────────────────────────
