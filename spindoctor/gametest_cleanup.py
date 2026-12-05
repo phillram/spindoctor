@@ -16,9 +16,10 @@ hash in ``baseline.bin`` (kept on disk, so a recovery after a kill can use
 it); a folder that can't be read is protected whole.  A path also needs a
 creation time inside the run.  Folders the run must not look in
 (``test_cleanup_skip``, by default RocketLauncher's 7-Zip ``cache`` and its
-statistics, which the run restores itself) and the folders of programs
-that were already running from a watched folder (DS4Windows, LEDBlinky) are
-left alone.
+statistics, which the run restores itself), HyperSpin's own ``Media`` and
+``Databases`` (no game writes there, but a scraper or a media copy may add
+files while a run goes on), and the folders of programs that were already
+running from a watched folder (DS4Windows, LEDBlinky) are left alone.
 
 The watched folders are ``hyperspin_dir``, plus ``rocketlauncher_dir`` and
 ``emulators_dir`` when they aren't inside it.  A watcher
@@ -67,10 +68,33 @@ def _under(path: str, folder: str) -> bool:
     return p == f or p.startswith(f + os.sep)
 
 
+def hyperspin_folders(config: Config) -> list[str]:
+    """HyperSpin's own ``Media`` and ``Databases``: the cleanup never looks
+    in them, whatever ``test_cleanup_skip`` says.  No game writes there, but
+    other programs do while a run goes on (a scraper, a copy of a wheel's
+    videos), and ``remove`` would take their new files away.  Each also as
+    resolved, the form :func:`watched_roots` watches, when that differs."""
+    if not config.hyperspin_dir:
+        return []
+    out: list[str] = []
+    for folder in (Path(config.media_dir), Path(config.databases_dir)):
+        forms = [folder]
+        try:
+            forms.append(folder.resolve())
+        except OSError:
+            pass
+        for form in forms:
+            path = os.path.normpath(str(form))
+            if not any(os.path.normcase(path) == os.path.normcase(p) for p in out):
+                out.append(path)
+    return out
+
+
 def skip_folders(config: Config, roots: list[str], running_images: list[str]) -> list[str]:
     """Folders the cleanup never looks in: ``test_cleanup_skip`` (relative to
-    ``hyperspin_dir``, or absolute); RocketLauncher's ``Data\\Statistics``
-    (the run restores it itself) and its 7-Zip extract folder (``[7z]
+    ``hyperspin_dir``, or absolute); HyperSpin's ``Media`` and ``Databases``
+    (:func:`hyperspin_folders`); RocketLauncher's ``Data\\Statistics`` (the
+    run restores it itself) and its 7-Zip extract folder (``[7z]
     7z_Extract_Path``, which RocketLauncher empties itself); and the folders
     of programs already running from a watched folder, except the watched
     folders themselves."""
@@ -81,6 +105,7 @@ def skip_folders(config: Config, roots: list[str], running_images: list[str]) ->
         if entry:
             p = Path(entry)
             out.append(os.path.normpath(str(p if p.is_absolute() else base / Path(*entry.replace("\\", "/").split("/")))))
+    out += hyperspin_folders(config)
     if config.rocketlauncher_dir:
         from .rl_rom_paths import _resolve_rom_path
         from .rocketlauncher import _read_rl_ini
@@ -169,7 +194,10 @@ class Baseline:
 class Cleanup:
     """The cleanup for one run: :meth:`start` before the first launch,
     :meth:`after_game` after each, :meth:`finish` at the end.  A recovery
-    after a kill only calls :meth:`finish` (no watcher: a full listing)."""
+    after a kill only calls :meth:`finish` (no watcher: a full listing).
+
+    :func:`hyperspin_folders` are left out even when *skip* doesn't name
+    them: the journal of a run an older version started doesn't."""
 
     def __init__(self, config: Config, run_dir: Path, mode: str, roots: list[str],
                  skip: list[str], since: float, watcher_factory=None):
@@ -177,7 +205,8 @@ class Cleanup:
         self.run_dir = run_dir
         self.mode = mode
         self.roots = roots
-        self.skip = skip
+        self.skip = list(skip) + [f for f in hyperspin_folders(config)
+                                  if not any(os.path.normcase(f) == os.path.normcase(s) for s in skip)]
         self.since = since
         self.watcher_factory = watcher_factory
         self.watchers: list = []
