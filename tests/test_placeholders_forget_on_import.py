@@ -69,10 +69,10 @@ def _drawn(cfg: Config, game: str, data: bytes = b"", list_name: str = placehold
     return _standin(_wheel(cfg) / f"{game}.png", data or f"drawn {game}".encode(), "drawn", game, list_name)
 
 
-def _import(cfg: Config, pack: Path):
+def _import(cfg: Config, pack: Path, action: str = "copy"):
     report = media_scan.match_to_database(media_scan.scan_local_media(pack), "NES", cfg)
     assert [m.bucket for m in report.all()] == ["matched"]
-    return media_scan.import_media(report, cfg)
+    return media_scan.import_media(report, cfg, action=action)
 
 
 # ─── media-scan --apply ──────────────────────────────────────────────────────
@@ -132,6 +132,27 @@ def test_undo_of_an_import_from_an_older_version_leaves_the_lists_alone(cabinet,
     result.manifest_path.write_text(json.dumps(data), encoding="utf-8")
     assert media_scan.undo_import(result.manifest_path)["errors"] == []
     assert drawn.read_bytes() == b"drawn Alpha" and placeholders.is_placeholder(drawn)
+
+
+@pytest.mark.parametrize("action", ["copy", "move"])
+def test_undo_retries_a_placeholder_list_that_could_not_be_restored(cabinet, tmp_path, monkeypatch, action):
+    drawn = _drawn(cabinet, "Alpha")
+    source = _put(tmp_path / "pack" / "Wheel" / "Alpha.png", b"a real logo")
+    result = _import(cabinet, source.parent.parent, action=action)
+    real = placeholders._write
+
+    def locked(*args, **kwargs):
+        raise PermissionError("stand-in list is locked")
+
+    monkeypatch.setattr(placeholders, "_write", locked)
+    summary = media_scan.undo_import(result.manifest_path)
+    assert summary["errors"] and drawn.read_bytes() == b"drawn Alpha"
+    data = json.loads(result.manifest_path.read_text(encoding="utf-8"))
+    assert [entry["game"] for entry in data["imports"]] == ["Alpha"]
+    monkeypatch.setattr(placeholders, "_write", real)
+    assert media_scan.undo_import(result.manifest_path)["errors"] == []
+    assert placeholders.is_placeholder(drawn) and not result.manifest_path.exists()
+    assert source.read_bytes() == b"a real logo"
 
 
 # ─── generate-media put-in ───────────────────────────────────────────────────
