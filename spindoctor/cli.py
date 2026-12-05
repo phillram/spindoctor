@@ -7586,6 +7586,7 @@ def fetch_steam_media(system, game, steam_id_raw, types,
         result = downloader.download_to_path(
             dest, chosen.url, label=game, media_type=mt, overwrite=overwrite,
             hls_max_height=hls_max_height if mt in ("video", "trailer") else None,
+            listed_secs=chosen.duration_secs,
         )
         if result.success:
             if replacing:
