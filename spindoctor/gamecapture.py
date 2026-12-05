@@ -517,7 +517,7 @@ class CaptureRunner(gametest.Runner):
             why = take.error or take.front
         if why:
             return self._judged(result, gametest.FAIL, f"{NOTHING}: {why}")
-        a = self.tools.analyze(take.video)
+        a = self.tools.analyze(take.video, self.capture.crop)     # judged on the part that is kept
         if a.problem or a.seconds < 1 or a.is_black:
             return self._judged(result, gametest.FAIL, f"{NOTHING}: {a.verdict}")
         game = self.states.get((item.system, item.game))
