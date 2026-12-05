@@ -206,6 +206,12 @@ many computer games) need keys:
   put its start keys in `--play` too, where they are held longer. `--resume`
   keeps the file's keys; the GUI's field is "Games' own keys (file)".
 
+A dialog box the game shows as it starts (an engine's version box that its
+starter answers a moment later) gets `test_popup_grace` seconds (5) to go, as
+in [launch tests](workflows.md#launch-tests). Keys wait while it is up, so they
+reach the game, not the box, and recording starts once it has gone. A box that
+comes up while it records spoils that take.
+
 Use the keys the games are set to (the control panel's, on a cabinet). The
 recorder's own key presses don't stop the run; arrow, Home, End, Page Up/Down,
 Insert and Delete reach the game as those keys, not the number pad's. Keys that

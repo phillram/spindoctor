@@ -299,6 +299,12 @@ running and wrote its settings on exit. See [start-up logos](start-up-logos.md).
   leave the game running through the rest of the run.
 - **False log/window error:** inspect first, then narrowly configure ignored
   log substrings/helper processes/error-window rules. Do not blanket-ignore errors.
+- **"Pop-up window appeared" for a game whose starter answers its start box**
+  (in `test` or `generate-media record`): a dialog box with no error word in its
+  title may stay `test_popup_grace` seconds (5) while the game keeps running.
+  If the starter answers it later than that, raise it
+  (`spindoctor config set test_popup_grace 10`). A box nobody answers stays a
+  failure: answer it in the game's starter or RocketLauncher module.
 - **HyperSpin startup timeout:** check live `log.txt`, intro behavior and
   `test_hyperspin_timeout`; skip-intro depends on logged state.
 - **New saves/configs remain:** default cleanup is `report`. `remove` backs up

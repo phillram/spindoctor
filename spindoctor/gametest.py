@@ -103,6 +103,7 @@ class RunSettings:
     hyperspin_timeout: int = 180
     ignore_hyperspin_log: tuple = ()
     skip_intro: bool = True
+    popup_grace: int = 5            # seconds a game's dialog box may stay (LaunchWatch)
 
 
 def settings_from_config(config: Config, seconds: Optional[int] = None) -> RunSettings:
@@ -130,6 +131,7 @@ def settings_from_config(config: Config, seconds: Optional[int] = None) -> RunSe
         hyperspin_timeout=config.test_hyperspin_timeout,
         ignore_hyperspin_log=tuple(s for s in config.test_ignore_hyperspin_log if s.strip()),
         skip_intro=config.test_skip_intro_video,
+        popup_grace=config.test_popup_grace,
     )
 
 
@@ -604,6 +606,7 @@ class Observation:
     crash: bool
     busy: bool
     alive: dict[int, str]
+    popups: list[WinInfo] = field(default_factory=list)  # dialog boxes on screen, still in their grace
 
 
 class LaunchWatch:
@@ -626,14 +629,68 @@ class LaunchWatch:
         self.screen = screen
         self.game_names = [n for n in game_names if len(n) >= 3]
         self.error_re = re.compile(settings.error_words, re.I)
+        self.grace = settings.popup_grace
         self.wer_target = wer_target
         self.owned: dict[int, str] = {}
         self.seen: dict[int, str] = {}
         self.reached: dict[int, str] = {}
         self.wer_hits: dict[int, bool] = {}
+        # Given the time (update's *now*), a dialog box with no error word in
+        # its title gets popup_grace seconds first: some games show one as they
+        # start (an engine's version box) that their starter answers a moment
+        # later.  It is a pop-up when it is still there after that, or when it
+        # went and took the game with it; one that went while the game kept
+        # running is only noted in *answered*, with how long it stayed.
+        self.boxes: dict[int, list] = {}   # hwnd -> [first seen, window, its program, gone at]
+        self.answered: list[tuple[WinInfo, int]] = []
+
+    @property
+    def pending(self) -> list[WinInfo]:
+        """Dialog boxes still in their grace, on screen or gone: the game
+        isn't judged before they are."""
+        return [box[1] for box in self.boxes.values()]
+
+    def ended_with(self, procs: list[ProcInfo], windows: list[WinInfo], now: float) -> list[WinInfo]:
+        """RocketLauncher has ended: the boxes still in their grace that are
+        why, those still on screen and those whose program ended too.  One
+        that went while its program runs on was answered (a starter that
+        sends Enter and quits, which RocketLauncher was waiting for), so it
+        goes in :attr:`answered` instead."""
+        alive = {p.pid: p.name for p in procs}
+        shown = {w.hwnd for w in windows}
+        why: list[WinInfo] = []
+        for hwnd, (first, w, program, gone) in list(self.boxes.items()):
+            if hwnd in shown or alive.get(w.pid) != program:
+                why.append(w)
+            else:
+                self.answered.append((w, int(round((now if gone is None else gone) - first))))
+                del self.boxes[hwnd]
+        return why
+
+    def _judge_boxes(self, shown: set[int], alive: dict[int, str], alive_game: dict[int, str],
+                     error_windows: list[WinInfo], now: Optional[float]) -> list[WinInfo]:
+        """Judge the dialog boxes whose grace is over (into *error_windows* or
+        :attr:`answered`); returns those still in it that are on screen."""
+        popups: list[WinInfo] = []
+        for hwnd, box in list(self.boxes.items()):
+            first, w, program, gone = box
+            if hwnd not in shown and gone is None:
+                box[3] = gone = now
+            if now - first < self.grace:
+                if hwnd in shown:
+                    popups.append(w)
+                continue
+            del self.boxes[hwnd]
+            if hwnd in shown:
+                error_windows.append(w)  # still there
+            elif alive.get(w.pid) == program or alive_game:
+                self.answered.append((w, int(round(gone - first))))
+            else:
+                error_windows.append(w)  # it went, and took the game with it
+        return popups
 
     def update(self, procs: list[ProcInfo], windows: list[WinInfo],
-               logged_pids: Optional[list[int]] = None) -> Observation:
+               logged_pids: Optional[list[int]] = None, now: Optional[float] = None) -> Observation:
         alive = {p.pid: p.name for p in procs}
         children: dict[int, list[int]] = {}
         for p in procs:
@@ -664,6 +721,7 @@ class LaunchWatch:
         sw, sh = self.screen
         game_windows: list[WinInfo] = []
         error_windows: list[WinInfo] = []
+        boxes_shown: set[int] = set()
         for w in windows:
             if w.pid in self.before:
                 continue
@@ -685,14 +743,21 @@ class LaunchWatch:
             for gn in self.game_names:
                 title = re.sub(re.escape(gn), lambda _m: "", title, flags=re.I)
             small = w.width < 0.7 * sw or w.height < 0.7 * sh
-            if (is_wer and w.width > 0) or (
-                    small and w.width > 0 and (w.cls == "#32770" or self.error_re.search(title))):
+            if (is_wer and w.width > 0) or (small and w.width > 0 and self.error_re.search(title)):
                 error_windows.append(w)
+            elif small and w.width > 0 and w.cls == "#32770":
+                if now is None or self.grace <= 0:
+                    error_windows.append(w)
+                else:
+                    box = self.boxes.setdefault(w.hwnd, [now, w, name, None])
+                    box[1], box[3] = w, None
+                    boxes_shown.add(w.hwnd)
             elif is_game and big:
                 game_windows.append(w)
 
         alive_game = {pid: n for pid, n in list(self.owned.items()) + list(self.seen.items())
                       if alive.get(pid) == n}
+        popups = self._judge_boxes(boxes_shown, alive, alive_game, error_windows, now)
         watched = set(alive_game) | set(self.owned) | {self.rl_pid}
         crash = False
         for pid, name in alive.items():
@@ -700,7 +765,7 @@ class LaunchWatch:
                 if pid not in self.wer_hits:
                     self.wer_hits[pid] = self.wer_target(pid) in watched
                 crash = crash or self.wer_hits[pid]
-        return Observation(game_windows, error_windows, alive_game, crash, busy, alive)
+        return Observation(game_windows, error_windows, alive_game, crash, busy, alive, popups)
 
     def left_running(self, procs: list[ProcInfo], roots: Iterable[int] = ()) -> dict[int, str]:
         """Once RocketLauncher has closed by itself: the programs the launch
@@ -752,6 +817,12 @@ def _game_names(item: PlannedGame) -> list[str]:
         if len(base) >= 3 and base not in names:
             names.append(base)
     return names
+
+
+def popup_message(w: WinInfo, rl_pid: int) -> str:
+    """The reason a pop-up gives for failing a launch."""
+    who = "RocketLauncher showed a pop-up" if w.pid == rl_pid else "Pop-up window appeared"
+    return f"{who}: '{w.title}'"
 
 
 def _safe_name(name: str) -> str:
@@ -858,19 +929,21 @@ class Runner:
             p.sleep(1)
             if proc.poll() is not None:
                 ended_early = True
+                # It ended with a dialog box up, or just after one went: that box is why.
+                fails.extend(popup_message(w, proc.pid)
+                             for w in watch.ended_with(p.list_processes(), p.list_windows(), p.now()))
                 break
             if self.stop_requested():
                 stopped = True
                 break
             text = read_log(self.rl_log, since=t0)
-            state = watch.update(p.list_processes(), p.list_windows(), log_pids(text))
+            state = watch.update(p.list_processes(), p.list_windows(), log_pids(text), p.now())
             if len(watch.owned) != known:
                 known = len(watch.owned)
                 self._record(proc.pid, rl_started, watch)
             if state.error_windows:
                 for w in state.error_windows:
-                    who = "RocketLauncher showed a pop-up" if w.pid == proc.pid else "Pop-up window appeared"
-                    msg = f"{who}: '{w.title}'"
+                    msg = popup_message(w, proc.pid)
                     if msg not in fails:
                         fails.append(msg)
                 break
@@ -880,10 +953,12 @@ class Runner:
             now = p.now()
             if state.busy and deadline < now + 10:
                 deadline = now + 10  # still unpacking
+            # A dialog box in its grace holds off the verdict, by up to the grace time.
+            boxes = bool(watch.pending) and now < (judge_at if started else deadline) + s.popup_grace
             if not started:
                 if state.game_windows:
                     started, opened_at, judge_at = True, now, now + s.game_seconds
-                elif now >= deadline:
+                elif now >= deadline and not boxes:
                     if state.alive_game:
                         started, opened_at, judge_at = True, now, now
                         warns.append("The emulator is running but no game window was seen")
@@ -891,7 +966,7 @@ class Runner:
                         fails.append(f"Game didn't start: nothing opened within {s.launch_timeout} seconds")
                         break
             self.on_poll(proc, state, opened_at if started else None)
-            if started and now >= judge_at:
+            if started and now >= judge_at and not boxes:
                 break
 
         result = LaunchResult(PASS, "Opened and ran normally")
@@ -950,7 +1025,9 @@ class Runner:
                 warns.append(f"RocketLauncher logged an error: {errors[0]}")
             if warns:
                 result.status, result.reason = WARN, warns[0]
-        result.details = fails + warns + [f"Log: {e}" for e in errors]
+        result.details = fails + warns + [f"Log: {e}" for e in errors] + [
+            f"A dialog box went away after {secs} s while the game kept running (not counted): '{w.title}'"
+            for w, secs in watch.answered]
         result.seconds = int(p.now() - t0)
         return result
 
