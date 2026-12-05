@@ -188,6 +188,12 @@ Logs redact some secrets, not all identifying data.
   tags. Update SpinDoctor: when entries tie, the one whose title has no tag of its own
   (then the older release) wins. If a wrong match is already written, fix those
   fields or pin the right ID with `config game-override`, then refetch.
+- **A LaunchBox wheel logo says "logo of the … version"** (or `--report`'s
+  `wheel_borrowed_from` names a platform): the game's own LaunchBox entry has no Clear
+  Logo, so it came from the same game, by the same developer or publisher, on that
+  platform. If it's still the wrong game, delete the picture and pin the right ID with
+  `config game-override`. A game whose other versions have no developer or publisher,
+  or none in common, gets no logo this way: try another `--source`.
 - **`--source libretro` finds nothing:** the wheel may have no known repository
   (set one with `config system set "<wheel>" --libretro-system "<Maker> - <System>"`,
   as named at github.com/libretro-thumbnails), or the system may have no folder for
@@ -225,7 +231,7 @@ Logs redact some secrets, not all identifying data.
 | Reports call a game's media missing though a file is there | Only a SpinDoctor placeholder or drawn title is (`inspect` says so); real media replaces it. `generate-media remove` takes placeholders out. |
 | `generate-media record` saves nothing | Its reason is in the output: black or frozen picture, another window in front, or the game closed. Try a longer `--wait`; close overlays; black on every game means the capture can't see that display mode. |
 | `generate-media record` stops at once | A key, control-panel button or mouse click stops it. Leave the PC alone, and check for a stuck button. |
-| `generate-media record` lists an entry as "not a game" | It is never launched: it is one of SpinDoctor's `install-tools` helpers (Shut Down Cabinet, Refresh All …) or an entry that shuts down, restarts or leaves the PC, which launching it would do. The reason says what gave it away: its PCLauncher program (a helper's `.bat`, `shutdown.exe`, a program given `restart` or `shutdown`) or its name. On a PCLauncher wheel a power word alone ("Exit", "Shutdown", "Reboot") counts too, so a PC game with only such a name has to be recorded by hand. [Guide](generate-media.md#recording-games). |
+| `generate-media record` lists an entry as "not a game" | It is never launched: it is one of SpinDoctor's `install-tools` helpers (Shut Down Cabinet, Refresh All …) or an entry that shuts down, restarts or leaves the PC, which launching it would do. The reason says what gave it away: its PCLauncher program (a helper's `.bat`, `shutdown.exe`, a program given `restart` or `shutdown`) or its name. On a PCLauncher wheel a power word alone ("Exit", "Shutdown", "Reboot") counts too, so a PC game with only such a name has to be recorded by hand. A PC game is listed too when its PCLauncher program is an uninstaller, installer, runtime installer or crash handler instead of the game (`unins000.exe`, `setup.exe`, `vcredist_x64.exe`, `UnityCrashHandler64.exe`, judged by how the file name starts, so `Installation01.exe` and `GameSetup.exe` still run). Run the `spindoctor pc-fix-exe` command its reason gives: it shows the program it would set, and `--apply` sets it (`--exe` names another). [Guide](generate-media.md#recording-games). |
 | `put-in` or `media-scan --apply` stopped with `[WinError 5] Access is denied: '...tmp' -> '...import-....json'` | Another program (a virus scanner, the search indexer) had the undo record open for a moment. Current builds wait for it and finish the run, with a warning if the record still couldn't be saved. On an older build, run the same `put-in --apply` again for the files it didn't reach. |
 | Game hidden or shown as text | Check exact media stem/case/spaces, `wheels_only`, `parents_only`, enabled status and wheel art. |
 | Hidden Main Menu wheels show again after `add-system` or `generate-config` | Older builds rewrote `Main Menu.xml` with names only. Hide them again with `mainmenu hide SYSTEM --apply`; both commands now keep `enabled="False"`. |
@@ -287,15 +293,39 @@ running and wrote its settings on exit. See [start-up logos](start-up-logos.md).
 - **Game works manually but test fails:** inspect its screenshot, RL log and
   selected emulator. Raise launch timeout for slow extraction; distinguish
   helper EXEs from the actual game using `test_helper_processes`.
+- **"RocketLauncher closed after N seconds, but Game.exe, which it started, is
+  still running":** RocketLauncher waited for a launcher, not the game: a
+  PCLauncher `Application` that is a script, a `.bat` or a program that starts
+  the game and quits. From HyperSpin the wheel comes back while the game keeps
+  running. Two seconds after RocketLauncher closes, SpinDoctor looks again for
+  what the launch started, including programs whose launcher has already
+  quit, and closes them; the game fails, and `generate-media record` saves
+  nothing. Set PCLauncher's `AppWaitExe` to the program named (or a
+  `FadeTitle` for its window), so RocketLauncher waits for the game. Older
+  versions said "Game didn't start" (or "Game closed by itself") and could
+  leave the game running through the rest of the run.
 - **False log/window error:** inspect first, then narrowly configure ignored
   log substrings/helper processes/error-window rules. Do not blanket-ignore errors.
+- **"Pop-up window appeared" for a game whose starter answers its start box**
+  (in `test` or `generate-media record`): a dialog box with no error word in its
+  title may stay `test_popup_grace` seconds (5) while the game keeps running.
+  If the starter answers it later than that, raise it
+  (`spindoctor config set test_popup_grace 10`). A box nobody answers stays a
+  failure: answer it in the game's starter or RocketLauncher module.
 - **HyperSpin startup timeout:** check live `log.txt`, intro behavior and
   `test_hyperspin_timeout`; skip-intro depends on logged state.
 - **New saves/configs remain:** default cleanup is `report`. `remove` backs up
   eligible newly created files; existing files are never cleanup candidates.
+  Older versions also counted wheel media or lists another program added to
+  HyperSpin's `Media` or `Databases` during the run as the game's files, and
+  `remove` moved them to the run's backup folder; those two folders are now
+  never looked in.
 - **An entry is skipped as "not a game":** a Toolkit helper or a shut down,
   restart or exit entry, which testing it would carry out. It is never
-  launched, even on a wheel named with `--system`.
+  launched, even on a wheel named with `--system`. A PC game is skipped so
+  when its PCLauncher program is an uninstaller, installer, runtime installer
+  or crash handler (`unins000.exe`, `setup.exe`, `UnityCrashHandler64.exe`):
+  run the `pc-fix-exe` command its reason gives.
 
 [Test workflow and reports](workflows.md#launch-tests).
 
