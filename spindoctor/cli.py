@@ -185,8 +185,12 @@ def _auto_export_audit(
     game_filter: Optional[str] = None,
     explicit_path: Optional[Path] = None,
     auto: bool = True,
+    borrow_log: Optional[dict] = None,
 ) -> None:
     """Write an audit CSV to an explicit path and/or the auto_audit_export_dir.
+
+    ``borrow_log`` (``(system, game_name) → platform``) adds a ``wheel_borrowed_from``
+    column: the LaunchBox platform whose version of the game lent its logo.
 
     ``download_log`` is an optional mapping of
     ``game_name → {media_type → status_str}`` produced by fetch-media runs.
@@ -229,6 +233,7 @@ def _auto_export_audit(
     for report_path in paths_to_write:
         _write_audit_csv(
             results, report_path, download_log=download_log, before_log=before_log,
+            borrow_log=borrow_log,
         )
         console.print(f"\n[dim]Audit report:[/dim] {report_path}")
 
@@ -406,6 +411,8 @@ def config_set(key: str, value: str):
                                 added to the built-in list; !name removes one
       test_ignore_log_errors    Harmless RocketLauncher log errors (substrings)
       test_error_window_words   Regex for pop-up titles that mean trouble
+      test_popup_grace          Seconds a dialog box without such a word may stay
+                                before it counts as a pop-up (default 5; 0 = at once)
       test_game_seconds         Seconds a game runs before it is judged (default 20)
       test_launch_timeout       Seconds to wait for a game window (default 90)
       test_close_timeout        Seconds to wait after the exit key (default 25)
@@ -418,7 +425,8 @@ def config_set(key: str, value: str):
       test_skip_intro_video     true | false (default true): skip HyperSpin's intro
       test_cleanup              report | remove | off (default report): files the
                                 test's games create
-      test_cleanup_skip         Folders the cleanup leaves alone (relative to hyperspin_dir)
+      test_cleanup_skip         Folders the cleanup leaves alone (relative to hyperspin_dir);
+                                HyperSpin's Media and Databases always are
     """
     config = _cfg()
     if not hasattr(config, key) or key in (
@@ -442,6 +450,7 @@ def config_set(key: str, value: str):
         "test_per_system": (1, 100000),
         "test_screenshot_width": (64, 3840),
         "test_hyperspin_timeout": (10, 3600),
+        "test_popup_grace": (0, 120),
     }
     current = getattr(config, key)
     if key == "default_metadata_source":
@@ -1227,6 +1236,7 @@ def _write_audit_csv(
     path: Path,
     download_log: Optional[dict] = None,
     before_log: Optional[dict] = None,
+    borrow_log: Optional[dict] = None,
 ) -> None:
     """Write the audit CSV.
 
@@ -1238,7 +1248,9 @@ def _write_audit_csv(
     any downloads complete), so when ``before_log`` is also provided —
     the same shape, captured before downloads started — extra
     ``{slot}_before`` columns are appended so the row shows both sides
-    of the change rather than just the after-state.
+    of the change rather than just the after-state. ``borrow_log``
+    (``(system, game_name) → platform``) appends ``wheel_borrowed_from``: the
+    LaunchBox platform whose version of the game lent its wheel logo.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", newline="", encoding="utf-8") as f:
@@ -1252,6 +1264,8 @@ def _write_audit_csv(
             headers += [f"{t}_result" for t in MEDIA_TYPES]
         if before_log is not None:
             headers += [f"{t}_before" for t in MEDIA_TYPES]
+        if borrow_log is not None:
+            headers.append("wheel_borrowed_from")
         writer.writerow(headers)
         fuzzy_by_rom: dict[tuple, tuple] = {}
         for result in results:
@@ -1277,6 +1291,8 @@ def _write_audit_csv(
                 if before_log is not None:
                     game_before = before_log.get(entry.rom_name, {})
                     row += [game_before.get(t, "") for t in MEDIA_TYPES]
+                if borrow_log is not None:
+                    row.append(borrow_log.get((result.system_name, entry.rom_name), ""))
                 writer.writerow(row)
 
         # Consolidated footer: every game that came up short this run, in
@@ -6731,7 +6747,7 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
 
     from .audit import MediaIndex, check_media
     from .media import MediaDownloader
-    from .scraper import MetadataError, build_client
+    from .scraper import MetadataError, borrowed_from, build_client
 
     media_types = [t.strip() for t in types.split(",") if t.strip() in MEDIA_TYPES]
     if not media_types:
@@ -6762,6 +6778,9 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
     # Same shape, captured before any downloads run, so the audit CSV can
     # show before/after instead of just the post-run snapshot.
     before_log: dict[str, dict[str, str]] = {}
+    # (system, game_name) → LaunchBox platform whose version lent the wheel
+    # logo; keyed by system too, as the same ROM name is on many wheels.
+    borrow_log: dict[tuple[str, str], str] = {}
 
     for sys_name in systems:
         console.print(f"\n[blue bold]{sys_name}[/blue bold]")
@@ -6887,6 +6906,13 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                         prog.console.print("    [green]→ resolved[/green]" +
                                            (f" [dim]({src})[/dim]" if src else "") +
                                            ovr_note)
+                    lent = borrowed_from(chosen, "wheel") if "wheel" in needed[game.name] else ""
+                    if lent:
+                        borrow_log[(sys_name, game.name)] = lent
+                        if verbose:
+                            prog.console.print(
+                                f"    [cyan]→ wheel logo borrowed from the {lent} version[/cyan] "
+                                "[dim](none on this wheel's own entry)[/dim]")
                     consecutive_net_errors = 0
                     if pick_media:
                         for mt in needed[game.name]:
@@ -6966,6 +6992,8 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                         console.print(
                             f"    [cyan]{mt:<12}[/cyan]  would download  {dest}"
                         )
+                        if mt == "wheel" and (sys_name, gname) in borrow_log:
+                            console.print(f"    {'':12}  [dim]logo of the {borrow_log[(sys_name, gname)]} version[/dim]")
                         total_ok += 1
                     else:
                         console.print(
@@ -7080,6 +7108,8 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                         console.print(
                             f"    [green]{mt:<12}[/green]  downloaded    {r.path}"
                         )
+                        if mt == "wheel" and (sys_name, gname) in borrow_log:
+                            console.print(f"    {'':12}  [dim]logo of the {borrow_log[(sys_name, gname)]} version[/dim]")
                         if r.warning:
                             console.print(f"    [yellow]{'':12}  ⚠ {r.warning}[/yellow]")
                         game_log[mt] = "downloaded"
@@ -7141,6 +7171,7 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
         # The automatic export is a post-write audit; a dry run writes
         # nothing, so only an explicit --report is written then.
         auto=apply_changes,
+        borrow_log=borrow_log or None,
     )
 
 
@@ -7552,6 +7583,8 @@ def media_add(system, game, media_type, source_file, move, overwrite,
     action = "Moved" if move else "Copied"
     if result.success and not result.skipped:
         console.print(f"[green]✓[/green] {action} → {result.path}")
+        if result.warning:
+            console.print(f"[yellow]⚠ {escape(result.warning)}[/yellow]")
     elif result.skipped:
         console.print(f"[yellow]Skipped:[/yellow] {result.error}")
     else:
@@ -7767,6 +7800,7 @@ def media_scan_cmd(
             )
             for src, reason in result.skipped:
                 console.print(f"  [dim]·[/dim] {src.name} — {reason}")
+        _print_import_videos(result)
         _print_record_error(result)
         if result.manifest_path:
             console.print(
@@ -7778,6 +7812,101 @@ def media_scan_cmd(
             "\n[yellow]Nothing to import.[/yellow] "
             "(Pass --overwrite to also import the 'replacement' bucket.)"
         )
+
+
+# ─── check-videos ─────────────────────────────────────────────────────────────
+
+@cli.command("check-videos")
+@_single_system_option("--system", "-s", default=None, help="Check this wheel's videos (Media\\<wheel>\\Video).")
+@click.option("--all", "all_systems", is_flag=True, help="Check every wheel's videos, the Main Menu's too.")
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="Fix them, keeping each original for --undo (or with --undo, undo). Without this flag, "
+                   "only list them.")
+@click.option("--undo", is_flag=True, help="Put back the originals the last fix replaced.")
+def check_videos(system, all_systems, apply_changes, undo):
+    """Find videos HyperSpin shows black while their sound plays.
+
+    \b
+    HyperSpin's player shows an H.264 video black when its header sets
+    constraint_set5, a flag that was reserved in older H.264 (some scraped
+    videos set it). Finding them needs no ffmpeg. --apply clears the flag
+    with ffmpeg's h264_metadata filter: the streams are copied, nothing is
+    re-encoded. Each original is kept, and --undo --apply puts them back.
+    fetch-media, media-add, media-scan --apply and generate-media put-in
+    clear it in the videos they bring in.
+
+    \b
+    Examples:
+      spindoctor check-videos --all
+      spindoctor check-videos -s "Sony PlayStation Vita" --apply
+      spindoctor check-videos --undo --apply
+    """
+    from . import videoflags
+    from .media import _find_ffmpeg
+
+    if undo:
+        manifest = videoflags.last_fix()
+        if manifest is None:
+            console.print("No check-videos --apply to undo.")
+            return
+        if not apply_changes:
+            names = videoflags.fixed_in(manifest)
+            console.print(f"{escape(manifest.name)} would put back the original{'s' if len(names) != 1 else ''} "
+                          f"of {len(names)} video{'s' if len(names) != 1 else ''}:")
+            for path in names:
+                console.print(f"  {escape(path.parent.parent.name)} > {escape(path.name)}")
+            _print_dry_run(False, "Nothing was changed.")
+            return
+        done = videoflags.undo_last_fix()
+        if done is None:
+            console.print("No check-videos --apply to undo.")
+            return
+        manifest, summary = done
+        console.print(f"Put back {summary['reverted']} original video(s) from {escape(manifest.name)}.")
+        for err in summary["errors"]:
+            err_console.print(f"  [red]✗[/red] {escape(err)}")
+        if summary["errors"]:
+            sys.exit(1)
+        return
+    if not (system or all_systems):
+        err_console.print("[red]Specify --system NAME or --all.[/red]")
+        sys.exit(1)
+    config = _cfg()
+    if not config.hyperspin_dir:
+        err_console.print("[red]Set hyperspin_dir first[/red] ([cyan]spindoctor config set[/cyan]).")
+        sys.exit(1)
+    media_dir = Path(config.media_dir)
+    folders = videoflags.video_folders(media_dir, None if all_systems else [system])
+    if not folders:
+        where = media_dir if all_systems else media_dir / system / "Video"
+        err_console.print(f"[red]No video folder found:[/red] {escape(str(where))}")
+        sys.exit(1)
+    scan = videoflags.find_black_videos(folders)
+    black = len(scan.black)
+    console.print(f"{scan.read:,} video(s) read in {scan.wheels} wheel(s): "
+                  + (f"[yellow]{black} HyperSpin shows black[/yellow] (their H.264 header sets constraint_set5)."
+                     if black else "none that HyperSpin shows black."))
+    for video in scan.black:
+        console.print(f"  {escape(video.system)} > {escape(video.path.name)}")
+    if not black:
+        return
+    if not apply_changes:
+        _print_dry_run(False, "Nothing was changed.")
+        return
+    ffmpeg, ffprobe = _find_ffmpeg(getattr(config, "ffmpeg_path", "") or "")
+    if not (ffmpeg and ffprobe):
+        err_console.print("[red]ffmpeg not found.[/red] Put ffmpeg.exe and ffprobe.exe next to spindoctor.exe, "
+                          "or set ffmpeg_path (spindoctor config set ffmpeg_path <path to ffmpeg.exe>).")
+        sys.exit(1)
+    fix = videoflags.fix_black_videos(config, scan.black, ffmpeg, ffprobe)
+    console.print(f"[green]Fixed {len(fix.fixed)} video(s)[/green] (streams copied, nothing re-encoded).")
+    for path, why in fix.failed:
+        console.print(f"  [yellow]not fixed:[/yellow] {escape(path.name)}: {escape(why)}")
+    _print_record_error(fix.import_result)
+    if fix.fixed:
+        console.print("[cyan]spindoctor check-videos --undo --apply[/cyan] puts the originals back.")
+    if fix.failed:
+        sys.exit(1)
 
 
 # ─── generate-media ───────────────────────────────────────────────────────────
@@ -7823,6 +7952,19 @@ def _print_record_error(result) -> None:
         console.print(f"[yellow]Warning:[/yellow] {escape(result.record_error)}")
 
 
+def _print_import_videos(result) -> None:
+    """Videos an import cleared the H.264 flag HyperSpin shows black in, and
+    the ones it couldn't."""
+    if result is None:
+        return
+    if result.videos_cleared:
+        n = len(result.videos_cleared)
+        console.print(f"Cleared the H.264 flag HyperSpin shows black in {n} video{'s' if n != 1 else ''} "
+                      "(streams copied, nothing re-encoded).")
+    for warning in result.video_warnings:
+        console.print(f"[yellow]Warning:[/yellow] {escape(warning)}")
+
+
 def _gen_staged(stage, errors: list, *, config: Optional[Config] = None, put_in: bool = False,
                 overwrite: bool = False) -> None:
     """What was staged, and what to do with it; with *put_in*, put it in
@@ -7856,6 +7998,7 @@ def _gen_staged(stage, errors: list, *, config: Optional[Config] = None, put_in:
                   + (f", {left} left out (their places are filled)" if left else "") + ".")
     for path, why in result.skipped if result else ():
         console.print(f"  [yellow]left out:[/yellow] {escape(path.name)}: {escape(why)}")
+    _print_import_videos(result)
     _print_record_error(result)
     if result and result.manifest_path:
         console.print("[cyan]spindoctor generate-media undo --apply[/cyan] takes them out again.")
@@ -8553,6 +8696,7 @@ def generate_media_put_in(batch, systems, games, stage_dir, all_batches, overwri
     console.print(f"[green]{len(result.imported)} file(s) put in.[/green]")
     for path, why in result.skipped:
         console.print(f"  [yellow]left out:[/yellow] {escape(path.name)}: {escape(why)}")
+    _print_import_videos(result)
     _print_record_error(result)
     if result.manifest_path:
         console.print("[cyan]spindoctor generate-media undo --apply[/cyan] takes them out again.")
@@ -8597,6 +8741,7 @@ def _gen_put_in_all(config, systems, games, stage_dir, verbose, apply_changes, o
     console.print(f"[green]{len(result.imported)} file(s) put in.[/green]")
     for path, why in result.skipped:
         console.print(f"  [yellow]left out:[/yellow] {escape(path.name)}: {escape(why)}")
+    _print_import_videos(result)
     _print_record_error(result)
     if result.manifest_path:
         console.print("[cyan]spindoctor generate-media undo --apply[/cyan] takes them all out again.")
