@@ -22,6 +22,13 @@ usual size of the wheel's other pictures (400x175 when it has fewer than five),
 enlarging a small one at most twice; `--no-fit` keeps logos as they come. This
 needs Pillow, which the Windows builds include.
 
+Some videos set an H.264 header flag (`constraint_set5`) that HyperSpin's player
+shows black, with the sound playing; ScreenScraper has such clips of PlayStation
+Vita and Commodore 64 games. `fetch-media`, `media-add`, `media-scan --apply` and
+`generate-media put-in` clear it with ffmpeg as the video comes in, copying the
+streams (nothing is re-encoded). `check-videos --all` finds the ones already in
+HyperSpin's media ([troubleshooting](troubleshooting.md#media-and-wheels)).
+
 ## Staging a batch, looking at it, putting it in
 
 ```text
@@ -84,6 +91,17 @@ published a newer file (`--force` always), then rebuilds the index (a minute or 
   Screenshot - Game Title → title, Fanart - Background → background. The ROM's
   region picks the image region (USA → North America, then World). LaunchBox has no
   videos or themes HyperSpin can use.
+- **Logos from another version:** when the matched entry has no Clear Logo, the
+  wheel logo comes from the same game on another platform (a Vita game's PS4, PS3,
+  Switch or PC entry), as a game's logo is the same everywhere. Only the logo: box
+  art and screenshots stay the matched entry's own. The other entry must have the same
+  title and a developer or publisher in common (spelling aside: "Sanuk Games SARL" is
+  "Sanuk Games", "The Digital Lounge" is "Digital Lounge"), so a different game with
+  the same title (a 1990 Commodore 64 "Bastion") never lends its logo; an entry with
+  no developer or publisher is never used. The wheel's own platforms come first, then
+  the same platform maker (Sony for a Vita wheel), then the ROM's region, then the
+  nearest release year. `fetch-media` says "logo of the … version" for each one, `-v`
+  as each game resolves, and `--report` has a `wheel_borrowed_from` column.
 
 ## libretro-thumbnails
 

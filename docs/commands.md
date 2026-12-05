@@ -96,6 +96,13 @@ Validate multi-disc games and .m3u playlists.
 Options: `--system/-s`, `--all`, `--help`.
 
 
+## `check-videos`
+
+Find videos HyperSpin shows black while their sound plays.
+
+Options: `--system/-s`, `--all`, `--apply`, `--undo`, `--help`.
+
+
 ## `cleanup`
 
 Audit and remove SpinDoctor caches, manifests, and temp files.
@@ -563,7 +570,7 @@ Options: `--target`, `--systems`, `--apply`, `--undo`, `--revert-system`, `--lis
 
 Install a blank theme zip for every game that has a video but no theme.
 
-Options: `--system/-s`, `--all`, `--default`, `--apply`, `--verbose/-v`, `--help`.
+Options: `--system/-s`, `--all`, `--default`, `--screen`, `--refit`, `--apply`, `--verbose/-v`, `--help`.
 
 
 ## `theme-pack-create`

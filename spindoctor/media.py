@@ -618,6 +618,29 @@ def _maybe_fix_video_audio(path: Path, media_type: str, ffmpeg_hint: str = "") -
     return warn
 
 
+def _maybe_fix_video_flags(path: Path, ffmpeg_hint: str = "") -> tuple[bool, str]:
+    """Clear the H.264 flag HyperSpin shows black (``constraint_set5``) in a
+    video that just came in, without re-encoding (:mod:`spindoctor.videoflags`).
+
+    ``(cleared, warning)``: the warning when the flag is set but ffmpeg is
+    missing or couldn't clear it, so the video was left as it is.  Videos
+    without the flag (nearly all) are only read, so no ffmpeg is needed.
+    """
+    from . import videoflags
+
+    if path.is_symlink() or not videoflags.shows_black(path):
+        return False, ""
+    ffmpeg, ffprobe = _find_ffmpeg(ffmpeg_hint)
+    why = (videoflags.clear_flags(path, ffmpeg, ffprobe) if ffmpeg and ffprobe
+           else "ffmpeg not found (put ffmpeg.exe and ffprobe.exe next to spindoctor.exe, or set ffmpeg_path)")
+    if why is None:
+        _log.info("Cleared the H.264 flag HyperSpin shows black: %s", path.name)
+        return True, ""
+    warn = videoflags.left_black(path, why)
+    _log.warning(warn)
+    return False, warn
+
+
 @dataclass
 class DownloadResult:
     game_name: str
@@ -821,7 +844,8 @@ class MediaDownloader:
                 duration = _probe_hls_duration(dest, ffprobe)
                 trunc_warn = _hls_truncation_warning(label, size, duration, stderr_text)
                 audio_warn = _maybe_fix_video_audio(dest, media_type, ffmpeg_hint)
-                warn = "\n".join(w for w in [trunc_warn, audio_warn] if w)
+                _cleared, flag_warn = _maybe_fix_video_flags(dest, ffmpeg_hint)
+                warn = "\n".join(w for w in [trunc_warn, audio_warn, flag_warn] if w)
                 return DownloadResult(game_name=label, media_type=media_type,
                                       success=True, path=dest, warning=warn,
                                       file_size_bytes=size, duration_secs=duration)
@@ -1034,10 +1058,11 @@ class MediaDownloader:
                     dest, media_type,
                     getattr(self.config, "ffmpeg_path", ""),
                 )
+                _cleared, flag_warn = _maybe_fix_video_flags(dest, getattr(self.config, "ffmpeg_path", ""))
                 return DownloadResult(
                     game_name=label, media_type=media_type,
                     success=True, path=dest,
-                    warning=audio_warn or "",
+                    warning="\n".join(w for w in (audio_warn, flag_warn) if w),
                 )
             except requests.HTTPError as e:
                 # Non-retriable HTTP error (4xx/5xx other than 429/503/416,
@@ -1266,7 +1291,8 @@ class MediaDownloader:
             else:
                 shutil.copy2(source_path, dest)
             return DownloadResult(game_name=game_name, media_type=media_type,
-                                  success=True, path=dest)
+                                  success=True, path=dest,
+                                  warning=_maybe_fix_video_flags(dest, getattr(self.config, "ffmpeg_path", ""))[1])
         except (OSError, shutil.Error) as e:
             return DownloadResult(game_name=game_name, media_type=media_type,
                                   success=False, error=str(e))

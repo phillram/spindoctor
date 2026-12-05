@@ -92,6 +92,25 @@ _REGION_PREFS: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 _DEFAULT_REGIONS = ("North America", "United States", "World", "", "Europe")
 
+# Words a maker's name carries on one LaunchBox entry and not on another
+# ("Sanuk Games SARL" / "Sanuk Games", "Top Hat Studios Inc" / "Top Hat
+# Studios", "Ubisoft Entertainment" / "Ubisoft"), left off the end when makers
+# are compared. A leading "The" is dropped too ("The Digital Lounge").
+_MAKER_SUFFIXES = frozenset({
+    "inc", "incorporated", "ltd", "limited", "llc", "llp", "plc", "co", "corp", "corporation",
+    "company", "gmbh", "ag", "sa", "sarl", "sas", "srl", "spa", "bv", "nv", "ab", "oy", "kk", "pty",
+    "international", "intl", "america", "europe", "usa", "japan", "uk", "of",
+    "games", "game", "studio", "studios", "entertainment", "interactive", "software",
+    "productions", "publishing", "enterprises",
+})
+# Maker fields that name nobody: two games "by" them aren't by the same maker.
+_NOT_MAKERS = frozenset({
+    "various", "unknown", "none", "na", "selfpublished", "independent", "homebrew",
+    "publicdomain", "unlicensed",
+})
+# LaunchBox platforms whose first word isn't their maker.
+_FAMILY_ALIASES = {"ms-dos": "windows", "linux": "windows", "pc": "nec", "wonderswan": "bandai"}
+
 
 class LaunchBoxError(Exception):
     """The LaunchBox database is missing, unreadable or couldn't be fetched."""
@@ -176,6 +195,102 @@ def region_order(game_name: str) -> tuple[str, ...]:
         if re.search(rf"\b{tag}\b", tags):
             return prefs
     return _DEFAULT_REGIONS
+
+
+def maker_keys(*fields: Optional[str]) -> set[str]:
+    """Comparable forms of the makers in LaunchBox developer/publisher *fields*.
+
+    A field can name several makers (``Dejobaan Games, Owlchemy Labs``,
+    ``Sega/Gremlin``). Each one gives its name in lower case with accents,
+    punctuation and spaces dropped (``MadGearGames`` = ``Mad Gear Games``),
+    and again without a leading "The" and :data:`_MAKER_SUFFIXES` at the end
+    (``Sanuk Games SARL`` = ``Sanuk Games``). Blank fields, bare suffixes
+    (the ``Ltd.`` of ``Binary Design, Ltd.``) and :data:`_NOT_MAKERS` give none.
+    """
+    keys: set[str] = set()
+    for field_ in fields:
+        if "".join(_maker_words(field_ or "")) in _NOT_MAKERS:     # "N/A" isn't "N" and "A"
+            continue
+        for part in re.split(r"[,;/]", field_ or ""):
+            words = _maker_words(part)
+            if words[:1] == ["the"]:
+                words = words[1:]
+            core = list(words)
+            while core and core[-1] in _MAKER_SUFFIXES:
+                core.pop()
+            if len("".join(core)) < 2 or "".join(core) in _NOT_MAKERS:
+                continue
+            keys.update(("".join(words), "".join(core)))
+    return keys
+
+
+def _maker_words(text: str) -> list[str]:
+    s = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    s = re.sub(r"[.'’]", "", s.casefold().replace("&", " and "))   # "Co." → "co", "K.K." → "kk"
+    return re.findall(r"[a-z0-9]+", s)
+
+
+def platform_family(platform: str) -> str:
+    """The maker of LaunchBox *platform*'s machines: its first word, in lower
+    case ("Sony Playstation Vita" → "sony"), with "MS-DOS" and "Linux" counted
+    with "Windows"."""
+    first = (platform or "").split(" ", 1)[0].casefold()
+    return _FAMILY_ALIASES.get(first, first)
+
+
+def _year_of(row) -> Optional[int]:
+    year = (row["year"] or "")[:4]
+    return int(year) if year.isdigit() else None
+
+
+def logo_donor(index: "LaunchBoxIndex", row, keys: Iterable[str], platforms: list[str],
+               regions: tuple[str, ...]) -> Optional[tuple[sqlite3.Row, list[sqlite3.Row]]]:
+    """Another LaunchBox version of *row*'s game that can lend it a Clear Logo.
+
+    Many entries have no logo while the same game on another platform has
+    one (a Vita game's PS4 or PC release). A game's logo is the same on every
+    platform; its box art and screenshots aren't, so only the logo is lent.
+    The donor has one of *keys* (exact match keys) on any platform, at least
+    one Clear Logo, and a developer or publisher in common with *row*
+    (:func:`maker_keys`), so a different game that shares the title ("Boss"
+    on the Atari 2600, "Bastion" on the Commodore 64) never lends its logo.
+    An entry with no maker can't be checked, and neither lends nor borrows.
+
+    The closest version wins: one on *platforms* (the wheel's own), then one
+    by the same platform maker (:func:`platform_family`), then any other;
+    then the best logo region in *regions*, then the nearest release year,
+    then :func:`_tie_rank`. Returns ``(donor row, its logos, best first)``.
+    """
+    makers = maker_keys(row["developer"], row["publisher"])
+    if not makers:
+        return None
+    family = platform_family(row["platform"])
+    year = _year_of(row)
+    region_rank = {r: i for i, r in enumerate(regions)}
+    best = None
+    seen = {row["id"]}
+    for key in dict.fromkeys(k for k in keys if k):
+        for other in index.exact_anywhere(key):
+            if other["id"] in seen:
+                continue
+            seen.add(other["id"])
+            if not makers & maker_keys(other["developer"], other["publisher"]):
+                continue
+            logos = [img for img in index.images(other["id"]) if IMAGE_SLOTS.get(img["type"]) == "wheel"]
+            if not logos:
+                continue
+            logos.sort(key=lambda img: region_rank.get(img["region"] or "", len(regions)))
+            other_year = _year_of(other)
+            rank = (
+                0 if other["platform"] in platforms
+                else 1 if platform_family(other["platform"]) == family else 2,
+                region_rank.get(logos[0]["region"] or "", len(regions)),
+                abs(year - other_year) if year is not None and other_year is not None else 9999,
+                *_tie_rank(other, key),
+            )
+            if best is None or rank < best[0]:
+                best = (rank, other, logos)
+    return (best[1], best[2]) if best else None
 
 
 # ─── download ─────────────────────────────────────────────────────────────────
@@ -371,6 +486,16 @@ class LaunchBoxIndex:
     def exact(self, platforms: list[str], key: str) -> list[sqlite3.Row]:
         ids = [r[0] for r in self._con.execute("SELECT id FROM names WHERE key = ?", (key,))]
         return self._games(ids, platforms, key)
+
+    def exact_anywhere(self, key: str) -> list[sqlite3.Row]:
+        """Every game with match key *key*, on any platform."""
+        rows = []
+        for gid in dict.fromkeys(r[0] for r in self._con.execute(
+                "SELECT id FROM names WHERE key = ?", (key,))):
+            row = self._con.execute("SELECT * FROM games WHERE id = ?", (gid,)).fetchone()
+            if row is not None:
+                rows.append(row)
+        return rows
 
     def fuzzy(self, platforms: list[str], key: str, threshold: float) -> list[tuple[sqlite3.Row, float]]:
         """The closest title on *platforms* at or above *threshold* with the
