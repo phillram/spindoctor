@@ -314,7 +314,7 @@ once played.
 
 Sound is the PC's own output, through Windows' loopback, brought to about
 -20 dB. Without a usable sound device the clip is silent; `--no-sound` asks for
-that. The clip is H.264 Main with AAC, at most 640x480, at 30 frames a second.
+that. The clip is H.264 Main with AAC, at most 640x480 (`--size`, below), at 30 frames a second.
 `--crop auto` drops black bars, read from the brightest picture of the whole
 take, so a score line or a row of LEDs on black stays in, and a tall game (a
 handheld's portrait screen, at least 60% of the height) or a wide one keeps its
@@ -346,6 +346,19 @@ loses only that. Two-screen, stacked, vertical and handheld games sit in the
 middle, so they keep their shape. A dark scene whose lit part happens to sit
 in the middle can still be taken for the game's screen; record such a game
 again with `--crop 4:3` or `full`.
+
+`--size` sets the box each clip and still is fitted into: 640x480 by default,
+the size of most HyperSpin videos. The clip keeps the game's shape inside it,
+with no black bars, so at 640x480 a 16:9 game comes out 640x360 and a 4:3 one
+640x480. A theme with a large 16:9 video box shows a 640x360 clip soft: use
+`--size 1280x720` for it, and a 16:9 game comes out 1280x720, a 4:3 one
+960x720. A game is recorded at most 1280 wide, so `--size` goes up to
+1280x960, no larger. `--resume` keeps the size the run was started with. GUI:
+**Size**, beside **Picture**.
+
+```text
+spindoctor generate-media record -s "PC Games" --size 1280x720 --apply
+```
 
 Stills go into the video folder, where HyperSpin shows them in the video's
 place. Artwork slots hold boxes, cartridges or discs depending on the theme, so
