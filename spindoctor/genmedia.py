@@ -101,8 +101,9 @@ class WheelState:
         return sum(1 for g in self.games if g.hidden)
 
 
-def _files(folder: Path, exts: tuple[str, ...]) -> dict[str, list[Path]]:
-    """The non-empty files in *folder* ending in one of *exts*, by lower-case stem."""
+def _files(folder: Path, exts: tuple[str, ...], empty: bool = False) -> dict[str, list[Path]]:
+    """The non-empty files in *folder* ending in one of *exts*, by lower-case stem;
+    with *empty*, the empty ones too, for callers that judge what a file holds."""
     out: dict[str, list[Path]] = {}
     try:
         with os.scandir(folder) as entries:
@@ -111,7 +112,7 @@ def _files(folder: Path, exts: tuple[str, ...]) -> dict[str, list[Path]]:
                 if ext.lower() not in exts:
                     continue
                 try:
-                    if e.is_file() and e.stat().st_size > 0:
+                    if e.is_file() and (empty or e.stat().st_size > 0):
                         out.setdefault(stem.lower(), []).append(Path(e.path))
                 except OSError:
                     continue
@@ -157,9 +158,11 @@ def wheel_state(config: Config, system: str) -> WheelState:
             state.video_problem = (f"HyperSpin reads its videos from a relative path, {redirect} "
                                    f"([video defaults] path= in Settings\\{system}.ini)")
     index = placeholders.PlaceholderIndex()
-    art = _files(state.wheel_dir, _HS_WHEEL_ART_EXTS)
-    videos = _files(state.video_dir, _HS_VIDEO_EXTS) if not state.video_problem else {}
-    stills = _files(state.video_dir, STILL_EXTS) if not state.video_problem else {}
+    # An empty file is media to HyperSpin, which finds it by name and shows
+    # nothing: `broken` below, not a place another name's file can fill.
+    art = _files(state.wheel_dir, _HS_WHEEL_ART_EXTS, empty=True)
+    videos = _files(state.video_dir, _HS_VIDEO_EXTS, empty=True) if not state.video_problem else {}
+    stills = _files(state.video_dir, STILL_EXTS, empty=True) if not state.video_problem else {}
     looked: dict[Path, mediafiles.FileCheck] = {}
 
     def look(p: Path) -> mediafiles.FileCheck:
