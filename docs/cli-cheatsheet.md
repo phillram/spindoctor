@@ -69,6 +69,7 @@ spindoctor fetch-meta --system MAME --auto-best
 spindoctor fetch-media --system MAME --types wheel,background,video
 spindoctor fetch-steam-media --system "PC Games" --game Hades --steam-id 1145360
 spindoctor media-scan D:\MediaPack --system MAME
+spindoctor check-videos --all
 spindoctor generate-media list --all
 spindoctor generate-media wheel-pictures --system MAME
 spindoctor generate-media record --system MAME --count 5
