@@ -505,9 +505,9 @@ def undo_import(manifest_path: Path) -> dict:
                     summary["errors"].append(f"missing during undo: {dest}")
                     continue
                 move_no_replace(dest, src)
-                if backup is not None:
-                    # A failed backup restore must retry only that restore,
-                    # not move the imported file a second time.
+                if backup is not None or "placeholders" in entry:
+                    # A failed backup or list restore must retry only that
+                    # restore, not move the imported file a second time.
                     entry["action"] = "restore-backup"
                     data["imports"] = [item for item in data["imports"] if item["dest"] not in completed]
                     data["pending"] = [item for item in data.get("pending", []) if item not in completed]
@@ -520,8 +520,6 @@ def undo_import(manifest_path: Path) -> dict:
                 # Retain the backup until all undo work succeeds, so retrying
                 # a failed manifest checkpoint cannot consume the only copy.
                 shutil.copy2(backup, dest, follow_symlinks=False)
-            summary["reverted"] += 1
-            completed.add(entry["dest"])
         except OSError as e:
             summary["errors"].append(f"could not revert {dest}: {e}")
             continue
@@ -535,6 +533,9 @@ def undo_import(manifest_path: Path) -> dict:
                 relist(dest, entry["placeholders"], lists)
             except OSError as e:
                 summary["errors"].append(f"could not put {dest.name} back in its stand-in list: {e}")
+                continue
+        summary["reverted"] += 1
+        completed.add(entry["dest"])
     finish_undo(manifest_path, data, "imports", completed, summary["errors"])
     if not summary["errors"]:
         backup_dir = manifest_path.with_suffix(".files")
