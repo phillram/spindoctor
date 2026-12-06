@@ -3711,12 +3711,10 @@ def _default_theme_zip(folder: Path) -> Optional[Path]:
     return _theme_zips(folder).get("default")
 
 
-def _theme_video_box(zip_path: Path) -> Optional[dict]:
-    """The ``<video>`` element's attributes (names lower-cased) in a theme
-    zip's ``Theme.xml``; None when there's no readable one.  HyperSpin reads
-    the one at the zip's root; one in a folder is read only when the root
-    has none.  Read with a pattern, not an XML parser: hand-made themes
-    aren't always valid XML."""
+def _theme_xml(zip_path: Path) -> Optional[str]:
+    """A theme zip's ``Theme.xml`` with its ``<!-- -->`` comments taken out;
+    None when there's no readable one.  HyperSpin reads the one at the zip's
+    root; one in a folder is read only when the root has none."""
     import re
     import zipfile
 
@@ -3729,10 +3727,33 @@ def _theme_video_box(zip_path: Path) -> Optional[dict]:
             text = zf.read(entry).decode("utf-8", errors="replace")
     except (OSError, zipfile.BadZipFile, KeyError, RuntimeError, ValueError):
         return None
-    m = re.search(r"<video\b([^>]*)>", text, re.IGNORECASE)
+    return re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+
+
+def _video_element(text: Optional[str]) -> Optional[dict]:
+    """The ``<video>`` element's attributes (names lower-cased) in a
+    ``Theme.xml`` *text*; None when it has none.  Read with a pattern, not an
+    XML parser: hand-made themes aren't always valid XML."""
+    import re
+
+    m = re.search(r"<video\b([^>]*)>", text or "", re.IGNORECASE)
     if not m:
         return None
     return {k.lower(): v for k, v in re.findall(r'([\w-]+)\s*=\s*"([^"]*)"', m.group(1))}
+
+
+def _theme_video_box(zip_path: Path) -> Optional[dict]:
+    """The ``<video>`` element's attributes (names lower-cased) in a theme
+    zip's ``Theme.xml`` (:func:`_theme_xml`); None when there's no readable
+    one or it has no ``<video>``."""
+    return _video_element(_theme_xml(zip_path))
+
+
+def _theme_has_no_video(zip_path: Path) -> bool:
+    """True when a theme zip's ``Theme.xml`` is read and has no ``<video>``
+    element: HyperSpin then shows no video or still with that theme."""
+    text = _theme_xml(zip_path)
+    return text is not None and _video_element(text) is None
 
 
 def _hs_video_folder(config: Config, system: str) -> Path:
@@ -3979,20 +4000,26 @@ def _main_theme_shape(config: Config, system: str, screen: "tuple[int, int]",
 
 
 def _game_themes_node(system: str, screen: "tuple[int, int]", themes: Path, folder: Path,
-                      own: "list[tuple[str, Path, str]]") -> "tuple[Optional[Check], int, int, int]":
+                      own: "list[tuple[str, Path, str]]") -> "tuple[Optional[Check], int, int, int, list[str]]":
     """Games' own themes on one wheel (wheels' own themes on the Main Menu)
     for :func:`check_theme_video_shape`: *own* lists each game's name, the
     theme zip it uses and its video's (or still's) file name in *folder*.
     The node naming the games whose theme stretches their video, a WARN
     (None when none does, an INFO when all are only 5-9% out of shape); how
-    many were checked; how many stretch 10% or more; and how many 5-9%."""
+    many were checked; how many stretch 10% or more; how many 5-9%; and the
+    games whose theme has no ``<video>`` at all (quoted names)."""
     sx, sy = _theme_scale(screen)
-    sizes: "dict[Path, Optional[tuple[float, float, bool]]]" = {}
-    checked, bad, slight = 0, [], []
+    sizes: "dict[Path, tuple[Optional[tuple[float, float, bool]], bool]]" = {}
+    checked, bad, slight, blind = 0, [], [], []
     for name, theme, video in own:
         if theme not in sizes:
-            sizes[theme] = _theme_box_size(_theme_video_box(theme))
-        size = sizes[theme]
+            text = _theme_xml(theme)
+            box = _video_element(text)
+            sizes[theme] = _theme_box_size(box), text is not None and box is None
+        size, no_box = sizes[theme]
+        if no_box:
+            blind.append(f'"{name}"')
+            continue
         clip = _clip_shape(folder / video, system) if size else None
         if not size or not clip:
             continue
@@ -4004,7 +4031,7 @@ def _game_themes_node(system: str, screen: "tuple[int, int]", themes: Path, fold
         elif off >= _THEME_SLIGHT_OFF:
             slight.append(f'"{name}" ({_theme_stretch_text(stretch)})')
     if not bad and not slight:
-        return None, checked, 0, 0
+        return None, checked, 0, 0, blind
     item = "wheel" if system == "Main Menu" else "game"
     whose = f"{item}'s own theme" if checked == 1 else f"{item}s' own themes"
     a_little = f"a little out of shape ({_THEME_SLIGHT_OFF}-{_THEME_WARN_OFF - 1}%)"
@@ -4023,7 +4050,53 @@ def _game_themes_node(system: str, screen: "tuple[int, int]", themes: Path, fold
         detail="; ".join(parts),
         fix=(f"In Theme.xml in each one's {themes}\\<{item}>.zip, give <video> its video's shape on screen, "
              f'w x {sx:.4g} : h x {sy:.4g} = video width : height, with forceaspect="both"'),
-    ), checked, len(bad), len(slight)
+    ), checked, len(bad), len(slight), blind
+
+
+def _main_theme_no_video_node(config: Config, system: str, screen: "tuple[int, int]", theme: Path,
+                              games: int, files: "list[str]") -> Check:
+    """The WARN for a wheel's main theme (or the Main Menu's), *theme*,
+    whose ``Theme.xml`` has no ``<video>``: HyperSpin shows none of the
+    videos or stills of the *games* (how many) that use it.  *files* are
+    those clips' names in the wheel's video folder, read for their shape."""
+    sx, sy = _theme_scale(screen)
+    item = "wheel" if system == "Main Menu" else "game"
+    shapes = _video_shapes(_hs_video_folder(config, system), files, system)
+    usual = f"; its videos are {_shape_text(shapes[len(shapes) // 2][0])}" if shapes else ""
+    one = games == 1
+    return Check(
+        name=system, status=Status.WARN,
+        detail=(f"its theme has no <video> element, so HyperSpin shows no video or still with it, though "
+                f"{games:,} {item}{'' if one else 's'} that use{'s' if one else ''} it "
+                f"{'has' if one else 'have'} one"),
+        fix=(f"Add a <video> box to Theme.xml in {theme}, the videos' shape on screen "
+             f'(w x {sx:.4g} : h x {sy:.4g} = video width : height{usual}), with forceaspect="both"; '
+             f"x and y are the box's centre on the {_THEME_CANVAS[0]}x{_THEME_CANVAS[1]} canvas. "
+             "Or use a theme made for this system"),
+    )
+
+
+def _own_themes_no_video_node(system: str, screen: "tuple[int, int]", themes: Path, blind: "list[str]",
+                              total: int) -> Check:
+    """The INFO naming the games (quoted, *blind*) of *total* with their own
+    theme and a clip whose theme has no ``<video>``, so their clip never
+    shows.  An INFO, not a WARN: a game's own theme may be made without a
+    video on purpose."""
+    sx, sy = _theme_scale(screen)
+    menu = system == "Main Menu"
+    item = "wheel" if menu else "game"
+    n = len(blind)
+    whose = f"{item}'s own theme" if total == 1 else f"{item}s' own themes"
+    return Check(
+        name=f"{system} ({item}s' own themes with no video box)", status=Status.INFO,
+        detail=(f"{n:,} of {total:,} {whose} {'has' if n == 1 else 'have'} no <video> element, so "
+                f"{'its video or still never shows' if n == 1 else 'their videos or stills never show'}: "
+                f"{_some(blind, _THEME_GAMES_SHOWN)}"),
+        fix=(f"Add a <video> box to Theme.xml in each one's {themes}\\<{item}>.zip, its video's shape on screen "
+             f'(w x {sx:.4g} : h x {sy:.4g} = video width : height), with forceaspect="both", or take that zip '
+             f"out of Themes so the {item} uses the {'Main Menu' if menu else 'wheel'}'s theme. "
+             "A theme made without a video on purpose can stay as it is"),
+    )
 
 
 def _hs_clone_parents(system: str, databases_dir: Path) -> "dict[str, str]":
@@ -4046,21 +4119,30 @@ def _wheel_theme_nodes(config: Config, view: "_HsWheelView", screen: "tuple[int,
     :func:`check_theme_video_shape`: ``main`` (the main theme's node, or
     None) and ``main_why`` (see :func:`_main_theme_shape`), ``games`` (the
     games' own themes' node, or None), ``games_checked``, ``games_bad``,
-    ``games_slight``, and ``unused`` (True when no game on the wheel uses
-    its main theme, so it isn't judged)."""
+    ``games_slight``, ``unused`` (True when no game on the wheel uses
+    its main theme, so it isn't judged), and for themes with no ``<video>``
+    at all: ``blind`` (their nodes), ``blind_main`` (1 for the main theme),
+    ``blind_games`` (games' own themes) and ``unseen`` (games whose video or
+    still isn't shown because of it)."""
     system = view.system
     themes = config.media_dir / system / "Themes"
     out = {"main": None, "main_why": "", "games": None, "games_checked": 0, "games_bad": 0, "games_slight": 0,
-           "unused": False}
+           "unused": False, "blind": [], "blind_main": 0, "blind_games": 0, "unseen": 0}
 
-    def judge_main(files: "Optional[list[str]]" = None) -> None:
+    def judge_main(files: "list[str]", games: int) -> None:
         found = _main_theme_shape(config, system, screen, files)
         if found:
             out["main"], out["main_why"] = found
+            return
+        theme = _default_theme_zip(themes)
+        if games and theme is not None and _theme_has_no_video(theme):
+            out["blind"].append(_main_theme_no_video_node(config, system, screen, theme, games, files))
+            out["blind_main"], out["unseen"] = 1, games
 
     if not view.listed:
         # No readable database: judge the main theme by all the wheel's videos.
-        judge_main()
+        clips = list(_hs_game_videos(_hs_video_folder(config, system)).values())
+        judge_main(clips, len(clips))
         return out
     zips = _theme_zips(themes)
     folder = _hs_video_folder(config, system)
@@ -4069,7 +4151,7 @@ def _wheel_theme_nodes(config: Config, view: "_HsWheelView", screen: "tuple[int,
     parent_themes = opts.get("use_parent_themes", "").strip().lower() == "true"
     parent_vids = opts.get("use_parent_vids", "").strip().lower() == "true"
     parents = _hs_clone_parents(system, config.databases_dir) if parent_themes or parent_vids else {}
-    on_main, main_files, own = 0, set(), []
+    on_main, main_games, main_files, own = 0, 0, set(), []
     for name, _desc in view.shown():
         key = name.lower()
         parent = parents.get(key.strip(), "")
@@ -4082,21 +4164,26 @@ def _wheel_theme_nodes(config: Config, view: "_HsWheelView", screen: "tuple[int,
         if theme is None:
             on_main += 1
             if video:
+                main_games += 1
                 main_files.add(video)
         elif video:
             own.append((name, theme, video))
     if on_main:
-        judge_main(sorted(main_files))
+        judge_main(sorted(main_files), main_games)
     elif "default" in zips and _theme_box_size(_theme_video_box(zips["default"])):
         out["unused"] = True
     if own:
-        out["games"], out["games_checked"], out["games_bad"], out["games_slight"] = _game_themes_node(
+        out["games"], out["games_checked"], out["games_bad"], out["games_slight"], blind = _game_themes_node(
             system, screen, themes, folder, own)
+        if blind:
+            out["blind"].append(_own_themes_no_video_node(system, screen, themes, blind, len(own)))
+            out["blind_games"] = len(blind)
+            out["unseen"] += len(blind)
     return out
 
 
 def check_theme_video_shape(config: Config) -> Check:
-    """Themes, the Main Menu's, a wheel's or a game's own, that stretch videos out of shape.
+    """Themes, the Main Menu's, a wheel's or a game's own, that stretch videos out of shape or show none.
 
     A HyperSpin 1.5 theme is laid out on a 1024x768 canvas that is stretched
     to the screen (``[Resolution]`` in ``Settings\\Settings.ini``): on a
@@ -4134,7 +4221,13 @@ def check_theme_video_shape(config: Config) -> Check:
     A WARN when clips play 10% or more too wide or too tall; an INFO lists
     those 5-9% out.  Games with no readable clip are skipped; with no
     readable database the main theme is judged by all the wheel's clips.
-    Diagnosis only.
+
+    A theme whose ``Theme.xml`` has no ``<video>`` element (one inside an
+    XML comment doesn't count) shows no video or still at all.  A main
+    theme like that is a WARN when games with a video or still use it,
+    which then never shows (a whole wheel's, or the Main Menu's); games'
+    own themes like that are listed per wheel as an INFO, as a game's own
+    theme may be made without a video on purpose.  Diagnosis only.
     """
     name = "Theme video shape"
     views = _hs_wheel_views(config)
@@ -4152,7 +4245,9 @@ def check_theme_video_shape(config: Config) -> Check:
     # [checked, stretching 10% or more] per kind of theme; the Main Menu's
     # main theme and its wheels' own themes are all "Main Menu" themes.
     kinds = {"Main Menu theme": [0, 0], "wheel theme": [0, 0], "game theme": [0, 0]}
-    mixed = slight = unused = 0
+    # Themes with no <video> at all, per kind, and the clips they don't show.
+    blind = {"Main Menu theme": 0, "wheel theme": 0, "game theme": 0}
+    mixed = slight = unused = unseen = 0
     for view in views:
         menu = view.system == "Main Menu"
         found = _wheel_theme_nodes(config, view, screen)
@@ -4165,6 +4260,10 @@ def check_theme_video_shape(config: Config) -> Check:
             slight += found["main_why"] == "slight"
             if main.status != Status.OK:
                 parent.children.append(main)
+        parent.children.extend(found["blind"])
+        blind["Main Menu theme" if menu else "wheel theme"] += found["blind_main"]
+        blind["Main Menu theme" if menu else "game theme"] += found["blind_games"]
+        unseen += found["unseen"]
         if found["games"] is not None:
             parent.children.append(found["games"])
         tally = kinds["Main Menu theme" if menu else "game theme"]
@@ -4179,6 +4278,7 @@ def check_theme_video_shape(config: Config) -> Check:
 
     counts = [(n, bad, what) for what, (n, bad) in kinds.items() if n]
     bad_total = sum(bad for _n, bad, _what in counts)
+    no_box = [(n, what) for what, n in blind.items() if n]
     if bad_total:
         one = len(counts) == 1 and bad_total == 1
         parent.detail = (listed([f"{bad:,} of {n:,} {what}{'s' if n != 1 else ''}" for n, bad, what in counts])
@@ -4190,8 +4290,15 @@ def check_theme_video_shape(config: Config) -> Check:
         parent.detail = ("the video box of "
                          + listed([f"{n:,} {what}{'s' if n != 1 else ''}" for n, _bad, what in counts])
                          + f" {fits} the videos' shape")
-    else:
+    elif not no_box:
         parent.detail = "no theme with a video box to judge and readable videos or stills to check"
+    if no_box:
+        # The worst news first: videos that never show at all.
+        one = sum(n for n, _what in no_box) == 1
+        lost = "video or still isn't" if unseen == 1 else "videos or stills aren't"
+        said = (listed([f"{n:,} {what}{'s' if n != 1 else ''}" for n, what in no_box])
+                + f" {'has' if one else 'have'} no video box, so {unseen:,} {lost} shown")
+        parent.detail = f"{said}; {parent.detail}" if parent.detail else said
     if slight:
         parent.detail += (f"; {slight} theme{'s' if slight != 1 else ''} show{'s' if slight == 1 else ''} the videos "
                           f"a little out of shape ({_THEME_SLIGHT_OFF}-{_THEME_WARN_OFF - 1}%)")
