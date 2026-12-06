@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 import platform
 import re
@@ -332,19 +333,33 @@ _HLS_LENGTH_SLACK_SHARE: float = 0.05
 
 
 def _probe_hls_duration(path: Path, ffprobe: Optional[str]) -> Optional[float]:
-    """Return the video duration in seconds via ffprobe, or None if unavailable."""
+    """Return the shortest audio/video stream's duration, or None if unreadable.
+
+    HLS renditions are downloaded separately: a complete audio track must
+    not hide truncated video (or vice versa) behind the container duration.
+    """
     if not ffprobe:
         return None
     try:
         r = subprocess.run(
             [ffprobe, "-v", "quiet",
-             "-show_entries", "format=duration",
-             "-of", "default=noprint_wrappers=1:nokey=1",
+             "-show_entries", "stream=codec_type,duration",
+             "-of", "json",
              str(path)],
             capture_output=True, timeout=30,
         )
         if r.returncode == 0:
-            return float((r.stdout or b"").strip())
+            durations = []
+            for stream in json.loads(r.stdout or b"{}").get("streams", []):
+                if stream.get("codec_type") not in ("video", "audio"):
+                    continue
+                try:
+                    duration = float(stream.get("duration", ""))
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(duration) and duration >= 0:
+                    durations.append(duration)
+            return min(durations, default=None)
     except (OSError, subprocess.TimeoutExpired, ValueError):
         pass
     return None
