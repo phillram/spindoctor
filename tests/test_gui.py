@@ -4638,6 +4638,18 @@ def test_generate_media_recording_can_launch_later_disks_too(monkeypatch):
     assert "--no-copy" in _genmedia_args(app)
 
 
+def test_generate_media_recording_size(monkeypatch):
+    app = _genmedia_logic_app(monkeypatch)
+    app._gm_record()
+    assert "--size" not in _genmedia_args(app)          # 640x480, as before
+    app._gm_record_size_var = _Value("640x480")
+    app._gm_record()
+    assert "--size" not in _genmedia_args(app)
+    app._gm_record_size_var.set("1280x720")
+    app._gm_record()
+    assert _genmedia_args(app)[-4:] == ["--crop", "auto", "--size", "1280x720"]
+
+
 def test_generate_media_recording_passes_keys_for_games_that_wait_to_be_played(monkeypatch):
     app = _genmedia_logic_app(monkeypatch)
     app._gm_press_var.set(" 2:5, 3:1 ")
