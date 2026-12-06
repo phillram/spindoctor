@@ -273,6 +273,9 @@ not an always-running SpinDoctor service.
 - **Tour changes after a spin, not at video end:** duration was unavailable or
   native joystick safety requires landing-only behavior.
 - **Tour advances after seconds:** no usable video, so `NoVideoSeconds` applies.
+- **Tour advances past a game whose video plays fine elsewhere:** that file
+  already played in this visit under another name ("same video as ..." in the
+  log), so `SkipRepeatVideos` applies; set it to `0` to play every video.
 - **Screen never sleeps:** tour keys reset Windows' idle timer; set
   `TourMaxMinutes`. See [idle tour](idle-tour.md).
 - **Ghost tray icons after exit:** force-killed helpers cannot remove icons.

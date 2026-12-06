@@ -33,6 +33,14 @@ plays the new item's video and spins as it ends, as after its own spins;
 should it not spin within 5 s of that video's end, the tour presses Down
 again.
 
+A video that has already played since the tour came into this wheel gets
+the same Down (``SkipRepeatVideos``, on by default): the very same file under
+another game's name (one clip copied to many games, a placeholder) or the
+same game landed on again.  Files are matched by size and a hash of their
+first and last 64 KB.  A repeat no longer than ``NoVideoSeconds`` just plays,
+and the list starts over in each wheel, so each visit still shows a shared
+clip once.
+
 HyperSpin's idle mode carries on in the new wheel by itself: its timer ignores
 key presses sent by a program.  When a player uses a control, the idle mode
 stops as it always has, and so does the tour.
@@ -76,6 +84,7 @@ tour with a fake HyperSpin.
 """
 from __future__ import annotations
 
+import hashlib
 import math
 import os
 import re
@@ -94,6 +103,7 @@ POLL = 0.25          # seconds between looks at HyperSpin
 GONE_MS = 10_000     # HyperSpin gone this long: the tour quits
 SLACK_MS = 40        # Windows' last-input time may trail the tour's own press by this much
 MUTEX = "Local\\SpinDoctorIdleTour"
+SAMPLE = 64 * 1024   # bytes read from each end of a video to tell repeats apart
 #: Skipped unless the settings say otherwise: SpinDoctor's own lists of other
 #: wheels' games, and the maintenance wheel.
 DEFAULT_SKIP = ("Toolkit", "Favorites", "Most Played", "Recently Played")
@@ -114,6 +124,7 @@ class Settings(NamedTuple):
     quiet_ms: int = 1500
     end_margin_ms: int = 1500
     no_video_seconds: float = 8.0
+    skip_repeat_videos: bool = True
 
     def skips(self, name: str) -> bool:
         want = name.strip().casefold()
@@ -131,6 +142,7 @@ class Settings(NamedTuple):
                    else "no tour limit")
                 + f", {len(self.skip)} wheel(s) skipped, "
                 + (f"Down past items with no video after {self.no_video_seconds:g} s"
+                   + (", and past repeated videos" if self.skip_repeat_videos else "")
                    if self.no_video_seconds > 0 else "no Down past items with no video"))
 
 
@@ -179,6 +191,11 @@ DEFAULT_SETTINGS_TEXT = (
     "; counts like any other (if it was the last one, it changes wheels then).\r\n"
     "; 0 = wait for HyperSpin.\r\n"
     "NoVideoSeconds=8\r\n"
+    "; A video that has already played since the tour came into this wheel (the\r\n"
+    "; same file under another game's name, or the same game again) is stepped past\r\n"
+    "; the same way, after NoVideoSeconds; one no longer than that just plays. The\r\n"
+    "; list starts over in each wheel. 0 = play every video to its end.\r\n"
+    "SkipRepeatVideos=1\r\n"
     "; Milliseconds: how long each key is held (HyperSpin drops shorter presses);\r\n"
     "; how long the log must be quiet after a spin lands before it acts on it (the\r\n"
     "; fallback); how long before a video's end it changes wheels.\r\n"
@@ -227,6 +244,7 @@ def read_settings(path: Optional[Path]) -> Settings:
         quiet_ms=num("quietms", d.quiet_ms, int),
         end_margin_ms=num("endmarginms", d.end_margin_ms, int),
         no_video_seconds=num("novideoseconds", d.no_video_seconds),
+        skip_repeat_videos=bool(num("skiprepeatvideos", 1, int)),
     )
 
 
@@ -248,6 +266,7 @@ EDITABLE: tuple = (
     Editable("MainMenuMinutes", "main_menu_minutes", "minutes"),
     Editable("TourMaxMinutes", "tour_max_minutes", "minutes"),
     Editable("NoVideoSeconds", "no_video_seconds", "seconds"),
+    Editable("SkipRepeatVideos", "skip_repeat_videos", "flag"),
     Editable("Skip", "skip", "names"),
 )
 
@@ -697,7 +716,13 @@ class Tour:
         #: Press Down at this tick: past an item with no video, or after the
         #: tour's own Down when HyperSpin didn't spin as the video ended.
         self.step_at: Optional[int] = None
+        #: The item on screen is a repeated video, stepped past like a still.
+        self.item_repeat = False
         self._video_dirs: dict = {}
+        #: The videos played since the tour came into this wheel
+        #: (:meth:`repeat_of`): file key -> the item it first played for.
+        self._played: dict = {}
+        self._played_wheel_seq = -1
 
     def log(self, line: str) -> None:
         self._log(f"idle-tour: {line}")
@@ -817,8 +842,9 @@ class Tour:
         video ends: HyperSpin spins as soon as a video ends and swallows keys
         mid-spin.  With no video length: right after the next spin lands.
 
-        An item with no video gets a Down after ``NoVideoSeconds`` (or, if it
-        is the last, the change then).  *stepped*: the tour's own Down
+        An item with no video, or a video that has already played in this
+        wheel (:meth:`repeat_of`), gets a Down after ``NoVideoSeconds`` (or,
+        if it is the last, the change then).  *stepped*: the tour's own Down
         brought this item up; should HyperSpin not spin within 5 s of its
         video's end, Down again.  No Down with a joystick HyperSpin reads
         itself (see :meth:`down_past_no_video`).
@@ -831,6 +857,9 @@ class Tour:
         missing = not self.has_video(wheel, hs.selection)
         no_video = self.down_past_no_video() and missing
         seconds = self.video_seconds(wheel, hs.selection)
+        why = self._step_reason(wheel, hs.selection, seconds, missing)
+        if self.item_repeat:                          # stepped past like a still, not played to its end
+            no_video, seconds = True, 0.0
         wait_s = self._no_video_wait()
         step_at = None
         if no_video:
@@ -847,7 +876,7 @@ class Tour:
         if on_menu and not self.allowed(hs.selection):
             self.step_at = step_at
             self.log(f"main menu: console {self.phase_count} is {hs.selection} (skipped, not opened"
-                     + (f"; no video, {stepping}" if no_video else "") + ")")
+                     + (f"; {why}, {stepping}" if no_video else "") + ")")
             return
         minutes, count = ((s.main_menu_minutes, s.consoles_on_main_menu) if on_menu
                           else (s.console_minutes, s.games_per_console))
@@ -860,13 +889,13 @@ class Tour:
                 else f"  {hs.wheel}: game {self.phase_count} is {hs.selection}")
         if not due:
             self.step_at = step_at
-            self.log(what + (f" (no video: {stepping})" if no_video else ""))
+            self.log(what + (f" ({why}: {stepping})" if no_video else ""))
         elif seconds > 0 and not self.joystick:
             self.act_at = max(now + int(seconds * 1000) - s.end_margin_ms, now + 2000)
             self.log(f"{what} ({seconds:g} s): {'opening it' if on_menu else 'leaving'} as its video ends")
         elif no_video:
             self.act_at = now + int(wait_s * 1000)
-            self.log(f"{what} (no video): {'opening it' if on_menu else 'leaving'} in {wait_s:g} s")
+            self.log(f"{what} ({why}): {'opening it' if on_menu else 'leaving'} in {wait_s:g} s")
         else:
             # No length, or a joystick: the change waits for a spin to land.
             self.act_at_landing = True
@@ -894,9 +923,12 @@ class Tour:
             self.phase_count += 1
             self.item, self.act_at_landing = self._activity(), True
             what = f"main menu: console {self.phase_count} is {hs.selection} (skipped, not opened"
-            if self.down_past_no_video() and not self.has_video(MAIN_MENU, hs.selection):
+            missing = not self.has_video(MAIN_MENU, hs.selection)
+            why = self._step_reason(MAIN_MENU, hs.selection, self.video_seconds(MAIN_MENU, hs.selection),
+                                    missing)
+            if self.down_past_no_video() and (missing or self.item_repeat):
                 self.step_at = now + int(self._no_video_wait() * 1000)
-                self.log(f"{what}; no video): stepping on in {self._no_video_wait():g} s")
+                self.log(f"{what}; {why}): stepping on in {self._no_video_wait():g} s")
             else:
                 self.log(f"{what}); waiting for the next spin")
             return
@@ -910,6 +942,67 @@ class Tour:
         the log or to Windows, and a Down there would move its highlight
         (back onto Yes, in a menu that wraps)."""
         return self.s.no_video_seconds > 0 and not self.joystick
+
+    def _step_reason(self, wheel: str, item: str, seconds: float, missing: bool) -> str:
+        """Why *item* gets a Down rather than its video to the end, for the
+        log ("no video", "same video as …"), and :attr:`item_repeat` set;
+        ``""`` when it plays.  Remembers a video that plays (:meth:`repeat_of`)."""
+        self.item_repeat = False
+        if missing:
+            return "no video"
+        if not self.down_past_no_video() or not self.s.skip_repeat_videos:
+            return ""
+        first = self.repeat_of(wheel, item, seconds)
+        if not first:
+            return ""
+        self.item_repeat = True
+        return "its video already played here" if _same(first, item) else f"same video as {first}"
+
+    def repeat_of(self, wheel: str, item: str, seconds: float = 0.0) -> str:
+        """The item whose video *item*'s is, when that video has already
+        played since the tour came into this wheel (the same file under
+        another name, or *item* itself again); ``""`` when it hasn't, and
+        then it is remembered as playing now.
+
+        A repeat no longer than the Down's wait (*seconds*, when known) counts
+        as new: stepping past it would gain nothing.  The list starts over
+        with each wheel change and each time the tour starts counting again.
+        """
+        if self.hs.wheel_seq != self._played_wheel_seq:
+            self._played, self._played_wheel_seq = {}, self.hs.wheel_seq
+        key = self._video_key(wheel, item)
+        if key is None:
+            return ""
+        first = self._played.get(key)
+        if first is None:
+            self._played[key] = item
+            return ""
+        if 0 < seconds <= self._no_video_wait():
+            return ""
+        return first
+
+    def _video_key(self, wheel: str, item: str) -> Optional[tuple]:
+        """What tells *item*'s video file from another: its size and a hash of
+        its first and last :data:`SAMPLE` bytes (copies of one clip match;
+        two different videos of one size don't).  ``None`` when there is no
+        readable ``.mp4`` / ``.flv`` (the ``.mp4`` first, as HyperSpin plays)."""
+        if not item or "�" in item or re.search(r'[\\/:*?"<>|]', item):
+            return None
+        folder = self.video_folder(wheel)
+        if folder is None:
+            return None
+        for path in (folder / f"{item}.mp4", folder / f"{item}.flv"):
+            try:
+                with open(path, "rb") as fh:
+                    size = os.fstat(fh.fileno()).st_size
+                    digest = hashlib.sha256(fh.read(SAMPLE))
+                    if size > SAMPLE:
+                        fh.seek(max(SAMPLE, size - SAMPLE))
+                        digest.update(fh.read(SAMPLE))
+            except OSError:
+                continue
+            return size, digest.hexdigest()
+        return None
 
     def _no_video_wait(self) -> float:
         """Seconds on an item with no video before the Down (or the change):
@@ -937,6 +1030,7 @@ class Tour:
         self.session_start = None
         self.suspended = self.limit_reached = False
         self.seen_landing_seq, self.phase_wheel_seq = self.hs.landing_seq, self.hs.wheel_seq
+        self._played, self._played_wheel_seq = {}, -1
 
     def suspend(self, reason: str) -> None:
         self.suspended = True
@@ -1117,7 +1211,7 @@ class Tour:
         if not (hs.in_console or hs.on_main_menu) or not self.quiet(300):
             return
         name, before = hs.selection, self._activity()
-        if self.has_video(MAIN_MENU if hs.on_main_menu else hs.wheel, name):
+        if not self.item_repeat and self.has_video(MAIN_MENU if hs.on_main_menu else hs.wheel, name):
             self.log(f"  HyperSpin didn't spin after {name}'s video: Down again")
         if not self.press(self.keys.down):
             return
