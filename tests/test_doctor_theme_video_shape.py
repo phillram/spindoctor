@@ -8,7 +8,9 @@ too wide or too tall.  A wheel's main theme (``Themes/Default.zip``) is judged
 by the videos of the games that use it, and a game's own theme
 (``Themes/<game>.zip``) by its video; the Main Menu the same way, its games
 being the wheels.  A ``.png`` still in a Video slot counts as the game's clip,
-and a picture at a console's own pixel grid as the 4:3 it was made for.
+and a picture at a console's own pixel grid as the 4:3 it was made for.  A
+theme with no ``<video>`` at all shows no clip: a WARN for a main theme that
+games with a clip use, an INFO naming the games whose own theme has none.
 
 Also :func:`spindoctor.introvideo.video_frame_size`, which reads the size from
 an MP4 track header (with the pixel shape from its sample entry) or an FLV's
@@ -687,6 +689,161 @@ def test_ten_percent_warns_and_five_to_nine_is_listed(tmp_path):
                                                         "videos": {"d.mp4": _mp4(640, 480)}}})
     chk = health.check_theme_video_shape(cfg)
     assert chk.status == INFO and '"d" (1.09x too wide)' in chk.children[0].detail
+
+
+# ── themes with no video box ────────────────────────────────────────────────
+
+def _theme_without_video(path, body='<artwork1 x="512" y="384" type="fade" start="none" rest="none"/>',
+                         name="Theme.xml", extra=()):
+    """A theme zip whose *name* entry has *body* (by default one artwork,
+    no ``<video>``); *extra* is (name, text) of entries written before it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as zf:
+        for entry, text in extra:
+            zf.writestr(entry, text)
+        zf.writestr(name, f"<Theme>\r\n    {body}\r\n</Theme>\r\n")
+        zf.writestr("Artwork1.png", _png(10, 10))
+    return path
+
+
+def test_a_main_theme_with_no_video_box_warns(tmp_path):
+    # Two videos and a still at the NES's 256x240 pixel grid (4:3), none of them shown.
+    cfg, hs = _cabinet(tmp_path, {"NES Hacks": {
+        "videos": {"a.mp4": _mp4(256, 240), "b.flv": _flv(256, 240), "c.png": _png(256, 240)}}})
+    theme = _theme_without_video(hs / "Media" / "NES Hacks" / "Themes" / "Default.zip")
+    chk = health.check_theme_video_shape(cfg)
+    node = _node(chk, "NES Hacks")
+    assert chk.status == WARN and node.status == WARN and len(chk.children) == 1
+    assert node.detail == ("its theme has no <video> element, so HyperSpin shows no video or still with it, "
+                           "though 3 games that use it have one")
+    assert node.fix == (f"Add a <video> box to Theme.xml in {theme}, the videos' shape on screen "
+                        "(w x 1.875 : h x 1.406 = video width : height; its videos are 4:3), "
+                        'with forceaspect="both"; x and y are the box\'s centre on the 1024x768 canvas. '
+                        "Or use a theme made for this system")
+    assert chk.detail == "1 wheel theme has no video box, so 3 videos or stills aren't shown"
+
+
+def test_a_theme_with_no_video_box_and_nothing_to_show_is_quiet(tmp_path):
+    cfg, hs = _cabinet(tmp_path, {
+        "No Clips": {"games": ["a", "b"]},
+        # Its only game has its own theme, so nobody sees the main one.
+        "All Own": {"own": {"a": BOX_4X3}, "videos": {"a.mp4": _mp4(640, 480)}},
+        # Not a theme HyperSpin can read: no Theme.xml, or not a zip at all.
+        "No Theme XML": {"videos": {"a.mp4": _mp4(640, 480)}},
+        "Broken": {"videos": {"a.mp4": _mp4(640, 480)}}})
+    for wheel in ("No Clips", "All Own"):
+        _theme_without_video(hs / "Media" / wheel / "Themes" / "Default.zip")
+    with zipfile.ZipFile(_write(hs / "Media" / "No Theme XML" / "Themes" / "Default.zip", b""), "w") as zf:
+        zf.writestr("Artwork1.png", _png(10, 10))
+    _write(hs / "Media" / "Broken" / "Themes" / "Default.zip", b"junk")
+    chk = health.check_theme_video_shape(cfg)
+    assert chk.status == OK and not chk.children
+    assert chk.detail == "the video box of 1 game theme matches the videos' shape"
+
+
+def test_games_own_themes_with_no_video_box_are_listed(tmp_path):
+    cfg, hs = _cabinet(tmp_path, {"MAME": {
+        "own": {"ok": BOX_4X3}, "games": ["ok", "sf", "kof", "none"],
+        "videos": {"ok.mp4": _mp4(640, 480), "sf.mp4": _mp4(384, 224), "kof.png": _png(304, 224)}}})
+    themes = hs / "Media" / "MAME" / "Themes"
+    for game in ("sf", "kof", "none"):        # "none" has no video or still: nothing to miss.
+        _theme_without_video(themes / f"{game}.zip")
+    chk = health.check_theme_video_shape(cfg)
+    node = _node(chk, "MAME (games' own themes with no video box)")
+    # Only listed: a game's own theme may be made without a video on purpose.
+    assert chk.status == INFO and node.status == INFO and len(chk.children) == 1
+    assert node.detail == ("2 of 3 games' own themes have no <video> element, so their videos or stills "
+                           'never show: "sf", "kof"')
+    assert node.fix == (f"Add a <video> box to Theme.xml in each one's {themes}\\<game>.zip, its video's shape "
+                        "on screen (w x 1.875 : h x 1.406 = video width : height), with forceaspect=\"both\", "
+                        "or take that zip out of Themes so the game uses the wheel's theme. "
+                        "A theme made without a video on purpose can stay as it is")
+    assert chk.detail == ("2 game themes have no video box, so 2 videos or stills aren't shown; "
+                          "the video box of 1 game theme matches the videos' shape")
+    # One alone reads in the singular.
+    cfg, hs = _cabinet(tmp_path / "one", {"Zinc": {"games": ["tgm"], "videos": {"tgm.mp4": _mp4(640, 480)}}})
+    _theme_without_video(hs / "Media" / "Zinc" / "Themes" / "tgm.zip")
+    chk = health.check_theme_video_shape(cfg)
+    assert _node(chk, "Zinc (games' own themes with no video box)").detail == (
+        '1 of 1 game\'s own theme has no <video> element, so its video or still never shows: "tgm"')
+    assert chk.detail == "1 game theme has no video box, so 1 video or still isn't shown"
+
+
+def test_parent_videos_and_themes_count_for_a_theme_with_no_video_box(tmp_path):
+    db = ('<game name="pac"><description>P</description></game>'
+          '<game name="pacc"><description>C</description><cloneof>pac</cloneof></game>')
+    videos = {"pac.mp4": _mp4(640, 480)}
+    # use_parent_vids: the clone plays its parent's video, so both games lose one.
+    cfg, hs = _cabinet(tmp_path / "vids", {"MAME": {"db": db, "videos": videos,
+                                                    "ini": "[themes]\nuse_parent_vids=true\n"}})
+    _theme_without_video(hs / "Media" / "MAME" / "Themes" / "Default.zip")
+    chk = health.check_theme_video_shape(cfg)
+    assert _node(chk, "MAME").detail.endswith("though 2 games that use it have one")
+    assert chk.detail == "1 wheel theme has no video box, so 2 videos or stills aren't shown"
+    # Off: only the parent has a video.
+    cfg, hs = _cabinet(tmp_path / "off", {"MAME": {"db": db, "videos": videos}})
+    _theme_without_video(hs / "Media" / "MAME" / "Themes" / "Default.zip")
+    chk = health.check_theme_video_shape(cfg)
+    assert _node(chk, "MAME").detail.endswith("though 1 game that uses it has one")
+    assert chk.detail == "1 wheel theme has no video box, so 1 video or still isn't shown"
+    # use_parent_themes too: the clone uses its parent's own theme, which has no video box.
+    cfg, hs = _cabinet(tmp_path / "themes", {"MAME": {
+        "db": db, "videos": videos, "box": BOX_4X3,
+        "ini": "[themes]\nuse_parent_vids=true\nuse_parent_themes=true\n"}})
+    _theme_without_video(hs / "Media" / "MAME" / "Themes" / "pac.zip")
+    chk = health.check_theme_video_shape(cfg)
+    assert _node(chk, "MAME (games' own themes with no video box)").detail.endswith(': "pac", "pacc"')
+    assert chk.detail == ("2 game themes have no video box, so 2 videos or stills aren't shown; "
+                          "1 wheel theme that no game uses (each has its own) was skipped")
+
+
+def test_main_menu_themes_with_no_video_box(tmp_path):
+    menu = {"videos": {"Atari 2600.mp4": _mp4(640, 480), "Atari 7800.mp4": _mp4(640, 480),
+                       "Nintendo DS.mp4": _mp4(256, 384)}}
+    cfg, hs = _cabinet(tmp_path, {"Atari 2600": {}, "Atari 7800": {}, "Nintendo DS": {}}, menu=menu)
+    themes = hs / "Media" / "Main Menu" / "Themes"
+    _theme_without_video(themes / "Default.zip")
+    _theme_without_video(themes / "Nintendo DS.zip")
+    chk = health.check_theme_video_shape(cfg)
+    assert chk.status == WARN
+    main = _node(chk, "Main Menu")
+    assert main.status == WARN and main.detail.endswith("though 2 wheels that use it have one")
+    assert "its videos are 4:3" in main.fix
+    own = _node(chk, "Main Menu (wheels' own themes with no video box)")
+    assert own.status == INFO
+    assert own.detail == ('1 of 1 wheel\'s own theme has no <video> element, so its video or still never shows: '
+                          '"Nintendo DS"')
+    assert f"{themes}\\<wheel>.zip" in own.fix and "so the wheel uses the Main Menu's theme" in own.fix
+    assert chk.detail == "2 Main Menu themes have no video box, so 3 videos or stills aren't shown"
+
+
+def test_a_video_box_inside_a_comment_does_not_count(tmp_path):
+    cfg, hs = _cabinet(tmp_path, {"Sega Hikaru": {"videos": {"a.mp4": _mp4(640, 480)}}})
+    theme = hs / "Media" / "Sega Hikaru" / "Themes" / "Default.zip"
+    old = '<!-- <video w="1024" h="768" x="512" y="384" forceaspect="both"/> -->'
+    _theme_without_video(theme, body=old)
+    node = _node(health.check_theme_video_shape(cfg), "Sega Hikaru")
+    assert node.status == WARN and node.detail.startswith("its theme has no <video> element")
+    # The box after the comment is the one HyperSpin draws: 4:3, right for 4:3 videos.
+    _theme_without_video(theme, body=old + '\r\n    <video w="480" h="480" x="512" y="384" forceaspect="both"/>')
+    assert health.check_theme_video_shape(cfg).status == OK
+
+
+def test_only_the_root_theme_xml_counts_for_a_video_box(tmp_path):
+    # A copy in a folder has a video box, but HyperSpin reads the root Theme.xml, which has none.
+    cfg, hs = _cabinet(tmp_path, {"Slots": {"videos": {"a.mp4": _mp4(640, 480)}}})
+    _theme_without_video(hs / "Media" / "Slots" / "Themes" / "Default.zip",
+                         extra=[("Slots/Theme.xml", '<Theme><video w="480" h="480" forceaspect="both"/></Theme>')])
+    node = _node(health.check_theme_video_shape(cfg), "Slots")
+    assert node.status == WARN and node.detail.startswith("its theme has no <video> element")
+
+
+def test_no_database_counts_every_clip_for_a_theme_with_no_video_box(tmp_path):
+    cfg, hs = _cabinet(tmp_path, {"NES Hacks": {
+        "db": None, "videos": {"x.mp4": _mp4(256, 240), "y.png": _png(256, 240)}}})
+    _theme_without_video(hs / "Media" / "NES Hacks" / "Themes" / "Default.zip")
+    node = _node(health.check_theme_video_shape(cfg), "NES Hacks")
+    assert node.status == WARN and node.detail.endswith("though 2 games that use it have one")
 
 
 def test_registered_in_doctor():
