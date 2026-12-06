@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **HLS truncation checks measure the shorter audio/video stream**, so a complete audio rendition cannot hide a cut-short video behind the container's full duration, or vice versa.
+
+- **`fetch-steam-media` no longer calls a whole Steam trailer under 30 seconds "truncated".** An HLS download was flagged whenever it came out under 30 s or 5 MB, whatever length Steam lists for the trailer, so on a real cabinet a game's whole 0:27 trailer (27.0 s, with sound to the end) got "HLS output looks truncated (27s — expected ≥30 s / 5 MB for a full trailer). Re-run with --overwrite --apply or try a different candidate index." A download is now judged against the length Steam lists (the `M:SS` the picker shows): it is flagged only when it is more than 2 s or 5 % (whichever is more) short of it, as "HLS output looks truncated (12s — the trailer is listed as 1:00)". The 30 s / 5 MB floor applies only when no length is listed; with a listed length but no ffprobe to read the file's, the 5 MB floor is scaled to the listed length.
 ### Added
 
 - **`generate-media record --size WIDTHxHEIGHT` sets the box each recorded clip and still is fitted into** (GUI: **Size** beside **Picture**, 640x480 or 1280x720). It was always 640x480, though a game is recorded up to 1280 wide, so a 16:9 game came out 640x360, soft in a theme whose 16:9 video box covers half a 1920x1080 screen or more. `--size 1280x720` gives a 16:9 game 1280x720 and a 4:3 one 960x720; the clip keeps the game's shape as before. Sizes go from 160x120 to 1280x960 (larger would only stretch the recording), even numbers, and the default stays 640x480. The size is saved with the run, so `--resume` keeps it, and runs from before it carry on at 640x480. [docs/generate-media.md](docs/generate-media.md#recording-games) has it. Covered by new `tests/test_record_size.py`.

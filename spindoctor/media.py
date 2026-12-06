@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 import platform
 import re
@@ -323,33 +324,74 @@ _VIDEO_CONTAINER_EXTS: frozenset[str] = frozenset({".mp4", ".mkv", ".avi", ".web
 # actionable warning.
 _HLS_MIN_BYTES: int = 5_000_000
 _HLS_MIN_DURATION_SECS: float = 30.0
+# That floor is for when the trailer's own length is unknown.  When the source
+# lists it (Steam's HLS playlist does: the picker shows it as M:SS), a download
+# is judged against that instead, so a whole 27-second trailer isn't flagged;
+# only one short of it by more than 2 s or 5 % (whichever is more) is.
+_HLS_LENGTH_SLACK_SECS: float = 2.0
+_HLS_LENGTH_SLACK_SHARE: float = 0.05
 
 
 def _probe_hls_duration(path: Path, ffprobe: Optional[str]) -> Optional[float]:
-    """Return the video duration in seconds via ffprobe, or None if unavailable."""
+    """Return the shortest audio/video stream's duration, or None if unreadable.
+
+    HLS renditions are downloaded separately: a complete audio track must
+    not hide truncated video (or vice versa) behind the container duration.
+    """
     if not ffprobe:
         return None
     try:
         r = subprocess.run(
             [ffprobe, "-v", "quiet",
-             "-show_entries", "format=duration",
-             "-of", "default=noprint_wrappers=1:nokey=1",
+             "-show_entries", "stream=codec_type,duration",
+             "-of", "json",
              str(path)],
             capture_output=True, timeout=30,
         )
         if r.returncode == 0:
-            return float((r.stdout or b"").strip())
+            durations = []
+            for stream in json.loads(r.stdout or b"{}").get("streams", []):
+                if stream.get("codec_type") not in ("video", "audio"):
+                    continue
+                try:
+                    duration = float(stream.get("duration", ""))
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(duration) and duration >= 0:
+                    durations.append(duration)
+            return min(durations, default=None)
     except (OSError, subprocess.TimeoutExpired, ValueError):
         pass
     return None
 
 
 def _hls_truncation_warning(
-    label: str, size: int, duration: Optional[float], stderr_text: str
+    label: str, size: int, duration: Optional[float], stderr_text: str,
+    listed_secs: Optional[float] = None,
 ) -> str:
-    """Return a non-empty warning string when the HLS output looks truncated."""
-    size_ok = size >= _HLS_MIN_BYTES
-    dur_ok = duration is None or duration >= _HLS_MIN_DURATION_SECS
+    """Return a non-empty warning string when the HLS output looks truncated.
+
+    *listed_secs* is the trailer's length as the source lists it (a Steam
+    candidate's ``duration_secs``).  When it is known, the download is judged
+    against it: short of it by more than the slack is truncated, and its size
+    is not judged (a short trailer is a small file).  Only when ffprobe can't
+    read the length is the size checked, against the 5 MB floor scaled to the
+    listed length.  With no listed length, the fixed 30 s / 5 MB floor applies.
+    """
+    def _fmt(secs: float) -> str:
+        m, s = divmod(int(secs), 60)
+        return f"{m}:{s:02d}" if m else f"{s}s"
+
+    listed = listed_secs if listed_secs and listed_secs > 0 else None
+    if listed is None:
+        size_ok = size >= _HLS_MIN_BYTES
+        dur_ok = duration is None or duration >= _HLS_MIN_DURATION_SECS
+    elif duration is not None:
+        slack = max(_HLS_LENGTH_SLACK_SECS, listed * _HLS_LENGTH_SLACK_SHARE)
+        size_ok, dur_ok = True, duration >= listed - slack
+    else:
+        size_ok = size >= _HLS_MIN_BYTES * min(1.0, listed / _HLS_MIN_DURATION_SECS)
+        dur_ok = True
     if size_ok and dur_ok:
         return ""
     reasons: list[str] = []
@@ -357,15 +399,17 @@ def _hls_truncation_warning(
         reasons.append(f"{size / 1_000_000:.1f} MB")
     if not dur_ok:
         assert duration is not None
-        mins, secs = divmod(int(duration), 60)
-        reasons.append(f"{mins}:{secs:02d}" if mins else f"{int(duration)}s")
+        reasons.append(_fmt(duration))
+    expected = (f"the trailer is listed as {_fmt(round(listed))}" if listed is not None
+                else "expected ≥30 s / 5 MB for a full trailer")
     warn = (
-        f"HLS output looks truncated ({', '.join(reasons)} — expected ≥30 s / 5 MB "
-        f"for a full trailer). Re-run with --overwrite --apply or try a different "
+        f"HLS output looks truncated ({', '.join(reasons)} — {expected}). "
+        f"Re-run with --overwrite --apply or try a different "
         f"candidate index. See docs/troubleshooting.md."
     )
-    _log.warning("Possible HLS truncation for %s (%d bytes, duration=%s):\n%s",
+    _log.warning("Possible HLS truncation for %s (%d bytes, duration=%s, listed=%s):\n%s",
                  label, size, f"{duration:.1f}s" if duration is not None else "unknown",
+                 f"{listed:.1f}s" if listed is not None else "unknown",
                  stderr_text[-2000:])
     return warn
 
@@ -748,14 +792,19 @@ class MediaDownloader:
         overwrite: bool = False,
         max_retries: int = 3,
         hls_max_height: Optional[int] = None,
+        listed_secs: Optional[float] = None,
     ) -> DownloadResult:
-        """Download a URL to a specific destination path (any HyperSpin location)."""
+        """Download a URL to a specific destination path (any HyperSpin location).
+
+        *listed_secs* is the video's length as its source lists it (a
+        candidate's ``duration_secs``); an HLS download is checked against it.
+        """
         if not url:
             return DownloadResult(game_name=label, media_type=media_type,
                                   success=False, error="No URL provided")
         return self._download_to(dest, url, label=label, media_type=media_type,
                                  overwrite=overwrite, max_retries=max_retries,
-                                 hls_max_height=hls_max_height)
+                                 hls_max_height=hls_max_height, listed_secs=listed_secs)
 
     def _download_hls(
         self,
@@ -766,6 +815,7 @@ class MediaDownloader:
         media_type: str,
         overwrite: bool,
         hls_max_height: Optional[int] = None,
+        listed_secs: Optional[float] = None,
     ) -> DownloadResult:
         """Download an HLS (.m3u8) stream to an MP4 file via ffmpeg."""
         ffmpeg_hint = getattr(self.config, "ffmpeg_path", "")
@@ -853,7 +903,8 @@ class MediaDownloader:
                 os.replace(tmp, dest)
                 _forget_standin(dest)
                 duration = _probe_hls_duration(dest, ffprobe)
-                trunc_warn = _hls_truncation_warning(label, size, duration, stderr_text)
+                trunc_warn = _hls_truncation_warning(label, size, duration, stderr_text,
+                                                     listed_secs)
                 audio_warn = _maybe_fix_video_audio(dest, media_type, ffmpeg_hint)
                 _cleared, flag_warn = _maybe_fix_video_flags(dest, ffmpeg_hint)
                 warn = "\n".join(w for w in [trunc_warn, audio_warn, flag_warn] if w)
@@ -894,6 +945,7 @@ class MediaDownloader:
         overwrite: bool,
         max_retries: int,
         hls_max_height: Optional[int] = None,
+        listed_secs: Optional[float] = None,
     ) -> DownloadResult:
         parsed = urlparse(url)
         url_ext = Path(parsed.path).suffix.lower()
@@ -901,7 +953,8 @@ class MediaDownloader:
         if url_ext == ".m3u8":
             return self._download_hls(dest, url, label=label,
                                       media_type=media_type, overwrite=overwrite,
-                                      hls_max_height=hls_max_height)
+                                      hls_max_height=hls_max_height,
+                                      listed_secs=listed_secs)
 
         # Normalize destination extension to lowercase — HyperSpin filename
         # lookups are case-sensitive and expect lower-case extensions.
@@ -1270,7 +1323,7 @@ class MediaDownloader:
             )
         return self.download_to_path(
             dest, chosen.url, label=item_name, media_type=media_type,
-            overwrite=overwrite,
+            overwrite=overwrite, listed_secs=getattr(chosen, "duration_secs", None),
         )
 
     # ── add local file ─────────────────────────────────────────────────────────
