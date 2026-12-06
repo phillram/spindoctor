@@ -8315,20 +8315,22 @@ def _parse_size(_ctx, _param, value):
 
 def _parse_video_size(ctx, param, value):
     """``--size`` of a video: even numbers (H.264's colour format halves them), 160x120 up to 3840x2160."""
+    from .clips import valid_video_size
+
     size = _parse_size(ctx, param, value)
     if size is None:
         return None
-    if not (160 <= size[0] <= 3840 and 120 <= size[1] <= 2160) or size[0] % 2 or size[1] % 2:
+    if not valid_video_size(size):
         raise click.BadParameter("use even numbers from 160x120 to 3840x2160, like 1280x720")
     return size
 
 
 def _parse_record_size(ctx, param, value):
     """``record --size``: a video size no larger than 1280x960, as a game is recorded at most 1280 wide."""
-    from .clips import LARGEST_CLIP
+    from .clips import LARGEST_CLIP, valid_video_size
 
     size = _parse_video_size(ctx, param, value)
-    if size is not None and (size[0] > LARGEST_CLIP[0] or size[1] > LARGEST_CLIP[1]):
+    if size is not None and not valid_video_size(size, LARGEST_CLIP):
         raise click.BadParameter("use at most {}x{}: a game is recorded at most {} wide, so a larger clip "
                                  "would only be stretched".format(*LARGEST_CLIP, LARGEST_CLIP[0]))
     return size

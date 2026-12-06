@@ -43,6 +43,13 @@ class ClipError(RuntimeError):
     """ffmpeg is missing, or a job failed."""
 
 
+def valid_video_size(size: tuple[int, int], maximum: tuple[int, int] = (3840, 2160)) -> bool:
+    """Whether a video box has even sides within the supported bounds."""
+    width, height = size
+    return (160 <= width <= maximum[0] and 120 <= height <= maximum[1]
+            and width % 2 == 0 and height % 2 == 0)
+
+
 def _even(n: float) -> int:
     return max(2, int(n) // 2 * 2)
 

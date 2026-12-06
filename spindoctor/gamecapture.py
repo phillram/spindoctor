@@ -847,7 +847,7 @@ def clip_box(value) -> tuple[int, int]:
         width, height = (int(n) for n in value)
     except (TypeError, ValueError):
         return clips.CLIP_SIZE
-    if not (160 <= width <= clips.LARGEST_CLIP[0] and 120 <= height <= clips.LARGEST_CLIP[1]) or width % 2 or height % 2:
+    if not clips.valid_video_size((width, height), clips.LARGEST_CLIP):
         return clips.CLIP_SIZE
     return width, height
 
