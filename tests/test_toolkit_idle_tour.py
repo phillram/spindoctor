@@ -395,7 +395,8 @@ def test_settings_default_without_a_file(tmp_path):
             s.tour_max_minutes, s.key_hold_ms, s.quiet_ms, s.end_margin_ms, s.no_video_seconds) == (
         5, 5, 5, 5, 0, 80, 1500, 1500, 8)
     assert s.skips("toolkit") and s.skips("Favorites ") and not s.skips("MAME")
-    assert s.summary().endswith("Down past items with no video after 8 s")
+    assert s.summary().endswith("Down past items with no video after 8 s, and past repeated videos")
+    assert s._replace(skip_repeat_videos=False).summary().endswith("Down past items with no video after 8 s")
     assert "; no tour limit," in s.summary()
     assert "; tour limit 60 min," in s._replace(tour_max_minutes=60).summary()
     assert s._replace(no_video_seconds=0).summary().endswith("no Down past items with no video")

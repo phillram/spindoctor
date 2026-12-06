@@ -535,6 +535,21 @@ def test_settings_command_changes_only_the_keys_given(cabinet):
     assert nan.exit_code in (1, 2) and path.read_bytes() == before
 
 
+def test_settings_command_switches_repeated_videos(cabinet):
+    assert _run("install-tools", "--tool", "idle-tour").exit_code == 0
+    path = cabinet["menu"] / SETTINGS_FILE
+    before = path.read_bytes()
+    assert before.count(b"\r\nSkipRepeatVideos=1\r\n") == 1
+    assert re.search(r"SkipRepeatVideos\s+1\b", _run("toolkit", "idle-tour-settings").output)
+    result = _run("toolkit", "idle-tour-settings", "--play-repeat-videos")
+    assert result.exit_code == 0 and "SkipRepeatVideos: 1 → 0" in result.output, result.output
+    assert path.read_bytes() == before.replace(b"SkipRepeatVideos=1\r", b"SkipRepeatVideos=0\r")
+    assert not it.read_settings(path).skip_repeat_videos
+    assert "Nothing to change" in _run("toolkit", "idle-tour-settings", "--play-repeat-videos").output
+    assert _run("toolkit", "idle-tour-settings", "--skip-repeat-videos").exit_code == 0
+    assert path.read_bytes() == before
+
+
 def test_settings_command_reports_a_file_it_cant_change(cabinet, tmp_path):
     path = tmp_path / "ansi.ini"
     path.write_bytes(b"[IdleTour]\r\nSkip=Pok\xe9mon Mini\r\n")
@@ -612,11 +627,14 @@ def test_gui_settings_form_loads_and_saves_the_idle_tour_settings(cabinet, monke
         app._idle_tour_vars["no_video_seconds"].set("0")
         lb.selection_clear(0, "end")
         lb.selection_set(2)
+        assert app._idle_tour_repeats_var.get()                           # on by default
+        app._idle_tour_repeats_var.set(False)
         app._save_idle_tour_settings()
         assert ran == [["toolkit", "idle-tour-settings", "--settings", str(path), "--disabled",
                         "--games-per-console", "10", "--console-minutes", "5",
                         "--consoles-on-main-menu", "1", "--main-menu-minutes", "2.5",
-                        "--tour-max-minutes", "45", "--no-video-seconds", "0", "--skip", "Atari 2600"]]
+                        "--tour-max-minutes", "45", "--no-video-seconds", "0", "--play-repeat-videos",
+                        "--skip", "Atari 2600"]]
         # What it runs writes what the form shows; Load reads it back.
         assert _run(*ran[0]).exit_code == 0
         app._load_idle_tour_settings()
@@ -626,6 +644,7 @@ def test_gui_settings_form_loads_and_saves_the_idle_tour_settings(cabinet, monke
         assert it.read_settings(path).no_video_seconds == 0
         assert app._idle_tour_vars["tour_max_minutes"].get() == "45"
         assert it.read_settings(path).tour_max_minutes == 45
+        assert not app._idle_tour_repeats_var.get() and not it.read_settings(path).skip_repeat_videos
         assert [lb.get(i) for i in lb.curselection()] == ["Atari 2600"]
         assert list(lb.get(0, "end")) == ["MAME", "Toolkit", "Atari 2600"]
 

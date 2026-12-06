@@ -14152,7 +14152,7 @@ class _SpinDoctorGUI:
         lf.pack(fill="x", padx=6, pady=(2, 8))
         self._help_text(
             lf,
-            text="While HyperSpin's own idle mode runs, Idle Tour changes wheels as a video ends: back to the main menu after the games or minutes in a console, and into the console just shown after the consoles or minutes on the main menu, whichever comes first (0 switches one off). On a game or console with no video, where HyperSpin would wait its whole idle time, it presses Down after the seconds set (0 = wait). Ticked consoles are never opened. It keeps touring for as long as HyperSpin runs; its key presses count as input to Windows, so to let Windows turn the screen off, set Stop touring after to a number of minutes. Save writes these values to Idle Tour settings.ini at once and leaves the rest of the file as it is; the tour reads them when HyperSpin starts.",
+            text="While HyperSpin's own idle mode runs, Idle Tour changes wheels as a video ends: back to the main menu after the games or minutes in a console, and into the console just shown after the consoles or minutes on the main menu, whichever comes first (0 switches one off). On a game or console with no video, where HyperSpin would wait its whole idle time, it presses Down after the seconds set (0 = wait), and with its box ticked also on a video that has already played since it came into the wheel, so one clip copied to many games plays once per visit. Ticked consoles are never opened. It keeps touring for as long as HyperSpin runs; its key presses count as input to Windows, so to let Windows turn the screen off, set Stop touring after to a number of minutes. Save writes these values to Idle Tour settings.ini at once and leaves the rest of the file as it is; the tour reads them when HyperSpin starts.",
         ).pack(fill="x", padx=6, pady=(2, 4))
         self._idle_tour_file_label = self.ttk.Label(lf, text="", foreground=_FG_DIM)
         self._idle_tour_file_label.pack(anchor="w", padx=6, pady=(0, 2))
@@ -14180,6 +14180,12 @@ class _SpinDoctorGUI:
                 self.ttk.Label(form, text=unit).grid(
                     row=row, column=2 + 2 * col, sticky="w", padx=(4, 16), pady=2,
                 )
+        self._idle_tour_repeats_var = self.tk.BooleanVar(value=True)
+        self.ttk.Checkbutton(
+            form, text="Down after the same seconds on a video that already played in this wheel "
+                       "(the same file under another game's name, or the same game again)",
+            variable=self._idle_tour_repeats_var,
+        ).grid(row=len(layout) + 1, column=0, columnspan=5, sticky="w", pady=2)
 
         self.ttk.Label(lf, text="Never open these consoles:").pack(anchor="w", padx=6, pady=(4, 0))
         skip_frame = self.ttk.Frame(lf)
@@ -14226,6 +14232,7 @@ class _SpinDoctorGUI:
         settings = it.read_settings(path if exists else None)
         kinds = {e.field: e.kind for e in it.EDITABLE}
         self._idle_tour_enabled_var.set(settings.enabled)
+        self._idle_tour_repeats_var.set(settings.skip_repeat_videos)
         for field, var in self._idle_tour_vars.items():
             var.set(it.setting_text(kinds[field], getattr(settings, field)))
 
@@ -14284,6 +14291,7 @@ class _SpinDoctorGUI:
                 )
                 return
             args += [option, raw]
+        args.append("--skip-repeat-videos" if self._idle_tour_repeats_var.get() else "--play-repeat-videos")
         lb = self._idle_tour_skip_lb
         args += ["--skip", "|".join(lb.get(i) for i in lb.curselection())]
         self._run_cli(
