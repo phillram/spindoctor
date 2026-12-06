@@ -10,15 +10,35 @@ when it is known; the old floor applies only when it isn't.
 """
 from __future__ import annotations
 
+import shutil
+import subprocess
 from pathlib import Path
 
+import pytest
 from click import unstyle
 from click.testing import CliRunner
 
 from spindoctor.config import Config
-from spindoctor.media import MediaDownloader, _hls_truncation_warning
+from spindoctor.media import MediaDownloader, _hls_truncation_warning, _probe_hls_duration
 
 MB = 1_000_000
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="ffmpeg/ffprobe not installed")
+@pytest.mark.parametrize("video_secs,audio_secs", [(4, 12), (12, 4)])
+def test_one_complete_stream_does_not_hide_the_other_streams_truncation(tmp_path, video_secs, audio_secs):
+    # HLS downloads mux separate video and audio renditions. The container
+    # lasts 12 s even when one rendition stopped after its first 4 s.
+    path = tmp_path / "partial.mp4"
+    subprocess.run([
+        shutil.which("ffmpeg"), "-y", "-loglevel", "error",
+        "-f", "lavfi", "-i", f"color=s=160x120:r=5:d={video_secs}",
+        "-f", "lavfi", "-i", f"sine=frequency=440:duration={audio_secs}",
+        "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(path),
+    ], check=True, capture_output=True, timeout=30)
+    duration = _probe_hls_duration(path, shutil.which("ffprobe"))
+    assert "looks truncated" in _hls_truncation_warning("game", path.stat().st_size, duration, "", 12.0)
+    assert duration == pytest.approx(4.0, abs=0.1)
 
 
 # ── _hls_truncation_warning ──────────────────────────────────────────────────
