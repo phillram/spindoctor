@@ -30,6 +30,7 @@ CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 CLIP_SIZE = (640, 480)          # the size most HyperSpin videos have; a clip fits inside it
 FPS = 30
 TAKE_WIDTH = 1280               # a take is recorded no wider than this
+LARGEST_CLIP = (TAKE_WIDTH, TAKE_WIDTH * 3 // 4)    # record --size: a larger box would only stretch the take
 MEAN_DB = -20.0                 # the loudness a clip's sound is brought to
 PEAK_DB = -1.0
 SILENT_DB = -60.0               # quieter than this is no sound at all
@@ -40,6 +41,13 @@ GRAB_METHODS = ("ddagrab", "gdigrab")
 
 class ClipError(RuntimeError):
     """ffmpeg is missing, or a job failed."""
+
+
+def valid_video_size(size: tuple[int, int], maximum: tuple[int, int] = (3840, 2160)) -> bool:
+    """Whether a video box has even sides within the supported bounds."""
+    width, height = size
+    return (160 <= width <= maximum[0] and 120 <= height <= maximum[1]
+            and width % 2 == 0 and height % 2 == 0)
 
 
 def _even(n: float) -> int:
