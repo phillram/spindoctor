@@ -70,6 +70,7 @@ class CaptureSettings:
     video: bool = True          # False: a still only
     sound: bool = True
     crop: str = "auto"
+    size: tuple = clips.CLIP_SIZE   # the box each clip and still is fitted into (--size)
     presses: list = field(default_factory=list)     # (seconds after the window opened, key text), every game
     play: list = field(default_factory=list)        # key texts pressed at random while waiting and recording
     own_keys: list = field(default_factory=list)    # [pattern, presses, play]: games' own keys (--keys-file)
@@ -694,7 +695,7 @@ class CaptureRunner(gametest.Runner):
         title = game.title if game else item.description or item.game
         stem = game.stem if game else item.game
         crop = clips.choose_crop(self.capture.crop, a)
-        size = clips.fit_size(*(crop[:2] if crop else (a.width, a.height)))
+        size = clips.fit_size(*(crop[:2] if crop else (a.width, a.height)), box=self.capture.size)
         if not self.capture.video and self.capture.settle:
             # --settle waited for a lit picture; one still nearly black isn't the game's still.
             lit = self.tools.still_lit(take.video, crop=crop)
@@ -835,7 +836,20 @@ def resumed_settings(info: dict) -> CaptureSettings:
     known["play"] = [str(k) for k in known.get("play") or []]
     known["own_keys"] = [[str(line[0]), [tuple(p) for p in line[1]], [str(k) for k in line[2]]]
                          for line in known.get("own_keys") or [] if isinstance(line, list) and len(line) == 3]
+    known["size"] = clip_box(known.get("size"))
     return CaptureSettings(**known)
+
+
+def clip_box(value) -> tuple[int, int]:
+    """A run's saved ``--size`` as ``(width, height)``.  A run from before
+    ``--size``, or a size ``--size`` refuses, gets the usual 640x480."""
+    try:
+        width, height = (int(n) for n in value)
+    except (TypeError, ValueError):
+        return clips.CLIP_SIZE
+    if not clips.valid_video_size((width, height), clips.LARGEST_CLIP):
+        return clips.CLIP_SIZE
+    return width, height
 
 
 def resumed_plan(config: Config, run_dir: Path, states: list[WheelState]) -> CapturePlan:
