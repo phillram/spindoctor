@@ -22,12 +22,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
-from ._utils import format_bytes as _format_bytes
+from ._utils import ATOMIC_TMP_PREFIX, format_bytes as _format_bytes
 from .config import CONFIG_DIR, Config
 
 # Public re-export — historical callers say `from .cleanup import format_size`.
 # Keep that surface stable; the implementation now lives in `_utils.format_bytes`.
 format_size = _format_bytes
+_ATOMIC_TMP_PATTERN = ATOMIC_TMP_PREFIX + "*.tmp"
 
 
 # ─── data model ───────────────────────────────────────────────────────────────
@@ -280,14 +281,15 @@ def _audit_exports(config: Config) -> CategoryReport:
 
 
 def _stale_atomic_writes(config: Config, *, scan_files=None) -> CategoryReport:
-    """``*.tmp`` files left behind when a write was interrupted before the
-    atomic rename completed (power cut, SIGKILL).
+    """Recognizable SpinDoctor temps left by interrupted atomic writes.
 
     SpinDoctor writes all HyperSpin XML and JSON store files via a
     temp-file + ``os.replace()`` rename.  Under normal operation the
     ``.tmp`` file lives for milliseconds; after a forced shutdown it is
     left behind.  It contains the new (possibly partial) content that was
-    never swapped in — the live ``.xml`` is intact.  Always safe to delete.
+    never swapped in — the live ``.xml`` is intact. Only newly prefixed
+    files establish ownership; generic legacy ``*.tmp`` files are preserved.
+    As with other cleanup categories, do not run this alongside a writer.
 
     Scans (in order of priority):
     1. ``config.atomic_tmp_dir`` — the user-configured scratch folder, if set.
@@ -305,37 +307,37 @@ def _stale_atomic_writes(config: Config, *, scan_files=None) -> CategoryReport:
     if configured_tmp:
         p = Path(configured_tmp)
         if p.exists():
-            files += (scan_files or _scan_glob)(p, "*.tmp", recursive=False)
+            files += (scan_files or _scan_glob)(p, _ATOMIC_TMP_PATTERN, recursive=False)
         location_parts.append(str(p))
 
     # 2. Default fallback: Databases tree (recursive)
     db_base = config.databases_dir if config.hyperspin_dir else None
     if db_base and Path(db_base).exists():
-        files += (scan_files or _scan_glob)(Path(db_base), "*.tmp", recursive=True)
+        files += (scan_files or _scan_glob)(Path(db_base), _ATOMIC_TMP_PATTERN, recursive=True)
     if db_base:
         location_parts.append(str(db_base))
 
     # 3. Config dir (JSON store write path, non-recursive)
     if CONFIG_DIR.exists():
-        files += (scan_files or _scan_glob)(CONFIG_DIR, "*.tmp", recursive=False)
+        files += (scan_files or _scan_glob)(CONFIG_DIR, _ATOMIC_TMP_PATTERN, recursive=False)
     location_parts.append(str(CONFIG_DIR))
 
-    note = "These can only appear after an abnormal shutdown mid-save."
+    note = "Generic legacy *.tmp files are preserved; their ownership is unknown."
     if configured_tmp:
         note = (
             f"atomic_tmp_dir is set to {configured_tmp!r} — temp files normally "
             "land there. The Databases/ scan still catches any fallback writes "
-            "on a different drive."
+            "on a different drive. Generic legacy *.tmp files are preserved."
         )
 
     return CategoryReport(
         key="stale-atomic-writes",
         label="Interrupted XML/JSON write temps",
         description=(
-            "``*.tmp`` sidecar files left behind when an atomic write was "
+            "``spindoctor-atomic-*.tmp`` files left behind when an atomic write was "
             "interrupted (power cut, forced shutdown) before the rename "
-            "completed. The real ``.xml``/``.json`` is intact. Always safe "
-            "to delete."
+            "completed. The real ``.xml``/``.json`` is intact. "
+            "Do not clean while another operation is writing."
         ),
         location=", ".join(location_parts),
         safe=True,
@@ -381,7 +383,8 @@ def _shared_recursive_scanner(config: Config, wanted: set):
          "_spindoctor-misplaced-*.json"),
         ("db-backups", config.databases_dir if config.hyperspin_dir else None, "*.bak"),
         ("ledblinky-backups", Path(config.ledblinky_dir) if config.ledblinky_dir else None, "*.bak"),
-        ("stale-atomic-writes", config.databases_dir if config.hyperspin_dir else None, "*.tmp"),
+        ("stale-atomic-writes", config.databases_dir if config.hyperspin_dir else None,
+         _ATOMIC_TMP_PATTERN),
     )
     patterns: dict[Path, set[str]] = {}
     for key, directory, pattern in scan_requests:

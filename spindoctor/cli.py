@@ -1495,6 +1495,7 @@ def _print_detailed_section(
     config: Config,
 ) -> None:
     """Print per-file detail for all games that need attention."""
+    from .audit import SystemRoms
     from .fileinfo import scan_file, scan_game
 
     needs_attention = [
@@ -1516,6 +1517,8 @@ def _print_detailed_section(
     with _make_progress() as prog:
         task = prog.add_task("Scanning files...", total=len(needs_attention))
         reports = []
+        # ROM paths are already authoritative in the audit entries below.
+        no_rediscovery = SystemRoms({})
         for sys_name, entry in needs_attention:
             prog.update(task, description=f"[dim]{entry.rom_name[:40]}[/dim]")
             report = scan_game(
@@ -1524,6 +1527,8 @@ def _print_detailed_section(
                 Path(config.roms_dir),
                 config.media_dir,
                 db_entry=entry.db_entry,
+                config=config,
+                roms=no_rediscovery,
             )
             if entry.rom_path is not None:
                 # Use the audited file even if a stale copy exists in the old folder.
@@ -1576,6 +1581,8 @@ def inspect(system, game, all_games, fmt, output, no_path):
     config = _checked_cfg()
 
     from .fileinfo import scan_game
+    from .audit import find_system_roms
+    from .placeholders import PlaceholderIndex
 
     db = load_database(system, config.databases_dir)
     db_games = db.games()
@@ -1605,6 +1612,8 @@ def inspect(system, game, all_games, fmt, output, no_path):
     )
 
     reports = []
+    roms = find_system_roms(system, config, list(dict.fromkeys([*db_games, *game_names])))
+    standins = PlaceholderIndex()
     with _make_progress(count=True) as prog:
         task = prog.add_task("Reading files...", total=len(game_names))
         for name in game_names:
@@ -1615,6 +1624,9 @@ def inspect(system, game, all_games, fmt, output, no_path):
                     Path(config.roms_dir),
                     config.media_dir,
                     db_entry=db_games.get(name),
+                    config=config,
+                    roms=roms,
+                    standins=standins,
                 )
             )
             prog.advance(task)
@@ -6560,7 +6572,7 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
     # audit-export scoping at the end of this function still sees it.
     game_filter = game
 
-    from .matcher import choose_match, partition_by_confidence
+    from .matcher import cached_match, choose_match, load_cache, partition_by_confidence
     from .scraper import MetadataError, build_client, build_metadata_cache
 
     if clear_cache:
@@ -6669,9 +6681,22 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
                 prog.advance(task)
 
         # ── Phase 2: resolve ambiguous matches ────────────────────────────────
+        # Manual decisions outrank scores in both interactive and unattended
+        # refreshes. Load once per system, not once for every auto-match.
+        decisions = load_cache(sys_name)
+        saved_choices = {}
+        uncached = {}
+        for rom_name, cands in candidates_map.items():
+            resolved, chosen = cached_match(rom_name, cands, decisions)
+            if resolved:
+                if chosen is not None:
+                    saved_choices[rom_name] = chosen
+            else:
+                uncached[rom_name] = cands
         auto_resolved, ambiguous = partition_by_confidence(
-            candidates_map, auto_threshold=match_thresh
+            uncached, auto_threshold=match_thresh
         )
+        auto_resolved.update(saved_choices)
 
         if ambiguous and skip_ambiguous:
             # Explicit skip mode — log and move on. Used by the GUI so
@@ -15699,7 +15724,7 @@ def diff(backup_folder, component):
       spindoctor diff E:\\Backups\\spindoctor-backup-20260101_120000
       spindoctor diff E:\\Backups\\spindoctor-backup-20260101_120000 --component databases
     """
-    from .backup import read_manifest
+    from .backup import read_manifest, resolve_snapshot_path
 
     backup_root = Path(backup_folder).expanduser()
     try:
@@ -15728,6 +15753,7 @@ def diff(backup_folder, component):
     console.print(f"Backup taken: [dim]{ts}[/dim]\n")
 
     grand_added = grand_deleted = grand_modified = 0
+    incomplete = False
 
     for item in items:
         comp = item.get("component", "?")
@@ -15735,15 +15761,17 @@ def diff(backup_folder, component):
         snap_str = item.get("dest", "")
 
         live_root = Path(live_str) if live_str else None
-        snap_root = Path(snap_str) if snap_str else None
+        snap_root = resolve_snapshot_path(backup_root, comp, snap_str)
 
         console.print(f"[bold cyan]{comp}[/bold cyan]")
 
         if not live_root or not live_root.exists():
+            incomplete = True
             console.print(f"  [yellow]Live path not found:[/yellow] {live_root}")
             console.print()
             continue
         if not snap_root or not snap_root.exists():
+            incomplete = True
             console.print(f"  [yellow]Backup path not found:[/yellow] {snap_root}")
             console.print()
             continue
@@ -15800,9 +15828,11 @@ def diff(backup_folder, component):
         grand_modified += len(modified)
 
     total = grand_added + grand_deleted + grand_modified
-    if total == 0:
+    if incomplete:
+        console.print("[yellow]Comparison incomplete: some paths were unavailable.[/yellow]")
+    if total == 0 and not incomplete:
         console.print("[green]✓ No differences found.[/green]")
-    else:
+    elif total:
         console.print(
             f"Total: [green]{grand_added} added[/green]  "
             f"[red]{grand_deleted} deleted[/red]  "

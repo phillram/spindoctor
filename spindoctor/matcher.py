@@ -44,6 +44,31 @@ def list_cache(system_name: Optional[str] = None) -> dict[str, dict[str, str]]:
 
 # ─── selection logic ──────────────────────────────────────────────────────────
 
+def cached_match(
+    rom_name: str,
+    candidates: "list[GameMetadata]",
+    cache: dict[str, str],
+) -> "tuple[bool, Optional[GameMetadata]]":
+    """Return whether a saved decision still applies, and its choice.
+
+    A saved skip is a resolved decision with no metadata. An ID no longer
+    offered by the source is unresolved and follows normal selection policy.
+    """
+    cached_id = cache.get(rom_name)
+    if cached_id == SKIP_SENTINEL:
+        return True, None
+    if cached_id is not None:
+        for candidate in candidates:
+            if f"{candidate.source}:{candidate.source_id}" == cached_id:
+                return True, candidate
+        # Older versions stored bare IDs. Keep unambiguous old choices,
+        # but never guess between providers that happen to share an ID.
+        legacy = [c for c in candidates if str(c.source_id) == cached_id]
+        if legacy and len({c.source for c in legacy}) == 1:
+            return True, legacy[0]
+    return False, None
+
+
 def choose_match(
     rom_name: str,
     candidates: "list[GameMetadata]",
@@ -69,14 +94,9 @@ def choose_match(
 
     cache = load_cache(system_name)
 
-    if rom_name in cache:
-        cached_id = cache[rom_name]
-        if cached_id == SKIP_SENTINEL:
-            return None
-        for c in candidates:
-            if str(c.source_id) == cached_id:
-                return c
-        # Cached ID no longer in result set — fall through to re-prompt
+    resolved, chosen = cached_match(rom_name, candidates, cache)
+    if resolved:
+        return chosen
 
     if len(candidates) == 1:
         return candidates[0]
@@ -152,7 +172,7 @@ def _prompt(
             idx = max(0, min(n - 1, len(candidates) - 1))
 
     selected = candidates[idx]
-    cache[rom_name] = str(selected.source_id)
+    cache[rom_name] = f"{selected.source}:{selected.source_id}"
     save_cache(system_name, cache)
     return selected
 

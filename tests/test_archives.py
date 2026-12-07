@@ -113,8 +113,53 @@ def _build_chd_v5_header(raw_sha1: bytes) -> bytes:
     header[0:8] = b"MComprHD"
     struct.pack_into(">I", header, 8, 124)   # length
     struct.pack_into(">I", header, 12, 5)    # version
-    header[84:104] = raw_sha1                # rawsha1 (offset 84 in v5)
+    header[64:84] = raw_sha1                 # rawsha1 (offset 64 in v5)
+    header[84:104] = hashlib.sha1(b"combined data and metadata").digest()
     return bytes(header)
+
+
+@pytest.mark.parametrize("version,length,offset", [(3, 120, 80), (4, 108, 88), (5, 124, 64)])
+def test_chd_content_sha1_uses_version_specific_field(tmp_path, version, length, offset):
+    # Independent MAME header layouts: v3 has one data SHA1; v4/v5 also
+    # have a combined data+metadata SHA1, which must not replace the raw one.
+    expected = hashlib.sha1(b"disc content").digest()
+    header = bytearray(b"\xab" * length)
+    header[:8] = b"MComprHD"
+    struct.pack_into(">II", header, 8, length, version)
+    header[offset:offset + 20] = expected
+    path = tmp_path / "disc.chd"
+    path.write_bytes(header)
+    info = archives.extract_inner_hash(path)
+    assert info["error"] is None
+    assert info["entries"][0]["sha1"] == expected.hex()
+
+
+@pytest.mark.parametrize("version,length,offset", [(3, 120, 80), (4, 108, 88), (5, 124, 64)])
+def test_chd_rejects_truncated_content_sha1(tmp_path, version, length, offset):
+    header = bytearray(offset + 19)
+    header[:8] = b"MComprHD"
+    struct.pack_into(">II", header, 8, length, version)
+    path = tmp_path / "truncated.chd"
+    path.write_bytes(header)
+    info = archives.extract_inner_hash(path)
+    assert info["error"] is not None
+    assert info["entries"] == []
+
+
+def test_chd_v3_distinct_content_is_not_reported_as_duplicate(tmp_path):
+    from spindoctor.dupes import _content_hash
+
+    digests = []
+    for name in ("first", "second"):
+        header = bytearray(120)
+        header[:8] = b"MComprHD"
+        struct.pack_into(">II", header, 8, 120, 3)
+        struct.pack_into(">I", header, 76, 4096)  # same hunk size, no parent
+        header[80:100] = hashlib.sha1(name.encode("ascii")).digest()
+        path = tmp_path / (name + ".chd")
+        path.write_bytes(header)
+        digests.append(_content_hash(path))
+    assert digests[0] != digests[1]
 
 
 def test_chd_v5_rawsha1_extraction(tmp_path):

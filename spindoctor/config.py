@@ -40,6 +40,7 @@ ROM_EXTENSIONS: dict[str, list[str]] = {
     "gba": [".gba", ".zip", ".7z"],
     "gameboyadvance": [".gba", ".zip", ".7z"],
     "gb": [".gb", ".zip", ".7z"],
+    "gameboy": [".gb", ".zip", ".7z"],
     "gbc": [".gbc", ".gb", ".zip", ".7z"],
     "gamecube": [".iso", ".gcm", ".gcz", ".wbfs", ".ciso", ".rvz", ".zip", ".7z"],
     "nintendogamecube": [".iso", ".gcm", ".gcz", ".wbfs", ".ciso", ".rvz", ".zip", ".7z"],

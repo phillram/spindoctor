@@ -94,6 +94,21 @@ def test_combined_search_returns_tgdb_when_ss_fails_but_tgdb_has_results():
     assert results[0].name == "Test Game"
 
 
+def test_combined_search_keeps_equal_ids_from_different_providers():
+    ss = MagicMock()
+    tgdb = MagicMock()
+    ss.search.return_value = [
+        GameMetadata(name="Near match", source="screenscraper", source_id="42", match_score=.5),
+    ]
+    tgdb.search.return_value = [
+        GameMetadata(name="Exact match", source="thegamesdb", source_id="42", match_score=1.0),
+    ]
+    results = _make_combined(ss, tgdb).search("Exact match", "NES")
+    assert [(m.source, m.source_id) for m in results] == [
+        ("screenscraper", "42"), ("thegamesdb", "42"),
+    ]
+
+
 def test_combined_search_raises_only_ss_error_when_only_ss_configured():
     # Only SS errors out; TGDB returns empty but no error.
     client = _make_combined(_AlwaysErrorSS(), _EmptySS())

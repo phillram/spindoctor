@@ -17,6 +17,8 @@ import subprocess
 import pytest
 
 from spindoctor import fileinfo
+from spindoctor.audit import SystemRoms
+from spindoctor.config import Config, save_config
 from spindoctor.database import GameEntry
 
 
@@ -430,3 +432,142 @@ def test_game_file_report_missing_and_present_media(tmp_path):
     )
     assert "wheel" in report.present_media()
     assert "video" in report.missing_media()
+
+
+@pytest.mark.parametrize("system,extension", [
+    ("gb", ".gb"),
+    ("Nintendo Game Boy Color", ".gbc"),
+    ("Nintendo DS", ".nds"),
+    ("Sega Dreamcast", ".chd"),
+])
+def test_find_rom_file_uses_supported_system_extensions(tmp_path, system, extension):
+    folder = tmp_path / system
+    folder.mkdir()
+    path = folder / ("Game" + extension)
+    path.write_bytes(b"ROM")
+    detail = fileinfo.find_rom_file("game", system, tmp_path)
+    assert detail.exists
+    assert detail.path == path
+
+
+def test_find_rom_file_accepts_explicit_filename(tmp_path):
+    folder = tmp_path / "NES"
+    folder.mkdir()
+    path = folder / "Mario.nes"
+    path.write_bytes(b"ROM")
+    assert fileinfo.find_rom_file("Mario.nes", "NES", tmp_path).path == path
+
+
+def test_scan_game_uses_recursive_title_policy(config_home, tmp_path):
+    cfg = Config(roms_dir=str(tmp_path / "saved-roms"), system_overrides={
+        "PC": {"recursive_scan": True, "rom_extensions": [".exe"]},
+    })
+    save_config(cfg)
+    path = tmp_path / "roms" / "PC" / "Actual Game" / "bin" / "launcher.exe"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"game")
+    report = fileinfo.scan_game("Actual Game", "PC", tmp_path / "roms", tmp_path / "Media")
+    assert report.rom.exists
+    assert report.rom.path == path
+
+
+@pytest.mark.parametrize("override_exists", [False, True])
+def test_inspection_uses_saved_rocketlauncher_game_override(config_home, tmp_path, override_exists):
+    cfg = Config(
+        roms_dir=str(tmp_path / "roms"),
+        hyperspin_dir=str(tmp_path / "hs"),
+        rocketlauncher_dir=str(tmp_path / "rl"),
+    )
+    save_config(cfg)
+    legacy = tmp_path / "roms" / "NES" / "Mario.nes"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_bytes(b"stale")
+    external = tmp_path / "external"
+    external.mkdir()
+    default = external / "Mario.zip"
+    default.write_bytes(b"default emulator copy")
+    override = external / "Mario.dat"
+    if override_exists:
+        override.write_bytes(b"actual game")
+    settings = tmp_path / "rl" / "Settings" / "NES"
+    settings.mkdir(parents=True)
+    (settings / "Emulators.ini").write_text(
+        f"[ROMS]\nDefault_Emulator=Default\nRom_Path={external}\n"
+        "[Default]\nRom_Extension=zip\n[Other]\nRom_Extension=dat\n",
+        encoding="utf-8",
+    )
+    (settings / "Games.ini").write_text("[Mario]\nEmulator=Other\n", encoding="utf-8")
+    report = fileinfo.scan_game("Mario", "NES", tmp_path / "roms", cfg.media_dir)
+    assert report.rom.exists == override_exists
+    if override_exists:
+        assert report.rom.path == override
+        assert report.rom.size_bytes == len(b"actual game")
+    else:
+        assert report.rom.path != default
+        assert not report.rom.exists  # Never fall back to the stale legacy copy.
+
+    # Explicit inspect names need not be listed in the XML database.
+    (tmp_path / "hs").mkdir()
+    import csv
+    from click.testing import CliRunner
+    from spindoctor.cli import cli
+    csv_path = tmp_path / "inspect.csv"
+    result = CliRunner().invoke(cli, ["inspect", "--system", "NES", "--game", "Mario",
+                                     "--format", "csv", "--output", str(csv_path)])
+    assert result.exit_code == 0, result.output
+    with csv_path.open(encoding="utf-8", newline="") as stream:
+        rom_row = next(row for row in csv.DictReader(stream) if row["file_category"] == "rom")
+    assert rom_row["filename"] not in {"Mario.zip", "Mario.nes"}
+    assert rom_row["exists"] == str(override_exists)
+    if override_exists:
+        assert rom_row["filename"] == "Mario.dat"
+
+
+def test_scan_system_reuses_one_authoritative_snapshot(tmp_path, monkeypatch):
+    calls = []
+    real_find = fileinfo.find_system_roms
+
+    def counting_find(*args, **kwargs):
+        calls.append(args[2])
+        return real_find(*args, **kwargs)
+
+    monkeypatch.setattr(fileinfo, "find_system_roms", counting_find)
+    games = {name: GameEntry(name=name) for name in ("Mario", "Luigi")}
+    reports = fileinfo.scan_system("NES", tmp_path / "roms", tmp_path / "Media", games)
+    assert len(reports) == 2
+    assert len(calls) == 1
+    assert set(calls[0]) == set(games)
+
+
+def test_empty_rom_snapshot_does_not_trigger_rediscovery(tmp_path, monkeypatch):
+    def unexpected_find(*args, **kwargs):
+        pytest.fail("an empty operation snapshot is authoritative")
+
+    monkeypatch.setattr(fileinfo, "find_system_roms", unexpected_find)
+    path = tmp_path / "NES" / "Mario.zip"
+    path.parent.mkdir()
+    path.write_bytes(b"stale")
+    detail = fileinfo.find_rom_file("Mario", "NES", tmp_path, roms=SystemRoms({}))
+    assert not detail.exists
+
+
+def test_inspect_cli_discovers_roms_once_per_system(isolated_config, tmp_path, monkeypatch):
+    from click.testing import CliRunner
+    from spindoctor import audit
+    from spindoctor.cli import cli
+    from tests.helpers import build_nes_library
+    build_nes_library(tmp_path)
+    real_find = audit.find_system_roms
+    calls = []
+
+    def find(*args, **kwargs):
+        calls.append(args[0])
+        return real_find(*args, **kwargs)
+
+    monkeypatch.setattr(audit, "find_system_roms", find)
+    monkeypatch.setattr(fileinfo, "find_system_roms",
+                        lambda *args: pytest.fail("inspect must reuse the system snapshot"))
+    result = CliRunner().invoke(cli, ["inspect", "--system", "nes", "--all", "--format", "csv"])
+    assert result.exit_code == 0, result.output
+    assert calls == ["nes"]
+    assert "mario.nes" in result.output

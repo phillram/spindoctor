@@ -306,3 +306,15 @@ def test_cli_marks_files_whose_header_was_ignored(tmp_path, config_home, monkeyp
     bare = [line for line in lines if line.endswith("Contra (U) [b1].nes")]
     assert len(headered) == 1, result.output
     assert len(bare) == 2, result.output  # in the title group and the content group
+
+
+def test_same_stem_headered_formats_keep_title_and_content_groups(isolated_config, tmp_path):
+    cfg, folder = _library(tmp_path, "snes")
+    (folder / "Game.smc").write_bytes(SNES_HEADER + BODY)
+    (folder / "Game.sfc").write_bytes(BODY)
+    groups = find_duplicates_in_system("snes", cfg, by_content=True)
+    assert sorted(group.reason for group in groups) == ["content", "title"]
+    for group in groups:
+        assert sorted(path.name for path in group.files) == ["Game.sfc", "Game.smc"]
+    content = next(group for group in groups if group.reason == "content")
+    assert [path.name for path in content.headers_ignored] == ["Game.smc"]
