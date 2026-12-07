@@ -9,12 +9,20 @@ The binary embeds its workers; no separate CLI EXE is needed.
 The sidebar groups **16 pages** and shares a **System** selector. Use its refresh
 button after changing paths or adding systems. The bottom Output panel shows
 commands, progress and errors; History retains this session's runs.
+The sidebar navigation scrolls independently, keeping Apply and System visible.
+Keyboard focus brings off-screen controls into view. Wide pages expose a
+horizontal scrollbar when needed so controls remain reachable on small screens.
+Output follows new messages while you are at the bottom; scroll up to read
+without being pulled back down, then return to the bottom to resume following.
 
 **Apply changes** starts off on every launch. It adds `--apply` to supported
 actions, not a universal write lock: configuration, lists and helper-file
 generation can save without it. Console commands use their own arguments.
 Read warnings before scheduling or invoking live cabinet actions.
 See [command safety](commands.md#safety).
+
+On Maintenance, select the blank System option for global ignores or all-system
+match-cache operations. Game names in the ignore form can also be typed.
 
 **View** controls verbose output, saved logs, help text, dark mode, Output
 visibility and UI scale (0.6–2.0). Logs save to `output_dir` when enabled.
