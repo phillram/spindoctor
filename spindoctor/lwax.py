@@ -606,7 +606,10 @@ def merge_animations(animation: LwaxAnimation, *others: LwaxAnimation) -> LwaxAn
     resolved_lists = [a._resolved_colors() for a in all_animations]
     off = (0, 0, 0)
     for i in range(len(animation.frames)):
-        combined: "dict[str, Color]" = {}
+        # Start every label at off: add_frame carries unspecified labels
+        # forward from the previous frame, so layering only the sources'
+        # non-off colors would leave a darkened label lit forever.
+        combined: "dict[str, Color]" = {label: off for label in merged.labels}
         for resolved in resolved_lists:
             combined.update({k: v for k, v in resolved[i].items() if v != off})
         merged.add_frame(animation.frames[i].duration_ms, combined)

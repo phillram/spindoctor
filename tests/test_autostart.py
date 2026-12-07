@@ -176,6 +176,24 @@ def test_run_schtasks_hides_console_window(monkeypatch):
     assert captured.get("creationflags") == 0x08000000
 
 
+def test_run_schtasks_decodes_oem_output(monkeypatch):
+    """schtasks writes in the console's OEM code page (cp437/cp850), not the
+    ANSI one ``text=True`` defaults to. Some OEM bytes (e.g. in German
+    "Ungültig…") have no cp1252 mapping, so the default decoder can raise
+    UnicodeDecodeError on localized Windows instead of surfacing the
+    friendly error message."""
+    captured: dict = {}
+
+    def fake_run(_args, **kwargs):
+        captured.update(kwargs)
+        return _FakeProc(returncode=0)
+
+    monkeypatch.setattr(autostart.subprocess, "run", fake_run)
+    autostart._run_schtasks(["/Query", "/TN", "x"])
+    assert captured.get("encoding") == "oem"
+    assert captured.get("errors") == "replace"
+
+
 # ─── friendly schtasks error interpretation (PR E polish) ────────────────────
 
 

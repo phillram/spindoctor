@@ -161,6 +161,58 @@ def test_detect_lightgun_install_ignores_missing_demulshooter_path(tmp_path):
     assert not install.demulshooter_from_config
 
 
+def test_detect_lightgun_install_stats_only_candidate_names(tmp_path, monkeypatch):
+    """The scan roots include hyperspin_dir itself, so statting every walked
+    entry hits the whole media library on a cabinet; only the four install
+    marker names may be checked."""
+    cfg = Config(
+        roms_dir=str(tmp_path),
+        hyperspin_dir=str(tmp_path / "hs"),
+        rocketlauncher_dir=str(tmp_path / "rl"),
+    )
+    wheel = tmp_path / "hs" / "Media" / "MAME" / "Images" / "Wheel"
+    for i in range(50):
+        _touch(wheel / f"game-{i}.png")
+    _touch(tmp_path / "rl" / "Modules" / "DemulShooter" / "DemulShooter.exe")
+
+    stat_count = 0
+    real_is_file = Path.is_file
+
+    def counting_is_file(self):
+        nonlocal stat_count
+        stat_count += 1
+        return real_is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", counting_is_file)
+    install = detect_lightgun_install(cfg)
+    assert install.has_demulshooter
+    assert stat_count == 1
+
+
+def test_detect_lightgun_install_skips_roots_nested_in_other_roots(tmp_path, monkeypatch):
+    """default_scan_roots lists hyperspin_dir\\Tools *and* hyperspin_dir;
+    the nested root must not be walked a second time."""
+    cfg = Config(
+        roms_dir=str(tmp_path),
+        hyperspin_dir=str(tmp_path / "hs"),
+        rocketlauncher_dir=str(tmp_path / "rl"),
+    )
+    tools_dir = tmp_path / "hs" / "Tools"
+    tools_dir.mkdir(parents=True)
+
+    walked_roots: list[Path] = []
+    real_bounded_walk = lightgun._bounded_walk
+
+    def recording_bounded_walk(root, **kwargs):
+        walked_roots.append(Path(root))
+        return real_bounded_walk(root, **kwargs)
+
+    monkeypatch.setattr(lightgun, "_bounded_walk", recording_bounded_walk)
+    detect_lightgun_install(cfg)
+    assert tools_dir not in walked_roots
+    assert tmp_path / "hs" in walked_roots
+
+
 # ─── INI scan / per-system audit ─────────────────────────────────────────────
 
 def _wire_ini(rl_dir: Path, system: str, body: str) -> Path:
