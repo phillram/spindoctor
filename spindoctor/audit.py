@@ -12,6 +12,7 @@ from typing import Iterable, Optional
 from ._utils import win_safe_stem
 from .config import Config, MEDIA_TYPES, get_rom_extensions, get_system_overrides, get_systems
 from .database import GameEntry, load_database
+from .media import MEDIA_DIR_MAP, MEDIA_SEARCH_EXTENSIONS
 from .placeholders import PlaceholderIndex, is_list_name, read as read_placeholders
 from .rl_rom_paths import _raw_game_names, _RomLookup
 from .rocketlauncher import _EXE_EXCLUSION_PREFIXES
@@ -463,19 +464,9 @@ def _list_rom_folder(look: _RomLookup, folder: Path, exts: list[str]) -> dict[st
     return {key: rom for key, (_rank, rom) in best.items()}
 
 
-_IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg"})
-_VIDEO_EXTENSIONS = frozenset({".mp4", ".avi", ".flv", ".mkv"})
 _MEDIA_SLOTS = {
-    "wheel": ("Images/Wheel", _IMAGE_EXTENSIONS),
-    "background": ("Images/Backgrounds", _IMAGE_EXTENSIONS),
-    "artwork": ("Images/Artwork1", _IMAGE_EXTENSIONS),
-    "title": ("Images/Artwork2", _IMAGE_EXTENSIONS),
-    "snap": ("Images/Artwork3", _IMAGE_EXTENSIONS),
-    "fade": ("Images/Artwork4", _IMAGE_EXTENSIONS),
-    "video": ("Video", _VIDEO_EXTENSIONS),
-    "trailer": ("Video/Trailers", _VIDEO_EXTENSIONS),
-    "sound": ("Sound", frozenset({".mp3", ".wav", ".ogg"})),
-    "theme": ("Themes", frozenset({".zip", ".swf"})),
+    kind: ("/".join(parts), MEDIA_SEARCH_EXTENSIONS[kind])
+    for kind, parts in MEDIA_DIR_MAP.items()
 }
 
 

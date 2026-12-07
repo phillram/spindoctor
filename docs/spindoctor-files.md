@@ -76,6 +76,9 @@ locate/restore individual versions. A sidecar is not a full snapshot.
 Optional scratch folder for supporting atomic writers. It must share the target
 filesystem; otherwise they fall back beside the destination. Per-file replacement
 is not a multi-file transaction or a power-loss durability guarantee.
+Safe cleanup selects only identifiable `spindoctor-atomic-*.tmp` leftovers;
+generic `.tmp` files, including older unmarked leftovers, are preserved.
+Do not run cleanup while another SpinDoctor command is writing files.
 
 ### `auto_audit_export_dir`
 

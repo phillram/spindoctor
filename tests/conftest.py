@@ -26,6 +26,10 @@ from pathlib import Path
 
 import pytest
 
+# Rich treats even FORCE_COLOR=0 as enabling terminal styles. CLI assertions
+# expect plain captured text, independent of the invoking terminal's settings.
+os.environ.pop("FORCE_COLOR", None)
+
 if "spindoctor.config" in sys.modules:  # pragma: no cover - import-order guard
     raise RuntimeError(
         "spindoctor was imported before tests/conftest.py could re-home it; "

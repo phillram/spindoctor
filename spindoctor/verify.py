@@ -90,15 +90,15 @@ def parse_dat(dat_path: Path) -> list[DatEntry]:
 
 def _index(entries: Iterable[DatEntry]) -> dict[str, dict]:
     """Group entries by lookup key for fast hash matching."""
-    by_sha1: dict[str, DatEntry] = {}
-    by_crc: dict[str, DatEntry] = {}
+    by_sha1: dict[str, list[DatEntry]] = {}
+    by_crc: dict[str, list[DatEntry]] = {}
     by_size: dict[int, list[DatEntry]] = {}
     by_name: dict[str, DatEntry] = {}
     for e in entries:
         if e.sha1:
-            by_sha1[e.sha1] = e
+            by_sha1.setdefault(e.sha1, []).append(e)
         if e.crc:
-            by_crc[e.crc] = e
+            by_crc.setdefault(e.crc, []).append(e)
         if e.size:
             by_size.setdefault(e.size, []).append(e)
         if e.rom_name:
@@ -141,25 +141,32 @@ def _classify_by_wrapper_hash(path: Path, index: dict[str, dict]) -> VerifyEntry
 
     want_sha1 = any(c.sha1 for c in candidates)
     want_crc = any(c.crc for c in candidates)
-    sha1_hex, crc_hex = _hash_file(path, want_sha1, want_crc)
+    sha1_hex, crc_hex = _hash_file(path, want_sha1, want_crc) if want_sha1 or want_crc else (None, None)
 
-    if sha1_hex and sha1_hex in index["sha1"]:
-        match = index["sha1"][sha1_hex]
+    for kind, digest in (("sha1", sha1_hex), ("crc", crc_hex)):
+        aliases = index[kind].get(digest, []) if digest else []
+        if not aliases:
+            continue
+        match = next(
+            (e for e in aliases if e.rom_name.lower() == path.name.lower()),
+            aliases[0],
+        )
         if path.name.lower() == match.rom_name.lower():
             return VerifyEntry(path=path, status="good", expected_name=match.rom_name)
         return VerifyEntry(
             path=path, status="renamed", expected_name=match.rom_name,
-            detail=f"sha1 match — DAT calls it '{match.rom_name}'",
+            detail=f"{kind} match — DAT calls it '{match.rom_name}'",
         )
 
-    if crc_hex and crc_hex in index["crc"]:
-        match = index["crc"][crc_hex]
-        if path.name.lower() == match.rom_name.lower():
-            return VerifyEntry(path=path, status="good", expected_name=match.rom_name)
+    named = next((e for e in candidates if e.rom_name.lower() == path.name.lower()
+                  and not e.sha1 and not e.crc), None)
+    if named is not None:
         return VerifyEntry(
-            path=path, status="renamed", expected_name=match.rom_name,
-            detail=f"crc match — DAT calls it '{match.rom_name}'",
+            path=path, status="good", expected_name=named.rom_name,
+            detail="size and name match (DAT has no supported hash; content not verified)",
         )
+    if not want_sha1 and not want_crc:
+        return VerifyEntry(path=path, status="unknown", detail="DAT has no supported hash for this size")
 
     expected = candidates[0]
     return VerifyEntry(
@@ -223,17 +230,27 @@ def _classify_archive_inner(path: Path, index: dict[str, dict]) -> VerifyEntry:
     if info["error"] and not info["entries"]:
         return VerifyEntry(path=path, status="unknown", detail=info["error"])
 
-    matches: list[tuple[dict, "DatEntry"]] = []
+    matches: list[tuple[dict, DatEntry, str]] = []
     for entry in info["entries"]:
         sha1_hex = (entry.get("sha1") or "").lower() or None
         crc_hex = (entry.get("crc32") or "").lower() or None
-        match = None
+        aliases = []
+        match_kind = ""
         if sha1_hex and sha1_hex in index["sha1"]:
-            match = index["sha1"][sha1_hex]
+            aliases = index["sha1"][sha1_hex]
+            match_kind = "sha1"
         elif crc_hex and crc_hex in index["crc"]:
-            match = index["crc"][crc_hex]
-        if match is not None:
-            matches.append((entry, match))
+            aliases = index["crc"][crc_hex]
+            match_kind = "crc"
+        matches.extend((entry, match, match_kind) for match in aliases)
+        if not aliases:
+            # The same size/name fallback as for raw files, without claiming
+            # that a hashless DAT has verified their contents.
+            matches.extend(
+                (entry, match, "") for match in index["size"].get(entry.get("size"), [])
+                if not match.sha1 and not match.crc
+                and match.rom_name.lower() == (entry.get("name") or "").lower()
+            )
 
     if not matches:
         names = ", ".join(e.get("name", "?") for e in info["entries"]) or "(empty)"
@@ -244,11 +261,19 @@ def _classify_archive_inner(path: Path, index: dict[str, dict]) -> VerifyEntry:
 
     # Promote to "good" if either the wrapper filename or any inner entry name
     # matches the DAT entry name; otherwise "renamed".
-    inner_entry, dat_match = matches[0]
+    inner_entry, dat_match, match_kind = next(
+        ((entry, match, kind) for entry, match, kind in matches
+         if (entry.get("name") or "").lower() == match.rom_name.lower()
+         or (path.name.lower() == match.rom_name.lower() if info["kind"] == "chd"
+             else path.stem.lower() == Path(match.rom_name).stem.lower())),
+        matches[0],
+    )
     inner_name = (inner_entry.get("name") or "").lower()
     dat_name = dat_match.rom_name.lower()
     wrapper_stem = path.stem.lower()
     dat_stem = Path(dat_match.rom_name).stem.lower()
+    match_detail = (f"inner {match_kind} match" if match_kind else
+                    "inner size and name match (DAT has no supported hash; content not verified)")
 
     if info["kind"] == "chd":
         # CHD DAT entries reference the .chd filename directly.
@@ -265,12 +290,12 @@ def _classify_archive_inner(path: Path, index: dict[str, dict]) -> VerifyEntry:
     if inner_name == dat_name or wrapper_stem == dat_stem:
         return VerifyEntry(
             path=path, status="good", expected_name=dat_match.rom_name,
-            detail=f"{info['kind']}: inner sha1 match",
+            detail=f"{info['kind']}: {match_detail}",
         )
     return VerifyEntry(
         path=path, status="renamed", expected_name=dat_match.rom_name,
         detail=(
-            f"{info['kind']}: inner sha1 match — DAT calls it "
+            f"{info['kind']}: {match_detail} — DAT calls it "
             f"'{dat_match.rom_name}'"
         ),
     )

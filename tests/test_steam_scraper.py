@@ -79,6 +79,17 @@ def test_hls_duration_happy_path():
     assert size_by_height == {1080: 9312}
 
 
+def test_hls_duration_resolves_root_relative_variant():
+    class Session:
+        def get(self, url, timeout=10):
+            if url == "https://cdn/trailer/master.m3u8":
+                return _FakeHLSResp(200, _master("/streams/video.m3u8"))
+            assert url == "https://cdn/streams/video.m3u8"
+            return _FakeHLSResp(200, _variant(12.0))
+
+    assert _hls_duration("https://cdn/trailer/master.m3u8", Session()) == (12.0, {1080: 1500})
+
+
 def test_hls_duration_absolute_variant_url():
     """Variant URL starting with http must be used as-is, not prepended with base."""
     session = _FakeHLSSession([
