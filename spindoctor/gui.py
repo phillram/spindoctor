@@ -176,7 +176,7 @@ _DARK_BG_ACTIVE   = "#505052"  # hover / pressed
 _DARK_BG_SELECT   = "#094771"  # selection highlight (VS Code blue)
 _DARK_FG          = "#dcdcdc"  # primary text
 _FG_DIM           = "#aaaaaa"  # subdued text (replaces #444 / #666 on light)
-_FG_DIMMER        = "#7a7a7a"  # disabled-look text (replaces #888 / "gray")
+_FG_DIMMER        = "#969696"  # secondary text: >=4.5:1 on all three dark surfaces
 _DARK_BORDER      = "#3c3c3c"
 _DARK_ACCENT      = "#007acc"  # focus ring / progress bar / hyperlink-ish
 
@@ -221,7 +221,7 @@ _SYSTEM_FOLLOWERS: tuple[tuple[str, str], ...] = (
 # One-line description shown under each page's title.
 _PAGE_SUMMARIES = {
     "Setup": "Tell SpinDoctor where your HyperSpin, ROM and emulator folders are.",
-    "Diagnostics": "Check your cabinet and library for problems. Nothing on this page changes files.",
+    "Diagnostics": "Check for problems without changing your library. Reports and caches may be saved.",
     "Systems": "Add, sort and organize the systems on the HyperSpin main menu.",
     "Games": "Reorder, rename, clone and fix the games in one system.",
     "Metadata & Media": "Download game info and artwork, import local media, and keep databases in sync with your ROMs.",
@@ -2584,6 +2584,12 @@ class _SpinDoctorGUI:
         return header
 
     def _build_layout(self) -> None:
+        # Toplevel bindings receive descendant events without replacing
+        # application-wide bindings or stealing a nested list's wheel.
+        for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.root.bind(sequence, self._scroll_page_wheel, add="+")
+        self.root.bind("<FocusIn>", self._reveal_page_focus, add="+")
+
         # Shared run settings. Created before the menubar, whose View menu
         # binds Verbose / Save log / Show help text to them, and before
         # the page builders, which register their help text.
@@ -2963,8 +2969,9 @@ class _SpinDoctorGUI:
         self._apply_toggle_btn.pack(fill="x")
         _attach_tooltip(
             self._apply_toggle_btn,
-            "Off: buttons only preview what would change. "
-            "On: buttons write changes to disk.",
+            "Controls actions that support preview / --apply. "
+            "Configuration, lists and helper files can save in either mode. "
+            "Console commands use their own flags.",
             self.tk,
         )
         self._apply_hint = self._responsive_label(side, text="")
@@ -3019,15 +3026,19 @@ class _SpinDoctorGUI:
 
         self._nav_var = self.tk.IntVar(master=self.root, value=0)
         self._nav_buttons: dict[str, object] = {}
+        nav_frame, nav_inner, self._nav_canvas = self._make_scrollable_frame(
+            side, horizontal=False, style="Sidebar.TFrame",
+        )
+        nav_frame.pack(fill="both", expand=True)
         for title, names in groups:
             if not names:
                 continue
             self.ttk.Label(
-                side, text=title.upper(), style="SidebarGroup.TLabel",
+                nav_inner, text=title.upper(), style="SidebarGroup.TLabel",
             ).pack(anchor="w", pady=(8, 1))
             for name in names:
                 btn = self.ttk.Radiobutton(
-                    side, text=name, value=index_of[name],
+                    nav_inner, text=name, value=index_of[name],
                     variable=self._nav_var, style="Nav.Toolbutton",
                     command=lambda: self._select_tab(self._nav_var.get()),
                 )
@@ -3077,8 +3088,12 @@ class _SpinDoctorGUI:
             follower = getattr(self, var_attr, None)
             if follower is None or follower.get() == system:
                 continue
+            blank_scopes = getattr(self, "_blank_system_scopes", set())
+            if only_blank and var_attr in blank_scopes:
+                continue
             if only_blank and follower.get():
                 continue
+            blank_scopes.discard(var_attr)
             follower.set(system)
             if refresh_attr:
                 try:
@@ -3088,7 +3103,9 @@ class _SpinDoctorGUI:
 
     def _sync_nav_to_tab(self, _event=None) -> None:
         try:
-            self._nav_var.set(int(self._nb.index("current")))
+            idx = int(self._nb.index("current"))
+            self._nav_var.set(idx)
+            self._reveal_in_scroll_frame(self._nav_buttons[self._tab_base_names[idx]])
         except Exception:  # noqa: BLE001 - widget race during teardown
             pass
 
@@ -3101,7 +3118,7 @@ class _SpinDoctorGUI:
                 text="Apply changes: ON", style="ApplyOn.TButton",
             )
             self._apply_hint.configure(
-                text="Buttons write changes to disk.",
+                text="Supported actions write changes.\nConsole uses its own flags.",
                 style="SidebarHintOn.TLabel",
             )
         else:
@@ -3109,7 +3126,7 @@ class _SpinDoctorGUI:
                 text="Apply changes: OFF", style="ApplyOff.TButton",
             )
             self._apply_hint.configure(
-                text="Preview only. Nothing on disk changes.",
+                text="Supported actions preview.\nSettings and lists can still save.\nConsole uses its own flags.",
                 style="SidebarHint.TLabel",
             )
 
@@ -3199,8 +3216,99 @@ class _SpinDoctorGUI:
         self.root.update()
         self._set_status(f"Copied {len(text)} char(s) from output.")
 
+    def _scroll_page_wheel(self, event):
+        """Route wheels over page children, leaving native scroll controls alone."""
+        widget = event.widget
+        while hasattr(widget, "winfo_class"):
+            if widget.winfo_class() in (
+                "Text", "Listbox", "Treeview", "TCombobox", "Spinbox", "TSpinbox",
+            ):
+                return
+            if getattr(widget, "_spindoctor_scroll_canvas", False):
+                delta = getattr(event, "delta", 0)
+                if delta:
+                    # Preserve multi-notch Windows wheels; macOS sends small deltas.
+                    step = -int(delta / 120) if abs(delta) >= 120 else (-1 if delta > 0 else 1)
+                else:
+                    step = {4: -1, 5: 1}.get(getattr(event, "num", None), 0)
+                if step and widget.yview() != (0.0, 1.0):
+                    widget.yview_scroll(step, "units")
+                    return "break"
+                return
+            widget = getattr(widget, "master", None)
+
+    def _reveal_page_focus(self, event) -> None:
+        self._reveal_in_scroll_frame(event.widget)
+
+    @staticmethod
+    def _reveal_in_scroll_frame(widget) -> None:
+        """Keep keyboard-focused controls and selected sidebar pages in view."""
+        child = widget
+        while hasattr(child, "master"):
+            canvas = child.master
+            if getattr(canvas, "_spindoctor_scroll_canvas", False):
+                if not canvas.winfo_ismapped() or not widget.winfo_ismapped():
+                    return
+                bounds = tuple(float(n) for n in canvas.cget("scrollregion").split())
+                if len(bounds) != 4:
+                    return
+                for axis, total, viewport, start, size, view, move in (
+                    ("y", bounds[3], canvas.winfo_height(),
+                     widget.winfo_rooty() - canvas.winfo_rooty(), widget.winfo_height(),
+                     canvas.yview, canvas.yview_moveto),
+                    ("x", bounds[2], canvas.winfo_width(),
+                     widget.winfo_rootx() - canvas.winfo_rootx(), widget.winfo_width(),
+                     canvas.xview, canvas.xview_moveto),
+                ):
+                    if total <= viewport or (axis == "x" and size > viewport):
+                        continue
+                    offset = start if start < 0 else max(0, start + size - viewport)
+                    if offset:
+                        move(max(0, view()[0] + offset / total))
+                return
+            child = canvas
+
+    def _make_scrollable_frame(self, parent, *, horizontal=True, style="TFrame"):
+        """Shared overflow handling for long pages and the sidebar's navigation."""
+        container = self.ttk.Frame(parent, style=style)
+        canvas = self.tk.Canvas(
+            container, highlightthickness=0, width=1, height=1,
+            background=self._ttk_style.lookup(style, "background"),
+        )
+        canvas._spindoctor_scroll_canvas = True
+        vsb = self._vertical_scrollbar(container, canvas)
+        vsb.pack(side="right", fill="y")
+        hsb = self.ttk.Scrollbar(container, orient="horizontal", command=canvas.xview) if horizontal else None
+        if hsb is not None:
+            canvas.configure(xscrollcommand=hsb.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        inner = self.ttk.Frame(canvas, style=style)
+        inner_id = canvas.create_window((0, 0), window=inner, anchor="nw")
+
+        def update_region(_event=None):
+            width = max(canvas.winfo_width(), inner.winfo_reqwidth()) if horizontal else canvas.winfo_width()
+            canvas.itemconfigure(inner_id, width=width)
+            if not horizontal:
+                # The nav labels set the sidebar's natural width, not its height.
+                canvas.configure(width=inner.winfo_reqwidth())
+            height = max(inner.winfo_reqheight(), canvas.winfo_height())
+            canvas.configure(scrollregion=(0, 0, width, height))
+            if height <= canvas.winfo_height():
+                canvas.yview_moveto(0)
+            if hsb is not None:
+                if width > canvas.winfo_width():
+                    if not hsb.winfo_manager():
+                        hsb.pack(side="bottom", fill="x", before=canvas)
+                else:
+                    hsb.pack_forget()
+                    canvas.xview_moveto(0)
+
+        inner.bind("<Configure>", update_region)
+        canvas.bind("<Configure>", update_region)
+        return container, inner, canvas
+
     def _add_scrollable_tab(self, nb, builder, label: str) -> None:
-        """Add a Notebook tab that scrolls vertically when content overflows.
+        """Add a lazily built Notebook page with shared overflow handling.
 
         ``builder`` is one of the existing ``_build_*_tab`` callables —
         each takes a parent and returns a Frame. We wrap the result in
@@ -3208,82 +3316,13 @@ class _SpinDoctorGUI:
         screens can still reach options at the bottom of long tabs
         (Migrate, Curate, Tools have ~10+ rows of widgets).
         """
-        container = self.ttk.Frame(nb)
-        canvas = self.tk.Canvas(container, highlightthickness=0)
-        vsb = self._vertical_scrollbar(container, canvas)
-        # Scrollbar always packed (not auto-hide) so users on the
-        # smallest screens always know scrolling is available, even
-        # before they realise content is clipped.
-        vsb.pack(side="right", fill="y")
-        canvas.pack(side="left", fill="both", expand=True)
-
-        # Builder packs its widgets into `inner`. The builder still
-        # creates its own Frame inside `inner` (existing pattern); we
-        # pack that frame edge-to-edge.
-        inner = self.ttk.Frame(canvas)
+        container, inner, _canvas = self._make_scrollable_frame(nb)
         self._page_header(inner, label).pack(fill="x")
         # The page's own widgets are built on first selection — building
         # all 16 pages up front costs ~0.5s of Tk layout before the
         # window can paint. Cross-page readers guard with getattr for
         # exactly this reason.
         self._lazy_pages[label] = (inner, builder)
-
-        inner_id = canvas.create_window((0, 0), window=inner, anchor="nw")
-
-        def _update_scrollregion():
-            # A scrollregion shorter than the canvas lets yview scroll
-            # above the content into blank space, so never make it
-            # shorter than the visible area.
-            bbox = canvas.bbox("all") or (0, 0, 0, 0)
-            height = max(bbox[3], canvas.winfo_height())
-            canvas.configure(scrollregion=(0, 0, bbox[2], height))
-            if bbox[3] <= canvas.winfo_height():
-                canvas.yview_moveto(0)
-
-        def _on_inner_configure(_evt):
-            _update_scrollregion()
-
-        def _on_canvas_configure(evt):
-            # Stretch the inner frame to match the canvas's width so
-            # widgets `pack(fill="x")` actually fill the visible area
-            # (without this they collapse to their natural width).
-            canvas.itemconfigure(inner_id, width=evt.width)
-            _update_scrollregion()
-
-        inner.bind("<Configure>", _on_inner_configure)
-        canvas.bind("<Configure>", _on_canvas_configure)
-
-        # Mouse-wheel scrolling. `bind_all` is global, so we only
-        # activate it while the cursor is over this canvas — Enter
-        # binds, Leave unbinds. Otherwise Output-panel scrolling and
-        # tab-content scrolling fight each other.
-        def _scroll(evt):
-            # Windows / macOS use evt.delta (±120 per notch); Linux
-            # uses Button-4 / Button-5. Normalise to a signed step.
-            if hasattr(evt, "delta") and evt.delta:
-                step = -1 if evt.delta > 0 else 1
-            elif getattr(evt, "num", None) == 4:
-                step = -1
-            elif getattr(evt, "num", None) == 5:
-                step = 1
-            else:
-                return
-            if canvas.yview() == (0.0, 1.0):
-                return
-            canvas.yview_scroll(step, "units")
-
-        def _bind_wheel(_evt):
-            canvas.bind_all("<MouseWheel>", _scroll)
-            canvas.bind_all("<Button-4>", _scroll)
-            canvas.bind_all("<Button-5>", _scroll)
-
-        def _unbind_wheel(_evt):
-            canvas.unbind_all("<MouseWheel>")
-            canvas.unbind_all("<Button-4>")
-            canvas.unbind_all("<Button-5>")
-
-        canvas.bind("<Enter>", _bind_wheel)
-        canvas.bind("<Leave>", _unbind_wheel)
 
         nb.add(container, text=label)
         self._tab_base_names.append(label)
@@ -6243,7 +6282,8 @@ class _SpinDoctorGUI:
             combo = getattr(self, combo_attr, None)
             if combo is None:
                 continue
-            combo["values"] = display_systems
+            optional_scope = combo_attr in ("_ignore_system_combo", "_match_system_combo")
+            combo["values"] = ([""] + display_systems) if optional_scope else display_systems
             var = getattr(self, var_attr, None)
             if var is None:
                 continue
@@ -6262,10 +6302,17 @@ class _SpinDoctorGUI:
             # every downstream CLI call always receives the clean system name.
             if combo_attr not in _badge_bound:
                 _badge_bound.add(combo_attr)
-                def _strip_badge(event, _v=var):
+                def _strip_badge(event, _v=var, _attr=var_attr, _optional=optional_scope):
                     val = _v.get()
                     if val.endswith(_NOT_IN_WHEEL_SUFFIX):
                         _v.set(val[:-len(_NOT_IN_WHEEL_SUFFIX)])
+                    if _optional:
+                        scopes = getattr(self, "_blank_system_scopes", set())
+                        self._blank_system_scopes = scopes
+                        if val:
+                            scopes.discard(_attr)
+                        else:
+                            scopes.add(_attr)
                 combo.bind("<<ComboboxSelected>>", _strip_badge, add=True)
 
         self._push_current_system(only_blank=True)
@@ -6290,7 +6337,7 @@ class _SpinDoctorGUI:
         # blank = all systems is the intended default.
         fd_combo = getattr(self, "_fd_system_combo", None)
         if fd_combo is not None:
-            fd_combo["values"] = display_systems
+            fd_combo["values"] = [""] + display_systems
             if "_fd_system_combo" not in _badge_bound:
                 _badge_bound.add("_fd_system_combo")
                 _fd_var = getattr(self, "_fd_system_var", None)
@@ -9716,7 +9763,7 @@ class _SpinDoctorGUI:
         self._ignore_game_var = self.tk.StringVar()
         self._ignore_game_combo = self.ttk.Combobox(
             ign_top, textvariable=self._ignore_game_var,
-            state="readonly", width=30,
+            state="normal", width=30,
         )
         self._ignore_game_combo.pack(side="left", padx=6)
         self.ttk.Button(
@@ -11318,7 +11365,7 @@ class _SpinDoctorGUI:
             args.append("--remove-pclauncher")
 
         def _on_done(rc: int) -> None:
-            if rc != 0:
+            if rc != 0 or self._gwm_loaded_system != system:
                 return
             # Search by name in case the user reordered during the CLI run.
             for i, entry in enumerate(self._gwm_data):
@@ -15891,6 +15938,9 @@ class _SpinDoctorGUI:
     # ── output panel helpers ──────────────────────────────────────────────────
 
     def _append_output(self, text: str) -> None:
+        # Follow a live log only while the reader is already at its end.
+        # Hidden output should still open on the newest results.
+        follow_tail = not self._output.winfo_ismapped() or self._output.yview()[1] >= 0.999
         self._output.configure(state="normal")
         truncated = len(text) > _WIDGET_OUTPUT_CHARS
         self._output.insert("end", text[-_WIDGET_OUTPUT_CHARS:])
@@ -15913,7 +15963,8 @@ class _SpinDoctorGUI:
             self._output.tag_remove("find-current", "1.0", "end")
             if getattr(self, "_find_match_var", None) is not None:
                 self._find_match_var.set("")
-        self._output.see("end")
+        if follow_tail:
+            self._output.see("end")
         self._output.configure(state="disabled")
 
     def _clear_output(self) -> None:

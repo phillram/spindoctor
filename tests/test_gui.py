@@ -4777,3 +4777,222 @@ def test_test_command_read_only_forms():
     assert gui._is_read_only_invocation(("test", "--list-runs"))
     assert not gui._is_read_only_invocation(("test", "--system", "NES"))
     assert not gui._is_read_only_invocation(("test", "--recover"))
+
+
+def test_sidebar_navigation_is_reachable_in_a_small_window(monkeypatch):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app.root.geometry("960x540")
+        app.root.update()
+        canvas = app._nav_canvas
+        assert canvas.yview()[1] < 1
+        app._select_page("Console")
+        app.root.update()
+        button = app._nav_buttons["Console"]
+        assert button.winfo_rooty() >= canvas.winfo_rooty()
+        assert button.winfo_rooty() + button.winfo_height() <= canvas.winfo_rooty() + canvas.winfo_height()
+        assert app._apply_toggle_btn.winfo_ismapped()
+    finally:
+        app.root.destroy()
+
+
+def test_page_scrolling_preserves_other_global_wheel_bindings(monkeypatch):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app.root.update()
+        container = app._nb.nametowidget(app._nb.tabs()[0])
+        canvas = next(w for w in container.winfo_children() if w.winfo_class() == "Canvas")
+        app.root.bind_all("<MouseWheel>", lambda _e: None)
+        binding = app.root.bind_all("<MouseWheel>")
+        canvas.event_generate("<Enter>")
+        assert app.root.bind_all("<MouseWheel>") == binding
+        canvas.event_generate("<Leave>")
+        assert app.root.bind_all("<MouseWheel>") == binding
+    finally:
+        app.root.unbind_all("<MouseWheel>")
+        app.root.destroy()
+
+
+def test_page_wheel_scrolls_over_child_labels_but_not_nested_lists(monkeypatch):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app.root.geometry("960x540")
+        app.root.update()
+        app._select_page("Systems")
+        app.root.update()
+        container = app._nb.nametowidget(app._nb.select())
+        canvas = next(w for w in container.winfo_children() if w.winfo_class() == "Canvas")
+        header = next(w for w in _descendants(container) if w.winfo_class() == "TLabel")
+        canvas.yview_moveto(0)
+        header.event_generate("<MouseWheel>", delta=-240)
+        app.root.update()
+        assert canvas.yview()[0] > 0
+        canvas.yview_moveto(0)
+        position = canvas.yview()
+        nested = app._mm_tree
+        nested.delete(*nested.get_children())
+        for i in range(50):
+            nested.insert("", "end", values=(i, str(i), "yes"))
+        app.root.update()
+        nested.event_generate("<MouseWheel>", delta=-120)
+        assert nested.yview()[0] > 0
+        assert canvas.yview() == position
+    finally:
+        app.root.destroy()
+
+
+def test_wide_page_content_has_a_horizontal_scrollbar(monkeypatch):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app.root.geometry("960x540")
+        app.root.update()
+        app._select_page("Metadata & Media")
+        app.root.update()
+        container = app._nb.nametowidget(app._nb.select())
+        canvas = next(w for w in container.winfo_children() if w.winfo_class() == "Canvas")
+        assert canvas.xview()[1] < 1
+        horizontal = [w for w in container.winfo_children()
+                      if w.winfo_class() == "TScrollbar" and str(w.cget("orient")) == "horizontal"]
+        assert len(horizontal) == 1 and horizontal[0].winfo_ismapped()
+        canvas.xview_moveto(1)
+        assert canvas.xview()[0] > 0
+    finally:
+        app.root.destroy()
+
+
+def _descendants(widget):
+    for child in widget.winfo_children():
+        yield child
+        yield from _descendants(child)
+
+
+def test_streaming_output_does_not_interrupt_reading_earlier_lines(monkeypatch):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app.root.update()
+        app._clear_output()
+        app._append_output("".join("line {}\n".format(i) for i in range(300)))
+        app.root.update()
+        app._output.yview_moveto(0)
+        app._append_output("new output\n")
+        app.root.update()
+        assert app._output.yview()[0] == 0
+        app._output.see("end")
+        app._append_output("more output\n")
+        app.root.update()
+        assert app._output.yview()[1] == 1
+    finally:
+        app.root.destroy()
+
+
+def test_optional_system_pickers_can_return_to_blank_scope(monkeypatch):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._system_scan = (("MAME", "NES"), frozenset())
+        app._apply_system_filter()
+        for combo, var in ((app._ignore_system_combo, app._ignore_system_var),
+                           (app._match_system_combo, app._match_system_var)):
+            assert "" in combo["values"]
+            # The keep-alive Tk root owns default-master StringVars in this
+            # test harness; mirror the value into it as other picker tests do.
+            var.set("")
+            combo.current(list(combo["values"]).index(""))
+            combo.event_generate("<<ComboboxSelected>>")
+            assert var.get() == ""
+        app._apply_system_filter()
+        assert app._ignore_system_var.get() == ""
+        assert app._match_system_var.get() == ""
+    finally:
+        app.root.destroy()
+
+
+def test_remove_game_completion_does_not_edit_a_different_system(monkeypatch):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._global_apply_var.set(True)
+        app._gwm_loaded_system = "MAME"
+        app._gwm_data = [{"name": "shared", "description": "Old system"}]
+        app._gwm_repopulate_tree()
+        app._gwm_tree.selection_set("1")
+        monkeypatch.setattr(app.messagebox, "askyesno", lambda *a, **k: True)
+        callbacks = []
+        monkeypatch.setattr(app, "_run_cli", lambda *a, **k: callbacks.append(k["on_complete"]))
+        app._gwm_remove()
+        app._gwm_loaded_system = "NES"
+        app._gwm_data = [{"name": "shared", "description": "New system"}]
+        app._gwm_repopulate_tree()
+        callbacks[0](0)
+        assert app._gwm_data == [{"name": "shared", "description": "New system"}]
+    finally:
+        app.root.destroy()
+
+
+def test_apply_off_hint_explains_its_limits(monkeypatch):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        hint = app._apply_hint.cget("text")
+        assert "Nothing on disk changes" not in hint
+        assert "Console" in hint and "save" in hint.lower()
+    finally:
+        app.root.destroy()
+
+
+@pytest.mark.parametrize("scale", [0.8, 1.25, 2.0])
+def test_sidebar_scrolls_to_keyboard_focus_at_different_scales(monkeypatch, scale):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._set_ui_scale(scale)
+        app.root.geometry("960x540")
+        app.root.update()
+        canvas = app._nav_canvas
+        canvas.yview_moveto(0)
+        button = app._nav_buttons["Console"]
+        button.event_generate("<FocusIn>")
+        app.root.update()
+        assert canvas.winfo_height() > button.winfo_height()
+        assert button.winfo_rooty() >= canvas.winfo_rooty()
+        assert button.winfo_rooty() + button.winfo_height() <= canvas.winfo_rooty() + canvas.winfo_height()
+    finally:
+        app.root.destroy()
+
+
+@pytest.mark.parametrize("delta,num,expected", [(240, None, -2), (-360, None, 3),
+                                               (1, None, -1), (0, 4, -1), (0, 5, 1)])
+def test_page_wheel_preserves_notches_and_supports_linux(delta, num, expected):
+    app = object.__new__(gui._SpinDoctorGUI)
+    canvas = SimpleNamespace(
+        _spindoctor_scroll_canvas=True, winfo_class=lambda: "Canvas",
+        yview=lambda: (0.1, 0.5), yview_scroll=Mock(),
+    )
+    app._scroll_page_wheel(SimpleNamespace(widget=canvas, delta=delta, num=num))
+    canvas.yview_scroll.assert_called_once_with(expected, "units")
+
+
+def test_global_ignore_accepts_a_typed_game_name(monkeypatch):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        assert str(app._ignore_game_combo.cget("state")) == "normal"
+        app._ignore_system_var.set("")
+        app._ignore_game_var.set("Example game")
+        run = Mock()
+        monkeypatch.setattr(app, "_run_cli", run)
+        app._run_ignore("add")
+        run.assert_called_once_with("spindoctor", ["ignore", "add", "Example game"])
+    finally:
+        app.root.destroy()
+
+
+@pytest.mark.parametrize("background", [gui._DARK_BG, gui._DARK_BG_RAISE, gui._DARK_BG_INPUT])
+def test_secondary_text_has_readable_contrast(background):
+    def luminance(color):
+        values = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        linear = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in values]
+        return sum(weight * value for weight, value in zip((0.2126, 0.7152, 0.0722), linear))
+
+    contrast = (luminance(gui._FG_DIMMER) + 0.05) / (luminance(background) + 0.05)
+    assert contrast >= 4.5
+
+
+def test_diagnostics_summary_does_not_promise_no_disk_writes():
+    assert "Reports and caches" in gui._PAGE_SUMMARIES["Diagnostics"]
+    assert "Nothing on this page changes files" not in gui._PAGE_SUMMARIES["Diagnostics"]
