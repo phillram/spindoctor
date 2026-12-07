@@ -58,9 +58,11 @@ def test_original_files_are_unchanged(generated):
             count += 1
     # 143 files, byte for byte as installed on the example cabinet before the
     # cute set and the _soft twins were added (strobes and flashing fill/drain
-    # included). A change here means an existing animation changed.
+    # included). A change here means an existing animation changed. The five
+    # race_* files changed once with the merge_animations fix: their comet
+    # trails stayed lit instead of turning off behind the head.
     assert count == 143
-    assert digest.hexdigest()[:16] == "fa6ceb754de38f77"
+    assert digest.hexdigest()[:16] == "205264d95f601181"
 
 
 def test_soft_fill_and_drain_twins(generated):
@@ -98,7 +100,9 @@ def test_batch_includes_the_cute_set(generated):
 
 def test_flash_scores_match_the_cabinet_report(generated, controllers):
     """The Python scorer agrees with Analyze-LwaxFlash.ps1's report on the
-    example cabinet's 169 installed files."""
+    example cabinet's 169 installed files — except the race_* files: their
+    comet trails stayed lit before the merge_animations fix, and the fixed
+    race_cyan_indigo_fast scores busy instead of borderline."""
     out_dir, written, _used = generated
     tiers = {}
     scores = {}
@@ -111,7 +115,7 @@ def test_flash_scores_match_the_cabinet_report(generated, controllers):
             tiers[tier] = tiers.get(tier, 0) + 1
         else:
             assert tier == "smooth", name  # every _soft twin
-    assert tiers == {"strobe": 6, "blink": 5, "borderline": 22, "busy": 4, "smooth": 132}
+    assert tiers == {"strobe": 6, "blink": 5, "borderline": 21, "busy": 5, "smooth": 132}
 
     # A few rows of that report, every metric.
     rows = {
