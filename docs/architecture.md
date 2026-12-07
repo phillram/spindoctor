@@ -57,9 +57,8 @@ competing writers against a cabinet.
 Recovery differs by command: sidecars, manifests, unfinished-work journals or
 no undo for permanent deletion. Normal interrupts and forced process termination
 are distinct. Launch tests journal owned processes and statistics backups.
-See [recovery](workflows.md#recovery-from-mistakes),
-[storage](spindoctor-files.md) and the
-[historical review](project-review.md#remaining-risks-and-follow-up-work).
+See [recovery](workflows.md#recovery-from-mistakes) and
+[storage](spindoctor-files.md).
 
 ## Compatibility and validation
 
