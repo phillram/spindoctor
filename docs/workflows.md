@@ -18,6 +18,12 @@ spindoctor doctor
 Use **GUI → Systems** for the same workflow. Unknown extensions/shared folders
 need [system overrides](configuration.md#per-system-overrides).
 
+To see the files before they go in, add `--output-dir D:\Staged` to the `--apply` run.
+HyperSpin's files go there laid out like the HyperSpin folder (`Databases`, `Media`,
+`Settings`, with a copy of the Main Menu), and `add-pc-system`'s RocketLauncher files
+under `D:\Staged\RocketLauncher`. Nothing is written in the live folders; copy the
+staged ones over when they look right.
+
 ## Daily wheel refresh
 
 ```text
