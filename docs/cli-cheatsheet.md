@@ -48,6 +48,7 @@ spindoctor game remove --system MAME 1942
 spindoctor rename --system MAME --game oldname --to newname
 spindoctor clone --system MAME --game 1942 --to "1942 (variant)"
 spindoctor batch-edit --system MAME --filter "genre=*Shooter*" --set "genre=Shooter"
+spindoctor batch-edit --system MAME --from-csv details.csv
 spindoctor curate --system MAME --action archive
 ```
 

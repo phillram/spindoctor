@@ -16099,7 +16099,7 @@ def _print_edit_table(plan: dict, title: str) -> None:
     for game_name in sorted(plan.keys(), key=str.lower):
         for field_name, (before, after) in plan[game_name].items():
             tbl.add_row(
-                game_name, field_name,
+                escape(game_name), field_name,
                 escape(before) if before else "[dim](empty)[/dim]",
                 escape(after) if after else "[dim](empty)[/dim]",
             )
@@ -16120,6 +16120,11 @@ def _print_edit_table(plan: dict, title: str) -> None:
               help="Append text to a field: --append description=' (USA)'.")
 @click.option("--prepend", "prepend_clauses", multiple=True,
               help="Prepend text to a field. May be repeated.")
+@click.option("--from-csv", "csv_file", default=None,
+              type=click.Path(exists=True, dir_okay=False),
+              help="Give each game its own values from a CSV: a 'game' column (the "
+                   "database name) and one column per field (description, genre, year, "
+                   "manufacturer, rating, players). An empty cell leaves the field alone.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Execute the edit. Without this flag, dry-run only.")
 @click.option("--report", "report_path", default=None, type=click.Path(),
@@ -16132,9 +16137,16 @@ def _print_edit_table(plan: dict, title: str) -> None:
               help="Write the edited DB into <output-dir>/Databases/<system>/ "
                    "instead of the live HyperSpin tree.")
 def batch_edit(system, filters, set_clauses, clear_fields, append_clauses,
-               prepend_clauses, apply_changes, report_path, undo_manifest,
+               prepend_clauses, csv_file, apply_changes, report_path, undo_manifest,
                list_manifests_flag, output_dir):
     """Edit metadata fields across many games in one shot.
+
+    \b
+    --from-csv gives each game its own values instead: the CSV's first line
+    names a 'game' column and the fields, and each row is one game.  A game
+    not in the database is listed and left out (exit code 1); two rows for
+    one game, or a column that isn't a field, stop it before anything is
+    written.  Only the changed fields' text changes in the XML.
 
     \b
     Examples:
@@ -16142,6 +16154,7 @@ def batch_edit(system, filters, set_clauses, clear_fields, append_clauses,
       spindoctor batch-edit --system MAME --filter year=1980-1989 \\
                             --filter manufacturer=Capcom --set genre=Action --apply
       spindoctor batch-edit --system MAME --filter missing=rating --set rating=3
+      spindoctor batch-edit --system Doom --from-csv doom-details.csv --apply
       spindoctor batch-edit --undo ~/.spindoctor/edits/edit-20260428_120000.json
       spindoctor batch-edit --list-manifests
     """
@@ -16195,10 +16208,21 @@ def batch_edit(system, filters, set_clauses, clear_fields, append_clauses,
         return
 
     # ── plan path ─────────────────────────────────────────────────────────────
+    if csv_file and (filters or set_clauses or clear_fields or append_clauses
+                     or prepend_clauses):
+        raise click.UsageError(
+            "--from-csv gives each game its own values; use it without --filter, "
+            "--set, --clear, --append and --prepend."
+        )
     if not system:
         err_console.print("[red]--system is required for batch-edit.[/red]")
         sys.exit(1)
     _check_config(config)
+
+    if csv_file:
+        _batch_edit_from_csv(config, system, Path(csv_file), apply_changes,
+                             report_path, output_dir)
+        return
 
     try:
         edit_filter = build_filter(system, filters)
@@ -16272,6 +16296,92 @@ def batch_edit(system, filters, set_clauses, clear_fields, append_clauses,
             f"Manifest: {manifest.name}\n"
             f"  Run [cyan]spindoctor batch-edit --undo {manifest}[/cyan] to revert."
         )
+
+
+def _batch_edit_from_csv(config, system, csv_path: Path, apply_changes, report_path,
+                         output_dir) -> None:
+    """``batch-edit --from-csv``: each game's own field values from *csv_path*."""
+    from difflib import get_close_matches
+    from .edit import apply_csv_edit, plan_csv_edit, read_edit_csv, write_plan_report
+
+    rows, problems = read_edit_csv(csv_path)
+    db = load_database(system, config.databases_dir)
+    games = db.games()
+    plan: dict = {}
+    matched: dict = {}
+    unknown: list = []
+    if not problems and not games:
+        problems.append(f"{system} has no games in {db.xml_path}")
+    if not problems:
+        plan, matched, unknown, problems = plan_csv_edit(games, rows)
+    if not problems and db.duplicate_names:
+        problems.append(f"{db.xml_path} has more than one entry named "
+                        + ", ".join(sorted(db.duplicate_names)) + "; remove the extra ones first")
+    if problems:
+        for problem in problems:
+            err_console.print(f"[red]{escape(problem)}[/red]")
+        err_console.print("[red]Nothing was changed.[/red]")
+        sys.exit(1)
+
+    changes = sum(len(v) for v in plan.values())
+    console.print(Panel(
+        f" batch-edit — {escape(system)} from {escape(csv_path.name)}: "
+        f"{len(plan)} game(s), {changes} field change(s) ",
+        style="bold blue",
+    ))
+    if plan:
+        _print_edit_table(plan, title=f"{system} — pending edits")
+    if unknown:
+        by_description: dict[str, list[str]] = {}
+        for name, game in games.items():
+            by_description.setdefault((game.description or "").lower(), []).append(name)
+        console.print(f"[yellow]{len(unknown)} game(s) in {escape(csv_path.name)} aren't in "
+                      f"{escape(system)}'s database, so they're left out:[/yellow]")
+        for line, name in unknown[:20]:
+            hint = ""
+            described = by_description.get(name.lower(), [])
+            if len(described) == 1:
+                hint = f" (it's the description of {described[0]}; 'game' takes the name)"
+            else:
+                near = get_close_matches(name, list(games), n=1, cutoff=0.8)
+                if near:
+                    hint = f" (did you mean {near[0]}?)"
+            console.print(f"  [yellow]·[/yellow] line {line}: {escape(name + hint)}")
+        if len(unknown) > 20:
+            console.print(f"  [yellow]·[/yellow] … and {len(unknown) - 20} more")
+    same = len(matched) - len(plan)
+    if same:
+        console.print(f"[dim]{same} game(s) already as the CSV has them.[/dim]")
+
+    if report_path:
+        out = Path(report_path)
+        write_plan_report(plan, out)
+        console.print(f"[dim]CSV report:[/dim] {out}")
+
+    if not plan:
+        console.print("[yellow]No fields would change.[/yellow]")
+    elif not apply_changes:
+        console.print(
+            f"\n[yellow]{len(plan)}[/yellow] game(s) would be edited. "
+            f"Re-run with [cyan]--apply[/cyan] to write."
+        )
+    else:
+        out_path = Path(output_dir) if output_dir else None
+        results, manifest = apply_csv_edit(
+            config, system, [games[n] for n in plan], plan, csv_path.name,
+            output_dir=out_path,
+        )
+        edited = sum(1 for r in results if not r.skipped)
+        where = (out_path / "Databases" / system / f"{system}.xml") if out_path else db.xml_path
+        console.print(f"\n[green]+[/green] edited {edited} game(s) in {escape(str(where))}")
+        if manifest:
+            console.print(
+                f"Manifest: {manifest.name}\n"
+                f"  Run [cyan]spindoctor batch-edit --undo {escape(str(manifest))}[/cyan] "
+                f"to revert."
+            )
+    if unknown:
+        sys.exit(1)
 
 
 def _print_rename_table(plan, title: str) -> None:

@@ -45,6 +45,39 @@ statistics, not an independent SpinDoctor play tracker.
    [generate](generate-media.md) what can't be fetched.
 5. Refresh custom wheels and test representative games.
 
+## Filling game details from a list
+
+When no source knows a wheel's games (mods, homebrew, a wheel you built),
+keep their details in a spreadsheet and save it as CSV: a `game` column with
+each game's name as the database has it, and one column per field.
+
+```text
+game,year,manufacturer,genre
+Aliens TC,1994,Justin Fisher,Shooter
+Crossing Acheron,1994,John Anderson (Dr. Sleep),
+```
+
+```text
+spindoctor batch-edit --system Doom --from-csv doom-details.csv
+spindoctor batch-edit --system Doom --from-csv doom-details.csv --apply
+```
+
+The columns are the fields `batch-edit` knows (`description`, `genre`,
+`year`, `manufacturer`, `rating`, `players`), in any case. An empty cell
+leaves the field as it is; `--clear` empties one. Comma, tab or semicolon
+separated, UTF-8 (with or without BOM) or Windows-1252.
+
+- A game that isn't in the database is listed, with the name it may mean,
+  and left out; the run then ends with exit code 1. A name in another case
+  matches when only one game has it.
+- Two rows for one game, a column that isn't a field, or a value with a line
+  break stop the run before anything is written.
+- Only the changed fields' text and `<lastlistupdate>` change in the XML. A
+  field the game has no element for goes in beside its others.
+- `--apply` backs up the list and writes an undo manifest, as any
+  `batch-edit` does; `--output-dir` writes the edited list under another
+  folder instead, and `--report` saves the changes as a CSV.
+
 ## Backup & restore
 
 ```text
