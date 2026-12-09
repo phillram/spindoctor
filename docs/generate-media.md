@@ -134,8 +134,15 @@ The titles drawn for one wheel share one letter size (`--letters even`, the
 default), so they look alike: the size most of the wheel's titles in the batch
 fit, while only the longest go smaller. On their own, "Goony" would fill its
 picture and "House M.D. - Episode 1 - Globetrotting" would get letters a third
-as tall. Draw a wheel's titles in one batch, or again with `--redraw`, to keep
-them alike. `--letters each` draws every title as large as its picture
+as tall. Each drawn picture keeps that size (in the PNG), so games added to the
+wheel later get the size of the titles drawn before, and the run says so
+("Doom: letters as tall as its 666 title(s) drawn before"); a new title too
+long for it is drawn as large as it fits, like the longest of the first batch.
+A batch that draws every drawn title of the wheel again (`--redraw`) works out
+a new size, which its pictures then keep. Titles drawn by a SpinDoctor that
+didn't keep the size don't say it: the run says so, and one `--redraw` of the
+wheel draws them all at one size. Only titles put in count, not ones still
+waiting in staging. `--letters each` draws every title as large as its picture
 allows. Long titles break where their phrases do: at a subtitle's dash, or
 after `!`, `?`, `:`, `;` or `,` ("Tales to Enjoy!" / "The Ugly Duckling"). A
 title with a subtitle that takes several lines starts a line at each dash,
@@ -166,6 +173,13 @@ GUI always draws the Main Menu logo again when that is what you design. Two diff
 of one wheel that would draw the same title (two makers' "Electronic Football")
 get what tells their descriptions apart: "Electronic Football - Conic". A
 game's regional copies and revisions keep one title.
+
+The title drawn is the game's description without its "(USA)"-style tags. A
+bracket is a tag only after a space or right after another tag, and only when
+it holds no other bracket, so a bracket inside a word stays ("Deadliest
+Dem(o(li)ti)on"). A disk, side, tape, part, volume, episode or chapter tag
+stays as a subtitle, so a game's parts don't all look the same: "(Disk 2 of
+3)" is drawn "Disk 2", "(Episode 1)" "Episode 1".
 
 ## Recording games
 
@@ -302,7 +316,8 @@ A dialog box the game shows as it starts (an engine's version box that its
 starter answers a moment later) gets `test_popup_grace` seconds (5) to go, as
 in [launch tests](workflows.md#launch-tests). Keys wait while it is up, so they
 reach the game, not the box, and recording starts once it has gone. A box that
-comes up while it records spoils that take.
+comes up while it records spoils that take. The reason quotes what the box
+says, as launch tests do.
 
 Use the keys the games are set to (the control panel's, on a cabinet). The
 recorder's own key presses and clicks don't stop the run; arrow, Home, End,

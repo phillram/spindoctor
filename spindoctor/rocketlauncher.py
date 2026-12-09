@@ -807,7 +807,11 @@ def generate_rl_system_ini(
     return written
 
 
-def generate_synthetic_system_ini(system_name: str, rocketlauncher_dir: Path) -> Path:
+def generate_synthetic_system_ini(
+    system_name: str,
+    rocketlauncher_dir: Path,
+    rom_path_root: Optional[Path] = None,
+) -> Path:
     """Write RocketLauncher system settings for a synthetic PCLauncher wheel.
 
     Synthetic systems (Favorites, Recently Played, Most Played) store per-game
@@ -837,10 +841,15 @@ def generate_synthetic_system_ini(system_name: str, rocketlauncher_dir: Path) ->
     Therefore both files explicitly carry ``[PCLauncher]`` with
     ``Rom_Extension=ini`` so RL reads the correct value from the system file
     regardless of what the cabinet's ``Global Emulators.ini`` contains.
+
+    ``Rom_Path`` names *rom_path_root*'s PCLauncher folder (default:
+    *rocketlauncher_dir*).  Files written to a staging folder pass the live
+    RocketLauncher folder, so once copied in they don't send RocketLauncher
+    to the staging folder for the games.
     """
     settings_dir = rocketlauncher_dir / "Settings"
     settings_dir.mkdir(parents=True, exist_ok=True)
-    pclauncher_dir = rocketlauncher_dir / "Modules" / "PCLauncher" / system_name
+    pclauncher_dir = (rom_path_root or rocketlauncher_dir) / "Modules" / "PCLauncher" / system_name
 
     # ── 1. Flat layout: Settings/<system>.ini ────────────────────────────────
     ini_path = settings_dir / f"{system_name}.ini"
@@ -1716,12 +1725,20 @@ def upsert_main_menu_system(
     Returns ``(path, added)`` where ``added`` is False if the system was
     already listed.  The other entries keep their order and attributes
     (a hidden wheel stays hidden); the new one goes last.
+
+    With *output_base*, a staging folder with no Main Menu of its own yet
+    starts from the live one, so the staged file lists every wheel, not just
+    this one.  When the system is already listed, nothing is written and the
+    file that lists it is returned.
     """
     out_path = _main_menu_path(config, output_base)
-    existing = _read_main_menu_entries(out_path)
+    source = out_path
+    if output_base is not None and not out_path.exists():
+        source = _main_menu_path(config)
+    existing = _read_main_menu_entries(source)
     names = [name for name, _attrs in existing]
     if system_name in names:
-        return out_path, False
+        return source, False
     names.append(system_name)
     _write_main_menu(names, out_path, dict(existing))
     return out_path, True
@@ -1953,6 +1970,173 @@ def rewrite_pclauncher_application(ini_path: Path, section: str, new_exe: Path) 
     if changed:
         atomic_write_bytes(ini_path, "".join(new_lines).encode(encoding, errors="surrogateescape"))
     return changed
+
+
+# The per-game keys RocketLauncher's PCLauncher module reads (PCLauncher.ahk
+# 2.2.x), in its own spelling.  RocketLauncher reads them through the Windows
+# profile API, so case doesn't matter on disk.
+PCLAUNCHER_KEYS: tuple[str, ...] = (
+    "Application", "AppWaitExe", "DiscImage", "DXWndGame", "DXWndMaximizeWindow",
+    "ExitMethod", "FadeTitle", "FadeTitleWaitTillActive", "FadeTitleTimeout",
+    "FadeInExitSleep", "HideConsole", "OriginGame", "Parameters",
+    "PostLaunch", "PostLaunchParameters", "PostLaunchSleep",
+    "PostExit", "PostExitParameters", "PostExitSleep",
+    "PreLaunch", "PreLaunchParameters", "PreLaunchMode", "PreLaunchSleep",
+    "SteamID", "WorkingFolder",
+    "BezelTopOffset", "BezelBottomOffset", "BezelLeftOffset", "BezelRightOffset",
+    "BezelFixedResMode", "HideWindowTitleBar", "HideWindowBorder", "HideWindowMenuBar",
+    "HideDecoratorsAfterWindowMove", "HideWindowBorderFirst", "Fullscreen",
+)
+
+# PCLauncher's ExitMethod values (its CloseProcess label).  Anything else, an
+# AppWaitExe method without AppWaitExe, or "WinClose Application" without
+# FadeTitle falls back to its default: close the first window the program
+# opened.
+PCLAUNCHER_EXIT_METHODS: tuple[str, ...] = (
+    "InGame", "Process Close AppWaitExe", "WinClose AppWaitExe",
+    "Process Close Application", "WinClose Application", "Send Alt+F4",
+)
+
+
+def pclauncher_key(name: str) -> Optional[str]:
+    """PCLauncher's spelling of the key *name* (any case), or None."""
+    wanted = name.strip().lower()
+    for key in PCLAUNCHER_KEYS:
+        if key.lower() == wanted:
+            return key
+    return None
+
+
+def pclauncher_exit_method(value: str) -> Optional[str]:
+    """PCLauncher's spelling of the ExitMethod *value* (any case), or None."""
+    wanted = " ".join(value.split()).lower()
+    for method in PCLAUNCHER_EXIT_METHODS:
+        if method.lower() == wanted:
+            return method
+    return None
+
+
+def _ini_section_name(line: str) -> Optional[str]:
+    """The section a ``[name]`` header line opens, as the profile API reads it."""
+    stripped = line.lstrip("\ufeff").strip()
+    if stripped.startswith("[") and "]" in stripped:
+        return stripped[1:stripped.rindex("]")].strip()
+    return None
+
+
+# One ``key = value`` line: (everything up to the value, the key, the value).
+_INI_KEY_LINE = re.compile(r"^(\s*([^=;\[\s][^=]*?)\s*=\s*)(.*?)\s*$")
+
+
+def _ini_key_match(line: str):
+    body = line.rstrip("\r\n").lstrip("\ufeff")
+    if body.lstrip().startswith(";"):
+        return None
+    return _INI_KEY_LINE.match(body)
+
+
+def read_pclauncher_section(text: str, section: str) -> Optional[dict]:
+    """``{key in lower case: value}`` of the first ``[section]`` in *text*.
+
+    A key's first line wins, as RocketLauncher reads it; ``;`` comment lines
+    are skipped.  None when the section isn't there.
+    """
+    found = in_section = False
+    values: dict = {}
+    for line in text.splitlines():
+        name = _ini_section_name(line)
+        if name is not None:
+            if in_section:
+                break
+            in_section = found = name.lower() == section.lower()
+            continue
+        m = _ini_key_match(line) if in_section else None
+        if m:
+            values.setdefault(m.group(2).lower(), m.group(3))
+    return values if found else None
+
+
+def set_pclauncher_keys(
+    text: str,
+    section: str,
+    values: dict[str, Optional[str]],
+) -> tuple[str, list[tuple[str, Optional[str], Optional[str]]]]:
+    """Set or take out keys in ``[section]`` of a PCLauncher INI's *text*.
+
+    *values* maps a key (PCLauncher's spelling) to its new value, or to None
+    to take the key out.  A key that is there changes in its own line, the
+    key as written and the spacing before the value kept; one taken out goes
+    with any later line of it in the section (otherwise RocketLauncher would
+    read that one).  A new key goes after the section's last line, before the
+    blank lines that end it, and a missing section is added at the end of the
+    file.  Every other line, the file's newlines and comments stay as they are.
+
+    Returns ``(new_text, changes)``: ``(key, old, new)`` for each key that
+    changes, old or new None when the key isn't, or won't be, there.
+    """
+    newline = "\r\n" if "\r\n" in text else ("\n" if "\n" in text else "\r\n")
+    lines = text.splitlines(keepends=True)
+    start = end = None          # the section's header line, and the line after it
+    for i, line in enumerate(lines):
+        name = _ini_section_name(line)
+        if name is None:
+            continue
+        if start is not None:
+            end = i
+            break
+        if name.lower() == section.lower():
+            start = i
+    if start is None:
+        add = [(key, value) for key, value in values.items() if value is not None]
+        if not add:
+            return text, []
+        prefix, body = text, text.lstrip("\ufeff")
+        if body and not body.endswith(("\n", "\r")):
+            prefix += newline
+        if body.strip():
+            prefix += newline
+        block = [f"[{section}]"] + [f"{key}={value}" for key, value in add]
+        return prefix + newline.join(block) + newline, [(key, None, value) for key, value in add]
+    if end is None:
+        end = len(lines)
+
+    wanted = {key.lower(): key for key in values}
+    seen: set = set()
+    changes: list = []
+    out = lines[:start + 1]
+    for line in lines[start + 1:end]:
+        m = _ini_key_match(line)
+        lower = m.group(2).lower() if m else None
+        if lower not in wanted:
+            out.append(line)
+            continue
+        key = wanted[lower]
+        new = values[key]
+        if lower in seen:
+            if new is not None:
+                out.append(line)        # RocketLauncher reads only the first
+            continue
+        seen.add(lower)
+        if new is None:
+            changes.append((key, m.group(3), None))
+        elif m.group(3) != new:
+            changes.append((key, m.group(3), new))
+            out.append(m.group(1) + new + line[len(line.rstrip("\r\n")):])
+        else:
+            out.append(line)
+    missing = [(key, value) for key, value in values.items()
+               if key.lower() not in seen and value is not None]
+    if missing:
+        at = len(out)
+        while at > start + 1 and not out[at - 1].strip():
+            at -= 1
+        if not out[at - 1].endswith(("\n", "\r")):
+            out[at - 1] += newline
+        for offset, (key, value) in enumerate(missing):
+            out.insert(at + offset, f"{key}={value}{newline}")
+            changes.append((key, None, value))
+    out.extend(lines[end:])
+    return "".join(out), changes
 
 
 def repath_pclauncher_system_ini(
@@ -2444,6 +2628,7 @@ def generate_pclauncher_inis(
     output_base: Optional[Path] = None,
     overwrite: bool = False,
     title_to_section: Optional[dict] = None,
+    keep_dir: Optional[Path] = None,
 ) -> tuple[Path, list[Path], list[Path]]:
     """Write per-game PCLauncher INIs for *system_name*.
 
@@ -2463,7 +2648,10 @@ def generate_pclauncher_inis(
 
     Returns ``(module_dir, written_paths, skipped_paths)``.  Existing INIs
     are left alone unless *overwrite* is set so user edits survive a
-    re-run of ``add-pc-system``.
+    re-run of ``add-pc-system``.  When the INIs are staged (*output_base*),
+    *keep_dir* is the live ``Modules/PCLauncher/<system>`` folder: an INI
+    already there counts as existing too, so no fresh copy of it is staged
+    to be copied over it later.
     """
     rl_base = output_base or (
         Path(config.rocketlauncher_dir) if config.rocketlauncher_dir else None
@@ -2485,8 +2673,9 @@ def generate_pclauncher_inis(
         stem = _win_safe_stem(title)
         ini_path = module_dir / f"{stem}.ini"
         section = _sec.get(title, title)
-        if ini_path.exists() and not overwrite:
-            skipped.append(ini_path)
+        live_ini = keep_dir / ini_path.name if keep_dir is not None else None
+        if not overwrite and (ini_path.exists() or (live_ini is not None and live_ini.exists())):
+            skipped.append(ini_path if ini_path.exists() else live_ini)
             continue
         # If the "rom" RL found is not an exe (e.g. webcache.zip from a GOG
         # install), resolve the real game executable from the same folder.

@@ -18,6 +18,12 @@ spindoctor doctor
 Use **GUI → Systems** for the same workflow. Unknown extensions/shared folders
 need [system overrides](configuration.md#per-system-overrides).
 
+To see the files before they go in, add `--output-dir D:\Staged` to the `--apply` run.
+HyperSpin's files go there laid out like the HyperSpin folder (`Databases`, `Media`,
+`Settings`, with a copy of the Main Menu), and `add-pc-system`'s RocketLauncher files
+under `D:\Staged\RocketLauncher`. Nothing is written in the live folders; copy the
+staged ones over when they look right.
+
 ## Daily wheel refresh
 
 ```text
@@ -44,6 +50,39 @@ statistics, not an independent SpinDoctor play tracker.
 4. Fetch missing metadata/media for source systems, not generated wheels;
    [generate](generate-media.md) what can't be fetched.
 5. Refresh custom wheels and test representative games.
+
+## Filling game details from a list
+
+When no source knows a wheel's games (mods, homebrew, a wheel you built),
+keep their details in a spreadsheet and save it as CSV: a `game` column with
+each game's name as the database has it, and one column per field.
+
+```text
+game,year,manufacturer,genre
+Aliens TC,1994,Justin Fisher,Shooter
+Crossing Acheron,1994,John Anderson (Dr. Sleep),
+```
+
+```text
+spindoctor batch-edit --system Doom --from-csv doom-details.csv
+spindoctor batch-edit --system Doom --from-csv doom-details.csv --apply
+```
+
+The columns are the fields `batch-edit` knows (`description`, `genre`,
+`year`, `manufacturer`, `rating`, `players`), in any case. An empty cell
+leaves the field as it is; `--clear` empties one. Comma, tab or semicolon
+separated, UTF-8 (with or without BOM) or Windows-1252.
+
+- A game that isn't in the database is listed, with the name it may mean,
+  and left out; the run then ends with exit code 1. A name in another case
+  matches when only one game has it.
+- Two rows for one game, a column that isn't a field, or a value with a line
+  break stop the run before anything is written.
+- Only the changed fields' text and `<lastlistupdate>` change in the XML. A
+  field the game has no element for goes in beside its others.
+- `--apply` backs up the list and writes an undo manifest, as any
+  `batch-edit` does; `--output-dir` writes the edited list under another
+  folder instead, and `--report` saves the changes as a CSV.
 
 ## Backup & restore
 
@@ -99,6 +138,7 @@ rewritten. Regenerate helper scripts and scheduled tasks after moving the EXE.
 spindoctor add-pc-system "PC Games" --no-menu --no-system-media --no-game-media
 spindoctor pc-rename "PC Games"
 spindoctor pc-fix-exe "PC Games" "Sample Game" --list-candidates
+spindoctor pc-set "PC Games" "Sample Game" --set "ExitMethod=Process Close Application"
 spindoctor game remove --system "PC Games" "Sample Game" --remove-pclauncher
 ```
 
@@ -106,6 +146,32 @@ spindoctor game remove --system "PC Games" "Sample Game" --remove-pclauncher
 `pc-rename` regenerates launcher INIs only, not wheel XML.
 Use `--overwrite-pclauncher` only when you intend to replace existing launchers.
 Removing a wheel entry does not uninstall/delete the game.
+`pc-set` changes single PCLauncher keys (`Parameters`, `ExitMethod`,
+`AppWaitExe`, `FadeTitle` …) in a game's section and leaves the rest of its
+INI as it is.
+
+**One engine, many games** (Doom source ports, DOSBox, ScummVM): every game
+starts the same program, and only its arguments say which game. One CSV sets
+them all:
+
+```text
+game,Application,Parameters,ExitMethod
+Doom II,C:\Ports\Engine\engine.exe,-iwad DOOM2.WAD,Process Close Application
+Final Doom,C:\Ports\Engine\engine.exe,-iwad TNT.WAD,Process Close Application
+Heretic,,-iwad HERETIC.WAD,
+```
+
+```text
+spindoctor pc-set Doom --from-csv doom.csv
+spindoctor pc-set Doom --from-csv doom.csv --apply
+```
+
+The first line names the `game` column and the PCLauncher keys. An empty cell
+leaves that key as it is; on the command line `--set KEY=` takes a key out.
+Setting `Application` also sets `WorkingFolder` to the program's folder. When
+holding Esc doesn't close the engine, set an `ExitMethod`:
+`Process Close Application` ends the program RocketLauncher started.
+`--output-dir` writes the changed INIs to another folder instead, to check first.
 
 ## Launch tests
 
@@ -125,7 +191,9 @@ later), gets `test_popup_grace` seconds (5) to go. If it goes and the game
 keeps running, it doesn't count, and the report's details name it. A box still
 up after that, or one that goes and takes the game with it, fails the game; so
 do, at once, a small window with an error word in its title and a Windows crash
-report.
+report. The reason quotes what a pop-up says after its title (`Pop-up window
+appeared: 'ERROR' saying "Required game data file not found: …"`), read from
+the box while it is up; a box the game draws itself gives its title only.
 
 Default sampling is three games per system. PCLauncher, custom wheels and
 configured skipped systems are excluded unless requested. Entries that aren't
