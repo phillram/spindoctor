@@ -125,10 +125,19 @@ def detect_lightgun_install(config: Config,
         roots.extend(extra_roots)
 
     arcadeguns_hints = ("arcade guns", "arcadeguns")
+    sinden_files = {"lightgun.exe", "lightgun.exe.config"}
     demul_exes = {"demulshooter.exe", "demulshooterx64.exe"}
+    wanted_names = sinden_files | demul_exes
     seen: set[str] = set()
 
-    for root in roots:
+    # default_scan_roots lists hyperspin_dir\Tools *and* hyperspin_dir
+    # itself; drop roots nested inside another so no tree is walked twice.
+    unique_roots: list[Path] = []
+    for root in sorted(roots, key=lambda p: len(p.parts)):
+        if not any(root == kept or kept in root.parents for kept in unique_roots):
+            unique_roots.append(root)
+
+    for root in unique_roots:
         if not root.exists():
             continue
         # Bounded walk — Sinden + DemulShooter live ≤4 levels deep.
@@ -139,8 +148,12 @@ def detect_lightgun_install(config: Config,
             ):
                 install.arcade_guns_dir = dirpath
             try:
+                # Only stat the handful of names we actually look for: the
+                # roots include hyperspin_dir itself, so an unfiltered
+                # is_file() per entry stats every media file on the cabinet.
                 files = {name.lower(): dirpath / name for name in filenames
-                         if (dirpath / name).is_file()}
+                         if name.lower() in wanted_names
+                         and (dirpath / name).is_file()}
             except OSError:
                 continue
             if (not install.sinden_software_dir and "lightgun.exe" in files

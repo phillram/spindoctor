@@ -660,6 +660,23 @@ def test_pick_hls_variant_no_audio_rendition():
     assert audio_url is None
 
 
+@pytest.mark.parametrize("uri,expected", [
+    ("/streams/play.m3u8", "https://cdn/streams/play.m3u8"),
+    ("//other/streams/play.m3u8", "https://other/streams/play.m3u8"),
+    ("../play.m3u8", "https://cdn/play.m3u8"),
+    ("?quality=720", "https://cdn/trailer/master.m3u8?quality=720"),
+])
+def test_hls_variant_resolves_standard_uri_references(uri, expected):
+    from spindoctor.media import _pick_hls_variant
+    master = (
+        f'#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,URI="{uri}"\n'
+        f"#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720\n{uri}\n"
+    )
+    assert _pick_hls_variant(
+        "https://cdn/trailer/master.m3u8?token=old", 720, _make_session(master),
+    ) == (expected, expected)
+
+
 def test_pick_hls_variant_error_returns_master_and_none():
     """Any network/parse error must fall back to (master_url, None)."""
     from spindoctor.media import _pick_hls_variant
@@ -1100,6 +1117,19 @@ chunk-00002.aac
 
     assert result == str(out)
     assert out.read_bytes() == b"AAC1" + b"AAC2"
+
+
+def test_hls_audio_resolves_root_and_network_relative_segments(tmp_path):
+    from spindoctor.media import _download_hls_audio_to_file
+    playlist = "https://cdn/trailer/audio.m3u8"
+    session = _MockSession({
+        playlist: b'#EXTM3U\n#EXT-X-MAP:URI="/init.m4s"\n#EXTINF:3\n//other/chunk.m4s\n',
+        "https://cdn/init.m4s": b"INIT",
+        "https://other/chunk.m4s": b"AUDIO",
+    })
+    out = tmp_path / "audio.mp4"
+    assert _download_hls_audio_to_file(playlist, session, out) == str(out)
+    assert out.read_bytes() == b"INITAUDIO"
 
 
 def test_download_hls_audio_to_file_network_error_returns_none(tmp_path):

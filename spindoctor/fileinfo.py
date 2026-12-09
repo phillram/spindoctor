@@ -11,14 +11,15 @@ import logging
 import struct
 import subprocess
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
 _log = logging.getLogger(__name__)
 
-from .config import MEDIA_TYPES
+from .audit import SystemRoms, find_system_roms
+from .config import Config, MEDIA_TYPES, load_config
 from .database import GameEntry
 
 # Hide the console window when ``ffprobe`` is invoked from the GUI on
@@ -28,7 +29,7 @@ from .database import GameEntry
 # so the flag is a no-op on macOS / Linux.
 _CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 from .introvideo import video_duration_seconds
-from .media import MEDIA_DIR_MAP
+from .media import MEDIA_DIR_MAP, MEDIA_SEARCH_EXTENSIONS
 from .placeholders import PlaceholderIndex
 from ._utils import dir_size as _dir_size, win_safe_stem
 
@@ -46,27 +47,7 @@ def human_size(n: int) -> str:
 
 
 # Extensions to try per media type when scanning for existing files
-_MEDIA_SEARCH_EXTS: dict[str, list[str]] = {
-    "wheel":      [".png", ".jpg", ".jpeg", ".gif"],
-    "background": [".jpg", ".jpeg", ".png"],
-    "artwork":    [".png", ".jpg", ".jpeg"],
-    "title":      [".png", ".jpg", ".jpeg"],
-    "snap":       [".png", ".jpg", ".jpeg"],
-    "fade":       [".png", ".jpg", ".jpeg"],
-    "video":      [".mp4", ".avi", ".flv", ".mkv", ".mov"],
-    "trailer":    [".mp4", ".avi", ".flv", ".mkv", ".mov"],
-    "sound":      [".mp3", ".wav", ".ogg"],
-    "theme":      [".zip", ".swf"],
-}
-
-_ROM_SEARCH_EXTS = [
-    ".zip", ".7z", ".rar",
-    ".nes", ".sfc", ".smc", ".md", ".bin", ".smd",
-    ".z64", ".n64", ".v64",
-    ".gba",
-    ".iso", ".cue", ".img",
-]
-
+_MEDIA_SEARCH_EXTS = MEDIA_SEARCH_EXTENSIONS
 
 # ─── FileDetail ───────────────────────────────────────────────────────────────
 
@@ -260,27 +241,31 @@ def find_rom_file(
     rom_name: str,
     system_name: str,
     roms_base: Path,
+    config: Optional[Config] = None,
+    roms: Optional[SystemRoms] = None,
 ) -> FileDetail:
-    """Locate a ROM file in the system's ROM directory."""
-    system_dir = roms_base / system_name
-    if not system_dir.exists():
-        return FileDetail(
-            path=system_dir / rom_name,
-            media_type="rom",
-            exists=False,
+    """Locate the ROM using the audit's discovery rules, not extension guesses.
+
+    The explicit *roms_base* remains the legacy fallback root.  When *config*
+    is omitted, saved RocketLauncher settings still apply. Bulk callers may
+    pass one operation-local *roms* snapshot, including an empty one.
+    """
+    if roms is None:
+        cfg = replace(config or load_config(), roms_dir=str(roms_base))
+        names = [rom_name]
+        if Path(rom_name).suffix:
+            names.append(Path(rom_name).stem)
+        roms = find_system_roms(system_name, cfg, names)
+    hit = roms.roms.get(rom_name)
+    if hit is None:
+        hit = next(
+            (info for name, info in roms.roms.items()
+             if name.lower() == rom_name.lower() or info.path.name.lower() == rom_name.lower()),
+            None,
         )
-
-    for ext in _ROM_SEARCH_EXTS:
-        candidate = system_dir / f"{rom_name}{ext}"
-        if candidate.exists():
-            return scan_file(candidate, "rom")
-
-    # Also try exact name (might already have an extension embedded)
-    direct = system_dir / rom_name
-    if direct.exists():
-        return scan_file(direct, "rom")
-
-    return FileDetail(path=system_dir / rom_name, media_type="rom", exists=False)
+    if hit is not None:
+        return scan_file(hit.path, "rom")
+    return FileDetail(path=roms_base / system_name / rom_name, media_type="rom", exists=False)
 
 
 def scan_game(
@@ -291,6 +276,8 @@ def scan_game(
     db_entry: Optional["GameEntry"] = None,
     media_types: Optional[list[str]] = None,
     standins: Optional[PlaceholderIndex] = None,
+    config: Optional[Config] = None,
+    roms: Optional[SystemRoms] = None,
 ) -> GameFileReport:
     """Build a full GameFileReport for one game."""
     report = GameFileReport(game_name=game_name, system_name=system_name)
@@ -303,7 +290,7 @@ def scan_game(
         report.db_genre = db_entry.genre
         report.db_rating = db_entry.rating
 
-    report.rom = find_rom_file(game_name, system_name, roms_base)
+    report.rom = find_rom_file(game_name, system_name, roms_base, config, roms)
 
     types = media_types or MEDIA_TYPES
     for mt in types:
@@ -323,12 +310,16 @@ def scan_system(
     """Scan all (or a subset of) games in a system."""
     names = game_names or sorted(db_games.keys())
     standins = PlaceholderIndex()
+    cfg = replace(load_config(), roms_dir=str(roms_base))
+    roms = find_system_roms(system_name, cfg, names)
     return [
         scan_game(
             name, system_name, roms_base, media_base,
             db_entry=db_games.get(name),
             media_types=media_types,
             standins=standins,
+            config=cfg,
+            roms=roms,
         )
         for name in names
     ]

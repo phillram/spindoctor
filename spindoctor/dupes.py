@@ -20,7 +20,7 @@ from typing import Iterable, Optional
 from . import archives
 from ._utils import hash_stream
 from .audit import scan_roms
-from .config import Config
+from .config import Config, get_rom_extensions, get_system_overrides
 from .romheaders import file_header_length
 from .romutils import normalize
 
@@ -110,6 +110,23 @@ def _content_hash(path: Path) -> tuple[Optional[str], Optional[str]]:
     return _joined_sha1(inner), _joined_sha1(exact)
 
 
+def _title_files(system_name: str, config: Config) -> Iterable[tuple[str, Path]]:
+    """Keep discovery's title policy, but retain sibling ROM formats too."""
+    roms = scan_roms(system_name, Path(config.roms_dir))
+    for info in roms.values():
+        yield info.name, info.path
+    # Recursive PC discovery deliberately chooses one launcher per install
+    # folder. Do not turn its helper executables into additional games.
+    if not roms or get_system_overrides().get(system_name, {}).get("recursive_scan"):
+        return
+    selected = {info.path for info in roms.values()}
+    extensions = get_rom_extensions(system_name)
+    for path in (Path(config.roms_dir) / system_name).iterdir():
+        if (path not in selected and path.stem in roms
+                and path.suffix.lower() in extensions and path.is_file()):
+            yield path.stem, path
+
+
 def find_duplicates_in_system(
     system_name: str,
     config: Config,
@@ -124,12 +141,11 @@ def find_duplicates_in_system(
     The SHA1 leaves out a ROM header, so copies that differ only by one
     pair up too; the headered files are then listed in ``headers_ignored``.
     """
-    roms = scan_roms(system_name, Path(config.roms_dir))
     groups: list[DuplicateGroup] = []
 
     by_title: dict[str, list[Path]] = defaultdict(list)
-    for info in roms.values():
-        by_title[normalize(info.name)].append(info.path)
+    for name, path in _title_files(system_name, config):
+        by_title[normalize(name)].append(path)
     for key, paths in by_title.items():
         if len(paths) > 1:
             groups.append(
@@ -208,9 +224,8 @@ def find_cross_system_duplicates(
     """Return normalized titles that appear under more than one system."""
     by_title: dict[str, list[tuple[str, Path]]] = defaultdict(list)
     for sys_name in systems:
-        roms = scan_roms(sys_name, Path(config.roms_dir))
-        for info in roms.values():
-            by_title[normalize(info.name)].append((sys_name, info.path))
+        for name, path in _title_files(sys_name, config):
+            by_title[normalize(name)].append((sys_name, path))
 
     matches: list[CrossSystemMatch] = []
     for key, occ in by_title.items():

@@ -33,6 +33,7 @@ from typing import Optional
 _REPLACE_BUSY_WINERRORS = (5, 32)
 _REPLACE_ATTEMPTS = 10
 _REPLACE_RETRY_SECONDS = 0.2
+ATOMIC_TMP_PREFIX = "spindoctor-atomic-"
 
 
 def resolve_atomic_tmp_dir(target: Path, configured: Optional[Path]) -> Path:
@@ -63,7 +64,9 @@ def _replace_when_free(src: str, target: Path) -> None:
 def atomic_write_bytes(target: Path, data: bytes, tmp_dir: Optional[Path] = None) -> None:
     """Write complete bytes through a unique temp file, then replace the target
     (waiting out a brief lock on Windows, see :func:`_replace_when_free`)."""
-    fd, tmp = tempfile.mkstemp(dir=resolve_atomic_tmp_dir(target, tmp_dir), suffix=".tmp")
+    fd, tmp = tempfile.mkstemp(
+        dir=resolve_atomic_tmp_dir(target, tmp_dir), prefix=ATOMIC_TMP_PREFIX, suffix=".tmp",
+    )
     try:
         remaining = memoryview(data)
         while remaining:

@@ -8,8 +8,8 @@ ROM sets in the wild are distributed inside a variety of archive containers:
 * ``.gz``  — single-file gzip wrappers (some scene releases of small ROMs).
 * ``.chd`` — MAME / Redump compressed disc image (Saturn, Dreamcast, Sega CD,
   optionally PSX). CHDs carry a ``rawsha1`` of the uncompressed disc data in
-  their header — that is what DAT files compare against, so we read the SHA1
-  directly out of the header rather than decompressing.
+  their header (v3 has a single data SHA1). We read that content digest
+  rather than decompressing; it is not v4/v5's combined data+metadata SHA1.
 
 The 7z and RAR readers are *soft* dependencies: ``py7zr`` and ``rarfile`` are
 imported lazily and missing imports degrade to a structured ``error`` field on
@@ -254,23 +254,23 @@ def _rar_entries(path: Path, headerless: bool = False) -> list[dict[str, Any]]:
 #   Bytes  8..11   length  (uint32 BE) — header length in bytes
 #   Bytes 12..15   version (uint32 BE) — supported: 3, 4, 5
 #
-# Per-version offsets to the *raw* SHA1 (uncompressed disc/HD data):
-#   v3 → 60   (20 bytes, big-endian binary SHA1)
-#   v4 → 48   (called "raw sha1" in v4)
-#   v5 → 84   ("rawsha1")
-#
-# The "rawsha1" is what MAME / Redump store in their DAT files for CHD games.
+# Content SHA1 offsets, verified against MAME's parse_v*_header functions:
+# https://github.com/mamedev/mame/blob/master/src/lib/util/chd.cpp
+#   v3 → 80   (single data SHA1; no separate rawsha1 field)
+#   v4 → 88   (rawsha1; combined data+metadata SHA1 is at 48)
+#   v5 → 64   (rawsha1; combined data+metadata SHA1 is at 84)
+# This API exposes content identity, not the combined SHA1 some DATs use.
 
 _CHD_TAG = b"MComprHD"
-_CHD_RAW_SHA1_OFFSET = {
-    3: 60,
-    4: 48,
-    5: 84,
+_CHD_CONTENT_SHA1_OFFSET = {
+    3: 80,
+    4: 88,
+    5: 64,
 }
 
 
 def _chd_entries(path: Path) -> list[dict[str, Any]]:
-    """Parse a CHD header and return a single logical entry with ``rawsha1``.
+    """Return v4/v5's rawsha1, or v3's sole data SHA1, as content identity.
 
     Raises ``ValueError`` for unsupported / malformed CHDs. Caller maps that
     to ``error`` in the result dict.
@@ -281,16 +281,16 @@ def _chd_entries(path: Path) -> list[dict[str, Any]]:
         raise ValueError("not a CHD file (missing MComprHD tag)")
     length = struct.unpack(">I", head[8:12])[0]
     version = struct.unpack(">I", head[12:16])[0]
-    if version not in _CHD_RAW_SHA1_OFFSET:
+    if version not in _CHD_CONTENT_SHA1_OFFSET:
         raise ValueError(f"unsupported CHD version {version} (need v3/v4/v5)")
-    sha1_offset = _CHD_RAW_SHA1_OFFSET[version]
+    sha1_offset = _CHD_CONTENT_SHA1_OFFSET[version]
     if length < sha1_offset + 20:
         raise ValueError(f"CHD v{version} header too short ({length} bytes)")
     with open(path, "rb") as f:
         f.seek(sha1_offset)
         raw = f.read(20)
     if len(raw) < 20:
-        raise ValueError("CHD header truncated before rawsha1")
+        raise ValueError("CHD header truncated before content SHA1")
     sha1_hex = raw.hex()
     try:
         size = path.stat().st_size
@@ -316,7 +316,8 @@ def extract_inner_hash(path: Path, headerless: bool = False) -> Optional[dict[st
     * for ``zip``/``7z``/``rar`` it lists every inner file
     * for ``gz``  it has exactly one entry (the wrapped file)
     * for ``chd`` it has exactly one entry whose ``sha1`` is the CHD's
-      ``rawsha1`` (uncompressed disc data) read from the header
+      ``rawsha1`` (v4/v5) or sole data SHA1 (v3), read from the header;
+      combined data+metadata SHA1 matching is not provided here
 
     With ``headerless=True`` an entry whose data starts with a ROM header (an
     SNES copier, iNES or fwNES header; see :mod:`spindoctor.romheaders`) also

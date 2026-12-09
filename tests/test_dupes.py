@@ -83,3 +83,47 @@ def test_cross_system_ignores_single_system_dupes(isolated_config, tmp_path):
 
     # Two Zelda variants in the SAME system aren't a cross-system dupe.
     assert find_cross_system_duplicates(["nes", "snes"], cfg) == []
+
+
+def test_title_group_retains_same_stem_formats(isolated_config, tmp_path):
+    folder = tmp_path / "roms" / "nes"
+    folder.mkdir(parents=True)
+    for name in ("Mario.nes", "Mario.zip", "Mario.7Z", "Mario.txt"):
+        (folder / name).touch()
+    (folder / "Mario.7z-folder").mkdir()
+    cfg = _make_config(tmp_path / "roms")
+    groups = find_duplicates_in_system("nes", cfg)
+    assert len(groups) == 1
+    assert groups[0].reason == "title"
+    assert sorted(p.name for p in groups[0].files) == ["Mario.7Z", "Mario.nes", "Mario.zip"]
+
+
+def test_cross_system_retains_all_same_stem_formats(isolated_config, tmp_path):
+    roms = tmp_path / "roms"
+    for system, names in (("nes", ("Tetris.nes", "Tetris.zip")),
+                          ("snes", ("Tetris.sfc",))):
+        folder = roms / system
+        folder.mkdir(parents=True)
+        for name in names:
+            (folder / name).touch()
+    cfg = _make_config(roms)
+    matches = find_cross_system_duplicates(["nes", "snes"], cfg)
+    assert len(matches) == 1
+    assert sorted(path.name for _, path in matches[0].occurrences) == [
+        "Tetris.nes", "Tetris.sfc", "Tetris.zip",
+    ]
+
+
+def test_recursive_pc_titles_still_choose_one_launcher_per_folder(isolated_config, tmp_path):
+    roms = tmp_path / "roms"
+    for game in ("Alpha", "Beta"):
+        folder = roms / "PC" / game
+        folder.mkdir(parents=True)
+        (folder / "launcher.exe").touch()
+        (folder / "launcher.bat").touch()
+    cfg = _make_config(roms)
+    cfg.system_overrides = {
+        "PC": {"recursive_scan": True, "rom_extensions": [".exe", ".bat"]},
+    }
+    save_config(cfg)
+    assert find_duplicates_in_system("PC", cfg) == []

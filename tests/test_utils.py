@@ -177,3 +177,31 @@ def test_atomic_edit_failure_leaves_live_bytes_and_no_temp_files(tmp_path, monke
         write_windows_text(path, "changed")
     assert path.read_bytes() == b"original"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["Settings.ini"]
+
+
+@pytest.mark.parametrize("configured", [False, True])
+@pytest.mark.parametrize("writer", ["bytes", "tree"])
+def test_atomic_writer_uses_identifiable_temp_names(tmp_path, monkeypatch, configured, writer):
+    target = tmp_path / "settings.json"
+    scratch = tmp_path / "scratch" if configured else None
+    seen = []
+    real_replace = _utils.os.replace
+
+    def replace(source, dest):
+        source = Path(source)
+        seen.append(source)
+        assert source.name.startswith("spindoctor-atomic-")
+        assert source.suffix == ".tmp"
+        assert source.parent == (scratch or tmp_path)
+        assert source.read_bytes() == b"complete"
+        real_replace(source, dest)
+
+    monkeypatch.setattr(_utils.os, "replace", replace)
+    if writer == "tree":
+        from spindoctor.database import _atomic_write_via_tree
+        _atomic_write_via_tree(target, lambda stream: stream.write(b"complete"), scratch)
+    else:
+        _utils.atomic_write_bytes(target, b"complete", scratch)
+    assert len(seen) == 1
+    assert target.read_bytes() == b"complete"
+    assert not seen[0].exists()

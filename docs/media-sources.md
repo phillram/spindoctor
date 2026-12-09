@@ -43,6 +43,13 @@ into empty slots (`--undo` takes the last import out again). A file named after 
 game goes to that game; other names are matched with their tags left out, then to
 the closest name above `match_threshold`.
 
+A slot occupied by another supported extension is a replacement too, for example
+a JPEG wheel when `Mario.png` already exists. It is not imported by default.
+With overwrite enabled, the existing slot filename is retained and backed up for
+undo; HyperSpin reads the image's content even when its encoding changes.
+New import records store absolute paths so undo works from another working
+directory. Older records with relative paths still need their original directory.
+
 ## Several sources in turn
 
 A comma list asks the sources in that order, each filling what the ones before it
