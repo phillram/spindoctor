@@ -676,9 +676,31 @@ def audit_system(
     return result
 
 
-def build_stub_entry(rom_name: str, strip_variants: bool = False) -> GameEntry:
-    """Create a minimal stub GameEntry from a ROM filename stem."""
-    description = clean_display_name(rom_name, strip_variants=strip_variants)
+def keeps_title_case(system_name: str) -> bool:
+    """True when *system_name* is set up as a PC library (``add-pc-system``'s
+    ``title_strategy`` / ``recursive_scan``, or PCLauncher as its emulator in
+    ``system_overrides``): its game names come from install folders and
+    shortcuts, written as titles already, so new descriptions keep their case.
+    """
+    ovr = get_system_overrides().get(system_name)
+    if not isinstance(ovr, dict):
+        return False
+    return bool(ovr.get("title_strategy") or ovr.get("recursive_scan")
+                or str(ovr.get("emulator") or "").strip().lower() == "pclauncher")
+
+
+def build_stub_entry(rom_name: str, strip_variants: bool = False, *,
+                     system_name: str = "", keep_case: Optional[bool] = None) -> GameEntry:
+    """Create a minimal stub GameEntry from a ROM filename stem.
+
+    The description keeps the name's own case when *keep_case* is True, or,
+    when it isn't given, when *system_name* is a PC library
+    (:func:`keeps_title_case`); otherwise each word's first letter is raised.
+    """
+    if keep_case is None:
+        keep_case = bool(system_name) and keeps_title_case(system_name)
+    description = clean_display_name(rom_name, strip_variants=strip_variants,
+                                     keep_case=keep_case)
     return GameEntry(name=rom_name, description=description)
 
 
