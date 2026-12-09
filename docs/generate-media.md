@@ -167,6 +167,13 @@ of one wheel that would draw the same title (two makers' "Electronic Football")
 get what tells their descriptions apart: "Electronic Football - Conic". A
 game's regional copies and revisions keep one title.
 
+The title drawn is the game's description without its "(USA)"-style tags. A
+bracket is a tag only after a space or right after another tag, and only when
+it holds no other bracket, so a bracket inside a word stays ("Deadliest
+Dem(o(li)ti)on"). A disk, side, tape, part, volume, episode or chapter tag
+stays as a subtitle, so a game's parts don't all look the same: "(Disk 2 of
+3)" is drawn "Disk 2", "(Episode 1)" "Episode 1".
+
 ## Recording games
 
 `record` launches each game through RocketLauncher, as

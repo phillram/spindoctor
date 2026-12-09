@@ -74,10 +74,40 @@ def _need_pillow() -> None:
 
 # ─── the words ────────────────────────────────────────────────────────────────
 
-_TAG_RE = re.compile(r"\s*[(\[]([^)\]]*)[)\]]")
-# Tags that tell two pictures apart; region, revision and dump tags don't.
-_KEEP_TAG_RE = re.compile(r"^\s*((?:dis[ck]|side|tape|part|cart|cassette|volume|vol\.?|program)\s*\w+)",
-                          re.I)
+_TAG_GROUP_RE = re.compile(r"\(([^()\[\]]*)\)|\[([^()\[\]]*)\]")
+# Tags that tell two pictures apart; region, revision and dump tags don't.  The
+# word must end there: "(Episode 1)" and "(Ep. 3)" are kept, "(Epoch)",
+# "(Party Edition)" and "(Cartoon Network)" aren't.
+_KEEP_TAG_RE = re.compile(r"^\s*((?:dis[ck]|side|tape|part|cart|cassette|volume|vol\.?|program|"
+                          r"episode|chapter|ep\.?)(?![a-z])\s*\w+)", re.I)
+
+
+def _tags(text: str) -> list:
+    """``(start, end, inside)`` of each "(USA)"-style tag in *text*.
+
+    A bracket group is a tag only when it starts the text, follows a space or
+    comes right after another tag (TOSEC's "(1990)(Publisher)"), and holds no
+    other bracket and sits in none.  A bracket glued to a word is part of the
+    title: "Deadliest Dem(o(li)ti)on" has no tag.
+    """
+    tags: list = []
+    depth = 0
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if ch in "([":
+            m = _TAG_GROUP_RE.match(text, i)
+            if m and depth == 0 and (i == 0 or text[i - 1].isspace()
+                                     or (tags and tags[-1][1] == i)):
+                inside = m.group(1) if m.group(1) is not None else m.group(2)
+                tags.append((i, m.end(), inside))
+                i = m.end()
+                continue
+            depth += 1
+        elif ch in ")]" and depth:
+            depth -= 1
+        i += 1
+    return tags
 _ARTICLE_RE = re.compile(r"^(?P<main>.+?), (?P<article>The|An?|Les?|La|Der|Die|Das|El|Los|Las|Il)"
                          r"(?P<rest>\s+[-:].*)?$", re.I)
 
@@ -85,17 +115,21 @@ _ARTICLE_RE = re.compile(r"^(?P<main>.+?), (?P<article>The|An?|Les?|La|Der|Die|D
 def display_title(description: str, name: str = "") -> str:
     """The title to draw: the database description (or *name*) without
     "(USA)"-style tags, with "Legend, The" turned round.  "(Disk 2 of 3)"
-    stays as "Disk 2", so a game's disks don't all look the same."""
+    stays as "Disk 2" and "(Episode 1)" as "Episode 1", so a game's disks and
+    episodes don't all look the same.  A bracket glued to a word stays."""
     text = (description or "").strip() or (name or "").strip()
     kept: list[str] = []
-
-    def drop(match):
-        keep = _KEEP_TAG_RE.match(match.group(1))
+    pieces: list[str] = []
+    pos = 0
+    for start, end, inside in _tags(text):
+        pieces.append(text[pos:start])
+        keep = _KEEP_TAG_RE.match(inside)
         if keep:
             kept.append(keep.group(1))
-        return ""
+        pos = end
+    pieces.append(text[pos:])
 
-    base = re.sub(r"\s+", " ", _TAG_RE.sub(drop, text)).strip(" -")
+    base = re.sub(r"\s+", " ", " ".join(pieces)).strip(" -")
     if not base:
         return text
     match = _ARTICLE_RE.match(base)
@@ -122,7 +156,7 @@ def tell_apart(descriptions: Sequence[str], title: str) -> list[str]:
     game's regional copies keep one picture."""
     parts = []
     for text in descriptions:
-        found = [p.strip() for tag in _TAG_RE.findall(text or "") for p in tag.split(",")]
+        found = [p.strip() for _start, _end, tag in _tags(text or "") for p in tag.split(",")]
         parts.append([p for p in found if p and not _SAME_GAME_PART_RE.match(p)])
     common = set.intersection(*(set(p.lower() for p in ps) for ps in parts)) if parts else set()
     out = []
