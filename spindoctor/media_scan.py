@@ -26,10 +26,10 @@ from typing import Iterable, Optional
 from . import mediafiles
 from .config import CONFIG_DIR, Config, MEDIA_TYPES
 from .database import load_database
-from .media import MEDIA_DIR_MAP, MEDIA_EXTENSIONS
+from .media import MEDIA_DIR_MAP, MEDIA_EXTENSIONS, MEDIA_SEARCH_EXTENSIONS
 from .placeholders import PlaceholderIndex, forget, is_placeholder, list_files, listed_as, relist
 from .romutils import _find_best_normalized_match, normalize
-from ._utils import move_no_replace, numbered_path_key, unique_path
+from ._utils import move_no_replace, numbered_path_key, unique_path, win_safe_stem
 from ._undo import begin_step, checkpoint, complete_step, finish_undo, undo_entries
 
 
@@ -74,12 +74,13 @@ _FOLDER_HINTS: dict[str, str] = {
     "sound": "sound",
     "sounds": "sound",
 }
+_FOLDER_HINTS.update({parts[-1].lower(): kind for kind, parts in MEDIA_DIR_MAP.items()})
 
 # Extensions we recognise as media. Anything else is ignored entirely.
-_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".bmp"}
-_VIDEO_EXTS = {".mp4", ".avi", ".flv", ".mkv", ".mov", ".webm"}
-_SOUND_EXTS = {".mp3", ".wav", ".ogg", ".flac"}
-_THEME_EXTS = {".zip", ".swf"}
+_IMAGE_EXTS = set(MEDIA_SEARCH_EXTENSIONS["wheel"])
+_VIDEO_EXTS = set(MEDIA_SEARCH_EXTENSIONS["video"])
+_SOUND_EXTS = set(MEDIA_SEARCH_EXTENSIONS["sound"])
+_THEME_EXTS = set(MEDIA_SEARCH_EXTENSIONS["theme"])
 
 _ALL_KNOWN_EXTS = _IMAGE_EXTS | _VIDEO_EXTS | _SOUND_EXTS | _THEME_EXTS
 
@@ -232,7 +233,31 @@ def _media_target_path(
     parts = MEDIA_DIR_MAP.get(media_type, (media_type.capitalize(),))
     canonical_ext = MEDIA_EXTENSIONS.get(media_type, "")
     ext = source_ext.lower() or canonical_ext
-    return base / system_name / Path(*parts) / f"{game_name}{ext}"
+    return base / system_name / Path(*parts) / f"{win_safe_stem(game_name)}{ext}"
+
+
+def _occupied_slot(
+    target: Path,
+    media_type: str,
+    standins: PlaceholderIndex,
+    listing: Optional[dict[str, Path]] = None,
+) -> Optional[Path]:
+    """Find real content in the slot, regardless of the incoming extension.
+
+    Replacements keep the occupied filename, which HyperSpin resolves by
+    content, so changing image formats cannot leave competing slot files.
+    """
+    extensions = dict.fromkeys((target.suffix, *MEDIA_SEARCH_EXTENSIONS.get(media_type, ())))
+    for ext in extensions:
+        candidate = target.with_suffix(ext)
+        if listing is not None:
+            candidate = listing.get(candidate.name.casefold())
+            if candidate is None:
+                continue
+        if (_nonempty(candidate) and not standins.is_placeholder(candidate)
+                and not holds_no_media(candidate)):
+            return candidate
+    return None
 
 
 def match_to_database(
@@ -251,6 +276,7 @@ def match_to_database(
     src_dir = Path(files[0].path).parent if files else Path(".")
     report = MediaScanReport(source_dir=src_dir)
     standins = PlaceholderIndex()
+    folders: dict[Path, dict[str, Path]] = {}
 
     db = load_database(system_name, config.databases_dir)
     games = db.games()
@@ -302,8 +328,15 @@ def match_to_database(
             config, system_name, game_name, f.media_type,
             f.path.suffix, output_dir=output_dir,
         )
-        target_has_content = (_nonempty(target) and not standins.is_placeholder(target)
-                              and not holds_no_media(target))
+        if target.parent not in folders:
+            try:
+                folders[target.parent] = {p.name.casefold(): p for p in target.parent.iterdir()}
+            except OSError:
+                folders[target.parent] = {}
+        occupied = _occupied_slot(target, f.media_type, standins, folders[target.parent])
+        target_has_content = occupied is not None
+        if occupied is not None:
+            target = occupied
         sm = ScanMatch(
             local=f, system=system_name,
             game_name=game_name, score=score,
@@ -427,14 +460,14 @@ def import_media(
         items.extend(report.replacement)
 
     manifest_entries: list[dict] = []
-    out_dir = manifest_dir or MANIFEST_DIR
+    out_dir = (manifest_dir or MANIFEST_DIR).absolute()
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     manifest_path = unique_path(out_dir / f"{MANIFEST_PREFIX}{stamp}.json")
     data = {
         "timestamp": stamp,
-        "source_dir": str(report.source_dir),
+        "source_dir": str(report.source_dir.absolute()),
         "action": action,
-        "output_dir": str(output_dir) if output_dir else "",
+        "output_dir": str(output_dir.absolute()) if output_dir else "",
         "imports": manifest_entries,
     }
     if label:
@@ -459,11 +492,17 @@ def import_media(
         if sm.target_path is None:
             result.skipped.append((sm.local.path, "no target path"))
             continue
-        target = sm.target_path
-        if target in seen_targets:
+        # Preserve symlink identity while making recovery independent of cwd.
+        source = sm.local.path.absolute()
+        target = sm.target_path.absolute()
+        occupied = _occupied_slot(target, sm.local.media_type or "", PlaceholderIndex())
+        if occupied is not None:
+            target = occupied
+        slot = (target.parent, target.stem.casefold(), sm.local.media_type)
+        if slot in seen_targets:
             result.skipped.append((sm.local.path, f"duplicate target: {target}"))
             continue
-        if sm.local.path.resolve() == target.resolve():
+        if source.resolve() == target.resolve():
             result.skipped.append((sm.local.path, "source is target"))
             continue
         if target.is_dir():
@@ -477,7 +516,7 @@ def import_media(
         if lists is None:
             lists = folder_lists[target.parent] = list_files(target.parent)
         entry = {
-            "src": str(sm.local.path),
+            "src": str(source),
             "dest": str(target),
             "system": sm.system,
             "game": sm.game_name or "",
@@ -505,11 +544,11 @@ def import_media(
             entry["backup"] = str(backup)
         save(begin_step, "imports", entry)
         result.manifest_path = manifest_path
-        seen_targets.add(target)
+        seen_targets.add(slot)
         try:
             if target.is_symlink():
                 target.unlink()
-            _do_action(sm.local.path, target, action)
+            _do_action(source, target, action)
         except (OSError, shutil.Error) as e:
             result.skipped.append((sm.local.path, f"{action} failed: {e}"))
             continue

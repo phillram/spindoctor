@@ -5,6 +5,8 @@ import hashlib
 import zipfile
 import zlib
 
+import pytest
+
 from spindoctor import verify as verify_mod
 from spindoctor.verify import verify_system
 
@@ -207,3 +209,87 @@ def test_skips_spindoctor_manifests(tmp_path):
     _write_dat(dat, [])
     report = verify_system("nes", dat, tmp_path / "roms")
     assert report.entries == []
+
+
+@pytest.mark.parametrize("crc_only", [False, True])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("archived", [False, True])
+def test_hash_aliases_prefer_matching_names(tmp_path, crc_only, reverse, archived):
+    folder = tmp_path / "roms" / "nes"
+    folder.mkdir(parents=True)
+    payload = b"shared ROM data" * 20
+    crc = f"{zlib.crc32(payload) & 0xFFFFFFFF:08x}"
+    sha1 = None if crc_only else hashlib.sha1(payload).hexdigest()
+    entries = [(name, name + ".nes", len(payload), crc, sha1) for name in ("A", "B")]
+    dat = tmp_path / "nes.dat"
+    _write_dat(dat, list(reversed(entries)) if reverse else entries)
+    for name in ("A", "B"):
+        if archived:
+            _make_zip(folder / (name + ".zip"), name + ".nes", payload)
+        else:
+            (folder / (name + ".nes")).write_bytes(payload)
+    report = verify_system("nes", dat, tmp_path / "roms", match_mode="inner")
+    assert report.summary == {"good": 2}
+    assert [entry.expected_name for entry in report.entries] == ["A.nes", "B.nes"]
+
+
+def test_archive_hash_alias_can_match_wrapper_name(tmp_path):
+    folder = tmp_path / "roms" / "nes"
+    folder.mkdir(parents=True)
+    payload = b"shared ROM data"
+    _make_zip(folder / "A.zip", "unlabelled.bin", payload)
+    sha1 = hashlib.sha1(payload).hexdigest()
+    dat = tmp_path / "nes.dat"
+    _write_dat(dat, [(name, name + ".nes", len(payload), None, sha1)
+                     for name in ("A", "B")])
+    entry = verify_system("nes", dat, tmp_path / "roms").entries[0]
+    assert entry.status == "good"
+    assert entry.expected_name == "A.nes"
+
+
+@pytest.mark.parametrize("archived", [False, True])
+def test_hashless_dat_falls_back_to_size_and_name(tmp_path, archived, monkeypatch):
+    folder = tmp_path / "roms" / "nes"
+    folder.mkdir(parents=True)
+    payload = b"ROM with no supported DAT hash"
+    if archived:
+        _make_zip(folder / "Mario.zip", "Mario.nes", payload)
+    else:
+        (folder / "Mario.nes").write_bytes(payload)
+
+    def unexpected_hash(*args):
+        pytest.fail("a hashless wrapper entry should not require hashing")
+
+    monkeypatch.setattr(verify_mod, "_hash_file", unexpected_hash)
+    dat = tmp_path / "nes.dat"
+    _write_dat(dat, [("Mario", "Mario.nes", len(payload), None, None)])
+    entry = verify_system("nes", dat, tmp_path / "roms").entries[0]
+    assert entry.status == "good"
+    assert entry.expected_name == "Mario.nes"
+    assert "content not verified" in entry.detail
+
+
+@pytest.mark.parametrize("name,size_delta,status", [
+    ("Mario.nes", 1, "bad"),
+    ("Other.nes", 0, "unknown"),
+])
+def test_hashless_fallback_requires_size_and_name(tmp_path, name, size_delta, status):
+    folder = tmp_path / "roms" / "nes"
+    folder.mkdir(parents=True)
+    payload = b"unverified ROM"
+    (folder / name).write_bytes(payload)
+    dat = tmp_path / "nes.dat"
+    _write_dat(dat, [("Mario", "Mario.nes", len(payload) + size_delta, None, None)])
+    assert verify_system("nes", dat, tmp_path / "roms").entries[0].status == status
+
+
+def test_hashless_peer_does_not_hide_named_hash_mismatch(tmp_path):
+    folder = tmp_path / "roms" / "nes"
+    folder.mkdir(parents=True)
+    (folder / "Mario.nes").write_bytes(b"bad")
+    dat = tmp_path / "nes.dat"
+    _write_dat(dat, [
+        ("Other", "Other.nes", 3, None, None),
+        ("Mario", "Mario.nes", 3, None, hashlib.sha1(b"rom").hexdigest()),
+    ])
+    assert verify_system("nes", dat, tmp_path / "roms").entries[0].status == "bad"

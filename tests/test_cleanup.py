@@ -213,3 +213,29 @@ def test_cleanup_includes_partial_identity_sidecars(isolated_home, tmp_path):
     assert {entry.path for entry in reports["partial-downloads"].files} == {
         part, identity, orphan_identity,
     }
+
+
+@pytest.mark.parametrize("shared_scan", [False, True])
+def test_atomic_cleanup_preserves_unowned_and_legacy_temps(isolated_home, tmp_path, shared_scan):
+    hs = tmp_path / "hs"
+    scratch = tmp_path / "shared-scratch"
+    roots = [scratch, hs / "Databases" / "NES", isolated_home]
+    owned = []
+    unowned = []
+    for folder in roots:
+        owned.append(_write_bytes(folder / "spindoctor-atomic-abcdefgh.tmp", b"interrupted"))
+        unowned.extend([
+            _write_bytes(folder / "other-app.tmp", b"valuable"),
+            _write_bytes(folder / "tmpabcdefgh.tmp", b"legacy or unrelated"),
+        ])
+    keys = ["stale-atomic-writes"]
+    if shared_scan:
+        keys.append("db-backups")
+    cfg = Config(hyperspin_dir=str(hs), atomic_tmp_dir=str(scratch))
+    report = scan(cfg, keys)["stale-atomic-writes"]
+    assert report.safe
+    assert {entry.path for entry in report.files} == set(owned)
+    result = remove(report.files, dry_run=False)
+    assert result.count_removed == 3
+    assert all(not path.exists() for path in owned)
+    assert all(path.read_bytes() in (b"valuable", b"legacy or unrelated") for path in unowned)

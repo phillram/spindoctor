@@ -326,6 +326,45 @@ def test_restore_uses_selected_backup_not_original_location(isolated_config, tmp
     assert (src / "game.zip").read_bytes() == b"original"
 
 
+@pytest.mark.parametrize("component,subfolder", [
+    ("roms", "Games"),
+    ("databases", "HyperSpin/Databases"),
+    ("media", "HyperSpin/Media"),
+    ("emulators", "Emulators"),
+    ("rocketlauncher", "RocketLauncher"),
+    ("ledblinky", "LEDBlinky"),
+    ("settings", "Settings"),
+])
+def test_snapshot_resolver_uses_selected_backup_root(tmp_path, component, subfolder):
+    selected = tmp_path / "relocated"
+    original = tmp_path / "original" / subfolder
+    assert backup.resolve_snapshot_path(selected, component, str(original)) == selected / subfolder
+    assert backup.resolve_snapshot_path(selected, component) == selected / subfolder
+
+
+def test_snapshot_resolver_preserves_unknown_component_fallback(tmp_path):
+    recorded = tmp_path / "legacy"
+    assert backup.resolve_snapshot_path(tmp_path / "selected", "custom", str(recorded)) == recorded
+    assert backup.resolve_snapshot_path(tmp_path / "selected", "custom") is None
+
+
+def test_restore_reuses_snapshot_resolver(isolated_config, tmp_path, monkeypatch):
+    cfg = _seed_library(tmp_path)
+    root = apply_backup(plan_backup(cfg, tmp_path / "backups", ["roms"]), cfg)
+    selected = tmp_path / "chosen-snapshot"
+    _write_bytes(selected / "game.zip", b"selected")
+    calls = []
+
+    def resolve(backup_root, component, recorded_dest=""):
+        calls.append((backup_root, component))
+        return selected
+
+    monkeypatch.setattr(backup, "resolve_snapshot_path", resolve, raising=False)
+    plan = plan_restore(root)
+    assert calls == [(root, "roms")]
+    assert plan.items[0].src == str(selected)
+
+
 def test_settings_backup_excludes_runtime_lock(isolated_config, tmp_path):
     _write_bytes(backup.CONFIG_DIR / "gui.lock", b"locked")
     _write_bytes(backup.CONFIG_DIR / "config.json", b"{}")

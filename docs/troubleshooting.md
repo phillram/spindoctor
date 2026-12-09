@@ -59,6 +59,7 @@ command-specific; do not delete manifests to silence errors.
 | DS saves are gone after moving from DeSmuME to melonDS | DeSmuME's `.dsv` adds a footer, and melonDS reads `<name>.sav` from its own save folder: [convert them](nintendo-ds.md#saves-from-desmume). |
 | PS2 games on PCSX2 2.x come up small in the middle of the bezel, or RocketLauncher's PCSX2 module waits and errors | The stock module is for PCSX2 1.x, and 2.x's main window is there from the start, only hidden: [wait for the game's window](playstation-2.md#starting-games-from-rocketlauncher). A `.gz` game's first start also builds its index before the window appears. |
 | Atari Jaguar games on BigPEmu open in a small window, or full screen over the bezel | RocketLauncher has no BigPEmu module, and BigPEmu applies a display mode set with `-setcfgprop` only after its window opens: [give the window its place and size](atari-jaguar.md#starting-games-from-rocketlauncher) on the command line. |
+| A game plays in a small window in the middle of the screen, with a small bezel around it (ZiNc games, for one) | With a bezel image, RocketLauncher keeps the emulator in a window, and a module that starts its bezel in `fixResMode` doesn't resize that window: it stays at the emulator's own size, centred, and the bezel is shrunk to fit around it. ZiNc's renderer draws only 640x480. `doctor`'s **Bezel window size** check names the wheels and games. Turn the bezel off (`Bezel_Enabled=false` under `[Bezel]` in `Settings\<System>\RocketLauncher.ini`, or in the game's section of `Game Options.ini`): the ZiNc module then sets `FullScreen = 1` in ZiNc's `renderer.cfg` itself. Or start the games with an emulator RocketLauncher sizes to the bezel (MAME, for the ZiNc games). For another `fixResMode` emulator, set its own window size to the bezel's screen area, the corners in the `.ini` beside the bezel image. |
 | A Naomi game on Flycast stops with "Cannot open" a ROM, BIOS or `.chd`, though it ran on Demul | Flycast knows sets by their name in a recent MAME and checks every file: sets dumped for older Demul builds, and GD-ROM discs not in a folder named after the set, don't load: [Naomi and Atomiswave sets](sega-dreamcast-naomi.md#naomi-and-atomiswave-sets). |
 | 3DS games on Azahar have no Miis to pick from | A new install's Mii list, `CFL_DB.dat`, is empty: [fill it from shared Mii QR codes](nintendo-3ds.md#an-empty-mii-list). |
 | Miis in a 3DS game (Miitopia) have a red "no entry" sign for a head, and Azahar's log says "Mii data file missing" | The console's Mii face data, system title `0004009B00010202`, isn't installed, and an old Citra `00000000.app.romfs` dump alone is ignored: [Mii face data](nintendo-3ds.md#mii-heads-show-a-red-no-entry-sign). |
@@ -273,6 +274,9 @@ not an always-running SpinDoctor service.
 - **Tour changes after a spin, not at video end:** duration was unavailable or
   native joystick safety requires landing-only behavior.
 - **Tour advances after seconds:** no usable video, so `NoVideoSeconds` applies.
+- **Tour advances past a game whose video plays fine elsewhere:** that file
+  already played in this visit under another name ("same video as ..." in the
+  log), so `SkipRepeatVideos` applies; set it to `0` to play every video.
 - **Screen never sleeps:** tour keys reset Windows' idle timer; set
   `TourMaxMinutes`. See [idle tour](idle-tour.md).
 - **Ghost tray icons after exit:** force-killed helpers cannot remove icons.

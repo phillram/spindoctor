@@ -386,6 +386,26 @@ def test_merge_animations_combines_disjoint_labels(input_map_path):
     assert resolved[1]["COIN"] == blue
 
 
+def test_merge_animations_turns_labels_back_off(input_map_path):
+    """A label lit in one frame and dark in every source the next must go
+    dark in the merge: add_frame carries unspecified labels forward, so
+    layering only the sources' non-off colours left it lit for the rest of
+    the animation (race-pattern trails filled the panel instead of
+    chasing)."""
+    controllers = parse_input_map(input_map_path)
+    red, green = (48, 0, 0), (0, 48, 0)
+    anim1 = build_wave(controllers, [["P1B1"], ["P1B2"]], lead_color=red, frames_per_step=1)
+    anim2 = build_wave(controllers, [["COIN"], ["COIN"]], lead_color=green, frames_per_step=1)
+
+    merged = merge_animations(anim1, anim2)
+    resolved = merged._resolved_colors()
+    assert resolved[0]["P1B1"] == red
+    # Frame 1: the wave moved on to P1B2, so P1B1 is dark in both sources.
+    assert resolved[1]["P1B1"] == (0, 0, 0)
+    assert resolved[1]["P1B2"] == red
+    assert resolved[1]["COIN"] == green
+
+
 def test_merge_animations_rejects_mismatched_frame_counts(input_map_path):
     controllers = parse_input_map(input_map_path)
     anim1 = build_wave(controllers, [["P1B1"], ["P1B2"]], lead_color=(48, 0, 0), frames_per_step=1)

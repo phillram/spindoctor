@@ -3,7 +3,8 @@
 Windows-only `toolkit idle-tour` changes consoles while HyperSpin's own idle
 mode spins games. Defaults: leave a console after five games or five minutes;
 open a console after five main-menu selections or five minutes. Skipped wheels
-count but are never opened. Items with no video advance after eight seconds.
+count but are never opened. Items with no video advance after eight seconds,
+and so do videos already shown in this console visit.
 
 ## What it needs
 
@@ -48,6 +49,7 @@ Section `[IdleTour]` in the helper's settings INI, read at tour startup:
 | `Skip` | `Toolkit\|Favorites\|Most Played\|Recently Played` | Pipe-separated main-menu names; missing databases also skipped |
 | `PauseWhile` | Empty | Pipe-separated EXE names that suspend key presses |
 | `NoVideoSeconds` | `8` | Advance video-less items; `0` disables, otherwise at least 2 |
+| `SkipRepeatVideos` | `1` | Advance a video already played since entering this wheel, after `NoVideoSeconds`; `0` plays every video |
 | `KeyHoldMs` | `80` | Hold each synthetic key |
 | `QuietMs` | `1500` | Quiet-log wait after idle-spin landing |
 | `EndMarginMs` | `1500` | Change just before the video's end |
@@ -61,6 +63,13 @@ Other keys are edited in the INI. Restart the tour/HyperSpin to reload.
 The tour reads HyperSpin's live wheel/LEDBlinky log events and MP4/FLV durations,
 honoring video-path redirects. Unknown timing falls back to a quiet idle-spin
 landing. It reads Start/Exit/Down from `[P1 Controls]` and verifies transitions.
+
+A repeated video is the very same file under another game's name (one clip
+copied to many games, or a shared placeholder) or the same game landed on again.
+Files match by size plus a hash of their first and last 64 KB, so different
+videos of one size stay apart. A repeat no longer than `NoVideoSeconds` just
+plays. The list restarts with each wheel, so a shared clip still plays once per
+visit; the tour log names the earlier game ("same video as ...").
 
 It sends no input during games, spins, popups, lost focus or detected real input.
 Exit is sent only inside a console. With native joystick input enabled, it

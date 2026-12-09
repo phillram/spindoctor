@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Optional
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 _log = logging.getLogger(__name__)
 
@@ -62,6 +62,17 @@ MEDIA_EXTENSIONS: dict[str, str] = {
     "trailer":    ".mp4",
     "sound":      ".mp3",
     "theme":      ".zip",
+}
+
+# Ordered discovery formats, shared by imports, audit and detailed inspection.
+# The first extension remains the preferred lookup when several files exist.
+MEDIA_SEARCH_EXTENSIONS: dict[str, tuple[str, ...]] = {
+    **{kind: (".png", ".jpg", ".jpeg", ".gif", ".bmp")
+       for kind in ("wheel", "background", "artwork", "title", "snap", "fade")},
+    **{kind: (".mp4", ".avi", ".flv", ".mkv", ".mov", ".webm")
+       for kind in ("video", "trailer")},
+    "sound": (".mp3", ".wav", ".ogg", ".flac"),
+    "theme": (".zip", ".swf"),
 }
 
 
@@ -431,7 +442,7 @@ def _pick_hls_variant(
     try:
         resp = session.get(master_url, timeout=15)
         resp.raise_for_status()
-        base = master_url.split("?")[0].rsplit("/", 1)[0]
+        base = getattr(resp, "url", None) or master_url
         variants: list[tuple[int, int, str]] = []  # (bandwidth, height, url)
         audio_url: Optional[str] = None
         lines = resp.text.splitlines()
@@ -444,7 +455,7 @@ def _pick_hls_variant(
                     if k.strip() == "URI":
                         raw = v.strip().strip('"')
                         if raw:
-                            audio_url = raw if raw.startswith("http") else f"{base}/{raw}"
+                            audio_url = urljoin(base, raw)
                         break
             elif line.startswith("#EXT-X-STREAM-INF:"):
                 bandwidth = height = 0
@@ -464,9 +475,7 @@ def _pick_hls_variant(
                 while i < len(lines) and (not lines[i].strip() or lines[i].startswith("#")):
                     i += 1
                 if i < len(lines):
-                    uri = lines[i].strip()
-                    if not uri.startswith("http"):
-                        uri = f"{base}/{uri}"
+                    uri = urljoin(base, lines[i].strip())
                     if bandwidth and height:
                         variants.append((bandwidth, height, uri))
             i += 1
@@ -507,7 +516,7 @@ def _download_hls_audio_to_file(
     try:
         resp = session.get(audio_url, timeout=15)
         resp.raise_for_status()
-        base = audio_url.split("?")[0].rsplit("/", 1)[0]
+        base = getattr(resp, "url", None) or audio_url
         lines = resp.text.splitlines()
 
         init_url: Optional[str] = None
@@ -521,10 +530,10 @@ def _download_hls_audio_to_file(
                     if k.strip() == "URI":
                         raw = v.strip().strip('"')
                         if raw:
-                            init_url = raw if raw.startswith("http") else f"{base}/{raw}"
+                            init_url = urljoin(base, raw)
                         break
             elif stripped and not stripped.startswith("#"):
-                uri = stripped if stripped.startswith("http") else f"{base}/{stripped}"
+                uri = urljoin(base, stripped)
                 seg_urls.append(uri)
 
         if not seg_urls:

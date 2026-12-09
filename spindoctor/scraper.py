@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Optional
-from urllib.parse import quote, quote_plus
+from urllib.parse import quote, quote_plus, urljoin
 
 import requests
 
@@ -854,7 +854,7 @@ def _hls_duration(m3u8_url: str, session) -> tuple[Optional[float], dict[int, in
         resp.raise_for_status()
         master = resp.text
 
-        base = m3u8_url.split("?")[0].rsplit("/", 1)[0]
+        base = getattr(resp, "url", None) or m3u8_url
         first_variant_url: Optional[str] = None
         variant_info: list[tuple[int, int]] = []  # (height, bandwidth) for each EXT-X-STREAM-INF
 
@@ -871,14 +871,14 @@ def _hls_duration(m3u8_url: str, session) -> tuple[Optional[float], dict[int, in
                     i += 1
                 if i < len(lines):
                     url = lines[i].strip()
-                    resolved = url if url.startswith("http") else f"{base}/{url}"
+                    resolved = urljoin(base, url)
                     if first_variant_url is None:
                         first_variant_url = resolved
                     if bw_m and res_m:
                         variant_info.append((int(res_m.group(1)), int(bw_m.group(1))))
             elif stripped and not stripped.startswith("#") and first_variant_url is None:
                 # Fallback: plain variant URL with no preceding EXT-X-STREAM-INF.
-                first_variant_url = stripped if stripped.startswith("http") else f"{base}/{stripped}"
+                first_variant_url = urljoin(base, stripped)
             i += 1
 
         if not first_variant_url:
@@ -1142,7 +1142,8 @@ class _FetchWithSearchMixin:
         # result, the cache would return the old answer and the override would
         # never be reached.  Skip both the cache read and write so the forced
         # ID is always tried fresh.
-        has_override = bool(get_game_override(system_name, game_name))
+        overrides = get_game_override(system_name, game_name)
+        has_override = bool(overrides)
 
         if self._cache is not None and not has_override:
             cached = self._cache.get(self.source_name, system_name, game_name)
@@ -1159,6 +1160,11 @@ class _FetchWithSearchMixin:
             direct = self.fetch(game_name, system_name)
         except MetadataError:
             direct = None
+
+        # A forced ID is authoritative even when it fails. Name search must
+        # not silently substitute another game for the user's explicit pick.
+        if overrides.get(f"{self.source_name}_id"):
+            return [direct] if direct else []
 
         if direct and direct.match_score >= threshold:
             results = [direct]
@@ -2634,17 +2640,26 @@ class CombinedMetadataClient(_FetchWithSearchMixin):
         return ss_meta
 
     def search(self, game_name: str, system_name: str) -> "list[GameMetadata]":
+        overrides = get_game_override(system_name, game_name)
         ss_error: Optional[str] = None
         ss_results: list[GameMetadata] = []
         try:
-            ss_results = self._ss.search(game_name, system_name)
+            if overrides.get("screenscraper_id"):
+                forced = self._ss.fetch(game_name, system_name)
+                ss_results = [forced] if forced else []
+            else:
+                ss_results = self._ss.search(game_name, system_name)
         except MetadataError as e:
             ss_error = str(e)
 
         tgdb_error: Optional[str] = None
         tgdb_results: list[GameMetadata] = []
         try:
-            tgdb_results = self._tgdb.search(game_name, system_name)
+            if overrides.get("thegamesdb_id"):
+                forced = self._tgdb.fetch(game_name, system_name)
+                tgdb_results = [forced] if forced else []
+            else:
+                tgdb_results = self._tgdb.search(game_name, system_name)
         except MetadataError as e:
             tgdb_error = str(e)
 
@@ -2656,8 +2671,8 @@ class CombinedMetadataClient(_FetchWithSearchMixin):
                 parts.append(f"TheGamesDB: {tgdb_error}")
             raise MetadataError("; ".join(parts))
 
-        seen_ids = {r.source_id for r in ss_results}
-        return ss_results + [r for r in tgdb_results if r.source_id not in seen_ids]
+        seen_ids = {(r.source, r.source_id) for r in ss_results}
+        return ss_results + [r for r in tgdb_results if (r.source, r.source_id) not in seen_ids]
 
 
 def build_client(

@@ -1,7 +1,7 @@
 # Documentation
 
 Current functionality is documented here; [release history](../CHANGELOG.md)
-and the [historical project review](project-review.md) are dated records.
+is a dated record.
 CLI examples use `spindoctor` (pip); Windows binaries use `spindoctor-cli`.
 
 | Task | Guide |

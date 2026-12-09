@@ -365,3 +365,36 @@ def test_fetch_with_search_does_not_write_cache_when_override_is_set(
 
     # Cache must still be empty — the forced-ID result must not have been stored.
     assert cache.get("screenscraper", "Nintendo DS", "Golden Sun - Dark Dawn (USA)") is None
+
+
+@pytest.mark.parametrize("source,client_class", [
+    ("screenscraper", ScreenScraperClient),
+    ("thegamesdb", TheGamesDBClient),
+])
+def test_failed_forced_id_never_falls_back_to_fuzzy_search(
+    isolated_config, monkeypatch, source, client_class,
+):
+    client = client_class.__new__(client_class)
+    monkeypatch.setattr("spindoctor.scraper.get_game_override",
+                        lambda *args: {f"{source}_id": 42})
+    client.fetch_by_id = lambda _id: None
+    searches = []
+    client.search = lambda *args: searches.append(args) or [
+        GameMetadata(name="Wrong game", match_score=1.0),
+    ]
+
+    assert client.fetch_with_search("Game", "NES") == []
+    assert searches == []
+
+
+def test_combined_search_also_respects_failed_forced_ids(isolated_config, monkeypatch):
+    from spindoctor.scraper import CombinedMetadataClient
+    monkeypatch.setattr("spindoctor.scraper.get_game_override",
+                        lambda *args: {"screenscraper_id": 42, "thegamesdb_id": 99})
+    clients = [ScreenScraperClient.__new__(ScreenScraperClient),
+               TheGamesDBClient.__new__(TheGamesDBClient)]
+    for client in clients:
+        client.fetch_by_id = lambda _id: None
+        client.search = lambda *args: pytest.fail("forced ID must not use name search")
+    combined = CombinedMetadataClient(*clients)
+    assert combined.fetch_with_search("Game", "NES") == []

@@ -393,6 +393,9 @@ def test_save_config_crash_leaves_original_intact(isolated_config, monkeypatch):
         ("Super Nintendo Entertainment System", ".sfc"),
         ("Super Nintendo", ".sfc"),
         ("Nintendo 64", ".z64"),
+        ("Nintendo Game Boy", ".gb"),
+        ("Nintendo Game Boy Color", ".gbc"),
+        ("Nintendo Game Boy Advance", ".gba"),
         # Short aliases keep working.
         ("NES", ".nes"),
         ("SNES", ".sfc"),

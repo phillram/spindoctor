@@ -92,6 +92,9 @@ def _build_layout(tmp_path: Path) -> tuple[Config, Path]:
         pytest.param("Backgrounds/bg.jpg", "background", id="folder-hint-backgrounds"),
         pytest.param("BoxArt/box.png", "artwork", id="folder-hint-boxart"),
         pytest.param("Titles/x.png", "title", id="folder-hint-titles"),
+        pytest.param("Images/Artwork1/x.png", "artwork", id="canonical-artwork"),
+        pytest.param("Images/Artwork2/x.png", "title", id="canonical-title"),
+        pytest.param("Images/Artwork3/x.png", "snap", id="canonical-snap"),
         pytest.param("anything/x.mp4", "video", id="extension-mp4"),
         pytest.param("anything/x.mp3", "sound", id="extension-mp3"),
         pytest.param("anything/x.zip", "theme", id="extension-zip"),
@@ -331,3 +334,92 @@ def test_name_with_an_extra_tag_still_falls_back_to_the_normalized_match(isolate
     cfg, source = _twins_layout(tmp_path, ["Mario (USA)"], ["Mario (Europe) [!]"])
     report = match_to_database(scan_local_media(source), "nes", cfg)
     assert [(m.game_name, m.score) for m in report.matched] == [("Mario (USA)", 1.0)]
+
+
+def test_import_uses_windows_safe_database_name(isolated_config, tmp_path):
+    hs = tmp_path / "hs"
+    _write_db(hs, "nes", ["Metal Gear: VR"])
+    src = tmp_path / "pack"
+    _write_bytes(src / "Wheel" / "Metal Gear VR.png", PNG)
+    cfg = Config(hyperspin_dir=str(hs))
+    report = match_to_database(scan_local_media(src), "nes", cfg)
+    assert report.matched[0].target_path.name == "Metal Gear VR.png"
+    result = import_media(report, cfg)
+    assert result.imported[0][1].read_bytes() == PNG
+
+
+@pytest.mark.parametrize("action", ["copy", "move"])
+def test_relative_import_can_be_undone_from_another_directory(
+    isolated_config, tmp_path, monkeypatch, action,
+):
+    import json
+    cfg, src = _build_layout(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    report = match_to_database(scan_local_media(Path("source")), "nes", cfg, output_dir=Path("stage"))
+    result = import_media(report, cfg, action=action, output_dir=Path("stage"),
+                          manifest_dir=Path("records"))
+    entries = json.loads(result.manifest_path.read_text(encoding="utf-8"))["imports"]
+    assert all(Path(e[k]).is_absolute() for e in entries for k in ("src", "dest"))
+
+    other = tmp_path / "other"
+    unrelated = other / "stage" / "Media" / "nes" / "Images" / "Wheel" / "Mario.png"
+    _write_bytes(unrelated, b"unrelated")
+    monkeypatch.chdir(other)
+    summary = undo_import(result.manifest_path)
+    assert summary["reverted"] == len(result.imported) == 3 and not summary["errors"]
+    assert unrelated.read_bytes() == b"unrelated"
+    assert not (tmp_path / "stage" / "Media" / "nes" / "Images" / "Wheel" / "Mario.png").exists()
+    assert (src / "Wheels" / "Mario.png").read_text(encoding="utf-8") == "mario-wheel"
+
+
+def test_other_extension_is_a_replacement_with_recoverable_overwrite(isolated_config, tmp_path):
+    cfg, src = _build_layout(tmp_path)
+    incoming = src / "Wheels" / "Luigi.jpg"
+    incoming.write_bytes(b"\xff\xd8\xff" + b"\x00" * 40)
+    report = match_to_database(scan_local_media(src), "nes", cfg)
+    replacement = next(m for m in report.replacement if m.local.path == incoming)
+    target = cfg.media_dir / "nes" / "Images" / "Wheel" / "Luigi.png"
+    assert replacement.target_path == target
+    assert all(m.local.path != incoming for m in report.matched)
+    single = media_scan.MediaScanReport(src, replacement=[replacement])
+    assert not import_media(single, cfg).imported
+    result = import_media(single, cfg, overwrite=True, include_replacements=True)
+    assert target.read_bytes() == incoming.read_bytes()
+    assert not target.with_suffix(".jpg").exists()
+    assert undo_import(result.manifest_path)["reverted"] == 1
+    assert target.read_bytes() == PNG + b"existing"
+
+
+@pytest.mark.parametrize("kind,ext,payload", [
+    ("wheel", ".gif", b"GIF89a" + b"\x00" * 40),
+    ("video", ".mov", b"\x00\x00\x00\x20ftyp" + b"\x00" * 40),
+    ("video", ".webm", b"\x1aE\xdf\xa3" + b"\x00" * 40),
+    ("sound", ".flac", b"fLaC" + b"\x00" * 40),
+])
+def test_imported_formats_are_found_by_single_and_bulk_audit(isolated_config, tmp_path, kind, ext, payload):
+    from spindoctor.audit import MediaIndex, check_media
+    cfg, src = _build_layout(tmp_path)
+    incoming = src / kind / f"Mario{ext}"
+    _write_bytes(incoming, payload)
+    report = match_to_database(scan_local_media(incoming.parent), "nes", cfg)
+    assert len(import_media(report, cfg).imported) == 1
+    assert getattr(check_media("Mario", "nes", cfg.media_dir), kind)
+    assert getattr(MediaIndex("nes", cfg.media_dir).check("Mario"), kind)
+
+
+def test_matching_lists_each_slot_folder_once(isolated_config, tmp_path, monkeypatch):
+    cfg, src = _build_layout(tmp_path)
+    files = scan_local_media(src / "Wheels")
+    folder = cfg.media_dir / "nes" / "Images" / "Wheel"
+    original = Path.iterdir
+    visits = []
+
+    def listing(path):
+        if path == folder:
+            visits.append(path)
+        return original(path)
+
+    monkeypatch.setattr(Path, "iterdir", listing)
+    report = match_to_database(files, "nes", cfg)
+    assert len(report.matched) == len(report.replacement) == 1
+    assert visits == [folder]

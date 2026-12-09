@@ -476,6 +476,21 @@ def find_latest_backup(target: Path) -> Optional[Path]:
 # ─── restore ──────────────────────────────────────────────────────────────────
 
 
+def resolve_snapshot_path(
+    backup_root: Path, component: str, recorded_dest: str = "",
+) -> Optional[Path]:
+    """Locate a component in the selected, possibly relocated backup.
+
+    Version 1 stores canonical subfolders for all known components. Only
+    unknown legacy components fall back to their recorded destination.
+    An absent unknown destination is not the current working directory.
+    """
+    spec = COMPONENTS.get(component)
+    if spec is not None:
+        return backup_root / spec.subfolder
+    return Path(recorded_dest) if recorded_dest else None
+
+
 def plan_restore(
     backup_root: Path,
     components: Optional[list[str]] = None,
@@ -507,10 +522,8 @@ def plan_restore(
         if wanted is not None and item.component not in wanted:
             continue
         spec = COMPONENTS.get(item.component)
-        # Version 1 has always stored canonical component subfolders. Resolve
-        # against the selected backup, never an obsolete absolute location.
-        backup_path = backup_root / spec.subfolder if spec is not None else Path(item.dest)
-        if not backup_path.exists():
+        backup_path = resolve_snapshot_path(backup_root, item.component, item.dest)
+        if backup_path is None or not backup_path.exists():
             plan.skipped.append(
                 f"{item.component}: missing in backup ({backup_path})"
             )

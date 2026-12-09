@@ -101,6 +101,12 @@ def _run_schtasks(args: Sequence[str]) -> subprocess.CompletedProcess:
         ["schtasks.exe", *args],
         capture_output=True,
         text=True,
+        # schtasks writes in the console's OEM code page (cp437/cp850), not
+        # the ANSI one text=True defaults to; some OEM bytes (e.g. in German
+        # "Ungültig…") have no cp1252 mapping and would raise
+        # UnicodeDecodeError instead of surfacing the friendly message.
+        encoding="oem",
+        errors="replace",
         check=False,
         # Hide the cmd window — these calls only ever happen on Windows
         # and a flashing console is jarring when the GUI is open.
