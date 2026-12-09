@@ -1995,6 +1995,37 @@ def extract_steam_app_id(value: str) -> Optional[str]:
 
 _STEAM_API = "https://store.steampowered.com/api"
 
+# Where Steam keeps an app's library logo (the transparent title logo the
+# Steam client shows over the library art). ``appdetails`` doesn't name it;
+# most apps keep it as logo.png in their store asset folder, under both the
+# current address and the older CDN one. Newer apps keep their art in hashed
+# folders (``…/apps/<id>/<hash>/header.jpg``) whose logo no store API names,
+# so those get no logo candidate and keep the header banner only.
+_STEAM_LOGO_URLS = (
+    "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{app_id}/logo.png",
+    "https://cdn.cloudflare.steamstatic.com/steam/apps/{app_id}/logo.png",
+)
+
+
+def _steam_logo_urls(app_id: str, header: str = "") -> list[str]:
+    """The addresses Steam's library logo for *app_id* may be at, best first.
+
+    The asset folder of the app's own *header* image comes first (its host
+    and path form, any hashed folder after the app ID left out), so a moved
+    CDN is followed; then the known current and older addresses.
+    """
+    app_id = str(app_id)
+    urls: list[str] = []
+    m = re.match(r"(https?://[^/?#]+/(?:store_item_assets/)?steam/apps/" + re.escape(app_id) + r"/)",
+                 header or "", re.IGNORECASE)
+    if m:
+        urls.append(m.group(1) + "logo.png")
+    for form in _STEAM_LOGO_URLS:
+        url = form.format(app_id=app_id)
+        if url not in urls:
+            urls.append(url)
+    return urls
+
 
 class SteamClient:
     """Steam Store API client for per-game media lookup by App ID.
@@ -2009,7 +2040,9 @@ class SteamClient:
       * ``background``  — same screenshot list as ``snap``; first screenshot used as
                           the per-game background (``Images\\Backgrounds\\``)
       * ``artwork``     — the game's header capsule image (``header_image``)
-      * ``wheel``       — same header image; rectangular banner, not a transparent logo,
+      * ``wheel``       — Steam's transparent library logo (``logo.png``) when the
+                          app has one at a known address, then the same header
+                          image: a rectangular banner, not a transparent logo,
                           but usable as a wheel image when no better source exists.
     """
 
@@ -2020,9 +2053,10 @@ class SteamClient:
     def fetch_by_app_id(self, app_id: str) -> Optional[GameMetadata]:
         """Fetch full game details + media candidates from Steam by App ID.
 
-        Returns a :class:`GameMetadata` with ``video``, ``snap``, and
-        ``artwork`` candidates populated, or ``None`` if the App ID is not
-        found or the request fails.
+        Returns a :class:`GameMetadata` with ``video``, ``snap``,
+        ``artwork`` and ``wheel`` candidates populated (the wheel's first is
+        the app's clear logo when Steam has one, see :meth:`_clear_logo`),
+        or ``None`` if the App ID is not found or the request fails.
         """
         self._limiter.wait()
         params = {
@@ -2052,6 +2086,11 @@ class SteamClient:
 
         meta = _parse_steam(app_id, data)
         if meta is not None:
+            # The clear logo is what a wheel shows; the header banner stays
+            # as the fallback candidate behind it.
+            logo = self._clear_logo(app_id, data.get("header_image") or "")
+            if logo is not None:
+                meta.media_candidates["wheel"] = [logo] + meta.media_candidates.get("wheel", [])
             # Fetch size/duration metadata for video candidates.
             for cand in meta.media_candidates.get("video", []):
                 if cand.format == "m3u8":
@@ -2068,6 +2107,26 @@ class SteamClient:
                     except Exception:
                         pass
         return meta
+
+    def _clear_logo(self, app_id: str, header: str) -> Optional[MediaCandidate]:
+        """Steam's transparent library logo for *app_id*, or None.
+
+        Each address :func:`_steam_logo_urls` gives gets a HEAD request, and
+        the first that answers 200 with a picture is the candidate. A 404 (no
+        logo, or one kept only in a hashed folder) or a failed request moves
+        on to the next address.
+        """
+        for url in _steam_logo_urls(app_id, header):
+            try:
+                r = self._session.head(url, timeout=5, allow_redirects=True)
+            except Exception as exc:
+                _log_http("steam.logo", "HEAD", url, None, None, "", error=exc)
+                continue
+            _log_http("steam.logo", "HEAD", url, None, r.status_code, "")
+            kind = ((getattr(r, "headers", None) or {}).get("Content-Type") or "").lower()
+            if r.status_code == 200 and kind.startswith("image/"):
+                return MediaCandidate(url=url, source_type="clear logo", format="png")
+        return None
 
     def search(self, game_name: str, max_results: int = 8) -> list[dict]:
         """Search the Steam store for matching titles.

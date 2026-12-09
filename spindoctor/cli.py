@@ -7463,7 +7463,9 @@ def fetch_steam_media(system, game, steam_id_raw, types,
 
     Fetches trailer video(s), in-game screenshots, per-game background,
     header artwork, and/or wheel image for a single game using its Steam
-    App ID or store URL.  No Steam account or API key is required.
+    App ID or store URL.  No Steam account or API key is required.  The
+    first wheel candidate is the game's transparent Steam library logo
+    when Steam has one; the header banner follows it.
 
     When index flags (--video-index, --snap-index, --background-index,
     --artwork-index, --wheel-index) are omitted the command runs an
