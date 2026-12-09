@@ -9260,7 +9260,8 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
             if roms_to_add:
                 console.print(f"  Adding [cyan]{len(roms_to_add)}[/cyan] stub entries…")
                 for entry in roms_to_add:
-                    stub = build_stub_entry(entry.rom_name, strip_variants=strip_variants)
+                    stub = build_stub_entry(entry.rom_name, strip_variants=strip_variants,
+                                            system_name=sys_name)
                     if not apply_changes:
                         console.print(
                             f"  [yellow]+[/yellow] {escape(entry.rom_name)} "
@@ -14102,6 +14103,7 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
                 stub = build_stub_entry(
                     rom_name,
                     strip_variants=config.strip_variant_tags_in_display_name,
+                    system_name=system_name,
                 )
                 if not apply_changes:
                     console.print(f"  [yellow]+[/yellow] would add stub: {rom_name}")
@@ -14438,6 +14440,7 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
             stub = build_stub_entry(
                 title,
                 strip_variants=config.strip_variant_tags_in_display_name,
+                keep_case=True,
             )
             db.upsert_game(stub)
             new_titles.append(title)

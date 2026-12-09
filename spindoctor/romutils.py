@@ -145,20 +145,61 @@ def _find_best_normalized_match(
     return None
 
 
-_VARIANT_SEGMENT = re.compile(r'(\([^)]*\)|\[[^\]]*\])')
+_VARIANT_GROUP = re.compile(r'\([^()\[\]]*\)|\[[^()\[\]]*\]')
 _ROMAN = ("II", "III", "IV", "VI", "VII", "VIII", "IX", "XI")
 
 
-def _title_case_base(text: str) -> str:
+def _variant_spans(text: str) -> list[tuple[int, int]]:
+    """``(start, end)`` of each ``(...)`` / ``[...]`` tag in *text*.
+
+    A bracket group is a tag only when it starts the name, follows a space or
+    comes right after another tag (TOSEC's "(1990)(Publisher)"), and holds no
+    other bracket and sits in none.  A bracket glued to a word is part of the
+    title: "Deadliest Dem(o(li)ti)on" has no tag.
+    """
+    spans: list[tuple[int, int]] = []
+    depth = 0
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if ch in "([":
+            m = _VARIANT_GROUP.match(text, i)
+            if m and depth == 0 and (i == 0 or text[i - 1].isspace()
+                                     or (spans and spans[-1][1] == i)):
+                spans.append((i, m.end()))
+                i = m.end()
+                continue
+            depth += 1
+        elif ch in ")]" and depth:
+            depth -= 1
+        i += 1
+    return spans
+
+
+def _split_variants(text: str) -> list[str]:
+    """*text* as ``[title part, tag, title part, …, title part]``."""
+    parts: list[str] = []
+    pos = 0
+    for start, end in _variant_spans(text):
+        parts += [text[pos:start], text[start:end]]
+        pos = end
+    parts.append(text[pos:])
+    return parts
+
+
+def _title_case_base(text: str, keep_case: bool = False) -> str:
     # Raise each word's first letter and keep the rest as the file name has it:
     # str.capitalize() lowered the rest too ("XD" -> "Xd", "WarioWare" ->
     # "Warioware", "Punch-Out!!" -> "Punch-out!!", "G.U." -> "G.u.").
+    # *keep_case* leaves every letter as written ("Hell on Earth", "aVoid").
     words = re.split(r'[\s_]+', text.strip())
     titled = []
     for w in words:
         if not w:
             continue
-        if len(w) <= 3 and w.upper() in _ROMAN:
+        if keep_case:
+            titled.append(w)
+        elif len(w) <= 3 and w.upper() in _ROMAN:
             titled.append(w.upper())
         else:
             titled.append(w[:1].upper() + w[1:])
@@ -208,7 +249,8 @@ def derive_pc_title(
     return path.stem
 
 
-def clean_display_name(rom_name: str, strip_variants: bool = False) -> str:
+def clean_display_name(rom_name: str, strip_variants: bool = False,
+                       keep_case: bool = False) -> str:
     """Return a human-readable display name from a ROM filename.
 
     When ``strip_variants`` is False (default), region/revision/version tags
@@ -217,20 +259,26 @@ def clean_display_name(rom_name: str, strip_variants: bool = False) -> str:
 
     When ``strip_variants`` is True, all variant tags are removed and the
     name is collapsed to its base form (``1942 (Japan)`` → ``1942``).
+
+    Each word's first letter is raised (``street fighter ii`` → ``Street
+    Fighter II``) unless ``keep_case`` is True: a PC game's title comes from
+    its install folder or shortcut, which is written as the title already
+    (``Doom II - Hell on Earth``, ``aVoid``).  A bracket glued to a word is
+    part of the title, never a tag (see :func:`_variant_spans`).
     """
+    parts = _split_variants(rom_name)
     if strip_variants:
         # Drop the tags from the name as written, not from its lower-case,
         # punctuation-free match key, so "Punch-Out!!" and "G.U." survive.
-        return _title_case_base(_VARIANT_SEGMENT.sub(" ", rom_name))
+        return _title_case_base(" ".join(parts[::2]), keep_case)
 
-    parts = _VARIANT_SEGMENT.split(rom_name)
     rebuilt = []
     for i, part in enumerate(parts):
         if i % 2 == 1:
             # Parenthetical/bracket segment — keep verbatim
             rebuilt.append(part)
         else:
-            titled = _title_case_base(part)
+            titled = _title_case_base(part, keep_case)
             if titled:
                 rebuilt.append(titled)
     out = " ".join(s for s in rebuilt if s)
