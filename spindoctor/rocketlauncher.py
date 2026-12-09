@@ -1955,6 +1955,173 @@ def rewrite_pclauncher_application(ini_path: Path, section: str, new_exe: Path) 
     return changed
 
 
+# The per-game keys RocketLauncher's PCLauncher module reads (PCLauncher.ahk
+# 2.2.x), in its own spelling.  RocketLauncher reads them through the Windows
+# profile API, so case doesn't matter on disk.
+PCLAUNCHER_KEYS: tuple[str, ...] = (
+    "Application", "AppWaitExe", "DiscImage", "DXWndGame", "DXWndMaximizeWindow",
+    "ExitMethod", "FadeTitle", "FadeTitleWaitTillActive", "FadeTitleTimeout",
+    "FadeInExitSleep", "HideConsole", "OriginGame", "Parameters",
+    "PostLaunch", "PostLaunchParameters", "PostLaunchSleep",
+    "PostExit", "PostExitParameters", "PostExitSleep",
+    "PreLaunch", "PreLaunchParameters", "PreLaunchMode", "PreLaunchSleep",
+    "SteamID", "WorkingFolder",
+    "BezelTopOffset", "BezelBottomOffset", "BezelLeftOffset", "BezelRightOffset",
+    "BezelFixedResMode", "HideWindowTitleBar", "HideWindowBorder", "HideWindowMenuBar",
+    "HideDecoratorsAfterWindowMove", "HideWindowBorderFirst", "Fullscreen",
+)
+
+# PCLauncher's ExitMethod values (its CloseProcess label).  Anything else, an
+# AppWaitExe method without AppWaitExe, or "WinClose Application" without
+# FadeTitle falls back to its default: close the first window the program
+# opened.
+PCLAUNCHER_EXIT_METHODS: tuple[str, ...] = (
+    "InGame", "Process Close AppWaitExe", "WinClose AppWaitExe",
+    "Process Close Application", "WinClose Application", "Send Alt+F4",
+)
+
+
+def pclauncher_key(name: str) -> Optional[str]:
+    """PCLauncher's spelling of the key *name* (any case), or None."""
+    wanted = name.strip().lower()
+    for key in PCLAUNCHER_KEYS:
+        if key.lower() == wanted:
+            return key
+    return None
+
+
+def pclauncher_exit_method(value: str) -> Optional[str]:
+    """PCLauncher's spelling of the ExitMethod *value* (any case), or None."""
+    wanted = " ".join(value.split()).lower()
+    for method in PCLAUNCHER_EXIT_METHODS:
+        if method.lower() == wanted:
+            return method
+    return None
+
+
+def _ini_section_name(line: str) -> Optional[str]:
+    """The section a ``[name]`` header line opens, as the profile API reads it."""
+    stripped = line.lstrip("\ufeff").strip()
+    if stripped.startswith("[") and "]" in stripped:
+        return stripped[1:stripped.rindex("]")].strip()
+    return None
+
+
+# One ``key = value`` line: (everything up to the value, the key, the value).
+_INI_KEY_LINE = re.compile(r"^(\s*([^=;\[\s][^=]*?)\s*=\s*)(.*?)\s*$")
+
+
+def _ini_key_match(line: str):
+    body = line.rstrip("\r\n").lstrip("\ufeff")
+    if body.lstrip().startswith(";"):
+        return None
+    return _INI_KEY_LINE.match(body)
+
+
+def read_pclauncher_section(text: str, section: str) -> Optional[dict]:
+    """``{key in lower case: value}`` of the first ``[section]`` in *text*.
+
+    A key's first line wins, as RocketLauncher reads it; ``;`` comment lines
+    are skipped.  None when the section isn't there.
+    """
+    found = in_section = False
+    values: dict = {}
+    for line in text.splitlines():
+        name = _ini_section_name(line)
+        if name is not None:
+            if in_section:
+                break
+            in_section = found = name.lower() == section.lower()
+            continue
+        m = _ini_key_match(line) if in_section else None
+        if m:
+            values.setdefault(m.group(2).lower(), m.group(3))
+    return values if found else None
+
+
+def set_pclauncher_keys(
+    text: str,
+    section: str,
+    values: dict[str, Optional[str]],
+) -> tuple[str, list[tuple[str, Optional[str], Optional[str]]]]:
+    """Set or take out keys in ``[section]`` of a PCLauncher INI's *text*.
+
+    *values* maps a key (PCLauncher's spelling) to its new value, or to None
+    to take the key out.  A key that is there changes in its own line, the
+    key as written and the spacing before the value kept; one taken out goes
+    with any later line of it in the section (otherwise RocketLauncher would
+    read that one).  A new key goes after the section's last line, before the
+    blank lines that end it, and a missing section is added at the end of the
+    file.  Every other line, the file's newlines and comments stay as they are.
+
+    Returns ``(new_text, changes)``: ``(key, old, new)`` for each key that
+    changes, old or new None when the key isn't, or won't be, there.
+    """
+    newline = "\r\n" if "\r\n" in text else ("\n" if "\n" in text else "\r\n")
+    lines = text.splitlines(keepends=True)
+    start = end = None          # the section's header line, and the line after it
+    for i, line in enumerate(lines):
+        name = _ini_section_name(line)
+        if name is None:
+            continue
+        if start is not None:
+            end = i
+            break
+        if name.lower() == section.lower():
+            start = i
+    if start is None:
+        add = [(key, value) for key, value in values.items() if value is not None]
+        if not add:
+            return text, []
+        prefix, body = text, text.lstrip("\ufeff")
+        if body and not body.endswith(("\n", "\r")):
+            prefix += newline
+        if body.strip():
+            prefix += newline
+        block = [f"[{section}]"] + [f"{key}={value}" for key, value in add]
+        return prefix + newline.join(block) + newline, [(key, None, value) for key, value in add]
+    if end is None:
+        end = len(lines)
+
+    wanted = {key.lower(): key for key in values}
+    seen: set = set()
+    changes: list = []
+    out = lines[:start + 1]
+    for line in lines[start + 1:end]:
+        m = _ini_key_match(line)
+        lower = m.group(2).lower() if m else None
+        if lower not in wanted:
+            out.append(line)
+            continue
+        key = wanted[lower]
+        new = values[key]
+        if lower in seen:
+            if new is not None:
+                out.append(line)        # RocketLauncher reads only the first
+            continue
+        seen.add(lower)
+        if new is None:
+            changes.append((key, m.group(3), None))
+        elif m.group(3) != new:
+            changes.append((key, m.group(3), new))
+            out.append(m.group(1) + new + line[len(line.rstrip("\r\n")):])
+        else:
+            out.append(line)
+    missing = [(key, value) for key, value in values.items()
+               if key.lower() not in seen and value is not None]
+    if missing:
+        at = len(out)
+        while at > start + 1 and not out[at - 1].strip():
+            at -= 1
+        if not out[at - 1].endswith(("\n", "\r")):
+            out[at - 1] += newline
+        for offset, (key, value) in enumerate(missing):
+            out.insert(at + offset, f"{key}={value}{newline}")
+            changes.append((key, None, value))
+    out.extend(lines[end:])
+    return "".join(out), changes
+
+
 def repath_pclauncher_system_ini(
     system_ini: Path,
     system_name: str,

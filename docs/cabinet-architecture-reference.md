@@ -88,8 +88,8 @@ PCLauncher ROM placeholders use `Rom_Extension=ini`. Distinguish:
 
 PC game settings can be shadowed by stale system-level entries; inspect all
 levels. Filename sanitization does not change the game name expected in a
-module section. `pc-fix-exe`, `pc-rename` and `add-pc-system` serve different
-purposes; see [PC workflows](workflows.md#managing-pc-games).
+module section. `pc-fix-exe`, `pc-set`, `pc-rename` and `add-pc-system` serve
+different purposes; see [PC workflows](workflows.md#managing-pc-games).
 
 Synthetic wheels launch a source game through another RocketLauncher invocation.
 Generated launchers handle a distinct launcher EXE, frontend IPC, `AppWaitExe`
