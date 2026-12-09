@@ -13914,7 +13914,9 @@ SYSTEM_MEDIA_SLOTS = ("wheel", "background", "video")
               help="Use only this scraper (default: provider order from config).")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Commit writes (default: dry-run preview).")
-@click.option("--output-dir", type=click.Path(), default=None)
+@click.option("--output-dir", type=click.Path(), default=None,
+              help="Stage the HyperSpin files (Databases, Media, Settings) in this "
+                   "folder instead of the live HyperSpin folder.")
 def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
                pick_media, source, apply_changes, output_dir):
     """Bootstrap a top-level console end-to-end (e.g. PS3, Dreamcast).
@@ -13947,15 +13949,22 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
     _print_dry_run(apply_changes)
 
     console.print(Panel(f" add-system: {system_name} ", style="bold blue"))
+    if out_base:
+        console.print(f"[dim]Staging under {out_base}, laid out like the HyperSpin folder "
+                      f"(Databases, Media, Settings); nothing is written in the live one.[/dim]")
 
     # 1. Scaffold folders ──────────────────────────────────────────────────────
     rom_dir = Path(config.roms_dir) / system_name
-    db_dir = config.databases_dir / system_name
+    db_base = out_base / "Databases" if out_base else config.databases_dir
+    db_dir = db_base / system_name
 
     console.print("[blue bold]1. Scaffold folders[/blue bold]")
     for d in (rom_dir, db_dir):
         if d.exists():
             console.print(f"  [dim]exists:[/dim] {d}")
+        elif out_base and d == rom_dir:
+            # The games folder is the user's, not part of what is staged.
+            console.print(f"  [yellow]not created while staging:[/yellow] {d}")
         elif not apply_changes:
             console.print(f"  [yellow]would create:[/yellow] {d}")
         else:
@@ -13968,8 +13977,10 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
     else:
         console.print("\n[blue bold]2. Main Menu upsert[/blue bold]")
         if not apply_changes:
-            console.print(f"  [yellow]would add[/yellow] '{system_name}' to "
-                          f"{config.databases_dir / 'Main Menu' / 'Main Menu.xml'}")
+            menu_path = db_base / "Main Menu" / "Main Menu.xml"
+            copy_note = (" [dim](a copy of the live Main Menu)[/dim]"
+                         if out_base and not menu_path.exists() else "")
+            console.print(f"  [yellow]would add[/yellow] '{system_name}' to {menu_path}{copy_note}")
         else:
             path, added = upsert_main_menu_system(system_name, config, out_base)
             if added:
@@ -13980,16 +13991,21 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
         # HyperSpin needs Settings/<system>.ini to open the wheel; without it it
         # reports "Cannot find <system>.ini" on selection.  Idempotent — only
         # writes when absent, so HyperHQ/user customisations are never clobbered.
+        # With --output-dir both go under it when the live folder hasn't got
+        # them (as with the Main Menu); one the live folder has is left alone.
         hs_dir = getattr(config, "hyperspin_dir", None)
         if hs_dir:
-            hs_ini_path = Path(hs_dir) / "Settings" / f"{system_name}.ini"
+            hs_base = Path(hs_dir)
+            hs_ini_path = hs_base / "Settings" / f"{system_name}.ini"
+            if out_base and not hs_ini_path.exists():
+                hs_ini_path = out_base / "Settings" / f"{system_name}.ini"
             if not apply_changes:
                 if hs_ini_path.exists():
                     console.print(f"  [dim]HyperSpin settings exists:[/dim] {hs_ini_path}")
                 else:
                     console.print(f"  [yellow]would write[/yellow] HyperSpin settings: {hs_ini_path}")
             else:
-                written = write_hyperspin_system_ini(system_name, Path(hs_dir))
+                written = write_hyperspin_system_ini(system_name, hs_ini_path.parent.parent)
                 if written is not None:
                     console.print(f"  [green]+[/green] HyperSpin settings: {written}")
                 else:
@@ -13999,14 +14015,20 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
             # Media/<system>/Themes/default.zip for games with no theme of
             # their own.  Install the bundled blank theme when absent so the
             # new console's games render instead of showing a blank screen.
-            default_zip = Path(hs_dir) / "Media" / system_name / "Themes" / "default.zip"
+            theme_base = hs_base
+            default_zip = hs_base / "Media" / system_name / "Themes" / "default.zip"
+            if out_base and not default_zip.exists():
+                theme_base = out_base
+                default_zip = out_base / "Media" / system_name / "Themes" / "default.zip"
             if not apply_changes:
                 if default_zip.exists():
                     console.print(f"  [dim]default theme exists:[/dim] {default_zip}")
                 else:
                     console.print(f"  [yellow]would write[/yellow] default theme: {default_zip}")
             else:
-                status = fill_default_theme(Path(hs_dir), system_name)
+                from .video_box import screen_size as _hs_screen
+                # A staged theme's video box is sized for the live HyperSpin's screen.
+                status = fill_default_theme(theme_base, system_name, screen=_hs_screen(hs_base))
                 if status == "installed":
                     console.print(f"  [green]+[/green] default theme: {default_zip}")
                 elif status == "skipped":
@@ -14172,6 +14194,18 @@ def _propose_pc_titles(
     )
 
 
+def _note_live_stale_inis(live_dir: Path, expected_stems: set) -> None:
+    """While staging, say which live PCLauncher INIs are for games no longer
+    found: only the staged folder is cleaned, so these stay where they are."""
+    stale = sorted(p.name for p in live_dir.glob("*.ini")
+                   if p.stem not in expected_stems) if live_dir.is_dir() else []
+    if stale:
+        console.print(f"  [dim]· {len(stale)} INI(s) in {live_dir} are for games no longer "
+                      f"found; staging leaves them there:[/dim]")
+        for name in stale:
+            console.print(f"    [dim]· {name}[/dim]")
+
+
 @cli.command("add-pc-system")
 @click.argument("system_name", required=False, default="PC Games")
 @click.option("--rename/--no-rename", "rename", default=True,
@@ -14197,7 +14231,10 @@ def _propose_pc_titles(
               help="Use only this scraper (default: provider order from config).")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Commit writes (default: dry-run preview).")
-@click.option("--output-dir", type=click.Path(), default=None)
+@click.option("--output-dir", type=click.Path(), default=None,
+              help="Stage the files in this folder instead of the live ones: "
+                   "HyperSpin's (Databases, Media, Settings) at its top, "
+                   "RocketLauncher's (Modules, Settings) under RocketLauncher\\.")
 @click.option("--verbose", is_flag=True,
               help="Print each game's resolved executable path and per-step "
                    "status (new / existing / removed from DB; INI written / "
@@ -14226,6 +14263,9 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
     config = _checked_cfg()
 
     out_base = Path(output_dir) if output_dir else None
+    # Staged RocketLauncher files get a folder of their own: both trees have
+    # a Settings\<system>.ini, so sharing the top would mix them up.
+    rl_out = out_base / "RocketLauncher" if out_base else None
 
     # 1. Stamp PC overrides ───────────────────────────────────────────────────
     if not apply_changes:
@@ -14235,6 +14275,9 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
             "Re-run with [cyan]--apply[/cyan] to commit."
         )
     console.print(Panel(f" add-pc-system: {system_name} ", style="bold magenta"))
+    if rl_out:
+        console.print(f"[dim]Staging RocketLauncher's files under {rl_out}; "
+                      f"nothing is written in the live RocketLauncher folder.[/dim]")
     console.print("[blue bold]0. PC system overrides[/blue bold]")
     if not apply_changes:
         merged = {**PC_DEFAULT_OVERRIDES, **config.system_overrides.get(system_name, {})}
@@ -14411,15 +14454,19 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
         if not apply_changes:
             if config.rocketlauncher_dir:
                 from .rocketlauncher import _win_safe_stem as _ini_safe
-                _ini_dir = (
+                _live_ini_dir = (
                     Path(config.rocketlauncher_dir) / "Modules" / "PCLauncher" / system_name
                 )
+                _ini_dir = (rl_out / "Modules" / "PCLauncher" / system_name
+                            if rl_out else _live_ini_dir)
                 _expected_stems = {_ini_safe(_t) for _t in by_title}
                 _would_write = []
                 _would_skip = []
                 for _t in sorted(by_title):
                     _ini = _ini_dir / f"{_ini_safe(_t)}.ini"
-                    if _ini.exists() and not overwrite_pclauncher:
+                    # Staged, an INI the live folder has is kept too (as --apply does).
+                    if (_ini.exists() or (_live_ini_dir / _ini.name).exists()) \
+                            and not overwrite_pclauncher:
                         _would_skip.append((_t, _ini))
                     else:
                         _would_write.append((_t, _ini))
@@ -14453,6 +14500,8 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
                     )
                     for _p in _would_delete_ini:
                         console.print(f"    [red]✕[/red] {_p}")
+                if rl_out:
+                    _note_live_stale_inis(_live_ini_dir, _expected_stems)
             else:
                 console.print(
                     f"  [yellow]would write {len(by_title)} INI(s)[/yellow]"
@@ -14471,10 +14520,15 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
             except Exception:  # noqa: BLE001
                 pass
             try:
+                _live_module_dir = (
+                    Path(config.rocketlauncher_dir) / "Modules" / "PCLauncher" / system_name
+                    if rl_out and config.rocketlauncher_dir else None
+                )
                 module_dir, written, skipped = generate_pclauncher_inis(
-                    system_name, by_title, config, out_base,
+                    system_name, by_title, config, rl_out,
                     overwrite=overwrite_pclauncher,
                     title_to_section=_add_title_to_section or None,
+                    keep_dir=_live_module_dir,
                 )
             except ValueError as e:
                 err_console.print(f"  [red]{e}[/red]")
@@ -14503,13 +14557,13 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
                         console.print(f"  [red]-[/red] deleted stale INI: {_stale_ini.name}")
                     except OSError as _e:
                         err_console.print(f"  [red]could not delete {_stale_ini}: {_e}[/red]")
+                if _live_module_dir is not None:
+                    _note_live_stale_inis(_live_module_dir, _expected_ini_stems)
 
     # 5. RocketLauncher system settings ─────────────────────────────────────
     if not no_pclauncher:
-        _rl_dir = (
-            Path(output_dir) if output_dir
-            else (Path(config.rocketlauncher_dir) if config.rocketlauncher_dir else None)
-        )
+        _live_rl = Path(config.rocketlauncher_dir) if config.rocketlauncher_dir else None
+        _rl_dir = rl_out or _live_rl
         if _rl_dir:
             _folder_ini = _rl_dir / "Settings" / system_name / "Emulators.ini"
             _flat_ini = _rl_dir / "Settings" / f"{system_name}.ini"
@@ -14525,7 +14579,9 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
             else:
                 from .rocketlauncher import generate_synthetic_system_ini as _gen_rl_sys_ini
                 try:
-                    _gen_rl_sys_ini(system_name, _rl_dir)
+                    # Rom_Path names the live PCLauncher folder, where staged
+                    # INIs end up once copied in.
+                    _gen_rl_sys_ini(system_name, _rl_dir, rom_path_root=_live_rl)
                     console.print(f"  [green]+[/green] wrote {_folder_ini}")
                     console.print(f"  [green]+[/green] wrote {_flat_ini}")
                 except Exception as _e:  # noqa: BLE001
