@@ -465,6 +465,15 @@ Arguments: `SYSTEM_NAME`.
 Options: `--no-pclauncher`, `--overwrite-pclauncher`, `--no-interactive`, `--apply`, `--verbose`, `--help`.
 
 
+## `pc-set`
+
+Set PCLauncher keys (Parameters, ExitMethod, …) in games' launch INIs.
+
+Arguments: `SYSTEM_NAME`, `GAME`.
+
+Options: `--set`, `--from-csv`, `--apply`, `--output-dir`, `--help`.
+
+
 ## `preview`
 
 Generate visual previews of a system's wheels / themes / media.

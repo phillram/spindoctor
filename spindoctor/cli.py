@@ -14976,6 +14976,346 @@ def pc_fix_exe(system_name, game, exe_path, list_candidates, apply_changes):
             console.print(w)
 
 
+# ─── pc-set ───────────────────────────────────────────────────────────────────
+
+def _pc_program_folder(application: str) -> Optional[str]:
+    """The folder of a PCLauncher ``Application`` that names a program file.
+
+    None for a URL, a Steam link (PCLauncher takes any value starting "ste"
+    for one) or a bare file name.
+    """
+    from pathlib import PureWindowsPath
+
+    value = application.strip().strip('"').strip()
+    if not value or "://" in value or value.lower().startswith(("http", "ste")):
+        return None
+    windows = "\\" in value or re.match(r"^[A-Za-z]:", value)
+    parent = str((PureWindowsPath(value) if windows else Path(value)).parent)
+    return None if parent in ("", ".") else parent
+
+
+def _pc_program_name(application: str) -> str:
+    from pathlib import PureWindowsPath
+
+    value = application.strip().strip('"').strip()
+    return (PureWindowsPath(value) if "\\" in value else Path(value)).name
+
+
+def _pc_set_warnings(section: dict) -> list[str]:
+    """What would keep PCLauncher from using a game's section as meant.
+
+    *section* is the game's section after the change, keys in lower case.
+    """
+    from .rocketlauncher import pclauncher_exit_method
+
+    out: list[str] = []
+    app = (section.get("application") or "").strip()
+    if not app and not (section.get("steamid") or "").strip():
+        out.append("no Application (or SteamID): PCLauncher has no program to start for this game")
+    method = (section.get("exitmethod") or "").strip()
+    default = "so PCLauncher closes the first window the program opened instead"
+    if method:
+        canon = pclauncher_exit_method(method)
+        if canon is None:
+            out.append(f"ExitMethod {method!r} isn't one PCLauncher knows, {default}")
+        elif canon.endswith("AppWaitExe") and not (section.get("appwaitexe") or "").strip():
+            out.append(f"ExitMethod {canon} needs AppWaitExe, {default}")
+        elif canon == "WinClose Application" and not (section.get("fadetitle") or "").strip():
+            out.append(f"ExitMethod {canon} needs FadeTitle, {default}")
+    folder = _pc_program_folder(app) if app else None
+    work = (section.get("workingfolder") or "").strip().strip('"')
+
+    def _norm(p: str) -> str:
+        return p.replace("/", "\\").rstrip("\\").lower()
+
+    if folder and work and _norm(folder) != _norm(work):
+        name = _pc_program_name(app)
+        if (Path(work) / name).is_file():
+            out.append(f"WorkingFolder holds its own {name}: RocketLauncher starts that copy, "
+                       f"not {app}")
+        else:
+            out.append(f"WorkingFolder doesn't hold {name}: RocketLauncher starts the program by its "
+                       "file name from WorkingFolder, so the game would stop at AutoHotkey's "
+                       "\"Failed attempt to launch program or document\"")
+    return out
+
+
+def _read_pc_set_csv(path: Path, problems: list) -> list:
+    """``[(line, game, {PCLauncher key: value})]`` from a pc-set CSV.
+
+    The first line names the columns: ``game`` and PCLauncher keys.  Empty
+    cells are left out, so they leave the key as it is.  Comma, tab or
+    semicolon separated; UTF-8 (with or without BOM), else Windows-1252.
+    """
+    from .rocketlauncher import pclauncher_key
+
+    data = path.read_bytes()
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode("cp1252", errors="replace")
+    lines = text.splitlines(keepends=True)
+    first = lines[0] if lines else ""
+    delimiter = ","
+    if "," not in first:
+        delimiter = "\t" if "\t" in first else (";" if ";" in first else ",")
+    reader = csv.reader(lines, delimiter=delimiter)
+    header = [h.strip() for h in next(reader, [])]
+    game_col = next((i for i, h in enumerate(header) if h.lower() == "game"), None)
+    if game_col is None:
+        problems.append(f"{path.name}: the first line has no 'game' column")
+        return []
+    columns: dict[int, str] = {}
+    for i, name in enumerate(header):
+        if i == game_col or not name:
+            continue
+        key = pclauncher_key(name)
+        if key is None:
+            problems.append(f"{path.name}: column {name!r} isn't a PCLauncher key")
+        elif key in columns.values():
+            problems.append(f"{path.name}: column {key} is there twice")
+        else:
+            columns[i] = key
+    if not columns and not problems:
+        problems.append(f"{path.name}: the first line names no PCLauncher key beside 'game'")
+    rows: list = []
+    for row in reader:
+        line = reader.line_num
+        if not any(cell.strip() for cell in row):
+            continue
+        if any(cell.strip() for i, cell in enumerate(row)
+               if i != game_col and i not in columns):
+            problems.append(f"{path.name} line {line}: a value under a column with no key name")
+        game = row[game_col].strip() if game_col < len(row) else ""
+        if not game:
+            problems.append(f"{path.name} line {line}: no game name")
+            continue
+        values = {key: row[i].strip() for i, key in columns.items()
+                  if i < len(row) and row[i].strip()}
+        if values:
+            rows.append((line, game, values))
+    return rows
+
+
+@cli.command("pc-set")
+@click.argument("system_name")
+@click.argument("game", required=False)
+@click.option("--set", "settings", multiple=True, metavar="KEY=VALUE",
+              help="A PCLauncher key for GAME, e.g. \"ExitMethod=Process Close Application\" "
+                   "(repeatable). KEY= with nothing after it takes the key out.")
+@click.option("--from-csv", "csv_file", type=click.Path(exists=True, dir_okay=False), default=None,
+              help="A CSV whose first line names a 'game' column and one column per PCLauncher "
+                   "key. An empty cell leaves that key as it is.")
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="Write the INIs (default: preview only).")
+@click.option("--output-dir", type=click.Path(file_okay=False), default=None,
+              help="Write the changed INIs under this folder (Modules\\PCLauncher\\...), "
+                   "starting from the copy already there, else the live INI.")
+def pc_set(system_name, game, settings, csv_file, apply_changes, output_dir):
+    """Set PCLauncher keys (Parameters, ExitMethod, …) in games' launch INIs.
+
+    \b
+    PCLauncher reads each game's Application, Parameters, WorkingFolder,
+    ExitMethod, AppWaitExe, FadeTitle and its other keys from the game's
+    [<name>] section: Modules\\PCLauncher\\<System>\\<game>.ini (or
+    Modules\\PCLauncher\\<System>.ini).  A key there changes in its line, a
+    new one goes at the end of the section, and the rest of the file stays
+    as it is.  Setting Application also sets WorkingFolder to the program's
+    folder, unless you set WorkingFolder too.  A game that is neither on
+    the wheel nor in an INI is skipped (exit code 1).
+
+    \b
+    Examples:
+      spindoctor pc-set Doom "Doom II" --set "Parameters=-iwad DOOM2.WAD -file mod.wad"
+      spindoctor pc-set Doom "Doom II" --set "ExitMethod=Process Close Application" --apply
+      spindoctor pc-set Doom "Doom II" --set FadeTitle=          # take FadeTitle out
+      spindoctor pc-set Doom --from-csv doom-launch.csv --apply
+    """
+    from difflib import get_close_matches
+    from ._text import read_windows_text_with_encoding as _read_windows_text_with_encoding
+    from .rocketlauncher import (
+        PCLAUNCHER_EXIT_METHODS,
+        PCLAUNCHER_KEYS,
+        _win_safe_stem,
+        pclauncher_exit_method,
+        pclauncher_key,
+        read_pclauncher_section,
+        set_pclauncher_keys,
+    )
+
+    if csv_file and (game or settings):
+        raise click.UsageError("Use either --from-csv, or GAME with --set, not both.")
+    if not csv_file and not (game and settings):
+        raise click.UsageError("Give GAME and at least one --set KEY=VALUE, or --from-csv FILE.")
+
+    problems: list[str] = []
+
+    def _check_value(key: str, value: str, where: str) -> Optional[str]:
+        if "\n" in value or "\r" in value:
+            problems.append(f"{where}: an INI value can't hold a line break")
+            return None
+        if key == "ExitMethod":
+            method = pclauncher_exit_method(value)
+            if method is None:
+                problems.append(f"{where}: ExitMethod {value!r} isn't one PCLauncher knows "
+                                f"({', '.join(PCLAUNCHER_EXIT_METHODS)})")
+            return method
+        return value
+
+    jobs: list[tuple[str, dict]] = []
+    if csv_file:
+        for line, name, cells in _read_pc_set_csv(Path(csv_file), problems):
+            values = {}
+            for key, value in cells.items():
+                checked = _check_value(key, value, f"{Path(csv_file).name} line {line}")
+                if checked is not None:
+                    values[key] = checked
+            jobs.append((name, values))
+    else:
+        lowered = {k.lower(): k for k in PCLAUNCHER_KEYS}
+        values = {}
+        for item in settings:
+            if "=" not in item:
+                problems.append(f"--set {item!r}: write it as KEY=VALUE (KEY= takes the key out)")
+                continue
+            name, value = item.split("=", 1)
+            key = pclauncher_key(name)
+            if key is None:
+                near = get_close_matches(name.strip().lower(), list(lowered), n=1)
+                hint = f" (did you mean {lowered[near[0]]}?)" if near else ""
+                problems.append(f"--set {item!r}: {name.strip()!r} isn't a PCLauncher key{hint}")
+                continue
+            if key in values:
+                problems.append(f"--set: {key} is given twice")
+                continue
+            value = value.strip()
+            if not value:
+                values[key] = None
+                continue
+            checked = _check_value(key, value, f"--set {key}")
+            if checked is not None:
+                values[key] = checked
+        jobs.append((game, values))
+    if problems:
+        for problem in problems:
+            err_console.print(f"[red]{escape(problem)}[/red]")
+        sys.exit(1)
+
+    config = _checked_cfg()
+    if not config.rocketlauncher_dir:
+        err_console.print("[red]rocketlauncher_dir not configured.[/red]")
+        sys.exit(1)
+    rl_base = Path(config.rocketlauncher_dir)
+    stage = Path(output_dir) if output_dir else None
+    module_dir = rl_base / "Modules" / "PCLauncher"
+
+    try:
+        db_names = list(load_database(system_name, config.databases_dir).games().keys())
+    except Exception:  # noqa: BLE001
+        db_names = []
+    exact = set(db_names)
+    by_lower: dict[str, str] = {}
+    by_stem: dict[str, str] = {}
+    for dbname in db_names:
+        by_lower.setdefault(dbname.lower(), dbname)
+        by_stem.setdefault(_win_safe_stem(dbname).lower(), dbname)
+
+    def _staged(path: Path) -> Path:
+        return stage / path.relative_to(rl_base) if stage else path
+
+    def _exists(path: Path) -> bool:
+        return path.exists() or (stage is not None and _staged(path).exists())
+
+    files: dict[Path, dict] = {}
+
+    def _load(path: Path) -> dict:
+        if path not in files:
+            source = _staged(path) if stage and _staged(path).exists() else path
+            text, encoding = (_read_windows_text_with_encoding(source)
+                              if source.exists() else ("", "utf-8"))
+            files[path] = {"text": text, "original": text, "encoding": encoding}
+        return files[path]
+
+    _print_dry_run(apply_changes)
+    console.print(Panel(f" pc-set: [cyan]{escape(system_name)}[/cyan] ", style="bold magenta"))
+    changed = unchanged = 0
+    skipped: list[str] = []
+    for name, values in jobs:
+        dbname = (name if name in exact else
+                  by_lower.get(name.lower()) or by_stem.get(_win_safe_stem(name).lower()))
+        section = dbname or name
+        per_game = module_dir / system_name / f"{_win_safe_stem(section)}.ini"
+        system_ini = module_dir / f"{system_name}.ini"
+        ini = per_game if _exists(per_game) or not _exists(system_ini) else system_ini
+        try:
+            entry = _load(ini)
+        except (OSError, UnicodeDecodeError) as exc:
+            console.print(f"  [red]{escape(section)}: skipped, can't read {escape(str(ini))}: "
+                          f"{escape(str(exc))}[/red]")
+            skipped.append(name)
+            continue
+        if dbname is None and read_pclauncher_section(entry["text"], section) is None:
+            console.print("  [red]" + escape(
+                f"{name}: skipped, it isn't on the {system_name} wheel and no "
+                f"PCLauncher INI has a [{name}] section") + "[/red]")
+            skipped.append(name)
+            continue
+        values = dict(values)
+        if values.get("Application") and "WorkingFolder" not in values:
+            folder = _pc_program_folder(values["Application"])
+            if folder:
+                ordered: dict = {}
+                for key, value in values.items():
+                    ordered[key] = value
+                    if key == "Application":
+                        ordered["WorkingFolder"] = folder
+                values = ordered
+        new_text, changes = set_pclauncher_keys(entry["text"], section, values)
+        try:
+            new_text.encode(entry["encoding"], errors="surrogateescape")
+        except UnicodeEncodeError:
+            console.print(f"  [red]{escape(section)}: skipped, {escape(str(ini))} is "
+                          f"{entry['encoding']} and can't hold these values[/red]")
+            skipped.append(name)
+            continue
+        if not changes:
+            unchanged += 1
+            console.print(f"  [dim]{escape(section)}: already as asked[/dim]")
+            continue
+        entry["text"] = new_text
+        changed += 1
+        console.print(f"  [bold]{escape(section)}[/bold]  [dim]{escape(str(_staged(ini)))}[/dim]")
+        for key, old, new in changes:
+            before = "(not set)" if old is None else (old or "(empty)")
+            after = "(taken out)" if new is None else (new or "(empty)")
+            console.print(f"    {key}: [dim]{escape(before)}[/dim] → [green]{escape(after)}[/green]")
+        for warning in _pc_set_warnings(read_pclauncher_section(new_text, section) or {}):
+            console.print(f"    [yellow]![/yellow] {escape(warning)}")
+
+    to_write = [(path, e) for path, e in files.items() if e["text"] != e["original"]]
+    backed_up = 0
+    if apply_changes:
+        for path, e in to_write:
+            dest = _staged(path)
+            if stage is None and path.exists() and config.backup_before_modify:
+                _generate_config_backup(path, config)
+                backed_up += 1
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_bytes(dest, e["text"].encode(e["encoding"], errors="surrogateescape"))
+    verb = ("would change" if not apply_changes else "staged" if stage else "changed")
+    console.print(
+        f"\n{changed} game(s) {verb} in {len(to_write)} INI file(s), "
+        f"{unchanged} already as asked, {len(skipped)} skipped."
+    )
+    if apply_changes and backed_up:
+        console.print(f"[dim]Backed up {backed_up} INI(s) first (backup_before_modify).[/dim]")
+    if apply_changes and stage and to_write:
+        console.print(f"[dim]The live INIs are unchanged; the new ones are under "
+                      f"{escape(str(stage / 'Modules' / 'PCLauncher'))}.[/dim]")
+    if skipped:
+        sys.exit(1)
+
+
 # ─── repath-system ────────────────────────────────────────────────────────────
 
 @cli.command("repath-system")
