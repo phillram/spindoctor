@@ -5914,7 +5914,9 @@ def toolkit_idle_tour(settings_path, self_test):
     Video lengths come from the .mp4 and .flv files; when one can't be read it
     changes right after the next idle spin lands. On a game or console with
     no video, where HyperSpin would wait its whole idle Time, it presses Down
-    after 8 seconds (NoVideoSeconds). It knows where HyperSpin is from HyperSpin's
+    after 8 seconds (NoVideoSeconds), and so it does on a video that has
+    already played in this wheel: the same file under another game's name, or
+    the same game again (SkipRepeatVideos). It knows where HyperSpin is from HyperSpin's
     log.txt, which shows the selections and idle spins only while [LEDBlinky]
     Active=true. It presses only while a video plays with nothing logged since
     it began, or right after an idle spin lands, never presses Exit on the
@@ -5956,11 +5958,15 @@ def toolkit_idle_tour(settings_path, self_test):
 @click.option("--no-video-seconds", type=click.FloatRange(0, 3600), default=None,
               help="Seconds on a game or console with no video before it presses Down to the "
                    "next one (0 = wait for HyperSpin's idle Time).")
+@click.option("--skip-repeat-videos/--play-repeat-videos", default=None,
+              help="Step past a video that has already played in this wheel (the same file "
+                   "under another game's name, or the same game again) after the no-video "
+                   "seconds, or play every video to its end (SkipRepeatVideos=1 / 0).")
 @click.option("--skip", default=None,
               help='Main-menu consoles it never opens, separated by | ("" for none).')
 def toolkit_idle_tour_settings(settings_path, enabled, games_per_console, console_minutes,
                                consoles_on_main_menu, main_menu_minutes, tour_max_minutes,
-                               no_video_seconds, skip):
+                               no_video_seconds, skip_repeat_videos, skip):
     """Show or change the idle tour's settings.
 
     \b
@@ -5989,7 +5995,8 @@ def toolkit_idle_tour_settings(settings_path, enabled, games_per_console, consol
         ("enabled", enabled), ("games_per_console", games_per_console),
         ("console_minutes", console_minutes), ("consoles_on_main_menu", consoles_on_main_menu),
         ("main_menu_minutes", main_menu_minutes), ("tour_max_minutes", tour_max_minutes),
-        ("no_video_seconds", no_video_seconds), ("skip", skip)) if value is not None}
+        ("no_video_seconds", no_video_seconds), ("skip_repeat_videos", skip_repeat_videos),
+        ("skip", skip)) if value is not None}
     console.print(f"Idle tour settings: [cyan]{escape(str(path))}[/cyan]", highlight=False)
     if changes:
         try:
