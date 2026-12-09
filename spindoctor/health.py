@@ -1295,7 +1295,8 @@ def check_pclauncher_ini_text(config: Config) -> Check:
 # emulated Steam DLLs, steam_api.dll above all), and so is a runtime the game
 # expects Windows to have (OpenAL, Games for Windows Live's xlive.dll).  A
 # WorkingFolder that doesn't hold the program stops the launch earlier, with
-# AutoHotkey's "Failed attempt to launch program or document".
+# AutoHotkey's "Failed attempt to launch program or document", and one that
+# holds another file of the program's name starts that file instead.
 
 _PCLAUNCHER_MODULE = "pclauncher.ahk"
 
@@ -1583,6 +1584,17 @@ def _bare_file_name(value: str) -> bool:
     return not pw.drive and not pw.root and len(pw.parts) == 1
 
 
+def _same_folder(a: Path, b: Path) -> bool:
+    """Whether *a* and *b* name one folder: the same path ignoring case, else
+    the same folder on disk (a short 8.3 name, a junction, a symbolic link)."""
+    if os.path.normcase(str(a)) == os.path.normcase(str(b)):
+        return True
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
 def _on_unmounted_drive(value: str, look: _RomLookup) -> bool:
     """Whether *value* is on a drive that can't be listed now: one with no
     disc in it, or a virtual drive letter that exists only while mounted."""
@@ -1618,6 +1630,7 @@ def _wheel_pc_programs(
     uninstallers: list[_PcProgram] = []
     absent: list[_PcProgram] = []
     misplaced: list[tuple[_PcProgram, str, Path, Optional[Path]]] = []  # (program, WorkingFolder, folder, its INI)
+    elsewhere: list[tuple[_PcProgram, Path, Optional[Path]]] = []  # (program, its Application, WorkingFolder's INI)
     other = 0           # Steam / URL / script (.ahk, .bat): no import table to read
     on_disc = 0         # on a DiscImage that is only there once PCLauncher mounts it
     unity = 0
@@ -1682,6 +1695,10 @@ def _wheel_pc_programs(
                 lst = look.listing(work)
                 there = lst[0].get(full.name.lower()) if lst is not None else None
                 if there is not None:
+                    if not _same_folder(full.parent, work):
+                        # Another file of that name (a game that ships its own
+                        # copy of the engine): it starts, not Application.
+                        elsewhere.append((program, full, setting["WorkingFolder"][1]))
                     program.path = full = work / there
                 elif not look.exists(look.rl_dir / full.name) and not (
                         search is not None and search.on_search_path(full.name)):
@@ -1719,6 +1736,18 @@ def _wheel_pc_programs(
             fix=(f"Set WorkingFolder={p.path.parent} under [{p.game}] in {ini}, or remove the line (the "
                  "program then starts in its own folder). A game that must start somewhere else needs a "
                  "launcher (.bat) in that folder"),
+        ))
+    if elsewhere:
+        p, app, ini = elsewhere[0]
+        node.children.append(Check(
+            name="Other copy in start folder", status=Status.WARN,
+            detail=(f"{len(elsewhere)} game(s) start another copy of their program: PCLauncher starts the "
+                    "program by its file name inside WorkingFolder, and WorkingFolder holds another file of "
+                    "that name, so RocketLauncher starts that one, not Application (with its own settings and "
+                    "DLLs): " + _some([f"{g.game}: {g.path} starts, not {a}" for g, a, _i in elsewhere], 5)),
+            fix=(f"Set WorkingFolder={app.parent} under [{p.game}] in {ini}, or remove the line (the program "
+                 f"then starts in its own folder). If the {p.path.name} in WorkingFolder is the one to start, "
+                 "point Application at it instead"),
         ))
     missing = [p for p in programs if p.missing]
     if missing:
@@ -1812,6 +1841,9 @@ def check_pc_game_programs(config: Config) -> Check:
       AutoHotkey stops the module with "Failed attempt to launch program or
       document" (a copy found by its bare name in the RocketLauncher folder,
       Windows' folders or ``PATH`` would start instead, so that isn't flagged);
+    * an ``Application`` whose ``WorkingFolder`` holds another file of the
+      same name is a WARN: that copy is the one RocketLauncher starts (a game
+      that ships its own copy of the engine), so it is the one read below;
     * a DLL that is nowhere is a FAIL: Windows ends the program at once
       (0xC0000135) with a "System Error" box, which can open behind the
       frontend;
