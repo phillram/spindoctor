@@ -9186,6 +9186,22 @@ def _gen_undo_games(systems, games, apply_changes) -> None:
 
 # ─── update-db ────────────────────────────────────────────────────────────────
 
+def _warn_zero_names(system: str, names) -> None:
+    """Warn about game names RocketLauncher can't start (update-db, add-system,
+    add-pc-system): AutoHotkey reads them as the number 0 ("0x0", "00",
+    "0.0"), so RocketLauncher stops with "No romName/dbName was supplied"."""
+    from ._ahk import ahk_reads_as_zero, zero_name_suggestion
+
+    for name in sorted({n for n in names if ahk_reads_as_zero(n)}, key=str.casefold):
+        console.print(
+            f'  [yellow]! "{escape(name)}": RocketLauncher can\'t start a game by this name.[/yellow] '
+            'AutoHotkey reads it as the number 0, so RocketLauncher stops with "No romName/dbName '
+            f'was supplied". Rename it (file and database name), e.g. to '
+            f'"{escape(zero_name_suggestion(name, system))}", and keep "{escape(name.strip())}" '
+            "as its description, which the wheel shows."
+        )
+
+
 @cli.command("update-db")
 @_system_options
 @click.option("--game", "-g", "games", multiple=True,
@@ -9269,6 +9285,7 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
                     else:
                         db.upsert_game(stub)
                     added += 1
+                _warn_zero_names(sys_name, (e.rom_name for e in roms_to_add))
 
         if remove_orphans:
             orphans = [
@@ -14086,6 +14103,7 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
                 else:
                     db.upsert_game(stub)
                 new_count += 1
+            _warn_zero_names(system_name, (r for r in roms if r not in existing))
             if apply_changes and new_count:
                 saved = _save_system_db(db, config, system_name, out_base)
                 console.print(f"  [green]+[/green] {new_count} stub(s) → {saved}")
@@ -14328,6 +14346,7 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
         return
 
     console.print(f"  [green]+[/green] {len(by_title)} title(s) accepted")
+    _warn_zero_names(system_name, by_title)
 
     # Verbose: resolve executables + diff against current DB before any writes.
     if verbose:
