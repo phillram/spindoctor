@@ -4982,6 +4982,48 @@ def test_global_ignore_accepts_a_typed_game_name(monkeypatch):
         app.root.destroy()
 
 
+@pytest.mark.parametrize("label,wheel", [
+    (None, "own"),
+    ("Game's own wheel", "own"),
+    ("Favorites wheel", "favorites"),
+    ("Both", "both"),
+])
+def test_fav_add_sends_the_picked_wheel(monkeypatch, label, wheel):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        assert app._fav_wheel_var.get() == "Game's own wheel"
+        if label is not None:
+            app._fav_wheel_var.set(label)
+        app._fav_system_var.set("Doom")
+        app._fav_rom_var.set("Doom II")
+        run = Mock()
+        monkeypatch.setattr(app, "_run_cli", run)
+        app._fav_add()
+        run.assert_called_once_with(
+            "spindoctor", ["fav", "add", "Doom", "Doom II", "--wheel", wheel])
+    finally:
+        app.root.destroy()
+
+
+def test_fav_remove_takes_the_game_off_both_lists(monkeypatch):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._fav_wheel_var.set("Favorites wheel")
+        app._fav_system_var.set("Doom")
+        app._fav_rom_var.set("Doom II")
+        asks = []
+        monkeypatch.setattr(app.messagebox, "askyesno",
+                            lambda title, msg: asks.append(msg) or True)
+        run = Mock()
+        monkeypatch.setattr(app, "_run_cli", run)
+        app._fav_remove()
+        assert "Doom wheel's favorites" in asks[0]
+        run.assert_called_once_with(
+            "spindoctor", ["fav", "remove", "Doom", "Doom II", "--wheel", "both"])
+    finally:
+        app.root.destroy()
+
+
 @pytest.mark.parametrize("background", [gui._DARK_BG, gui._DARK_BG_RAISE, gui._DARK_BG_INPUT])
 def test_secondary_text_has_readable_contrast(background):
     def luminance(color):
