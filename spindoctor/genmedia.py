@@ -738,17 +738,47 @@ Progress = Callable[[int, int, str], None]
 LETTER_SIZES = ("even", "each")
 
 
+def kept_letter(state: WheelState, jobs: Iterable[DrawJob] = ()) -> tuple[Optional[float], int]:
+    """``(letter size, titles)`` of the titles SpinDoctor drew for *state*'s
+    wheel that stay on it, leaving out those *jobs* make again: the size most
+    of them were drawn with (:func:`titleart.drawn_letter`), which the
+    wheel's new titles get so they look alike, and how many stay.
+
+    The size is None when no drawn title stays (the wheel's first titles, or
+    a batch that draws them all again: it works out a size of its own, which
+    its pictures then keep) or none says its size (drawn by a SpinDoctor
+    that didn't keep it)."""
+    again = {j.game.name for j in jobs if j.game.system.lower() == state.system.lower()}
+    sizes: dict[float, int] = {}
+    stay = 0
+    for game in state.games:
+        if game.wheel != "drawn" or game.name in again:
+            continue
+        stay += 1
+        letter = titleart.drawn_letter(state.wheel_dir / (game.stem + ".png"))
+        if letter is not None:
+            sizes[letter] = sizes.get(letter, 0) + 1
+    return (max(sizes, key=sizes.__getitem__) if sizes else None), stay
+
+
 def make_wheel_pictures(stage: Stage, jobs: list[DrawJob], *, style: str = titleart.DEFAULT_STYLE,
                         size: Optional[tuple[int, int]] = None, font: Optional[Path] = None,
                         config: Optional[Config] = None, progress: Optional[Progress] = None,
-                        colors=None, effect="style", glow_color=None, letters: str = "even") -> list[str]:
+                        colors=None, effect="style", glow_color=None, letters: str = "even",
+                        kept: Optional[dict[str, float]] = None) -> list[str]:
     """Stage a picture for every job; returns what went wrong.
 
     *letters* "even" (the default) draws the titles of one wheel at one
     letter size (:func:`titleart.even_letter`), so a wheel's drawn titles
     look alike: on a real cabinet, "Goony" filled its picture while "House
     M.D. - Episode 1 - Globetrotting" had letters a third as tall. "each"
-    draws every title as large as its picture allows."""
+    draws every title as large as its picture allows.
+
+    *kept*: by wheel, the letter size of its titles drawn before
+    (:func:`kept_letter`).  That wheel's titles get it instead of a size
+    worked out from this batch, so games added to a wheel later look like
+    the rest without drawing them all again.  A title too long for it is
+    drawn as large as it fits, like the longest titles of any batch."""
     if letters not in LETTER_SIZES:
         raise ValueError(f"letters must be one of {LETTER_SIZES}, not {letters!r}")
     sizes: dict[str, tuple[int, int]] = {}
@@ -773,7 +803,9 @@ def make_wheel_pictures(stage: Stage, jobs: list[DrawJob], *, style: str = title
             if job.source:
                 stage.add(item, source=job.source)
                 continue
-            if letters == "even" and game.system not in even:
+            if letters == "even" and game.system not in even and kept and game.system in kept:
+                even[game.system] = kept[game.system]
+            elif letters == "even" and game.system not in even:
                 titles = [j.game.title for j in jobs if not j.source and j.game.system == game.system]
                 try:
                     even[game.system] = titleart.even_letter(titles, size_of(game.system), font, style, effect)

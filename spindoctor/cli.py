@@ -8386,9 +8386,9 @@ def _parse_record_size(ctx, param, value):
               help="Picture size (default: the usual size of that wheel's pictures, else 400x175).")
 @click.option("--letters", type=click.Choice(["even", "each"]), default="even", show_default=True,
               help="even: the titles drawn for one wheel get one letter size, the size most of them fit "
-                   "(only the longest go smaller), so they look alike; draw a wheel's titles in one batch "
-                   "(or again with --redraw) to keep them so. each: every title as large as its picture "
-                   "allows.")
+                   "(only the longest go smaller), so they look alike. The pictures keep that size, and "
+                   "titles drawn for the wheel later get it too; --redraw of all of them works out a new one. "
+                   "each: every title as large as its picture allows.")
 @click.option("--show-hidden", is_flag=True,
               help="Also games the wheel hides for having no picture: they appear once they have one.")
 @click.option("--redraw", is_flag=True, help="Draw titles again that SpinDoctor drew earlier.")
@@ -8442,6 +8442,20 @@ def generate_media_wheel(systems, all_systems, games, style, font, colors, effec
     jobs = jobs[:count] if count else jobs
     copied = sum(1 for j in jobs if j.source)
     console.print(f"{len(jobs)} wheel picture(s) to make: {len(jobs) - copied} drawn, {copied} already on this PC.")
+    kept: dict[str, float] = {}
+    drawing = {j.game.system for j in jobs if not j.source}
+    for s in states if letters == "even" else ():
+        if s.problem or s.system not in drawing:
+            continue
+        letter, stay = genmedia.kept_letter(s, jobs)
+        if letter is not None:
+            kept[s.system] = letter
+            console.print(f"{escape(s.system)}: letters as tall as its {stay} title(s) drawn before "
+                          f"({letter * 100:.1f} % of the picture's height).")
+        elif stay:
+            console.print(f"[yellow]{escape(s.system)}:[/yellow] its {stay} title(s) drawn before don't say "
+                          "their letter size (drawn by an older SpinDoctor), so these get a size of their own; "
+                          "--redraw draws them all again at one size.")
     if drawn_before:
         console.print(f"{drawn_before} game(s) keep the title SpinDoctor drew before: --redraw draws them again "
                       "(GUI: \"Draw again the titles SpinDoctor drew before\").")
@@ -8461,7 +8475,7 @@ def generate_media_wheel(systems, all_systems, games, style, font, colors, effec
         task = prog.add_task("Drawing…", total=len(jobs))
         errors = genmedia.make_wheel_pictures(
             stage, jobs, style=style, size=size, font=font_path, config=config, colors=palette,
-            effect=effect or "style", glow_color=glow, letters=letters,
+            effect=effect or "style", glow_color=glow, letters=letters, kept=kept,
             progress=lambda n, _total, title: prog.update(task, completed=n, description=escape(title[:40])))
     stage.finish()
     _gen_staged(stage, errors, config=config, put_in=put_in_after, overwrite=overwrite)
