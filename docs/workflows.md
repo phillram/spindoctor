@@ -125,7 +125,9 @@ later), gets `test_popup_grace` seconds (5) to go. If it goes and the game
 keeps running, it doesn't count, and the report's details name it. A box still
 up after that, or one that goes and takes the game with it, fails the game; so
 do, at once, a small window with an error word in its title and a Windows crash
-report.
+report. The reason quotes what a pop-up says after its title (`Pop-up window
+appeared: 'ERROR' saying "Required game data file not found: …"`), read from
+the box while it is up; a box the game draws itself gives its title only.
 
 Default sampling is three games per system. PCLauncher, custom wheels and
 configured skipped systems are excluded unless requested. Entries that aren't
