@@ -14302,6 +14302,17 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
             system_name, proposals,
             interactive=not no_interactive,
         )
+    elif rename and no_interactive:
+        # The titles --apply would take: each proposal, or the name (or skip)
+        # an earlier review saved.  Non-interactive review only reads its cache.
+        from .pc_titles import review_titles
+        title_to_path = review_titles(system_name, proposals, interactive=False)
+        _skipped = len(proposals) - len(title_to_path)
+        console.print(
+            f"  [yellow]would accept {len(title_to_path)} title(s) without asking "
+            f"(--no-interactive)[/yellow]"
+            + (f" [dim]({_skipped} skipped in an earlier review)[/dim]" if _skipped else "")
+        )
     elif rename:
         console.print(
             f"  [yellow]would review {len(proposals)} title(s) interactively[/yellow]"
@@ -14426,26 +14437,25 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
                     _p for _p in _ini_dir.glob("*.ini")
                     if _p.stem not in _expected_stems
                 ) if _ini_dir.exists() else []
-                if verbose:
-                    if _would_write:
-                        console.print(
-                            f"  [yellow]would write {len(_would_write)} INI(s) "
-                            f"under {_ini_dir}[/yellow]"
-                        )
+                # The same counts as --apply's "wrote N" / "kept N existing";
+                # --verbose adds the games.
+                if _would_write:
+                    console.print(
+                        f"  [yellow]would write {len(_would_write)} INI(s) "
+                        f"under {_ini_dir}[/yellow]"
+                    )
+                    if verbose:
                         for _t, _ini in _would_write:
                             console.print(f"    [green]→[/green] [bold]{_t}[/bold]")
                             console.print(f"      {_ini}")
-                    if _would_skip:
-                        console.print(
-                            f"  [dim]would skip {len(_would_skip)} existing INI(s)[/dim]"
-                        )
+                if _would_skip:
+                    console.print(
+                        f"  [dim]· would keep {len(_would_skip)} existing INI(s) "
+                        f"(pass --overwrite-pclauncher to replace)[/dim]"
+                    )
+                    if verbose:
                         for _t, _ini in _would_skip:
                             console.print(f"    [dim]· {_t}[/dim]")
-                else:
-                    console.print(
-                        f"  [yellow]would write {len(by_title)} INI(s) under "
-                        f"{_ini_dir}[/yellow]"
-                    )
                 if _would_delete_ini:
                     console.print(
                         f"  [yellow]would delete {len(_would_delete_ini)} stale INI(s):[/yellow]"
