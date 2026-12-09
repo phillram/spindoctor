@@ -8386,9 +8386,9 @@ def _parse_record_size(ctx, param, value):
               help="Picture size (default: the usual size of that wheel's pictures, else 400x175).")
 @click.option("--letters", type=click.Choice(["even", "each"]), default="even", show_default=True,
               help="even: the titles drawn for one wheel get one letter size, the size most of them fit "
-                   "(only the longest go smaller), so they look alike; draw a wheel's titles in one batch "
-                   "(or again with --redraw) to keep them so. each: every title as large as its picture "
-                   "allows.")
+                   "(only the longest go smaller), so they look alike. The pictures keep that size, and "
+                   "titles drawn for the wheel later get it too; --redraw of all of them works out a new one. "
+                   "each: every title as large as its picture allows.")
 @click.option("--show-hidden", is_flag=True,
               help="Also games the wheel hides for having no picture: they appear once they have one.")
 @click.option("--redraw", is_flag=True, help="Draw titles again that SpinDoctor drew earlier.")
@@ -8442,6 +8442,20 @@ def generate_media_wheel(systems, all_systems, games, style, font, colors, effec
     jobs = jobs[:count] if count else jobs
     copied = sum(1 for j in jobs if j.source)
     console.print(f"{len(jobs)} wheel picture(s) to make: {len(jobs) - copied} drawn, {copied} already on this PC.")
+    kept: dict[str, float] = {}
+    drawing = {j.game.system for j in jobs if not j.source}
+    for s in states if letters == "even" else ():
+        if s.problem or s.system not in drawing:
+            continue
+        letter, stay = genmedia.kept_letter(s, jobs)
+        if letter is not None:
+            kept[s.system] = letter
+            console.print(f"{escape(s.system)}: letters as tall as its {stay} title(s) drawn before "
+                          f"({letter * 100:.1f} % of the picture's height).")
+        elif stay:
+            console.print(f"[yellow]{escape(s.system)}:[/yellow] its {stay} title(s) drawn before don't say "
+                          "their letter size (drawn by an older SpinDoctor), so these get a size of their own; "
+                          "--redraw draws them all again at one size.")
     if drawn_before:
         console.print(f"{drawn_before} game(s) keep the title SpinDoctor drew before: --redraw draws them again "
                       "(GUI: \"Draw again the titles SpinDoctor drew before\").")
@@ -8461,7 +8475,7 @@ def generate_media_wheel(systems, all_systems, games, style, font, colors, effec
         task = prog.add_task("Drawing…", total=len(jobs))
         errors = genmedia.make_wheel_pictures(
             stage, jobs, style=style, size=size, font=font_path, config=config, colors=palette,
-            effect=effect or "style", glow_color=glow, letters=letters,
+            effect=effect or "style", glow_color=glow, letters=letters, kept=kept,
             progress=lambda n, _total, title: prog.update(task, completed=n, description=escape(title[:40])))
     stage.finish()
     _gen_staged(stage, errors, config=config, put_in=put_in_after, overwrite=overwrite)
@@ -9186,6 +9200,22 @@ def _gen_undo_games(systems, games, apply_changes) -> None:
 
 # ─── update-db ────────────────────────────────────────────────────────────────
 
+def _warn_zero_names(system: str, names) -> None:
+    """Warn about game names RocketLauncher can't start (update-db, add-system,
+    add-pc-system): AutoHotkey reads them as the number 0 ("0x0", "00",
+    "0.0"), so RocketLauncher stops with "No romName/dbName was supplied"."""
+    from ._ahk import ahk_reads_as_zero, zero_name_suggestion
+
+    for name in sorted({n for n in names if ahk_reads_as_zero(n)}, key=str.casefold):
+        console.print(
+            f'  [yellow]! "{escape(name)}": RocketLauncher can\'t start a game by this name.[/yellow] '
+            'AutoHotkey reads it as the number 0, so RocketLauncher stops with "No romName/dbName '
+            f'was supplied". Rename it (file and database name), e.g. to '
+            f'"{escape(zero_name_suggestion(name, system))}", and keep "{escape(name.strip())}" '
+            "as its description, which the wheel shows."
+        )
+
+
 @cli.command("update-db")
 @_system_options
 @click.option("--game", "-g", "games", multiple=True,
@@ -9260,7 +9290,8 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
             if roms_to_add:
                 console.print(f"  Adding [cyan]{len(roms_to_add)}[/cyan] stub entries…")
                 for entry in roms_to_add:
-                    stub = build_stub_entry(entry.rom_name, strip_variants=strip_variants)
+                    stub = build_stub_entry(entry.rom_name, strip_variants=strip_variants,
+                                            system_name=sys_name)
                     if not apply_changes:
                         console.print(
                             f"  [yellow]+[/yellow] {escape(entry.rom_name)} "
@@ -9269,6 +9300,7 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
                     else:
                         db.upsert_game(stub)
                     added += 1
+                _warn_zero_names(sys_name, (e.rom_name for e in roms_to_add))
 
         if remove_orphans:
             orphans = [
@@ -13914,7 +13946,9 @@ SYSTEM_MEDIA_SLOTS = ("wheel", "background", "video")
               help="Use only this scraper (default: provider order from config).")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Commit writes (default: dry-run preview).")
-@click.option("--output-dir", type=click.Path(), default=None)
+@click.option("--output-dir", type=click.Path(), default=None,
+              help="Stage the HyperSpin files (Databases, Media, Settings) in this "
+                   "folder instead of the live HyperSpin folder.")
 def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
                pick_media, source, apply_changes, output_dir):
     """Bootstrap a top-level console end-to-end (e.g. PS3, Dreamcast).
@@ -13947,15 +13981,22 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
     _print_dry_run(apply_changes)
 
     console.print(Panel(f" add-system: {system_name} ", style="bold blue"))
+    if out_base:
+        console.print(f"[dim]Staging under {out_base}, laid out like the HyperSpin folder "
+                      f"(Databases, Media, Settings); nothing is written in the live one.[/dim]")
 
     # 1. Scaffold folders ──────────────────────────────────────────────────────
     rom_dir = Path(config.roms_dir) / system_name
-    db_dir = config.databases_dir / system_name
+    db_base = out_base / "Databases" if out_base else config.databases_dir
+    db_dir = db_base / system_name
 
     console.print("[blue bold]1. Scaffold folders[/blue bold]")
     for d in (rom_dir, db_dir):
         if d.exists():
             console.print(f"  [dim]exists:[/dim] {d}")
+        elif out_base and d == rom_dir:
+            # The games folder is the user's, not part of what is staged.
+            console.print(f"  [yellow]not created while staging:[/yellow] {d}")
         elif not apply_changes:
             console.print(f"  [yellow]would create:[/yellow] {d}")
         else:
@@ -13968,8 +14009,10 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
     else:
         console.print("\n[blue bold]2. Main Menu upsert[/blue bold]")
         if not apply_changes:
-            console.print(f"  [yellow]would add[/yellow] '{system_name}' to "
-                          f"{config.databases_dir / 'Main Menu' / 'Main Menu.xml'}")
+            menu_path = db_base / "Main Menu" / "Main Menu.xml"
+            copy_note = (" [dim](a copy of the live Main Menu)[/dim]"
+                         if out_base and not menu_path.exists() else "")
+            console.print(f"  [yellow]would add[/yellow] '{system_name}' to {menu_path}{copy_note}")
         else:
             path, added = upsert_main_menu_system(system_name, config, out_base)
             if added:
@@ -13980,16 +14023,21 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
         # HyperSpin needs Settings/<system>.ini to open the wheel; without it it
         # reports "Cannot find <system>.ini" on selection.  Idempotent — only
         # writes when absent, so HyperHQ/user customisations are never clobbered.
+        # With --output-dir both go under it when the live folder hasn't got
+        # them (as with the Main Menu); one the live folder has is left alone.
         hs_dir = getattr(config, "hyperspin_dir", None)
         if hs_dir:
-            hs_ini_path = Path(hs_dir) / "Settings" / f"{system_name}.ini"
+            hs_base = Path(hs_dir)
+            hs_ini_path = hs_base / "Settings" / f"{system_name}.ini"
+            if out_base and not hs_ini_path.exists():
+                hs_ini_path = out_base / "Settings" / f"{system_name}.ini"
             if not apply_changes:
                 if hs_ini_path.exists():
                     console.print(f"  [dim]HyperSpin settings exists:[/dim] {hs_ini_path}")
                 else:
                     console.print(f"  [yellow]would write[/yellow] HyperSpin settings: {hs_ini_path}")
             else:
-                written = write_hyperspin_system_ini(system_name, Path(hs_dir))
+                written = write_hyperspin_system_ini(system_name, hs_ini_path.parent.parent)
                 if written is not None:
                     console.print(f"  [green]+[/green] HyperSpin settings: {written}")
                 else:
@@ -13999,14 +14047,20 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
             # Media/<system>/Themes/default.zip for games with no theme of
             # their own.  Install the bundled blank theme when absent so the
             # new console's games render instead of showing a blank screen.
-            default_zip = Path(hs_dir) / "Media" / system_name / "Themes" / "default.zip"
+            theme_base = hs_base
+            default_zip = hs_base / "Media" / system_name / "Themes" / "default.zip"
+            if out_base and not default_zip.exists():
+                theme_base = out_base
+                default_zip = out_base / "Media" / system_name / "Themes" / "default.zip"
             if not apply_changes:
                 if default_zip.exists():
                     console.print(f"  [dim]default theme exists:[/dim] {default_zip}")
                 else:
                     console.print(f"  [yellow]would write[/yellow] default theme: {default_zip}")
             else:
-                status = fill_default_theme(Path(hs_dir), system_name)
+                from .video_box import screen_size as _hs_screen
+                # A staged theme's video box is sized for the live HyperSpin's screen.
+                status = fill_default_theme(theme_base, system_name, screen=_hs_screen(hs_base))
                 if status == "installed":
                     console.print(f"  [green]+[/green] default theme: {default_zip}")
                 elif status == "skipped":
@@ -14080,12 +14134,14 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
                 stub = build_stub_entry(
                     rom_name,
                     strip_variants=config.strip_variant_tags_in_display_name,
+                    system_name=system_name,
                 )
                 if not apply_changes:
                     console.print(f"  [yellow]+[/yellow] would add stub: {rom_name}")
                 else:
                     db.upsert_game(stub)
                 new_count += 1
+            _warn_zero_names(system_name, (r for r in roms if r not in existing))
             if apply_changes and new_count:
                 saved = _save_system_db(db, config, system_name, out_base)
                 console.print(f"  [green]+[/green] {new_count} stub(s) → {saved}")
@@ -14172,6 +14228,18 @@ def _propose_pc_titles(
     )
 
 
+def _note_live_stale_inis(live_dir: Path, expected_stems: set) -> None:
+    """While staging, say which live PCLauncher INIs are for games no longer
+    found: only the staged folder is cleaned, so these stay where they are."""
+    stale = sorted(p.name for p in live_dir.glob("*.ini")
+                   if p.stem not in expected_stems) if live_dir.is_dir() else []
+    if stale:
+        console.print(f"  [dim]· {len(stale)} INI(s) in {live_dir} are for games no longer "
+                      f"found; staging leaves them there:[/dim]")
+        for name in stale:
+            console.print(f"    [dim]· {name}[/dim]")
+
+
 @cli.command("add-pc-system")
 @click.argument("system_name", required=False, default="PC Games")
 @click.option("--rename/--no-rename", "rename", default=True,
@@ -14197,7 +14265,10 @@ def _propose_pc_titles(
               help="Use only this scraper (default: provider order from config).")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Commit writes (default: dry-run preview).")
-@click.option("--output-dir", type=click.Path(), default=None)
+@click.option("--output-dir", type=click.Path(), default=None,
+              help="Stage the files in this folder instead of the live ones: "
+                   "HyperSpin's (Databases, Media, Settings) at its top, "
+                   "RocketLauncher's (Modules, Settings) under RocketLauncher\\.")
 @click.option("--verbose", is_flag=True,
               help="Print each game's resolved executable path and per-step "
                    "status (new / existing / removed from DB; INI written / "
@@ -14226,6 +14297,9 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
     config = _checked_cfg()
 
     out_base = Path(output_dir) if output_dir else None
+    # Staged RocketLauncher files get a folder of their own: both trees have
+    # a Settings\<system>.ini, so sharing the top would mix them up.
+    rl_out = out_base / "RocketLauncher" if out_base else None
 
     # 1. Stamp PC overrides ───────────────────────────────────────────────────
     if not apply_changes:
@@ -14235,6 +14309,9 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
             "Re-run with [cyan]--apply[/cyan] to commit."
         )
     console.print(Panel(f" add-pc-system: {system_name} ", style="bold magenta"))
+    if rl_out:
+        console.print(f"[dim]Staging RocketLauncher's files under {rl_out}; "
+                      f"nothing is written in the live RocketLauncher folder.[/dim]")
     console.print("[blue bold]0. PC system overrides[/blue bold]")
     if not apply_changes:
         merged = {**PC_DEFAULT_OVERRIDES, **config.system_overrides.get(system_name, {})}
@@ -14257,6 +14334,7 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
     #    --no-game-media because PC systems need the title-review step to
     #    happen between scan and DB write, and per-game media fetch must
     #    follow the DB build (otherwise there are no game names to scrape).
+    #    --verbose is ours only: add-system has no such option.
     inner = ["add-system", system_name, "--no-db", "--no-game-media"]
     if no_menu:
         inner.append("--no-menu")
@@ -14266,8 +14344,6 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
         inner.append("--pick-media")
     if apply_changes:
         inner.append("--apply")
-    if verbose:
-        inner.append("--verbose")
     if output_dir:
         inner.extend(["--output-dir", str(output_dir)])
     if source:
@@ -14303,6 +14379,17 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
             system_name, proposals,
             interactive=not no_interactive,
         )
+    elif rename and no_interactive:
+        # The titles --apply would take: each proposal, or the name (or skip)
+        # an earlier review saved.  Non-interactive review only reads its cache.
+        from .pc_titles import review_titles
+        title_to_path = review_titles(system_name, proposals, interactive=False)
+        _skipped = len(proposals) - len(title_to_path)
+        console.print(
+            f"  [yellow]would accept {len(title_to_path)} title(s) without asking "
+            f"(--no-interactive)[/yellow]"
+            + (f" [dim]({_skipped} skipped in an earlier review)[/dim]" if _skipped else "")
+        )
     elif rename:
         console.print(
             f"  [yellow]would review {len(proposals)} title(s) interactively[/yellow]"
@@ -14328,6 +14415,7 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
         return
 
     console.print(f"  [green]+[/green] {len(by_title)} title(s) accepted")
+    _warn_zero_names(system_name, by_title)
 
     # Verbose: resolve executables + diff against current DB before any writes.
     if verbose:
@@ -14385,6 +14473,7 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
             stub = build_stub_entry(
                 title,
                 strip_variants=config.strip_variant_tags_in_display_name,
+                keep_case=True,
             )
             db.upsert_game(stub)
             new_titles.append(title)
@@ -14411,15 +14500,19 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
         if not apply_changes:
             if config.rocketlauncher_dir:
                 from .rocketlauncher import _win_safe_stem as _ini_safe
-                _ini_dir = (
+                _live_ini_dir = (
                     Path(config.rocketlauncher_dir) / "Modules" / "PCLauncher" / system_name
                 )
+                _ini_dir = (rl_out / "Modules" / "PCLauncher" / system_name
+                            if rl_out else _live_ini_dir)
                 _expected_stems = {_ini_safe(_t) for _t in by_title}
                 _would_write = []
                 _would_skip = []
                 for _t in sorted(by_title):
                     _ini = _ini_dir / f"{_ini_safe(_t)}.ini"
-                    if _ini.exists() and not overwrite_pclauncher:
+                    # Staged, an INI the live folder has is kept too (as --apply does).
+                    if (_ini.exists() or (_live_ini_dir / _ini.name).exists()) \
+                            and not overwrite_pclauncher:
                         _would_skip.append((_t, _ini))
                     else:
                         _would_write.append((_t, _ini))
@@ -14427,32 +14520,33 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
                     _p for _p in _ini_dir.glob("*.ini")
                     if _p.stem not in _expected_stems
                 ) if _ini_dir.exists() else []
-                if verbose:
-                    if _would_write:
-                        console.print(
-                            f"  [yellow]would write {len(_would_write)} INI(s) "
-                            f"under {_ini_dir}[/yellow]"
-                        )
+                # The same counts as --apply's "wrote N" / "kept N existing";
+                # --verbose adds the games.
+                if _would_write:
+                    console.print(
+                        f"  [yellow]would write {len(_would_write)} INI(s) "
+                        f"under {_ini_dir}[/yellow]"
+                    )
+                    if verbose:
                         for _t, _ini in _would_write:
                             console.print(f"    [green]→[/green] [bold]{_t}[/bold]")
                             console.print(f"      {_ini}")
-                    if _would_skip:
-                        console.print(
-                            f"  [dim]would skip {len(_would_skip)} existing INI(s)[/dim]"
-                        )
+                if _would_skip:
+                    console.print(
+                        f"  [dim]· would keep {len(_would_skip)} existing INI(s) "
+                        f"(pass --overwrite-pclauncher to replace)[/dim]"
+                    )
+                    if verbose:
                         for _t, _ini in _would_skip:
                             console.print(f"    [dim]· {_t}[/dim]")
-                else:
-                    console.print(
-                        f"  [yellow]would write {len(by_title)} INI(s) under "
-                        f"{_ini_dir}[/yellow]"
-                    )
                 if _would_delete_ini:
                     console.print(
                         f"  [yellow]would delete {len(_would_delete_ini)} stale INI(s):[/yellow]"
                     )
                     for _p in _would_delete_ini:
                         console.print(f"    [red]✕[/red] {_p}")
+                if rl_out:
+                    _note_live_stale_inis(_live_ini_dir, _expected_stems)
             else:
                 console.print(
                     f"  [yellow]would write {len(by_title)} INI(s)[/yellow]"
@@ -14471,10 +14565,15 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
             except Exception:  # noqa: BLE001
                 pass
             try:
+                _live_module_dir = (
+                    Path(config.rocketlauncher_dir) / "Modules" / "PCLauncher" / system_name
+                    if rl_out and config.rocketlauncher_dir else None
+                )
                 module_dir, written, skipped = generate_pclauncher_inis(
-                    system_name, by_title, config, out_base,
+                    system_name, by_title, config, rl_out,
                     overwrite=overwrite_pclauncher,
                     title_to_section=_add_title_to_section or None,
+                    keep_dir=_live_module_dir,
                 )
             except ValueError as e:
                 err_console.print(f"  [red]{e}[/red]")
@@ -14503,13 +14602,13 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
                         console.print(f"  [red]-[/red] deleted stale INI: {_stale_ini.name}")
                     except OSError as _e:
                         err_console.print(f"  [red]could not delete {_stale_ini}: {_e}[/red]")
+                if _live_module_dir is not None:
+                    _note_live_stale_inis(_live_module_dir, _expected_ini_stems)
 
     # 5. RocketLauncher system settings ─────────────────────────────────────
     if not no_pclauncher:
-        _rl_dir = (
-            Path(output_dir) if output_dir
-            else (Path(config.rocketlauncher_dir) if config.rocketlauncher_dir else None)
-        )
+        _live_rl = Path(config.rocketlauncher_dir) if config.rocketlauncher_dir else None
+        _rl_dir = rl_out or _live_rl
         if _rl_dir:
             _folder_ini = _rl_dir / "Settings" / system_name / "Emulators.ini"
             _flat_ini = _rl_dir / "Settings" / f"{system_name}.ini"
@@ -14525,7 +14624,9 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
             else:
                 from .rocketlauncher import generate_synthetic_system_ini as _gen_rl_sys_ini
                 try:
-                    _gen_rl_sys_ini(system_name, _rl_dir)
+                    # Rom_Path names the live PCLauncher folder, where staged
+                    # INIs end up once copied in.
+                    _gen_rl_sys_ini(system_name, _rl_dir, rom_path_root=_live_rl)
                     console.print(f"  [green]+[/green] wrote {_folder_ini}")
                     console.print(f"  [green]+[/green] wrote {_flat_ini}")
                 except Exception as _e:  # noqa: BLE001
@@ -14906,6 +15007,346 @@ def pc_fix_exe(system_name, game, exe_path, list_candidates, apply_changes):
         )
         for w in trailing_warnings:
             console.print(w)
+
+
+# ─── pc-set ───────────────────────────────────────────────────────────────────
+
+def _pc_program_folder(application: str) -> Optional[str]:
+    """The folder of a PCLauncher ``Application`` that names a program file.
+
+    None for a URL, a Steam link (PCLauncher takes any value starting "ste"
+    for one) or a bare file name.
+    """
+    from pathlib import PureWindowsPath
+
+    value = application.strip().strip('"').strip()
+    if not value or "://" in value or value.lower().startswith(("http", "ste")):
+        return None
+    windows = "\\" in value or re.match(r"^[A-Za-z]:", value)
+    parent = str((PureWindowsPath(value) if windows else Path(value)).parent)
+    return None if parent in ("", ".") else parent
+
+
+def _pc_program_name(application: str) -> str:
+    from pathlib import PureWindowsPath
+
+    value = application.strip().strip('"').strip()
+    return (PureWindowsPath(value) if "\\" in value else Path(value)).name
+
+
+def _pc_set_warnings(section: dict) -> list[str]:
+    """What would keep PCLauncher from using a game's section as meant.
+
+    *section* is the game's section after the change, keys in lower case.
+    """
+    from .rocketlauncher import pclauncher_exit_method
+
+    out: list[str] = []
+    app = (section.get("application") or "").strip()
+    if not app and not (section.get("steamid") or "").strip():
+        out.append("no Application (or SteamID): PCLauncher has no program to start for this game")
+    method = (section.get("exitmethod") or "").strip()
+    default = "so PCLauncher closes the first window the program opened instead"
+    if method:
+        canon = pclauncher_exit_method(method)
+        if canon is None:
+            out.append(f"ExitMethod {method!r} isn't one PCLauncher knows, {default}")
+        elif canon.endswith("AppWaitExe") and not (section.get("appwaitexe") or "").strip():
+            out.append(f"ExitMethod {canon} needs AppWaitExe, {default}")
+        elif canon == "WinClose Application" and not (section.get("fadetitle") or "").strip():
+            out.append(f"ExitMethod {canon} needs FadeTitle, {default}")
+    folder = _pc_program_folder(app) if app else None
+    work = (section.get("workingfolder") or "").strip().strip('"')
+
+    def _norm(p: str) -> str:
+        return p.replace("/", "\\").rstrip("\\").lower()
+
+    if folder and work and _norm(folder) != _norm(work):
+        name = _pc_program_name(app)
+        if (Path(work) / name).is_file():
+            out.append(f"WorkingFolder holds its own {name}: RocketLauncher starts that copy, "
+                       f"not {app}")
+        else:
+            out.append(f"WorkingFolder doesn't hold {name}: RocketLauncher starts the program by its "
+                       "file name from WorkingFolder, so the game would stop at AutoHotkey's "
+                       "\"Failed attempt to launch program or document\"")
+    return out
+
+
+def _read_pc_set_csv(path: Path, problems: list) -> list:
+    """``[(line, game, {PCLauncher key: value})]`` from a pc-set CSV.
+
+    The first line names the columns: ``game`` and PCLauncher keys.  Empty
+    cells are left out, so they leave the key as it is.  Comma, tab or
+    semicolon separated; UTF-8 (with or without BOM), else Windows-1252.
+    """
+    from .rocketlauncher import pclauncher_key
+
+    data = path.read_bytes()
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode("cp1252", errors="replace")
+    lines = text.splitlines(keepends=True)
+    first = lines[0] if lines else ""
+    delimiter = ","
+    if "," not in first:
+        delimiter = "\t" if "\t" in first else (";" if ";" in first else ",")
+    reader = csv.reader(lines, delimiter=delimiter)
+    header = [h.strip() for h in next(reader, [])]
+    game_col = next((i for i, h in enumerate(header) if h.lower() == "game"), None)
+    if game_col is None:
+        problems.append(f"{path.name}: the first line has no 'game' column")
+        return []
+    columns: dict[int, str] = {}
+    for i, name in enumerate(header):
+        if i == game_col or not name:
+            continue
+        key = pclauncher_key(name)
+        if key is None:
+            problems.append(f"{path.name}: column {name!r} isn't a PCLauncher key")
+        elif key in columns.values():
+            problems.append(f"{path.name}: column {key} is there twice")
+        else:
+            columns[i] = key
+    if not columns and not problems:
+        problems.append(f"{path.name}: the first line names no PCLauncher key beside 'game'")
+    rows: list = []
+    for row in reader:
+        line = reader.line_num
+        if not any(cell.strip() for cell in row):
+            continue
+        if any(cell.strip() for i, cell in enumerate(row)
+               if i != game_col and i not in columns):
+            problems.append(f"{path.name} line {line}: a value under a column with no key name")
+        game = row[game_col].strip() if game_col < len(row) else ""
+        if not game:
+            problems.append(f"{path.name} line {line}: no game name")
+            continue
+        values = {key: row[i].strip() for i, key in columns.items()
+                  if i < len(row) and row[i].strip()}
+        if values:
+            rows.append((line, game, values))
+    return rows
+
+
+@cli.command("pc-set")
+@click.argument("system_name")
+@click.argument("game", required=False)
+@click.option("--set", "settings", multiple=True, metavar="KEY=VALUE",
+              help="A PCLauncher key for GAME, e.g. \"ExitMethod=Process Close Application\" "
+                   "(repeatable). KEY= with nothing after it takes the key out.")
+@click.option("--from-csv", "csv_file", type=click.Path(exists=True, dir_okay=False), default=None,
+              help="A CSV whose first line names a 'game' column and one column per PCLauncher "
+                   "key. An empty cell leaves that key as it is.")
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="Write the INIs (default: preview only).")
+@click.option("--output-dir", type=click.Path(file_okay=False), default=None,
+              help="Write the changed INIs under this folder (Modules\\PCLauncher\\...), "
+                   "starting from the copy already there, else the live INI.")
+def pc_set(system_name, game, settings, csv_file, apply_changes, output_dir):
+    """Set PCLauncher keys (Parameters, ExitMethod, …) in games' launch INIs.
+
+    \b
+    PCLauncher reads each game's Application, Parameters, WorkingFolder,
+    ExitMethod, AppWaitExe, FadeTitle and its other keys from the game's
+    [<name>] section: Modules\\PCLauncher\\<System>\\<game>.ini (or
+    Modules\\PCLauncher\\<System>.ini).  A key there changes in its line, a
+    new one goes at the end of the section, and the rest of the file stays
+    as it is.  Setting Application also sets WorkingFolder to the program's
+    folder, unless you set WorkingFolder too.  A game that is neither on
+    the wheel nor in an INI is skipped (exit code 1).
+
+    \b
+    Examples:
+      spindoctor pc-set Doom "Doom II" --set "Parameters=-iwad DOOM2.WAD -file mod.wad"
+      spindoctor pc-set Doom "Doom II" --set "ExitMethod=Process Close Application" --apply
+      spindoctor pc-set Doom "Doom II" --set FadeTitle=          # take FadeTitle out
+      spindoctor pc-set Doom --from-csv doom-launch.csv --apply
+    """
+    from difflib import get_close_matches
+    from ._text import read_windows_text_with_encoding as _read_windows_text_with_encoding
+    from .rocketlauncher import (
+        PCLAUNCHER_EXIT_METHODS,
+        PCLAUNCHER_KEYS,
+        _win_safe_stem,
+        pclauncher_exit_method,
+        pclauncher_key,
+        read_pclauncher_section,
+        set_pclauncher_keys,
+    )
+
+    if csv_file and (game or settings):
+        raise click.UsageError("Use either --from-csv, or GAME with --set, not both.")
+    if not csv_file and not (game and settings):
+        raise click.UsageError("Give GAME and at least one --set KEY=VALUE, or --from-csv FILE.")
+
+    problems: list[str] = []
+
+    def _check_value(key: str, value: str, where: str) -> Optional[str]:
+        if "\n" in value or "\r" in value:
+            problems.append(f"{where}: an INI value can't hold a line break")
+            return None
+        if key == "ExitMethod":
+            method = pclauncher_exit_method(value)
+            if method is None:
+                problems.append(f"{where}: ExitMethod {value!r} isn't one PCLauncher knows "
+                                f"({', '.join(PCLAUNCHER_EXIT_METHODS)})")
+            return method
+        return value
+
+    jobs: list[tuple[str, dict]] = []
+    if csv_file:
+        for line, name, cells in _read_pc_set_csv(Path(csv_file), problems):
+            values = {}
+            for key, value in cells.items():
+                checked = _check_value(key, value, f"{Path(csv_file).name} line {line}")
+                if checked is not None:
+                    values[key] = checked
+            jobs.append((name, values))
+    else:
+        lowered = {k.lower(): k for k in PCLAUNCHER_KEYS}
+        values = {}
+        for item in settings:
+            if "=" not in item:
+                problems.append(f"--set {item!r}: write it as KEY=VALUE (KEY= takes the key out)")
+                continue
+            name, value = item.split("=", 1)
+            key = pclauncher_key(name)
+            if key is None:
+                near = get_close_matches(name.strip().lower(), list(lowered), n=1)
+                hint = f" (did you mean {lowered[near[0]]}?)" if near else ""
+                problems.append(f"--set {item!r}: {name.strip()!r} isn't a PCLauncher key{hint}")
+                continue
+            if key in values:
+                problems.append(f"--set: {key} is given twice")
+                continue
+            value = value.strip()
+            if not value:
+                values[key] = None
+                continue
+            checked = _check_value(key, value, f"--set {key}")
+            if checked is not None:
+                values[key] = checked
+        jobs.append((game, values))
+    if problems:
+        for problem in problems:
+            err_console.print(f"[red]{escape(problem)}[/red]")
+        sys.exit(1)
+
+    config = _checked_cfg()
+    if not config.rocketlauncher_dir:
+        err_console.print("[red]rocketlauncher_dir not configured.[/red]")
+        sys.exit(1)
+    rl_base = Path(config.rocketlauncher_dir)
+    stage = Path(output_dir) if output_dir else None
+    module_dir = rl_base / "Modules" / "PCLauncher"
+
+    try:
+        db_names = list(load_database(system_name, config.databases_dir).games().keys())
+    except Exception:  # noqa: BLE001
+        db_names = []
+    exact = set(db_names)
+    by_lower: dict[str, str] = {}
+    by_stem: dict[str, str] = {}
+    for dbname in db_names:
+        by_lower.setdefault(dbname.lower(), dbname)
+        by_stem.setdefault(_win_safe_stem(dbname).lower(), dbname)
+
+    def _staged(path: Path) -> Path:
+        return stage / path.relative_to(rl_base) if stage else path
+
+    def _exists(path: Path) -> bool:
+        return path.exists() or (stage is not None and _staged(path).exists())
+
+    files: dict[Path, dict] = {}
+
+    def _load(path: Path) -> dict:
+        if path not in files:
+            source = _staged(path) if stage and _staged(path).exists() else path
+            text, encoding = (_read_windows_text_with_encoding(source)
+                              if source.exists() else ("", "utf-8"))
+            files[path] = {"text": text, "original": text, "encoding": encoding}
+        return files[path]
+
+    _print_dry_run(apply_changes)
+    console.print(Panel(f" pc-set: [cyan]{escape(system_name)}[/cyan] ", style="bold magenta"))
+    changed = unchanged = 0
+    skipped: list[str] = []
+    for name, values in jobs:
+        dbname = (name if name in exact else
+                  by_lower.get(name.lower()) or by_stem.get(_win_safe_stem(name).lower()))
+        section = dbname or name
+        per_game = module_dir / system_name / f"{_win_safe_stem(section)}.ini"
+        system_ini = module_dir / f"{system_name}.ini"
+        ini = per_game if _exists(per_game) or not _exists(system_ini) else system_ini
+        try:
+            entry = _load(ini)
+        except (OSError, UnicodeDecodeError) as exc:
+            console.print(f"  [red]{escape(section)}: skipped, can't read {escape(str(ini))}: "
+                          f"{escape(str(exc))}[/red]")
+            skipped.append(name)
+            continue
+        if dbname is None and read_pclauncher_section(entry["text"], section) is None:
+            console.print("  [red]" + escape(
+                f"{name}: skipped, it isn't on the {system_name} wheel and no "
+                f"PCLauncher INI has a [{name}] section") + "[/red]")
+            skipped.append(name)
+            continue
+        values = dict(values)
+        if values.get("Application") and "WorkingFolder" not in values:
+            folder = _pc_program_folder(values["Application"])
+            if folder:
+                ordered: dict = {}
+                for key, value in values.items():
+                    ordered[key] = value
+                    if key == "Application":
+                        ordered["WorkingFolder"] = folder
+                values = ordered
+        new_text, changes = set_pclauncher_keys(entry["text"], section, values)
+        try:
+            new_text.encode(entry["encoding"], errors="surrogateescape")
+        except UnicodeEncodeError:
+            console.print(f"  [red]{escape(section)}: skipped, {escape(str(ini))} is "
+                          f"{entry['encoding']} and can't hold these values[/red]")
+            skipped.append(name)
+            continue
+        if not changes:
+            unchanged += 1
+            console.print(f"  [dim]{escape(section)}: already as asked[/dim]")
+            continue
+        entry["text"] = new_text
+        changed += 1
+        console.print(f"  [bold]{escape(section)}[/bold]  [dim]{escape(str(_staged(ini)))}[/dim]")
+        for key, old, new in changes:
+            before = "(not set)" if old is None else (old or "(empty)")
+            after = "(taken out)" if new is None else (new or "(empty)")
+            console.print(f"    {key}: [dim]{escape(before)}[/dim] → [green]{escape(after)}[/green]")
+        for warning in _pc_set_warnings(read_pclauncher_section(new_text, section) or {}):
+            console.print(f"    [yellow]![/yellow] {escape(warning)}")
+
+    to_write = [(path, e) for path, e in files.items() if e["text"] != e["original"]]
+    backed_up = 0
+    if apply_changes:
+        for path, e in to_write:
+            dest = _staged(path)
+            if stage is None and path.exists() and config.backup_before_modify:
+                _generate_config_backup(path, config)
+                backed_up += 1
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_bytes(dest, e["text"].encode(e["encoding"], errors="surrogateescape"))
+    verb = ("would change" if not apply_changes else "staged" if stage else "changed")
+    console.print(
+        f"\n{changed} game(s) {verb} in {len(to_write)} INI file(s), "
+        f"{unchanged} already as asked, {len(skipped)} skipped."
+    )
+    if apply_changes and backed_up:
+        console.print(f"[dim]Backed up {backed_up} INI(s) first (backup_before_modify).[/dim]")
+    if apply_changes and stage and to_write:
+        console.print(f"[dim]The live INIs are unchanged; the new ones are under "
+                      f"{escape(str(stage / 'Modules' / 'PCLauncher'))}.[/dim]")
+    if skipped:
+        sys.exit(1)
 
 
 # ─── repath-system ────────────────────────────────────────────────────────────
@@ -16099,7 +16540,7 @@ def _print_edit_table(plan: dict, title: str) -> None:
     for game_name in sorted(plan.keys(), key=str.lower):
         for field_name, (before, after) in plan[game_name].items():
             tbl.add_row(
-                game_name, field_name,
+                escape(game_name), field_name,
                 escape(before) if before else "[dim](empty)[/dim]",
                 escape(after) if after else "[dim](empty)[/dim]",
             )
@@ -16120,6 +16561,11 @@ def _print_edit_table(plan: dict, title: str) -> None:
               help="Append text to a field: --append description=' (USA)'.")
 @click.option("--prepend", "prepend_clauses", multiple=True,
               help="Prepend text to a field. May be repeated.")
+@click.option("--from-csv", "csv_file", default=None,
+              type=click.Path(exists=True, dir_okay=False),
+              help="Give each game its own values from a CSV: a 'game' column (the "
+                   "database name) and one column per field (description, genre, year, "
+                   "manufacturer, rating, players). An empty cell leaves the field alone.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Execute the edit. Without this flag, dry-run only.")
 @click.option("--report", "report_path", default=None, type=click.Path(),
@@ -16132,9 +16578,16 @@ def _print_edit_table(plan: dict, title: str) -> None:
               help="Write the edited DB into <output-dir>/Databases/<system>/ "
                    "instead of the live HyperSpin tree.")
 def batch_edit(system, filters, set_clauses, clear_fields, append_clauses,
-               prepend_clauses, apply_changes, report_path, undo_manifest,
+               prepend_clauses, csv_file, apply_changes, report_path, undo_manifest,
                list_manifests_flag, output_dir):
     """Edit metadata fields across many games in one shot.
+
+    \b
+    --from-csv gives each game its own values instead: the CSV's first line
+    names a 'game' column and the fields, and each row is one game.  A game
+    not in the database is listed and left out (exit code 1); two rows for
+    one game, or a column that isn't a field, stop it before anything is
+    written.  Only the changed fields' text changes in the XML.
 
     \b
     Examples:
@@ -16142,6 +16595,7 @@ def batch_edit(system, filters, set_clauses, clear_fields, append_clauses,
       spindoctor batch-edit --system MAME --filter year=1980-1989 \\
                             --filter manufacturer=Capcom --set genre=Action --apply
       spindoctor batch-edit --system MAME --filter missing=rating --set rating=3
+      spindoctor batch-edit --system Doom --from-csv doom-details.csv --apply
       spindoctor batch-edit --undo ~/.spindoctor/edits/edit-20260428_120000.json
       spindoctor batch-edit --list-manifests
     """
@@ -16195,10 +16649,21 @@ def batch_edit(system, filters, set_clauses, clear_fields, append_clauses,
         return
 
     # ── plan path ─────────────────────────────────────────────────────────────
+    if csv_file and (filters or set_clauses or clear_fields or append_clauses
+                     or prepend_clauses):
+        raise click.UsageError(
+            "--from-csv gives each game its own values; use it without --filter, "
+            "--set, --clear, --append and --prepend."
+        )
     if not system:
         err_console.print("[red]--system is required for batch-edit.[/red]")
         sys.exit(1)
     _check_config(config)
+
+    if csv_file:
+        _batch_edit_from_csv(config, system, Path(csv_file), apply_changes,
+                             report_path, output_dir)
+        return
 
     try:
         edit_filter = build_filter(system, filters)
@@ -16272,6 +16737,92 @@ def batch_edit(system, filters, set_clauses, clear_fields, append_clauses,
             f"Manifest: {manifest.name}\n"
             f"  Run [cyan]spindoctor batch-edit --undo {manifest}[/cyan] to revert."
         )
+
+
+def _batch_edit_from_csv(config, system, csv_path: Path, apply_changes, report_path,
+                         output_dir) -> None:
+    """``batch-edit --from-csv``: each game's own field values from *csv_path*."""
+    from difflib import get_close_matches
+    from .edit import apply_csv_edit, plan_csv_edit, read_edit_csv, write_plan_report
+
+    rows, problems = read_edit_csv(csv_path)
+    db = load_database(system, config.databases_dir)
+    games = db.games()
+    plan: dict = {}
+    matched: dict = {}
+    unknown: list = []
+    if not problems and not games:
+        problems.append(f"{system} has no games in {db.xml_path}")
+    if not problems:
+        plan, matched, unknown, problems = plan_csv_edit(games, rows)
+    if not problems and db.duplicate_names:
+        problems.append(f"{db.xml_path} has more than one entry named "
+                        + ", ".join(sorted(db.duplicate_names)) + "; remove the extra ones first")
+    if problems:
+        for problem in problems:
+            err_console.print(f"[red]{escape(problem)}[/red]")
+        err_console.print("[red]Nothing was changed.[/red]")
+        sys.exit(1)
+
+    changes = sum(len(v) for v in plan.values())
+    console.print(Panel(
+        f" batch-edit — {escape(system)} from {escape(csv_path.name)}: "
+        f"{len(plan)} game(s), {changes} field change(s) ",
+        style="bold blue",
+    ))
+    if plan:
+        _print_edit_table(plan, title=f"{system} — pending edits")
+    if unknown:
+        by_description: dict[str, list[str]] = {}
+        for name, game in games.items():
+            by_description.setdefault((game.description or "").lower(), []).append(name)
+        console.print(f"[yellow]{len(unknown)} game(s) in {escape(csv_path.name)} aren't in "
+                      f"{escape(system)}'s database, so they're left out:[/yellow]")
+        for line, name in unknown[:20]:
+            hint = ""
+            described = by_description.get(name.lower(), [])
+            if len(described) == 1:
+                hint = f" (it's the description of {described[0]}; 'game' takes the name)"
+            else:
+                near = get_close_matches(name, list(games), n=1, cutoff=0.8)
+                if near:
+                    hint = f" (did you mean {near[0]}?)"
+            console.print(f"  [yellow]·[/yellow] line {line}: {escape(name + hint)}")
+        if len(unknown) > 20:
+            console.print(f"  [yellow]·[/yellow] … and {len(unknown) - 20} more")
+    same = len(matched) - len(plan)
+    if same:
+        console.print(f"[dim]{same} game(s) already as the CSV has them.[/dim]")
+
+    if report_path:
+        out = Path(report_path)
+        write_plan_report(plan, out)
+        console.print(f"[dim]CSV report:[/dim] {out}")
+
+    if not plan:
+        console.print("[yellow]No fields would change.[/yellow]")
+    elif not apply_changes:
+        console.print(
+            f"\n[yellow]{len(plan)}[/yellow] game(s) would be edited. "
+            f"Re-run with [cyan]--apply[/cyan] to write."
+        )
+    else:
+        out_path = Path(output_dir) if output_dir else None
+        results, manifest = apply_csv_edit(
+            config, system, [games[n] for n in plan], plan, csv_path.name,
+            output_dir=out_path,
+        )
+        edited = sum(1 for r in results if not r.skipped)
+        where = (out_path / "Databases" / system / f"{system}.xml") if out_path else db.xml_path
+        console.print(f"\n[green]+[/green] edited {edited} game(s) in {escape(str(where))}")
+        if manifest:
+            console.print(
+                f"Manifest: {manifest.name}\n"
+                f"  Run [cyan]spindoctor batch-edit --undo {escape(str(manifest))}[/cyan] "
+                f"to revert."
+            )
+    if unknown:
+        sys.exit(1)
 
 
 def _print_rename_table(plan, title: str) -> None:

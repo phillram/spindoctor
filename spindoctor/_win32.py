@@ -53,6 +53,15 @@ class WinInfo:
 
 
 @dataclass
+class Control:
+    """One control inside a window: its class (``Static``, ``Edit``, ``Button``...),
+    its style bits and its text."""
+    cls: str
+    style: int
+    text: str
+
+
+@dataclass
 class Shot:
     """One screen capture: the full screen and a thumbnail, both 32-bit BGRA rows, top-down."""
     width: int
@@ -151,6 +160,13 @@ def _user32():
         lib.GetDC.restype = w.HDC
         lib.ReleaseDC.argtypes = [w.HWND, w.HDC]
         lib.ReleaseDC.restype = ctypes.c_int
+        lib.EnumChildWindows.argtypes = [w.HWND, _LIBS["enum_proc"], w.LPARAM]
+        lib.EnumChildWindows.restype = w.BOOL
+        lib.GetWindowLongW.argtypes = [w.HWND, ctypes.c_int]
+        lib.GetWindowLongW.restype = ctypes.c_long
+        lib.SendMessageTimeoutW.argtypes = [w.HWND, w.UINT, w.WPARAM, ctypes.c_void_p, w.UINT, w.UINT,
+                                            ctypes.POINTER(ctypes.c_size_t)]
+        lib.SendMessageTimeoutW.restype = ctypes.c_ssize_t
         _LIBS["user32"] = lib
     return lib
 
@@ -422,6 +438,48 @@ def list_windows() -> list[WinInfo]:
 
     callback = _LIBS["enum_proc"](visit)
     u.EnumWindows(callback, 0)
+    return out
+
+
+_WM_GETTEXT = 0x000D
+_SMTO_ABORTIFHUNG = 0x0002
+
+
+def control_texts(hwnd: int, limit: int = 4096) -> list[Control]:
+    """The visible controls inside window *hwnd* that have text (a dialog
+    box's message, its edit boxes and buttons), in Windows' order.
+
+    The text is read with ``WM_GETTEXT``, up to *limit* characters each:
+    ``GetWindowText`` can't read another program's controls.  A program that
+    doesn't answer within half a second (a hung one) gives no more, and the
+    whole read stops after about a second."""
+    _require()
+    import ctypes
+
+    if not hwnd:
+        return []  # EnumChildWindows(NULL) would go through every top-level window
+    u = _user32()
+    out: list[Control] = []
+    end = time.monotonic() + 1.0
+
+    def visit(child, _lparam):
+        if time.monotonic() >= end:
+            return False
+        if not u.IsWindowVisible(child):
+            return True
+        cls = ctypes.create_unicode_buffer(256)
+        u.GetClassNameW(child, cls, 256)
+        text = ctypes.create_unicode_buffer(limit + 1)
+        answer = ctypes.c_size_t(0)
+        if not u.SendMessageTimeoutW(child, _WM_GETTEXT, limit + 1, ctypes.addressof(text),
+                                     _SMTO_ABORTIFHUNG, 500, ctypes.byref(answer)):
+            return False  # it didn't answer: don't wait for the rest
+        if text.value:
+            out.append(Control(cls.value, u.GetWindowLongW(child, -16) & 0xFFFFFFFF, text.value))  # GWL_STYLE
+        return True
+
+    callback = _LIBS["enum_proc"](visit)
+    u.EnumChildWindows(hwnd, callback, 0)
     return out
 
 

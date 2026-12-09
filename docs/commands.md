@@ -69,7 +69,7 @@ Options: `--help`.
 
 Edit metadata fields across many games in one shot.
 
-Options: `--system/-s`, `--filter`, `--set`, `--clear`, `--append`, `--prepend`, `--apply`, `--report`, `--undo`, `--list-manifests`, `--output-dir`, `--help`.
+Options: `--system/-s`, `--filter`, `--set`, `--clear`, `--append`, `--prepend`, `--from-csv`, `--apply`, `--report`, `--undo`, `--list-manifests`, `--output-dir`, `--help`.
 
 
 ## `boot-intros`
@@ -463,6 +463,15 @@ Scan for new/changed games in an existing PC system and refresh PCLauncher INIs.
 Arguments: `SYSTEM_NAME`.
 
 Options: `--no-pclauncher`, `--overwrite-pclauncher`, `--no-interactive`, `--apply`, `--verbose`, `--help`.
+
+
+## `pc-set`
+
+Set PCLauncher keys (Parameters, ExitMethod, …) in games' launch INIs.
+
+Arguments: `SYSTEM_NAME`, `GAME`.
+
+Options: `--set`, `--from-csv`, `--apply`, `--output-dir`, `--help`.
 
 
 ## `preview`
