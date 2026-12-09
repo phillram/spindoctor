@@ -538,14 +538,14 @@ class CaptureRunner(gametest.Runner):
         p.sleep(1)
         if proc.poll() is not None:
             # It ended with a dialog box up, or just after one went: that box is why.
-            fails.extend(f"Pop-up window appeared: '{w.title}'"
+            fails.extend(f"Pop-up window appeared: {watch.named(w)}"
                          for w in watch.ended_with(p.list_processes(), p.list_windows(), p.now()))
             return state, "ended"
         if self.stop_requested():
             return state, "stopped"
         state = watch.update(p.list_processes(), p.list_windows(), now=p.now())
         if state.error_windows:
-            fails.append(f"Pop-up window appeared: '{state.error_windows[0].title}'")
+            fails.append(f"Pop-up window appeared: {watch.named(state.error_windows[0])}")
             return state, "ended"
         if state.crash:
             fails.append("The emulator crashed (Windows crash report appeared)")
@@ -610,7 +610,7 @@ class CaptureRunner(gametest.Runner):
                 if behind >= 2 and not end:
                     take.front = "another window came in front of the game"
                 if state.popups and not end:
-                    take.front = f"a dialog box came up while it was being recorded: '{state.popups[0].title}'"
+                    take.front = f"a dialog box came up while it was being recorded: {watch.named(state.popups[0])}"
                 if p.now() >= deadline:
                     break
         finally:
