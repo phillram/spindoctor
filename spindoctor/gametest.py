@@ -44,7 +44,7 @@ from typing import Callable, Iterable, Optional
 from . import _testrun
 from ._undo import checkpoint
 from ._utils import atomic_write_bytes, unique_path, win_safe_stem
-from ._win32 import ProcInfo, Shot, WinInfo
+from ._win32 import Control, ProcInfo, Shot, WinInfo
 from .config import Config
 from .rl_rom_paths import _RomLookup, _raw_game_names
 from .rocketlauncher import _read_rl_ini
@@ -82,6 +82,16 @@ PASS, WARN, FAIL, SKIPPED = "PASS", "WARN", "FAIL", "SKIPPED"
 # Seconds a launch gets, once RocketLauncher has closed by itself, before the
 # last look for what it left running: a launcher may still be starting the game.
 LEFT_RUNNING_GRACE = 2
+
+# Characters of a pop-up's own text (read from its controls) a reason quotes.
+POPUP_TEXT_LIMIT = 300
+# Button captions that add nothing to what a pop-up says (a message box's own).
+_STOCK_BUTTONS = frozenset({"ok", "cancel", "yes", "no", "abort", "retry", "ignore", "try again",
+                            "continue", "help", "close"})
+_SS_PICTURES = frozenset({0x3, 0xE, 0xF})               # a Static's icon, bitmap or metafile: no words
+_BS_PUSH = frozenset({0x0, 0x1, 0xB, 0xC, 0xD, 0xE, 0xF})  # push, owner-drawn, split and command-link buttons
+# Control classes with words in them: Windows' own, and .NET forms' (WindowsForms10.STATIC.app.0.2bf8098_r6_ad1).
+_CONTROL_RE = re.compile(r"(?:WindowsForms\d+\.)?(Static|Edit|Button|RichEdit\w*)(?:\.|$)", re.I)
 
 _LOG_ERROR_RE = re.compile(r"^\d\d:\d\d:\d\d:\d{3} \| (?:RL|MD) \|\s+ERROR\s+\|[^|]*\|\s*(.+?)\s*$", re.M)
 _LOG_PID_RE = re.compile(r"Process ID: (\d+)")
@@ -521,6 +531,9 @@ class WindowsPlatform:
     def list_windows(self) -> list[WinInfo]:
         return self._w.list_windows()
 
+    def control_texts(self, hwnd: int) -> list[Control]:
+        return self._w.control_texts(hwnd)
+
     def foreground_pid(self) -> int:
         return self._w.foreground_pid()
 
@@ -624,11 +637,14 @@ class LaunchWatch:
     are small windows of a dialog class (``#32770``) or with an error word in
     the title, from those programs, RocketLauncher or WerFault.  *reached*
     collects every new descendant seen, helpers included, for
-    :meth:`left_running`."""
+    :meth:`left_running`.  Given *says* (a pop-up -> what it says, as
+    :func:`popup_says` puts it), each pop-up is read while it is on screen,
+    for :meth:`named`."""
 
     def __init__(self, rl_pid: int, before: dict[int, str], settings: RunSettings,
                  screen: tuple[int, int], game_names: list[str],
-                 wer_target: Callable[[int], Optional[int]]):
+                 wer_target: Callable[[int], Optional[int]],
+                 says: Optional[Callable[[WinInfo], str]] = None):
         self.rl_pid = rl_pid
         self.before = before
         self.helpers = settings.helpers
@@ -649,6 +665,20 @@ class LaunchWatch:
         # running is only noted in *answered*, with how long it stayed.
         self.boxes: dict[int, list] = {}   # hwnd -> [first seen, window, its program, gone at]
         self.answered: list[tuple[WinInfo, int]] = []
+        self.says = says
+        self.said: dict[int, str] = {}     # hwnd -> what the pop-up says
+
+    def _read(self, w: WinInfo) -> None:
+        """Read what pop-up *w* says while it is still there; again on the
+        next poll while nothing was read (a box can show before its text)."""
+        if self.says is not None and not self.said.get(w.hwnd):
+            self.said[w.hwnd] = self.says(w)
+
+    def named(self, w: WinInfo) -> str:
+        """Pop-up *w* for a reason: its title, then what it says, as read
+        while it was on screen (``'ERROR' saying "File not found"``)."""
+        said = self.said.get(w.hwnd, "")
+        return f"'{w.title}' {said}" if said else f"'{w.title}'"
 
     @property
     def pending(self) -> list[WinInfo]:
@@ -750,8 +780,10 @@ class LaunchWatch:
                 title = re.sub(re.escape(gn), lambda _m: "", title, flags=re.I)
             small = w.width < 0.7 * sw or w.height < 0.7 * sh
             if (is_wer and w.width > 0) or (small and w.width > 0 and self.error_re.search(title)):
+                self._read(w)
                 error_windows.append(w)
             elif small and w.width > 0 and w.cls == "#32770":
+                self._read(w)
                 if now is None or self.grace <= 0:
                     error_windows.append(w)
                 else:
@@ -825,10 +857,57 @@ def _game_names(item: PlannedGame) -> list[str]:
     return names
 
 
-def popup_message(w: WinInfo, rl_pid: int) -> str:
-    """The reason a pop-up gives for failing a launch."""
+def popup_message(w: WinInfo, rl_pid: int, named: str = "") -> str:
+    """The reason a pop-up gives for failing a launch; *named* is
+    :meth:`LaunchWatch.named`'s, with what it says."""
     who = "RocketLauncher showed a pop-up" if w.pid == rl_pid else "Pop-up window appeared"
-    return f"{who}: '{w.title}'"
+    return f"{who}: " + (named or f"'{w.title}'")
+
+
+def popup_says(controls: list[Control], title: str = "") -> str:
+    """What a pop-up says, from its controls (:func:`spindoctor._win32.control_texts`),
+    for a reason.  ``saying "..."`` gives its message, then its edit boxes'
+    text, each once and not its title again, on one line, in at most
+    POPUP_TEXT_LIMIT characters: a long edit box is a log, so its end is
+    kept, where the error is.  Its buttons follow when they say more than OK,
+    Yes or No (a game's own launcher: ``with the buttons "Play" and
+    "Setup"``).  "" when there is nothing to read: a box a game draws itself
+    has no controls."""
+    said: list[str] = []
+    logs: list[str] = []
+    buttons: list[str] = []
+    for c in controls:
+        text = " ".join(c.text.split())
+        m = _CONTROL_RE.match(c.cls)
+        if not text or m is None:
+            continue
+        kind = m.group(1).lower()
+        if kind == "button":
+            text = re.sub(r"&(.)", lambda amp: amp.group(1), text)  # "&Yes" -> "Yes", "&&" -> "&"
+            if c.style & 0xF in _BS_PUSH and text.lower() not in _STOCK_BUTTONS and text not in buttons:
+                buttons.append(text)
+        elif text in said or text in logs or text.lower() == title.strip().lower():
+            continue
+        elif kind != "static":
+            logs.append(text)
+        elif c.style & 0x1F not in _SS_PICTURES:
+            said.append(text)
+    text = " ".join(said)
+    if logs:
+        log = " ".join(logs)
+        room = POPUP_TEXT_LIMIT - (len(text) + 1 if text else 0)
+        if len(log) > room:
+            log = "…" + log[len(log) - room + 1:].lstrip() if room > 40 else ""
+        text = " ".join(t for t in (text, log) if t)
+    words = []
+    if text:
+        if len(text) > POPUP_TEXT_LIMIT:
+            text = text[:POPUP_TEXT_LIMIT - 1].rstrip() + "…"
+        words.append(f'saying "{text}"')
+    if buttons:
+        quoted = [f'"{b[:40]}"' for b in buttons[:6]]
+        words.append(("with the button " if len(quoted) == 1 else "with the buttons ") + _names(quoted))
+    return ", ".join(words)
 
 
 def _safe_name(name: str) -> str:
@@ -889,6 +968,17 @@ class Runner:
             return None
         return int(m.group(1)) if m else None
 
+    def _popup_says(self, w: WinInfo) -> str:
+        """What pop-up *w* says (:func:`popup_says`); "" when it can't be read,
+        or on a platform that can't read controls."""
+        read = getattr(self.platform, "control_texts", None)
+        if read is None:
+            return ""
+        try:
+            return popup_says(read(w.hwnd), w.title)
+        except (OSError, ValueError):
+            return ""
+
     def _record(self, rl_pid: int, rl_started: Optional[float], watch: Optional[LaunchWatch]) -> None:
         procs = [{"pid": rl_pid, "name": "RocketLauncher.exe", "started": rl_started}]
         for pid, name in (watch.owned.items() if watch else ()):
@@ -925,7 +1015,8 @@ class Runner:
             return LaunchResult(FAIL, f"Couldn't start RocketLauncher: {exc}")
         rl_started = p.start_time(proc.pid)
         self._record(proc.pid, rl_started, None)
-        watch = LaunchWatch(proc.pid, before, s, self.screen, _game_names(item), self._wer_target)
+        watch = LaunchWatch(proc.pid, before, s, self.screen, _game_names(item), self._wer_target,
+                            self._popup_says)
         known = 0
         started = ended_early = stopped = False
         opened_at = judge_at = 0.0
@@ -936,7 +1027,7 @@ class Runner:
             if proc.poll() is not None:
                 ended_early = True
                 # It ended with a dialog box up, or just after one went: that box is why.
-                fails.extend(popup_message(w, proc.pid)
+                fails.extend(popup_message(w, proc.pid, watch.named(w))
                              for w in watch.ended_with(p.list_processes(), p.list_windows(), p.now()))
                 break
             if self.stop_requested():
@@ -949,7 +1040,7 @@ class Runner:
                 self._record(proc.pid, rl_started, watch)
             if state.error_windows:
                 for w in state.error_windows:
-                    msg = popup_message(w, proc.pid)
+                    msg = popup_message(w, proc.pid, watch.named(w))
                     if msg not in fails:
                         fails.append(msg)
                 break
@@ -1032,7 +1123,7 @@ class Runner:
             if warns:
                 result.status, result.reason = WARN, warns[0]
         result.details = fails + warns + [f"Log: {e}" for e in errors] + [
-            f"A dialog box went away after {secs} s while the game kept running (not counted): '{w.title}'"
+            f"A dialog box went away after {secs} s while the game kept running (not counted): {watch.named(w)}"
             for w, secs in watch.answered]
         result.seconds = int(p.now() - t0)
         return result
