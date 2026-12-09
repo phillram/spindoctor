@@ -3388,6 +3388,78 @@ def check_game_name_spaces(config: Config) -> Check:
     return parent
 
 
+# Game names read as 0 listed per wheel before "and N more".
+_ZERO_NAMES_SHOWN = 5
+
+
+def check_zero_game_names(config: Config) -> Check:
+    """Game names AutoHotkey reads as the number 0, which RocketLauncher can't start.
+
+    RocketLauncher (AutoHotkey 1.1) stops with "No romName/dbName was supplied
+    to RocketLauncher.exe" when its game name is false, and AutoHotkey takes a
+    name that is a number equal to 0 as false: ``0``, ``00``, ``0x0``,
+    ``0.0``, ``.0``, ``-0``, with or without spaces around it
+    (:func:`spindoctor._ahk.ahk_reads_as_zero`).  HyperSpin passes the
+    ``<game name="...">`` attribute as written, so that is what is checked.
+
+    One FAIL row per visible Main Menu wheel naming the games (the first five,
+    then "and N more") with a name to give the first; wheels switched off on
+    the Main Menu are only INFO.  Diagnosis only: the fix renames the game.
+    """
+    from ._ahk import ahk_reads_as_zero, zero_name_suggestion
+
+    name = "Game names read as 0"
+    if not config.hyperspin_dir or not Path(config.hyperspin_dir).is_dir():
+        return Check(name=name, status=Status.INFO,
+                     detail="hyperspin_dir not configured; skipping")
+    mm_path = Path(config.hyperspin_dir) / "Databases" / "Main Menu" / "Main Menu.xml"
+    wheels = _main_menu_wheels(mm_path)
+    if not wheels:
+        return Check(name=name, status=Status.INFO, detail="no wheels on the Main Menu")
+    hidden = _hidden_main_menu_wheels(mm_path)
+
+    parent = Check(name=name, status=Status.OK)
+    total = 0
+    for system in wheels:
+        games, raw = _wheel_games(system, config.databases_dir)
+        zero = sorted({raw.get(g, g) for g in games if ahk_reads_as_zero(raw.get(g, g))},
+                      key=str.casefold)
+        if not zero:
+            continue
+        total += len(zero)
+        count = len(zero)
+        shown = ", ".join(f'"{n}"' for n in zero[:_ZERO_NAMES_SHOWN])
+        more = f", and {count - _ZERO_NAMES_SHOWN} more" if count > _ZERO_NAMES_SHOWN else ""
+        xml = (find_database(system, config.databases_dir)
+               or config.databases_dir / system / f"{system}.xml")
+        node = Check(
+            name=system, status=Status.FAIL,
+            detail=(f"{count} game name{'s' if count != 1 else ''} AutoHotkey reads as the "
+                    f"number 0: {shown}{more}; RocketLauncher stops with \"No romName/dbName "
+                    f"was supplied\" and {'the game doesn' if count == 1 else 'they don'}'t start"),
+            fix=(f'In {xml}, give {"it" if count == 1 else "each"} another name (e.g. '
+                 f'name="{zero[0]}" to name="{zero_name_suggestion(zero[0], system)}") and keep '
+                 "its <description>, which the wheel shows; rename what is named after the game "
+                 "to match: its ROM file (a PC game's PCLauncher INI and [section]), wheel art, "
+                 "video and theme"),
+        )
+        if system in hidden:
+            node.name = f"{system} (hidden on the Main Menu)"
+            _cap_at_info(node)
+        parent.children.append(node)
+
+    if not parent.children:
+        parent.detail = (f"no game name on the Main Menu's {len(wheels)} wheel"
+                         f"{'s' if len(wheels) != 1 else ''} is read as 0")
+    else:
+        n = len(parent.children)
+        parent.detail = (f"{total} game name{'s' if total != 1 else ''} on {n} wheel"
+                         f"{'s' if n != 1 else ''} can't be started: AutoHotkey reads "
+                         f"{'it' if total == 1 else 'them'} as 0")
+    parent.status = _worst(c.status for c in parent.children)
+    return parent
+
+
 # Wheel art HyperSpin accepts, looked up under the database name as written.
 _HS_WHEEL_ART_EXTS = (".png", ".swf")
 # Characters Windows refuses in a file name: no art can be named after them.
@@ -7046,6 +7118,7 @@ def run_health_checks(config: Config, fix: bool = False) -> HealthReport:
     _safe("PCLauncher INI text", lambda: check_pclauncher_ini_text(config))
     _safe("PC game programs", lambda: check_pc_game_programs(config))
     _safe("Emulator programs", lambda: check_emulator_programs(config))
+    _safe("Game names read as 0", lambda: check_zero_game_names(config))
     _safe("ROM paths", lambda: check_rom_paths(config))
     _safe("HyperSpin ROMs only", lambda: check_hyperspin_roms_only(config))
     _safe("Video redirects", lambda: check_video_redirects(config))
