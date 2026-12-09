@@ -7,6 +7,10 @@ each game's media via :mod:`spindoctor.medialink` and writing per-game
 PCLauncher INIs that delegate launching back to the original system via
 RocketLauncher's ``RLaunch.exe`` helper.
 
+``add_favorite`` / ``remove_favorite`` also edit a wheel's own HyperSpin
+list, ``Databases/<System>/favorites.txt`` (the Favorites button inside
+that wheel), which every ``sync`` / ``rebuild`` imports into the store.
+
 The ``add``/``remove``/``list``/``sync``/``rebuild`` operations are also
 exposed as a standalone CLI so ``python -m spindoctor.favorites rebuild``
 or the installed ``spindoctor-fav`` console script can run on system
@@ -17,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import warnings
 from collections import defaultdict
@@ -28,6 +33,7 @@ from typing import Any, Iterable, Optional
 from . import __app_name__, __version__
 from .config import CONFIG_DIR, Config, load_config
 from .database import GameEntry, HyperspinDatabase, load_database
+from ._text import read_windows_text_with_encoding
 from ._utils import atomic_write_bytes
 from ._wheels import mark_synthetic, validate_target
 from .medialink import MirrorSourceIndex, LinkMode, apply_plan, plan_mirror, remove_target, _read_hs_video_dir, prune_mirrored_media
@@ -972,6 +978,303 @@ def _source_game(
     return source_db.get(rom_name)
 
 
+# ─── a wheel's own HyperSpin favorites list ──────────────────────────────────
+
+# Where ``fav add`` / ``fav remove`` put a favorite: the game's own wheel
+# (HyperSpin's ``Databases/<System>/favorites.txt``, which the Favorites
+# button inside that wheel shows), SpinDoctor's cross-system Favorites wheel
+# (``favorites.json``), or both.  Every sync/rebuild imports the wheels' own
+# lists into the store, so a game on its own wheel's list also reaches the
+# Favorites wheel at the next rebuild.
+WHEEL_OWN = "own"
+WHEEL_FAVORITES = "favorites"
+WHEEL_BOTH = "both"
+WHEEL_CHOICES = (WHEEL_OWN, WHEEL_FAVORITES, WHEEL_BOTH)
+
+# One line of a list with its own line break (the last may have none).
+_LIST_LINE_RE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+\Z")
+# A BOM-less codec for text added after the start of a file.
+_APPEND_CODEC = {"utf-8-sig": "utf-8"}
+
+
+class WheelFavoritesError(ValueError):
+    """A wheel's own favorites list can't be changed as asked."""
+
+
+@dataclass
+class FavoriteChange:
+    """What :func:`add_favorite` or :func:`remove_favorite` did."""
+    system: str
+    rom_name: str                      # as the wheel's database spells it
+    wheel: str = WHEEL_OWN             # one of WHEEL_CHOICES
+    wheel_list: Optional[Path] = None  # the wheel's favorites.txt, if it has one
+    wheel_changed: bool = False        # that list was written
+    wheel_created: bool = False        # ... and didn't exist before
+    store_changed: bool = False        # the store changed; the caller saves it
+    notes: list[str] = field(default_factory=list)
+
+
+def _is_built_wheel(store: FavoriteStore, system: str) -> bool:
+    """True for the wheels SpinDoctor builds (Favorites, Recently/Most Played)."""
+    from .recent import SYNTHETIC_SYSTEM_NAMES
+    return system in SYNTHETIC_SYSTEM_NAMES or system == store.target_system
+
+
+def _wheel_dir(config: Config, store: FavoriteStore, system: str) -> Optional[Path]:
+    """Return the wheel's database folder, or ``None`` when there is none."""
+    if _is_built_wheel(store, system):
+        raise WheelFavoritesError(
+            f"'{system}' is a wheel SpinDoctor builds; pick the game's own wheel."
+        )
+    if not config.hyperspin_dir:
+        raise WheelFavoritesError("hyperspin_dir is not configured.")
+    sys_dir = config.databases_dir / system
+    return sys_dir if sys_dir.is_dir() else None
+
+
+def _wheel_game(
+    config: Config, system: str, rom_name: str,
+) -> tuple[Optional[HyperspinDatabase], Optional[GameEntry]]:
+    """Look *rom_name* up on the wheel: exact name first, then any case."""
+    try:
+        db = load_database(system, config.databases_dir)
+    except (ValueError, OSError):
+        return None, None
+    game = db.get(rom_name)
+    if game is None:
+        folded = rom_name.casefold()
+        same = [g for name, g in db.games().items() if name.casefold() == folded]
+        if len(same) == 1:
+            game = same[0]
+    return db, game
+
+
+def _read_wheel_list(path: Path) -> tuple[bytes, str, str]:
+    """Return a list's bytes, text and encoding; refuse what won't write back as it was."""
+    try:
+        data = path.read_bytes()
+        text, encoding = read_windows_text_with_encoding(path)
+    except UnicodeDecodeError as exc:
+        raise WheelFavoritesError(f"{path} can't be read as text ({exc}); left as it is.")
+    except OSError as exc:
+        raise WheelFavoritesError(f"Couldn't read {path}: {exc}")
+    if text.encode(encoding, errors="surrogateescape") != data:
+        raise WheelFavoritesError(f"{path} wouldn't be written back as it was; left as it is.")
+    return data, text, encoding
+
+
+def _list_newline(text: str) -> str:
+    """The line break a list already uses; CRLF (HyperSpin's) for a new one."""
+    for newline in ("\r\n", "\n", "\r"):
+        if newline in text:
+            return newline
+    return "\r\n"
+
+
+def _add_to_wheel_list(sys_dir: Path, name: str, tmp_dir: Optional[Path]) -> tuple[Path, bool, bool]:
+    """Append *name* to the wheel's favorites.txt, keeping every byte already there.
+
+    Returns ``(path, changed, created)``.  An existing list is found in any
+    case (``Favorites.txt``); a new one is ``favorites.txt``, UTF-8 without a
+    BOM (plain ASCII, as HyperSpin writes it, for ASCII names).
+    """
+    path = _find_favorites_txt(sys_dir)
+    if path is None:
+        path = sys_dir / "favorites.txt"
+        atomic_write_bytes(path, (name + "\r\n").encode("utf-8"), tmp_dir)
+        return path, True, True
+    data, text, encoding = _read_wheel_list(path)
+    body = text.lstrip("﻿")
+    if name in _parse_favorites_txt(body):
+        return path, False, False
+    newline = _list_newline(body)
+    added = name + newline
+    if body and not body.endswith(("\n", "\r")):
+        added = newline + added
+    try:
+        extra = added.encode(_APPEND_CODEC.get(encoding, encoding))
+    except UnicodeEncodeError:
+        raise WheelFavoritesError(
+            f"'{name}' can't be written in {path.name}'s {encoding} encoding; left as it is."
+        )
+    atomic_write_bytes(path, data + extra, tmp_dir)
+    return path, True, False
+
+
+def _remove_from_wheel_list(sys_dir: Path, name: str, tmp_dir: Optional[Path]) -> tuple[Optional[Path], bool]:
+    """Drop every line naming *name* (any case); the other lines stay byte for byte.
+
+    A list left with no names becomes an empty file, as HyperSpin leaves it.
+    Returns ``(path, changed)``; *path* is ``None`` when the wheel has no list.
+    """
+    path = _find_favorites_txt(sys_dir)
+    if path is None:
+        return None, False
+    _data, text, encoding = _read_wheel_list(path)
+    bom = "﻿" if text.startswith("﻿") else ""
+    lines = _LIST_LINE_RE.findall(text[len(bom):])
+    target = name.strip().casefold()
+    kept = [line for line in lines if line.strip().casefold() != target]
+    if len(kept) == len(lines):
+        return path, False
+    rest = "".join(kept)
+    payload = (bom + rest).encode(encoding, errors="surrogateescape") if rest.strip() else b""
+    atomic_write_bytes(path, payload, tmp_dir)
+    return path, True
+
+
+def _other_wheel_marks(
+    sys_dir: Path, system: str, db: Optional[HyperspinDatabase],
+    game: Optional[GameEntry], name: str,
+) -> list[str]:
+    """Other HyperSpin favorite marks for *name* that sync imports too."""
+    marks: list[str] = []
+    ini = sys_dir / f"{system}_Favorites.ini"
+    if ini.is_file():
+        try:
+            text = _read_text_robust(ini)
+        except OSError:
+            text = ""
+        if any(line.strip().casefold() == name.casefold() for line in text.splitlines()):
+            marks.append(ini.name)
+    if db is not None and game is not None and game.extra_attrs.get("favorite", "") == "1":
+        marks.append(f'{db.xml_path.name} (favorite="1")')
+    return marks
+
+
+def add_favorite(
+    store: FavoriteStore, config: Config, system: str, rom_name: str, *,
+    wheel: str = WHEEL_OWN, display_name: Optional[str] = None,
+) -> FavoriteChange:
+    """Make *rom_name* a favorite on its own wheel, the Favorites wheel or both.
+
+    The game's own wheel (*wheel* ``"own"`` or ``"both"``) must list the
+    game; its database's spelling of the name is the one written.  The wheel's
+    favorites.txt is written here; a changed *store* is left for the caller to
+    save.  Raises :class:`WheelFavoritesError` before writing anything when
+    the wheel or the game isn't there.
+    """
+    if wheel not in WHEEL_CHOICES:
+        raise ValueError(f"wheel must be one of {WHEEL_CHOICES}, not {wheel!r}")
+    change = FavoriteChange(system=system, rom_name=rom_name, wheel=wheel)
+    if wheel == WHEEL_OWN and display_name is not None:
+        change.notes.append("--display-name is for the Favorites wheel only; "
+                            "a wheel's own list holds just the game's name.")
+    if wheel != WHEEL_FAVORITES:
+        sys_dir = _wheel_dir(config, store, system)
+        if sys_dir is None:
+            raise WheelFavoritesError(
+                f"No '{system}' wheel: {config.databases_dir / system} doesn't exist."
+            )
+        db, game = _wheel_game(config, system, rom_name)
+        if game is None:
+            where = db.xml_path.name if db is not None and db.xml_path.exists() else "its database"
+            raise WheelFavoritesError(f"'{rom_name}' isn't a game on the {system} wheel ({where}).")
+        change.rom_name = game.name
+        if display_name is None:
+            display_name = game.description or None
+        change.wheel_list, change.wheel_changed, change.wheel_created = _add_to_wheel_list(
+            sys_dir, game.name, config.effective_atomic_tmp_dir,
+        )
+    if wheel != WHEEL_OWN:
+        change.store_changed = add(store, system, change.rom_name, display_name)
+    return change
+
+
+def remove_favorite(
+    store: FavoriteStore, config: Config, system: str, rom_name: str, *,
+    wheel: str = WHEEL_BOTH,
+) -> FavoriteChange:
+    """Take *rom_name* off its own wheel's list, the Favorites wheel or both.
+
+    Notes say where the game is still marked, so the next rebuild would put
+    it back on the Favorites wheel (or leave it there).  A changed *store* is
+    left for the caller to save.
+    """
+    if wheel not in WHEEL_CHOICES:
+        raise ValueError(f"wheel must be one of {WHEEL_CHOICES}, not {wheel!r}")
+    change = FavoriteChange(system=system, rom_name=rom_name, wheel=wheel)
+    sys_dir: Optional[Path] = None
+    if wheel == WHEEL_OWN:
+        sys_dir = _wheel_dir(config, store, system)
+        if sys_dir is None:
+            raise WheelFavoritesError(
+                f"No '{system}' wheel: {config.databases_dir / system} doesn't exist."
+            )
+    elif (config.hyperspin_dir and not _is_built_wheel(store, system)
+          and (config.databases_dir / system).is_dir()):
+        # Both: a wheel that is gone (or unset) still lets the Favorites
+        # wheel entry go.  Favorites only: the folder is read for notes.
+        sys_dir = config.databases_dir / system
+    db = game = None
+    name = rom_name
+    if sys_dir is not None:
+        db, game = _wheel_game(config, system, rom_name)
+        if game is not None:
+            name = game.name
+    if wheel != WHEEL_FAVORITES and sys_dir is not None:
+        change.wheel_list, change.wheel_changed = _remove_from_wheel_list(
+            sys_dir, name, config.effective_atomic_tmp_dir,
+        )
+    if wheel != WHEEL_OWN:
+        for candidate in dict.fromkeys((rom_name, name)):
+            if remove(store, system, candidate):
+                change.store_changed = True
+                name = candidate
+                break
+    change.rom_name = name
+
+    if sys_dir is not None:
+        marks = _other_wheel_marks(sys_dir, system, db, game, name)
+        if wheel == WHEEL_FAVORITES:
+            listed = _find_favorites_txt(sys_dir)
+            if listed is not None:
+                try:
+                    text = _read_text_robust(listed)
+                except OSError:
+                    text = ""
+                if name.casefold() in {r.casefold() for r in _parse_favorites_txt(text)}:
+                    marks.insert(0, listed.name)
+        if marks:
+            hint = (" Use --wheel both to take it off its own wheel too."
+                    if wheel == WHEEL_FAVORITES else "")
+            change.notes.append(
+                f"{system} still marks it as a favorite in {', '.join(marks)}, so the "
+                f"next 'fav rebuild' puts it back on the Favorites wheel.{hint}"
+            )
+    if wheel == WHEEL_OWN and any(store.find(system, n) for n in (rom_name, name)):
+        change.notes.append(
+            "It is still on the Favorites wheel; --wheel both takes it off there too."
+        )
+    return change
+
+
+def change_lines(change: FavoriteChange, *, removing: bool = False) -> list[tuple[str, str]]:
+    """Report lines for a CLI: ``(kind, text)``, kind ``+``/``-`` (changed), ``=`` (nothing to do) or ``note``."""
+    label = f"{change.system} :: {change.rom_name}"
+    mark = "-" if removing else "+"
+    lines: list[tuple[str, str]] = []
+    if change.wheel != WHEEL_FAVORITES:
+        if change.wheel_changed:
+            lines.append((mark, f"{label}  ({change.system} wheel's favorites: {change.wheel_list})"))
+        elif removing:
+            lines.append(("=", f"{label} isn't a favorite on the {change.system} wheel"))
+        else:
+            lines.append(("=", f"{label} is already a favorite on the {change.system} wheel"))
+    if change.wheel != WHEEL_OWN:
+        if change.store_changed:
+            lines.append((mark, f"{label}  (Favorites wheel; run 'fav rebuild --apply' to update it)"))
+        elif removing:
+            lines.append(("=", f"{label} isn't on the Favorites wheel"))
+        else:
+            lines.append(("=", f"{label} is already on the Favorites wheel"))
+    if change.wheel == WHEEL_OWN and change.wheel_changed and not removing:
+        lines.append(("note", "The Favorites wheel picks it up at its next 'fav rebuild', "
+                              "as it does every wheel's own favorites."))
+    lines.extend(("note", n) for n in change.notes)
+    return lines
+
+
 # ─── standalone CLI (python -m spindoctor.favorites …) ───────────────────────
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -990,11 +1293,17 @@ def _build_parser() -> argparse.ArgumentParser:
     p_add = sub.add_parser("add", help="Add a favorite")
     p_add.add_argument("system")
     p_add.add_argument("rom_name")
+    p_add.add_argument("--wheel", choices=WHEEL_CHOICES, default=WHEEL_OWN,
+                       help="own: the game's own wheel (default); favorites: "
+                            "the Favorites wheel; both.")
     p_add.add_argument("--display-name", default=None)
 
     p_rem = sub.add_parser("remove", help="Remove a favorite")
     p_rem.add_argument("system")
     p_rem.add_argument("rom_name")
+    p_rem.add_argument("--wheel", choices=WHEEL_CHOICES, default=WHEEL_BOTH,
+                       help="own: the game's own wheel; favorites: the "
+                            "Favorites wheel; both (default).")
 
     sub.add_parser("list", help="List current favorites")
     p_sync = sub.add_parser("sync", help="Merge per-system HyperSpin favorites into the store")
@@ -1064,28 +1373,30 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     _tmp_dir = config.effective_atomic_tmp_dir
 
-    if args.cmd == "add":
-        if add(store, args.system, args.rom_name, args.display_name):
-            save_store(store, tmp_dir=_tmp_dir)
-            print(f"Added: {args.system} :: {args.rom_name}")
-        else:
-            print(f"Already a favorite: {args.system} :: {args.rom_name}")
-        return 0
-
-    if args.cmd == "remove":
-        if remove(store, args.system, args.rom_name):
+    if args.cmd in ("add", "remove"):
+        removing = args.cmd == "remove"
+        try:
+            if removing:
+                change = remove_favorite(store, config, args.system, args.rom_name,
+                                         wheel=args.wheel)
+            else:
+                change = add_favorite(store, config, args.system, args.rom_name,
+                                      wheel=args.wheel, display_name=args.display_name)
+        except WheelFavoritesError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+        if change.store_changed:
             save_store(store, tmp_dir=_tmp_dir)
             # Drop mirrored media on removal so we don't leave orphans
-            if config.hyperspin_dir:
+            if removing and config.hyperspin_dir:
                 target_names = _resolve_target_names(store.entries + [
-                    FavoriteEntry(args.system, args.rom_name, args.rom_name, "")
+                    FavoriteEntry(args.system, change.rom_name, change.rom_name, "")
                 ])
-                stale = target_names.get(f"{args.system}::{args.rom_name}")
+                stale = target_names.get(f"{args.system}::{change.rom_name}")
                 if stale:
                     remove_target(config.media_dir, store.target_system, stale)
-            print(f"Removed: {args.system} :: {args.rom_name}")
-        else:
-            print(f"Not a favorite: {args.system} :: {args.rom_name}")
+        for kind, text in change_lines(change, removing=removing):
+            print(f"  note: {text}" if kind == "note" else f"{kind} {text}")
         return 0
 
     if args.cmd == "list":
