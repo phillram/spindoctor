@@ -704,6 +704,13 @@ _SOURCE_CHOICES: tuple[str, ...] = (
     "arcadedb,launchbox (arcade wheels)",
 )
 
+# Custom Wheels → Manage favorites "Add to" choices → `fav add --wheel`.
+_FAV_WHEEL_LABELS: tuple[tuple[str, str], ...] = (
+    ("Game's own wheel", "own"),
+    ("Favorites wheel", "favorites"),
+    ("Both", "both"),
+)
+
 
 def _format_secret_hint(value: str, key: str = "") -> str:
     """Render a status hint next to a saved credential field.
@@ -5728,7 +5735,9 @@ class _SpinDoctorGUI:
         if not sys_ or not rom:
             self._flash_validation("Pick a system and select a game.")
             return
-        self._run_cli("spindoctor", ["fav", "add", sys_, rom])
+        var = getattr(self, "_fav_wheel_var", None)
+        wheel = dict(_FAV_WHEEL_LABELS).get(var.get() if var is not None else "", "own")
+        self._run_cli("spindoctor", ["fav", "add", sys_, rom, "--wheel", wheel])
 
     def _fav_remove(self) -> None:
         sys_ = self._fav_system_var.get().strip()
@@ -5743,13 +5752,16 @@ class _SpinDoctorGUI:
         # safe clicking the button.
         if not self.messagebox.askyesno(
             "Remove favorite?",
-            f"Remove {rom!r} (from {sys_}) from the cross-system "
-            f"Favorites wheel?\n\nThe next `fav rebuild --apply` will "
-            "regenerate the wheel without this entry. Adding it back "
-            "later is a one-click operation via the Add button above.",
+            f"Remove {rom!r} from the {sys_} wheel's favorites and from "
+            f"the cross-system Favorites wheel?\n\nThe next `fav rebuild "
+            "--apply` will regenerate the Favorites wheel without this "
+            "entry. Adding it back later is a one-click operation via the "
+            "Add button above.",
         ):
             return
-        self._run_cli("spindoctor", ["fav", "remove", sys_, rom])
+        # Both lists: a game left on its wheel's own list comes back to
+        # the Favorites wheel at the next rebuild.
+        self._run_cli("spindoctor", ["fav", "remove", sys_, rom, "--wheel", "both"])
 
     def _fav_list(self) -> None:
         self._run_cli("spindoctor", ["fav", "list"])
@@ -13885,7 +13897,7 @@ class _SpinDoctorGUI:
 
         self._help_text(
             fav_lf,
-            text="Add or remove favorites, then refresh the Favorites wheel above to update HyperSpin.",
+            text="Add puts the game on its own wheel's HyperSpin favorites (the Favorites button inside that wheel), the Favorites wheel or both; Remove takes it off both. Refresh the Favorites wheel above to update it.",
         ).pack(fill="x", padx=6, pady=(4, 4))
 
         fav_row = self.ttk.Frame(fav_lf)
@@ -13921,6 +13933,25 @@ class _SpinDoctorGUI:
         self.ttk.Button(
             fav_row, text="List", command=self._fav_list,
         ).pack(side="left")
+
+        fav_to_row = self.ttk.Frame(fav_lf)
+        fav_to_row.pack(fill="x", padx=6, pady=(0, 6))
+        self.ttk.Label(fav_to_row, text="Add to").pack(side="left")
+        self._fav_wheel_var = self.tk.StringVar(value=_FAV_WHEEL_LABELS[0][0])
+        fav_wheel_combo = self.ttk.Combobox(
+            fav_to_row, textvariable=self._fav_wheel_var,
+            values=[label for label, _wheel in _FAV_WHEEL_LABELS],
+            state="readonly", width=18,
+        )
+        fav_wheel_combo.pack(side="left", padx=6)
+        _attach_tooltip(
+            fav_wheel_combo,
+            "Game's own wheel: HyperSpin's favorites list for that wheel "
+            "(Databases\\<System>\\favorites.txt); the Favorites wheel adds "
+            "it at its next refresh. Favorites wheel: only the cross-system "
+            "wheel. Both: both at once.",
+            self.tk,
+        )
 
         # ── Install .bat helpers (optional) ──────────────────────────────────
         helpers_lf = self.ttk.LabelFrame(frame, text="Install .bat helpers (optional)")

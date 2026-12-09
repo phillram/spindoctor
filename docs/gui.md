@@ -90,6 +90,9 @@ preview cache/manifest cleanup.
 
 Import/manage favorites, refresh selected smart wheels, register them on the main
 menu, install selected Toolkit helpers and schedule startup refreshes.
+**Manage favorites → Add to** picks where Add puts a game: its own wheel's
+HyperSpin favorites (the default), the Favorites wheel, or both. Remove takes
+it off both.
 The Idle Tour settings section controls limits and skipped wheels.
 
 ![Custom Wheels](screenshots/07-custom-wheels.png)
