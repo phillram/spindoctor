@@ -2762,60 +2762,94 @@ def stats_cmd(system, all_systems):
 
 @cli.group("fav")
 def fav_group():
-    """Manage the cross-system Favorites wheel.
+    """Manage favorites: each wheel's own list and the cross-system Favorites wheel.
 
     \b
+    'fav add' puts a game on its own wheel's HyperSpin favorites list
+    (Databases/<System>/favorites.txt, the Favorites button inside that
+    wheel) unless --wheel says otherwise.
     The Favorites system is a synthetic HyperSpin system whose database
     is regenerated from ~/.spindoctor/favorites.json. Each entry there is
     a (source_system, rom_name) pair. After 'fav rebuild' you'll see one
     unified wheel inside HyperSpin containing favorites picked from any
-    number of source systems.
+    number of source systems, including every wheel's own favorites.
     """
+
+
+_FAV_WHEEL_CHOICES = click.Choice(["own", "favorites", "both"])
+
+
+def _print_fav_change(change, removing: bool) -> None:
+    from .favorites import change_lines
+    styles = {"+": "[green]+[/green]", "-": "[green]-[/green]", "=": "[yellow]=[/yellow]"}
+    for kind, text in change_lines(change, removing=removing):
+        if kind == "note":
+            console.print(f"[dim]  note: {escape(text)}[/dim]")
+        else:
+            console.print(f"{styles[kind]} {escape(text)}")
 
 
 @fav_group.command("add")
 @click.argument("system_name")
 @click.argument("rom_name")
+@click.option("--wheel", type=_FAV_WHEEL_CHOICES, default="own", show_default=True,
+              help="own: the game's own wheel (its HyperSpin favorites list, "
+                   "Databases/<System>/favorites.txt); favorites: the "
+                   "cross-system Favorites wheel only; both.")
 @click.option("--display-name", default=None,
-              help="Override the wheel display name (default: ROM name).")
-def fav_add(system_name, rom_name, display_name):
-    """Add a favorite. Run [cyan]fav rebuild[/cyan] afterwards to update HyperSpin."""
-    from .favorites import add, load_store, save_store
+              help="Override the Favorites wheel display name (default: the "
+                   "game's description with --wheel both, else ROM name).")
+def fav_add(system_name, rom_name, wheel, display_name):
+    """Add a favorite to the game's own wheel, the Favorites wheel or both."""
+    from .favorites import WheelFavoritesError, add_favorite, load_store, save_store
     config = _cfg()
     store = load_store()
-    if add(store, system_name, rom_name, display_name):
+    try:
+        change = add_favorite(store, config, system_name, rom_name,
+                              wheel=wheel, display_name=display_name)
+    except WheelFavoritesError as exc:
+        err_console.print(f"[red]Error:[/red] {escape(str(exc))}")
+        sys.exit(1)
+    if change.store_changed:
         save_store(store, tmp_dir=config.effective_atomic_tmp_dir)
-        console.print(f"[green]+[/green] {system_name} :: {rom_name}")
-    else:
-        console.print(f"[yellow]already a favorite:[/yellow] {system_name} :: {rom_name}")
+    _print_fav_change(change, removing=False)
 
 
 @fav_group.command("remove")
 @click.argument("system_name")
 @click.argument("rom_name")
-def fav_remove(system_name, rom_name):
-    """Remove a favorite from the cross-system wheel."""
+@click.option("--wheel", type=_FAV_WHEEL_CHOICES, default="both", show_default=True,
+              help="own: the game's own wheel's favorites list; favorites: the "
+                   "Favorites wheel only (a game still on its wheel's list comes "
+                   "back at the next rebuild); both.")
+def fav_remove(system_name, rom_name, wheel):
+    """Remove a favorite from the game's own wheel and the Favorites wheel."""
     from .favorites import (
-        FavoriteEntry, _resolve_target_names, load_store, remove, save_store,
+        FavoriteEntry, WheelFavoritesError, _resolve_target_names, load_store,
+        remove_favorite, save_store,
     )
     from .medialink import remove_target
     config = _cfg()
     store = load_store()
-    if remove(store, system_name, rom_name):
+    try:
+        change = remove_favorite(store, config, system_name, rom_name, wheel=wheel)
+    except WheelFavoritesError as exc:
+        err_console.print(f"[red]Error:[/red] {escape(str(exc))}")
+        sys.exit(1)
+    if change.store_changed:
         save_store(store, tmp_dir=config.effective_atomic_tmp_dir)
         # Drop mirrored media for the removed game so we don't leave orphans
         # behind until the next rebuild — matches the standalone
         # `spindoctor-fav remove` behaviour.
         if config.hyperspin_dir:
+            name = change.rom_name
             target_names = _resolve_target_names(store.entries + [
-                FavoriteEntry(system_name, rom_name, rom_name, "")
+                FavoriteEntry(system_name, name, name, "")
             ])
-            stale = target_names.get(f"{system_name}::{rom_name}")
+            stale = target_names.get(f"{system_name}::{name}")
             if stale:
                 remove_target(config.media_dir, store.target_system, stale)
-        console.print(f"[green]-[/green] {system_name} :: {rom_name}")
-    else:
-        console.print(f"[yellow]not a favorite:[/yellow] {system_name} :: {rom_name}")
+    _print_fav_change(change, removing=True)
 
 
 @fav_group.command("list")
