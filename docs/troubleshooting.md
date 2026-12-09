@@ -327,6 +327,11 @@ running and wrote its settings on exit. See [start-up logos](start-up-logos.md).
   If the starter answers it later than that, raise it
   (`spindoctor config set test_popup_grace 10`). A box nobody answers stays a
   failure: answer it in the game's starter or RocketLauncher module.
+- **"Pop-up window appeared: 'ERROR'" and nothing about what the box said:**
+  the reason quotes a box's own words after its title (`saying "Required game
+  data file not found: …"`) when they can be read. A box the game draws itself
+  (no Windows controls in it) can't be read: start the game by hand to see it,
+  or look in the emulator's or game's own log.
 - **HyperSpin startup timeout:** check live `log.txt`, intro behavior and
   `test_hyperspin_timeout`; skip-intro depends on logged state.
 - **`generate-media record` stopped: "games in a row didn't start":** the
