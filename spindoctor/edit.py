@@ -297,10 +297,25 @@ def apply_batch_edit(
     """
     if not games or not changes:
         return [], None
+    return _apply_edit_plan(
+        config, system, games, plan_batch_edit(games, changes),
+        [{"field": c.field, "value": c.value, "mode": c.mode} for c in changes],
+        output_dir=output_dir, manifest_dir=manifest_dir,
+    )
 
+
+def _apply_edit_plan(
+    config: Config,
+    system: str,
+    games: list[GameEntry],
+    plan: dict[str, dict[str, tuple[str, str]]],
+    manifest_changes: list[dict],
+    output_dir: Optional[Path] = None,
+    manifest_dir: Optional[Path] = None,
+) -> tuple[list[EditResult], Optional[Path]]:
+    """Write *plan* (game → field → (before, after)) and its undo manifest."""
     db = load_database(system, config.databases_dir)
     db.ensure_writable()
-    plan = plan_batch_edit(games, changes)
 
     results: list[EditResult] = []
     manifest_entries: list[dict] = []
@@ -350,10 +365,7 @@ def apply_batch_edit(
         "db_output": output_dir is not None,
         "db_path": str(output_dir / "Databases" / system / f"{system}.xml"
                        if output_dir is not None else db.xml_path),
-        "changes": [
-            {"field": c.field, "value": c.value, "mode": c.mode}
-            for c in changes
-        ],
+        "changes": manifest_changes,
         "games": manifest_entries,
     })
     # Recovery must exist before replacing the database, not afterwards.
@@ -416,6 +428,155 @@ def undo_batch_edit(
     except OSError:
         pass
     return results
+
+
+# ─── batch edit from a CSV ────────────────────────────────────────────────────
+
+
+def read_edit_csv(path: Path) -> tuple[list[tuple[int, str, dict[str, str]]], list[str]]:
+    """Read a ``batch-edit --from-csv`` file: ``(rows, problems)``.
+
+    The first line names the columns: ``game`` (the database name) and one
+    column per field in :data:`EDITABLE_FIELDS`, in any case.  *rows* are
+    ``(line, game, {field: value})``; empty cells are left out, so they leave
+    the field as it is.  Comma, tab or semicolon separated; UTF-8 (with or
+    without BOM), else Windows-1252.  *problems* is what stops the edit: no
+    ``game`` column, a column that isn't a field or is there twice, a value
+    under a column with no name, a row with values but no game name, a value
+    with a line break.
+    """
+    import csv
+    import io
+
+    data = path.read_bytes()
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode("cp1252", errors="replace")
+    first = text.split("\n", 1)[0]
+    delimiter = ","
+    if "," not in first:
+        delimiter = "\t" if "\t" in first else (";" if ";" in first else ",")
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
+    header = [h.strip() for h in next(reader, [])]
+    problems: list[str] = []
+    game_col: Optional[int] = None
+    columns: dict[int, str] = {}
+    for i, name in enumerate(header):
+        low = name.lower()
+        if low == "game":
+            if game_col is None:
+                game_col = i
+            else:
+                problems.append(f"{path.name}: column 'game' is there twice")
+        elif not name:
+            continue
+        elif low in EDITABLE_FIELDS:
+            if low in columns.values():
+                problems.append(f"{path.name}: column {low} is there twice")
+            else:
+                columns[i] = low
+        else:
+            problems.append(f"{path.name}: column {name!r} isn't a field batch-edit knows "
+                            f"({', '.join(EDITABLE_FIELDS)})")
+    if game_col is None:
+        problems.append(f"{path.name}: the first line has no 'game' column "
+                        "(the game's name in the database)")
+        return [], problems
+    if not columns and not problems:
+        problems.append(f"{path.name}: the first line names no field beside 'game' "
+                        f"({', '.join(EDITABLE_FIELDS)})")
+    rows: list[tuple[int, str, dict[str, str]]] = []
+    for row in reader:
+        line = reader.line_num
+        if not any(cell.strip() for cell in row):
+            continue
+        if any(cell.strip() for i, cell in enumerate(row)
+               if i >= len(header) or not header[i]):
+            problems.append(f"{path.name} line {line}: a value under a column with no name")
+        game = row[game_col].strip() if game_col < len(row) else ""
+        if not game:
+            problems.append(f"{path.name} line {line}: no game name")
+            continue
+        values: dict[str, str] = {}
+        for i, field_name in columns.items():
+            value = row[i].strip() if i < len(row) else ""
+            if "\n" in value or "\r" in value:
+                problems.append(f"{path.name} line {line}: the {field_name} of {game} "
+                                "has a line break")
+            elif value:
+                values[field_name] = value
+        rows.append((line, game, values))
+    return rows, problems
+
+
+def plan_csv_edit(
+    games: dict[str, GameEntry],
+    rows: list[tuple[int, str, dict[str, str]]],
+) -> tuple[dict[str, dict[str, tuple[str, str]]], dict[str, int],
+           list[tuple[int, str]], list[str]]:
+    """Match *rows* from :func:`read_edit_csv` to *games* (name → entry).
+
+    Returns ``(plan, matched, unknown, problems)``: the plan as
+    :func:`plan_batch_edit` gives it, each matched game's CSV line, the
+    ``(line, game)`` rows naming no game, and the games with two rows.
+    A row's game is the database name as written, else the one name that
+    differs from it only in case; nothing else is guessed.  Two rows for one
+    game are a problem, not "the later one wins".
+    """
+    by_lower: dict[str, list[str]] = {}
+    for name in games:
+        by_lower.setdefault(name.lower(), []).append(name)
+    plan: dict[str, dict[str, tuple[str, str]]] = {}
+    matched: dict[str, int] = {}
+    unknown: list[tuple[int, str]] = []
+    problems: list[str] = []
+    for line, game, values in rows:
+        name: Optional[str] = game if game in games else None
+        if name is None:
+            same = by_lower.get(game.lower(), [])
+            name = same[0] if len(same) == 1 else None
+        if name is None:
+            unknown.append((line, game))
+            continue
+        if name in matched:
+            problems.append(f"line {line}: {name} has a row already (line {matched[name]}); "
+                            "give each game one row")
+            continue
+        matched[name] = line
+        per_game: dict[str, tuple[str, str]] = {}
+        for field_name, after in values.items():
+            before = _current_value(games[name], field_name)
+            if before != after:
+                per_game[field_name] = (before, after)
+        if per_game:
+            plan[name] = per_game
+    return plan, matched, unknown, problems
+
+
+def apply_csv_edit(
+    config: Config,
+    system: str,
+    games: list[GameEntry],
+    plan: dict[str, dict[str, tuple[str, str]]],
+    source: str,
+    output_dir: Optional[Path] = None,
+    manifest_dir: Optional[Path] = None,
+) -> tuple[list[EditResult], Optional[Path]]:
+    """Write a :func:`plan_csv_edit` plan, as :func:`apply_batch_edit` does.
+
+    The manifest's ``changes`` name each field the CSV changed, with mode
+    ``csv`` and the CSV's file name (*source*); ``--undo`` reads only its
+    per-game before-snapshot, as for any batch edit.
+    """
+    if not games or not plan:
+        return [], None
+    fields = [f for f in EDITABLE_FIELDS if any(f in p for p in plan.values())]
+    return _apply_edit_plan(
+        config, system, games, plan,
+        [{"field": f, "value": source, "mode": "csv"} for f in fields],
+        output_dir=output_dir, manifest_dir=manifest_dir,
+    )
 
 
 # ─── manifest helpers ─────────────────────────────────────────────────────────
@@ -899,9 +1060,16 @@ def write_edit_report(
     out_path: Path,
 ) -> Path:
     """Write a CSV preview: one row per (game, field) that would change."""
+    return write_plan_report(plan_batch_edit(games, changes), out_path)
+
+
+def write_plan_report(
+    plan: dict[str, dict[str, tuple[str, str]]],
+    out_path: Path,
+) -> Path:
+    """Write *plan* as :func:`write_edit_report`'s CSV preview."""
     import csv
 
-    plan = plan_batch_edit(games, changes)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("w", encoding="utf-8", newline="") as f:
         writer = csv.writer(f)

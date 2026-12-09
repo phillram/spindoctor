@@ -167,8 +167,8 @@ class HyperspinDatabase:
         self._duplicate_names: set[str] = set()
         self._shadowed_elements: list[Any] = []
         # What the file held when loaded: its game names in file order and
-        # each entry's values, so a save that only adds games can leave the
-        # rest of the file as it is (_save_additions_in_place).
+        # each entry's values, so a save that only adds games or changes
+        # fields can leave the rest of the file as it is (_save_in_place).
         self._loaded_order: list[str] = []
         self._loaded_keys: dict[str, tuple] = {}
 
@@ -410,7 +410,7 @@ class HyperspinDatabase:
         # In-place merge path: an original tree exists, so update it so that
         # comments / unknown elements are preserved.
         if self._tree is not None and self._root is not None:
-            if self._save_additions_in_place(target, tmp_dir=tmp_dir):
+            if self._save_in_place(target, tmp_dir=tmp_dir):
                 return target
             self._merge_into_tree()
             self._write_tree(target, tmp_dir=tmp_dir)
@@ -419,30 +419,40 @@ class HyperspinDatabase:
 
         return target
 
-    def _save_additions_in_place(self, target: Path,
-                                 tmp_dir: Optional[Path] = None) -> bool:
-        """Write new games into the file's own text when nothing else changed.
+    def _save_in_place(self, target: Path,
+                       tmp_dir: Optional[Path] = None) -> bool:
+        """Write added games and changed fields into the file's own text.
 
         Re-serialising the tree re-indents every entry, turns CRLF into LF,
         rewrites the XML declaration and collapses ``<genre></genre>`` to
-        ``<genre/>``. When the only edits are added games (``update-db``),
-        each new ``<game>`` block goes into the original text instead, in
-        the file's newline and indent style, at its A-Z place when the list
-        is in A-Z order (else at the end, as before), and ``<lastlistupdate>``
+        ``<genre/>``. When the only edits are added games (``update-db``)
+        and changed fields of existing games (``batch-edit``), each new
+        ``<game>`` block goes into the original text instead, in the file's
+        newline and indent style, at its A-Z place when the list is in A-Z
+        order (else at the end, as before); each changed field gets its new
+        text in its own element (a missing one is added next to the game's
+        other fields, see :func:`_edit_game_fields`), and ``<lastlistupdate>``
         changes in place. Everything else stays byte for byte.
 
         Returns False, having written nothing, when an existing entry was
-        changed, removed or moved, or the text can't be followed safely; the
-        caller then rewrites the tree as before.
+        removed, moved or renamed, its ``enabled`` or attributes changed, or
+        the text can't be followed safely; the caller then rewrites the tree
+        as before.
         """
         if self._enabled_as_attribute or self._preserve_order or not self._loaded_order:
             return False
         games = self._games
-        if any(name not in games or _entry_key(games[name]) != key
-               for name, key in self._loaded_keys.items()):
+        if any(name not in games for name in self._loaded_keys):
             return False
         if [n for n in games if n in self._loaded_keys] != self._loaded_order:
             return False
+        edited: dict[str, list[str]] = {}
+        for name, key in self._loaded_keys.items():
+            fields = _changed_fields(key, games[name])
+            if fields is None:
+                return False
+            if fields:
+                edited[name] = fields
         added = [g for n, g in games.items() if n not in self._loaded_keys]
         if any(g.extra_attrs or g.xml_template for g in added):
             return False
@@ -459,16 +469,50 @@ class HyperspinDatabase:
         except (OSError, UnicodeError, LookupError):
             return False
         existing = [games[n] for n in self._loaded_order]
-        edited = _insert_game_blocks(text, existing, added)
-        if edited is None:
+        if edited:
+            text = _edit_game_fields(text, {n: (games[n], f) for n, f in edited.items()})
+            if text is None:
+                return False
+        new_text = _insert_game_blocks(text, existing, added)
+        if new_text is None:
             return False
         try:
-            payload = edited.encode(encoding, errors="surrogateescape")
+            payload = new_text.encode(encoding, errors="surrogateescape")
         except UnicodeEncodeError:
+            return False
+        # A field edit goes into text written by any tool, so read the result
+        # back first: every game must hold what the tree would have written.
+        if edited and not self._reads_back(payload, edited, len(added)):
             return False
         _atomic_write_bytes(target, payload, tmp_dir=tmp_dir)
         if Path(target) == Path(self.xml_path):
             self.load()
+        return True
+
+    def _reads_back(self, payload: bytes, edited: dict, added: int) -> bool:
+        """Whether *payload* parses to the loaded games with *edited*'s fields changed."""
+        LET = _lxml_etree()
+        try:
+            if LET is not None:
+                root = LET.fromstring(payload, LET.XMLParser(remove_comments=False))
+            else:
+                root = ET.fromstring(payload)
+        except Exception:  # noqa: BLE001 - any parse failure means "don't write this"
+            return False
+        found: dict[str, tuple] = {}
+        for el in root.findall("game"):
+            name = (el.get("name") or "").strip()
+            if name and name not in found:
+                found[name] = tuple(_text(el, f) for f in _TEXT_FIELDS)
+        if len(found) != len(self._loaded_order) + added:
+            return False
+        for name in self._loaded_order:
+            want = list(self._loaded_keys[name][1:1 + len(_TEXT_FIELDS)])
+            for field_name in edited.get(name, ()):
+                want[_TEXT_FIELDS.index(field_name)] = _written_value(
+                    self._games[name], field_name).strip()
+            if found.get(name) != tuple(want):
+                return False
         return True
 
     # Update the existing tree in place to match self._games.
@@ -835,6 +879,135 @@ def _entry_key(game: "GameEntry") -> tuple:
     return (game.name, game.description, game.cloneof, game.crc, game.manufacturer,
             game.year, game.genre, game.rating, game.players, game.enabled,
             tuple(sorted((game.extra_attrs or {}).items())))
+
+
+# The text fields _entry_key holds after the name, in its order: the ones a
+# save can change in the file's own text (_edit_game_fields).
+_TEXT_FIELDS = ("description", "cloneof", "crc", "manufacturer", "year", "genre",
+                "rating", "players")
+
+
+def _changed_fields(loaded: tuple, game: "GameEntry") -> Optional[list[str]]:
+    """The text fields of *game* that differ from its *loaded* key.
+
+    None when its name, ``enabled`` or attributes changed too.
+    """
+    now = _entry_key(game)
+    if now[0] != loaded[0] or now[1 + len(_TEXT_FIELDS):] != loaded[1 + len(_TEXT_FIELDS):]:
+        return None
+    return [f for i, f in enumerate(_TEXT_FIELDS, 1) if now[i] != loaded[i]]
+
+
+def _written_value(game: "GameEntry", field_name: str) -> str:
+    """The text ``_update_game_element`` writes for *field_name*."""
+    value = getattr(game, field_name, "") or ""
+    if field_name == "description" and not value:
+        value = game.name  # HyperSpin needs a description
+    return value
+
+
+def _child_elements(masked: str, lo: int, hi: int, tag: str) -> Optional[list[tuple]]:
+    """``(start, end, content_start, content_end)`` of each ``<tag>`` in ``masked[lo:hi]``.
+
+    *content_start* is None for ``<tag/>``. None when a ``<tag>`` isn't closed.
+    """
+    found = []
+    opening = re.compile(r"<%s(?=[\s/>])(?:[^>\"']|\"[^\"]*\"|'[^']*')*>" % tag)
+    closing = re.compile(r"</%s\s*>" % tag)
+    pos = lo
+    while True:
+        m = opening.search(masked, pos, hi)
+        if m is None:
+            return found
+        if m.group(0).endswith("/>"):
+            found.append((m.start(), m.end(), None, None))
+            pos = m.end()
+            continue
+        close = closing.search(masked, m.end(), hi)
+        if close is None:
+            return None
+        found.append((m.start(), close.end(), m.end(), close.start()))
+        pos = close.end()
+
+
+def _edit_game_fields(text: str, edits: dict) -> Optional[str]:
+    """Return *text* with each game's changed fields written in, or None.
+
+    *edits* maps a game name to ``(GameEntry, [field, ...])``. A field's
+    element gets its new text between its own tags (``<year/>`` becomes
+    ``<year>1994</year>``); a missing element goes right after the game's
+    field before it in HyperSpin's order (else right before the one after
+    it), on its own line when that field has one. None, so the tree is
+    rewritten instead, when a game's element can't be found, a field is
+    there twice, holds markup (a comment, CDATA, a child), or a missing one
+    has no other field to go beside.
+    """
+    spans = _game_spans(text)
+    if spans is None:
+        return None
+    masked = _XML_NOT_MARKUP.sub(lambda m: " " * len(m.group(0)), text)
+    replacements = []  # (start, end, order, new text)
+    done = set()
+    for start, end, name in spans:
+        if name not in edits:
+            continue
+        if name in done:
+            return None
+        done.add(name)
+        game, fields = edits[name]
+        head = _GAME_START_TAG.match(masked, start)
+        if head is None or head.group(0).endswith("/>"):
+            return None
+        lo, hi = head.end(), masked.rfind("</game", start, end)
+        sample = text[start:end]
+        nl = "\r\n" if "\r\n" in sample or ("\n" not in sample and "\r\n" in text) else "\n"
+        present = {}
+        for tag in _FIELD_ORDER:
+            elements = _child_elements(masked, lo, hi, tag)
+            if elements is None or len(elements) > 1:
+                if tag in fields:
+                    return None
+                continue
+            if elements:
+                present[tag] = elements[0]
+        for field_name in fields:
+            order = _FIELD_ORDER.index(field_name)
+            value = _xml_escape(_written_value(game, field_name))
+            if field_name in present:
+                el_start, el_end, c_start, c_end = present[field_name]
+                if c_start is None:
+                    tag_text = re.sub(r"\s*/>\Z", ">", text[el_start:el_end])
+                    replacements.append((el_start, el_end, order,
+                                         f"{tag_text}{value}</{field_name}>"))
+                elif "<" in text[c_start:c_end]:
+                    return None
+                else:
+                    replacements.append((c_start, c_end, order, value))
+                continue
+            if field_name == "players" and not value:
+                continue  # as _update_game_element: no empty <players>
+            element = f"<{field_name}>{value}</{field_name}>"
+            before = [present[t] for t in _FIELD_ORDER[:order] if t in present]
+            after = [present[t] for t in _FIELD_ORDER[order + 1:] if t in present]
+            if before:
+                anchor = max(before, key=lambda e: e[1])
+                line = _own_line_start(text, anchor[0])
+                lead = nl + text[line:anchor[0]] if line is not None else ""
+                replacements.append((anchor[1], anchor[1], order, lead + element))
+            elif after:
+                anchor = min(after, key=lambda e: e[0])
+                line = _own_line_start(text, anchor[0])
+                trail = nl + text[line:anchor[0]] if line is not None else ""
+                replacements.append((anchor[0], anchor[0], order, element + trail))
+            else:
+                return None
+    if done != set(edits):
+        return None
+    # From the end, so earlier offsets hold; at one spot, a replaced element
+    # before an insertion, and later fields before earlier ones.
+    for start, end, _order, new in sorted(replacements, key=lambda r: r[:3], reverse=True):
+        text = text[:start] + new + text[end:]
+    return text
 
 
 _DECLARED_ENCODING = re.compile(r"""\A\ufeff?<\?xml[^>]*\bencoding\s*=\s*["']([^"']+)["']""")
