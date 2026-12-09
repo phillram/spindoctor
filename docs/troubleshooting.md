@@ -33,7 +33,7 @@ command-specific; do not delete manifests to silence errors.
 | Games added by `update-db` (or `add-pc-system`, `pc-rename`) show as "Pokemon Xd", "Warioware" or "Persona 3 Fes" | Older versions lowered every letter but the first of each word. A current release keeps the file name's own capitals. Entries made before stay as they are: correct their `<description>` in the wheel's XML, or remove them with `game remove` and run `update-db` again. |
 | ROMs launch but audit misses them | Use a current release; audit now honors configured RL ROM paths and game overrides. Confirm configuration points at that RL install. |
 | Content dupes have different sizes/SHA1s | Recognized NES/FDS/SNES ROM headers are ignored for content pairing. Wrapper equality is not required. |
-| After `update-db` the new games are at the bottom of an A-Z wheel, or the whole list changed (CRLF became LF, a new `<?xml …?>` line, `<genre/>` for `<genre></genre>`) | Older versions re-wrote the whole file when they added games. A current release writes each new `<game>` into the file as it is, in its own newline and indent style, at its A-Z place when the list is in A-Z order (a stray entry or two is allowed), and changes only `<lastlistupdate>` besides. A list in its own order gets new games at the end; `game sort` sorts it. Edits to existing entries (`fetch-meta`, `batch-edit`, `game remove`) still re-write the list. |
+| After `update-db` the new games are at the bottom of an A-Z wheel, or the whole list changed (CRLF became LF, a new `<?xml …?>` line, `<genre/>` for `<genre></genre>`) | Older versions re-wrote the whole file when they added games. A current release writes each new `<game>` into the file as it is, in its own newline and indent style, at its A-Z place when the list is in A-Z order (a stray entry or two is allowed), and changes only `<lastlistupdate>` besides. A list in its own order gets new games at the end; `game sort` sorts it. A save that only changes existing games' fields (`fetch-meta`, `batch-edit`) now writes just those fields' text the same way. Removing, moving, renaming or hiding a game (`game remove`, `game sort`, `rename`) still re-writes the list. |
 | “Cannot find Rom” | Check actual stem, allowed extensions, per-game emulator and every effective ROM path. |
 | “You do not have a RocketLauncher module for …” | RocketLauncher looks in a module folder named after the emulator entry. An entry that shares a module needs `Module=..\<folder>\<module>.ahk`: [two builds side by side](xbox.md#two-builds-side-by-side). |
 | ScummVM: “Cannot find …\scummvm.ini”, or a game won't start | The ScummVM module reads ScummVM's game list from `CustomConfig` under `[Settings]` in its module INI (relative to the RocketLauncher folder), else from `%APPDATA%\ScummVM\scummvm.ini`. Each game's target (its `TargetName`, else its name) needs a section there whose `path=` is the game's folder; after a drive change those paths still name the old drive. `doctor`'s "ScummVM game list" check finds both. |
@@ -214,6 +214,14 @@ Logs redact some secrets, not all identifying data.
   missing only when it is in neither HyperSpin's `Media` nor the output folder, so a
   re-run skips what is already staged. A dry run makes the same lookups (cached for
   the apply), so preview a few games with `--game` first.
+- **Every game needs its own year, maker or genre, and no source has them** (mods,
+  homebrew): `batch-edit --set` gives every game it picks the same value. Put the
+  details in a CSV (a `game` column plus `year`, `manufacturer`, `genre` …) and run
+  `batch-edit --system <wheel> --from-csv <file>`, then again with `--apply`
+  ([filling game details from a list](workflows.md#filling-game-details-from-a-list)).
+  A game it lists as not in the database is misspelled or named by its description:
+  the `game` column takes the game's `name` from the list, and the run shows the
+  name it may mean.
 
 ## Media and wheels
 
