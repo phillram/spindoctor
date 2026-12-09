@@ -807,7 +807,11 @@ def generate_rl_system_ini(
     return written
 
 
-def generate_synthetic_system_ini(system_name: str, rocketlauncher_dir: Path) -> Path:
+def generate_synthetic_system_ini(
+    system_name: str,
+    rocketlauncher_dir: Path,
+    rom_path_root: Optional[Path] = None,
+) -> Path:
     """Write RocketLauncher system settings for a synthetic PCLauncher wheel.
 
     Synthetic systems (Favorites, Recently Played, Most Played) store per-game
@@ -837,10 +841,15 @@ def generate_synthetic_system_ini(system_name: str, rocketlauncher_dir: Path) ->
     Therefore both files explicitly carry ``[PCLauncher]`` with
     ``Rom_Extension=ini`` so RL reads the correct value from the system file
     regardless of what the cabinet's ``Global Emulators.ini`` contains.
+
+    ``Rom_Path`` names *rom_path_root*'s PCLauncher folder (default:
+    *rocketlauncher_dir*).  Files written to a staging folder pass the live
+    RocketLauncher folder, so once copied in they don't send RocketLauncher
+    to the staging folder for the games.
     """
     settings_dir = rocketlauncher_dir / "Settings"
     settings_dir.mkdir(parents=True, exist_ok=True)
-    pclauncher_dir = rocketlauncher_dir / "Modules" / "PCLauncher" / system_name
+    pclauncher_dir = (rom_path_root or rocketlauncher_dir) / "Modules" / "PCLauncher" / system_name
 
     # ── 1. Flat layout: Settings/<system>.ini ────────────────────────────────
     ini_path = settings_dir / f"{system_name}.ini"
@@ -1716,12 +1725,20 @@ def upsert_main_menu_system(
     Returns ``(path, added)`` where ``added`` is False if the system was
     already listed.  The other entries keep their order and attributes
     (a hidden wheel stays hidden); the new one goes last.
+
+    With *output_base*, a staging folder with no Main Menu of its own yet
+    starts from the live one, so the staged file lists every wheel, not just
+    this one.  When the system is already listed, nothing is written and the
+    file that lists it is returned.
     """
     out_path = _main_menu_path(config, output_base)
-    existing = _read_main_menu_entries(out_path)
+    source = out_path
+    if output_base is not None and not out_path.exists():
+        source = _main_menu_path(config)
+    existing = _read_main_menu_entries(source)
     names = [name for name, _attrs in existing]
     if system_name in names:
-        return out_path, False
+        return source, False
     names.append(system_name)
     _write_main_menu(names, out_path, dict(existing))
     return out_path, True
@@ -2444,6 +2461,7 @@ def generate_pclauncher_inis(
     output_base: Optional[Path] = None,
     overwrite: bool = False,
     title_to_section: Optional[dict] = None,
+    keep_dir: Optional[Path] = None,
 ) -> tuple[Path, list[Path], list[Path]]:
     """Write per-game PCLauncher INIs for *system_name*.
 
@@ -2463,7 +2481,10 @@ def generate_pclauncher_inis(
 
     Returns ``(module_dir, written_paths, skipped_paths)``.  Existing INIs
     are left alone unless *overwrite* is set so user edits survive a
-    re-run of ``add-pc-system``.
+    re-run of ``add-pc-system``.  When the INIs are staged (*output_base*),
+    *keep_dir* is the live ``Modules/PCLauncher/<system>`` folder: an INI
+    already there counts as existing too, so no fresh copy of it is staged
+    to be copied over it later.
     """
     rl_base = output_base or (
         Path(config.rocketlauncher_dir) if config.rocketlauncher_dir else None
@@ -2485,8 +2506,9 @@ def generate_pclauncher_inis(
         stem = _win_safe_stem(title)
         ini_path = module_dir / f"{stem}.ini"
         section = _sec.get(title, title)
-        if ini_path.exists() and not overwrite:
-            skipped.append(ini_path)
+        live_ini = keep_dir / ini_path.name if keep_dir is not None else None
+        if not overwrite and (ini_path.exists() or (live_ini is not None and live_ini.exists())):
+            skipped.append(ini_path if ini_path.exists() else live_ini)
             continue
         # If the "rom" RL found is not an exe (e.g. webcache.zip from a GOG
         # install), resolve the real game executable from the same folder.
