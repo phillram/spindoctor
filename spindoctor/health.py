@@ -4902,6 +4902,272 @@ def check_dosbox_game_configs(config: Config) -> Check:
     return parent
 
 
+# ─── bezels around an emulator window RocketLauncher doesn't resize ─────────
+#
+# With a bezel image, RocketLauncher's BezelStart() sets Fullscreen := false, so
+# the emulator runs in a window.  A module that calls BezelStart("fixResMode")
+# (for emulators that can't take a window size from outside) gets no resize:
+# RocketLauncher centres the window at the size the emulator gave it and scales
+# the bezel image down until its screen area fits around that window.  So the
+# game is only as big as the emulator's own window.
+
+# File types RocketLauncher's bezel code looks for (Bezel_Supported_Image_Files).
+_BEZEL_IMAGE_EXTS = (".png", ".gif", ".tif", ".bmp", ".jpg")
+
+# ZiNc's OpenGL renderer has no resolution setting: it draws 640x480 only.
+_FIXED_SIZE_EMULATORS = {"zinc": "ZiNc's renderer draws only 640x480"}
+
+
+def _module_bezel_mode(module: Path, cache: dict) -> str:
+    """How RocketLauncher *module* starts its bezel: ``"fixed"`` when every
+    ``BezelStart(...)`` call outside a comment passes ``fixResMode``, ``"some"``
+    when only some do (the module picks one by a setting), ``"normal"`` when
+    none do, and ``""`` when it has no call or can't be read."""
+    import re
+
+    if module in cache:
+        return cache[module]
+    try:
+        text = module.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    calls: list[str] = []
+    in_block = False
+    for line in text.splitlines():
+        s = line.strip()
+        if in_block:
+            in_block = not s.startswith("*/")
+            continue
+        if s.startswith("/*"):
+            in_block = "*/" not in s
+            continue
+        # AutoHotkey: ";" starts a comment at the start of a line or after a space or tab.
+        code = re.split(r"(?:^|[ \t]);", line, maxsplit=1)[0]
+        calls.extend(m.group(1) for m in re.finditer(r"\bBezelStart\s*\(([^)]*)\)", code, re.I))
+    fixed = sum("fixresmode" in c.lower() for c in calls)
+    mode = "" if not calls else "fixed" if fixed == len(calls) else "some" if fixed else "normal"
+    cache[module] = mode
+    return mode
+
+
+def _bezel_images(folder: Path) -> list[str]:
+    """Names of the bezel images (``Bezel*.<image>``) directly in *folder*, sorted."""
+    try:
+        with os.scandir(folder) as it:
+            return sorted(e.name for e in it if e.is_file()
+                          and e.name.lower().startswith("bezel")
+                          and e.name.lower().endswith(_BEZEL_IMAGE_EXTS))
+    except OSError:
+        return []
+
+
+def _bezel_screen_size(media: Path, wheel: str, emulator: str) -> Optional[tuple[int, int, Path]]:
+    """``(width, height, INI)`` of the screen area of the bezel RocketLauncher
+    shows on *wheel*'s games with no bezel of their own: the first folder of
+    RL's search order (the wheel's ``_Default``, then the global one) that has
+    a bezel image, read from the ``.ini`` beside its first image.  None when
+    there's no such image, or its INI has no screen corners."""
+    bezels = media / "Bezels"
+    for folder in (bezels / wheel / "_Default" / emulator / "Horizontal", bezels / wheel / "_Default" / emulator,
+                   bezels / wheel / "_Default" / "Horizontal", bezels / wheel / "_Default",
+                   bezels / "_Default" / "Horizontal", bezels / "_Default"):
+        images = _bezel_images(folder)
+        if not images:
+            continue
+        ini = folder / f"{Path(images[0]).stem}.ini"
+        general = _read_rl_ini(ini).get("general", {})
+        try:
+            x1, y1, x2, y2 = (int(float(general[f"bezel screen {corner} {axis} coordinate"]))
+                              for corner, axis in (("top left", "x"), ("top left", "y"),
+                                                   ("bottom right", "x"), ("bottom right", "y")))
+        except (KeyError, ValueError):
+            return None
+        return (x2 - x1, y2 - y1, ini) if x2 > x1 and y2 > y1 else None
+    return None
+
+
+def _wheel_has_bezel_art(media: Path, wheel: str) -> tuple[bool, set[str]]:
+    """``(any game gets a bezel, {lower-cased game: own bezel folder})`` for
+    *wheel*: a bezel image anywhere under the wheel's ``_Default`` or the
+    global ``Bezels\\_Default`` reaches every game; ``Bezels\\<wheel>\\<game>``
+    reaches that game only."""
+    bezels = media / "Bezels"
+    shared = False
+    for root in (bezels / wheel / "_Default", bezels / "_Default"):
+        if root.is_dir():
+            for folder, _dirs, _files in os.walk(root):
+                if _bezel_images(Path(folder)):
+                    shared = True
+                    break
+        if shared:
+            break
+    own: set[str] = set()
+    try:
+        with os.scandir(bezels / wheel) as it:
+            own = {e.name.lower() for e in it
+                   if e.is_dir() and e.name.lower() != "_default" and _bezel_images(Path(e.path))}
+    except OSError:
+        pass
+    return shared, own
+
+
+def check_bezel_window(config: Config) -> Check:
+    """Games RocketLauncher shows inside a bezel, but at the emulator's own window size.
+
+    With a bezel image, RocketLauncher's ``BezelStart()`` turns the module's
+    ``Fullscreen`` off, so the emulator runs in a window.  A module that calls
+    ``BezelStart("fixResMode")`` gets no resize: RocketLauncher centres the
+    window at the size the emulator gave it and shrinks the bezel image until
+    its screen area fits around it.  Bezels are on for a game when
+    ``Bezel_Enabled`` under ``[Bezel]`` in ``Settings\\<System>\\RocketLauncher.ini``
+    (``use_global``: ``Global RocketLauncher.ini``) or the game's own section
+    in ``Game Options.ini`` says ``true``, and a bezel image reaches it.
+
+    A game started with ZiNc, whose renderer draws only 640x480, is a WARN:
+    it plays in a small window in the middle of the screen.  Other modules
+    that always use ``fixResMode`` are INFO, with the bezel's screen area the
+    emulator's window should match.  Each game's emulator comes from its
+    ``Games.ini`` ``Emulator=`` / ``System=``, else the wheel's
+    ``Default_Emulator``; modules that pick the mode by a setting are not
+    judged.  Wheels switched off on the Main Menu are skipped.  Diagnosis only.
+    """
+    from pathlib import PureWindowsPath
+
+    from .rocketlauncher import SKIP_GENERATE_CONFIG
+
+    name = "Bezel window size"
+    if not config.hyperspin_dir or not Path(config.hyperspin_dir).is_dir():
+        return Check(name=name, status=Status.INFO, detail="hyperspin_dir not configured; skipping")
+    if not config.rocketlauncher_dir:
+        return Check(name=name, status=Status.INFO, detail="rocketlauncher_dir not configured; skipping")
+
+    mm_path = Path(config.hyperspin_dir) / "Databases" / "Main Menu" / "Main Menu.xml"
+    hidden = {w.lower() for w in _hidden_main_menu_wheels(mm_path)}
+    look = _RomLookup(Path(config.rocketlauncher_dir))
+    modules = look.modules_dir()
+    raw_media = _read_rl_ini(look.settings_dir / "RocketLauncher.ini").get("settings", {}).get(
+        "rocketlauncher_media_path", "").strip().strip('"')
+    media = (_resolve_rom_path(raw_media, look.rl_dir) if raw_media else None) or look.rl_dir / "Media"
+    modes: dict = {}
+    defaults: dict[str, str] = {}
+
+    def default_emulator(system: str) -> str:
+        if system not in defaults:
+            found = look.system(system)
+            defaults[system] = found[2][found[1]].get("default_emulator", "").strip() if found else ""
+        return defaults[system]
+
+    def module_for(emulator: str, system: str) -> Optional[tuple[Path, str, str]]:
+        """``(module file, its mode, emulator program name)`` RL uses for *emulator* on *system*."""
+        if not emulator:
+            return None
+        found = look.system(system)
+        data = found[2] if found else {}
+        # Like RL, the system's own [<emulator>] section when it has one, else the global one.
+        section = data.get(emulator.lower(), look.global_emus.get(emulator.lower()))
+        if section is None:
+            return None
+        # RocketLauncher resolves Module= from Modules\<emulator>\ (default <emulator>.ahk).
+        module = PureWindowsPath(section.get("module", "").strip().strip('"') or f"{emulator}.ahk")
+        if module.drive:
+            if os.name != "nt":
+                return None
+            path = Path(str(module))
+        else:
+            path = _windows_case(Path(os.path.normpath(modules.joinpath(emulator, *module.parts))))
+        program = PureWindowsPath(next((section[k] for k in _EMU_PATH_KEYS if section.get(k)), "")).name
+        return path, _module_bezel_mode(path, modes), program
+
+    parent = Check(name=name, status=Status.OK)
+    with_bezels = 0
+    for wheel in _main_menu_wheels(mm_path):
+        if wheel in SKIP_GENERATE_CONFIG or wheel.lower() in hidden:
+            continue
+        rl_ini = look.settings_dir / wheel / "RocketLauncher.ini"
+        options_ini = look.settings_dir / wheel / "Game Options.ini"
+        wheel_on = look.rl_setting(wheel, "bezel", "bezel_enabled", "false").strip().lower() == "true"
+        per_game = {game: keys["bezel_enabled"].strip().lower()
+                    for game, keys in _read_rl_ini(options_ini).items()
+                    if keys.get("bezel_enabled", "").strip().lower() in ("true", "false")}
+        if not wheel_on and "true" not in per_game.values():
+            continue
+        shared, own = _wheel_has_bezel_art(media, wheel)
+        if not shared and not own:
+            continue
+        with_bezels += 1
+        overrides = look.game_overrides(wheel)
+        launches = {(emu or default_emulator(other or wheel), other or wheel) for emu, other in overrides.values()}
+        launches.add((default_emulator(wheel), wheel))
+        if not any((module_for(e, s) or ("", "", ""))[1] == "fixed" for e, s in launches):
+            continue  # no emulator this wheel starts draws its bezel in fixResMode
+        games, _ = _wheel_games(wheel, config.databases_dir)
+        groups: dict[tuple[str, Path], dict] = {}
+        for game in games:
+            key = game.lower()
+            if per_game.get(key, "true" if wheel_on else "false") != "true" or not (shared or key in own):
+                continue
+            emu, other = overrides.get(key, ("", ""))
+            system = other or wheel
+            emulator = emu or default_emulator(system)
+            found = module_for(emulator, system)
+            if found is None or found[1] != "fixed":
+                continue
+            g = groups.setdefault((emulator, found[0]), {"program": found[2], "games": 0})
+            g["games"] += 1
+        for (emulator, module), g in sorted(groups.items(), key=lambda kv: kv[0][0].lower()):
+            count = (f"all {g['games']} games" if g["games"] == len(games) and g["games"] > 1
+                     else f"{g['games']} of {len(games)} games" if len(games) > 1 else "its game")
+            # With the wheel's bezels off, these games have them on through Game Options.ini.
+            where = "" if wheel_on else f" (Bezel_Enabled=true in their sections of {options_ini})"
+            start = "start" if g["games"] > 1 else "starts"
+            off = (f"set Bezel_Enabled=false under [Bezel] in {rl_ini}" if wheel_on
+                   else f"take Bezel_Enabled=true out of those games' sections in {options_ini}")
+            program = g["program"].lower()
+            fixed_size = next((why for exe, why in _FIXED_SIZE_EMULATORS.items()
+                               if program.startswith(exe) or module.name.lower() == f"{exe}.ahk"), "")
+            if fixed_size:
+                parent.children.append(Check(
+                    name=f"{wheel} ({emulator})", status=Status.WARN,
+                    detail=(f"bezels are on for {count}{where}, which {start} with {emulator}, and {fixed_size}: "
+                            f"with a bezel RocketLauncher keeps it in a window ({module.name} uses fixResMode), "
+                            "centres that window at its own size and shrinks the bezel around it, so the game "
+                            "plays in a small window in the middle of the screen"),
+                    fix=(f"To fill the screen, {off}: the ZiNc module then sets FullScreen = 1 in ZiNc's "
+                         "renderer.cfg itself. To keep the bezel, start these games with MAME, which RocketLauncher "
+                         "sizes to the bezel's screen area"),
+                ))
+                continue
+            size = _bezel_screen_size(media, wheel, emulator) if shared else None
+            target = (f"the bezel's screen area, {size[0]}x{size[1]} ({size[2]})" if size
+                      else "the bezel's screen area")
+            parent.children.append(Check(
+                name=f"{wheel} ({emulator})", status=Status.INFO,
+                detail=(f"bezels are on for {count}{where}, which {start} with {emulator}: {module.name} uses "
+                        "fixResMode, so RocketLauncher doesn't resize the emulator's window; it centres it at "
+                        "its own size and shrinks the bezel to fit around it. The game is as big as "
+                        f"{emulator}'s own window"),
+                fix=f"Set {emulator}'s own window size to {target}, or {off}",
+            ))
+
+    if not parent.children:
+        parent.detail = ("no wheel on the Main Menu shows a bezel" if not with_bezels else
+                         f"{with_bezels} wheel{'s show' if with_bezels != 1 else ' shows'} bezels; none around "
+                         "an emulator window RocketLauncher doesn't resize")
+        return parent
+    small = [c.name for c in parent.children if c.status == Status.WARN]
+    sized = [c.name for c in parent.children if c.status != Status.WARN]
+    parts = []
+    if small:
+        parts.append(f"{len(small)} wheel{'s play' if len(small) != 1 else ' plays'} in a small window inside "
+                     f"{'their bezels' if len(small) != 1 else 'its bezel'} ({', '.join(small)})")
+    if sized:
+        parts.append(f"{len(sized)} wheel{'s show' if len(sized) != 1 else ' shows'} the game at the emulator's "
+                     f"own window size inside the bezel ({', '.join(sized)})")
+    parent.detail = "; ".join(parts)
+    parent.status = _worst(c.status for c in parent.children)
+    return parent
+
+
 def check_coin_start(config: Config) -> Check:
     """Games on the Main Menu's wheels that can't take a coin or start from a key.
 
@@ -6803,6 +7069,7 @@ def run_health_checks(config: Config, fix: bool = False) -> HealthReport:
     _safe("Keymapper hotkeys", lambda: check_keymapper_hotkeys(config))
     _safe("Future Pinball scripting", lambda: check_future_pinball_typelib(config))
     _safe("DOSBox game configs", lambda: check_dosbox_game_configs(config))
+    _safe("Bezel window size", lambda: check_bezel_window(config))
     _safe("LEDBlinky", lambda: check_ledblinky(config))
     _safe("LED coverage", lambda: check_led_coverage(config))
     _safe("Intro video", lambda: check_intro_video(config))
