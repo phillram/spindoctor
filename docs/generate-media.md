@@ -134,8 +134,15 @@ The titles drawn for one wheel share one letter size (`--letters even`, the
 default), so they look alike: the size most of the wheel's titles in the batch
 fit, while only the longest go smaller. On their own, "Goony" would fill its
 picture and "House M.D. - Episode 1 - Globetrotting" would get letters a third
-as tall. Draw a wheel's titles in one batch, or again with `--redraw`, to keep
-them alike. `--letters each` draws every title as large as its picture
+as tall. Each drawn picture keeps that size (in the PNG), so games added to the
+wheel later get the size of the titles drawn before, and the run says so
+("Doom: letters as tall as its 666 title(s) drawn before"); a new title too
+long for it is drawn as large as it fits, like the longest of the first batch.
+A batch that draws every drawn title of the wheel again (`--redraw`) works out
+a new size, which its pictures then keep. Titles drawn by a SpinDoctor that
+didn't keep the size don't say it: the run says so, and one `--redraw` of the
+wheel draws them all at one size. Only titles put in count, not ones still
+waiting in staging. `--letters each` draws every title as large as its picture
 allows. Long titles break where their phrases do: at a subtitle's dash, or
 after `!`, `?`, `:`, `;` or `,` ("Tales to Enjoy!" / "The Ugly Duckling"). A
 title with a subtitle that takes several lines starts a line at each dash,
