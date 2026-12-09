@@ -105,6 +105,7 @@ rewritten. Regenerate helper scripts and scheduled tasks after moving the EXE.
 spindoctor add-pc-system "PC Games" --no-menu --no-system-media --no-game-media
 spindoctor pc-rename "PC Games"
 spindoctor pc-fix-exe "PC Games" "Sample Game" --list-candidates
+spindoctor pc-set "PC Games" "Sample Game" --set "ExitMethod=Process Close Application"
 spindoctor game remove --system "PC Games" "Sample Game" --remove-pclauncher
 ```
 
@@ -112,6 +113,32 @@ spindoctor game remove --system "PC Games" "Sample Game" --remove-pclauncher
 `pc-rename` regenerates launcher INIs only, not wheel XML.
 Use `--overwrite-pclauncher` only when you intend to replace existing launchers.
 Removing a wheel entry does not uninstall/delete the game.
+`pc-set` changes single PCLauncher keys (`Parameters`, `ExitMethod`,
+`AppWaitExe`, `FadeTitle` …) in a game's section and leaves the rest of its
+INI as it is.
+
+**One engine, many games** (Doom source ports, DOSBox, ScummVM): every game
+starts the same program, and only its arguments say which game. One CSV sets
+them all:
+
+```text
+game,Application,Parameters,ExitMethod
+Doom II,C:\Ports\Engine\engine.exe,-iwad DOOM2.WAD,Process Close Application
+Final Doom,C:\Ports\Engine\engine.exe,-iwad TNT.WAD,Process Close Application
+Heretic,,-iwad HERETIC.WAD,
+```
+
+```text
+spindoctor pc-set Doom --from-csv doom.csv
+spindoctor pc-set Doom --from-csv doom.csv --apply
+```
+
+The first line names the `game` column and the PCLauncher keys. An empty cell
+leaves that key as it is; on the command line `--set KEY=` takes a key out.
+Setting `Application` also sets `WorkingFolder` to the program's folder. When
+holding Esc doesn't close the engine, set an `ExitMethod`:
+`Process Close Application` ends the program RocketLauncher started.
+`--output-dir` writes the changed INIs to another folder instead, to check first.
 
 ## Launch tests
 
