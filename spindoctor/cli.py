@@ -14257,6 +14257,7 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
     #    --no-game-media because PC systems need the title-review step to
     #    happen between scan and DB write, and per-game media fetch must
     #    follow the DB build (otherwise there are no game names to scrape).
+    #    --verbose is ours only: add-system has no such option.
     inner = ["add-system", system_name, "--no-db", "--no-game-media"]
     if no_menu:
         inner.append("--no-menu")
@@ -14266,8 +14267,6 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
         inner.append("--pick-media")
     if apply_changes:
         inner.append("--apply")
-    if verbose:
-        inner.append("--verbose")
     if output_dir:
         inner.extend(["--output-dir", str(output_dir)])
     if source:
