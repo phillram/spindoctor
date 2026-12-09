@@ -383,12 +383,20 @@ def layout(text: str, font: Optional[Path], width: int, height: int,
     return lines, max(8, int(size))
 
 
-def _png(img) -> bytes:
+#: The PNG text a wheel title keeps its wheel's letter size under
+#: (:func:`draw_title`'s *letter*; :func:`drawn_letter` reads it).
+LETTER_KEY = "SpinDoctor letter"
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def _png(img, letter: Optional[float] = None) -> bytes:
     from PIL.PngImagePlugin import PngInfo
 
     info = PngInfo()
     info.add_text("Software", "SpinDoctor")
     info.add_text("Comment", "Drawn by SpinDoctor generate-media")
+    if letter is not None:
+        info.add_text(LETTER_KEY, repr(letter))     # repr: read back, it is the same float
     buf = io.BytesIO()
     img.save(buf, "PNG", pnginfo=info, optimize=True)
     return buf.getvalue()
@@ -459,6 +467,38 @@ def even_letter(titles: Sequence[str], size: tuple[int, int] = DEFAULT_SIZE,
     return shares[int((1 - share) * (len(shares) - 1) + 0.5)]
 
 
+def drawn_letter(path: Path) -> Optional[float]:
+    """The letter size the title at *path* was drawn for its wheel with
+    (:func:`draw_title`'s *letter*), or None: not a title drawn so, or not
+    readable.  Reads only the PNG's chunks before its picture, without
+    Pillow."""
+    try:
+        with open(path, "rb") as fh:
+            if fh.read(8) != _PNG_SIGNATURE:
+                return None
+            for _chunk in range(64):
+                head = fh.read(8)
+                if len(head) < 8:
+                    return None
+                length, kind = int.from_bytes(head[:4], "big"), head[4:]
+                if kind in (b"IDAT", b"IEND"):
+                    return None
+                if kind == b"tEXt" and length <= 256:
+                    key, _sep, value = fh.read(length).partition(b"\0")
+                    if key == LETTER_KEY.encode("latin-1"):
+                        try:
+                            letter = float(value.decode("latin-1"))
+                        except ValueError:
+                            return None
+                        return letter if 0 < letter <= LARGEST_LETTER else None
+                    fh.seek(4, os.SEEK_CUR)     # the chunk's CRC
+                else:
+                    fh.seek(length + 4, os.SEEK_CUR)
+    except OSError:
+        return None
+    return None
+
+
 def draw_title(title: str, style: str = DEFAULT_STYLE, size: tuple[int, int] = DEFAULT_SIZE,
                font: Optional[Path] = None, colors: Optional[Sequence[RGB]] = None,
                effect: str = "style", glow_color: Optional[RGB] = None,
@@ -470,7 +510,9 @@ def draw_title(title: str, style: str = DEFAULT_STYLE, size: tuple[int, int] = D
     only), or "style" for the style's own (:func:`default_effect`).
     *letter*: the tallest the letters may be, as a share of the picture's
     height (:func:`even_letter` for a wheel's titles); default
-    :data:`LARGEST_LETTER`."""
+    :data:`LARGEST_LETTER`.  A title too long for it is drawn as large as
+    it fits.  The PNG keeps *letter* (:func:`drawn_letter`), so titles
+    drawn for the wheel later can get the same size."""
     _need_pillow()
     from PIL import Image, ImageDraw, ImageFilter
 
@@ -484,7 +526,8 @@ def draw_title(title: str, style: str = DEFAULT_STYLE, size: tuple[int, int] = D
         raise TitleArtError(f"Unknown effect {effect!r}: use {', '.join(EFFECTS)}.")
     halo = (tuple(glow_color) if glow_color else GLOWS.get(style, palette[1])) if effect == "glow" else None
     text, path, w, h, margin = _frame(title, size, font, halo is not None)
-    largest = h * min(LARGEST_LETTER, letter if letter is not None else LARGEST_LETTER)
+    wheel_letter = min(LARGEST_LETTER, letter) if letter is not None else None
+    largest = h * (wheel_letter if wheel_letter is not None else LARGEST_LETTER)
     lines, letter = layout(text, path, w - 2 * margin, h - 2 * margin, largest)
     face = _load(path, letter)
     edge = max(_SCALE, round(letter * 0.07))
@@ -519,7 +562,7 @@ def draw_title(title: str, style: str = DEFAULT_STYLE, size: tuple[int, int] = D
         out.paste((0, 0, 0, 255), (round(letter * 0.03), round(letter * 0.04)), shadow)
     out.paste(_EDGE, (0, 0), outline)
     out.paste(colors, (0, 0), fill)
-    return _png(out.resize(size, Image.LANCZOS))
+    return _png(out.resize(size, Image.LANCZOS), wheel_letter)
 
 
 def draw_card(message: str, title: str = "", background: str = "blue",
