@@ -2888,7 +2888,9 @@ class AdminLedPatchResult:
     controls_xml_path: Optional[Path] = None
     active_changes: int = 0      # alwaysActive attributes flipped/added/removed
     color_changes: int = 0       # color attributes rewritten/added
-    keycode_changes: int = 0     # inputCodes tokens stripped (search/mouse off)
+    keycode_changes: int = 0     # keycodes_added + keycodes_removed
+    keycodes_added: int = 0      # inputCodes tokens attached (search/mouse on)
+    keycodes_removed: int = 0    # inputCodes tokens stripped (search/mouse off)
     groups_changed: int = 0      # control groups whose block was modified
     groups_added: int = 0        # new per-game control groups cloned in
     backup_path: Optional[Path] = None
@@ -3292,11 +3294,13 @@ def set_admin_led_controls(
             block, kc = _strip_admin_keycode_in_block(block, ADMIN_LED_KEYCODES[b])
             if kc:
                 matched_off.add(b)
+                result.keycodes_removed += kc
                 result.keycode_changes += kc
         for b in on_buttons:
             block, kc = _add_admin_keycode_in_block(block, ADMIN_LED_KEYCODES[b])
             if kc:
                 matched_on.add(b)
+                result.keycodes_added += kc
                 result.keycode_changes += kc
         return block
 
