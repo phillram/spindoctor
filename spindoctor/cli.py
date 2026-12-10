@@ -10036,6 +10036,9 @@ def mainmenu_add(system, apply, output_dir):
         # since the user may be calling this to reset settings or media files.
 
     _apply_or_preview(f"add: {system}", menu, config, output_dir, apply)
+    if output_dir:
+        console.print("[dim]Staged Main Menu only; live settings and media were left unchanged.[/dim]")
+        return
 
     # ── RL system settings for synthetic wheels ───────────────────────────────
     # Regenerate Settings/<system>.ini and Settings/<system>/Emulators.ini so
@@ -14214,8 +14217,9 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
     console.print(f"  [dim]running:[/dim] spindoctor fetch-media {' '.join(extra)}")
     try:
         cli.main(args=["fetch-media", *extra], standalone_mode=False, prog_name="spindoctor")
-    except SystemExit:
-        pass
+    except SystemExit as exc:
+        if exc.code:
+            raise
 
 
 def _print_dl_result(slot: str, r) -> None:
@@ -14399,8 +14403,9 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
     console.print(f"\n[dim]running:[/dim] spindoctor {' '.join(inner)}")
     try:
         cli.main(args=inner, standalone_mode=False, prog_name="spindoctor")
-    except SystemExit:
-        pass
+    except SystemExit as exc:
+        if exc.code:
+            raise
 
     if no_db:
         console.print("[dim]4. Games database — skipped.[/dim]")
@@ -14697,8 +14702,9 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
     console.print(f"  [dim]running:[/dim] spindoctor fetch-media {' '.join(extra)}")
     try:
         cli.main(args=["fetch-media", *extra], standalone_mode=False, prog_name="spindoctor")
-    except SystemExit:
-        pass
+    except SystemExit as exc:
+        if exc.code:
+            raise
 
 
 @cli.command("pc-rename")
@@ -17171,7 +17177,11 @@ def game_remove_cmd(system, game_name, apply_changes, verbose, remove_pclauncher
 
     # Resolve the PCLauncher INI path (only if --remove-pclauncher was passed).
     pclauncher_ini: "Optional[Path]" = None
-    if remove_pclauncher:
+    if remove_pclauncher and output_dir:
+        console.print(
+            "  [dim]--output-dir stages the database only; the live PCLauncher INI is preserved.[/dim]"
+        )
+    elif remove_pclauncher:
         rl_dir = getattr(config, "rocketlauncher_dir", "") or ""
         if rl_dir:
             from .rocketlauncher import _win_safe_stem

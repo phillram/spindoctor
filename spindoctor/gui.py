@@ -9404,10 +9404,8 @@ class _SpinDoctorGUI:
             side="right", padx=6,
         )
 
-    def _run_fetch_media(self) -> None:
-        sys_args = self._meta_system_args()
-        if sys_args is None:
-            return
+    def _build_fetch_media_args(self, sys_args: list[str]) -> list[str]:
+        """Use the same media selection for standalone and chained refreshes."""
         args = ["fetch-media", *sys_args, *self._meta_game_args()]
         selected_types = ",".join(
             t for t, v in self._meta_type_vars.items() if v.get()
@@ -9424,6 +9422,13 @@ class _SpinDoctorGUI:
             args.append("--verbose")
         if self._global_apply_var.get():
             args.append("--apply")
+        return args
+
+    def _run_fetch_media(self) -> None:
+        sys_args = self._meta_system_args()
+        if sys_args is None:
+            return
+        args = self._build_fetch_media_args(sys_args)
         self._run_cli("spindoctor", args)
 
     def _run_media_scan(self) -> None:
@@ -9441,17 +9446,22 @@ class _SpinDoctorGUI:
             args += ["--apply", "--action", self._meta_scan_action_var.get()]
         self._run_cli("spindoctor", args)
 
-    def _run_update_db(self) -> None:
-        sys_args = self._meta_system_args()
-        if sys_args is None:
-            return
-        args = ["update-db", *sys_args]
+    def _build_update_db_args(self, sys_args: list[str]) -> list[str]:
+        """Keep database synchronization within the selected game scope."""
+        args = ["update-db", *sys_args, *self._meta_game_args()]
         if self._meta_remove_orphans_var.get():
             args.append("--remove-orphans")
         if self._meta_strip_variant_var.get():
             args.append("--strip-variant-tags")
         if self._global_apply_var.get():
             args.append("--apply")
+        return args
+
+    def _run_update_db(self) -> None:
+        sys_args = self._meta_system_args()
+        if sys_args is None:
+            return
+        args = self._build_update_db_args(sys_args)
         self._run_cli("spindoctor", args)
 
     def _run_generate_config(self) -> None:
@@ -9528,26 +9538,8 @@ class _SpinDoctorGUI:
         if fetch_meta_args is None:
             return
 
-        fetch_media_args = ["fetch-media", *sys_args, *self._meta_game_args()]
-        selected_types = ",".join(
-            t for t, v in self._meta_type_vars.items() if v.get()
-        )
-        if selected_types:
-            fetch_media_args += ["--types", selected_types]
-        if self._meta_overwrite_var.get():
-            fetch_media_args.append("--overwrite")
-        if self._global_verbose_var.get():
-            fetch_media_args.append("--verbose")
-        if self._global_apply_var.get():
-            fetch_media_args.append("--apply")
-
-        update_db_args = ["update-db", *sys_args]
-        if self._meta_remove_orphans_var.get():
-            update_db_args.append("--remove-orphans")
-        if self._meta_strip_variant_var.get():
-            update_db_args.append("--strip-variant-tags")
-        if self._global_apply_var.get():
-            update_db_args.append("--apply")
+        fetch_media_args = self._build_fetch_media_args(sys_args)
+        update_db_args = self._build_update_db_args(sys_args)
 
         step_defs: list[tuple[str, list[str]]] = [
             ("fetch-meta",  fetch_meta_args),
