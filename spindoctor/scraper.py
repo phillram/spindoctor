@@ -1485,15 +1485,15 @@ def _tgdb_same_game(game_name: str, title: str, score: float) -> bool:
     games that share words, and the name score alone takes them: "X-Men
     Legends" scores 0.90 for "X-Men Legends II", "Shepherd's Crossing"
     0.95 for "Shepherd's Crossing 2". So a title that isn't the same name
-    is another game of the series when its numbers (digits and Roman
-    numerals, :func:`launchbox.title_numbers`) differ while its other words
-    are the same, or when both titles carry numbers and they differ
-    ("Anonymous Notes 2" / "… Chapter 1"). A number that comes with other
-    words is kept: TheGamesDB's "Sesame Street: Ready, Set, Grover!" is
-    "123 Sesame Street - Ready, Set, Grover! - With Elmo …", found by a
-    part of its name. Below 0.9, every word of the shorter title must be in
-    the longer (:func:`launchbox.close_enough`: "Cake Mania" isn't "Cake
-    Ninja").
+    is another game of the series when its numbers (digits, Roman numerals
+    and number words, :func:`launchbox.title_numbers`) differ while its
+    other words are the same, or when both titles carry numbers and they
+    differ ("Anonymous Notes 2" / "… Chapter 1", "Season One" / "Season
+    Two"). A number that comes with other words is kept: TheGamesDB's
+    "Sesame Street: Ready, Set, Grover!" is "123 Sesame Street - Ready,
+    Set, Grover! - With Elmo …", found by a part of its name. Below 0.9,
+    every word of the shorter title must be in the longer
+    (:func:`launchbox.close_enough`: "Cake Mania" isn't "Cake Ninja").
     """
     from .launchbox import close_enough, name_key, title_numbers
 
