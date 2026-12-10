@@ -76,6 +76,13 @@ _NUMBER_TOKENS = re.compile(r"[a-z]+|\d+")
 # "i" is left out: in a title it's far more often the word.
 _ROMAN = {"ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7, "viii": 8, "ix": 9, "x": 10,
           "xi": 11, "xii": 12, "xiii": 13, "xiv": 14, "xv": 15, "xvi": 16}
+# Spelled-out numbers ("Season Two" = "Season 2", "Resident Evil Zero" =
+# "Resident Evil 0"). Ordinals ("First Season") are left out: in a title
+# they're far more often words ("First Strike", "Second Sight").
+_NUMBER_WORDS = {w: n for n, w in enumerate((
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+    "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen",
+    "nineteen", "twenty"))}
 _TRAILING_ARTICLE = re.compile(r"^(?P<rest>.+?),\s*(?P<art>the|a|an)\b(?P<tail>.*)$", re.IGNORECASE)
 
 # ROM-name region tag → LaunchBox image regions to prefer, best first.
@@ -133,21 +140,30 @@ def name_key(name: str) -> str:
     return normalize(s)
 
 
-def title_numbers(key: str) -> frozenset:
-    """The numbers in a :func:`name_key` (digits and Roman numerals).
+def title_numbers(key: str) -> tuple:
+    """The numbers in a :func:`name_key`, smallest first: digits, Roman
+    numerals and the words zero to twenty.
 
     A close spelling may only match a title with the same numbers: "Cake
     Ninja" is not "Cake Ninja 2", "Dragon's Lair II" is not "Dragon's Lair",
-    and "Anonymous Notes 2" is not "…Chapter 1", although they score as
-    close as a real match.
+    "Anonymous Notes 2" is not "…Chapter 1" and "Season One" is not "Season
+    Two", although they score as close as a real match. "Season Two" and
+    "Season 2" have the same numbers.
+
+    Figures count each number once ("Capcom Generation 3: Dai 3 Shuu" is
+    ``(3,)``) and words count it once more, so a title that says a number
+    both ways has it twice: "Two Worlds II" ``(2, 2)`` is not "Two Worlds"
+    ``(2,)``.
     """
-    nums = set()
+    figures, words = set(), set()
     for tok in _NUMBER_TOKENS.findall(key or ""):
         if tok.isdigit():
-            nums.add(int(tok))
+            figures.add(int(tok))
         elif tok in _ROMAN:
-            nums.add(_ROMAN[tok])
-    return frozenset(nums)
+            figures.add(_ROMAN[tok])
+        elif tok in _NUMBER_WORDS:
+            words.add(_NUMBER_WORDS[tok])
+    return tuple(sorted(list(figures) + list(words)))
 
 
 def close_enough(key: str, other: str, score: float) -> bool:
@@ -454,7 +470,7 @@ class LaunchBoxIndex:
         self._con.row_factory = sqlite3.Row
         self._platforms: Optional[dict[str, str]] = None
         self._keys: dict[tuple, dict[str, list[str]]] = {}
-        self._numbers: dict[tuple, dict[str, frozenset]] = {}
+        self._numbers: dict[tuple, dict[str, tuple]] = {}
 
     def info(self) -> dict[str, str]:
         return {r["k"]: r["v"] for r in self._con.execute("SELECT k, v FROM info")}

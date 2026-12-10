@@ -10,7 +10,7 @@ them with `--source` (or `default_metadata_source`).
 | LaunchBox Games Database | `launchbox` | `spindoctor launchbox-db update --apply` once (about 100 MB) | Clear logos, box art, screenshots, title screens, fanart; year, developer, genre, rating, players. Lookups are local |
 | libretro-thumbnails | `libretro` | Nothing | Box art, screenshots and title screens for every system; logos for some. Matched by No-Intro / Redump file name; no tags |
 | ArcadeDB | `arcadedb` | Nothing | Arcade games by MAME set name: gameplay videos, in-game, title, flyer and cabinet pictures; title, maker, year, genre, players |
-| Steam store | `fetch-steam-media` | Nothing | Videos, screenshots, backgrounds, header art and clear logos (wheel; the header banner when a game has no logo Steam names) for PC games, one game at a time |
+| Steam store | `fetch-steam-media` | Nothing | Videos, screenshots, backgrounds, header art and clear logos (wheel; the header banner when a game has no logo Steam names, or its logo shows nothing) for PC games, one game at a time |
 
 `auto` (the default) uses ScreenScraper and TheGamesDB as configured; `both`
 asks ScreenScraper and fills its gaps from TheGamesDB.
@@ -91,9 +91,10 @@ published a newer file (`--force` always), then rebuilds the index (a minute or 
   `spindoctor config system set "My Wheel" --launchbox-platform "Sony PSP"`.
 - **Names:** a game matches on its title without region tags, punctuation, accents or
   a trailing ", The", or on one of LaunchBox's alternate names; otherwise on the
-  closest title above `match_threshold` that has the same numbers (Roman numerals
-  count), so a sequel never takes its first game's logo ("Cake Ninja" isn't "Cake
-  Ninja 2", "Jewel Quest 4" is "Jewel Quest IV"), and, below 0.9, has every word of
+  closest title above `match_threshold` that has the same numbers (Roman numerals and
+  the words zero to twenty count), so a sequel never takes its first game's logo
+  ("Cake Ninja" isn't "Cake Ninja 2", "Season One" isn't "Season Two", "Jewel Quest 4"
+  is "Jewel Quest IV", "Season 2" is "Season Two"), and, below 0.9, has every word of
   the shorter title ("Cake Ninja" isn't "Cake Mania"). LaunchBox lists arcade games by
   title, not by MAME set name, so MAME-style wheels rarely match.
 - **Images:** Clear Logo → wheel, Box - Front → artwork, Screenshot - Gameplay → snap,
