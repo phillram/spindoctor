@@ -7499,7 +7499,7 @@ def fetch_steam_media(system, game, steam_id_raw, types,
     header artwork, and/or wheel image for a single game using its Steam
     App ID or store URL.  No Steam account or API key is required.  The
     first wheel candidate is the game's transparent Steam library logo
-    when Steam has one; the header banner follows it.
+    when Steam has one that shows something; the header banner follows it.
 
     When index flags (--video-index, --snap-index, --background-index,
     --artwork-index, --wheel-index) are omitted the command runs an
@@ -7561,8 +7561,9 @@ def fetch_steam_media(system, game, steam_id_raw, types,
 
     # ── fetch from Steam ──────────────────────────────────────────────────────
     console.print(f"  Fetching Steam data for App ID [cyan]{app_id}[/cyan]…")
+    client = SteamClient()
     try:
-        meta = SteamClient().fetch_by_app_id(app_id)
+        meta = client.fetch_by_app_id(app_id)
     except MetadataError as exc:
         err_console.print(f"[red]Steam fetch failed:[/red] {exc}")
         sys.exit(1)
@@ -7599,6 +7600,10 @@ def fetch_steam_media(system, game, steam_id_raw, types,
 
         console.print(SEP)
         console.print(f"  [cyan]{mt}[/cyan]  →  {dest}")
+        if mt == "wheel":
+            # A Steam logo left out as empty, or one that is near black.
+            for note in client.notes:
+                console.print(f"    [yellow]{escape(note)}[/yellow]")
 
         if not cands:
             console.print(f"    [yellow]No {mt} candidates available from Steam.[/yellow]")

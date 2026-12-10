@@ -10,7 +10,7 @@ them with `--source` (or `default_metadata_source`).
 | LaunchBox Games Database | `launchbox` | `spindoctor launchbox-db update --apply` once (about 100 MB) | Clear logos, box art, screenshots, title screens, fanart; year, developer, genre, rating, players. Lookups are local |
 | libretro-thumbnails | `libretro` | Nothing | Box art, screenshots and title screens for every system; logos for some. Matched by No-Intro / Redump file name; no tags |
 | ArcadeDB | `arcadedb` | Nothing | Arcade games by MAME set name: gameplay videos, in-game, title, flyer and cabinet pictures; title, maker, year, genre, players |
-| Steam store | `fetch-steam-media` | Nothing | Videos, screenshots, backgrounds, header art and clear logos (wheel; the header banner when a game has no logo Steam names) for PC games, one game at a time |
+| Steam store | `fetch-steam-media` | Nothing | Videos, screenshots, backgrounds, header art and clear logos (wheel; the header banner when a game has no logo Steam names, or its logo shows nothing) for PC games, one game at a time |
 
 `auto` (the default) uses ScreenScraper and TheGamesDB as configured; `both`
 asks ScreenScraper and fills its gaps from TheGamesDB.

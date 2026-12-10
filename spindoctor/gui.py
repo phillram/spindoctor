@@ -8965,8 +8965,9 @@ class _SpinDoctorGUI:
             self._steam_pick_vars[mt].set("scanning")
 
         def _worker():
+            client = SteamClient()
             try:
-                meta = SteamClient().fetch_by_app_id(app_id)
+                meta = client.fetch_by_app_id(app_id)
             except MetadataError as exc:
                 self.root.after(0, lambda e=exc: (
                     self._set_status(f"Steam scan failed: {e}"),
@@ -8979,7 +8980,8 @@ class _SpinDoctorGUI:
                     self._report_action_error("steam scan", "Steam scan error", str(e)),
                 ))
                 return
-            self.root.after(0, lambda m=meta: self._on_steam_scan_done(app_id, m))
+            self.root.after(0, lambda m=meta, n=list(client.notes):
+                            self._on_steam_scan_done(app_id, m, n))
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -9032,8 +9034,11 @@ class _SpinDoctorGUI:
         elif 1 <= old_idx <= len(new_labels):
             var.set(new_labels[old_idx - 1])
 
-    def _on_steam_scan_done(self, app_id: str, meta) -> None:
+    def _on_steam_scan_done(self, app_id: str, meta, notes=()) -> None:
         """Called on the main thread when the Steam scan worker finishes.
+
+        *notes* are the scan's lines about its wheel candidates
+        (``SteamClient.notes``), shown on the status line.
 
         Wrapped in a broad try/except so any unexpected exception resets the
         dropdowns and shows a visible error instead of silently freezing on
@@ -9041,7 +9046,7 @@ class _SpinDoctorGUI:
         callbacks, making silent failures indistinguishable from a hung thread.
         """
         try:
-            self._on_steam_scan_done_inner(app_id, meta)
+            self._on_steam_scan_done_inner(app_id, meta, notes)
         except Exception as exc:  # noqa: BLE001
             import traceback
             detail = traceback.format_exc()
@@ -9062,7 +9067,7 @@ class _SpinDoctorGUI:
                 "_on_steam_scan_done crashed for App %s:\n%s", app_id, detail,
             )
 
-    def _on_steam_scan_done_inner(self, app_id: str, meta) -> None:
+    def _on_steam_scan_done_inner(self, app_id: str, meta, notes=()) -> None:
         if meta is None:
             self._set_status(f"Steam App {app_id} not found.")
             self._flash_status(
@@ -9114,6 +9119,7 @@ class _SpinDoctorGUI:
         self._set_status(
             f"Steam: {meta.name}  —  {summary}. "
             "Pick candidates then click 'Apply selected'."
+            + "".join(f"  {note}" for note in notes)
         )
         if not any_found:
             self._flash_status(
