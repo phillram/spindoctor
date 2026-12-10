@@ -3165,6 +3165,29 @@ def _recolor_admin_in_block(
     return block, counts["ac"], counts["cc"], counts["ka"], counts["kr"]
 
 
+def _set_admin_color_in_block(block: str, friendly: str, color: str) -> "tuple[str, int]":
+    """Within one group block, change only the ``color=`` of one admin control.
+
+    Unlike :func:`_recolor_admin_in_block` its ``alwaysActive`` and
+    ``inputCodes`` are left as they are, so a button turned off stays dark.
+    Returns ``(block, color_changes)``."""
+    control = ADMIN_LED_CONTROLS[friendly]
+    changed = 0
+
+    def _rewrite(m):
+        nonlocal changed
+        ctrl = m.group(0)
+        cm = re.search(r'\bcolor="([^"]*)"', ctrl)
+        if cm is None or cm.group(1) == color:
+            return ctrl
+        changed += 1
+        return ctrl[:cm.start(1)] + color + ctrl[cm.end(1):]
+
+    # Only the first matching per-group control element, as above.
+    block = re.sub(rf'<control\s+name="{re.escape(control)}"[^>]*/>', _rewrite, block, count=1)
+    return block, changed
+
+
 def _write_xml(result: AdminLedPatchResult, xml_path: Path, text: str,
                config: Config, dry_run: bool, backup: bool) -> None:
     if dry_run or (result.active_changes == 0 and result.color_changes == 0
@@ -3465,7 +3488,8 @@ def randomize_admin_led_controls(
     it doesn't have one already), so it then draws its own random colors.
 
     ``buttons`` defaults to all of ``exit``/``pause``/``select``. Active state
-    (alwaysActive) is left unchanged; only ``color=`` is randomized.
+    (alwaysActive) and keys are left unchanged; only ``color=`` is randomized,
+    so a button turned off with :func:`set_admin_led_controls` stays dark.
     """
     import random
 
@@ -3506,7 +3530,7 @@ def randomize_admin_led_controls(
             control = ADMIN_LED_CONTROLS[friendly]
             if f'name="{control}"' not in block:
                 continue
-            block, _ac, cc, _ka, _kr = _recolor_admin_in_block(block, friendly, rng.choice(palette))
+            block, cc = _set_admin_color_in_block(block, friendly, rng.choice(palette))
             result.color_changes += cc
         return block
 

@@ -13393,6 +13393,7 @@ def ledblinky_admin_leds_randomize(buttons, seed, emulator, games, apply_changes
     that share their emulator's DEFAULT group all get that group's colors, so
     per-game variety only shows for games with their own control group — pass
     ``--games`` (with ``--emulator``) to force specific ROMs to get their own.
+    Only colors change: a button turned off with ``admin-leds set`` stays dark.
     Re-run ``admin-leds set`` any time to go back to uniform colors.
 
     \b
