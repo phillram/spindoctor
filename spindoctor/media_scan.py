@@ -17,6 +17,7 @@ can be undone with ``--undo``.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -193,6 +194,9 @@ class ScanMatch:
     target_path: Optional[Path] = None  # destination if imported
     target_exists: bool = False         # slot already filled
     bucket: str = "unmatched"           # matched | replacement | unmatched | unknown_type
+    # Files of another name in the same place that go once this one is in,
+    # with *overwrite* only: a still a video replaces.  Kept for undo.
+    also_replaces: tuple = ()
 
 
 @dataclass
@@ -381,6 +385,11 @@ class ImportResult:
     # each one left as it was.
     videos_cleared: list[Path] = field(default_factory=list)
     video_warnings: list[str] = field(default_factory=list)
+    # Files taken out because a file of another name replaced them
+    # (ScanMatch.also_replaces), kept for undo; and the ones that couldn't
+    # be, with why: they stay beside the new file.
+    also_replaced: list[Path] = field(default_factory=list)
+    left_beside: list[tuple[Path, str]] = field(default_factory=list)
 
 
 def _clear_video_flags(result: ImportResult, target: Path, config: Config) -> None:
@@ -444,6 +453,10 @@ def import_media(
     replaced without *overwrite*, after a backup like any overwritten file.
     Whatever was there, the stand-in lists stop naming an imported file; the
     manifest keeps their entries, and undo puts them back.
+
+    With *overwrite*, the files a match names in ``also_replaces`` (a still
+    in the place a video goes) are backed up the same way and taken out once
+    the new file is in; undo puts them back.
 
     The manifest is saved whole before and after each file.  Until the first
     save works nothing is imported, and a failure raises; after that, a save
@@ -542,6 +555,26 @@ def import_media(
                 result.skipped.append((sm.local.path, f"backup failed: {e}"))
                 continue
             entry["backup"] = str(backup)
+        others = [Path(p).absolute() for p in sm.also_replaces] if overwrite else []
+        others = [p for p in others if os.path.normcase(str(p)) != os.path.normcase(str(target))
+                  and (p.is_file() or p.is_symlink())]
+        if others:
+            # As above: their backups are made before the intent is recorded.
+            backup_dir = manifest_path.with_suffix(".files")
+            copies = [backup_dir / f"{len(manifest_entries)}.{n}" for n in range(1, len(others) + 1)]
+            try:
+                backup_dir.mkdir(parents=True, exist_ok=True)
+                for other, copy in zip(others, copies):
+                    shutil.copy2(other, copy, follow_symlinks=False)
+            except (OSError, shutil.Error) as e:
+                for made in copies + ([Path(entry["backup"])] if entry.get("backup") else []):
+                    try:
+                        made.unlink()
+                    except OSError:
+                        pass
+                result.skipped.append((sm.local.path, f"backup failed: {e}"))
+                continue
+            entry["also_replaced"] = [{"path": str(o), "backup": str(c)} for o, c in zip(others, copies)]
         save(begin_step, "imports", entry)
         result.manifest_path = manifest_path
         seen_targets.add(slot)
@@ -554,6 +587,23 @@ def import_media(
             continue
         _clear_video_flags(result, target, config)
         result.imported.append((sm.local.path, target))
+        if entry.get("also_replaced"):
+            # Now that the new file is in, the ones it replaces go.  One that
+            # can't stays beside it and leaves the record: undo has nothing to put back.
+            taken = []
+            for other in entry["also_replaced"]:
+                try:
+                    Path(other["path"]).unlink()
+                except OSError as e:
+                    result.left_beside.append((Path(other["path"]), str(e)))
+                    try:
+                        Path(other["backup"]).unlink()
+                    except OSError:
+                        pass
+                    continue
+                taken.append(other)
+                result.also_replaced.append(Path(other["path"]))
+            entry["also_replaced"] = taken
         if entry["placeholders"]:
             try:
                 forget(target, lists)
@@ -576,7 +626,8 @@ def undo_import(manifest_path: Path) -> dict:
     """Reverse the import described by *manifest_path*.
 
     For ``copy``/``link`` actions the destination is removed. For
-    ``move`` the file is moved back to its original location.
+    ``move`` the file is moved back to its original location.  The files it
+    replaced, under its own name or another (``also_replaced``), come back.
     """
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
     summary: dict = {"reverted": 0, "errors": []}
@@ -591,12 +642,16 @@ def undo_import(manifest_path: Path) -> dict:
             backup = Path(entry["backup"]) if entry.get("backup") else None
             if backup is not None and not (backup.exists() or backup.is_symlink()):
                 raise FileNotFoundError(f"missing import backup: {backup}")
+            others = [(Path(r["path"]), Path(r["backup"])) for r in entry.get("also_replaced") or ()]
+            for _other, copy in others:
+                if not (copy.exists() or copy.is_symlink()):
+                    raise FileNotFoundError(f"missing import backup: {copy}")
             if action == "move":
                 if not dest.exists():
                     summary["errors"].append(f"missing during undo: {dest}")
                     continue
                 move_no_replace(dest, src)
-                if backup is not None or "placeholders" in entry:
+                if backup is not None or others or "placeholders" in entry:
                     # A failed backup or list restore must retry only that
                     # restore, not move the imported file a second time.
                     entry["action"] = "restore-backup"
@@ -611,6 +666,8 @@ def undo_import(manifest_path: Path) -> dict:
                 # Retain the backup until all undo work succeeds, so retrying
                 # a failed manifest checkpoint cannot consume the only copy.
                 shutil.copy2(backup, dest, follow_symlinks=False)
+            for other, copy in others:
+                shutil.copy2(copy, other, follow_symlinks=False)
         except OSError as e:
             summary["errors"].append(f"could not revert {dest}: {e}")
             continue

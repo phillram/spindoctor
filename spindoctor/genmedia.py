@@ -86,6 +86,9 @@ class GameState:
     #: "wheel" / "video": ``(file name, what it holds)`` of the file there that
     #: holds no picture or video ("broken": an empty file, a scraper's NOMEDIA text).
     broken: dict[str, tuple[str, str]] = field(default_factory=dict)
+    #: ``video == "still"``: the file names of its stills in the video place
+    #: (``<game>.png``, not stand-ins), which a video put in with --overwrite replaces.
+    stills: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -220,6 +223,7 @@ def wheel_state(config: Config, system: str) -> WheelState:
             game.video = "broken"
         elif real(stills.get(low)):
             game.video = "still"
+            game.stills = sorted(p.name for p in stills[low] if not index.is_placeholder(p) and look(p).counts)
         elif bad:
             game.video = "broken"
         elif parent_videos and is_clone and (real(videos.get(media_stem(clone).lower()))
@@ -974,6 +978,10 @@ class PutIn:
     target: Path
     action: str         # "new", "replace" (a stand-in, or the Frontend clip) or "skip"
     why: str = ""
+    #: A video for a game that has a still in the video place: that still
+    #: (:attr:`GameState.stills`).  With "replace" (--overwrite) it goes once
+    #: the video is in, kept for undo; with "new" it stays beside the video.
+    stills: list[Path] = field(default_factory=list)
 
 
 def plan_put_in(config: Config, stage: Stage, *, systems: Iterable[str] = (),
@@ -1062,6 +1070,19 @@ def _place(state: WheelState, game: Optional[GameState], item: StageItem, source
         return skip("it has a video now" if game.video == "yes" else "it has a still picture now")
     if standin and game.video in ("still", "parent"):
         return skip("it has a still picture now" if game.video == "still" else "it plays its parent's video")
+    if game.video == "still" and item.media == "video" and game.stills:
+        # A video for a game that has a still: two files in one place.  With
+        # --overwrite the video replaces the still, as it would real media
+        # under its own name; without, the still stays, and the plan says so.
+        stills = [state.video_dir / name for name in game.stills]
+        names = " and ".join(game.stills)
+        one = len(stills) == 1
+        if replace_real:
+            return PutIn(item, source, target, "replace",
+                         f"replaces its {'still' if one else 'stills'} {names} (kept for undo)", stills)
+        return PutIn(item, source, target, "new",
+                     f"its {'still' if one else 'stills'} {names} {'stays' if one else 'stay'} beside it "
+                     f"(--overwrite replaces {'it' if one else 'them'})", stills)
     if game.video == "placeholder" and standin and _newer_there(source, target):
         return skip("a newer placeholder is there")
     return PutIn(item, source, target, "replace" if game.video == "placeholder" else "new")
@@ -1157,11 +1178,13 @@ def put_in_many(config: Config, plans: list[tuple[Stage, list[PutIn]]], *, manif
             by_target[p.target] = (stage, p)
             report.matched.append(ScanMatch(
                 local=LocalMediaFile(p.source, "wheel" if p.item.media == "wheel" else "video"),
-                system=p.item.system, game_name=p.item.game, score=1.0, target_path=p.target, bucket="matched"))
+                system=p.item.system, game_name=p.item.game, score=1.0, target_path=p.target, bucket="matched",
+                also_replaces=tuple(p.stills) if p.action == "replace" else ()))
     # Only HyperSpin's own clip may replace a file that isn't a stand-in.
     if frontend and len(report.matched) > 1:
         raise GenMediaError("HyperSpin's own No Video clip is put in by itself.")
-    # With *overwrite* the plan's replacements of real media go ahead: import_media backs each up for undo.
+    # With *overwrite* the plan's replacements of real media go ahead (a still
+    # a video replaces too): import_media backs each up for undo.
     result = import_media(report, config, action="copy", overwrite=frontend or overwrite, manifest_dir=manifest_dir,
                           label=label)
     marks: dict[Path, list[placeholders.Placeholder]] = {}
@@ -1250,7 +1273,7 @@ def gone_files(data: dict) -> list[tuple[Path, bool]]:
             continue
         dest = Path(entry["dest"])
         if entry.get("action", "copy") in ("copy", "link") and not (dest.exists() or dest.is_symlink()):
-            out.append((dest, bool(entry.get("backup"))))
+            out.append((dest, bool(entry.get("backup") or entry.get("also_replaced"))))
     return out
 
 
@@ -1283,6 +1306,12 @@ class PutInFile:
     def backup(self) -> Optional[Path]:
         """The file it replaced, kept for undo."""
         return Path(self.entry["backup"]) if self.entry.get("backup") else None
+
+    @property
+    def also_replaced(self) -> list[Path]:
+        """The files of another name it replaced (a still a video replaced),
+        which undo puts back too."""
+        return [Path(e["path"]) for e in self.entry.get("also_replaced") or () if isinstance(e, dict) and e.get("path")]
 
     @property
     def gone(self) -> bool:
@@ -1428,6 +1457,7 @@ def undo_put_in_files(files: Iterable[PutInFile]) -> dict:
         summary["reverted"] += len(done)
         summary["gone"] += [Path(e["dest"]) for e in done if e["dest"] in gone]
         summary["restored"] += [Path(e["dest"]) for e in done if e.get("backup")]
+        summary["restored"] += [Path(r["path"]) for e in done for r in e.get("also_replaced") or ()]
         out = {e["dest"] for e in done}
         data["imports"] = [e for e in data.get("imports") or [] if not (isinstance(e, dict) and e.get("dest") in out)]
         data["pending"] = [d for d in data.get("pending") or [] if d not in out]
@@ -1442,11 +1472,12 @@ def undo_put_in_files(files: Iterable[PutInFile]) -> dict:
             summary["errors"].append(f"Couldn't update the undo record {manifest.name}: {exc}")
             continue
         for entry in done:
-            if entry.get("backup"):
-                try:
-                    Path(entry["backup"]).unlink()
-                except OSError:
-                    pass
+            for backup in [entry.get("backup")] + [r.get("backup") for r in entry.get("also_replaced") or ()]:
+                if backup:
+                    try:
+                        Path(backup).unlink()
+                    except OSError:
+                        pass
         backup_dir = manifest.with_suffix(".files")
         if not data["imports"] and backup_dir.is_dir():
             shutil.rmtree(backup_dir, ignore_errors=True)
