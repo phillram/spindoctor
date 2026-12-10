@@ -185,7 +185,11 @@ Return
   about 10 seconds per GB, and the game window appears only after that. An index left by
   PCSX2 1.x is rebuilt ("Unexpected size of gzip index" in the log). It happens once per
   game, so give the module's wait (and any launch test) room for it.
-- **`.zip` / `.7z`:** PCSX2 can't open them; RocketLauncher's 7z unpacks them first.
+- **`.zip` / `.7z`:** PCSX2 can't open them; RocketLauncher's 7z unpacks them first, at
+  every start when the module cleans up after it: about a minute for a DVD game. Unpack
+  the `.iso` beside the zip (a CD game's `.cue` / `.bin` can become a `.chd`), then move
+  the zip out of `Rom_Path`, as RocketLauncher tries it first. `doctor`'s "Games unpacked
+  at start" lists them, and zips never used beside a game's `.gz`.
 - **`.chd`, `.cso`:** opened directly.
 
 ## Moving from PCSX2 1.x
