@@ -92,7 +92,10 @@ def test_search_off_does_not_touch_game_controls(config, led_dir):
 def test_combined_select_off_plus_search_off(config, led_dir):
     result = lb.set_admin_led_controls(config, updates={"select": "off"},
                                        off_buttons=["search"], dry_run=False, backup=False)
-    assert result.keycode_changes == 1
+    # Select was already alwaysActive="0" but kept its Enter key: that key and
+    # Search's "/" are the two keys removed, and no alwaysActive flips.
+    assert result.keycode_changes == 2
+    assert (result.keycodes_removed, result.active_changes) == (2, 0)
     text = (led_dir / "LEDBlinkyControls.xml").read_text(encoding="utf-8")
     assert 'name="UI_SELECT" alwaysActive="0"' in text
     assert _pause_ic(led_dir) == "KEYCODE_P"
