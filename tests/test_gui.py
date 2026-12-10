@@ -430,6 +430,7 @@ def test_full_metadata_refresh_propagates_game_to_fetch_media():
         _meta_source_var = _FakeVar("screenscraper")
         _meta_threshold_var = _FakeVar("0.8")
         _meta_game_var = _FakeVar("Animal Crossing (USA)")
+        _media_source_var = _FakeVar("")
         _meta_type_vars = {"wheel": _FakeVar(True), "background": _FakeVar(False)}
         _meta_overwrite_var = _FakeVar(False)
         _meta_remove_orphans_var = _FakeVar(False)
@@ -452,6 +453,14 @@ def test_full_metadata_refresh_propagates_game_to_fetch_media():
         def _build_fetch_meta_args(sys_args):
             # Delegate to the real implementation using _FakeGUI as self.
             return gui._SpinDoctorGUI._build_fetch_meta_args(_FakeGUI, sys_args)
+
+        @staticmethod
+        def _build_fetch_media_args(sys_args):
+            return gui._SpinDoctorGUI._build_fetch_media_args(_FakeGUI, sys_args)
+
+        @staticmethod
+        def _build_update_db_args(sys_args):
+            return gui._SpinDoctorGUI._build_update_db_args(_FakeGUI, sys_args)
 
         @staticmethod
         def _run_cli(prog, args, on_complete=None):
