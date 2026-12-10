@@ -91,9 +91,10 @@ published a newer file (`--force` always), then rebuilds the index (a minute or 
   `spindoctor config system set "My Wheel" --launchbox-platform "Sony PSP"`.
 - **Names:** a game matches on its title without region tags, punctuation, accents or
   a trailing ", The", or on one of LaunchBox's alternate names; otherwise on the
-  closest title above `match_threshold` that has the same numbers (Roman numerals
-  count), so a sequel never takes its first game's logo ("Cake Ninja" isn't "Cake
-  Ninja 2", "Jewel Quest 4" is "Jewel Quest IV"), and, below 0.9, has every word of
+  closest title above `match_threshold` that has the same numbers (Roman numerals and
+  the words zero to twenty count), so a sequel never takes its first game's logo
+  ("Cake Ninja" isn't "Cake Ninja 2", "Season One" isn't "Season Two", "Jewel Quest 4"
+  is "Jewel Quest IV", "Season 2" is "Season Two"), and, below 0.9, has every word of
   the shorter title ("Cake Ninja" isn't "Cake Mania"). LaunchBox lists arcade games by
   title, not by MAME set name, so MAME-style wheels rarely match.
 - **Images:** Clear Logo → wheel, Box - Front → artwork, Screenshot - Gameplay → snap,
