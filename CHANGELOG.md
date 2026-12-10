@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **`ledblinky admin-leds set` says how many keys it adds and how many it removes, instead of calling every key change "removed".** Turning a button's light on (`--search-on`, `--lmouse-on`, `--rmouse-on`) attaches its key to the lit Pause control, and turning it off takes the key off again, but both went into one count that the summary always called "key removed": on a real cabinet, lighting one gun game's two click buttons with `--lmouse-on --rmouse-on` said "0 alwaysActive + 0 color + 2 key removed" although it adds both keys. The two are now counted apart (`AdminLedPatchResult.keycodes_added` and `keycodes_removed`; `keycode_changes` stays their total) and the summary names each that isn't 0: "2 key(s) added", "1 key(s) removed", or both. A run that changes no keys, and the `randomize`, `add` and `remove` subcommands, leave the key count out. The GUI's in-game admin buttons box runs the same command, so its output says the same. Covered by new `tests/test_admin_leds_key_count.py`.
+
 ## [3.8.0] - 2026-12-09
 
 PC wheel and library management release. Adds `pc-set` for any PCLauncher key, `batch-edit --from-csv`, per-wheel HyperSpin favorites, Steam clear logos as wheel art and steady drawn-title letter sizes, with new `doctor` checks for zero-like game names, stray program copies and small bezel windows, safer `add-system` staging, and library, media and cabinet hardware fixes.
