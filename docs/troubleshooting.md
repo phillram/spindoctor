@@ -202,6 +202,16 @@ Logs redact some secrets, not all identifying data.
   platform. If it's still the wrong game, delete the picture and pin the right ID with
   `config game-override`. A game whose other versions have no developer or publisher,
   or none in common, gets no logo this way: try another `--source`.
+- **A game gets another season's or episode's logo or details** ("Season One" with
+  "Season Two"'s logo, from LaunchBox, libretro or TheGamesDB): a close title must
+  have the same numbers, and older versions counted only digits and Roman numerals, so
+  "Season One" and "Season Two" both had none. Update SpinDoctor: the words zero to
+  twenty count too, and "Season 2" still matches "Season Two". Ordinals don't count,
+  so a game whose only entry says "The Complete First Season" now gets no match, nor
+  does "Part I" (a lone I isn't read as a numeral) against "Part One", or a number
+  word glued to another word on one side only ("Sixgun" / "Six-Gun"): add its logo by
+  hand or try another `--source`. Delete a wrong picture already written before
+  fetching again, as `fetch-media` skips games that have one.
 - **`--source libretro` finds nothing:** the wheel may have no known repository
   (set one with `config system set "<wheel>" --libretro-system "<Maker> - <System>"`,
   as named at github.com/libretro-thumbnails), or the system may have no folder for
