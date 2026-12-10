@@ -149,7 +149,7 @@ class Listing:
     def __init__(self, repo: str, branch: str, files: dict[str, dict[str, list]]):
         self.repo, self.branch, self.files = repo, branch, files
         self._keys: dict[str, dict[str, list[str]]] = {}
-        self._all: Optional[dict[str, frozenset]] = None     # every folder's keys → numbers
+        self._all: Optional[dict[str, tuple]] = None         # every folder's keys → numbers
         self._close: dict[tuple, Optional[tuple[str, float]]] = {}
 
     def keys(self, folder: str) -> dict[str, list[str]]:

@@ -7499,7 +7499,7 @@ def fetch_steam_media(system, game, steam_id_raw, types,
     header artwork, and/or wheel image for a single game using its Steam
     App ID or store URL.  No Steam account or API key is required.  The
     first wheel candidate is the game's transparent Steam library logo
-    when Steam has one; the header banner follows it.
+    when Steam has one that shows something; the header banner follows it.
 
     When index flags (--video-index, --snap-index, --background-index,
     --artwork-index, --wheel-index) are omitted the command runs an
@@ -7561,8 +7561,9 @@ def fetch_steam_media(system, game, steam_id_raw, types,
 
     # ── fetch from Steam ──────────────────────────────────────────────────────
     console.print(f"  Fetching Steam data for App ID [cyan]{app_id}[/cyan]…")
+    client = SteamClient()
     try:
-        meta = SteamClient().fetch_by_app_id(app_id)
+        meta = client.fetch_by_app_id(app_id)
     except MetadataError as exc:
         err_console.print(f"[red]Steam fetch failed:[/red] {exc}")
         sys.exit(1)
@@ -7599,6 +7600,10 @@ def fetch_steam_media(system, game, steam_id_raw, types,
 
         console.print(SEP)
         console.print(f"  [cyan]{mt}[/cyan]  →  {dest}")
+        if mt == "wheel":
+            # A Steam logo left out as empty, or one that is near black.
+            for note in client.notes:
+                console.print(f"    [yellow]{escape(note)}[/yellow]")
 
         if not cands:
             console.print(f"    [yellow]No {mt} candidates available from Steam.[/yellow]")
@@ -13178,11 +13183,16 @@ def _print_admin_led_result(result, scope_label):
         console.print(f"  [cyan]{friendly}[/cyan] → {summary}")
     verb = "would change" if result.dry_run else "changed"
     kc = getattr(result, "keycode_changes", 0)
+    parts = [f"[green]{result.active_changes}[/green] alwaysActive",
+             f"[green]{result.color_changes}[/green] color"]
+    # --search-on / --lmouse-on add a key and the -off ones remove one; name each.
+    for count, what in ((getattr(result, "keycodes_added", 0), "added"),
+                        (getattr(result, "keycodes_removed", 0), "removed")):
+        if count:
+            parts.append(f"[green]{count}[/green] key(s) {what}")
     console.print(
         f"  {verb}: [green]{result.groups_changed}[/green] control group(s) "
-        f"([green]{result.active_changes}[/green] alwaysActive + "
-        f"[green]{result.color_changes}[/green] color + "
-        f"[green]{kc}[/green] key removed)"
+        f"({' + '.join(parts)})"
     )
     if (result.groups_changed == 0 and result.active_changes == 0
             and result.color_changes == 0 and kc == 0):
@@ -13388,6 +13398,7 @@ def ledblinky_admin_leds_randomize(buttons, seed, emulator, games, apply_changes
     that share their emulator's DEFAULT group all get that group's colors, so
     per-game variety only shows for games with their own control group — pass
     ``--games`` (with ``--emulator``) to force specific ROMs to get their own.
+    Only colors change: a button turned off with ``admin-leds set`` stays dark.
     Re-run ``admin-leds set`` any time to go back to uniform colors.
 
     \b

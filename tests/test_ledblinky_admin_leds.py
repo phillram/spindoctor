@@ -54,8 +54,10 @@ def test_sample_has_three_admin_controls_lit(config):
 
 def test_turn_select_off_sweeps_every_group(config, led_dir):
     result = lb.set_admin_led_controls(config, {"select": "off"}, dry_run=False, backup=False)
-    # Each group: alwaysActive 1->0 *and* KEYCODE_ENTER stripped = 2 edits/group.
-    assert result.active_changes == 6
+    # Each group: alwaysActive 1->0 (an alwaysActive change) *and* KEYCODE_ENTER
+    # stripped (a key removed).
+    assert result.active_changes == 3
+    assert (result.keycodes_removed, result.keycodes_added) == (3, 0)
     assert result.color_changes == 0
     st = _state(config)
     assert st["select"].always_active_count == 0   # dark in-game now
@@ -101,7 +103,8 @@ def test_output_stays_valid_xml(config, led_dir):
 def test_dry_run_writes_nothing(config, led_dir):
     before = (led_dir / "LEDBlinkyControls.xml").read_text(encoding="utf-8")
     result = lb.set_admin_led_controls(config, {"select": "off"}, dry_run=True)
-    assert result.active_changes == 6          # reports what it *would* do (flip + key strip)
+    # reports what it *would* do: a flip and a key strip per group
+    assert (result.active_changes, result.keycodes_removed) == (3, 3)
     assert (led_dir / "LEDBlinkyControls.xml").read_text(encoding="utf-8") == before
 
 
