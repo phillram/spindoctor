@@ -2889,8 +2889,8 @@ class AdminLedPatchResult:
     active_changes: int = 0      # alwaysActive attributes flipped/added/removed
     color_changes: int = 0       # color attributes rewritten/added
     keycode_changes: int = 0     # keycodes_added + keycodes_removed
-    keycodes_added: int = 0      # inputCodes tokens attached (search/mouse on)
-    keycodes_removed: int = 0    # inputCodes tokens stripped (search/mouse off)
+    keycodes_added: int = 0      # inputCodes tokens attached (search/mouse on, own key back)
+    keycodes_removed: int = 0    # inputCodes tokens stripped (search/mouse off, own key off)
     groups_changed: int = 0      # control groups whose block was modified
     groups_added: int = 0        # new per-game control groups cloned in
     backup_path: Optional[Path] = None
@@ -3106,7 +3106,9 @@ ADMIN_LED_OWN_KEYCODES: "dict[str, tuple[str, ...]]" = {
 }
 
 
-def _recolor_admin_in_block(block: str, friendly: str, value: object) -> "tuple[str, int, int]":
+def _recolor_admin_in_block(
+    block: str, friendly: str, value: object,
+) -> "tuple[str, int, int, int, int]":
     """Within one group block, set the state of one admin control.
 
     ``value`` is ``"off"`` or a color name.
@@ -3116,15 +3118,17 @@ def _recolor_admin_in_block(block: str, friendly: str, value: object) -> "tuple[
       * color → ``alwaysActive="1"``, ``color="<name>"``, and the control's own
                 keycode(s) restored if a previous "off" had stripped them.
 
-    Returns ``(block, active_changes, color_changes)`` — ``active_changes``
-    counts alwaysActive flips *and* inputCodes edits. Only rewrites the control
-    if it already exists in the block; unrelated keycode tokens are preserved."""
+    Returns ``(block, active_changes, color_changes, keys_added, keys_removed)``
+    — ``active_changes`` counts alwaysActive flips only; the control's own
+    keycodes put back or taken off are ``keys_added`` / ``keys_removed``. Only
+    rewrites the control if it already exists in the block; unrelated keycode
+    tokens are preserved."""
     control = ADMIN_LED_CONTROLS[friendly]
     if f'name="{control}"' not in block:
-        return block, 0, 0
+        return block, 0, 0, 0, 0
     turn_off = isinstance(value, str) and value.lower() == "off"
     own = ADMIN_LED_OWN_KEYCODES[friendly]
-    counts = {"ac": 0, "cc": 0}
+    counts = {"ac": 0, "cc": 0, "ka": 0, "kr": 0}
 
     def _rewrite(m):
         ctrl = m.group(0)
@@ -3144,7 +3148,10 @@ def _recolor_admin_in_block(block: str, friendly: str, value: object) -> "tuple[
                 new_tokens = list(tokens) + [k for k in own if k not in tokens]
             if new_tokens != tokens:
                 ctrl = ctrl[:im.start(1)] + "|".join(new_tokens) + ctrl[im.end(1):]
-                counts["ac"] += 1
+                if turn_off:
+                    counts["kr"] += len(tokens) - len(new_tokens)
+                else:
+                    counts["ka"] += len(new_tokens) - len(tokens)
         # colour (only when lighting)
         if not turn_off:
             cm = re.search(r'\bcolor="([^"]*)"', ctrl)
@@ -3155,7 +3162,7 @@ def _recolor_admin_in_block(block: str, friendly: str, value: object) -> "tuple[
 
     # Rewrite only the first matching per-group control element.
     block = re.sub(rf'<control\s+name="{re.escape(control)}"[^>]*/>', _rewrite, block, count=1)
-    return block, counts["ac"], counts["cc"]
+    return block, counts["ac"], counts["cc"], counts["ka"], counts["kr"]
 
 
 def _write_xml(result: AdminLedPatchResult, xml_path: Path, text: str,
@@ -3287,9 +3294,12 @@ def set_admin_led_controls(
                 result.active_changes += len(missing)
                 result.color_changes += len(missing)
         for friendly, value in updates.items():
-            block, ac, cc = _recolor_admin_in_block(block, friendly, value)
+            block, ac, cc, ka, kr = _recolor_admin_in_block(block, friendly, value)
             result.active_changes += ac
             result.color_changes += cc
+            result.keycodes_added += ka
+            result.keycodes_removed += kr
+            result.keycode_changes += ka + kr
         for b in off_buttons:
             block, kc = _strip_admin_keycode_in_block(block, ADMIN_LED_KEYCODES[b])
             if kc:
@@ -3496,7 +3506,7 @@ def randomize_admin_led_controls(
             control = ADMIN_LED_CONTROLS[friendly]
             if f'name="{control}"' not in block:
                 continue
-            block, _ac, cc = _recolor_admin_in_block(block, friendly, rng.choice(palette))
+            block, _ac, cc, _ka, _kr = _recolor_admin_in_block(block, friendly, rng.choice(palette))
             result.color_changes += cc
         return block
 
