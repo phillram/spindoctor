@@ -34,7 +34,7 @@ from . import __app_name__, __version__
 from .config import CONFIG_DIR, Config, load_config
 from .database import GameEntry, HyperspinDatabase, load_database
 from ._text import read_windows_text_with_encoding
-from ._utils import atomic_write_bytes
+from ._utils import atomic_write_bytes, win_safe_stem
 from ._wheels import mark_synthetic, validate_target
 from .medialink import MirrorSourceIndex, LinkMode, apply_plan, plan_mirror, remove_target, _read_hs_video_dir, prune_mirrored_media
 from .rocketlauncher import (
@@ -279,7 +279,7 @@ def sync_native(
         xml_has_fav = False
         if xml.is_file():
             try:
-                raw = xml.read_text(encoding="utf-8", errors="replace")
+                raw = _read_text_robust(xml)
                 xml_has_fav = bool(_FAV_RE.search(raw))
             except OSError as exc:
                 warnings.append(
@@ -432,13 +432,13 @@ def _resolve_target_names(entries: Iterable[FavoriteEntry]) -> dict[str, str]:
     out: dict[str, str] = {}
     for e in entries:
         candidate = e.rom_name if counts[e.rom_name] == 1 else f"{e.rom_name} ({e.system})"
-        # Guard against pathological collisions (same display in same system twice)
+        # Media and launcher filenames use Windows-safe, case-insensitive stems.
         n = 2
         base = candidate
-        while candidate in used:
+        while win_safe_stem(candidate).casefold() in used:
             candidate = f"{base} #{n}"
             n += 1
-        used.add(candidate)
+        used.add(win_safe_stem(candidate).casefold())
         out[f"{e.system}::{e.rom_name}"] = candidate
     return out
 
