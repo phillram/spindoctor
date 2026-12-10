@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **`fetch-steam-media` no longer offers an empty Steam logo as the first wheel candidate, and marks one that is nearly all black.** 3.8.0 offers a game's Steam `logo.png` ahead of the banner whenever Steam has one, but some are empty pictures: on a real cabinet Phonopolis's (app 1206070) is a 639×360 PNG whose every pixel is transparent, so `--wheel-index 1` would have put nothing on the wheel. The logo is now downloaded and its pixels looked at: one with almost nothing visible (under 0.2 % of its pixels at least 1/8 opaque) is left out with a note, so the header banner is candidate 1 again, and one whose solid pixels are nearly all near black (Armikrog's black lettering) is offered as "clear logo (near-black)" with a note that a dark wheel hides it. The GUI's Steam panel gets the same list and shows the note on its status line. Without Pillow, or when the logo can't be fetched, it is offered as before.
+
 ## [3.8.0] - 2026-12-09
 
 PC wheel and library management release. Adds `pc-set` for any PCLauncher key, `batch-edit --from-csv`, per-wheel HyperSpin favorites, Steam clear logos as wheel art and steady drawn-title letter sizes, with new `doctor` checks for zero-like game names, stray program copies and small bezel windows, safer `add-system` staging, and library, media and cabinet hardware fixes.

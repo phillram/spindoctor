@@ -2027,6 +2027,48 @@ def _steam_logo_urls(app_id: str, header: str = "") -> list[str]:
     return urls
 
 
+# A logo.png can be there and still show nothing: Phonopolis's (app 1206070)
+# is a 639x360 picture whose every pixel is transparent. Pixels at least 1/8
+# opaque count as visible, and a logo with fewer of them than this share of
+# its picture is empty. Steam logos fill far more than that, and so does every
+# wheel logo of a real cabinet (5,864 of them, none under 1 %).
+_LOGO_ALPHA_VISIBLE = 32
+_LOGO_MIN_VISIBLE = 0.002
+# A logo whose solid pixels (half opaque or more) are nearly all darker than
+# this luminance is black lettering, which a dark wheel all but hides
+# (Armikrog's, app 334120).
+_LOGO_DARK = 32
+_LOGO_DARK_SHARE = 0.95
+
+
+def _logo_trouble(data: bytes) -> str:
+    """What is wrong with the clear logo picture *data*, judged by its pixels.
+
+    ``"empty"`` when it shows nothing or almost nothing, ``"dark"`` when it
+    is almost all near black, ``""`` when it looks fine or can't be judged
+    (no Pillow, or bytes Pillow can't read).
+    """
+    try:
+        import io
+
+        from PIL import Image  # type: ignore[import]
+    except ImportError:
+        return ""
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            rgba = img.convert("RGBA")
+    except Exception:
+        return ""
+    alpha = rgba.getchannel("A")
+    if sum(alpha.histogram()[_LOGO_ALPHA_VISIBLE:]) / (rgba.width * rgba.height) < _LOGO_MIN_VISIBLE:
+        return "empty"
+    solid = alpha.point(lambda v: 255 if v >= 128 else 0)
+    lum = rgba.convert("L").histogram(mask=solid)
+    if sum(lum) and sum(lum[:_LOGO_DARK]) >= _LOGO_DARK_SHARE * sum(lum):
+        return "dark"
+    return ""
+
+
 class SteamClient:
     """Steam Store API client for per-game media lookup by App ID.
 
@@ -2041,14 +2083,19 @@ class SteamClient:
                           the per-game background (``Images\\Backgrounds\\``)
       * ``artwork``     — the game's header capsule image (``header_image``)
       * ``wheel``       — Steam's transparent library logo (``logo.png``) when the
-                          app has one at a known address, then the same header
-                          image: a rectangular banner, not a transparent logo,
-                          but usable as a wheel image when no better source exists.
+                          app has one at a known address that shows something,
+                          then the same header image: a rectangular banner, not
+                          a transparent logo, but usable as a wheel image when
+                          no better source exists.
     """
 
     def __init__(self, rate_limit: float = 1.0):
         self._limiter = RateLimiter(rate_limit)
         self._session = make_session()
+        # One line each about the last fetch_by_app_id's wheel candidates
+        # (a logo left out as empty, or one that is near black), for the
+        # caller to show.
+        self.notes: list[str] = []
 
     def fetch_by_app_id(self, app_id: str) -> Optional[GameMetadata]:
         """Fetch full game details + media candidates from Steam by App ID.
@@ -2058,6 +2105,7 @@ class SteamClient:
         the app's clear logo when Steam has one, see :meth:`_clear_logo`),
         or ``None`` if the App ID is not found or the request fails.
         """
+        self.notes = []
         self._limiter.wait()
         params = {
             "appids": app_id,
@@ -2115,6 +2163,13 @@ class SteamClient:
         the first that answers 200 with a picture is the candidate. A 404 (no
         logo, or one kept only in a hashed folder) or a failed request moves
         on to the next address.
+
+        That picture is then downloaded and its pixels looked at
+        (:func:`_logo_trouble`). One that shows nothing isn't offered (the
+        other addresses serve the same file), so the banner stays the first
+        candidate; one that is near black is offered as "clear logo
+        (near-black)". Either way a line goes to :attr:`notes`. When the
+        picture can't be fetched or read, the logo is offered as before.
         """
         for url in _steam_logo_urls(app_id, header):
             try:
@@ -2125,8 +2180,29 @@ class SteamClient:
             _log_http("steam.logo", "HEAD", url, None, r.status_code, "")
             kind = ((getattr(r, "headers", None) or {}).get("Content-Type") or "").lower()
             if r.status_code == 200 and kind.startswith("image/"):
+                trouble = self._logo_trouble_at(url)
+                if trouble == "empty":
+                    self.notes.append(f"Steam's clear logo shows nothing, so it isn't offered: {url}")
+                    return None
+                if trouble == "dark":
+                    self.notes.append(f"Steam's clear logo is near black and may not show on a "
+                                      f"dark wheel: {url}")
+                    return MediaCandidate(url=url, source_type="clear logo (near-black)", format="png")
                 return MediaCandidate(url=url, source_type="clear logo", format="png")
         return None
+
+    def _logo_trouble_at(self, url: str) -> str:
+        """:func:`_logo_trouble` for the picture at *url* ("" when it can't be
+        fetched)."""
+        try:
+            r = self._session.get(url, timeout=15)
+        except Exception as exc:
+            _log_http("steam.logo", "GET", url, None, None, "", error=exc)
+            return ""
+        _log_http("steam.logo", "GET", url, None, r.status_code, "")
+        if r.status_code != 200:
+            return ""
+        return _logo_trouble(getattr(r, "content", None) or b"")
 
     def search(self, game_name: str, max_results: int = 8) -> list[dict]:
         """Search the Steam store for matching titles.
