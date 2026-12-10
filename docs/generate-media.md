@@ -64,6 +64,12 @@ media the games already have**): `wheel-pictures -g "Sega*" --overwrite` draws
 those games' titles again whatever they have. The old files are kept, and
 `undo` puts them back. Placeholders never replace media, even with it.
 
+A video for a game that has a still in the video's place (`<game>.png` in its
+`Video` folder) goes in as `<game>.mp4`. With `--overwrite` it replaces the
+still: the still is kept, and `undo` (or `undo -s WHEEL -g GAME`) puts it back.
+Without `--overwrite` the still stays beside the video, and the dry run and the
+summary say which games keep one.
+
 Staging is `<output_dir>\generated-media`, or `~/.spindoctor/generated-media`
 without an `output_dir`; `--stage-dir` names another. Batches stay there after
 `put-in`: delete them by hand when you no longer want them.
