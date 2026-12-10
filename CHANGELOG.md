@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **`fetch-media` and `fetch-meta` no longer match a game to another season or episode of it: spelled-out numbers count as title numbers.** A close title (LaunchBox, libretro-thumbnails, TheGamesDB) may only match when its numbers are the same, but only digits and Roman numerals counted, so "Season One" and "Season Two" both had none: on a real cabinet a PlayStation Vita wheel's "Walking Dead, The - Season One (USA)" got the wheel logo of LaunchBox's "The Walking Dead: Season Two" (0.926). Now the words zero to twenty count too, so "Season One" is 1, "Season Two" and "Season 2" are both 2, and "Resident Evil 0" matches "Resident Evil Zero" while "Resident Evil" doesn't. A number a title says both in words and in figures counts twice, so "Two Worlds" still doesn't take "Two Worlds II". Titles without number words match as before; ordinals ("The Complete First Season") don't count.
+
 ## [3.8.0] - 2026-12-09
 
 PC wheel and library management release. Adds `pc-set` for any PCLauncher key, `batch-edit --from-csv`, per-wheel HyperSpin favorites, Steam clear logos as wheel art and steady drawn-title letter sizes, with new `doctor` checks for zero-like game names, stray program copies and small bezel windows, safer `add-system` staging, and library, media and cabinet hardware fixes.

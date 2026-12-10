@@ -157,8 +157,8 @@ def test_a_close_title_needs_the_same_numbers(tmp_path):
         assert client.fetch_with_search(wrong, "Nintendo DS") == [], wrong
     assert client.fetch("Jewel Quest 4 Heritage (USA)", "Nintendo DS").name == "Jewel Quest IV: Heritage"
     assert client.fetch("24-7 Solitaire (USA)", "Nintendo DS").name == "24/7 Solitaire"
-    assert lb.title_numbers(lb.name_key("Final Fantasy XII (USA)")) == {12}
-    assert lb.title_numbers(lb.name_key("I Want My Mommy (USA)")) == frozenset()
+    assert lb.title_numbers(lb.name_key("Final Fantasy XII (USA)")) == (12,)
+    assert lb.title_numbers(lb.name_key("I Want My Mommy (USA)")) == ()
 
 
 def test_a_short_close_title_needs_its_words(tmp_path):
