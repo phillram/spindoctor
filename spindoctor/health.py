@@ -5272,6 +5272,624 @@ def check_bezel_window(config: Config) -> Check:
     return parent
 
 
+# ─── big games RocketLauncher unpacks at each start ─────────────────────────
+#
+# With 7z_Enabled=true RocketLauncher tries the 7z_Extensions (zip, rar, 7z, …)
+# in front of a wheel's Rom_Extension, and a module that calls 7z() has it
+# unpack the archive it finds into 7z_Extract_Path before the emulator starts.
+# 7zCleanUp() deletes that folder when the game closes (7z_Delete_Temp=true),
+# or all but the newest 7z_Games_to_Keep folders, so the next start unpacks it
+# again.  A cartridge takes no time, but a disc image waits: on a real cabinet
+# a 2.5 GB PlayStation 2 zip took 53 s to reach the emulator, and 2 s once the
+# game's .iso sat beside it.
+
+# Roughly what RocketLauncher's 7-Zip writes per second when it unpacks a disc
+# image to a hard disk (3 GB in 50 s on a real cabinet), for the waits shown.
+_UNPACK_BYTES_PER_S = 60 * 1000 ** 2
+# Games whose files come to this much or more are listed (a wait of 4 s or more),
+_UNPACK_LIST_BYTES = 256 * 1024 ** 2
+# and a game of this size (a wait of about 18 s) makes it a WARN.
+_UNPACK_WARN_BYTES = 1024 ** 3
+# Smaller archives aren't opened to read what's inside.
+_UNPACK_PEEK_BYTES = 32 * 1024 ** 2
+
+# Cue sheets chdman's createcd reads (it can't read CloneCD's .ccd).
+_UNPACK_CHD_SHEETS = ("cue", "gdi", "toc")
+# A program among the files makes the archive a game folder (a PC or Xbox game,
+# a MUGEN or OpenBOR build), which only works unpacked as a whole.
+_UNPACK_PROGRAMS = ("exe", "xbe", "bat", "com")
+
+# Emulators by a word their RocketLauncher name, module or program starts with:
+# (words, name, reads .chd: True, False or None when it depends, note for the fix).
+_UNPACK_EMULATORS = (
+    (("pcsx2",), "PCSX2", True, "PCSX2 1.7 and later read .chd, and every version reads .iso"),
+    (("duckstation", "swanstation"), "DuckStation", True, ""),
+    (("flycast", "redream", "reicast"), "Flycast", True, ""),
+    (("mame", "mess", "hbmame"), "MAME", True, ""),
+    (("retroarch",), "RetroArch", None,
+     "most RetroArch disc cores read .chd, among them Beetle PSX, PCE and Saturn, Genesis Plus GX, PicoDrive "
+     "and Flycast; check the wheel's core, and that the module passes .chd on to it"),
+    (("ssf",), "SSF", False, "SSF mounts discs through a virtual drive and can't read .chd"),
+    (("mednafen",), "Mednafen", False, "Mednafen can't read .chd"),
+)
+# Emulators that start a game's whole unpacked folder: those games stay unpacked.
+_UNPACK_KEEP_EMULATORS = ("dosbox", "mugen", "openbor", "cxbx", "dxbx", "pclauncher")
+
+
+def _ahk_code(text: str) -> str:
+    """*text* of an AutoHotkey script without its comments, lower-cased: ``;``
+    at the start of a line or after a space or tab, and ``/* … */`` blocks."""
+    import re
+
+    lines: list[str] = []
+    in_block = False
+    for line in text.splitlines():
+        s = line.strip()
+        if in_block:
+            in_block = not s.startswith("*/")
+            continue
+        if s.startswith("/*"):
+            in_block = "*/" not in s
+            continue
+        lines.append(re.split(r"(?:^|[ \t]);", line, maxsplit=1)[0])
+    return "\n".join(lines).lower()
+
+
+def _archive_files(path: Path) -> Optional[list[tuple[str, int]]]:
+    """``[(file name, unpacked bytes)]`` from the index of the archive *path*, or
+    None when it can't be read here (not a zip, 7z or rar; ``py7zr`` / ``rarfile``
+    not installed; a damaged archive).  Nothing is unpacked."""
+    import zipfile
+
+    suffix = path.suffix.lower()
+    try:
+        if suffix == ".zip":
+            with zipfile.ZipFile(path) as zf:
+                return [(i.filename, i.file_size) for i in zf.infolist() if not i.is_dir()]
+        if suffix == ".7z":
+            import py7zr  # optional dep: spindoctor[archives]
+
+            with py7zr.SevenZipFile(path, mode="r") as sz:
+                return [(i.filename, int(i.uncompressed or 0)) for i in sz.list() if not i.is_directory]
+        if suffix == ".rar":
+            import rarfile  # optional dep: spindoctor[archives]
+
+            with rarfile.RarFile(path) as rf:
+                return [(i.filename, i.file_size) for i in rf.infolist() if not i.isdir()]
+    except Exception:  # noqa: BLE001 — an unreadable archive is judged by its own size
+        return None
+    return None
+
+
+def _unpack_kind(files: list[tuple[str, int]]) -> tuple[str, str]:
+    """``(kind, extension)`` of a game from the files in its archive: ``"program"``
+    (a game folder), ``"cd"`` with its sheet (``cue`` / ``gdi`` / ``toc``),
+    ``"ccd"``, ``"image"`` with the extension of the one file that holds nearly
+    all of it (``iso``, ``cdi``, ``nds``…), else ``("", "")``."""
+    exts = []
+    for name, _size in files:
+        base = name.replace("\\", "/").rsplit("/", 1)[-1]
+        exts.append(base.rsplit(".", 1)[1].lower() if "." in base.strip(".") else "")
+    if any(e in _UNPACK_PROGRAMS for e in exts):
+        return "program", ""
+    sheet = next((s for s in _UNPACK_CHD_SHEETS if s in exts), "")
+    if sheet:
+        return "cd", sheet
+    if "ccd" in exts:
+        return "ccd", "ccd"
+    total = sum(size for _name, size in files)
+    biggest = max(range(len(files)), key=lambda i: files[i][1], default=None)
+    if biggest is not None and exts[biggest] and files[biggest][1] >= 0.9 * total:
+        return "image", exts[biggest]
+    return "", ""
+
+
+@dataclass
+class _UnpackGame:
+    """A big game RocketLauncher unpacks at its start."""
+    name: str           # as the wheel lists it
+    rom_name: str       # RL's romName: the folder it unpacks into
+    archive: Path
+    size: int           # unpacked bytes, or the archive's own when *exact* is False
+    exact: bool
+    kind: str           # _unpack_kind
+    ext: str
+    twin: str           # extension of an unpacked copy beside it that RL never reaches
+
+
+@dataclass
+class _UnpackGroup:
+    """One wheel's games RL starts through one emulator's settings."""
+    src: _RomSource
+    module: Optional[Path]
+    code: str
+    games: list[_UnpackGame] = field(default_factory=list)
+    keep: bool = False  # its emulator starts whole game folders (_UNPACK_KEEP_EMULATORS)
+
+
+class _UnpackLook:
+    """Module code, folder sizes and archive indexes, each read once per run."""
+
+    def __init__(self, look: _RomLookup):
+        self.look = look
+        self._code: dict[str, str] = {}
+        self._sizes: dict[str, dict[str, int]] = {}
+        self._files: dict[str, Optional[list[tuple[str, int]]]] = {}
+        self._game_modules: Optional[set[str]] = None
+        self._modules: dict[tuple[str, str], Optional[Path]] = {}
+        self._enabled: dict[str, bool] = {}
+        self._calls: dict[str, bool] = {}
+        self._archives: dict[str, list[str]] = {}
+
+    def code(self, module: Optional[Path]) -> str:
+        """The module's code (:func:`_ahk_code`); "" when it can't be read."""
+        if module is None:
+            return ""
+        key = os.path.normcase(str(module))
+        if key not in self._code:
+            try:
+                self._code[key] = _ahk_code(_read_windows_text(module))
+            except OSError:
+                self._code[key] = ""
+        return self._code[key]
+
+    def sizes(self, folder: Path) -> dict[str, int]:
+        """``{lower-cased file name: bytes}`` of *folder*, from one listing."""
+        key = os.path.normcase(str(folder))
+        if key not in self._sizes:
+            found: dict[str, int] = {}
+            try:
+                with os.scandir(folder) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_file():
+                                found[entry.name.lower()] = entry.stat().st_size
+                        except OSError:
+                            continue
+            except OSError:
+                pass
+            self._sizes[key] = found
+        return self._sizes[key]
+
+    def files(self, archive: Path) -> Optional[list[tuple[str, int]]]:
+        """:func:`_archive_files`, once per archive (wheels share ROM folders)."""
+        key = os.path.normcase(str(archive))
+        if key not in self._files:
+            self._files[key] = _archive_files(archive)
+        return self._files[key]
+
+    def game_modules(self) -> set[str]:
+        """Lower-cased names of the games with a module of their own (``Modules\\Game Modules\\<game>``)."""
+        if self._game_modules is None:
+            games = self.look.listing(self.look.modules_dir() / "Game Modules")
+            self._game_modules = set(games[1]) if games is not None else set()
+        return self._game_modules
+
+    def module(self, src: _RomSource, game: str) -> Optional[Path]:
+        """``_RomLookup.module_file``, worked out once per emulator unless *game*
+        has a game module of its own."""
+        rl = self.look
+        if game and game.lower() in self.game_modules():
+            return rl.module_file(src, game)
+        key = (src.system.lower(), src.emulator.lower())
+        if key not in self._modules:
+            self._modules[key] = rl.module_file(src)
+        return self._modules[key]
+
+    def unpacks(self, src: _RomSource, module: Optional[Path]) -> bool:
+        """Whether RocketLauncher unpacks archives for *src*'s games: 7z is on for
+        its system and *module* calls ``7z()`` (else the archive goes to the
+        emulator as it is)."""
+        import re
+
+        system = src.system.lower()
+        if system not in self._enabled:
+            self._enabled[system] = self.look.rl_setting(src.system, "7z", "7z_enabled", "false").lower() == "true"
+        if not self._enabled[system] or module is None:
+            return False
+        key = os.path.normcase(str(module))
+        if key not in self._calls:
+            self._calls[key] = bool(re.search(r"(?<![\w.])7z\s*\(", self.code(module)))
+        return self._calls[key]
+
+    def archive_exts(self, system: str) -> list[str]:
+        """The extensions RocketLauncher's 7z treats as archives for *system*."""
+        from .rl_rom_paths import _RL_7Z_DEFAULT_EXTENSIONS, _split_rom_extensions
+
+        key = system.lower()
+        if key not in self._archives:
+            self._archives[key] = _split_rom_extensions(
+                self.look.rl_setting(system, "7z", "7z_extensions", _RL_7Z_DEFAULT_EXTENSIONS))
+        return self._archives[key]
+
+    def games_to_keep(self) -> str:
+        """``7z_Games_to_Keep`` (``Settings\\RocketLauncher.ini`` only, for every system)."""
+        return self.look._rl_ini(self.look.settings_dir / "RocketLauncher.ini").get(
+            "7z", {}).get("7z_games_to_keep", "").strip()
+
+    def extract_dir(self, system: str) -> Optional[Path]:
+        """The folder RocketLauncher unpacks *system*'s games into (``7z_Extract_Path``,
+        plus ``\\<System>`` with ``7z_Attach_System_Name=true``); None when unset."""
+        raw = self.look.rl_setting(system, "7z", "7z_extract_path", "").strip().strip('"')
+        folder = _resolve_rom_path(raw, self.look.rl_dir) if raw else None
+        if folder is not None and self.look.rl_setting(
+                system, "7z", "7z_attach_system_name", "false").lower() == "true":
+            folder = folder / system
+        return folder
+
+
+def _unpack_again(state: _UnpackLook, system: str, code: str) -> tuple[str, int]:
+    """``(why, how many stay)``: why RocketLauncher unpacks *system*'s games again
+    at the next start, through the module whose code is *code*, and how many
+    unpacked games its clean-up keeps; ``("", 0)`` when they stay unpacked
+    after the first start (the module never calls ``7zCleanUp()``, or neither
+    ``7z_Delete_Temp`` nor ``7z_Games_to_Keep`` deletes them)."""
+    import re
+
+    if not re.search(r"(?<![\w.])7zcleanup\s*\(", code):
+        return "", 0
+    own = re.search(r"(?m)^\s*sevenzgamestokeep\s*:?=\s*(.*?)\s*$", code)
+    if own:
+        keep, where = own.group(1).strip('"').strip(), "the module's sevenZGamesToKeep"
+    else:
+        keep, where = state.games_to_keep(), "7z_Games_to_Keep"
+    if keep.isdigit():
+        n = int(keep)
+        if not n:
+            return f"{where}=0 deletes every unpacked game", 0
+        newest = "newest unpacked game" if n == 1 else f"{n} newest unpacked games"
+        return f"{where}={n} keeps only the {newest}", n
+    if state.look.rl_setting(system, "7z", "7z_delete_temp", "true").lower() == "true":
+        return "7z_Delete_Temp=true deletes each one when the game closes", 0
+    return "", 0
+
+
+def _unpack_emulator(group: _UnpackGroup) -> tuple[bool, str, Optional[bool], str]:
+    """``(keep unpacked, name, reads .chd, note)`` for the emulator *group*'s
+    games start with, matched by the words of its RocketLauncher name, its
+    module's name and its program's name."""
+    import re
+    from pathlib import PureWindowsPath
+
+    src = group.src
+    names = [src.emulator, group.module.stem if group.module is not None else "",
+             PureWindowsPath(src.emu_path).stem if src.emu_path else ""]
+    words = [w for n in names for w in re.findall(r"[a-z0-9]+", n.lower())]
+
+    def named(starts) -> bool:
+        return any(w.startswith(s) for w in words for s in starts)
+
+    keep = named(_UNPACK_KEEP_EMULATORS)
+    for starts, name, chd, note in _UNPACK_EMULATORS:
+        if named(starts):
+            return keep, name, chd, note
+    return keep, src.emulator or "the emulator", None, ""
+
+
+def _unpack_keep_fix(group: _UnpackGroup, look: _UnpackLook, games: int) -> str:
+    """How to keep *group*'s games (*games* of them) unpacked after their first start."""
+    import re
+
+    src, rl = group.src, look.look
+    own = rl.settings_dir / src.system / "RocketLauncher.ini"
+    steps = []
+    if rl.rl_setting(src.system, "7z", "7z_delete_temp", "true").lower() == "true":
+        steps.append("set 7z_Delete_Temp=false")
+    own_path = rl._rl_ini(own).get("7z", {}).get("7z_extract_path", "").strip()
+    if not own_path or own_path.lower() == "use_global":
+        steps.append("point 7z_Extract_Path at a folder of the wheel's own, on a drive with room for all of them")
+    keep = look.games_to_keep()
+    if keep.isdigit() and not re.search(r"(?m)^\s*sevenzgamestokeep\s*:?=", group.code):
+        module = group.module.name if group.module is not None else "the module"
+        steps.append(f"set sevenZGamesToKeep := \"\" in {module} before it calls 7zCleanUp(), as "
+                     f"7z_Games_to_Keep={keep} in {rl.settings_dir / 'RocketLauncher.ini'} deletes all but "
+                     "the newest")
+    text = f"Keep {'them' if games != 1 else 'it'} unpacked"
+    if steps:
+        where = f"under [7z] in {own}, " if steps[0].startswith(("set 7z_", "point")) else ""
+        text += f": {where}{'; '.join(steps)}"
+    return (text + ". RocketLauncher then unpacks each game once and starts it from there while the folder's "
+            "size matches the archive's (7z()'s seventh argument, AllowLargerFolders, lets the folder grow)")
+
+
+def _unpack_fix(group: _UnpackGroup, look: _UnpackLook, games: list[_UnpackGame]) -> str:
+    """The fix for *games*, by what's in their archives and what their emulator reads."""
+    keep, name, chd, note = _unpack_emulator(group)
+    if keep:
+        return _unpack_keep_fix(group, look, len(games))
+    src = group.src
+
+    def the(items: list[_UnpackGame], what: str) -> str:
+        """``the CD game`` / ``the 3 CD games``."""
+        return f"the {what}" if len(items) == 1 else f"the {len(items)} {what}s"
+
+    def theirs(items: list[_UnpackGame], what: str) -> str:
+        """``the CD game's`` / ``the 3 CD games'``."""
+        return the(items, what) + ("'s" if len(items) == 1 else "'")
+
+    def beside(items: list[_UnpackGame]) -> str:
+        return "beside its archive" if len(items) == 1 else "beside each archive"
+
+    cd = [g for g in games if g.kind == "cd"]
+    ccd = [g for g in games if g.kind == "ccd"]
+    images = [g for g in games if g.kind == "image"]
+    others = [g for g in games if g.kind == ""]
+    folders = [g for g in games if g.kind == "program"]
+    steps: list[str] = []
+    targets: list[str] = []
+    maybe_chd = False
+    if cd:
+        sheets = "/".join(f".{s}" for s in sorted({g.ext for g in cd}))
+        make = (f"make a .chd of {'each of ' if len(cd) != 1 else ''}{the(cd, 'CD game')} "
+                f"(chdman createcd -i <its {sheets}> -o <game>.chd)")
+        whose = "its" if len(cd) == 1 else "each one's"
+        unpack = f"{whose} {sheets} and track files beside its archive"
+        if chd is False:
+            steps.append(f"unpack {theirs(cd, 'CD game')} {sheets} and track files {beside(cd)}")
+            targets += sorted({g.ext for g in cd})
+        elif chd:
+            steps.append(make)
+            targets.append("chd")
+        else:
+            steps.append(f"{make} if {name} reads .chd, else unpack {unpack}")
+            targets.append("chd")
+            maybe_chd = True
+    if ccd:
+        steps.append(f"unpack {theirs(ccd, 'CloneCD game')} .ccd, .img and .sub {beside(ccd)} "
+                     "(chdman can't read .ccd)")
+        targets.append("ccd")
+    if images:
+        exts = sorted({g.ext for g in images})
+        steps.append(f"unpack the {'/'.join('.' + e for e in exts)} of {the(images, 'game')} {beside(images)}")
+        targets += exts
+    if others:
+        other = "the other " if steps else "the "
+        steps.append(f"unpack {other}{'game' if len(others) == 1 else f'{len(others)} games'} "
+                     f"{beside(others)}, in a form {name} reads")
+    text = "; ".join(steps)
+    text = (text[:1].upper() + text[1:] + ", named as the archive is") if text else ""
+    if text and note:
+        text += f" ({note})"
+    unpacked = [g for g in games if g.kind != "program"]
+    if targets:
+        missing = [t for t in targets if t not in src.exts]
+        if missing:
+            text += f". Add {', '.join(missing)} to Rom_Extension in {src.ext_where or src.ini}"
+            if maybe_chd and missing == ["chd"]:
+                text += " if you make .chd files"
+    arch = sorted({g.archive.suffix.lstrip('.').lower() for g in unpacked})
+    first = min((src.exts.index(a) for a in arch if a in src.exts), default=0)
+    # The game's new file has to come before its archive in RL's order, or the archive keeps winning
+    # (with 7z on, RL puts 7z_Extensions in front of Rom_Extension unless they're in it already).
+    if others or any(t not in src.exts or src.exts.index(t) > first for t in targets):
+        text += (f". Then move {'each archive' if len(unpacked) != 1 else 'the archive'} out of Rom_Path: "
+                 f"RocketLauncher tries {'/'.join('.' + a for a in arch)} first, so an archive keeps winning "
+                 "while it's there")
+    if folders:
+        keep_text = _unpack_keep_fix(group, look, len(folders))
+        text += (". " if text else "") + f"For {the(folders, 'game folder')}: " + \
+            keep_text[:1].lower() + keep_text[1:]
+    return text
+
+
+def _unpack_wait(game: _UnpackGame) -> int:
+    """Seconds RocketLauncher's unpack of *game* takes, roughly."""
+    return max(1, round(game.size / _UNPACK_BYTES_PER_S))
+
+
+def _unpack_group_check(wheel: str, group: _UnpackGroup, look: _UnpackLook) -> Optional[tuple[Check, int]]:
+    """The finding for *wheel*'s big games on one emulator, and how many games
+    it names; None when they stay unpacked after their first start."""
+    if not group.games:
+        return None
+    src = group.src
+    why, stay = _unpack_again(look, src.system, group.code)
+    if not why:
+        return None
+    extract = look.extract_dir(src.system)
+    listed = look.look.listing(extract) if extract is not None else None
+    unpacked = set(listed[1]) if listed is not None else set()
+    kept = [g for g in group.games if g.rom_name.lower() in unpacked]
+    if len(kept) > max(stay, 1):
+        return None  # more stay unpacked than the clean-up keeps: the module skips it
+    games = sorted((g for g in group.games if g not in kept), key=lambda g: (-g.size, g.name.lower()))
+    if not games:
+        return None
+    n = len(games)
+    rows = [f"{g.name} ({'' if g.exact else 'archive '}{_human_size(g.size)})" for g in games]
+    lo, hi = _unpack_wait(games[-1]), _unpack_wait(games[0])
+    span = f"{hi} s" if lo == hi else f"{lo}-{hi} s each"
+    waits = f"about {span}" if all(g.exact for g in games) else f"at least {span}"
+    detail = (f"{n} game{'s are' if n != 1 else ' is'} unpacked{f' into {extract}' if extract else ''} "
+              f"at every start, {waits} ({why}): {_some(rows, 3)}")
+    twins = [g for g in games if g.twin]
+    if twins:
+        exts = "/".join(sorted({"." + g.twin for g in twins}))
+        detail += (f"; {len(twins)} already {'have' if len(twins) != 1 else 'has'} an unpacked copy ({exts}) "
+                   f"beside the archive, which RocketLauncher never reaches: {_some([g.name for g in twins], 3)}")
+    name = src.emulator or "no emulator"
+    if src.system.lower() != wheel.lower():
+        name += f" ({src.system}'s settings)"
+    status = Status.WARN if games[0].size >= _UNPACK_WARN_BYTES else Status.INFO
+    return Check(name=name, status=status, detail=detail, fix=_unpack_fix(group, look, games)), n
+
+
+def _human_size(n: int) -> str:
+    """Bytes as ``2.5 GB`` / ``300 MB``."""
+    return f"{n / 1024 ** 3:.1f} GB" if n >= 1024 ** 3 else f"{n / 1024 ** 2:.0f} MB"
+
+
+def _wheel_unpacking(system: str, look: _UnpackLook, databases_dir: Path) -> Optional[Check]:
+    """One wheel's node for :func:`check_unpack_at_start`; None when it has nothing to say."""
+    from .rl_rom_paths import _RL_7Z_DEFAULT_EXTENSIONS, _split_rom_extensions
+
+    rl = look.look
+    overrides = rl.game_overrides(system)
+
+    def unpacking(src: Optional[_RomSource]) -> bool:
+        return src is not None and not src.stops and look.unpacks(src, look.module(src, ""))
+
+    # Most wheels never unpack: skip their game lists (unless game modules could change that per game).
+    own = rl.source(system)
+    if not unpacking(own) and not any(
+        unpacking(rl.source(other, emu) if other and other.lower() != system.lower()
+                  else rl.source(system, emu) or own)
+        for emu, other in overrides.values()
+    ) and not look.game_modules():
+        return None
+
+    real_archives = _split_rom_extensions(_RL_7Z_DEFAULT_EXTENSIONS)
+    games, raw = _wheel_games(system, databases_dir)
+    groups: dict[tuple[str, str], _UnpackGroup] = {}
+    spares: dict[str, tuple[str, Path, int, str]] = {}  # path → (game, archive, bytes, ext RL starts)
+    for name in games:
+        src, _other = rl.game_source(system, name, overrides)
+        if src is None or src.stops or not src.checkable():
+            continue  # RL stops first (the ROM paths check), or it can't be checked on this OS
+        rl_name = raw.get(name, name)  # RL gets the XML name exactly as written
+        module = look.module(src, rl_name)
+        if not look.unpacks(src, module):
+            continue  # 7z is off, or the module hands the archive to the emulator as it is
+        picked = rl.pick(src, rl_name)
+        if picked is None:
+            continue
+        archives = look.archive_exts(src.system)
+        low = picked.rom_name.lower()
+        started = f"{low}.{picked.ext}" if picked.ext else low
+        for _el, folder in src.folders:
+            lst = rl.listing(folder) if folder is not None else None
+            for ext in archives if lst is not None else ():
+                real = lst[0].get(f"{rl_name.lower()}.{ext}") if ext in real_archives else None
+                if real is None or (folder == picked.rom_dir and real.lower() == started):
+                    continue
+                spares.setdefault(os.path.normcase(str(folder / real)),
+                                  (name, folder / real, look.sizes(folder).get(real.lower(), 0), picked.ext))
+        if picked.ext not in archives:
+            continue
+        lst = rl.listing(picked.rom_dir)
+        real = lst[0].get(started) if lst is not None else None
+        if real is None:
+            continue  # a folder named like the archive
+        key = (src.system.lower(), src.emulator.lower())
+        group = groups.get(key)
+        if group is None:
+            group = groups[key] = _UnpackGroup(src, module, look.code(module))
+            group.keep = _unpack_emulator(group)[0]
+        archive = picked.rom_dir / real
+        packed = look.sizes(picked.rom_dir).get(real.lower(), 0)
+        # A game folder's fix doesn't depend on what's inside, and a MUGEN build
+        # can hold thousands of files: open its archive only when its size decides.
+        peek = packed >= _UNPACK_PEEK_BYTES and not (group.keep and packed >= _UNPACK_LIST_BYTES)
+        files = look.files(archive) if peek else None
+        size = sum(s for _n, s in files) if files else packed
+        if size < _UNPACK_LIST_BYTES:
+            continue
+        kind, ext = _unpack_kind(files) if files else ("", "")
+        twin = next((e for e in src.exts if e and e not in archives and f"{low}.{e}" in lst[0]), "")
+        group.games.append(_UnpackGame(name, picked.rom_name, archive, size, bool(files), kind, ext, twin))
+
+    node = Check(name=system, status=Status.OK)
+    notes = []
+    slow = 0
+    for group in groups.values():
+        found = _unpack_group_check(system, group, look)
+        if found is not None:
+            node.children.append(found[0])
+            slow += found[1]
+    if slow:
+        notes.append(f"{slow} big game{'s' if slow != 1 else ''} unpacked at every start")
+    if spares:
+        found = sorted(spares.values(), key=lambda s: s[1].name.lower())
+        total = sum(s[2] for s in found)
+        started = "/".join(sorted({"." + s[3] for s in found if s[3]}))
+        node.children.append(Check(
+            name="Archives never started", status=Status.INFO,
+            detail=(f"{len(found)} archive{'s' if len(found) != 1 else ''} ({_human_size(total)}) "
+                    f"sit{'s' if len(found) == 1 else ''} in Rom_Path "
+                    f"beside a file of the same game that RocketLauncher starts first ({started}): "
+                    f"{_some([s[1].name for s in found], 3)}"),
+            fix="Check that no other wheel starts them (a wheel that shares the folder), then move them out "
+                "of Rom_Path",
+        ))
+        notes.append(f"{len(found)} archive{'s' if len(found) != 1 else ''} never started")
+    if not node.children:
+        return None
+    node.detail = "; ".join(notes)
+    node.status = _worst(c.status for c in node.children)
+    return node
+
+
+def check_unpack_at_start(config: Config) -> Check:
+    """Big games RocketLauncher unpacks from an archive at every start.
+
+    With ``7z_Enabled=true`` (``Settings\\<System>\\RocketLauncher.ini``, else
+    ``Global RocketLauncher.ini``) RocketLauncher tries ``7z_Extensions`` in
+    front of the wheel's ``Rom_Extension``, and a module that calls ``7z()``
+    has it unpack the archive into ``7z_Extract_Path`` before the emulator
+    starts.  When the module also calls ``7zCleanUp()``, that folder goes again
+    when the game closes (``7z_Delete_Temp=true``), or with all but the newest
+    ``7z_Games_to_Keep`` (``Settings\\RocketLauncher.ini``, unless the module
+    sets ``sevenZGamesToKeep`` itself), so every start waits for the unpack:
+    about a minute for a 2.5 GB disc image.
+
+    Each game is followed to the file RocketLauncher starts (``Games.ini``
+    ``Emulator=`` / ``System=``, every ``Rom_Path`` folder, the extensions in
+    order).  An archive whose files come to 256 MB or more (read from its
+    index; zip, and 7z / rar with ``py7zr`` / ``rarfile``, else its own size)
+    is listed per wheel and emulator: WARN from 1 GB, else INFO.  The fix
+    follows what the archive holds and what the emulator reads: a ``.chd`` of
+    a CD game (``chdman createcd``) where the emulator reads them, else its
+    sheet and tracks; the one image (``.iso``, ``.cdi``, ``.nds``…) unpacked
+    beside the archive; game folders (a program inside, or DOSBox, MUGEN,
+    OpenBOR, Cxbx, PCLauncher) kept unpacked.  It says when the new file's
+    extension is missing from ``Rom_Extension``, and when the archive must
+    move out of ``Rom_Path`` because RocketLauncher tries it first.  Games
+    already unpacked in the extract folder aren't listed, and an emulator with
+    more of them there than the clean-up keeps (a module that skips
+    ``7zCleanUp()`` by a setting) not at all.
+
+    Archives beside a file of the same game that RocketLauncher starts first
+    (a ``.zip`` beside the ``.gz`` or ``.iso``) are never used: INFO.  Wheels
+    switched off on the Main Menu are capped at INFO.  Diagnosis only.
+    """
+    from .rocketlauncher import SKIP_GENERATE_CONFIG
+
+    name = "Games unpacked at start"
+    if not config.hyperspin_dir or not Path(config.hyperspin_dir).is_dir():
+        return Check(name=name, status=Status.INFO, detail="hyperspin_dir not configured; skipping")
+    if not config.rocketlauncher_dir:
+        return Check(name=name, status=Status.INFO, detail="rocketlauncher_dir not configured; skipping")
+
+    mm_path = Path(config.hyperspin_dir) / "Databases" / "Main Menu" / "Main Menu.xml"
+    look = _UnpackLook(_RomLookup(Path(config.rocketlauncher_dir)))
+    hidden = _hidden_main_menu_wheels(mm_path)
+    parent = Check(name=name, status=Status.OK)
+    for system in _main_menu_wheels(mm_path):
+        if system in SKIP_GENERATE_CONFIG:
+            continue
+        node = _wheel_unpacking(system, look, config.databases_dir)
+        if node is None:
+            continue
+        if system in hidden:
+            node.name = f"{system} (hidden on the Main Menu)"
+            _cap_at_info(node)
+        parent.children.append(node)
+    if not parent.children:
+        parent.detail = "no big game on the Main Menu's wheels is unpacked at every start"
+        return parent
+    slow = [c.name for c in parent.children if any(ch.name != "Archives never started" for ch in c.children)]
+    spare = sum(1 for c in parent.children if any(ch.name == "Archives never started" for ch in c.children))
+    parts = []
+    if slow:
+        parts.append(f"{len(slow)} wheel{'s wait' if len(slow) != 1 else ' waits'} for RocketLauncher to unpack "
+                     f"big games at every start ({', '.join(slow)})")
+    if spare:
+        parts.append(f"{spare} wheel{'s have' if spare != 1 else ' has'} archives RocketLauncher never starts")
+    parent.detail = "; ".join(parts)
+    parent.status = _worst(c.status for c in parent.children)
+    return parent
+
+
 def check_coin_start(config: Config) -> Check:
     """Games on the Main Menu's wheels that can't take a coin or start from a key.
 
@@ -7175,6 +7793,7 @@ def run_health_checks(config: Config, fix: bool = False) -> HealthReport:
     _safe("Future Pinball scripting", lambda: check_future_pinball_typelib(config))
     _safe("DOSBox game configs", lambda: check_dosbox_game_configs(config))
     _safe("Bezel window size", lambda: check_bezel_window(config))
+    _safe("Games unpacked at start", lambda: check_unpack_at_start(config))
     _safe("LEDBlinky", lambda: check_ledblinky(config))
     _safe("LED coverage", lambda: check_led_coverage(config))
     _safe("Intro video", lambda: check_intro_video(config))
