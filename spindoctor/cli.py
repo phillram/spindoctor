@@ -13183,11 +13183,16 @@ def _print_admin_led_result(result, scope_label):
         console.print(f"  [cyan]{friendly}[/cyan] → {summary}")
     verb = "would change" if result.dry_run else "changed"
     kc = getattr(result, "keycode_changes", 0)
+    parts = [f"[green]{result.active_changes}[/green] alwaysActive",
+             f"[green]{result.color_changes}[/green] color"]
+    # --search-on / --lmouse-on add a key and the -off ones remove one; name each.
+    for count, what in ((getattr(result, "keycodes_added", 0), "added"),
+                        (getattr(result, "keycodes_removed", 0), "removed")):
+        if count:
+            parts.append(f"[green]{count}[/green] key(s) {what}")
     console.print(
         f"  {verb}: [green]{result.groups_changed}[/green] control group(s) "
-        f"([green]{result.active_changes}[/green] alwaysActive + "
-        f"[green]{result.color_changes}[/green] color + "
-        f"[green]{kc}[/green] key removed)"
+        f"({' + '.join(parts)})"
     )
     if (result.groups_changed == 0 and result.active_changes == 0
             and result.color_changes == 0 and kc == 0):
@@ -13393,6 +13398,7 @@ def ledblinky_admin_leds_randomize(buttons, seed, emulator, games, apply_changes
     that share their emulator's DEFAULT group all get that group's colors, so
     per-game variety only shows for games with their own control group — pass
     ``--games`` (with ``--emulator``) to force specific ROMs to get their own.
+    Only colors change: a button turned off with ``admin-leds set`` stays dark.
     Re-run ``admin-leds set`` any time to go back to uniform colors.
 
     \b
