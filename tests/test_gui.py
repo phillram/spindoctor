@@ -3532,6 +3532,47 @@ def test_on_steam_scan_done_hls_duration_label(monkeypatch):
     assert "HLS" in label, f"format hint not in label: {label!r}"
 
 
+def test_on_steam_scan_done_shows_the_scans_logo_notes():
+    """A Steam logo left out as empty (SteamClient.notes) is named on the
+    status line, and the banner is the wheel pick."""
+    from spindoctor.scraper import MediaCandidate
+    app = _steam_gui()
+    app._set_status = Mock()
+    note = "Steam's clear logo shows nothing, so it isn't offered: https://cdn/logo.png"
+    meta = _make_steam_meta(wheel_cands=[MediaCandidate(
+        url="https://cdn/header.jpg", source_type="header", format="jpg")])
+    app._on_steam_scan_done("1206070", meta, [note])
+
+    assert app._steam_pick_vars["wheel"].get() == "1. header (jpg)"
+    status = app._set_status.call_args.args[0]
+    assert status.startswith("Steam: Hades")
+    assert status.endswith(f"'Apply selected'.  {note}")
+
+
+def test_scan_steam_passes_the_clients_notes_on(monkeypatch):
+    """The scan worker hands SteamClient.notes to the main-thread callback."""
+    from spindoctor import scraper
+    app = _steam_gui()
+    app._gameovr_selection = lambda: ("PC Games", "Phonopolis")
+    app._steam_url_var = _Value("1206070")
+    app._set_status = Mock()
+    app.root = SimpleNamespace(after=lambda _ms, fn: fn())
+    monkeypatch.setattr(gui.threading, "Thread",
+                        lambda target, daemon=None: SimpleNamespace(start=target))
+    meta = _make_steam_meta(name="Phonopolis")
+
+    def fetch_by_app_id(self, app_id):
+        self.notes = ["a note"]
+        return meta
+
+    monkeypatch.setattr(scraper.SteamClient, "fetch_by_app_id", fetch_by_app_id)
+    got = []
+    monkeypatch.setattr(app, "_on_steam_scan_done", lambda *a: got.append(a))
+    app._scan_steam()
+
+    assert got == [("1206070", meta, ["a note"])]
+
+
 def test_on_steam_scan_done_none_meta_shows_not_found(monkeypatch):
     """meta=None (App ID not found) must set all video/snap/background/artwork to '— not found —'."""
     app = _steam_gui()
