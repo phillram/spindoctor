@@ -99,6 +99,8 @@ spindoctor fav rebuild
 spindoctor recent rebuild --limit 20
 spindoctor stats-report
 spindoctor stats-report build-wheel --limit 25
+spindoctor scrub --stats --keep-game "Pac-Man" --backup-dir D:\Backups
+spindoctor scrub --stats --system MAME --game "sf2*"
 spindoctor install-tools --tool refresh-all --add-to-system Toolkit
 spindoctor install-tools --tool idle-tour
 spindoctor toolkit idle-tour --self-test

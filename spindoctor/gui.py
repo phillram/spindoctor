@@ -762,6 +762,14 @@ _MIGRATE_COMPONENTS: tuple[tuple[str, str], ...] = (
     ("ledblinky",       "LEDBlinky install"),
 )
 
+# Reset wheel data: which play statistics the Games field picks
+# (every game, `scrub --game`, `scrub --keep-game`).
+_SCRUB_STATS_MODES: tuple[str, ...] = (
+    "Every game",
+    "Only these games",
+    "Every game except these",
+)
+
 # Cleanup categories exposed as checkboxes on the Curate tab.
 # Each entry: (cli-key, friendly-label, safe-by-default).
 # Safe categories are pre-checked; unsafe ones start unchecked with a
@@ -1229,6 +1237,8 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "scrub --hs-favorites --apply",
     "scrub --stats",
     "scrub --stats --apply",
+    "scrub --stats --keep-game <GAME>",
+    "scrub --stats --system <SYSTEM> --game <GAME>",
     "scrub-restore <BACKUP_PATH>",
     "scrub-restore <BACKUP_PATH> --apply",
     # ── Themes ────────────────────────────────────────────────────────────────
@@ -6580,6 +6590,12 @@ class _SpinDoctorGUI:
             return
         backup_dir = self._scrub_backup_var.get().strip()
         apply_ = self._global_apply_var.get()
+        picked = self._scrub_picked_stats_args() if do_stats else []
+        if picked is None:
+            return
+        if picked:
+            self._run_scrub_picked(picked, backup_dir, apply_, do_fav or do_hs_fav)
+            return
         if apply_ and not backup_dir and do_stats:
             if not self.messagebox.askyesno(
                 "No backup configured",
@@ -6616,6 +6632,72 @@ class _SpinDoctorGUI:
                 args.append("--stats")
             if do_hs_fav:
                 args.append("--hs-favorites")
+        if backup_dir:
+            args += ["--backup-dir", backup_dir]
+        if apply_:
+            args.append("--apply")
+        self._run_cli("spindoctor", args)
+
+    def _scrub_picked_stats_args(self) -> Optional[list[str]]:
+        """``--system`` / ``--game`` / ``--keep-game`` from Reset wheel data:
+        ``[]`` for every game on every wheel, None (after saying why) when the
+        form doesn't add up."""
+        mode = self._scrub_stats_mode_var.get()
+        wheels = [n.strip() for n in self._scrub_wheels_var.get().split("|") if n.strip()]
+        games = [n.strip() for n in self._scrub_games_var.get().split("|") if n.strip()]
+        if mode not in _SCRUB_STATS_MODES[1:]:
+            if games:
+                self._flash_validation(
+                    "To use the game names, pick 'Only these games' or "
+                    "'Every game except these' in Play statistics of, or empty Games."
+                )
+                return None
+            flag = ""
+        elif not games:
+            self._flash_validation(
+                "Type the names of the games to "
+                + ("clear." if mode == _SCRUB_STATS_MODES[1] else "keep.")
+            )
+            return None
+        else:
+            flag = "--game" if mode == _SCRUB_STATS_MODES[1] else "--keep-game"
+        args: list[str] = []
+        for name in wheels:
+            args += ["--system", name]
+        for name in games:
+            args += [flag, name]
+        return args
+
+    def _run_scrub_picked(self, picked: list[str], backup_dir: str, apply_: bool,
+                          favorites_ticked: bool) -> None:
+        """``scrub --stats`` for picked wheels / games: edits the statistics."""
+        if favorites_ticked:
+            self._flash_validation(
+                "Untick Favorites and HyperSpin favorites to clear the play statistics "
+                "of picked wheels or games; clear favorites in a separate run."
+            )
+            return
+        if apply_:
+            mode = self._scrub_stats_mode_var.get()
+            wheels = [picked[i + 1] for i in range(0, len(picked), 2) if picked[i] == "--system"]
+            games = [picked[i + 1] for i in range(0, len(picked), 2) if picked[i] != "--system"]
+            if mode == _SCRUB_STATS_MODES[1]:
+                what = "these games: " + ", ".join(games)
+            elif mode == _SCRUB_STATS_MODES[2]:
+                what = "every game except " + ", ".join(games)
+            else:
+                what = "every game"
+            where = ("on " + ", ".join(wheels)) if wheels else "on every wheel"
+            if not self.messagebox.askyesno(
+                "Confirm scrub",
+                f"This will clear the play statistics of {what}, {where}.\n\n"
+                + ("The files it changes are backed up first; Restore puts them back.\n\n"
+                   if backup_dir else
+                   "No backup is set, so this can't be undone.\n\n")
+                + "Continue?",
+            ):
+                return
+        args = ["scrub", "--stats"] + picked
         if backup_dir:
             args += ["--backup-dir", backup_dir]
         if apply_:
@@ -14117,6 +14199,8 @@ class _SpinDoctorGUI:
             "  • Settings/<System>/Statistics.ini  (legacy)\n"
             "  • Data/Statistics/<System>.ini  (newer RL)\n\n"
             "Also removes the Recently Played and Most Played wheel content.\n\n"
+            "Pick games or wheels below to clear only their statistics\n"
+            "and keep the rest.\n\n"
             "WARNING: Statistics.ini files cannot be regenerated — use\n"
             "'Backup first' below before scrubbing.",
             self.tk,
@@ -14145,6 +14229,36 @@ class _SpinDoctorGUI:
             "Backupable via 'Backup first'.",
             self.tk,
         )
+
+        # Which statistics: every wheel and game, or picked ones (edits, not deletes)
+        scrub_pick_row = self.ttk.Frame(scrub_lf)
+        scrub_pick_row.pack(fill="x", padx=6, pady=(4, 2))
+        self.ttk.Label(scrub_pick_row, text="Play statistics of:").pack(side="left")
+        self._scrub_stats_mode_var = self.tk.StringVar(value=_SCRUB_STATS_MODES[0])
+        self.ttk.Combobox(
+            scrub_pick_row, textvariable=self._scrub_stats_mode_var,
+            values=_SCRUB_STATS_MODES, state="readonly", width=26,
+        ).pack(side="left", padx=6)
+        scrub_names_row = self.ttk.Frame(scrub_lf)
+        scrub_names_row.pack(fill="x", padx=6, pady=2)
+        self.ttk.Label(scrub_names_row, text="Games:").pack(side="left")
+        self._scrub_games_var = self.tk.StringVar()
+        self.ttk.Entry(scrub_names_row, textvariable=self._scrub_games_var, width=34).pack(
+            side="left", padx=6, fill="x", expand=True,
+        )
+        self.ttk.Label(scrub_names_row, text="Wheels:").pack(side="left")
+        self._scrub_wheels_var = self.tk.StringVar()
+        self.ttk.Entry(scrub_names_row, textvariable=self._scrub_wheels_var, width=24).pack(
+            side="left", padx=6, fill="x", expand=True,
+        )
+        self._help_text(
+            scrub_lf,
+            text="Leave Wheels empty for every wheel. Names take * and ? wildcards; separate "
+                 "several with |. Game names are the ones RocketLauncher records, as in the "
+                 "wheel's database. Picking games or wheels clears only their statistics: "
+                 "the files are edited, not deleted, and the Recently Played and Most Played "
+                 "wheels keep their games until you refresh them on Custom Wheels.",
+        ).pack(fill="x", padx=6)
 
         # Optional backup directory
         scrub_bk_row = self.ttk.Frame(scrub_lf)
