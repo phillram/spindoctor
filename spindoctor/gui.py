@@ -14219,6 +14219,8 @@ class _SpinDoctorGUI:
         ("main_menu_minutes", "--main-menu-minutes", "Minutes on the main menu", 1440, False),
         ("tour_max_minutes", "--tour-max-minutes", "Tour limit", 1440, False),
         ("no_video_seconds", "--no-video-seconds", "Seconds on an item with no video", 3600, False),
+        ("return_spin_min", "--return-spin-min", "Fewest places stepped back on the main menu", 99, True),
+        ("return_spin_max", "--return-spin-max", "Most places stepped back on the main menu", 99, True),
     )
 
     def _build_idle_tour_settings(self, parent) -> None:
@@ -14228,7 +14230,7 @@ class _SpinDoctorGUI:
         lf.pack(fill="x", padx=6, pady=(2, 8))
         self._help_text(
             lf,
-            text="While HyperSpin's own idle mode runs, Idle Tour changes wheels as a video ends: back to the main menu after the games or minutes in a console, and into the console just shown after the consoles or minutes on the main menu, whichever comes first (0 switches one off). On a game or console with no video, where HyperSpin would wait its whole idle time, it presses Down after the seconds set (0 = wait), and with its box ticked also on a video that has already played since it came into the wheel, so one clip copied to many games plays once per visit. Ticked consoles are never opened. It keeps touring for as long as HyperSpin runs; its key presses count as input to Windows, so to let Windows turn the screen off, set Stop touring after to a number of minutes. Save writes these values to Idle Tour settings.ini at once and leaves the rest of the file as it is; the tour reads them when HyperSpin starts.",
+            text="While HyperSpin's own idle mode runs, Idle Tour changes wheels as a video ends: back to the main menu after the games or minutes in a console, and into the console just shown after the consoles or minutes on the main menu, whichever comes first (0 switches one off). On a game or console with no video, where HyperSpin would wait its whole idle time, it presses Down after the seconds set (0 = wait), and with its box ticked also on a video that has already played since it came into the wheel, after the repeated-video seconds, so one clip copied to many games plays once per visit. Back on the main menu, where HyperSpin shows the console just left again, it steps that many places on at once, to a random console it may open, instead of playing that console's video a second time (0 = no step). Ticked consoles are never opened. It keeps touring for as long as HyperSpin runs; its key presses count as input to Windows, so to let Windows turn the screen off, set Stop touring after to a number of minutes. Save writes these values to Idle Tour settings.ini at once and leaves the rest of the file as it is; the tour reads them when HyperSpin starts.",
         ).pack(fill="x", padx=6, pady=(2, 4))
         self._idle_tour_file_label = self.ttk.Label(lf, text="", foreground=_FG_DIM)
         self._idle_tour_file_label.pack(anchor="w", padx=6, pady=(0, 2))
@@ -14247,21 +14249,32 @@ class _SpinDoctorGUI:
             ("No video: Down after", (("no_video_seconds", "seconds (0 = wait for HyperSpin)"),)),
         )
         tops = {n[0]: n[3] for n in self._IDLE_TOUR_NUMBERS}
-        for row, (label, boxes) in enumerate(layout, start=1):
+        tops["repeat_seconds"] = 3600
+        self._idle_tour_repeat_secs_var = self.tk.StringVar()
+        boxes_vars = dict(self._idle_tour_vars, repeat_seconds=self._idle_tour_repeat_secs_var)
+
+        def number_row(row, label, boxes):
             self.ttk.Label(form, text=label).grid(row=row, column=0, sticky="w", padx=(0, 8), pady=2)
             for col, (field, unit) in enumerate(boxes):
                 self.ttk.Spinbox(
-                    form, from_=0, to=tops[field], textvariable=self._idle_tour_vars[field], width=6,
+                    form, from_=0, to=tops[field], textvariable=boxes_vars[field], width=6,
                 ).grid(row=row, column=1 + 2 * col, sticky="w", pady=2)
                 self.ttk.Label(form, text=unit).grid(
                     row=row, column=2 + 2 * col, sticky="w", padx=(4, 16), pady=2,
                 )
+
+        for row, (label, boxes) in enumerate(layout, start=1):
+            number_row(row, label, boxes)
         self._idle_tour_repeats_var = self.tk.BooleanVar(value=True)
         self.ttk.Checkbutton(
-            form, text="Down after the same seconds on a video that already played in this wheel "
+            form, text="Down on a video that already played in this wheel "
                        "(the same file under another game's name, or the same game again)",
             variable=self._idle_tour_repeats_var,
         ).grid(row=len(layout) + 1, column=0, columnspan=5, sticky="w", pady=2)
+        number_row(len(layout) + 2, "Repeated video: Down after",
+                   (("repeat_seconds", "seconds (empty = as with no video)"),))
+        number_row(len(layout) + 3, "Back on the main menu, step",
+                   (("return_spin_min", "to"), ("return_spin_max", "places on (0 = no step)")))
 
         self.ttk.Label(lf, text="Never open these consoles:").pack(anchor="w", padx=6, pady=(4, 0))
         skip_frame = self.ttk.Frame(lf)
@@ -14311,6 +14324,7 @@ class _SpinDoctorGUI:
         self._idle_tour_repeats_var.set(settings.skip_repeat_videos)
         for field, var in self._idle_tour_vars.items():
             var.set(it.setting_text(kinds[field], getattr(settings, field)))
+        self._idle_tour_repeat_secs_var.set(it.setting_text(kinds["repeat_seconds"], settings.repeat_seconds))
 
         cfg = load_config()
         on_menu: list = []
@@ -14368,6 +14382,18 @@ class _SpinDoctorGUI:
                 return
             args += [option, raw]
         args.append("--skip-repeat-videos" if self._idle_tour_repeats_var.get() else "--play-repeat-videos")
+        raw = self._idle_tour_repeat_secs_var.get().strip()
+        try:
+            value = float(raw) if raw else 0.0         # empty: the same as with no video
+        except ValueError:
+            value = -1
+        if not 0 <= value <= 3600:                     # also refuses nan
+            self._flash_validation(
+                "Seconds on a repeated video must be a number from 0 to 3600 "
+                f"(0 = play repeats; empty = as with no video); got {raw!r}."
+            )
+            return
+        args += ["--repeat-seconds", raw]
         lb = self._idle_tour_skip_lb
         args += ["--skip", "|".join(lb.get(i) for i in lb.curselection())]
         self._run_cli(

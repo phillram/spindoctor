@@ -93,7 +93,8 @@ menu, install selected Toolkit helpers and schedule startup refreshes.
 **Manage favorites → Add to** picks where Add puts a game: its own wheel's
 HyperSpin favorites (the default), the Favorites wheel, or both. Remove takes
 it off both.
-The Idle Tour settings section controls limits and skipped wheels.
+The Idle Tour settings section controls limits, repeated videos, the step back
+on the main menu and skipped wheels.
 
 ![Custom Wheels](screenshots/07-custom-wheels.png)
 

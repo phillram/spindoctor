@@ -550,6 +550,39 @@ def test_settings_command_switches_repeated_videos(cabinet):
     assert path.read_bytes() == before
 
 
+def test_settings_command_sets_the_repeat_seconds_and_the_step_back(cabinet):
+    assert _run("install-tools", "--tool", "idle-tour").exit_code == 0
+    path = cabinet["menu"] / SETTINGS_FILE
+    before = path.read_bytes()
+    shown = _run("toolkit", "idle-tour-settings").output
+    assert re.search(r"RepeatSeconds\s+\(empty: as NoVideoSeconds\)", shown)
+    assert re.search(r"ReturnSpinMin\s+2\b", shown) and re.search(r"ReturnSpinMax\s+4\b", shown)
+    assert re.search(r"ReturnSpinMs\s+5000\b", shown)
+    result = _run("toolkit", "idle-tour-settings", "--repeat-seconds", "2.5", "--return-spin-min", "1",
+                  "--return-spin-max", "3", "--return-spin-ms", "4000")
+    assert result.exit_code == 0, result.output
+    for change in ("RepeatSeconds: (empty) → 2.5", "ReturnSpinMin: 2 → 1", "ReturnSpinMax: 4 → 3",
+                   "ReturnSpinMs: 5000 → 4000"):
+        assert change in result.output, change
+    assert path.read_bytes() == (before.replace(b"RepeatSeconds=\r", b"RepeatSeconds=2.5\r")
+                                 .replace(b"ReturnSpinMin=2\r", b"ReturnSpinMin=1\r")
+                                 .replace(b"ReturnSpinMax=4\r", b"ReturnSpinMax=3\r")
+                                 .replace(b"ReturnSpinMs=5000\r", b"ReturnSpinMs=4000\r"))
+    s = it.read_settings(path)
+    assert (s.repeat_seconds, s.return_spin_min, s.return_spin_max, s.return_spin_ms) == (2.5, 1, 3, 4000)
+    # "" unsets RepeatSeconds again; 0 plays repeats; out of range is refused.
+    assert _run("toolkit", "idle-tour-settings", "--repeat-seconds", "").exit_code == 0
+    assert it.read_settings(path).repeat_seconds is None and b"\r\nRepeatSeconds=\r\n" in path.read_bytes()
+    assert _run("toolkit", "idle-tour-settings", "--repeat-seconds", "0").exit_code == 0
+    assert it.read_settings(path).repeat_seconds == 0
+    before = path.read_bytes()
+    for args in (("--repeat-seconds", "x"), ("--repeat-seconds", "-1"), ("--repeat-seconds", "nan"),
+                 ("--repeat-seconds", "4000"), ("--return-spin-max", "100"), ("--return-spin-min", "-1"),
+                 ("--return-spin-ms", "70000")):
+        assert _run("toolkit", "idle-tour-settings", *args).exit_code == 2, args
+    assert path.read_bytes() == before
+
+
 def test_settings_command_reports_a_file_it_cant_change(cabinet, tmp_path):
     path = tmp_path / "ansi.ini"
     path.write_bytes(b"[IdleTour]\r\nSkip=Pok\xe9mon Mini\r\n")
@@ -612,6 +645,9 @@ def test_gui_settings_form_loads_and_saves_the_idle_tour_settings(cabinet, monke
         assert app._idle_tour_vars["games_per_console"].get() == "10"
         assert app._idle_tour_vars["tour_max_minutes"].get() == "0"      # no tour limit by default
         assert app._idle_tour_vars["no_video_seconds"].get() == "8"
+        assert app._idle_tour_repeat_secs_var.get() == ""                 # unset: as with no video
+        assert (app._idle_tour_vars["return_spin_min"].get(), app._idle_tour_vars["return_spin_max"].get()) == (
+            "2", "4")
         lb = app._idle_tour_skip_lb
         assert list(lb.get(0, "end")) == ["MAME", "Toolkit", "Atari 2600", "Favorites"]
         assert [lb.get(i) for i in lb.curselection()] == ["Toolkit", "Favorites"]
@@ -625,6 +661,8 @@ def test_gui_settings_form_loads_and_saves_the_idle_tour_settings(cabinet, monke
         app._idle_tour_vars["main_menu_minutes"].set("2.5")
         app._idle_tour_vars["tour_max_minutes"].set("45")
         app._idle_tour_vars["no_video_seconds"].set("0")
+        app._idle_tour_vars["return_spin_max"].set("0")
+        app._idle_tour_repeat_secs_var.set("3")
         lb.selection_clear(0, "end")
         lb.selection_set(2)
         assert app._idle_tour_repeats_var.get()                           # on by default
@@ -633,8 +671,9 @@ def test_gui_settings_form_loads_and_saves_the_idle_tour_settings(cabinet, monke
         assert ran == [["toolkit", "idle-tour-settings", "--settings", str(path), "--disabled",
                         "--games-per-console", "10", "--console-minutes", "5",
                         "--consoles-on-main-menu", "1", "--main-menu-minutes", "2.5",
-                        "--tour-max-minutes", "45", "--no-video-seconds", "0", "--play-repeat-videos",
-                        "--skip", "Atari 2600"]]
+                        "--tour-max-minutes", "45", "--no-video-seconds", "0",
+                        "--return-spin-min", "2", "--return-spin-max", "0", "--play-repeat-videos",
+                        "--repeat-seconds", "3", "--skip", "Atari 2600"]]
         # What it runs writes what the form shows; Load reads it back.
         assert _run(*ran[0]).exit_code == 0
         app._load_idle_tour_settings()
@@ -645,6 +684,8 @@ def test_gui_settings_form_loads_and_saves_the_idle_tour_settings(cabinet, monke
         assert app._idle_tour_vars["tour_max_minutes"].get() == "45"
         assert it.read_settings(path).tour_max_minutes == 45
         assert not app._idle_tour_repeats_var.get() and not it.read_settings(path).skip_repeat_videos
+        assert app._idle_tour_repeat_secs_var.get() == "3" and it.read_settings(path).repeat_seconds == 3
+        assert app._idle_tour_vars["return_spin_max"].get() == "0" and it.read_settings(path).return_spin_max == 0
         assert [lb.get(i) for i in lb.curselection()] == ["Atari 2600"]
         assert list(lb.get(0, "end")) == ["MAME", "Toolkit", "Atari 2600"]
 
@@ -656,11 +697,23 @@ def test_gui_settings_form_loads_and_saves_the_idle_tour_settings(cabinet, monke
                                   ("tour_max_minutes", "nan", "Tour limit"),
                                   ("main_menu_minutes", "5000", "Minutes on the main menu"),
                                   ("no_video_seconds", "-1", "Seconds on an item with no video"),
-                                  ("no_video_seconds", "4000", "Seconds on an item with no video")):
+                                  ("no_video_seconds", "4000", "Seconds on an item with no video"),
+                                  ("return_spin_min", "1.5", "Fewest places stepped back"),
+                                  ("return_spin_max", "100", "Most places stepped back"),
+                                  ("repeat_seconds", "abc", "Seconds on a repeated video"),
+                                  ("repeat_seconds", "-1", "Seconds on a repeated video")):
             app._load_idle_tour_settings()
-            app._idle_tour_vars[field].set(raw)
+            var = app._idle_tour_repeat_secs_var if field == "repeat_seconds" else app._idle_tour_vars[field]
+            var.set(raw)
             app._save_idle_tour_settings()
             assert len(ran) == 1 and label in prompts[-1], (field, prompts)
+        # An empty repeated-video box unsets RepeatSeconds (then as with no video).
+        app._load_idle_tour_settings()
+        app._idle_tour_repeat_secs_var.set(" ")
+        app._save_idle_tour_settings()
+        assert ran[-1][ran[-1].index("--repeat-seconds") + 1] == ""
+        assert _run(*ran[-1]).exit_code == 0 and it.read_settings(path).repeat_seconds is None
+        del ran[1:]
         # Not installed: the form says so and Save runs nothing.
         path.unlink()
         app._load_idle_tour_settings()
