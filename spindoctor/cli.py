@@ -5950,15 +5950,20 @@ def toolkit_idle_tour(settings_path, self_test):
     no video, where HyperSpin would wait its whole idle Time, it presses Down
     after 8 seconds (NoVideoSeconds), and so it does on a video that has
     already played in this wheel: the same file under another game's name, or
-    the same game again (SkipRepeatVideos). It knows where HyperSpin is from HyperSpin's
+    the same game again (SkipRepeatVideos), after RepeatSeconds (unset: the
+    same 8). Back on the main menu, where HyperSpin shows the console just
+    left again, it steps 2 to 4 places on at once (ReturnSpinMin/Max, within
+    ReturnSpinMs) to a random console it may open, by Main Menu.xml's order,
+    instead of playing that console's video a second time. It knows where HyperSpin is from HyperSpin's
     log.txt, which shows the selections and idle spins only while [LEDBlinky]
     Active=true. It presses only while a video plays with nothing logged since
     it began, or right after an idle spin lands, never presses Exit on the
     main menu (that opens HyperSpin's exit menu), and does nothing while a
     game runs, while HyperSpin isn't in front, or once someone uses a control.
-    When HyperSpin reads a joystick itself ([P1 Joystick] Enabled=true), which
-    Windows doesn't see, it changes wheels only right after an idle spin lands,
-    and presses no Down.
+    A pause with nobody touching a control keeps the console's count and its
+    played videos. When HyperSpin reads a joystick itself ([P1 Joystick]
+    Enabled=true), which Windows doesn't see, it changes wheels only right
+    after an idle spin lands, and presses no Down or Up.
     Change the settings with `spindoctor toolkit idle-tour-settings` or the
     GUI's Custom Wheels tab. Logged to ~/.spindoctor/toolkit.log.
     """
@@ -5971,6 +5976,19 @@ def toolkit_idle_tour(settings_path, self_test):
         _cfg(), Path(settings_path) if settings_path else None, self_test=self_test,
         echo=lambda line: console.print(line, markup=False, highlight=False),
     ))
+
+
+def _idle_tour_repeat_seconds(ctx, param, value):
+    """``--repeat-seconds``: 0 to 3600, or ``""`` (the same as NoVideoSeconds)."""
+    if value is None or not value.strip():
+        return value
+    try:
+        seconds = float(value)
+    except ValueError:
+        raise click.BadParameter(f"{value!r} is not a number.") from None
+    if not 0 <= seconds <= 3600:                 # also refuses nan
+        raise click.BadParameter(f"{value} is not in the range 0<=x<=3600.")
+    return seconds
 
 
 @toolkit_group.command("idle-tour-settings")
@@ -5994,13 +6012,26 @@ def toolkit_idle_tour(settings_path, self_test):
                    "next one (0 = wait for HyperSpin's idle Time).")
 @click.option("--skip-repeat-videos/--play-repeat-videos", default=None,
               help="Step past a video that has already played in this wheel (the same file "
-                   "under another game's name, or the same game again) after the no-video "
+                   "under another game's name, or the same game again) after the repeat "
                    "seconds, or play every video to its end (SkipRepeatVideos=1 / 0).")
+@click.option("--repeat-seconds", default=None, callback=_idle_tour_repeat_seconds, metavar="SECONDS",
+              help='Seconds a repeated video shows before the Down, 0 to 3600 (0 = repeats play '
+                   'to their end); "" = the same as --no-video-seconds (RepeatSeconds).')
+@click.option("--return-spin-min", type=click.IntRange(0, 99), default=None,
+              help="Back on the main menu: the fewest places it steps off the console just left "
+                   "(at least 1).")
+@click.option("--return-spin-max", type=click.IntRange(0, 99), default=None,
+              help="Back on the main menu: the most places it steps off the console just left "
+                   "(0 = no step: that console's video plays again).")
+@click.option("--return-spin-ms", type=click.IntRange(0, 60_000), default=None,
+              help="Back on the main menu: milliseconds every step must fit in, from the main "
+                   "menu coming back (no new press in the last 800).")
 @click.option("--skip", default=None,
               help='Main-menu consoles it never opens, separated by | ("" for none).')
 def toolkit_idle_tour_settings(settings_path, enabled, games_per_console, console_minutes,
                                consoles_on_main_menu, main_menu_minutes, tour_max_minutes,
-                               no_video_seconds, skip_repeat_videos, skip):
+                               no_video_seconds, skip_repeat_videos, repeat_seconds,
+                               return_spin_min, return_spin_max, return_spin_ms, skip):
     """Show or change the idle tour's settings.
 
     \b
@@ -6030,6 +6061,8 @@ def toolkit_idle_tour_settings(settings_path, enabled, games_per_console, consol
         ("console_minutes", console_minutes), ("consoles_on_main_menu", consoles_on_main_menu),
         ("main_menu_minutes", main_menu_minutes), ("tour_max_minutes", tour_max_minutes),
         ("no_video_seconds", no_video_seconds), ("skip_repeat_videos", skip_repeat_videos),
+        ("repeat_seconds", repeat_seconds), ("return_spin_min", return_spin_min),
+        ("return_spin_max", return_spin_max), ("return_spin_ms", return_spin_ms),
         ("skip", skip)) if value is not None}
     console.print(f"Idle tour settings: [cyan]{escape(str(path))}[/cyan]", highlight=False)
     if changes:
@@ -6049,7 +6082,8 @@ def toolkit_idle_tour_settings(settings_path, enabled, games_per_console, consol
     settings = idle_tour.read_settings(path)
     for e in idle_tour.EDITABLE:
         value = idle_tour.setting_text(e.kind, getattr(settings, e.field))
-        console.print(f"  {e.key:<20} {escape(value) or '(empty)'}", highlight=False)
+        unset = "(empty: as NoVideoSeconds)" if e.kind == "optional seconds" else "(empty)"
+        console.print(f"  {e.key:<20} {escape(value) or unset}", highlight=False)
 
 
 # ─── ignore ───────────────────────────────────────────────────────────────────

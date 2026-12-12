@@ -305,7 +305,15 @@ not an always-running SpinDoctor service.
 - **Tour advances after seconds:** no usable video, so `NoVideoSeconds` applies.
 - **Tour advances past a game whose video plays fine elsewhere:** that file
   already played in this visit under another name ("same video as ..." in the
-  log), so `SkipRepeatVideos` applies; set it to `0` to play every video.
+  log), so `SkipRepeatVideos` applies after `RepeatSeconds`; set it to `0` to
+  play every video.
+- **Main menu plays the console just left again:** the step back is off
+  (`ReturnSpinMax=0`), HyperSpin reads a joystick itself, or no key took in
+  time ("no Down took on ..." in the log). A pause with nobody touching
+  (another program's game, lost focus) keeps the count; real input restarts it.
+- **The step back stops on a skipped console:** fewer steps fitted in
+  `ReturnSpinMs` than planned ("aimed for ..." in the log); raise
+  `ReturnSpinMs` or lower `ReturnSpinMax`. It waits for the next spin there.
 - **Screen never sleeps:** tour keys reset Windows' idle timer; set
   `TourMaxMinutes`. See [idle tour](idle-tour.md).
 - **Ghost tray icons after exit:** force-killed helpers cannot remove icons.
