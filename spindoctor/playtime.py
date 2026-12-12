@@ -128,11 +128,39 @@ def _coerce_int(raw: str) -> int:
         return 0
 
 
+# RocketLauncher saves a game's Number_of_Times_Played two below the real
+# number of plays.  Lib\Statistics.ahk reads the old count with
+# RIni_GetKeyValue(..., "0"), but that "0" is RIni's answer for a bad
+# reference, not for a missing section: on a game's first launch its section
+# isn't there yet, RIni returns its "no such section" code -2, and the launch
+# adds 1.  One play saves -1, two save 0, n plays save n - 2.  The saved
+# Average_Time_Played is the total divided by that count, so it comes out
+# negative, blank or too high.  Its Pause menu shows the same numbers.
+RL_STORED_COUNT_OFFSET = 2
+
+
+def real_play_count(stored: int) -> int:
+    """Plays behind a ``Number_of_Times_Played`` that RocketLauncher saved."""
+    return max(0, stored + RL_STORED_COUNT_OFFSET)
+
+
+def _stored_count(raw: Optional[str]) -> Optional[int]:
+    """The saved count as a number, or None when the key is missing or isn't one."""
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    try:
+        return int(float(raw))
+    except (TypeError, ValueError):
+        return None
+
+
 def _read_playstats_file(
     path: Path,
     system_name: str,
     *,
     warnings: "list[str] | None" = None,
+    rl_counts: bool = False,
 ) -> list[PlayStat]:
     """Parse one Statistics.ini file into PlayStat records.
 
@@ -145,6 +173,10 @@ def _read_playstats_file(
         Average_Time_Played=300
 
     Older RL versions write ``Last_Played`` instead of ``Last_Time_Played``.
+
+    With *rl_counts* (files RocketLauncher writes, ``Data/Statistics``) a
+    saved count is turned into real plays (see :data:`RL_STORED_COUNT_OFFSET`)
+    and the average is worked out again from the total and that count.
     """
     parser = read_statistics_ini(path, warnings, label="stats")
     if parser is None:
@@ -154,7 +186,9 @@ def _read_playstats_file(
     for section in parser.sections():
         if section.lower() in ("settings", "global"):
             continue
-        times = _coerce_int(parser.get(section, "Number_of_Times_Played", fallback="0"))
+        stored = _stored_count(
+            parser.get(section, "Number_of_Times_Played", fallback=None))
+        times = stored if stored is not None else 0
         total = _coerce_int(parser.get(section, "Total_Time_Played", fallback="0"))
         avg = _coerce_int(parser.get(section, "Average_Time_Played", fallback="0"))
         last_raw = (
@@ -167,6 +201,9 @@ def _read_playstats_file(
         # Skip records that have no signal at all.
         if times == 0 and total == 0 and last is None:
             continue
+        if rl_counts and stored is not None:
+            times = real_play_count(stored)
+            avg = total // times if times > 0 and total > 0 else 0
         out.append(PlayStat(
             system=system_name,
             game=section,
@@ -187,6 +224,7 @@ def _read_global_statistics_ini(
     *,
     exclude_systems: "frozenset[str] | None" = None,
     warnings: "list[str] | None" = None,
+    rl_counts: bool = False,
 ) -> list[PlayStat]:
     """Parse RocketLauncher's aggregate ``Global Statistics.ini`` for playtime data.
 
@@ -200,6 +238,11 @@ def _read_global_statistics_ini(
     Reads two sections:
       * ``[TopTen_Time_Played]`` — total seconds per game
       * ``[TopTen_Times_Played]`` — number of sessions per game
+
+    With *rl_counts* each session count is turned into real plays, as in
+    :func:`_read_playstats_file`.  For a game on several discs RocketLauncher
+    adds up every disc's saved count here, -2 for each disc never played, so
+    such a game can still come out low.
     """
     parser = read_statistics_ini(path, warnings, label="Global Statistics")
     if parser is None:
@@ -243,9 +286,12 @@ def _read_global_statistics_ini(
                 break
             system = parser.get(section2, sys_key, fallback="").strip()
             name = parser.get(section2, f"{i}_Name", fallback="").strip()
-            count = _coerce_int(
-                parser.get(section2, f"{i}_Times_Played", fallback="0")
+            stored = _stored_count(
+                parser.get(section2, f"{i}_Times_Played", fallback=None)
             )
+            count = stored if stored is not None else 0
+            if rl_counts and stored is not None:
+                count = real_play_count(stored)
             i += 1
             if not system or not name:
                 continue
@@ -285,6 +331,11 @@ def load_all_playtime(
 
     Records keyed on the same ``(system, game)`` pair are merged
     (newest ``last_played`` wins; counts are summed).
+
+    Play counts from ``Data/Statistics`` (the files RocketLauncher writes)
+    are real plays: RocketLauncher saves them two low
+    (:data:`RL_STORED_COUNT_OFFSET`), so 2 is added and each average is
+    worked out again from that.  The two older layouts are read as saved.
 
     *exclude_systems* — system names to skip entirely when reading stats.
     Defaults to :data:`~spindoctor.recent._STATS_EXCLUDE` (synthetic wheel names
@@ -370,7 +421,8 @@ def load_all_playtime(
             and not _is_excluded(ini.stem)
         ]
         for ini in data_files:
-            _merge(_read_playstats_file(ini, ini.stem, warnings=warnings))
+            _merge(_read_playstats_file(ini, ini.stem, warnings=warnings,
+                                        rl_counts=True))
         added = len(by_key) - before
         if added:
             _note(f"Data/Statistics/: {added} game(s) from "
@@ -389,6 +441,7 @@ def load_all_playtime(
                 global_stats_path,
                 exclude_systems=_excluded if _excluded else None,
                 warnings=warnings,
+                rl_counts=True,
             ))
             added = len(by_key) - before
             if added:

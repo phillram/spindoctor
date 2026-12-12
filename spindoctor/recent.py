@@ -90,6 +90,7 @@ def _read_stats_file(
     system_name: str,
     *,
     warnings: "list[str] | None" = None,
+    rl_counts: bool = False,
 ) -> list[PlayRecord]:
     """Parse one RocketLauncher Statistics.ini file into PlayRecords.
 
@@ -101,10 +102,12 @@ def _read_stats_file(
         Total_Time_Played=...
 
     Older RL versions write ``Last_Played`` instead of ``Last_Time_Played``.
-    System-level keys (no specific game) are ignored.
+    System-level keys (no specific game) are ignored.  With *rl_counts*
+    (``Data/Statistics``) the saved count is turned into real plays, as
+    :func:`spindoctor.playtime.real_play_count` explains.
     """
     # playtime imports recent's ranking helpers, so defer this import.
-    from .playtime import read_statistics_ini
+    from .playtime import read_statistics_ini, real_play_count
 
     parser = read_statistics_ini(path, warnings, label="stats")
     if parser is None:
@@ -122,10 +125,14 @@ def _read_stats_file(
         ts = _parse_time(last_raw)
         if not ts:
             continue
+        raw_count = parser.get(section, "Number_of_Times_Played", fallback="")
         try:
-            count = int(parser.get(section, "Number_of_Times_Played", fallback="0") or 0)
+            count = int(raw_count or 0)
         except ValueError:
             count = 0
+        else:
+            if rl_counts and raw_count.strip():
+                count = real_play_count(count)
         records.append(PlayRecord(
             system=system_name, rom_name=section,
             last_played=ts, play_count=count,
@@ -272,7 +279,8 @@ def collect_play_records(
             and not _is_excluded(ini.stem)
         ]
         for ini in data_files:
-            records.extend(_read_stats_file(ini, ini.stem, warnings=warnings))
+            records.extend(_read_stats_file(ini, ini.stem, warnings=warnings,
+                                            rl_counts=True))
         added = len(records) - before
         if added:
             _note(f"Data/Statistics/: {added} record(s) from "

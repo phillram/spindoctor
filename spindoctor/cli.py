@@ -3080,7 +3080,11 @@ def recent_rebuild(limit, target_system, media_mode, apply_changes, verbose):
 @recent_group.command("list")
 @click.option("--limit", type=int, default=20)
 def recent_list(limit):
-    """Print the top-N games by last-played timestamp."""
+    """Print the top-N games by last-played timestamp.
+
+    The × column is real plays, as in stats-report: RocketLauncher saves
+    its play count two low, so 2 is added to counts from Data/Statistics.
+    """
     from .recent import collect_play_records, top_recent
     config = _cfg()
     read_warnings: list[str] = []
@@ -3736,6 +3740,11 @@ def stats_report_group(ctx, system, top_n, by_system, recent_only,
     \b
     Aggregates every per-system Statistics.ini file into a single view
     of how long the user has actually played each game.
+
+    Sessions are real plays. RocketLauncher saves each game's play count
+    two below the real number (-1 after one play, 0 after two), so the
+    counts read from Data/Statistics get 2 added, and averages are worked
+    out again from them. The exports use the same numbers.
 
     \b
       spindoctor stats-report                 overall summary
