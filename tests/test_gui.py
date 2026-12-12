@@ -4447,6 +4447,33 @@ def test_generate_media_menu_video_16_9(monkeypatch):
     assert _genmedia_args(app) == ["menu-video", "--system", "NES", "--size", "1280x720", "--apply"]
 
 
+def test_generate_media_launch_screens(monkeypatch, tmp_path):
+    app = _genmedia_logic_app(monkeypatch, apply=True)
+    app._gm_launch_picture_var = _Value("")
+    app._gm_launch_art_var = _Value(True)
+    app._gm_launch_wheel_var = _Value(True)
+    app._gm_launch_screens()
+    assert _genmedia_args(app) == ["launch-screens", "--system", "NES", "--apply"]    # each game's own picture
+    app._gm_launch_picture_var.set(str(tmp_path))
+    app._gm_launch_art_var.set(False)
+    app._gm_launch_wheel_var.set(False)
+    app._gm_putin_var = _Value(True)
+    app._gm_overwrite_var = _Value(True)
+    app._gm_launch_screens()
+    assert _genmedia_args(app) == ["launch-screens", "--system", "NES", "--picture", str(tmp_path), "--art", "none",
+                                   "--no-wheel-screen", "--put-in", "--overwrite", "--apply"]
+    app.filedialog = Mock()
+    app.filedialog.askopenfilename.return_value = "C:/Pictures/screen.png"
+    app._gm_browse_launch_picture()
+    assert app._gm_launch_picture_var.get() == str(Path("C:/Pictures/screen.png"))
+    app.filedialog.askdirectory.return_value = ""
+    app._gm_browse_launch_folder()                                   # cancelled: kept
+    assert app._gm_launch_picture_var.get() == str(Path("C:/Pictures/screen.png"))
+    app._global_apply_var.set(False)
+    app._gm_launch_screens()
+    assert _genmedia_args(app)[-1] == "--overwrite"                  # a dry run, never --put-in
+
+
 def test_generate_media_replaces_existing_media_when_asked(monkeypatch):
     app = _genmedia_logic_app(monkeypatch, apply=True)
     app._gm_overwrite_var = _Value(True)
@@ -4624,6 +4651,7 @@ def test_every_generate_media_button_runs_without_an_error(monkeypatch, tmp_path
         keys.write_text("bmsoccer --press 2:B\n", encoding="utf-8")
         app.filedialog = Mock()                          # Browse… would open a real file dialog
         app.filedialog.askopenfilename.return_value = str(keys)
+        app.filedialog.askdirectory.return_value = str(tmp_path)
         pressed = 0
         page = app._gm_preview_label.master.master      # box 2's frame: the page with all five boxes
         for button in _buttons(page):
@@ -4635,6 +4663,7 @@ def test_every_generate_media_button_runs_without_an_error(monkeypatch, tmp_path
         assert pressed >= 15 and not errors, errors
         assert any(args[:2] == ["generate-media", "wheel-pictures"] for args in ran)
         assert any(args[:2] == ["generate-media", "record"] for args in ran)
+        assert any(args[:2] == ["generate-media", "launch-screens"] for args in ran)
         assert app._gm_keys_file_var.get() == str(keys)
         assert any("--keys-file" in args for args in ran if args[:2] == ["generate-media", "record"])
     finally:
@@ -4809,7 +4838,9 @@ def test_generate_media_page_buttons_follow_the_apply_switch(monkeypatch, tmp_pa
         assert app._gm_put_btn.cget("text") == "Put in"
         assert app._gm_put_all_btn.cget("text") == "Put in all waiting"
         assert app._gm_menu_btn.cget("text") == "Make Main Menu video"
+        assert app._gm_launch_btn.cget("text") == "Make launch screens"
         app._global_apply_var.set(False)
+        assert app._gm_launch_btn.cget("text") == "Show launch screens"
         assert app._gm_put_all_btn.cget("text") == "Show all waiting"
         assert app._gm_stage_var.get() == ""
     finally:

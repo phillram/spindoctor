@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **New `generate-media launch-screens` makes RocketLauncher launch screens from each game's own media** (GUI: **Generate Media**, box 5). RocketLauncher shows a game's fade screen while it starts, from pictures in `Media\Fade\<wheel>\<game>`, and SpinDoctor made none: its `fade` media type is HyperSpin's `Artwork4`. Each game without one now gets a `Layer 1.jpg`, its own picture blurred and darkened over the whole screen (its `Images\Backgrounds` picture, else its still, else the liveliest of four frames of its video, else a plain background; `--picture` gives one picture of yours, or a folder of them named like the games), and a see-through Layer 2 with its wheel picture at the top and its box and cartridge (`Artwork3`, `Artwork4`; `--art` picks others) bottom left, clear of the loading bar and animation. Layer 2 is named the way RocketLauncher looks for it, `Fade_Layer_2_Prefix` in the wheel's or the global settings: on a real cabinet that is `Extra Layer 1 - Console`, so a `Layer 2.png` never showed. Both are made at the fade base resolution. The wheel gets its own `_Default` screen with its Main Menu logo when it has none. Games with a launch screen are left alone, and clones without one show their parent's. Batches are staged, put in and undone like other made media; `put-in --overwrite` replaces only a layer of the same name. [docs/generate-media.md](docs/generate-media.md#launch-screens) has it. Covered by new `tests/test_genmedia_launch_screens.py`.
+
 ### Fixed
 
 - **Staged edits preserve live settings and launcher files.** `mainmenu add --output-dir` stages only the Main Menu database without refreshing live synthetic-wheel settings or media, and `game remove --output-dir --remove-pclauncher` leaves the live PCLauncher INI alone. `add-system` and `add-pc-system` now propagate failed nested setup/media steps instead of reporting success. Covered by `tests/test_cli_staging_safety.py`.

@@ -1012,6 +1012,7 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "fetch-meta --all --source thegamesdb --apply",
     "fetch-meta --system <SYSTEM> --apply",
     "fetch-meta --system <SYSTEM> --no-cache --apply",
+    "generate-media launch-screens --system <SYSTEM> --apply",
     "generate-media list --all",
     "generate-media list --system <SYSTEM> --details",
     "generate-media placeholders --no-video-clip --apply",
@@ -13296,7 +13297,34 @@ class _SpinDoctorGUI:
                       "video replaces it.",
         ).pack(fill="x", padx=6)
 
-        box = self.ttk.LabelFrame(frame, text="5. Put it in")
+        box = self.ttk.LabelFrame(frame, text="5. Launch screens (RocketLauncher)")
+        box.pack(fill="x", pady=(0, 8))
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", padx=6, pady=(4, 2))
+        self.ttk.Label(row, text="Picture").pack(side="left")
+        self._gm_launch_picture_var = self.tk.StringVar()
+        self.ttk.Entry(row, textvariable=self._gm_launch_picture_var, width=40).pack(side="left", padx=4)
+        self.ttk.Button(row, text="Picture…", command=self._gm_browse_launch_picture).pack(side="left", padx=(4, 0))
+        self.ttk.Button(row, text="Folder…", command=self._gm_browse_launch_folder).pack(side="left", padx=4)
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", padx=6, pady=(2, 6))
+        self._gm_launch_btn = self.ttk.Button(row, command=self._gm_launch_screens)
+        self._gm_launch_btn.pack(side="left")
+        self._gm_launch_art_var = self.tk.BooleanVar(value=True)
+        self.ttk.Checkbutton(row, text="Box and cartridge", variable=self._gm_launch_art_var).pack(side="left", padx=6)
+        self._gm_launch_wheel_var = self.tk.BooleanVar(value=True)
+        self.ttk.Checkbutton(row, text="Also the wheel's own screen",
+                             variable=self._gm_launch_wheel_var).pack(side="left")
+        self._help_text(
+            box, text="The screen RocketLauncher shows while a game starts: the game's own picture, blurred "
+                      "and darkened, with its wheel picture at the top and its box and cartridge (Artwork3 "
+                      "and Artwork4) bottom left. The picture is the game's background picture, else its "
+                      "still, else a frame of its video; Picture gives one of yours for every game, Folder "
+                      "one per game named like it. Games with a launch screen are left alone. They go in "
+                      "RocketLauncher's Media\\Fade folder.",
+        ).pack(fill="x", padx=6, pady=(0, 4))
+
+        box = self.ttk.LabelFrame(frame, text="6. Put it in")
         box.pack(fill="x", pady=(0, 8))
         row = self.ttk.Frame(box)
         row.pack(fill="x", padx=6, pady=(4, 6))
@@ -13313,7 +13341,8 @@ class _SpinDoctorGUI:
         self.ttk.Button(row, text="Undo last", command=self._gm_undo).pack(side="left", padx=6)
         self.ttk.Button(row, text="Undo these games", command=self._gm_undo_games).pack(side="left")
         self._gm_putin_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(box, text="Put each new batch in when it's made (pictures, recordings, placeholders, Main Menu videos)",
+        self.ttk.Checkbutton(box, text="Put each new batch in when it's made (pictures, recordings, placeholders, "
+                                       "Main Menu videos, launch screens)",
                              variable=self._gm_putin_var).pack(anchor="w", padx=6)
         self._gm_overwrite_var = self.tk.BooleanVar(value=False)
         self.ttk.Checkbutton(box, text="Replace media the games already have (not with placeholders; Undo last puts "
@@ -13340,6 +13369,7 @@ class _SpinDoctorGUI:
                                  (self._gm_record_btn, "Show games to record", "Record games"),
                                  (self._gm_menu_btn, "Show Main Menu video clips", "Make Main Menu video"),
                                  (self._gm_holder_btn, "Show placeholders", "Make placeholders"),
+                                 (self._gm_launch_btn, "Show launch screens", "Make launch screens"),
                                  (self._gm_put_btn, "Show what goes in", "Put in"),
                                  (self._gm_put_all_btn, "Show all waiting", "Put in all waiting")):
             button.configure(text=do if apply else show)
@@ -13367,11 +13397,12 @@ class _SpinDoctorGUI:
         args = ["generate-media"] + args
         live = apply and bool(self._global_apply_var.get())
         putin = getattr(self, "_gm_putin_var", None)
-        if (live and args[1] in ("wheel-pictures", "record", "placeholders", "menu-video")
+        if (live and args[1] in ("wheel-pictures", "record", "placeholders", "menu-video", "launch-screens")
                 and putin is not None and putin.get()):
             args.append("--put-in")
         overwrite = getattr(self, "_gm_overwrite_var", None)
-        if args[1] in ("wheel-pictures", "record", "menu-video", "put-in") and overwrite is not None and overwrite.get():
+        if (args[1] in ("wheel-pictures", "record", "menu-video", "launch-screens", "put-in")
+                and overwrite is not None and overwrite.get()):
             args.append("--overwrite")      # a dry run shows what it would replace, too
         if live:
             args.append("--apply")
@@ -13732,6 +13763,31 @@ class _SpinDoctorGUI:
             return
         self._gm_run(["placeholders"] + args + ["--kind", self._gm_kind_var.get() or "clip",
                                                 "--background", self._gm_background_var.get() or "blue"])
+
+    def _gm_launch_screens(self) -> None:
+        args = self._gm_selection()
+        if args is None:
+            return
+        picture = self._gm_launch_picture_var.get().strip()
+        if picture:
+            args += ["--picture", picture]
+        if not self._gm_launch_art_var.get():
+            args += ["--art", "none"]
+        if not self._gm_launch_wheel_var.get():
+            args.append("--no-wheel-screen")
+        self._gm_run(["launch-screens"] + args)
+
+    def _gm_browse_launch_picture(self) -> None:
+        path = self.filedialog.askopenfilename(
+            title="A picture for every launch screen",
+            filetypes=[("Pictures", "*.png *.jpg *.jpeg *.bmp *.gif *.webp"), ("All files", "*.*")])
+        if path:
+            self._gm_launch_picture_var.set(str(Path(path)))
+
+    def _gm_browse_launch_folder(self) -> None:
+        path = self.filedialog.askdirectory(title="A folder of pictures named like the games")
+        if path:
+            self._gm_launch_picture_var.set(str(Path(path)))
 
     def _gm_frontend(self) -> None:
         self._gm_run(["placeholders", "--no-video-clip", "--background", self._gm_background_var.get() or "blue"])
