@@ -48,6 +48,16 @@ rebuild also imports each wheel's own favorites, so a game on its wheel's list
 reaches the Favorites wheel then too. Recent/Most Played read RocketLauncher
 statistics, not an independent SpinDoctor play tracker.
 
+When test launches have skewed those statistics, clear them and keep the
+games you played: `scrub --stats --keep-game "UFO 50" --keep-game "Metroid
+Prime*" --backup-dir <folder> --apply` (or pick what to clear with `--system`
+and `--game`; `*` and `?` work). It edits RocketLauncher's files in place:
+each wheel's file loses those games and its total and top-ten lists are
+rebuilt, and `Global Statistics.ini` follows. Run it with RocketLauncher
+closed, then run the two rebuilds above. `scrub-restore` puts the backed-up
+files back. In the GUI it's **Custom Wheels → Reset wheel data (scrub)**:
+Play statistics of "Every game except these", with the games' names.
+
 ## Weekly maintenance
 
 1. Back up settings and databases.

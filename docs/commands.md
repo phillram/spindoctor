@@ -519,7 +519,7 @@ Options: `--system/-s`, `--all`, `--format`, `--output/-o`, `--no-media`, `--no-
 
 Destructively reset cabinet data. Requires --apply.
 
-Options: `--favorites`, `--stats`, `--hs-favorites`, `--backup-dir`, `--apply`, `--help`.
+Options: `--favorites`, `--stats`, `--hs-favorites`, `--backup-dir`, `--system/-s`, `--game/-g`, `--keep-game`, `--apply`, `--help`.
 
 
 ## `scrub-restore`

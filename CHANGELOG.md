@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **`scrub --stats` can clear the play statistics of picked wheels or games and keep the rest.** Until now it deleted every RocketLauncher statistics file, so a cabinet whose times and play counts were skewed by short test launches could only lose the games it really played along with them. `--system`, `--game` and `--keep-game` (repeatable, `*` and `?` wildcards) pick what to clear, e.g. `scrub --stats --keep-game "UFO 50" --keep-game "Metroid Prime*"`. The files are edited instead of deleted: each wheel's file loses those games, and its total and top-ten lists are rebuilt from what's left; `Global Statistics.ini`'s last-played list, wheel list and top-ten lists follow. Every other line keeps its bytes. `--apply` waits until RocketLauncher and any launch test have closed (RocketLauncher writes the files back when a game exits), and refuses a `--keep-game` name that matches nothing; `--backup-dir` backs up only the files it changes, for `scrub-restore`. The GUI's **Reset wheel data (scrub)** panel on Custom Wheels has the same choices: Play statistics of every game, only these games, or every game except these, with Games and Wheels fields. On a real cabinet's 130 statistics files, keeping five games cleared 558 test launches (14 h 13 m). Covered by `tests/test_scrub_pick_games.py`.
+
 ### Fixed
 
 - **Staged edits preserve live settings and launcher files.** `mainmenu add --output-dir` stages only the Main Menu database without refreshing live synthetic-wheel settings or media, and `game remove --output-dir --remove-pclauncher` leaves the live PCLauncher INI alone. `add-system` and `add-pc-system` now propagate failed nested setup/media steps instead of reporting success. Covered by `tests/test_cli_staging_safety.py`.
