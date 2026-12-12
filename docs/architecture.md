@@ -17,7 +17,7 @@ Pip console scripts and source wrappers call the same implementations.
 | Metadata/media | `scraper`, `matcher`, `media`, `media_scan` |
 | Generated media | `genmedia` (gaps, staging, putting in), `titleart`, `clips`, `gamecapture`, `_loopback`, `placeholders` |
 | Editing/organization | `edit`, `mainmenu`, `wheel_start`, `organize`, `curate`, `misplaced` |
-| Smart wheels | `favorites`, `recent`, `playtime`, `medialink`, `_wheels` |
+| Smart wheels | `favorites`, `recent`, `playtime`, `statsclear`, `medialink`, `_wheels` |
 | Backup/move/recovery | `backup`, `migrate`, `cleanup`, `_undo` |
 | Game-launch tests | `gametest`, related `gametest_*` modules, Win32 capture/process helpers |
 | Hardware/frontend | `ledblinky*`, `lightgun`, `rl_user_functions`, `introvideo`, `autostart` |

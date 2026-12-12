@@ -4030,6 +4030,7 @@ def _scrub_backup(
     do_stats: bool,
     config,
     do_hs_favorites: bool = False,
+    stat_paths: "Optional[list[Path]]" = None,
 ) -> tuple[Path, list[dict]]:
     """Copy scrub-target files into a timestamped subfolder.
 
@@ -4040,6 +4041,8 @@ def _scrub_backup(
 
     Only files that actually exist are copied.  The backup_folder is always
     created so the manifest is written even when nothing exists yet.
+    *stat_paths* limits the statistics backup to those files (a scrub of
+    picked games), so ``scrub-restore`` can't roll back other wheels' plays.
     """
     import json as _json
     import shutil as _shutil
@@ -4059,7 +4062,7 @@ def _scrub_backup(
 
     if do_stats and config.rocketlauncher_dir:
         rl = Path(config.rocketlauncher_dir)
-        for stat_file in _collect_stat_files(rl):
+        for stat_file in (_collect_stat_files(rl) if stat_paths is None else stat_paths):
             try:
                 rel = stat_file.relative_to(rl)
             except ValueError:
@@ -4096,6 +4099,105 @@ def _scrub_backup(
     return backup_folder, manifest
 
 
+def _plan_picked_stats(config, systems, games, keep, apply_changes):
+    """Plan ``scrub --stats`` for picked wheels / games; exits on a refusal."""
+    from ._testrun import ActiveRunError, refuse_during_test_run
+    from .statsclear import StatsSelection, plan_stats_clear, rocketlauncher_running
+
+    if rocketlauncher_running():
+        if apply_changes:
+            console.print(
+                "[red]Not changed:[/red] RocketLauncher is running.  It writes its "
+                "statistics back when the game closes, which would undo this.  "
+                "Close the game, then run it again."
+            )
+            raise SystemExit(1)
+        console.print("[yellow]RocketLauncher is running; --apply waits until it's closed.[/yellow]")
+    if apply_changes:
+        try:
+            refuse_during_test_run("clear play statistics")
+        except ActiveRunError as exc:
+            console.print(f"[red]Not changed:[/red] {escape(str(exc))}")
+            raise SystemExit(1)
+
+    plan = plan_stats_clear(
+        Path(config.rocketlauncher_dir),
+        StatsSelection(tuple(systems), tuple(games), tuple(keep)),
+    )
+    for name in plan.unmatched_systems:
+        console.print(f"[yellow]No statistics file for a wheel matching --system \"{escape(name)}\".[/yellow]")
+    for name in plan.unmatched_games:
+        console.print(f"[yellow]No game matching --game \"{escape(name)}\" on the wheels picked.[/yellow]")
+    if plan.unmatched_keep:
+        names = ", ".join(f'"{escape(n)}"' for n in plan.unmatched_keep)
+        console.print(
+            f"[{'red' if apply_changes else 'yellow'}]--keep-game {names} matches no game "
+            "on the wheels picked, so nothing would be kept for it.  Check the name "
+            "(`stats-report --export FILE.csv` lists them).[/]"
+        )
+        if apply_changes:
+            console.print("[red]Not changed.[/red]")
+            raise SystemExit(1)
+    return plan
+
+
+def _scrub_picked_stats(config, plan, apply_changes: bool) -> None:
+    """Print and (with --apply) write a :func:`statsclear.plan_stats_clear` plan."""
+    from .playtime import format_duration
+    from .statsclear import apply_stats_clear
+
+    rl = Path(config.rocketlauncher_dir)
+
+    def rel(path: Path) -> str:
+        try:
+            return str(path.relative_to(rl))
+        except ValueError:
+            return str(path)
+
+    for msg in plan.skipped:
+        console.print(f"[yellow]{escape(msg)}[/yellow]")
+    cleared = plan.cleared
+    if not cleared:
+        console.print("[bold]Statistics:[/bold] No game matches; nothing to clear.")
+        return
+    if apply_changes:
+        errors = apply_stats_clear(plan)
+        if errors:
+            console.print("[red]Statistics not changed:[/red]")
+            for err in errors:
+                console.print(f"  [red]{escape(err)}[/red]")
+            raise SystemExit(1)
+
+    verb = "Would clear" if not apply_changes else "Cleared"
+    wheel_changes = [c for c in plan.changes if c.cleared]
+    console.print(
+        f"[bold]Statistics:[/bold] {verb} {len(cleared)} game{'' if len(cleared) == 1 else 's'} "
+        f"from {len(wheel_changes)} wheel file(s), "
+        f"{format_duration(plan.cleared_seconds)} of play time:"
+    )
+    for c in wheel_changes:
+        names = [g.game for g in c.cleared]
+        detail = (", ".join(escape(n) for n in names) if len(names) <= 5
+                  else f"{len(names)} games")
+        seconds = sum(g.seconds for g in c.cleared)
+        console.print(f"  [dim]{escape(rel(c.path))}[/dim]: {detail} ({format_duration(seconds)})")
+    if plan.kept:
+        shown = ", ".join(f"{escape(g)} ({escape(s)})" for s, g in plan.kept[:12])
+        more = f" and {len(plan.kept) - 12} more" if len(plan.kept) > 12 else ""
+        console.print(f"[bold]Kept:[/bold] {shown}{more}")
+    for c in plan.changes:
+        if not c.cleared:
+            console.print(
+                f"  {'Would update' if not apply_changes else 'Updated'} "
+                f"[dim]{escape(rel(c.path))}[/dim]: last played list and top-ten tables"
+            )
+    console.print(
+        "[dim]The Recently Played and Most Played wheels list the cleared games until "
+        "rebuilt: spindoctor recent rebuild --apply and spindoctor stats-report "
+        "build-wheel --apply (GUI: Custom Wheels).[/dim]"
+    )
+
+
 @cli.command("scrub")
 @click.option("--favorites", "scrub_favorites", is_flag=True,
               help="Clear the cross-system favorites store (favorites.json).")
@@ -4119,14 +4221,35 @@ def _scrub_backup(
         "a dry-run to snapshot the current state before deciding to apply."
     ),
 )
+@click.option("--system", "-s", "systems", multiple=True, metavar="NAME",
+              help="Clear play statistics of these wheels only (repeatable; "
+                   "* and ? wildcards).  Edits the files instead of deleting them.")
+@click.option("--game", "-g", "stats_games", multiple=True, metavar="NAME",
+              help="Clear these games only (repeatable; the name RocketLauncher "
+                   "records, as in the wheel's database; * and ? wildcards).")
+@click.option("--keep-game", "stats_keep", multiple=True, metavar="NAME",
+              help="Clear every game except these (repeatable; * and ? "
+                   "wildcards).  Combine with --system or --game to narrow it.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Commit changes — DESTRUCTIVE.  Default is dry-run preview.")
-def scrub_cmd(scrub_favorites, scrub_stats, scrub_hs_favorites, backup_dir, apply_changes):
+def scrub_cmd(scrub_favorites, scrub_stats, scrub_hs_favorites, backup_dir,
+              systems, stats_games, stats_keep, apply_changes):
     """Destructively reset cabinet data.  Requires --apply.
 
     \b
     Without any flag, --favorites and --stats are both cleared (full scrub).
     --hs-favorites must always be requested explicitly.
+
+    \b
+    --system / --game / --keep-game clear play statistics of some wheels or
+                     games only, e.g. test launches, and keep the rest:
+                       scrub --stats --keep-game "Pac-Man" --keep-game "Galaga"
+                       scrub --stats --system MAME --game "sf2*"
+                     Each wheel's file loses those games; its total and
+                     top-ten lists, and Global Statistics.ini's lists, are
+                     rebuilt from what's left.  The Recently Played and Most
+                     Played wheels stay: rebuild them afterwards.  Refused
+                     while RocketLauncher or a launch test is running.
 
     \b
     --favorites      Clear ~/.spindoctor/favorites.json and remove the
@@ -4162,6 +4285,24 @@ def scrub_cmd(scrub_favorites, scrub_stats, scrub_hs_favorites, backup_dir, appl
 
     config = _cfg()
 
+    picked = bool(systems or stats_games or stats_keep)
+    stats_plan = None
+    if picked:
+        if scrub_favorites or scrub_hs_favorites:
+            raise click.UsageError(
+                "--system, --game and --keep-game pick play statistics only; "
+                "clear favorites in a separate run."
+            )
+        scrub_stats = True
+        if not config.rocketlauncher_dir:
+            console.print(
+                "[yellow]Stats scrub skipped:[/yellow] rocketlauncher_dir not configured."
+            )
+            return
+        stats_plan = _plan_picked_stats(
+            config, systems, stats_games, stats_keep, apply_changes,
+        )
+
     # If neither --favorites nor --stats given, default both (--hs-favorites
     # is always opt-in and never included in the default-both case).
     if not scrub_favorites and not scrub_stats and not scrub_hs_favorites:
@@ -4173,10 +4314,13 @@ def scrub_cmd(scrub_favorites, scrub_stats, scrub_hs_favorites, backup_dir, appl
     # --backup-dir works in both apply and dry-run modes.  During a dry-run it
     # snapshots the current state without touching the data — useful when you
     # want to inspect first and apply later with confidence.
-    if backup_dir:
+    if backup_dir and not (stats_plan is not None and not stats_plan.changes):
         backup_folder, manifest = _scrub_backup(
             backup_dir, scrub_favorites, scrub_stats, config,
             do_hs_favorites=scrub_hs_favorites,
+            stat_paths=(
+                [c.path for c in stats_plan.changes] if stats_plan is not None else None
+            ),
         )
         n_backed = len(manifest)
         if apply_changes:
@@ -4243,7 +4387,9 @@ def scrub_cmd(scrub_favorites, scrub_stats, scrub_hs_favorites, backup_dir, appl
                     console.print(f"  [red]{err}[/red]")
 
     # ── Statistics ───────────────────────────────────────────────────────────
-    if scrub_stats:
+    if stats_plan is not None:
+        _scrub_picked_stats(config, stats_plan, apply_changes)
+    elif scrub_stats:
         if not config.rocketlauncher_dir:
             console.print(
                 "[yellow]Stats scrub skipped:[/yellow] rocketlauncher_dir not configured."
