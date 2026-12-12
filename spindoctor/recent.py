@@ -460,6 +460,7 @@ def _build_synthetic_wheel(
     skip_media: bool = False,
     skip_launchers: bool = False,
     verbose: bool = False,
+    output_dir: Optional[Path] = None,
 ) -> RecentSummary:
     """Validate ranked entries, then use the common synthetic-wheel writer.
 
@@ -478,6 +479,9 @@ def _build_synthetic_wheel(
     :class:`FavoriteEntry` shells before delegating here so all three
     synthetic wheels (Favorites, Recently Played, Most Played) behave
     identically inside HyperSpin.
+
+    *output_dir* stages the wheel there instead; the sources are still read
+    from ``config.hyperspin_dir`` (see ``_write_synthetic_wheel``).
     """
     validate_target(config, target_system, (e.system for e in pseudo_entries))
     summary = RecentSummary(target_system=target_system)
@@ -513,7 +517,7 @@ def _build_synthetic_wheel(
         config, target_system, pseudo_entries, summary,
         media_mode=media_mode, skip_media=skip_media,
         skip_launchers=skip_launchers, verbose=verbose,
-        preserve_order=True, src_cache=src_cache,
+        preserve_order=True, src_cache=src_cache, output_dir=output_dir,
     )
 
 

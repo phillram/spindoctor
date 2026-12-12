@@ -171,6 +171,7 @@ def plan_mirror(
     video_dir_override: Optional[Path] = None,
     refresh: bool = False,
     source_index: Optional[MirrorSourceIndex] = None,
+    target_media_root: Optional[Path] = None,
 ) -> LinkPlan:
     """Build the action list to mirror one game's media from src→target.
 
@@ -190,6 +191,9 @@ def plan_mirror(
 
     ``refresh`` permits replacing stale targets. Only wheel builders that have
     validated ownership should enable it; ordinary mirrors preserve conflicts.
+
+    *target_media_root* (default *media_root*) is where the target system's
+    media is written, for a wheel staged outside the HyperSpin folder.
     """
     # Media files on disk are always written with a Windows-safe stem
     # (media.py sanitizes game names before writing, and HyperSpin resolves
@@ -207,7 +211,7 @@ def plan_mirror(
     if source_index is None:
         source_index = MirrorSourceIndex(media_root)
     src_root = media_root / source_system
-    dst_root = media_root / target_system
+    dst_root = (target_media_root or media_root) / target_system
     if not src_root.exists():
         return plan
 

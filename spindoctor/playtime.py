@@ -566,6 +566,7 @@ def build_most_played_wheel(
     skip_launchers: bool = False,
     register_in_main_menu: bool = True,
     verbose: bool = False,
+    output_dir: Optional[Path] = None,
 ):
     """Regenerate a synthetic "Most Played" HyperSpin system.
 
@@ -576,6 +577,12 @@ def build_most_played_wheel(
 
     When *register_in_main_menu* is true, the synthetic system is added
     to the HyperSpin Main Menu (idempotent — no-op if already present).
+
+    *output_dir* stages the wheel there, laid out like the HyperSpin folder,
+    and writes nothing in the live folders: the games, their databases and
+    media are still read from ``config.hyperspin_dir``, no launcher is
+    written, and a Main Menu that lacks the wheel is staged as the live
+    menu with it added.
     """
     if not config.hyperspin_dir:
         from .recent import RecentSummary
@@ -616,6 +623,7 @@ def build_most_played_wheel(
         config, target_system, pseudo_entries,
         media_mode=media_mode, skip_media=skip_media,
         skip_launchers=skip_launchers, verbose=verbose,
+        output_dir=output_dir,
     )
     summary.read_warnings = read_warnings
     summary.read_notes = read_notes
@@ -625,7 +633,7 @@ def build_most_played_wheel(
             from . import mainmenu as mm
             menu = mm.load_main_menu(config)
             if mm.add_system(menu, target_system):
-                mm.save_main_menu(menu, config)
+                mm.save_main_menu(menu, config, output_dir=output_dir)
         except (OSError, ValueError):
             # Main Menu update is best-effort — a missing/corrupt menu
             # shouldn't fail an otherwise-successful wheel rebuild.
