@@ -10,7 +10,8 @@ EXE, on PATH, or in [`ffmpeg_path`](configuration.md). Drawing needs Pillow,
 which the Windows EXEs include (`pip install "spindoctor[preview]"` otherwise).
 
 Boxes, discs, cartridges, themes and backgrounds are not made: an invented one
-would be wrong art. Import or fetch those.
+would be wrong art. Import or fetch those. RocketLauncher's launch screens are
+made, from each game's own pictures ([Launch screens](#launch-screens)).
 
 ## In short
 
@@ -18,6 +19,7 @@ would be wrong art. Import or fetch those.
 spindoctor generate-media list --all
 spindoctor generate-media wheel-pictures --system "Sega Naomi" --apply
 spindoctor generate-media record --system "Sega Naomi" --count 5 --apply
+spindoctor generate-media launch-screens --system "Sega Naomi" --apply
 spindoctor generate-media put-in
 spindoctor generate-media put-in --apply
 spindoctor generate-media undo --apply
@@ -50,16 +52,16 @@ place gets the best file of all the waiting batches: real media over a drawn
 title or placeholder, a video over a still, then the newest. So it doesn't
 matter which batch was made first, and one `undo` takes them all out again.
 
-To skip the look first, `--put-in` on `wheel-pictures`, `record` or
-`placeholders` puts the batch in as soon as it is made, the same way (GUI: tick
+To skip the look first, `--put-in` on `wheel-pictures`, `record`,
+`placeholders`, `menu-video` or `launch-screens` puts the batch in as soon as it is made, the same way (GUI: tick
 **Put each new batch in when it's made**). A long recording then ends with the
 videos on the wheel. The batch stays in staging, and `undo` takes it out.
 
 So each step is its own choice: without `--apply` a run only plans (what, and
 for `record` how long) and changes nothing; `--apply` makes into staging;
 `--apply --put-in` also puts it in. Only missing media is made and filled by
-default. `--overwrite` on `wheel-pictures`, `record`, `menu-video` or `put-in`
-also takes games that already have media and replaces it (GUI: tick **Replace
+default. `--overwrite` on `wheel-pictures`, `record`, `menu-video`,
+`launch-screens` or `put-in` also takes games that already have media and replaces it (GUI: tick **Replace
 media the games already have**): `wheel-pictures -g "Sega*" --overwrite` draws
 those games' titles again whatever they have. The old files are kept, and
 `undo` puts them back. Placeholders never replace media, even with it.
@@ -447,6 +449,65 @@ spindoctor theme-fill --system "Main Menu" --apply
 Its Main Menu logo is a wheel picture like any other:
 `wheel-pictures --system "Main Menu" --game "<wheel>"`. Add `--redraw` to draw
 it again in another design after one was drawn and put in.
+
+## Launch screens
+
+While a game starts, RocketLauncher shows its launch screen (its *fade*), from
+pictures in `<RocketLauncher>\Media\Fade\<wheel>\<game>`. `launch-screens`
+makes two for each game that has none:
+
+- **Layer 1**, `Layer 1.jpg`, the whole screen: a picture of the game, blurred
+  and darkened so what goes over it stands out.
+- **Layer 2**, over it: a see-through PNG with the game's wheel picture at the
+  top and its box and cartridge (`Artwork3` and `Artwork4`) bottom left. The
+  middle stays clear for RocketLauncher's loading bar (Layer 3), and the
+  bottom right for its animation (Layer 4). A game with nothing to show still
+  gets an empty one, so the wheel's own Layer 2 isn't drawn over its picture.
+
+The picture is the game's own: its `Images\Backgrounds` picture, else its
+still in the video folder, else the liveliest of four frames of its video
+(this needs ffmpeg; `--frame SECONDS` picks the frame), else a plain blue
+background. `--picture FILE` uses one picture of yours for every screen.
+`--picture FOLDER` uses the folder's picture named like each game (its name or
+title), and `<wheel>.png` for the wheel's own screen; the other games get their
+own picture. `--art` picks other theme slots (`--art Artwork2`, or
+`--art none` for no art), and `--no-logo` leaves the wheel picture out.
+
+Layer 2's file name is the one RocketLauncher looks for: `Fade_Layer_2_Prefix`
+in the wheel's `Settings\<wheel>\RocketLauncher.ini`, or in
+`Settings\Global RocketLauncher.ini` when the wheel's says `use_global`. It is
+`Layer 2` unless set; fade setups often set `Extra Layer 1 - Console`. A
+Layer 2 under another name never shows. Both layers are made at
+`Fade_Base_Resolution_Width` x `Fade_Base_Resolution_Height` (1920x1080
+unless set), which RocketLauncher scales to the screen. The dry run says each
+wheel's folder, Layer 2 name and size.
+
+The wheel also gets its own screen, `_Default`, which RocketLauncher shows for
+games without one of their own: a plain background with the wheel's Main Menu
+logo. It is made only when the wheel has none in `_Default` or
+`_Default\Horizontal`, and never with `--game`; `--no-wheel-screen` leaves it
+out.
+
+Games that have a Layer 1 picture are left alone, and so are clones without
+one, which show their parent's (or the one the same batch makes for it).
+`--overwrite` makes theirs too, and `put-in --overwrite` then replaces a layer
+only where the game has one picture of that name, kept for `undo`. Where it
+has another name, or several (RocketLauncher picks one of those at random),
+replace it by hand. A screen goes in whole: when one of a game's layers can't
+go in, its other one stays out too, so the batch's Layer 2 never lands over
+the game's own background. Delete a layer from the staging folder to put in
+only the other.
+
+```text
+spindoctor generate-media launch-screens --system "Nintendo 64"
+spindoctor generate-media launch-screens --system "Nintendo 64" --apply
+spindoctor generate-media put-in --apply
+spindoctor generate-media launch-screens --system "Nintendo 64" --picture "D:\Pictures\N64 screens" --apply
+```
+
+`review.html` shows each screen as RocketLauncher puts it together, without
+its loading bar. RocketLauncher shows launch screens only with fade on
+(`Fade_In=true`, the Fade tab in RocketLauncherUI).
 
 ## Placeholders
 
