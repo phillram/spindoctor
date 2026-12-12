@@ -573,6 +573,12 @@ def rebuild(
             summary.inis_written = len(pseudo_entries)
         if not skip_media:
             summary.media_linked = len(pseudo_entries)
+        if not skip_launchers and config.rocketlauncher_dir:
+            # Show the path that *would* be written, as fav rebuild's dry
+            # run does, so the preview doesn't say it's skipped for want
+            # of rocketlauncher_dir.
+            rl_dir = Path(config.rocketlauncher_dir)
+            summary.system_ini_path = rl_dir / "Settings" / f"{target_system}.ini"
         summary.read_warnings = read_warnings
         summary.read_notes = read_notes
         if config.hyperspin_dir:

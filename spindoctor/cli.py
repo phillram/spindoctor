@@ -3235,7 +3235,7 @@ def _add_bundled_asset_rows(
         grid.add_row(f"[cyan]{asset_label}:[/cyan]", val)
 
 
-def _print_synth_summary(label: str, summary) -> None:
+def _print_synth_summary(label: str, summary, ini_skip_reason: Optional[str] = None) -> None:
     grid = Table.grid(padding=(0, 2))
     grid.add_row(f"[bold]{label} system:[/bold]", str(summary.target_system))
     grid.add_row("[cyan]Entries:[/cyan]", str(summary.entries))
@@ -3249,9 +3249,10 @@ def _print_synth_summary(label: str, summary) -> None:
     )
     grid.add_row("[cyan]Launchers:[/cyan]", str(summary.inis_written))
     ini_path = getattr(summary, "system_ini_path", None)
+    reason = ini_skip_reason or "rocketlauncher_dir not set or invalid"
     grid.add_row(
         "[cyan]System INI:[/cyan]",
-        str(ini_path) if ini_path else "[yellow]skipped (rocketlauncher_dir not set or invalid)[/yellow]",
+        str(ini_path) if ini_path else f"[yellow]skipped ({reason})[/yellow]",
     )
     bundled = getattr(summary, "bundled_assets", {}) or {}
     _add_bundled_asset_rows(grid, bundled)
@@ -3961,7 +3962,10 @@ def stats_report_build_wheel(limit, target_system, media_mode,
             "PCLauncher launcher INIs were skipped so the live RocketLauncher "
             "install is left untouched.[/dim]"
         )
-    _print_synth_summary("Most Played", summary)
+    _print_synth_summary(
+        "Most Played", summary,
+        ini_skip_reason="staging to --output-dir" if staging else None,
+    )
     if not staging:
         _sync_ledblinky_collection(config, target_system, True)
 
