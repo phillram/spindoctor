@@ -21,7 +21,9 @@ Favorites sorts by display title and imports HyperSpin favorites during rebuild.
 `spindoctor-fav add` / `remove` take the same `--wheel own|favorites|both` as
 `spindoctor fav add` / `remove` (add: the game's own wheel by default).
 Recent sorts by last played; Most Played ranks total time with play count as a
-tiebreaker. Recent/Most Played read RocketLauncher statistics.
+tiebreaker. Recent/Most Played read RocketLauncher statistics. Play counts are
+real plays: RocketLauncher saves them two low (-1 after one play), so 2 is
+added to those read from `Data\Statistics`.
 
 Windows v3 ships no separate helper EXEs. Either standalone EXE embeds them:
 

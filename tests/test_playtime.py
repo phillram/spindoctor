@@ -438,7 +438,8 @@ def test_load_all_playtime_fallback_uses_global_statistics(config_home, tmp_path
     assert ("Nintendo DS", "Kirby Super Star Ultra") in by_key
     assert by_key[("Nintendo DS", "Kirby Super Star Ultra")].total_seconds == 30016
     assert ("MAME", "1942") in by_key
-    assert by_key[("MAME", "1942")].times_played == 340
+    # RocketLauncher saves play counts two low; SpinDoctor shows real plays.
+    assert by_key[("MAME", "1942")].times_played == 342
 
 
 def test_load_all_playtime_skips_global_statistics_when_per_system_exists(
