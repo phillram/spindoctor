@@ -4,7 +4,9 @@ Windows-only `toolkit idle-tour` changes consoles while HyperSpin's own idle
 mode spins games. Defaults: leave a console after five games or five minutes;
 open a console after five main-menu selections or five minutes. Skipped wheels
 count but are never opened. Items with no video advance after eight seconds,
-and so do videos already shown in this console visit.
+and so do videos already shown in this console visit. Back on the main menu,
+it steps off the console it just left at once, so that console's video doesn't
+play a second time.
 
 ## What it needs
 
@@ -49,32 +51,54 @@ Section `[IdleTour]` in the helper's settings INI, read at tour startup:
 | `Skip` | `Toolkit\|Favorites\|Most Played\|Recently Played` | Pipe-separated main-menu names; missing databases also skipped |
 | `PauseWhile` | Empty | Pipe-separated EXE names that suspend key presses |
 | `NoVideoSeconds` | `8` | Advance video-less items; `0` disables, otherwise at least 2 |
-| `SkipRepeatVideos` | `1` | Advance a video already played since entering this wheel, after `NoVideoSeconds`; `0` plays every video |
+| `SkipRepeatVideos` | `1` | Advance a video already played since entering this wheel, after `RepeatSeconds`; `0` plays every video |
+| `RepeatSeconds` | Empty | Seconds on a repeated video before its Down; empty = `NoVideoSeconds`, `0` plays repeats, otherwise at least 2 |
+| `ReturnSpinMin` / `ReturnSpinMax` | `2` / `4` | Back on the main menu, step this many places off the console just left; `ReturnSpinMax=0` disables |
+| `ReturnSpinMs` | `5000` | Every step of that must fit in this many ms from the main menu's return |
 | `KeyHoldMs` | `80` | Hold each synthetic key |
 | `QuietMs` | `1500` | Quiet-log wait after idle-spin landing |
 | `EndMarginMs` | `1500` | Change just before the video's end |
 
 Edit supported counts/limits/skip settings through **Custom Wheels → Idle Tour
-settings** or `toolkit idle-tour-settings --help`; preview before Apply.
+settings** or `toolkit idle-tour-settings --help` (which also sets
+`ReturnSpinMs`); preview before Apply.
 Other keys are edited in the INI. Restart the tour/HyperSpin to reload.
 
 ## Timing and safety
 
 The tour reads HyperSpin's live wheel/LEDBlinky log events and MP4/FLV durations,
 honoring video-path redirects. Unknown timing falls back to a quiet idle-spin
-landing. It reads Start/Exit/Down from `[P1 Controls]` and verifies transitions.
+landing. It reads Start/Exit/Down/Up from `[P1 Controls]` and verifies transitions.
 
 A repeated video is the very same file under another game's name (one clip
 copied to many games, or a shared placeholder) or the same game landed on again.
 Files match by size plus a hash of their first and last 64 KB, so different
-videos of one size stay apart. A repeat no longer than `NoVideoSeconds` just
-plays. The list restarts with each wheel, so a shared clip still plays once per
-visit; the tour log names the earlier game ("same video as ...").
+videos of one size stay apart. A repeat no longer than `RepeatSeconds` (empty:
+`NoVideoSeconds`) just plays. The list restarts with each wheel, so a shared
+clip still plays once per visit; the tour log names the earlier game ("same
+video as ...").
+
+Exit puts HyperSpin back on the console it left, whose video would play again.
+Right after the main menu returns, the tour presses Down (or Up) to a random
+console 2–4 places away that it may open, in `Main Menu.xml` order minus
+`enabled="False"` entries. It waits for each step's selection line, re-presses
+a dropped key up to 3 times, and sends no new press in the last 800 ms of
+`ReturnSpinMs`. The walk goes down and wraps round; it turns and walks up only
+when skipped consoles fill its reach. If HyperSpin's order differs from the
+file, it stops at the first console it may open; without the file it steps a
+random count. If HyperSpin spins by itself meanwhile, that landing takes over.
+The console it stops on is console 1 of the main menu.
+
+A pause with nobody touching a control (a game run by another program, lost
+focus, a popup, a `PauseWhile` program) keeps the wheel's count and its played
+videos. Idle spins that land during the pause count, and an item's wait runs
+from when it landed. Real input still starts the count again.
 
 It sends no input during games, spins, popups, lost focus or detected real input.
-Exit is sent only inside a console. With native joystick input enabled, it
-uses landing-only transitions and sends no Down: Windows cannot see that
-joystick input reliably enough to rule out an open exit menu.
+Exit is sent only inside a console, and Up only on the main menu. With native
+joystick input enabled, it uses landing-only transitions and sends no Down or
+Up (so no step back on the main menu): Windows cannot see that joystick input
+reliably enough to rule out an open exit menu.
 
 The tour's keys count as input to **Windows**, keeping the display awake, but
 do not reset HyperSpin's own idle timer. Set `TourMaxMinutes` if display sleep is

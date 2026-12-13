@@ -762,6 +762,14 @@ _MIGRATE_COMPONENTS: tuple[tuple[str, str], ...] = (
     ("ledblinky",       "LEDBlinky install"),
 )
 
+# Reset wheel data: which play statistics the Games field picks
+# (every game, `scrub --game`, `scrub --keep-game`).
+_SCRUB_STATS_MODES: tuple[str, ...] = (
+    "Every game",
+    "Only these games",
+    "Every game except these",
+)
+
 # Cleanup categories exposed as checkboxes on the Curate tab.
 # Each entry: (cli-key, friendly-label, safe-by-default).
 # Safe categories are pre-checked; unsafe ones start unchecked with a
@@ -1012,6 +1020,7 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "fetch-meta --all --source thegamesdb --apply",
     "fetch-meta --system <SYSTEM> --apply",
     "fetch-meta --system <SYSTEM> --no-cache --apply",
+    "generate-media launch-screens --system <SYSTEM> --apply",
     "generate-media list --all",
     "generate-media list --system <SYSTEM> --details",
     "generate-media placeholders --no-video-clip --apply",
@@ -1229,6 +1238,8 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "scrub --hs-favorites --apply",
     "scrub --stats",
     "scrub --stats --apply",
+    "scrub --stats --keep-game <GAME>",
+    "scrub --stats --system <SYSTEM> --game <GAME>",
     "scrub-restore <BACKUP_PATH>",
     "scrub-restore <BACKUP_PATH> --apply",
     # ── Themes ────────────────────────────────────────────────────────────────
@@ -6580,6 +6591,12 @@ class _SpinDoctorGUI:
             return
         backup_dir = self._scrub_backup_var.get().strip()
         apply_ = self._global_apply_var.get()
+        picked = self._scrub_picked_stats_args() if do_stats else []
+        if picked is None:
+            return
+        if picked:
+            self._run_scrub_picked(picked, backup_dir, apply_, do_fav or do_hs_fav)
+            return
         if apply_ and not backup_dir and do_stats:
             if not self.messagebox.askyesno(
                 "No backup configured",
@@ -6616,6 +6633,72 @@ class _SpinDoctorGUI:
                 args.append("--stats")
             if do_hs_fav:
                 args.append("--hs-favorites")
+        if backup_dir:
+            args += ["--backup-dir", backup_dir]
+        if apply_:
+            args.append("--apply")
+        self._run_cli("spindoctor", args)
+
+    def _scrub_picked_stats_args(self) -> Optional[list[str]]:
+        """``--system`` / ``--game`` / ``--keep-game`` from Reset wheel data:
+        ``[]`` for every game on every wheel, None (after saying why) when the
+        form doesn't add up."""
+        mode = self._scrub_stats_mode_var.get()
+        wheels = [n.strip() for n in self._scrub_wheels_var.get().split("|") if n.strip()]
+        games = [n.strip() for n in self._scrub_games_var.get().split("|") if n.strip()]
+        if mode not in _SCRUB_STATS_MODES[1:]:
+            if games:
+                self._flash_validation(
+                    "To use the game names, pick 'Only these games' or "
+                    "'Every game except these' in Play statistics of, or empty Games."
+                )
+                return None
+            flag = ""
+        elif not games:
+            self._flash_validation(
+                "Type the names of the games to "
+                + ("clear." if mode == _SCRUB_STATS_MODES[1] else "keep.")
+            )
+            return None
+        else:
+            flag = "--game" if mode == _SCRUB_STATS_MODES[1] else "--keep-game"
+        args: list[str] = []
+        for name in wheels:
+            args += ["--system", name]
+        for name in games:
+            args += [flag, name]
+        return args
+
+    def _run_scrub_picked(self, picked: list[str], backup_dir: str, apply_: bool,
+                          favorites_ticked: bool) -> None:
+        """``scrub --stats`` for picked wheels / games: edits the statistics."""
+        if favorites_ticked:
+            self._flash_validation(
+                "Untick Favorites and HyperSpin favorites to clear the play statistics "
+                "of picked wheels or games; clear favorites in a separate run."
+            )
+            return
+        if apply_:
+            mode = self._scrub_stats_mode_var.get()
+            wheels = [picked[i + 1] for i in range(0, len(picked), 2) if picked[i] == "--system"]
+            games = [picked[i + 1] for i in range(0, len(picked), 2) if picked[i] != "--system"]
+            if mode == _SCRUB_STATS_MODES[1]:
+                what = "these games: " + ", ".join(games)
+            elif mode == _SCRUB_STATS_MODES[2]:
+                what = "every game except " + ", ".join(games)
+            else:
+                what = "every game"
+            where = ("on " + ", ".join(wheels)) if wheels else "on every wheel"
+            if not self.messagebox.askyesno(
+                "Confirm scrub",
+                f"This will clear the play statistics of {what}, {where}.\n\n"
+                + ("The files it changes are backed up first; Restore puts them back.\n\n"
+                   if backup_dir else
+                   "No backup is set, so this can't be undone.\n\n")
+                + "Continue?",
+            ):
+                return
+        args = ["scrub", "--stats"] + picked
         if backup_dir:
             args += ["--backup-dir", backup_dir]
         if apply_:
@@ -13296,7 +13379,34 @@ class _SpinDoctorGUI:
                       "video replaces it.",
         ).pack(fill="x", padx=6)
 
-        box = self.ttk.LabelFrame(frame, text="5. Put it in")
+        box = self.ttk.LabelFrame(frame, text="5. Launch screens (RocketLauncher)")
+        box.pack(fill="x", pady=(0, 8))
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", padx=6, pady=(4, 2))
+        self.ttk.Label(row, text="Picture").pack(side="left")
+        self._gm_launch_picture_var = self.tk.StringVar()
+        self.ttk.Entry(row, textvariable=self._gm_launch_picture_var, width=40).pack(side="left", padx=4)
+        self.ttk.Button(row, text="Picture…", command=self._gm_browse_launch_picture).pack(side="left", padx=(4, 0))
+        self.ttk.Button(row, text="Folder…", command=self._gm_browse_launch_folder).pack(side="left", padx=4)
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", padx=6, pady=(2, 6))
+        self._gm_launch_btn = self.ttk.Button(row, command=self._gm_launch_screens)
+        self._gm_launch_btn.pack(side="left")
+        self._gm_launch_art_var = self.tk.BooleanVar(value=True)
+        self.ttk.Checkbutton(row, text="Box and cartridge", variable=self._gm_launch_art_var).pack(side="left", padx=6)
+        self._gm_launch_wheel_var = self.tk.BooleanVar(value=True)
+        self.ttk.Checkbutton(row, text="Also the wheel's own screen",
+                             variable=self._gm_launch_wheel_var).pack(side="left")
+        self._help_text(
+            box, text="The screen RocketLauncher shows while a game starts: the game's own picture, blurred "
+                      "and darkened, with its wheel picture at the top and its box and cartridge (Artwork3 "
+                      "and Artwork4) bottom left. The picture is the game's background picture, else its "
+                      "still, else a frame of its video; Picture gives one of yours for every game, Folder "
+                      "one per game named like it. Games with a launch screen are left alone. They go in "
+                      "RocketLauncher's Media\\Fade folder.",
+        ).pack(fill="x", padx=6, pady=(0, 4))
+
+        box = self.ttk.LabelFrame(frame, text="6. Put it in")
         box.pack(fill="x", pady=(0, 8))
         row = self.ttk.Frame(box)
         row.pack(fill="x", padx=6, pady=(4, 6))
@@ -13313,7 +13423,8 @@ class _SpinDoctorGUI:
         self.ttk.Button(row, text="Undo last", command=self._gm_undo).pack(side="left", padx=6)
         self.ttk.Button(row, text="Undo these games", command=self._gm_undo_games).pack(side="left")
         self._gm_putin_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(box, text="Put each new batch in when it's made (pictures, recordings, placeholders, Main Menu videos)",
+        self.ttk.Checkbutton(box, text="Put each new batch in when it's made (pictures, recordings, placeholders, "
+                                       "Main Menu videos, launch screens)",
                              variable=self._gm_putin_var).pack(anchor="w", padx=6)
         self._gm_overwrite_var = self.tk.BooleanVar(value=False)
         self.ttk.Checkbutton(box, text="Replace media the games already have (not with placeholders; Undo last puts "
@@ -13340,6 +13451,7 @@ class _SpinDoctorGUI:
                                  (self._gm_record_btn, "Show games to record", "Record games"),
                                  (self._gm_menu_btn, "Show Main Menu video clips", "Make Main Menu video"),
                                  (self._gm_holder_btn, "Show placeholders", "Make placeholders"),
+                                 (self._gm_launch_btn, "Show launch screens", "Make launch screens"),
                                  (self._gm_put_btn, "Show what goes in", "Put in"),
                                  (self._gm_put_all_btn, "Show all waiting", "Put in all waiting")):
             button.configure(text=do if apply else show)
@@ -13367,11 +13479,12 @@ class _SpinDoctorGUI:
         args = ["generate-media"] + args
         live = apply and bool(self._global_apply_var.get())
         putin = getattr(self, "_gm_putin_var", None)
-        if (live and args[1] in ("wheel-pictures", "record", "placeholders", "menu-video")
+        if (live and args[1] in ("wheel-pictures", "record", "placeholders", "menu-video", "launch-screens")
                 and putin is not None and putin.get()):
             args.append("--put-in")
         overwrite = getattr(self, "_gm_overwrite_var", None)
-        if args[1] in ("wheel-pictures", "record", "menu-video", "put-in") and overwrite is not None and overwrite.get():
+        if (args[1] in ("wheel-pictures", "record", "menu-video", "launch-screens", "put-in")
+                and overwrite is not None and overwrite.get()):
             args.append("--overwrite")      # a dry run shows what it would replace, too
         if live:
             args.append("--apply")
@@ -13732,6 +13845,31 @@ class _SpinDoctorGUI:
             return
         self._gm_run(["placeholders"] + args + ["--kind", self._gm_kind_var.get() or "clip",
                                                 "--background", self._gm_background_var.get() or "blue"])
+
+    def _gm_launch_screens(self) -> None:
+        args = self._gm_selection()
+        if args is None:
+            return
+        picture = self._gm_launch_picture_var.get().strip()
+        if picture:
+            args += ["--picture", picture]
+        if not self._gm_launch_art_var.get():
+            args += ["--art", "none"]
+        if not self._gm_launch_wheel_var.get():
+            args.append("--no-wheel-screen")
+        self._gm_run(["launch-screens"] + args)
+
+    def _gm_browse_launch_picture(self) -> None:
+        path = self.filedialog.askopenfilename(
+            title="A picture for every launch screen",
+            filetypes=[("Pictures", "*.png *.jpg *.jpeg *.bmp *.gif *.webp"), ("All files", "*.*")])
+        if path:
+            self._gm_launch_picture_var.set(str(Path(path)))
+
+    def _gm_browse_launch_folder(self) -> None:
+        path = self.filedialog.askdirectory(title="A folder of pictures named like the games")
+        if path:
+            self._gm_launch_picture_var.set(str(Path(path)))
 
     def _gm_frontend(self) -> None:
         self._gm_run(["placeholders", "--no-video-clip", "--background", self._gm_background_var.get() or "blue"])
@@ -14117,6 +14255,8 @@ class _SpinDoctorGUI:
             "  • Settings/<System>/Statistics.ini  (legacy)\n"
             "  • Data/Statistics/<System>.ini  (newer RL)\n\n"
             "Also removes the Recently Played and Most Played wheel content.\n\n"
+            "Pick games or wheels below to clear only their statistics\n"
+            "and keep the rest.\n\n"
             "WARNING: Statistics.ini files cannot be regenerated — use\n"
             "'Backup first' below before scrubbing.",
             self.tk,
@@ -14145,6 +14285,36 @@ class _SpinDoctorGUI:
             "Backupable via 'Backup first'.",
             self.tk,
         )
+
+        # Which statistics: every wheel and game, or picked ones (edits, not deletes)
+        scrub_pick_row = self.ttk.Frame(scrub_lf)
+        scrub_pick_row.pack(fill="x", padx=6, pady=(4, 2))
+        self.ttk.Label(scrub_pick_row, text="Play statistics of:").pack(side="left")
+        self._scrub_stats_mode_var = self.tk.StringVar(value=_SCRUB_STATS_MODES[0])
+        self.ttk.Combobox(
+            scrub_pick_row, textvariable=self._scrub_stats_mode_var,
+            values=_SCRUB_STATS_MODES, state="readonly", width=26,
+        ).pack(side="left", padx=6)
+        scrub_names_row = self.ttk.Frame(scrub_lf)
+        scrub_names_row.pack(fill="x", padx=6, pady=2)
+        self.ttk.Label(scrub_names_row, text="Games:").pack(side="left")
+        self._scrub_games_var = self.tk.StringVar()
+        self.ttk.Entry(scrub_names_row, textvariable=self._scrub_games_var, width=34).pack(
+            side="left", padx=6, fill="x", expand=True,
+        )
+        self.ttk.Label(scrub_names_row, text="Wheels:").pack(side="left")
+        self._scrub_wheels_var = self.tk.StringVar()
+        self.ttk.Entry(scrub_names_row, textvariable=self._scrub_wheels_var, width=24).pack(
+            side="left", padx=6, fill="x", expand=True,
+        )
+        self._help_text(
+            scrub_lf,
+            text="Leave Wheels empty for every wheel. Names take * and ? wildcards; separate "
+                 "several with |. Game names are the ones RocketLauncher records, as in the "
+                 "wheel's database. Picking games or wheels clears only their statistics: "
+                 "the files are edited, not deleted, and the Recently Played and Most Played "
+                 "wheels keep their games until you refresh them on Custom Wheels.",
+        ).pack(fill="x", padx=6)
 
         # Optional backup directory
         scrub_bk_row = self.ttk.Frame(scrub_lf)
@@ -14219,6 +14389,8 @@ class _SpinDoctorGUI:
         ("main_menu_minutes", "--main-menu-minutes", "Minutes on the main menu", 1440, False),
         ("tour_max_minutes", "--tour-max-minutes", "Tour limit", 1440, False),
         ("no_video_seconds", "--no-video-seconds", "Seconds on an item with no video", 3600, False),
+        ("return_spin_min", "--return-spin-min", "Fewest places stepped back on the main menu", 99, True),
+        ("return_spin_max", "--return-spin-max", "Most places stepped back on the main menu", 99, True),
     )
 
     def _build_idle_tour_settings(self, parent) -> None:
@@ -14228,7 +14400,7 @@ class _SpinDoctorGUI:
         lf.pack(fill="x", padx=6, pady=(2, 8))
         self._help_text(
             lf,
-            text="While HyperSpin's own idle mode runs, Idle Tour changes wheels as a video ends: back to the main menu after the games or minutes in a console, and into the console just shown after the consoles or minutes on the main menu, whichever comes first (0 switches one off). On a game or console with no video, where HyperSpin would wait its whole idle time, it presses Down after the seconds set (0 = wait), and with its box ticked also on a video that has already played since it came into the wheel, so one clip copied to many games plays once per visit. Ticked consoles are never opened. It keeps touring for as long as HyperSpin runs; its key presses count as input to Windows, so to let Windows turn the screen off, set Stop touring after to a number of minutes. Save writes these values to Idle Tour settings.ini at once and leaves the rest of the file as it is; the tour reads them when HyperSpin starts.",
+            text="While HyperSpin's own idle mode runs, Idle Tour changes wheels as a video ends: back to the main menu after the games or minutes in a console, and into the console just shown after the consoles or minutes on the main menu, whichever comes first (0 switches one off). On a game or console with no video, where HyperSpin would wait its whole idle time, it presses Down after the seconds set (0 = wait), and with its box ticked also on a video that has already played since it came into the wheel, after the repeated-video seconds, so one clip copied to many games plays once per visit. Back on the main menu, where HyperSpin shows the console just left again, it steps that many places on at once, to a random console it may open, instead of playing that console's video a second time (0 = no step). Ticked consoles are never opened. It keeps touring for as long as HyperSpin runs; its key presses count as input to Windows, so to let Windows turn the screen off, set Stop touring after to a number of minutes. Save writes these values to Idle Tour settings.ini at once and leaves the rest of the file as it is; the tour reads them when HyperSpin starts.",
         ).pack(fill="x", padx=6, pady=(2, 4))
         self._idle_tour_file_label = self.ttk.Label(lf, text="", foreground=_FG_DIM)
         self._idle_tour_file_label.pack(anchor="w", padx=6, pady=(0, 2))
@@ -14247,21 +14419,32 @@ class _SpinDoctorGUI:
             ("No video: Down after", (("no_video_seconds", "seconds (0 = wait for HyperSpin)"),)),
         )
         tops = {n[0]: n[3] for n in self._IDLE_TOUR_NUMBERS}
-        for row, (label, boxes) in enumerate(layout, start=1):
+        tops["repeat_seconds"] = 3600
+        self._idle_tour_repeat_secs_var = self.tk.StringVar()
+        boxes_vars = dict(self._idle_tour_vars, repeat_seconds=self._idle_tour_repeat_secs_var)
+
+        def number_row(row, label, boxes):
             self.ttk.Label(form, text=label).grid(row=row, column=0, sticky="w", padx=(0, 8), pady=2)
             for col, (field, unit) in enumerate(boxes):
                 self.ttk.Spinbox(
-                    form, from_=0, to=tops[field], textvariable=self._idle_tour_vars[field], width=6,
+                    form, from_=0, to=tops[field], textvariable=boxes_vars[field], width=6,
                 ).grid(row=row, column=1 + 2 * col, sticky="w", pady=2)
                 self.ttk.Label(form, text=unit).grid(
                     row=row, column=2 + 2 * col, sticky="w", padx=(4, 16), pady=2,
                 )
+
+        for row, (label, boxes) in enumerate(layout, start=1):
+            number_row(row, label, boxes)
         self._idle_tour_repeats_var = self.tk.BooleanVar(value=True)
         self.ttk.Checkbutton(
-            form, text="Down after the same seconds on a video that already played in this wheel "
+            form, text="Down on a video that already played in this wheel "
                        "(the same file under another game's name, or the same game again)",
             variable=self._idle_tour_repeats_var,
         ).grid(row=len(layout) + 1, column=0, columnspan=5, sticky="w", pady=2)
+        number_row(len(layout) + 2, "Repeated video: Down after",
+                   (("repeat_seconds", "seconds (empty = as with no video)"),))
+        number_row(len(layout) + 3, "Back on the main menu, step",
+                   (("return_spin_min", "to"), ("return_spin_max", "places on (0 = no step)")))
 
         self.ttk.Label(lf, text="Never open these consoles:").pack(anchor="w", padx=6, pady=(4, 0))
         skip_frame = self.ttk.Frame(lf)
@@ -14311,6 +14494,7 @@ class _SpinDoctorGUI:
         self._idle_tour_repeats_var.set(settings.skip_repeat_videos)
         for field, var in self._idle_tour_vars.items():
             var.set(it.setting_text(kinds[field], getattr(settings, field)))
+        self._idle_tour_repeat_secs_var.set(it.setting_text(kinds["repeat_seconds"], settings.repeat_seconds))
 
         cfg = load_config()
         on_menu: list = []
@@ -14368,6 +14552,18 @@ class _SpinDoctorGUI:
                 return
             args += [option, raw]
         args.append("--skip-repeat-videos" if self._idle_tour_repeats_var.get() else "--play-repeat-videos")
+        raw = self._idle_tour_repeat_secs_var.get().strip()
+        try:
+            value = float(raw) if raw else 0.0         # empty: the same as with no video
+        except ValueError:
+            value = -1
+        if not 0 <= value <= 3600:                     # also refuses nan
+            self._flash_validation(
+                "Seconds on a repeated video must be a number from 0 to 3600 "
+                f"(0 = play repeats; empty = as with no video); got {raw!r}."
+            )
+            return
+        args += ["--repeat-seconds", raw]
         lb = self._idle_tour_skip_lb
         args += ["--skip", "|".join(lb.get(i) for i in lb.curselection())]
         self._run_cli(

@@ -90,6 +90,7 @@ def _read_stats_file(
     system_name: str,
     *,
     warnings: "list[str] | None" = None,
+    rl_counts: bool = False,
 ) -> list[PlayRecord]:
     """Parse one RocketLauncher Statistics.ini file into PlayRecords.
 
@@ -101,10 +102,12 @@ def _read_stats_file(
         Total_Time_Played=...
 
     Older RL versions write ``Last_Played`` instead of ``Last_Time_Played``.
-    System-level keys (no specific game) are ignored.
+    System-level keys (no specific game) are ignored.  With *rl_counts*
+    (``Data/Statistics``) the saved count is turned into real plays, as
+    :func:`spindoctor.playtime.real_play_count` explains.
     """
     # playtime imports recent's ranking helpers, so defer this import.
-    from .playtime import read_statistics_ini
+    from .playtime import read_statistics_ini, real_play_count
 
     parser = read_statistics_ini(path, warnings, label="stats")
     if parser is None:
@@ -122,10 +125,14 @@ def _read_stats_file(
         ts = _parse_time(last_raw)
         if not ts:
             continue
+        raw_count = parser.get(section, "Number_of_Times_Played", fallback="")
         try:
-            count = int(parser.get(section, "Number_of_Times_Played", fallback="0") or 0)
+            count = int(raw_count or 0)
         except ValueError:
             count = 0
+        else:
+            if rl_counts and raw_count.strip():
+                count = real_play_count(count)
         records.append(PlayRecord(
             system=system_name, rom_name=section,
             last_played=ts, play_count=count,
@@ -272,7 +279,8 @@ def collect_play_records(
             and not _is_excluded(ini.stem)
         ]
         for ini in data_files:
-            records.extend(_read_stats_file(ini, ini.stem, warnings=warnings))
+            records.extend(_read_stats_file(ini, ini.stem, warnings=warnings,
+                                            rl_counts=True))
         added = len(records) - before
         if added:
             _note(f"Data/Statistics/: {added} record(s) from "
@@ -460,6 +468,7 @@ def _build_synthetic_wheel(
     skip_media: bool = False,
     skip_launchers: bool = False,
     verbose: bool = False,
+    output_dir: Optional[Path] = None,
 ) -> RecentSummary:
     """Validate ranked entries, then use the common synthetic-wheel writer.
 
@@ -478,6 +487,9 @@ def _build_synthetic_wheel(
     :class:`FavoriteEntry` shells before delegating here so all three
     synthetic wheels (Favorites, Recently Played, Most Played) behave
     identically inside HyperSpin.
+
+    *output_dir* stages the wheel there instead; the sources are still read
+    from ``config.hyperspin_dir`` (see ``_write_synthetic_wheel``).
     """
     validate_target(config, target_system, (e.system for e in pseudo_entries))
     summary = RecentSummary(target_system=target_system)
@@ -513,7 +525,7 @@ def _build_synthetic_wheel(
         config, target_system, pseudo_entries, summary,
         media_mode=media_mode, skip_media=skip_media,
         skip_launchers=skip_launchers, verbose=verbose,
-        preserve_order=True, src_cache=src_cache,
+        preserve_order=True, src_cache=src_cache, output_dir=output_dir,
     )
 
 
@@ -573,6 +585,12 @@ def rebuild(
             summary.inis_written = len(pseudo_entries)
         if not skip_media:
             summary.media_linked = len(pseudo_entries)
+        if not skip_launchers and config.rocketlauncher_dir:
+            # Show the path that *would* be written, as fav rebuild's dry
+            # run does, so the preview doesn't say it's skipped for want
+            # of rocketlauncher_dir.
+            rl_dir = Path(config.rocketlauncher_dir)
+            summary.system_ini_path = rl_dir / "Settings" / f"{target_system}.ini"
         summary.read_warnings = read_warnings
         summary.read_notes = read_notes
         if config.hyperspin_dir:

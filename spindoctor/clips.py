@@ -635,6 +635,13 @@ def still_command(ffmpeg: str, take: Path, out: Path, *, crop=None,
             "-vf", ",".join(filters), "-frames:v", "1", "-update", "1", str(out)]
 
 
+def frame_command(ffmpeg: str, video: Path, out: Path, at: float) -> list[str]:
+    """The frame *at* seconds into *video*, at its own size, as a PNG (a
+    launch screen's background)."""
+    return [ffmpeg, "-y", "-hide_banner", "-nostdin", "-loglevel", "error", "-ss", f"{max(0.0, at):.3f}",
+            "-i", str(video), "-frames:v", "1", "-update", "1", str(out)]
+
+
 # A still is nearly black when less than this share of it is lit: at 160x120,
 # fewer than 96 pixels with a colour brighter than LIT, so a few letters on
 # black.  Only that: a game's own screen can be a few words on black (1% lit),
@@ -960,6 +967,9 @@ class Tools:
 
     def make_still(self, take: Path, out: Path, **kwargs) -> Path:
         return self._make(still_command(self.ffmpeg, take, out, **kwargs), out, 120)
+
+    def make_frame(self, video: Path, out: Path, at: float) -> Path:
+        return self._make(frame_command(self.ffmpeg, video, out, at), out, 60)
 
     def still_lit(self, take: Path, crop=None) -> Optional[float]:
         """How much of the still :meth:`make_still` makes of *take* with *crop*

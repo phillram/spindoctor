@@ -3080,7 +3080,11 @@ def recent_rebuild(limit, target_system, media_mode, apply_changes, verbose):
 @recent_group.command("list")
 @click.option("--limit", type=int, default=20)
 def recent_list(limit):
-    """Print the top-N games by last-played timestamp."""
+    """Print the top-N games by last-played timestamp.
+
+    The × column is real plays, as in stats-report: RocketLauncher saves
+    its play count two low, so 2 is added to counts from Data/Statistics.
+    """
     from .recent import collect_play_records, top_recent
     config = _cfg()
     read_warnings: list[str] = []
@@ -3235,7 +3239,7 @@ def _add_bundled_asset_rows(
         grid.add_row(f"[cyan]{asset_label}:[/cyan]", val)
 
 
-def _print_synth_summary(label: str, summary) -> None:
+def _print_synth_summary(label: str, summary, ini_skip_reason: Optional[str] = None) -> None:
     grid = Table.grid(padding=(0, 2))
     grid.add_row(f"[bold]{label} system:[/bold]", str(summary.target_system))
     grid.add_row("[cyan]Entries:[/cyan]", str(summary.entries))
@@ -3249,9 +3253,10 @@ def _print_synth_summary(label: str, summary) -> None:
     )
     grid.add_row("[cyan]Launchers:[/cyan]", str(summary.inis_written))
     ini_path = getattr(summary, "system_ini_path", None)
+    reason = ini_skip_reason or "rocketlauncher_dir not set or invalid"
     grid.add_row(
         "[cyan]System INI:[/cyan]",
-        str(ini_path) if ini_path else "[yellow]skipped (rocketlauncher_dir not set or invalid)[/yellow]",
+        str(ini_path) if ini_path else f"[yellow]skipped ({reason})[/yellow]",
     )
     bundled = getattr(summary, "bundled_assets", {}) or {}
     _add_bundled_asset_rows(grid, bundled)
@@ -3737,6 +3742,11 @@ def stats_report_group(ctx, system, top_n, by_system, recent_only,
     Aggregates every per-system Statistics.ini file into a single view
     of how long the user has actually played each game.
 
+    Sessions are real plays. RocketLauncher saves each game's play count
+    two below the real number (-1 after one play, 0 after two), so the
+    counts read from Data/Statistics get 2 added, and averages are worked
+    out again from them. The exports use the same numbers.
+
     \b
       spindoctor stats-report                 overall summary
       spindoctor stats-report --system MAME   one-system view
@@ -3924,18 +3934,12 @@ def stats_report_build_wheel(limit, target_system, media_mode,
         return
 
     # --output-dir stages only the HyperSpin-side artifacts (Databases + Media)
-    # into a scratch tree, exactly like `mainmenu`/`generate-config`. It must
+    # into a scratch tree, exactly like `mainmenu`/`generate-config`, while the
+    # games and their media are still read from the live hyperspin_dir. It must
     # never touch the live RocketLauncher install — writing (and, worse,
     # pruning) PCLauncher INIs there would delete real per-game launchers that
     # aren't in the staged set. So when staging we skip launcher writes.
     staging = bool(output_dir)
-    if staging:
-        from dataclasses import replace
-        out = Path(output_dir)
-        config = replace(
-            config,
-            hyperspin_dir=str(out),
-        )
 
     if not staging:
         _warn_rocketlauncher_dir(config)
@@ -3951,17 +3955,21 @@ def stats_report_build_wheel(limit, target_system, media_mode,
             skip_media=skip_media,
             skip_launchers=staging,
             verbose=verbose,
+            output_dir=Path(output_dir) if staging else None,
         )
     except ActiveRunError as exc:
         err_console.print(f"[red]{escape(str(exc))}[/red]")
         sys.exit(1)
     if staging:
         console.print(
-            "[dim]Staging to --output-dir: wrote database + media only; "
+            "[dim]Staging to --output-dir: nothing was written in the live folders; "
             "PCLauncher launcher INIs were skipped so the live RocketLauncher "
             "install is left untouched.[/dim]"
         )
-    _print_synth_summary("Most Played", summary)
+    _print_synth_summary(
+        "Most Played", summary,
+        ini_skip_reason="staging to --output-dir" if staging else None,
+    )
     if not staging:
         _sync_ledblinky_collection(config, target_system, True)
 
@@ -4030,6 +4038,7 @@ def _scrub_backup(
     do_stats: bool,
     config,
     do_hs_favorites: bool = False,
+    stat_paths: "Optional[list[Path]]" = None,
 ) -> tuple[Path, list[dict]]:
     """Copy scrub-target files into a timestamped subfolder.
 
@@ -4040,6 +4049,8 @@ def _scrub_backup(
 
     Only files that actually exist are copied.  The backup_folder is always
     created so the manifest is written even when nothing exists yet.
+    *stat_paths* limits the statistics backup to those files (a scrub of
+    picked games), so ``scrub-restore`` can't roll back other wheels' plays.
     """
     import json as _json
     import shutil as _shutil
@@ -4059,7 +4070,7 @@ def _scrub_backup(
 
     if do_stats and config.rocketlauncher_dir:
         rl = Path(config.rocketlauncher_dir)
-        for stat_file in _collect_stat_files(rl):
+        for stat_file in (_collect_stat_files(rl) if stat_paths is None else stat_paths):
             try:
                 rel = stat_file.relative_to(rl)
             except ValueError:
@@ -4096,6 +4107,105 @@ def _scrub_backup(
     return backup_folder, manifest
 
 
+def _plan_picked_stats(config, systems, games, keep, apply_changes):
+    """Plan ``scrub --stats`` for picked wheels / games; exits on a refusal."""
+    from ._testrun import ActiveRunError, refuse_during_test_run
+    from .statsclear import StatsSelection, plan_stats_clear, rocketlauncher_running
+
+    if rocketlauncher_running():
+        if apply_changes:
+            console.print(
+                "[red]Not changed:[/red] RocketLauncher is running.  It writes its "
+                "statistics back when the game closes, which would undo this.  "
+                "Close the game, then run it again."
+            )
+            raise SystemExit(1)
+        console.print("[yellow]RocketLauncher is running; --apply waits until it's closed.[/yellow]")
+    if apply_changes:
+        try:
+            refuse_during_test_run("clear play statistics")
+        except ActiveRunError as exc:
+            console.print(f"[red]Not changed:[/red] {escape(str(exc))}")
+            raise SystemExit(1)
+
+    plan = plan_stats_clear(
+        Path(config.rocketlauncher_dir),
+        StatsSelection(tuple(systems), tuple(games), tuple(keep)),
+    )
+    for name in plan.unmatched_systems:
+        console.print(f"[yellow]No statistics file for a wheel matching --system \"{escape(name)}\".[/yellow]")
+    for name in plan.unmatched_games:
+        console.print(f"[yellow]No game matching --game \"{escape(name)}\" on the wheels picked.[/yellow]")
+    if plan.unmatched_keep:
+        names = ", ".join(f'"{escape(n)}"' for n in plan.unmatched_keep)
+        console.print(
+            f"[{'red' if apply_changes else 'yellow'}]--keep-game {names} matches no game "
+            "on the wheels picked, so nothing would be kept for it.  Check the name "
+            "(`stats-report --export FILE.csv` lists them).[/]"
+        )
+        if apply_changes:
+            console.print("[red]Not changed.[/red]")
+            raise SystemExit(1)
+    return plan
+
+
+def _scrub_picked_stats(config, plan, apply_changes: bool) -> None:
+    """Print and (with --apply) write a :func:`statsclear.plan_stats_clear` plan."""
+    from .playtime import format_duration
+    from .statsclear import apply_stats_clear
+
+    rl = Path(config.rocketlauncher_dir)
+
+    def rel(path: Path) -> str:
+        try:
+            return str(path.relative_to(rl))
+        except ValueError:
+            return str(path)
+
+    for msg in plan.skipped:
+        console.print(f"[yellow]{escape(msg)}[/yellow]")
+    cleared = plan.cleared
+    if not cleared:
+        console.print("[bold]Statistics:[/bold] No game matches; nothing to clear.")
+        return
+    if apply_changes:
+        errors = apply_stats_clear(plan)
+        if errors:
+            console.print("[red]Statistics not changed:[/red]")
+            for err in errors:
+                console.print(f"  [red]{escape(err)}[/red]")
+            raise SystemExit(1)
+
+    verb = "Would clear" if not apply_changes else "Cleared"
+    wheel_changes = [c for c in plan.changes if c.cleared]
+    console.print(
+        f"[bold]Statistics:[/bold] {verb} {len(cleared)} game{'' if len(cleared) == 1 else 's'} "
+        f"from {len(wheel_changes)} wheel file(s), "
+        f"{format_duration(plan.cleared_seconds)} of play time:"
+    )
+    for c in wheel_changes:
+        names = [g.game for g in c.cleared]
+        detail = (", ".join(escape(n) for n in names) if len(names) <= 5
+                  else f"{len(names)} games")
+        seconds = sum(g.seconds for g in c.cleared)
+        console.print(f"  [dim]{escape(rel(c.path))}[/dim]: {detail} ({format_duration(seconds)})")
+    if plan.kept:
+        shown = ", ".join(f"{escape(g)} ({escape(s)})" for s, g in plan.kept[:12])
+        more = f" and {len(plan.kept) - 12} more" if len(plan.kept) > 12 else ""
+        console.print(f"[bold]Kept:[/bold] {shown}{more}")
+    for c in plan.changes:
+        if not c.cleared:
+            console.print(
+                f"  {'Would update' if not apply_changes else 'Updated'} "
+                f"[dim]{escape(rel(c.path))}[/dim]: last played list and top-ten tables"
+            )
+    console.print(
+        "[dim]The Recently Played and Most Played wheels list the cleared games until "
+        "rebuilt: spindoctor recent rebuild --apply and spindoctor stats-report "
+        "build-wheel --apply (GUI: Custom Wheels).[/dim]"
+    )
+
+
 @cli.command("scrub")
 @click.option("--favorites", "scrub_favorites", is_flag=True,
               help="Clear the cross-system favorites store (favorites.json).")
@@ -4119,14 +4229,35 @@ def _scrub_backup(
         "a dry-run to snapshot the current state before deciding to apply."
     ),
 )
+@click.option("--system", "-s", "systems", multiple=True, metavar="NAME",
+              help="Clear play statistics of these wheels only (repeatable; "
+                   "* and ? wildcards).  Edits the files instead of deleting them.")
+@click.option("--game", "-g", "stats_games", multiple=True, metavar="NAME",
+              help="Clear these games only (repeatable; the name RocketLauncher "
+                   "records, as in the wheel's database; * and ? wildcards).")
+@click.option("--keep-game", "stats_keep", multiple=True, metavar="NAME",
+              help="Clear every game except these (repeatable; * and ? "
+                   "wildcards).  Combine with --system or --game to narrow it.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Commit changes — DESTRUCTIVE.  Default is dry-run preview.")
-def scrub_cmd(scrub_favorites, scrub_stats, scrub_hs_favorites, backup_dir, apply_changes):
+def scrub_cmd(scrub_favorites, scrub_stats, scrub_hs_favorites, backup_dir,
+              systems, stats_games, stats_keep, apply_changes):
     """Destructively reset cabinet data.  Requires --apply.
 
     \b
     Without any flag, --favorites and --stats are both cleared (full scrub).
     --hs-favorites must always be requested explicitly.
+
+    \b
+    --system / --game / --keep-game clear play statistics of some wheels or
+                     games only, e.g. test launches, and keep the rest:
+                       scrub --stats --keep-game "Pac-Man" --keep-game "Galaga"
+                       scrub --stats --system MAME --game "sf2*"
+                     Each wheel's file loses those games; its total and
+                     top-ten lists, and Global Statistics.ini's lists, are
+                     rebuilt from what's left.  The Recently Played and Most
+                     Played wheels stay: rebuild them afterwards.  Refused
+                     while RocketLauncher or a launch test is running.
 
     \b
     --favorites      Clear ~/.spindoctor/favorites.json and remove the
@@ -4162,6 +4293,24 @@ def scrub_cmd(scrub_favorites, scrub_stats, scrub_hs_favorites, backup_dir, appl
 
     config = _cfg()
 
+    picked = bool(systems or stats_games or stats_keep)
+    stats_plan = None
+    if picked:
+        if scrub_favorites or scrub_hs_favorites:
+            raise click.UsageError(
+                "--system, --game and --keep-game pick play statistics only; "
+                "clear favorites in a separate run."
+            )
+        scrub_stats = True
+        if not config.rocketlauncher_dir:
+            console.print(
+                "[yellow]Stats scrub skipped:[/yellow] rocketlauncher_dir not configured."
+            )
+            return
+        stats_plan = _plan_picked_stats(
+            config, systems, stats_games, stats_keep, apply_changes,
+        )
+
     # If neither --favorites nor --stats given, default both (--hs-favorites
     # is always opt-in and never included in the default-both case).
     if not scrub_favorites and not scrub_stats and not scrub_hs_favorites:
@@ -4173,10 +4322,13 @@ def scrub_cmd(scrub_favorites, scrub_stats, scrub_hs_favorites, backup_dir, appl
     # --backup-dir works in both apply and dry-run modes.  During a dry-run it
     # snapshots the current state without touching the data — useful when you
     # want to inspect first and apply later with confidence.
-    if backup_dir:
+    if backup_dir and not (stats_plan is not None and not stats_plan.changes):
         backup_folder, manifest = _scrub_backup(
             backup_dir, scrub_favorites, scrub_stats, config,
             do_hs_favorites=scrub_hs_favorites,
+            stat_paths=(
+                [c.path for c in stats_plan.changes] if stats_plan is not None else None
+            ),
         )
         n_backed = len(manifest)
         if apply_changes:
@@ -4243,7 +4395,9 @@ def scrub_cmd(scrub_favorites, scrub_stats, scrub_hs_favorites, backup_dir, appl
                     console.print(f"  [red]{err}[/red]")
 
     # ── Statistics ───────────────────────────────────────────────────────────
-    if scrub_stats:
+    if stats_plan is not None:
+        _scrub_picked_stats(config, stats_plan, apply_changes)
+    elif scrub_stats:
         if not config.rocketlauncher_dir:
             console.print(
                 "[yellow]Stats scrub skipped:[/yellow] rocketlauncher_dir not configured."
@@ -5950,15 +6104,20 @@ def toolkit_idle_tour(settings_path, self_test):
     no video, where HyperSpin would wait its whole idle Time, it presses Down
     after 8 seconds (NoVideoSeconds), and so it does on a video that has
     already played in this wheel: the same file under another game's name, or
-    the same game again (SkipRepeatVideos). It knows where HyperSpin is from HyperSpin's
+    the same game again (SkipRepeatVideos), after RepeatSeconds (unset: the
+    same 8). Back on the main menu, where HyperSpin shows the console just
+    left again, it steps 2 to 4 places on at once (ReturnSpinMin/Max, within
+    ReturnSpinMs) to a random console it may open, by Main Menu.xml's order,
+    instead of playing that console's video a second time. It knows where HyperSpin is from HyperSpin's
     log.txt, which shows the selections and idle spins only while [LEDBlinky]
     Active=true. It presses only while a video plays with nothing logged since
     it began, or right after an idle spin lands, never presses Exit on the
     main menu (that opens HyperSpin's exit menu), and does nothing while a
     game runs, while HyperSpin isn't in front, or once someone uses a control.
-    When HyperSpin reads a joystick itself ([P1 Joystick] Enabled=true), which
-    Windows doesn't see, it changes wheels only right after an idle spin lands,
-    and presses no Down.
+    A pause with nobody touching a control keeps the console's count and its
+    played videos. When HyperSpin reads a joystick itself ([P1 Joystick]
+    Enabled=true), which Windows doesn't see, it changes wheels only right
+    after an idle spin lands, and presses no Down or Up.
     Change the settings with `spindoctor toolkit idle-tour-settings` or the
     GUI's Custom Wheels tab. Logged to ~/.spindoctor/toolkit.log.
     """
@@ -5971,6 +6130,19 @@ def toolkit_idle_tour(settings_path, self_test):
         _cfg(), Path(settings_path) if settings_path else None, self_test=self_test,
         echo=lambda line: console.print(line, markup=False, highlight=False),
     ))
+
+
+def _idle_tour_repeat_seconds(ctx, param, value):
+    """``--repeat-seconds``: 0 to 3600, or ``""`` (the same as NoVideoSeconds)."""
+    if value is None or not value.strip():
+        return value
+    try:
+        seconds = float(value)
+    except ValueError:
+        raise click.BadParameter(f"{value!r} is not a number.") from None
+    if not 0 <= seconds <= 3600:                 # also refuses nan
+        raise click.BadParameter(f"{value} is not in the range 0<=x<=3600.")
+    return seconds
 
 
 @toolkit_group.command("idle-tour-settings")
@@ -5994,13 +6166,26 @@ def toolkit_idle_tour(settings_path, self_test):
                    "next one (0 = wait for HyperSpin's idle Time).")
 @click.option("--skip-repeat-videos/--play-repeat-videos", default=None,
               help="Step past a video that has already played in this wheel (the same file "
-                   "under another game's name, or the same game again) after the no-video "
+                   "under another game's name, or the same game again) after the repeat "
                    "seconds, or play every video to its end (SkipRepeatVideos=1 / 0).")
+@click.option("--repeat-seconds", default=None, callback=_idle_tour_repeat_seconds, metavar="SECONDS",
+              help='Seconds a repeated video shows before the Down, 0 to 3600 (0 = repeats play '
+                   'to their end); "" = the same as --no-video-seconds (RepeatSeconds).')
+@click.option("--return-spin-min", type=click.IntRange(0, 99), default=None,
+              help="Back on the main menu: the fewest places it steps off the console just left "
+                   "(at least 1).")
+@click.option("--return-spin-max", type=click.IntRange(0, 99), default=None,
+              help="Back on the main menu: the most places it steps off the console just left "
+                   "(0 = no step: that console's video plays again).")
+@click.option("--return-spin-ms", type=click.IntRange(0, 60_000), default=None,
+              help="Back on the main menu: milliseconds every step must fit in, from the main "
+                   "menu coming back (no new press in the last 800).")
 @click.option("--skip", default=None,
               help='Main-menu consoles it never opens, separated by | ("" for none).')
 def toolkit_idle_tour_settings(settings_path, enabled, games_per_console, console_minutes,
                                consoles_on_main_menu, main_menu_minutes, tour_max_minutes,
-                               no_video_seconds, skip_repeat_videos, skip):
+                               no_video_seconds, skip_repeat_videos, repeat_seconds,
+                               return_spin_min, return_spin_max, return_spin_ms, skip):
     """Show or change the idle tour's settings.
 
     \b
@@ -6030,6 +6215,8 @@ def toolkit_idle_tour_settings(settings_path, enabled, games_per_console, consol
         ("console_minutes", console_minutes), ("consoles_on_main_menu", consoles_on_main_menu),
         ("main_menu_minutes", main_menu_minutes), ("tour_max_minutes", tour_max_minutes),
         ("no_video_seconds", no_video_seconds), ("skip_repeat_videos", skip_repeat_videos),
+        ("repeat_seconds", repeat_seconds), ("return_spin_min", return_spin_min),
+        ("return_spin_max", return_spin_max), ("return_spin_ms", return_spin_ms),
         ("skip", skip)) if value is not None}
     console.print(f"Idle tour settings: [cyan]{escape(str(path))}[/cyan]", highlight=False)
     if changes:
@@ -6049,7 +6236,8 @@ def toolkit_idle_tour_settings(settings_path, enabled, games_per_console, consol
     settings = idle_tour.read_settings(path)
     for e in idle_tour.EDITABLE:
         value = idle_tour.setting_text(e.kind, getattr(settings, e.field))
-        console.print(f"  {e.key:<20} {escape(value) or '(empty)'}", highlight=False)
+        unset = "(empty: as NoVideoSeconds)" if e.kind == "optional seconds" else "(empty)"
+        console.print(f"  {e.key:<20} {escape(value) or unset}", highlight=False)
 
 
 # ─── ignore ───────────────────────────────────────────────────────────────────
@@ -8141,6 +8329,38 @@ def _print_import_videos(result) -> None:
         console.print(f"[yellow]Warning:[/yellow] {escape(warning)}")
 
 
+def _gen_print_stills(plan, result=None, names: bool = True) -> None:
+    """Videos for games whose video place holds a still (``PutIn.stills``):
+    without --overwrite the still stays beside the video, and this says so;
+    with it, the still goes, kept for undo.  *plan*: a dry run's, or with
+    *result* a put-in's (only the files that went in count).  *names* lists
+    the games, for callers that didn't list the files."""
+    if result is not None:
+        went = {target for _src, target in result.imported}
+        plan = [p for p in plan if p.target in went]
+    beside = [p for p in plan if p.stills and p.action == "new"]
+    over = [p for p in plan if p.stills and p.action == "replace"]
+    if beside and result is None:
+        console.print(f"[yellow]{len(beside)} video(s) go in beside a still the game has, which stays there.[/yellow] "
+                      "With --overwrite the video replaces it (kept for undo).")
+    elif beside:
+        console.print(f"[yellow]{len(beside)} video(s) went in beside a still the game has, which stayed "
+                      "there.[/yellow] To replace those stills: [cyan]spindoctor generate-media undo --apply[/cyan], "
+                      "then put in again with --overwrite.")
+    if over and result is None:
+        console.print(f"{len(over)} video(s) replace a still the game has (kept for undo).")
+    elif result is not None and result.also_replaced:
+        console.print(f"{len(result.also_replaced)} still(s) taken out for the videos that replace them "
+                      "(kept: undo puts them back).")
+    for p in (beside + over)[:10] if names else ():
+        console.print(f"  {escape(p.item.system)} > {escape(p.item.title)}: "
+                      f"{escape(', '.join(s.name for s in p.stills))}")
+    if names and len(beside + over) > 10:
+        console.print(f"  … and {len(beside + over) - 10} more.")
+    for path, why in result.left_beside if result is not None else ():
+        console.print(f"  [yellow]still there:[/yellow] {escape(path.name)} couldn't be taken out: {escape(why)}")
+
+
 def _gen_staged(stage, errors: list, *, config: Optional[Config] = None, put_in: bool = False,
                 overwrite: bool = False) -> None:
     """What was staged, and what to do with it; with *put_in*, put it in
@@ -8174,6 +8394,8 @@ def _gen_staged(stage, errors: list, *, config: Optional[Config] = None, put_in:
                   + (f", {left} left out (their places are filled)" if left else "") + ".")
     for path, why in result.skipped if result else ():
         console.print(f"  [yellow]left out:[/yellow] {escape(path.name)}: {escape(why)}")
+    if result:
+        _gen_print_stills(plan, result)
     _print_import_videos(result)
     _print_record_error(result)
     if result and result.manifest_path:
@@ -8230,6 +8452,7 @@ def generate_media_group():
        record           launch games and record a video or a screenshot
        placeholders     "No video found" for games with nothing
        menu-video       a wheel's Main Menu video, from its own game videos
+       launch-screens   RocketLauncher launch screens, from each game's own media
     3. put-in           copy a staged batch into HyperSpin's media
        undo             take the last batch out again
     """
@@ -8924,6 +9147,128 @@ def generate_media_menu_video(systems, all_systems, games, count, seconds, start
     _gen_staged(stage, errors, config=config, put_in=put_in_after, overwrite=overwrite)
 
 
+@generate_media_group.command("launch-screens")
+@_gen_wheel_options
+@click.option("--picture", type=click.Path(exists=True), default=None,
+              help="Your own background: a picture for every screen, or a folder of pictures named like the "
+                   "games (and the wheel, for its own screen). Default: each game's own picture.")
+@click.option("--frame", "frame_at", type=click.FloatRange(0, 3600), default=None, metavar="SECONDS",
+              help="For a background from a game's video, its frame this many seconds in. "
+                   "Default: the liveliest of four frames.")
+@click.option("--art", "art", multiple=True, type=click.Choice(["Artwork1", "Artwork2", "Artwork3", "Artwork4", "none"]),
+              help="The theme art slots whose pictures go bottom left, in order (repeatable). "
+                   "[default: Artwork3 Artwork4, the box and cartridge] none: no art.")
+@click.option("--no-logo", is_flag=True, help="Leave out the game's wheel picture at the top.")
+@click.option("--wheel-screen/--no-wheel-screen", default=True, show_default=True,
+              help="Also the wheel's own screen (Fade\\<wheel>\\_Default), for games without theirs, "
+                   "when it has none. Not with --game.")
+@click.option("--stage-dir", type=click.Path(file_okay=False), default=None, help=_GEN_STAGE_HELP)
+@click.option("--verbose", "-v", is_flag=True, help="List every screen.")
+@click.option("--overwrite", is_flag=True,
+              help="Also make screens for games that have one, and with --put-in (or later put-in --overwrite) "
+                   "replace their layers of the same name. The old files are kept, and undo puts them back.")
+@click.option("--put-in", "put_in_after", is_flag=True,
+              help="Put the batch into RocketLauncher's media when it is made, as put-in --apply: only games "
+                   "without a launch screen, and generate-media undo takes it out.")
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="Make them, in a staging folder. Without it, only list them.")
+def generate_media_launch_screens(systems, all_systems, games, picture, frame_at, art, no_logo, wheel_screen,
+                                  stage_dir, verbose, overwrite, put_in_after, apply_changes):
+    """Make RocketLauncher launch screens from each game's own media.
+
+    While a game starts, RocketLauncher shows its fade screen, from the
+    pictures in Media\\Fade\\<wheel>\\<game>. This makes a game's two: its
+    Layer 1, the whole screen, a picture of the game blurred and darkened;
+    and its Layer 2 over it, see-through, with the game's wheel picture at
+    the top and its box and cartridge (Artwork3 and Artwork4) bottom left,
+    clear of RocketLauncher's loading bar in the middle. Layer 2 is named
+    the way the wheel's Fade_Layer_2_Prefix says.
+
+    \b
+    The picture: --picture, else the game's own Images\\Backgrounds picture,
+    else its still in Video, else a frame of its video (needs ffmpeg), else a
+    plain background. Games with a launch screen are left alone, and so are
+    clones without one, which show their parent's.
+    """
+    from . import clips, genmedia, launchscreen, titleart
+
+    config = _gen_config()
+    rl_dir = Path(config.rocketlauncher_dir) if config.rocketlauncher_dir else None
+    if rl_dir is None or not rl_dir.is_dir():
+        err_console.print("[red]Set rocketlauncher_dir first[/red] ([cyan]spindoctor config set "
+                          "rocketlauncher_dir ...[/cyan]): launch screens go in RocketLauncher's media.")
+        sys.exit(1)
+    try:
+        pictures = launchscreen.Pictures.from_option(picture)
+    except launchscreen.LaunchScreenError as exc:
+        err_console.print(f"[red]{escape(str(exc))}[/red]")
+        sys.exit(1)
+    slots = () if "none" in art else tuple(art or launchscreen.DEFAULT_ART)
+    states = _gen_states(config, systems, all_systems)
+    settings: dict = {}
+    jobs: list = []
+    for state in states:
+        if state.problem:
+            console.print(f"[yellow]{escape(state.system)}:[/yellow] {escape(state.problem)}")
+            continue
+        fade = settings[state.system] = launchscreen.fade_settings(rl_dir, state.system)
+        plan = genmedia.plan_launch_screens(state, fade, games=games, overwrite=overwrite,
+                                            wheel_screen=wheel_screen, pictures=pictures, art=slots,
+                                            logo=not no_logo)
+        jobs += plan.jobs
+        kinds: dict = {}
+        for job in plan.jobs:
+            if job.game is not None:
+                kinds[job.source.kind] = kinds.get(job.source.kind, 0) + 1
+        made = sum(kinds.values())
+        said = ", ".join(f"{n} {what}" for what, n in (
+            ("from your picture", kinds.get("yours", 0)), ("from a background picture", kinds.get("background", 0)),
+            ("from a still", kinds.get("still", 0)), ("from a video frame", kinds.get("video", 0)),
+            ("plain", kinds.get("", 0))) if n)
+        line = f"  {escape(state.system)}: {made} game(s)" + (f" ({said})" if said else "")
+        if plan.have:
+            line += f"; {plan.have} have their own"
+        if plan.from_parent:
+            line += f"; {plan.from_parent} clone(s) show their parent's"
+        if any(j.game is None for j in plan.jobs):
+            line += "; and the wheel's own screen"
+        elif plan.wheel_has:
+            line += "; the wheel has its own screen"
+        console.print(line)
+        console.print(f"    [dim]{escape(str(fade.fade_dir / state.system))}, Layer 2 named "
+                      f"\"{escape(fade.layer2)}\" (Fade_Layer_2_Prefix), {fade.size[0]}x{fade.size[1]}[/dim]")
+        for job in plan.jobs if verbose or (len(plan.jobs) <= 20 and not apply_changes) else ():
+            art_said = ", ".join(p.parent.name for p in job.art)
+            console.print(f"    {escape(job.title)}  [dim]{escape(job.source.note)}"
+                          + (f"; {escape(art_said)}" if art_said else "") + "[/dim]")
+    console.print(f"{len(jobs)} launch screen(s) to make.")
+    if not jobs:
+        return
+    if not apply_changes:
+        _print_dry_run(False, "No launch screens were made.")
+        return
+    tools = None
+    if any(j.source.kind == "video" for j in jobs):
+        try:
+            tools = clips.find_tools(config)
+        except clips.ClipError as exc:
+            err_console.print(f"[yellow]{escape(str(exc))}[/yellow] Screens from a video are left out: "
+                              "give them a picture with --picture.")
+    try:
+        titleart._need_pillow()
+        stage = genmedia.Stage.create(genmedia.stage_root(config, stage_dir or ""), "launch screens")
+    except (titleart.TitleArtError, OSError) as exc:
+        err_console.print(f"[red]{escape(str(exc))}[/red]")
+        sys.exit(1)
+    with _make_progress(count=True) as prog:
+        task = prog.add_task("Making launch screens…", total=len(jobs))
+        errors = genmedia.make_launch_screens(
+            stage, jobs, settings, tools=tools, frame_at=frame_at,
+            progress=lambda n, _total, title: prog.update(task, completed=n, description=escape(title[:40])))
+    stage.finish()
+    _gen_staged(stage, errors, config=config, put_in=put_in_after, overwrite=overwrite)
+
+
 @generate_media_group.command("remove")
 @_gen_wheel_options
 @click.option("--kind", "kinds", multiple=True, type=click.Choice(["clip", "picture", "drawn"]),
@@ -9073,7 +9418,8 @@ def generate_media_put_in(batch, systems, games, stage_dir, all_batches, overwri
     going = [p for p in plan if p.action != "skip"]
     skipped = [p for p in plan if p.action == "skip"]
     console.print(f"{escape(stage.name)}: {len(going)} file(s) to put in, {len(skipped)} left out.")
-    for p in going if verbose or (len(going) <= 20 and not apply_changes) else ():
+    listed = verbose or (len(going) <= 20 and not apply_changes)
+    for p in going if listed else ():
         note = f" [dim]({escape(p.why)})[/dim]" if p.why else (" [dim](replaces a placeholder)[/dim]"
                                                               if p.action == "replace" else "")
         console.print(f"  {escape(p.item.system)} > {escape(p.item.title)}  →  {escape(str(p.target))}{note}")
@@ -9082,6 +9428,7 @@ def generate_media_put_in(batch, systems, games, stage_dir, all_batches, overwri
     if not going:
         return
     if not apply_changes:
+        _gen_print_stills(going, names=not listed)
         _print_dry_run(False, "Nothing was copied.")
         return
     try:
@@ -9092,6 +9439,7 @@ def generate_media_put_in(batch, systems, games, stage_dir, all_batches, overwri
     console.print(f"[green]{len(result.imported)} file(s) put in.[/green]")
     for path, why in result.skipped:
         console.print(f"  [yellow]left out:[/yellow] {escape(path.name)}: {escape(why)}")
+    _gen_print_stills(going, result, names=not verbose)
     _print_import_videos(result)
     _print_record_error(result)
     if result.manifest_path:
@@ -9125,7 +9473,9 @@ def _gen_put_in_all(config, systems, games, stage_dir, verbose, apply_changes, o
     console.print(f"{total} file(s) to put in from {len(plans)} batch(es).")
     if not total:
         return
+    going = [p for _stage, plan in plans for p in plan if p.action != "skip"]
     if not apply_changes:
+        _gen_print_stills(going, names=not verbose)
         _print_dry_run(False, "Nothing was copied.")
         return
     try:
@@ -9137,6 +9487,7 @@ def _gen_put_in_all(config, systems, games, stage_dir, verbose, apply_changes, o
     console.print(f"[green]{len(result.imported)} file(s) put in.[/green]")
     for path, why in result.skipped:
         console.print(f"  [yellow]left out:[/yellow] {escape(path.name)}: {escape(why)}")
+    _gen_print_stills(going, result, names=not verbose)
     _print_import_videos(result)
     _print_record_error(result)
     if result.manifest_path:
@@ -9217,6 +9568,8 @@ def _gen_undo_games(systems, games, apply_changes) -> None:
             what = "taken out"
         if f.backup is not None and not f.later:
             what += ", and the file it replaced comes back"
+        if f.also_replaced and not f.later:
+            what += f", and {', '.join(p.name for p in f.also_replaced)} comes back"
         source = f" from {f.batch}" if f.batch else ""
         console.print(f"  {escape(f.system)} > {escape(f.title or f.game)}  {escape(str(f.dest))}  "
                       f"[dim](put in {escape(f.when + source)}: {escape(what)})[/dim]")
