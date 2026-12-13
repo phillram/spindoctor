@@ -24,7 +24,7 @@ from spindoctor.cli import cli
 from spindoctor.config import Config
 
 MAIN = "Main Menu"
-EXIT, START, DOWN = 0x1B, 0x0D, 0x28
+EXIT, START, DOWN, UP = 0x1B, 0x0D, 0x28, 0x26
 LEDBLINKY = '"D:\\Arcade\\LEDBlinky\\LEDBlinky.exe"'
 
 
@@ -253,8 +253,9 @@ class FakeHyperSpin:
 def _settings(**kw):
     # No Down past items with no video unless a test asks for it: the items
     # these tests give no video stand for videos whose length can't be read.
+    # No step back on the main menu either (test_toolkit_idle_tour_return.py).
     base = dict(console_minutes=0, games_per_console=2, main_menu_minutes=0, consoles_on_main_menu=2,
-                tour_max_minutes=0, skip=("Toolkit",), no_video_seconds=0)
+                tour_max_minutes=0, skip=("Toolkit",), no_video_seconds=0, return_spin_max=0)
     base.update(kw)
     return it.Settings(**base)
 
@@ -281,13 +282,15 @@ def _drive(tour, fake, seconds):
 
 def _assert_safe(fake, tour=None):
     """Exit only inside a console, Start only on the main menu on a console the
-    tour may open, Down anywhere, never with the exit menu open or during a
-    spin, every key held 80 ms."""
+    tour may open, Down anywhere, Up only on the main menu, never with the
+    exit menu open or during a spin, every key held 80 ms."""
     for p in fake.presses:
         assert not p.exit_menu and not p.spinning, p
         assert p.hold == 80, p
         if p.vk == EXIT:
             assert p.wheel != MAIN, p
+        elif p.vk == UP:
+            assert p.wheel == MAIN, p
         elif p.vk != DOWN:
             assert p.vk == START and p.wheel == MAIN, p
             if tour is not None:
@@ -395,11 +398,14 @@ def test_settings_default_without_a_file(tmp_path):
             s.tour_max_minutes, s.key_hold_ms, s.quiet_ms, s.end_margin_ms, s.no_video_seconds) == (
         5, 5, 5, 5, 0, 80, 1500, 1500, 8)
     assert s.skips("toolkit") and s.skips("Favorites ") and not s.skips("MAME")
-    assert s.summary().endswith("Down past items with no video after 8 s, and past repeated videos")
-    assert s._replace(skip_repeat_videos=False).summary().endswith("Down past items with no video after 8 s")
+    assert s.summary().endswith("Down past items with no video after 8 s, and past repeated videos after 8 s; "
+                                "back on the main menu, 2-4 steps within 5 s")
+    assert s._replace(skip_repeat_videos=False).summary().endswith(
+        "Down past items with no video after 8 s; back on the main menu, 2-4 steps within 5 s")
     assert "; no tour limit," in s.summary()
     assert "; tour limit 60 min," in s._replace(tour_max_minutes=60).summary()
-    assert s._replace(no_video_seconds=0).summary().endswith("no Down past items with no video")
+    assert s._replace(no_video_seconds=0).summary().endswith(
+        "no Down past items with no video; back on the main menu, 2-4 steps within 5 s")
 
 
 def test_the_settings_file_install_tools_writes_reads_back_as_the_defaults(tmp_path):
@@ -836,9 +842,26 @@ def test_a_down_that_shows_nothing_waits_for_hyperspins_next_spin(tmp_path):
     (fake.folder / "Media" / "Atari 2600" / "Video" / "Combat.png").write_bytes(b"\x89PNG")   # a still
     fake.ignore_keys = True
     _drive(tour, fake, 200)             # HyperSpin's own next spin: 300 s after Combat landed
-    assert [(p.vk, p.selection) for p in fake.presses] == [(DOWN, "Combat")]
-    assert "idle-tour:   Down on Combat showed nothing new within 3 s; waiting for HyperSpin's next spin" in lines
+    # Nothing within 1.5 s: Down once more (HyperSpin may have dropped it), then wait.
+    assert [(p.vk, p.selection) for p in fake.presses] == [(DOWN, "Combat"), (DOWN, "Combat")]
+    assert 1_500 <= _at(fake, 1) - _at(fake, 0) <= 1_800
+    assert "idle-tour:   Down on Combat showed nothing new (2 pressed); waiting for HyperSpin's next spin" in lines
     _assert_safe(fake, tour)
+
+
+def test_a_down_that_shows_nothing_isnt_pressed_again_once_something_is_logged(tmp_path):
+    tour, fake, lines = _no_video_tour(tmp_path, games_per_console=0)
+    _in_console(tour, fake, ["Combat"])
+    fake.ignore_keys = True
+    original = fake.press
+
+    def press(vk, hold_ms):
+        original(vk, hold_ms)
+        fake.at(500, lambda: fake.write(_call("8")))    # HyperSpin logs something, but no selection
+    fake.press = press
+    _drive(tour, fake, 60)
+    assert [(p.vk, p.selection) for p in fake.presses] == [(DOWN, "Combat")]
+    assert "idle-tour:   Down on Combat showed nothing new (1 pressed); waiting for HyperSpin's next spin" in lines
 
 
 def test_a_wheel_change_or_a_game_after_a_down_suspends_the_tour(tmp_path):
@@ -873,7 +896,7 @@ def test_a_down_logged_with_spin_lines_counts_once(tmp_path):
                      "idle-tour:   Atari 2600: game 2 is Adventure"]
 
 
-def test_a_pending_down_is_dropped_when_a_control_is_used_or_a_game_runs(tmp_path):
+def test_a_pending_down_is_dropped_when_a_control_is_used_and_kept_over_a_pause(tmp_path):
     for i, event in enumerate((
         lambda fake: fake.player(),
         lambda fake: fake.running.__setitem__("RocketLauncher.exe", [77]),
@@ -883,10 +906,14 @@ def test_a_pending_down_is_dropped_when_a_control_is_used_or_a_game_runs(tmp_pat
         fake.at(20_000, lambda fake=fake, event=event: event(fake))
         _drive(tour, fake, 60)          # Combat lands at 15 s; the Down would come at 23 s
         assert fake.presses == [], i
-        if i == 1:
-            del fake.running["RocketLauncher.exe"]
-            _drive(tour, fake, 60)      # back: nothing until a new idle spin lands
-            assert fake.presses == []
+    # A control used: nothing until a new idle spin lands.  A game started by
+    # another program, with nobody touching: the Down comes as soon as it ends.
+    assert "idle-tour: paused: a game is running (RocketLauncher)" in lines
+    del fake.running["RocketLauncher.exe"]
+    _drive(tour, fake, 2)
+    assert [(p.vk, p.selection) for p in fake.presses] == [(DOWN, "Combat")]
+    assert 60_000 <= _at(fake) <= 61_000
+    assert "idle-tour: going on in Atari 2600: 1 game so far (0 idle spins landed during the pause)" in lines
 
 
 def test_no_video_seconds_under_2_waits_2_seconds(tmp_path):

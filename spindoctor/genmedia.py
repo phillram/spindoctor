@@ -24,6 +24,10 @@ lands in a staging folder of its own with a ``review.html`` to look at;
 :func:`put_in` then fills only the places that are still empty, through
 ``media-scan``'s import, so its undo manifest covers it.
 
+RocketLauncher's launch screens (its fade layers, :mod:`spindoctor.launchscreen`)
+are staged the same way, under ``RocketLauncher\\Fade``, and put into
+RocketLauncher's own ``Media\\Fade`` folder.
+
 Works without internet: no scraper, artwork service or AI is involved.
 Recording games is :mod:`spindoctor.gamecapture`; drawing is
 :mod:`spindoctor.titleart`.
@@ -41,7 +45,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
-from . import clips, mediafiles, placeholders, titleart
+from . import clips, launchscreen, mediafiles, placeholders, titleart
 from ._undo import checkpoint
 from ._utils import atomic_write_bytes, is_within, unique_path, win_safe_stem
 from .config import CONFIG_DIR, Config
@@ -63,6 +67,10 @@ NO_SCREENSHOT_TEXT = "No screenshot found"
 
 #: What a staged file is.  The first three stand in for missing media.
 STANDIN_KINDS = ("drawn", "clip", "picture")
+
+#: ``StageItem.media`` of a layer of a RocketLauncher launch screen, and its kind.
+LAUNCH = "launch"
+LAUNCH_KIND = "made"
 
 
 class GenMediaError(ValueError):
@@ -86,6 +94,9 @@ class GameState:
     #: "wheel" / "video": ``(file name, what it holds)`` of the file there that
     #: holds no picture or video ("broken": an empty file, a scraper's NOMEDIA text).
     broken: dict[str, tuple[str, str]] = field(default_factory=dict)
+    #: ``video == "still"``: the file names of its stills in the video place
+    #: (``<game>.png``, not stand-ins), which a video put in with --overwrite replaces.
+    stills: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -220,6 +231,7 @@ def wheel_state(config: Config, system: str) -> WheelState:
             game.video = "broken"
         elif real(stills.get(low)):
             game.video = "still"
+            game.stills = sorted(p.name for p in stills[low] if not index.is_placeholder(p) and look(p).counts)
         elif bad:
             game.video = "broken"
         elif parent_videos and is_clone and (real(videos.get(media_stem(clone).lower()))
@@ -559,8 +571,8 @@ class StageItem:
     system: str
     game: str
     title: str
-    media: str          # "wheel", "video" or "still"
-    kind: str           # "drawn", "copied", "recorded", "clip" or "picture"
+    media: str          # "wheel", "video", "still" or "launch" (a launch screen layer)
+    kind: str           # "drawn", "copied", "recorded", "clip", "picture" or "made"
     file: str           # below the staging folder, with / separators
     note: str = ""
 
@@ -610,6 +622,14 @@ class Stage:
         parts = ("Images", "Wheel") if media == "wheel" else ("Video",)
         rel = "/".join(("Media", system) + parts + (stem + ext,))
         return StageItem(system, game, title, media, kind, rel, note)
+
+    def new_launch_item(self, system: str, game: str, title: str, folder: str, file_name: str,
+                        note: str = "") -> StageItem:
+        """A launch screen layer, staged as ``RocketLauncher/Fade/<system>/<folder>/<file_name>``:
+        laid out like RocketLauncher's media folder, and as deep as the media
+        files (:class:`_StagedTitles` finds the batch from it)."""
+        rel = "/".join(("RocketLauncher", "Fade", system, folder, file_name))
+        return StageItem(system, game, title, LAUNCH, LAUNCH_KIND, rel, note)
 
     def add(self, item: StageItem, *, data: Optional[bytes] = None, source: Optional[Path] = None) -> Path:
         """Write *item*'s file (unless it is there already) and remember it."""
@@ -691,6 +711,8 @@ h1{font-size:22px}h2{font-size:18px;margin-top:32px}
  display:flex;align-items:center;justify-content:center;min-height:120px}
 img,video{max-width:100%;max-height:240px;display:block}
 .name{font-weight:600;margin-top:8px;overflow-wrap:anywhere}.note{color:#9aa;font-size:13px}
+.wide{width:480px}.screen{position:relative;width:100%;aspect-ratio:16/9;min-height:0}
+.screen img{position:absolute;left:0;top:0;width:100%;height:100%;max-height:none}
 """
 
 
@@ -709,7 +731,15 @@ def render_review(stage: Stage) -> str:
              "don't want from this folder, then use <b>Put in</b>.</p>"]
     for system, items in by_system.items():
         parts += ["<h2>", html.escape(system), f" ({len(items)})</h2><div class=grid>"]
+        screens: dict[str, list[StageItem]] = {}
         for item in items:
+            if item.media == LAUNCH:
+                folder = item.file.rsplit("/", 1)[0]
+                if folder not in screens:
+                    screens[folder] = []
+                    parts.append(("launch", folder))     # placeholder, filled below
+                screens[folder].append(item)
+                continue
             src = html.escape(quote(item.file), quote=True)
             ext = os.path.splitext(item.file)[1].lower()
             if ext == ".mp4":
@@ -725,7 +755,23 @@ def render_review(stage: Stage) -> str:
                       html.escape(item.title or item.game), "</div><div class=note>",
                       html.escape(f"{item.game} · {note}"), "</div></div>"]
         parts.append("</div>")
+        parts = [_review_screen(screens[p[1]]) if isinstance(p, tuple) else p for p in parts]
     return "".join(parts)
+
+
+def _review_screen(items: list[StageItem]) -> str:
+    """One card for a launch screen: its Layer 1 with the other layers over
+    it, as RocketLauncher shows them (without its own "Now loading" bar)."""
+    from urllib.parse import quote
+
+    items = sorted(items, key=lambda i: not i.file.rsplit("/", 1)[-1].lower().startswith(
+        launchscreen.LAYER_1.lower() + "."))
+    layers = "".join(f'<img loading=lazy src="{html.escape(quote(i.file), quote=True)}" alt="">' for i in items)
+    first = items[0]
+    notes = "; ".join(i.note for i in items if i.note)
+    return ("<div class='card wide'><div class='pic screen'>" + layers + "</div><div class=name>"
+            + html.escape(first.title or first.game) + "</div><div class=note>"
+            + html.escape(f"{first.game} · launch screen" + (f"; {notes}" if notes else "")) + "</div></div>")
 
 
 # ─── making pictures and placeholders ─────────────────────────────────────────
@@ -965,6 +1011,191 @@ def make_menu_video(stage: Stage, job: MenuVideoJob, *, tools, seconds: float = 
     return item
 
 
+# ─── launch screens ───────────────────────────────────────────────────────────
+
+@dataclass
+class LaunchJob:
+    """One RocketLauncher launch screen to make (:mod:`spindoctor.launchscreen`):
+    a game's, or the wheel's own when *game* is None."""
+    system: str
+    folder: str                         # its folder under Fade\<system>: the game's name, or _Default
+    game: Optional[GameState] = None
+    source: launchscreen.Source = field(default_factory=launchscreen.Source)
+    logo: Optional[Path] = None         # the game's wheel picture, or the wheel's Main Menu logo
+    art: list[Path] = field(default_factory=list)
+
+    @property
+    def name(self) -> str:
+        return self.game.name if self.game is not None else launchscreen.WHEEL_SCREEN
+
+    @property
+    def title(self) -> str:
+        return self.game.title if self.game is not None else f"{self.system} (the wheel's own screen)"
+
+
+@dataclass
+class LaunchPlan:
+    """The launch screens one wheel gets, and the games left out."""
+    jobs: list[LaunchJob] = field(default_factory=list)
+    have: int = 0               # games with a launch screen of their own
+    from_parent: int = 0        # clones without one, which show their parent's
+    hidden: int = 0             # games the wheel hides, which can't be started from it
+    wheel_has: bool = False     # the wheel has a screen of its own
+
+
+@dataclass
+class _WheelPictures:
+    """A wheel's pictures and videos a launch screen can come from, each
+    folder listed once (:func:`_files`, by lower-case name)."""
+    backgrounds: dict[str, Path]
+    stills: dict[str, list[Path]]
+    videos: dict[str, list[Path]]
+    index: placeholders.PlaceholderIndex = field(default_factory=placeholders.PlaceholderIndex)
+
+    def own(self, paths: list[Path], exts: tuple[str, ...], known: bool) -> Optional[Path]:
+        """The first of *paths* (in *exts*' order) that isn't a placeholder
+        and holds a picture or video.  When :func:`wheel_state` found one
+        among them (*known*) and there is only one, that is it, unread."""
+        paths = sorted(paths, key=lambda p: exts.index(p.suffix.lower()) if p.suffix.lower() in exts else len(exts))
+        if known and len(paths) == 1:
+            return paths[0]
+        for path in paths:
+            if not self.index.is_placeholder(path) and mediafiles.check_file(path).counts:
+                return path
+        return None
+
+
+def launch_source(state: WheelState, game: GameState, pictures: launchscreen.Pictures,
+                  found: _WheelPictures) -> launchscreen.Source:
+    """Where *game*'s background comes from: your picture (``--picture``),
+    else its own background picture (``Images\\Backgrounds``), else its still
+    in the video folder, else a frame of its video (not a placeholder, nor a
+    parent's), else none."""
+    yours = pictures.find(game.stem, game.name, game.title)
+    if yours is not None:
+        return launchscreen.Source("yours", yours, f"from your picture {yours.name}")
+    low = game.stem.lower()
+    picture = found.backgrounds.get(low)
+    if picture is not None and mediafiles.check_file(picture).counts:
+        return launchscreen.Source("background", picture, f"from its background picture {picture.name}")
+    if state.video_problem or game.video not in ("yes", "still"):     # neither its own video nor still is there
+        return launchscreen.Source()
+    still = found.own(found.stills.get(low, []), STILL_EXTS, game.video == "still")
+    if still is not None:
+        return launchscreen.Source("still", still, f"from its still {still.name}")
+    video = found.own(found.videos.get(low, []), _HS_VIDEO_EXTS, game.video == "yes")
+    if video is not None:
+        return launchscreen.Source("video", video, f"from its video {video.name}")
+    return launchscreen.Source()
+
+
+def plan_launch_screens(state: WheelState, fade: launchscreen.FadeSettings, *, games: Iterable[str] = (),
+                        overwrite: bool = False, wheel_screen: bool = True,
+                        pictures: Optional[launchscreen.Pictures] = None,
+                        art: Iterable[str] = launchscreen.DEFAULT_ART, logo: bool = True) -> LaunchPlan:
+    """The launch screens *state*'s wheel gets.
+
+    A game gets one when its folder under ``Fade\\<System>`` has no Layer 1
+    picture (any, with *overwrite*), it isn't hidden, and it isn't a clone
+    that shows its parent's: RocketLauncher takes a clone's layers from its
+    parent's folder, when its own has none.  The wheel's own screen
+    (``_Default``) is planned with *wheel_screen* when no games are named and
+    the wheel has none (in ``_Default\\Horizontal``, which comes first, or
+    ``_Default``).  *art* names the theme slots whose pictures go bottom left,
+    and *logo* whether the game's wheel picture goes at the top."""
+    plan = LaunchPlan()
+    if state.problem:
+        return plan
+    games = list(games)
+    pictures = pictures or launchscreen.Pictures()
+    folders = launchscreen.FadeFolders(fade, state.system)
+    images = state.wheel_dir.parent
+    no_videos = bool(state.video_problem)
+    found = _WheelPictures(launchscreen.picture_index(images / "Backgrounds"),
+                           {} if no_videos else _files(state.video_dir, STILL_EXTS),
+                           {} if no_videos else _files(state.video_dir, _HS_VIDEO_EXTS))
+    slots = [(slot, launchscreen.picture_index(images / slot)) for slot in art]
+    wheel_art = _files(state.wheel_dir, (".png",))
+    picked = matching(state.games, games)
+
+    def own(name: str) -> bool:
+        return bool(folders.layers(media_stem(name)))
+
+    making: dict[str, GameState] = {}
+    for game in picked:
+        if game.hidden:
+            plan.hidden += 1
+        elif own(game.name) and not overwrite:
+            plan.have += 1
+        else:
+            making[game.name.lower()] = game
+    for game in list(making.values()):
+        parent = game.clone_of
+        if parent and not own(game.name) and (own(parent) or parent.lower() in making):
+            plan.from_parent += 1
+            continue
+        logo_file = None
+        if logo and game.wheel in ("yes", "drawn"):
+            logo_file = next(iter(wheel_art.get(game.stem.lower(), [])), None)
+        plan.jobs.append(LaunchJob(
+            state.system, media_stem(game.name), game, launch_source(state, game, pictures, found),
+            logo_file, [found[game.stem.lower()] for _slot, found in slots if game.stem.lower() in found]))
+    if wheel_screen and not games:
+        if folders.wheel_screen() and not overwrite:
+            plan.wheel_has = True
+        else:
+            yours = pictures.find(state.system, launchscreen.WHEEL_SCREEN)
+            source = (launchscreen.Source("yours", yours, f"from your picture {yours.name}") if yours
+                      else launchscreen.Source(note="plain background"))
+            menu_logo = images.parent.parent / MAIN_MENU / "Images" / "Wheel" / f"{media_stem(state.system)}.png"
+            plan.jobs.append(LaunchJob(state.system, launchscreen.WHEEL_SCREEN, None, source,
+                                       menu_logo if logo and menu_logo.is_file() else None))
+    return plan
+
+
+def make_launch_screens(stage: Stage, jobs: list[LaunchJob], settings: dict[str, launchscreen.FadeSettings], *,
+                        tools=None, frame_at: Optional[float] = None,
+                        progress: Optional[Progress] = None) -> list[str]:
+    """Stage each job's Layer 1 (``Layer 1.jpg``) and Layer 2 (named with
+    the wheel's ``Fade_Layer_2_Prefix``, from *settings*), at the wheel's fade
+    base resolution; returns what went wrong.  A game's background from its
+    video needs *tools* (:func:`clips.find_tools`): the frame *frame_at*
+    seconds in, else the liveliest of a few."""
+    errors: list[str] = []
+    for n, job in enumerate(jobs, 1):
+        if progress is not None:
+            progress(n, len(jobs), job.title)
+        fade = settings[job.system]
+        dims = tuple(fade.size)
+        try:
+            note = job.source.note
+            if job.source.kind == "video":
+                if tools is None:
+                    raise clips.ClipError("its background comes from its video, which needs ffmpeg")
+                frame, at = launchscreen.video_frame(tools, job.source.path, stage.folder, frame_at)
+                layer1 = launchscreen.background(frame, dims)
+                note += f", {at:g} s in"
+            elif job.source.path is not None:
+                layer1 = launchscreen.background(launchscreen.open_picture(job.source.path), dims)
+            else:
+                layer1 = launchscreen.plain_background(dims)
+            shows = (["its Main Menu logo" if job.game is None else "its wheel picture"] if job.logo else []) + [
+                p.parent.name for p in job.art]
+            layer2 = launchscreen.foreground(
+                dims, launchscreen.open_picture(job.logo) if job.logo else None,
+                [launchscreen.open_picture(p) for p in job.art], wheel=job.game is None)
+            data1, data2 = launchscreen.jpeg(layer1), launchscreen.png(layer2)
+        except (OSError, ValueError, RuntimeError) as exc:     # ClipError and TitleArtError are RuntimeErrors
+            errors.append(f"{job.system} > {job.name}: {exc}")
+            continue
+        stage.add(stage.new_launch_item(job.system, job.name, job.title, job.folder,
+                                        launchscreen.LAYER_1 + ".jpg", note), data=data1)
+        stage.add(stage.new_launch_item(job.system, job.name, job.title, job.folder, fade.layer2 + ".png",
+                                        ", ".join(shows) if shows else "nothing over the background"),
+                  data=data2)
+    return errors
+
+
 # ─── putting it in ────────────────────────────────────────────────────────────
 
 @dataclass
@@ -974,6 +1205,10 @@ class PutIn:
     target: Path
     action: str         # "new", "replace" (a stand-in, or the Frontend clip) or "skip"
     why: str = ""
+    #: A video for a game that has a still in the video place: that still
+    #: (:attr:`GameState.stills`).  With "replace" (--overwrite) it goes once
+    #: the video is in, kept for undo; with "new" it stays beside the video.
+    stills: list[Path] = field(default_factory=list)
 
 
 def plan_put_in(config: Config, stage: Stage, *, systems: Iterable[str] = (),
@@ -984,6 +1219,7 @@ def plan_put_in(config: Config, stage: Stage, *, systems: Iterable[str] = (),
     patterns = [p.strip().lower() for p in games if p.strip()]
     states: dict[str, WheelState] = {}
     by_name: dict[str, dict[str, GameState]] = {}
+    fades: dict[str, Optional[launchscreen.FadeSettings]] = {}
     out: list[PutIn] = []
     for item in stage.items:
         if wanted and item.system.lower() not in wanted:
@@ -993,7 +1229,7 @@ def plan_put_in(config: Config, stage: Stage, *, systems: Iterable[str] = (),
             continue
         source = stage.target(item)
         if not source.is_file():
-            out.append(PutIn(item, source, Path(), "skip", "removed from the staging folder"))
+            out.append(PutIn(item, source, Path(), "skip", _REMOVED))
             continue
         if item.system == FRONTEND:
             target = config.media_dir / FRONTEND / "Video" / source.name
@@ -1003,8 +1239,83 @@ def plan_put_in(config: Config, stage: Stage, *, systems: Iterable[str] = (),
         if item.system not in states:
             states[item.system] = wheel_state(config, item.system)
             by_name[item.system] = {g.name: g for g in states[item.system].games}
+        if item.media == LAUNCH:
+            if item.system not in fades:
+                fades[item.system] = launch_fade(config, item.system)
+            out.append(_place_launch(fades[item.system], states[item.system],
+                                     by_name[item.system].get(item.game), item, source, overwrite))
+            continue
         out.append(_place(states[item.system], by_name[item.system].get(item.game), item, source, overwrite))
+    _whole_screens(out)
     return out
+
+
+_REMOVED = "removed from the staging folder"
+
+
+def _whole_screens(plan: list[PutIn]) -> None:
+    """A launch screen goes in whole: when one of a game's layers is left
+    out (its own Layer 1 stays, say), so are the others, or the batch's
+    Layer 2 would go over the game's own background.  A layer deleted from
+    the staging folder doesn't hold the others back."""
+    screens: dict[tuple[str, str], list[PutIn]] = {}
+    for p in plan:
+        if p.item.media == LAUNCH:
+            screens.setdefault((p.item.system.lower(), p.item.file.rsplit("/", 1)[0].lower()), []).append(p)
+    for layers in screens.values():
+        held = next((p for p in layers if p.action == "skip" and p.why != _REMOVED), None)
+        for p in layers if held is not None else ():
+            if p.action != "skip":
+                p.action, p.why = "skip", f"its screen goes in whole, and {Path(held.item.file).name} can't: {held.why}"
+
+
+def launch_fade(config: Config, system: str) -> Optional[launchscreen.FadeSettings]:
+    """*system*'s :class:`~spindoctor.launchscreen.FadeSettings`, or None
+    without a RocketLauncher folder."""
+    rl_dir = Path(config.rocketlauncher_dir) if config.rocketlauncher_dir else None
+    if rl_dir is None or not rl_dir.is_dir():
+        return None
+    return launchscreen.fade_settings(rl_dir, system)
+
+
+def _place_launch(fade: Optional[launchscreen.FadeSettings], state: WheelState, game: Optional[GameState],
+                  item: StageItem, source: Path, overwrite: bool = False) -> PutIn:
+    """Where a launch screen layer goes in RocketLauncher's ``Media\\Fade``,
+    and whether it may: only where RocketLauncher finds no picture of that
+    layer yet; with *overwrite*, also over the one picture of the same name
+    (kept for undo).  Another name or several pictures there would leave
+    RocketLauncher picking one at random, so those must go by hand."""
+    folder = item.file.split("/")[-2]
+
+    def skip(why: str) -> PutIn:
+        return PutIn(item, source, target, "skip", why)
+
+    if fade is None:
+        target = Path()
+        return skip("rocketlauncher_dir isn't set or doesn't exist (spindoctor config set rocketlauncher_dir ...)")
+    target = fade.folder(item.system, folder) / source.name
+    layer = source.stem
+    if layer.lower() not in (launchscreen.LAYER_1.lower(), fade.layer2.lower()):
+        return skip(f"RocketLauncher looks for Layer 2 as {fade.layer2}* now (Fade_Layer_2_Prefix), "
+                    f"not {layer}: make it again")
+    if item.game == launchscreen.WHEEL_SCREEN:
+        first = launchscreen.layer_files(fade.folder(item.system, folder) / "Horizontal", layer)
+        if first:
+            return skip(f"RocketLauncher shows {first[0].name} in {folder}\\Horizontal first")
+    elif state.problem:
+        return skip(state.problem)
+    elif game is None:
+        return skip("the game isn't on the wheel any more")
+    there = launchscreen.layer_files(target.parent, layer)
+    if not there:
+        return PutIn(item, source, target, "new")
+    names = ", ".join(p.name for p in there)
+    if overwrite and len(there) == 1 and there[0].name.lower() == target.name.lower():
+        return PutIn(item, source, target, "replace", f"replaces its {there[0].name} (kept for undo)")
+    if overwrite:
+        return skip(f"it has {names}, another name or more than one: RocketLauncher would pick one at "
+                    "random, so replace it by hand")
+    return skip(f"it has a {layer} picture of its own ({names})")
 
 
 # Placeholders stand in for nothing; they never replace media, even with --overwrite.
@@ -1062,6 +1373,19 @@ def _place(state: WheelState, game: Optional[GameState], item: StageItem, source
         return skip("it has a video now" if game.video == "yes" else "it has a still picture now")
     if standin and game.video in ("still", "parent"):
         return skip("it has a still picture now" if game.video == "still" else "it plays its parent's video")
+    if game.video == "still" and item.media == "video" and game.stills:
+        # A video for a game that has a still: two files in one place.  With
+        # --overwrite the video replaces the still, as it would real media
+        # under its own name; without, the still stays, and the plan says so.
+        stills = [state.video_dir / name for name in game.stills]
+        names = " and ".join(game.stills)
+        one = len(stills) == 1
+        if replace_real:
+            return PutIn(item, source, target, "replace",
+                         f"replaces its {'still' if one else 'stills'} {names} (kept for undo)", stills)
+        return PutIn(item, source, target, "new",
+                     f"its {'still' if one else 'stills'} {names} {'stays' if one else 'stay'} beside it "
+                     f"(--overwrite replaces {'it' if one else 'them'})", stills)
     if game.video == "placeholder" and standin and _newer_there(source, target):
         return skip("a newer placeholder is there")
     return PutIn(item, source, target, "replace" if game.video == "placeholder" else "new")
@@ -1078,8 +1402,10 @@ def _newer_there(source: Path, target: Path) -> bool:
 
 
 def _slot(item: StageItem) -> tuple[str, str, str]:
-    """The place in HyperSpin a staged file fills: the wheel picture, or the
-    video (a still plays in the video's place)."""
+    """The place a staged file fills: the wheel picture, the video (a still
+    plays in the video's place), or one layer of a launch screen."""
+    if item.media == LAUNCH:
+        return item.system.lower(), item.game.lower(), "launch:" + item.file.rsplit("/", 1)[-1].lower()
     return item.system.lower(), item.game.lower(), "wheel" if item.media == "wheel" else "video"
 
 
@@ -1155,13 +1481,16 @@ def put_in_many(config: Config, plans: list[tuple[Stage, list[PutIn]]], *, manif
                 continue
             frontend = frontend or p.item.system == FRONTEND
             by_target[p.target] = (stage, p)
+            kind = p.item.media if p.item.media in ("wheel", LAUNCH) else "video"
             report.matched.append(ScanMatch(
-                local=LocalMediaFile(p.source, "wheel" if p.item.media == "wheel" else "video"),
-                system=p.item.system, game_name=p.item.game, score=1.0, target_path=p.target, bucket="matched"))
+                local=LocalMediaFile(p.source, kind),
+                system=p.item.system, game_name=p.item.game, score=1.0, target_path=p.target, bucket="matched",
+                also_replaces=tuple(p.stills) if p.action == "replace" else ()))
     # Only HyperSpin's own clip may replace a file that isn't a stand-in.
     if frontend and len(report.matched) > 1:
         raise GenMediaError("HyperSpin's own No Video clip is put in by itself.")
-    # With *overwrite* the plan's replacements of real media go ahead: import_media backs each up for undo.
+    # With *overwrite* the plan's replacements of real media go ahead (a still
+    # a video replaces too): import_media backs each up for undo.
     result = import_media(report, config, action="copy", overwrite=frontend or overwrite, manifest_dir=manifest_dir,
                           label=label)
     marks: dict[Path, list[placeholders.Placeholder]] = {}
@@ -1174,7 +1503,7 @@ def put_in_many(config: Config, plans: list[tuple[Stage, list[PutIn]]], *, manif
             continue
         if item.kind in STANDIN_KINDS:
             marks.setdefault(target.parent, []).append(placeholders.describe(target, item.kind, item.game))
-        if item.media != "wheel":
+        if item.media in ("video", "still"):
             # A stand-in under another extension (a .png beside the .mp4 that
             # came in) goes: HyperSpin could go on showing it.
             placeholders.remove(target.parent, ("clip", "picture"), [item.game], keep=[target])
@@ -1250,7 +1579,7 @@ def gone_files(data: dict) -> list[tuple[Path, bool]]:
             continue
         dest = Path(entry["dest"])
         if entry.get("action", "copy") in ("copy", "link") and not (dest.exists() or dest.is_symlink()):
-            out.append((dest, bool(entry.get("backup"))))
+            out.append((dest, bool(entry.get("backup") or entry.get("also_replaced"))))
     return out
 
 
@@ -1283,6 +1612,12 @@ class PutInFile:
     def backup(self) -> Optional[Path]:
         """The file it replaced, kept for undo."""
         return Path(self.entry["backup"]) if self.entry.get("backup") else None
+
+    @property
+    def also_replaced(self) -> list[Path]:
+        """The files of another name it replaced (a still a video replaced),
+        which undo puts back too."""
+        return [Path(e["path"]) for e in self.entry.get("also_replaced") or () if isinstance(e, dict) and e.get("path")]
 
     @property
     def gone(self) -> bool:
@@ -1428,6 +1763,7 @@ def undo_put_in_files(files: Iterable[PutInFile]) -> dict:
         summary["reverted"] += len(done)
         summary["gone"] += [Path(e["dest"]) for e in done if e["dest"] in gone]
         summary["restored"] += [Path(e["dest"]) for e in done if e.get("backup")]
+        summary["restored"] += [Path(r["path"]) for e in done for r in e.get("also_replaced") or ()]
         out = {e["dest"] for e in done}
         data["imports"] = [e for e in data.get("imports") or [] if not (isinstance(e, dict) and e.get("dest") in out)]
         data["pending"] = [d for d in data.get("pending") or [] if d not in out]
@@ -1442,11 +1778,12 @@ def undo_put_in_files(files: Iterable[PutInFile]) -> dict:
             summary["errors"].append(f"Couldn't update the undo record {manifest.name}: {exc}")
             continue
         for entry in done:
-            if entry.get("backup"):
-                try:
-                    Path(entry["backup"]).unlink()
-                except OSError:
-                    pass
+            for backup in [entry.get("backup")] + [r.get("backup") for r in entry.get("also_replaced") or ()]:
+                if backup:
+                    try:
+                        Path(backup).unlink()
+                    except OSError:
+                        pass
         backup_dir = manifest.with_suffix(".files")
         if not data["imports"] and backup_dir.is_dir():
             shutil.rmtree(backup_dir, ignore_errors=True)

@@ -265,6 +265,7 @@ Make the wheel pictures, videos and screenshots a wheel is missing.
 Options: `--help`.
 
 - `generate-media fonts`: List the fonts installed on this PC, by the name --font takes. Options: `--find`, `--help`.
+- `generate-media launch-screens`: Make RocketLauncher launch screens from each game's own media. Options: `--system/-s`, `--all`, `--game/-g`, `--picture`, `--frame`, `--art`, `--no-logo`, `--wheel-screen/--no-wheel-screen`, `--stage-dir`, `--verbose/-v`, `--overwrite`, `--put-in`, `--apply`, `--help`.
 - `generate-media list`: Show what each wheel is missing, judged the way HyperSpin looks for it. Options: `--system/-s`, `--all`, `--game/-g`, `--details`, `--json`, `--csv`, `--help`.
 - `generate-media menu-video`: Make a wheel's Main Menu video from its own game videos. Options: `--system/-s`, `--all`, `--game/-g`, `--count`, `--seconds`, `--from`, `--size`, `--stage-dir`, `--overwrite`, `--put-in`, `--apply`, `--help`.
 - `generate-media placeholders`: Make "No video found" placeholders for games with no video and no still. Options: `--system/-s`, `--all`, `--game/-g`, `--no-video-clip`, `--kind`, `--background`, `--text`, `--show-hidden`, `--redo`, `--stage-dir`, `--verbose/-v`, `--put-in`, `--apply`, `--help`.
@@ -519,7 +520,7 @@ Options: `--system/-s`, `--all`, `--format`, `--output/-o`, `--no-media`, `--no-
 
 Destructively reset cabinet data. Requires --apply.
 
-Options: `--favorites`, `--stats`, `--hs-favorites`, `--backup-dir`, `--apply`, `--help`.
+Options: `--favorites`, `--stats`, `--hs-favorites`, `--backup-dir`, `--system/-s`, `--game/-g`, `--keep-game`, `--apply`, `--help`.
 
 
 ## `scrub-restore`
@@ -608,7 +609,7 @@ Options: `--help`.
 
 - `toolkit exit-to-windows`: Close HyperSpin and go to the Windows desktop, after a countdown. Options: `--seconds`, `--help`.
 - `toolkit idle-tour`: Make HyperSpin's idle mode visit random consoles. Options: `--settings`, `--self-test`, `--help`.
-- `toolkit idle-tour-settings`: Show or change the idle tour's settings. Options: `--settings`, `--enabled/--disabled`, `--games-per-console`, `--console-minutes`, `--consoles-on-main-menu`, `--main-menu-minutes`, `--tour-max-minutes`, `--no-video-seconds`, `--skip-repeat-videos/--play-repeat-videos`, `--skip`, `--help`.
+- `toolkit idle-tour-settings`: Show or change the idle tour's settings. Options: `--settings`, `--enabled/--disabled`, `--games-per-console`, `--console-minutes`, `--consoles-on-main-menu`, `--main-menu-minutes`, `--tour-max-minutes`, `--no-video-seconds`, `--skip-repeat-videos/--play-repeat-videos`, `--repeat-seconds`, `--return-spin-min`, `--return-spin-max`, `--return-spin-ms`, `--skip`, `--help`.
 - `toolkit reset-button-lights`: Stop Ultimarc PAC-LED64 boards flashing on their own. Options: `--dll`, `--no-note`, `--help`.
 - `toolkit restart`: Close HyperSpin, then restart Windows, after a countdown. Options: `--seconds`, `--help`.
 - `toolkit set-resolution`: Put Windows back to HyperSpin's resolution. Options: `--width`, `--height`, `--no-note`, `--help`.

@@ -210,7 +210,7 @@ def test_a_long_tour_with_one_clip_under_many_names_only_ever_presses_safely(tmp
 
 def test_the_setting_is_read_and_changed_like_the_others(tmp_path):
     assert it.Settings().skip_repeat_videos is True
-    assert it.Settings().summary().endswith(", and past repeated videos")
+    assert ", and past repeated videos after 8 s;" in it.Settings().summary()
     path = tmp_path / it.SETTINGS_FILE
     path.write_bytes(it.DEFAULT_SETTINGS_TEXT.encode("utf-8"))
     assert b"\r\nSkipRepeatVideos=1\r\n" in path.read_bytes() and it.read_settings(path).skip_repeat_videos
