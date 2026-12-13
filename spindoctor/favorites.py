@@ -25,7 +25,7 @@ import re
 import sys
 import warnings
 from collections import defaultdict
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable, Optional
@@ -562,6 +562,7 @@ def _write_synthetic_wheel(
     verbose: bool,
     preserve_order: bool = False,
     src_cache: Optional[dict[str, Optional[HyperspinDatabase]]] = None,
+    output_dir: Optional[Path] = None,
 ) -> Any:
     """Write a validated wheel, preserving each caller's ordering policy.
 
@@ -569,7 +570,16 @@ def _write_synthetic_wheel(
     launcher files are written before orphan cleanup so failures do not remove
     files before their replacements are ready. Dry-run and source filtering
     remain with the public builders.
+
+    With *output_dir* the wheel is staged there, laid out like the HyperSpin
+    folder: the source databases and media are still read from
+    ``config.hyperspin_dir``, nothing is written there, and no launcher is
+    written (they live in the RocketLauncher folder). The HyperSpin settings
+    INI and the bundled system assets are staged only where the live wheel
+    lacks them, so copying the staged folder in never replaces a live file.
     """
+    # Where the wheel is written; *config* stays the source of every read.
+    out_cfg = replace(config, hyperspin_dir=str(output_dir)) if output_dir else config
     target_names = _resolve_target_names(entries)
     summary.entries = len(target_names)
     n = len(target_names)
@@ -581,7 +591,7 @@ def _write_synthetic_wheel(
 
     # ── 1. Database XML ──────────────────────────────────────────────────────
     print(f"[{target_system}] writing database…", flush=True)
-    db_path = config.databases_dir / target_system / f"{target_system}.xml"
+    db_path = out_cfg.databases_dir / target_system / f"{target_system}.xml"
     db = HyperspinDatabase(target_system, db_path, preserve_order=preserve_order)
     db.load()
     existing_targets = set(target_names.values())
@@ -618,7 +628,7 @@ def _write_synthetic_wheel(
         )
         db.upsert_game(merged)
     summary.db_path = db.save(backup=False)
-    mark_synthetic(config, target_system)
+    mark_synthetic(out_cfg, target_system)
     print(
         f"[{target_system}] database done — {n} game(s), "
         f"{summary.pruned} pruned.",
@@ -653,6 +663,7 @@ def _write_synthetic_wheel(
                 video_dir_override=video_override,
                 refresh=True,
                 source_index=source_index,
+                target_media_root=out_cfg.media_dir,
             )
             result = apply_plan(plan, mode=media_mode,
                                log_fn=print if verbose else None)
@@ -670,13 +681,13 @@ def _write_synthetic_wheel(
 
         # Drop orphan media AFTER writing so a write failure doesn't
         # permanently delete files that should still exist.
-        _target_media = config.media_dir / target_system
+        _target_media = out_cfg.media_dir / target_system
         summary.media_errors.extend(prune_mirrored_media(_target_media, seen_targets))
 
         print(f"[{target_system}] media done.", flush=True)
 
     # ── 3. Per-game PCLauncher INIs ──────────────────────────────────────────
-    if not skip_launchers and config.rocketlauncher_dir:
+    if not skip_launchers and not output_dir and config.rocketlauncher_dir:
         rl_dir = Path(config.rocketlauncher_dir)
         print(f"[{target_system}] writing {n} PCLauncher INI(s)…", flush=True)
         # Write new INIs FIRST (same write-before-delete ordering as media above).
@@ -722,12 +733,22 @@ def _write_synthetic_wheel(
     # it the wheel reports "Cannot find <system>.ini" on selection.  We only
     # write when the file is absent so user customisations are never clobbered.
     hs_dir = Path(config.hyperspin_dir)
-    write_hyperspin_system_ini(target_system, hs_dir)
+    if not output_dir:
+        write_hyperspin_system_ini(target_system, hs_dir)
+    elif not (hs_dir / "Settings" / f"{target_system}.ini").exists():
+        write_hyperspin_system_ini(target_system, Path(output_dir))
 
     # ── 5. Bundled system media (wheel art, background, music) ──────────────
     # Install all package-bundled assets for this synthetic system.
     # Each asset is only written when absent — user files are never clobbered.
-    summary.bundled_assets = install_bundled_system_assets(hs_dir, target_system)
+    if not output_dir:
+        summary.bundled_assets = install_bundled_system_assets(hs_dir, target_system)
+    else:
+        # Stage only the assets the live wheel lacks ("dry_run": would install).
+        live = install_bundled_system_assets(hs_dir, target_system, dry_run=True)
+        missing = [key for key, (_path, status) in live.items() if status == "dry_run"]
+        live.update(install_bundled_system_assets(Path(output_dir), target_system, only=missing))
+        summary.bundled_assets = live
     print(f"[{target_system}] wheel build complete.", flush=True)
 
     return summary
