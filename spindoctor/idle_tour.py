@@ -34,16 +34,28 @@ should it not spin within 5 s of that video's end, the tour presses Down
 again.
 
 A video that has already played since the tour came into this wheel gets
-the same Down (``SkipRepeatVideos``, on by default): the very same file under
-another game's name (one clip copied to many games, a placeholder) or the
-same game landed on again.  Files are matched by size and a hash of their
-first and last 64 KB.  A repeat no longer than ``NoVideoSeconds`` just plays,
-and the list starts over in each wheel, so each visit still shows a shared
-clip once.
+the same Down (``SkipRepeatVideos``, on by default), after ``RepeatSeconds``
+(``NoVideoSeconds`` when unset): the very same file under another game's name
+(one clip copied to many games, a placeholder) or the same game landed on
+again.  Files are matched by size and a hash of their first and last 64 KB.
+A repeat no longer than ``RepeatSeconds`` just plays, and the list starts
+over in each wheel, so each visit still shows a shared clip once.
+
+Back on the main menu after a console, HyperSpin shows the console it just
+left and would play that console's video a second time.  The tour steps off
+it at once instead (``ReturnSpinMin`` to ``ReturnSpinMax`` presses of Down,
+or Up, all within ``ReturnSpinMs`` of the main menu coming back) to a random
+console it may open, by the order in ``Databases\\Main Menu\\Main Menu.xml``
+without the hidden entries; it works its way down the menu and round to the
+top, as the wheel does.  The console it stops on is the first one shown on
+the main menu.
 
 HyperSpin's idle mode carries on in the new wheel by itself: its timer ignores
 key presses sent by a program.  When a player uses a control, the idle mode
-stops as it always has, and so does the tour.
+stops as it always has, and so does the tour.  A pause with nobody touching a
+control (a game started by another program, another window in front) keeps
+the wheel's count and its list of played videos, and the idle spins that
+landed meanwhile count too.
 
 **How it knows where HyperSpin is.**  HyperSpin rewrites ``log.txt`` (in its
 own folder) at every start and appends to it live:
@@ -68,8 +80,9 @@ selection line (an idle-spin landing, or the first game after the tour's own
 Start) shows where HyperSpin is (a game line in a console, a "Main Menu" line
 on the main menu), and that no exit menu is open, because HyperSpin's idle
 spins stop while it is.  Exit is pressed only in a console, Start only on the
-main menu and only on a console the tour may open.  Down only moves the
-wheel one step, wherever it is, and gets the same checks.  Each key is held
+main menu and only on a console the tour may open.  Down (and Up, back on
+the main menu) only moves the wheel one step, wherever it is, and gets the
+same checks.  Each key is held
 ``KeyHoldMs`` (HyperSpin drops presses that go down and up at once).  Nothing
 is pressed while RocketLauncher runs, while HyperSpin isn't the front window
 or shows a pop-up, while a program named in ``PauseWhile`` runs, or once
@@ -77,7 +90,7 @@ anyone has used a control: Windows' last-input time newer than the tour's own
 last press.  No keyboard or mouse hook is installed.  A joystick HyperSpin
 reads itself (``[P1 Joystick] Enabled=true``) doesn't move that time, so with
 one the tour never presses as a video ends, only right after a spin lands,
-and presses no Down past items with no video.
+and presses no Down (or Up) at all.
 
 The Windows calls sit behind :class:`WindowsTourOps`, so the tests drive the
 tour with a fake HyperSpin.
@@ -87,6 +100,7 @@ from __future__ import annotations
 import hashlib
 import math
 import os
+import random
 import re
 import struct
 import time
@@ -125,25 +139,49 @@ class Settings(NamedTuple):
     end_margin_ms: int = 1500
     no_video_seconds: float = 8.0
     skip_repeat_videos: bool = True
+    repeat_seconds: Optional[float] = None   # None (unset): NoVideoSeconds
+    return_spin_min: int = 2
+    return_spin_max: int = 4                 # 0 = no step back on the main menu
+    return_spin_ms: int = 5000
 
     def skips(self, name: str) -> bool:
         want = name.strip().casefold()
         return any(s.casefold() == want for s in self.skip)
+
+    def repeat_wait(self) -> float:
+        """Seconds a repeated video shows before the Down: ``RepeatSeconds``,
+        else ``NoVideoSeconds``; 0 plays repeats to their end."""
+        return self.no_video_seconds if self.repeat_seconds is None else self.repeat_seconds
+
+    def return_steps(self) -> "tuple[int, int]":
+        """The fewest and most consoles the step back on the main menu moves
+        (``ReturnSpinMin`` at least 1, ``ReturnSpinMax`` at least that);
+        ``(0, 0)`` with ``ReturnSpinMax=0``, which switches it off."""
+        if self.return_spin_max <= 0:
+            return 0, 0
+        fewest = max(1, self.return_spin_min)
+        return fewest, max(fewest, self.return_spin_max)
 
     def summary(self) -> str:
         def limit(minutes, count, what):
             parts = [f"{minutes:g} min" if minutes > 0 else "", f"{count} {what}" if count > 0 else ""]
             parts = [p for p in parts if p]
             return " or ".join(parts) if parts else "never"
+        no_video = self.no_video_seconds > 0
+        repeats = self.skip_repeat_videos and self.repeat_wait() > 0
+        fewest, most = self.return_steps()
         return (f"a console for {limit(self.console_minutes, self.games_per_console, 'games')}, "
                 f"the main menu for {limit(self.main_menu_minutes, self.consoles_on_main_menu, 'consoles')}, "
                 "whichever first; "
                 + (f"tour limit {self.tour_max_minutes:g} min" if self.tour_max_minutes > 0
                    else "no tour limit")
                 + f", {len(self.skip)} wheel(s) skipped, "
-                + (f"Down past items with no video after {self.no_video_seconds:g} s"
-                   + (", and past repeated videos" if self.skip_repeat_videos else "")
-                   if self.no_video_seconds > 0 else "no Down past items with no video"))
+                + (f"Down past items with no video after {self.no_video_seconds:g} s" if no_video
+                   else "no Down past items with no video")
+                + (f", {'and' if no_video else 'Down'} past repeated videos after {self.repeat_wait():g} s"
+                   if repeats else "")
+                + (f"; back on the main menu, {fewest}-{most} steps within {self.return_spin_ms / 1000:g} s"
+                   if most else "; no step back on the main menu"))
 
 
 #: The settings file install-tools writes when there is none.  Every key is
@@ -193,9 +231,24 @@ DEFAULT_SETTINGS_TEXT = (
     "NoVideoSeconds=8\r\n"
     "; A video that has already played since the tour came into this wheel (the\r\n"
     "; same file under another game's name, or the same game again) is stepped past\r\n"
-    "; the same way, after NoVideoSeconds; one no longer than that just plays. The\r\n"
-    "; list starts over in each wheel. 0 = play every video to its end.\r\n"
+    "; the same way, after RepeatSeconds; one no longer than that just plays. The\r\n"
+    "; list starts over each time the tour comes into a wheel; a pause with nobody\r\n"
+    "; touching a control keeps it. 0 = play every video to its end.\r\n"
     "SkipRepeatVideos=1\r\n"
+    "; Seconds a repeated video shows before that Down (at least 2). Empty = the\r\n"
+    "; same as NoVideoSeconds; 0 = repeats play to their end.\r\n"
+    "RepeatSeconds=\r\n"
+    "; Back on the main menu after a console, HyperSpin shows that console again and\r\n"
+    "; would play its video a second time. Instead the tour steps off it at once:\r\n"
+    "; Down (or Up) ReturnSpinMin to ReturnSpinMax places to a random console it may\r\n"
+    "; open (by the order in Databases\\Main Menu\\Main Menu.xml, without the hidden\r\n"
+    "; ones), all within ReturnSpinMs milliseconds of the main menu coming back. It\r\n"
+    "; works its way down the menu and loops round to the top, as the wheel does.\r\n"
+    "; The console it stops on is the first one shown on the main menu.\r\n"
+    "; ReturnSpinMax=0 = off (the console's video plays again).\r\n"
+    "ReturnSpinMin=2\r\n"
+    "ReturnSpinMax=4\r\n"
+    "ReturnSpinMs=5000\r\n"
     "; Milliseconds: how long each key is held (HyperSpin drops shorter presses);\r\n"
     "; how long the log must be quiet after a spin lands before it acts on it (the\r\n"
     "; fallback); how long before a video's end it changes wheels.\r\n"
@@ -245,6 +298,10 @@ def read_settings(path: Optional[Path]) -> Settings:
         end_margin_ms=num("endmarginms", d.end_margin_ms, int),
         no_video_seconds=num("novideoseconds", d.no_video_seconds),
         skip_repeat_videos=bool(num("skiprepeatvideos", 1, int)),
+        repeat_seconds=num("repeatseconds", None),            # empty or missing: NoVideoSeconds
+        return_spin_min=num("returnspinmin", d.return_spin_min, int),
+        return_spin_max=num("returnspinmax", d.return_spin_max, int),
+        return_spin_ms=num("returnspinms", d.return_spin_ms, int),
     )
 
 
@@ -254,7 +311,7 @@ class Editable(NamedTuple):
     """A setting SpinDoctor's GUI and `toolkit idle-tour-settings` change."""
     key: str        # as the settings file spells it
     field: str      # the Settings field
-    kind: str       # "flag", "count", "minutes", "seconds" or "names"
+    kind: str       # "flag", "count", "minutes", "seconds", "optional seconds" or "names"
 
 
 #: In the order the GUI shows them.
@@ -267,15 +324,24 @@ EDITABLE: tuple = (
     Editable("TourMaxMinutes", "tour_max_minutes", "minutes"),
     Editable("NoVideoSeconds", "no_video_seconds", "seconds"),
     Editable("SkipRepeatVideos", "skip_repeat_videos", "flag"),
+    Editable("RepeatSeconds", "repeat_seconds", "optional seconds"),
+    Editable("ReturnSpinMin", "return_spin_min", "count"),
+    Editable("ReturnSpinMax", "return_spin_max", "count"),
+    Editable("ReturnSpinMs", "return_spin_ms", "count"),
     Editable("Skip", "skip", "names"),
 )
 
 
 def _setting_value(kind: str, value):
     """*value* checked and in its :class:`Settings` form; ``ValueError`` if the
-    settings file can't hold it."""
+    settings file can't hold it.  An "optional seconds" setting is ``None``
+    (empty in the file) when *value* is ``None`` or blank."""
     if kind == "flag":
         return bool(value)
+    if kind == "optional seconds":
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        kind = "seconds"
     if kind == "names":
         names = (value,) if isinstance(value, str) else tuple(value)
         if any("\r" in n or "\n" in n for n in names):
@@ -305,6 +371,8 @@ def setting_text(kind: str, value) -> str:
         return "1" if value else "0"
     if kind == "names":
         return "|".join(value)
+    if value is None:                   # an "optional seconds" setting left unset
+        return ""
     return f"{int(value)}" if kind == "count" else f"{float(value):.10g}"
 
 
@@ -435,16 +503,18 @@ def settings_location(config) -> Optional[Path]:
 
 
 class Keys(NamedTuple):
-    """HyperSpin's Start, Exit and Down keys, as Windows virtual-key codes."""
+    """HyperSpin's Start, Exit, Down and Up keys, as Windows virtual-key codes."""
     start: int = 0x0D   # Enter
     exit: int = 0x1B    # Esc
     down: int = 0x28    # the down arrow
+    up: int = 0x26      # the up arrow
 
 
 def hyperspin_keys(hyperspin_dir) -> Keys:
-    """Player 1's Start, Exit and Down from HyperSpin's ``Settings\\Settings.ini``
-    ``[P1 Controls]``, which stores them as virtual-key codes (Enter = 13,
-    Esc = 27, the down arrow = 40); those when unset."""
+    """Player 1's Start, Exit, Down and Up from HyperSpin's
+    ``Settings\\Settings.ini`` ``[P1 Controls]``, which stores them as
+    virtual-key codes (Enter = 13, Esc = 27, the down arrow = 40, the up
+    arrow = 38); those when unset."""
     d = Keys()
     if not hyperspin_dir:
         return d
@@ -459,7 +529,8 @@ def hyperspin_keys(hyperspin_dir) -> Keys:
             return default
         return code if 0 < code < 255 else default
 
-    return Keys(start=vk("start", d.start), exit=vk("exit", d.exit), down=vk("down", d.down))
+    return Keys(start=vk("start", d.start), exit=vk("exit", d.exit), down=vk("down", d.down),
+                up=vk("up", d.up))
 
 
 def hyperspin_setting(hyperspin_dir, section: str, key: str) -> str:
@@ -479,7 +550,7 @@ def own_joystick(hyperspin_dir) -> str:
     tell someone is playing: a joystick Exit on the main menu opens the exit
     menu (default Yes) without a word in the log.  With one, the tour changes
     wheels only right after an idle spin lands, which proves HyperSpin's idle
-    mode is still running, never as a video ends, and presses no Down.
+    mode is still running, never as a video ends, and presses no Down or Up.
     """
     if not hyperspin_dir:
         return ""
@@ -515,6 +586,25 @@ def other_tours(items, own_target: str) -> "list[str]":
             and "idletour" in squash(e.target)]
 
 
+def menu_order(hyperspin_dir) -> "list[str]":
+    """The main menu's consoles in HyperSpin's order: ``Databases\\Main
+    Menu\\Main Menu.xml`` without the entries switched off (``enabled="False"``
+    or ``"0"``), which HyperSpin doesn't show; ``[]`` when it can't be read.
+    Read each time, as it can change while HyperSpin runs."""
+    if not hyperspin_dir:
+        return []
+    from .database import HyperspinDatabase
+    from .mainmenu import MAIN_MENU_FILENAME, MAIN_MENU_FOLDER
+
+    path = Path(hyperspin_dir) / "Databases" / MAIN_MENU_FOLDER / MAIN_MENU_FILENAME
+    try:
+        db = HyperspinDatabase(MAIN_MENU_FOLDER, path, enabled_as_attribute=True)
+        db.load()
+        return [g.name for g in db.iter_xml_order() if (g.enabled or "Yes").strip().lower() != "no"]
+    except (OSError, ValueError):
+        return []
+
+
 # ─── HyperSpin's log ──────────────────────────────────────────────────────────
 
 _WHEEL = re.compile(r"\|\s+(.+?) wheel loaded successfully")
@@ -532,11 +622,14 @@ class HyperSpinLog:
     """What HyperSpin's ``log.txt`` says, read as it grows.
 
     The ``*_seq`` counters only go up, so a caller notes one and later sees
-    whether anything of that kind was logged since.
+    whether anything of that kind was logged since.  With a *clock* (the
+    tour's tick), :attr:`selection_tick` is when the last selection line was
+    read, else 0.
     """
 
-    def __init__(self, path: Optional[Path] = None) -> None:
+    def __init__(self, path: Optional[Path] = None, clock: Optional[Callable[[], int]] = None) -> None:
         self.path = path
+        self.clock = clock
         self.offset = 0
         self.tail = ""
         self.wheel = ""
@@ -544,6 +637,7 @@ class HyperSpinLog:
         self.selection = ""
         self.selection_on_main_menu = False
         self.selection_seq = 0
+        self.selection_tick = 0
         self.launch_seq = 0
         self.spinning = False
         self.after_spin = False
@@ -559,6 +653,7 @@ class HyperSpinLog:
             self.path = path
         self.offset, self.tail = 0, ""
         self.wheel, self.selection, self.selection_on_main_menu = "", "", False
+        self.selection_tick = 0
         self.spinning = self.after_spin = False
         self.wheel_seq += 1
         self.selection_seq += 1
@@ -603,6 +698,7 @@ class HyperSpinLog:
             self.selection = m.group(1)
             self.selection_on_main_menu = _same(m.group(2) or "", MAIN_MENU)
             self.selection_seq += 1
+            self.selection_tick = self.clock() if self.clock else 0
             if self.after_spin:
                 self.after_spin = False
                 self.landing_seq += 1
@@ -683,17 +779,20 @@ class Tour:
 
     *ops* is :class:`WindowsTourOps` or a test's fake; *log* takes one line.
     *hyperspin_dir* is the folder to use when the running HyperSpin's own
-    can't be found (SpinDoctor's ``hyperspin_dir``).
+    can't be found (SpinDoctor's ``hyperspin_dir``).  *rng* picks the
+    console the step back on the main menu goes to (a test passes a seeded
+    one).
     """
 
     def __init__(self, settings: Settings, ops, log: Callable[[str], None],
-                 hyperspin_dir: str = "") -> None:
+                 hyperspin_dir: str = "", rng: Optional[random.Random] = None) -> None:
         self.s = settings
         self.ops = ops
         self._log = log
+        self.rng = rng or random.Random()
         self.fallback_dir = hyperspin_dir
         self.hs_dir = hyperspin_dir
-        self.hs = HyperSpinLog(Path(hyperspin_dir) / "log.txt" if hyperspin_dir else None)
+        self.hs = HyperSpinLog(Path(hyperspin_dir) / "log.txt" if hyperspin_dir else None, clock=ops.tick)
         self.keys = hyperspin_keys(hyperspin_dir)
         self.unusable = single_mode(hyperspin_dir)
         self.joystick = own_joystick(hyperspin_dir)
@@ -707,6 +806,14 @@ class Tour:
         self.session_start: Optional[int] = None
         self.suspended = False
         self.limit_reached = False
+        #: Paused with nobody touching a control (:meth:`not_eligible`): the
+        #: wheel's count and played videos are kept, and the idle spins that
+        #: land meanwhile (``landing_seq`` past this) count too.
+        self.paused = False
+        self.pause_landing_seq = 0
+        #: Which way the step back on the main menu works its way through the
+        #: menu: 1 down, -1 up (:meth:`plan_return`).
+        self.walk_dir = 1
         #: What the log had counted when the item on screen appeared.
         self.item = self._activity()
         #: Change wheels at this tick, just before the item's video ends …
@@ -771,7 +878,7 @@ class Tour:
             self.log(f"note: HyperSpin reads the {self.joystick} itself ([{self.joystick}] Enabled=true), "
                      "which Windows doesn't count as input, so the tour changes wheels only right "
                      "after an idle spin lands, never as a video ends, and presses no Down past "
-                     "items with no video")
+                     "items with no video and no step back on the main menu")
         if first:
             active = hyperspin_setting(self.hs_dir, "AttractMode", "Active")
             if active.strip().lower() != "true":
@@ -795,10 +902,16 @@ class Tour:
             return
         why = self.not_eligible()
         if why:
-            if self.phase_start is not None:
-                self.log(f"paused: {why}")
-            self.restart()
+            # Nobody touched a control, so the count and the played videos are
+            # kept; HyperSpin's idle mode goes on by itself meanwhile.
+            if not self.paused:
+                self.paused, self.pause_landing_seq = True, hs.landing_seq
+                if self.phase_start is not None:
+                    self.log(f"paused: {why}")
             return
+        if self.paused:
+            self.paused = False
+            self._resume()
         if hs.wheel_seq != self.phase_wheel_seq:   # the wheel changed by itself: counted from its next idle spin
             self.phase_wheel_seq = hs.wheel_seq
             self._new_phase()
@@ -833,6 +946,23 @@ class Tour:
                 self.step_at = None
                 self.step_past()
 
+    def _resume(self) -> None:
+        """Going on after a pause: the idle spins that landed during it count
+        too, in the same wheel.  The last of them is taken as a new landing
+        by :meth:`step` (its item's time runs from when it landed)."""
+        hs = self.hs
+        missed = hs.landing_seq - self.pause_landing_seq
+        if (self.phase_start is None or hs.wheel_seq != self.phase_wheel_seq
+                or self.suspended or self.limit_reached):
+            return
+        if missed > 1:
+            self.phase_count += missed - 1
+        on_menu = _same(hs.wheel, MAIN_MENU)
+        shown = self.phase_count + (missed > 0)
+        self.log(f"going on in {'the main menu' if on_menu else hs.wheel}: "
+                 f"{shown} {'console' if on_menu else 'game'}{'' if shown == 1 else 's'} so far "
+                 f"({missed} idle spin{'' if missed == 1 else 's'} landed during the pause)")
+
     def new_item(self, stepped: bool = False) -> None:
         """A new item is on screen (a game in a console, a console on the main
         menu), its video just starting.
@@ -842,15 +972,19 @@ class Tour:
         video ends: HyperSpin spins as soon as a video ends and swallows keys
         mid-spin.  With no video length: right after the next spin lands.
 
-        An item with no video, or a video that has already played in this
-        wheel (:meth:`repeat_of`), gets a Down after ``NoVideoSeconds`` (or,
-        if it is the last, the change then).  *stepped*: the tour's own Down
-        brought this item up; should HyperSpin not spin within 5 s of its
-        video's end, Down again.  No Down with a joystick HyperSpin reads
-        itself (see :meth:`down_past_no_video`).
+        An item with no video gets a Down after ``NoVideoSeconds``, and a
+        video that has already played in this wheel (:meth:`repeat_of`) one
+        after ``RepeatSeconds`` (or, if it is the last, the change then).
+        *stepped*: the tour's own Down brought this item up; should HyperSpin
+        not spin within 5 s of its video's end, Down again.  No Down with a
+        joystick HyperSpin reads itself (see :meth:`down_past_no_video`).
+
+        The item's time runs from when its selection line was read: after a
+        pause, an item an idle spin landed on meanwhile has been up a while.
         """
         hs, s = self.hs, self.s
         now = self.ops.tick()
+        shown = hs.selection_tick if 0 < hs.selection_tick <= now else now
         self.item, self.act_at, self.act_at_landing, self.step_at = self._activity(), None, False, None
         on_menu = _same(hs.wheel, MAIN_MENU)
         wheel = MAIN_MENU if on_menu else hs.wheel
@@ -860,12 +994,12 @@ class Tour:
         why = self._step_reason(wheel, hs.selection, seconds, missing)
         if self.item_repeat:                          # stepped past like a still, not played to its end
             no_video, seconds = True, 0.0
-        wait_s = self._no_video_wait()
+        wait_s = self._repeat_wait() if self.item_repeat else self._no_video_wait()
         step_at = None
         if no_video:
-            step_at = now + int(wait_s * 1000)
+            step_at = shown + int(wait_s * 1000)
         elif stepped and self.down_past_no_video() and seconds > 0:
-            step_at = now + int((seconds + 5) * 1000)
+            step_at = shown + int((seconds + 5) * 1000)
         stepping = f"stepping on in {wait_s:g} s"
         due = False
         if self._over(now):
@@ -891,10 +1025,10 @@ class Tour:
             self.step_at = step_at
             self.log(what + (f" ({why}: {stepping})" if no_video else ""))
         elif seconds > 0 and not self.joystick:
-            self.act_at = max(now + int(seconds * 1000) - s.end_margin_ms, now + 2000)
+            self.act_at = max(shown + int(seconds * 1000) - s.end_margin_ms, now + 2000)
             self.log(f"{what} ({seconds:g} s): {'opening it' if on_menu else 'leaving'} as its video ends")
         elif no_video:
-            self.act_at = now + int(wait_s * 1000)
+            self.act_at = shown + int(wait_s * 1000)
             self.log(f"{what} ({why}): {'opening it' if on_menu else 'leaving'} in {wait_s:g} s")
         else:
             # No length, or a joystick: the change waits for a spin to land.
@@ -926,9 +1060,10 @@ class Tour:
             missing = not self.has_video(MAIN_MENU, hs.selection)
             why = self._step_reason(MAIN_MENU, hs.selection, self.video_seconds(MAIN_MENU, hs.selection),
                                     missing)
-            if self.down_past_no_video() and (missing or self.item_repeat):
-                self.step_at = now + int(self._no_video_wait() * 1000)
-                self.log(f"{what}; {why}): stepping on in {self._no_video_wait():g} s")
+            if (missing and self.down_past_no_video()) or self.item_repeat:
+                wait_s = self._repeat_wait() if self.item_repeat else self._no_video_wait()
+                self.step_at = now + int(wait_s * 1000)
+                self.log(f"{what}; {why}): stepping on in {wait_s:g} s")
             else:
                 self.log(f"{what}); waiting for the next spin")
             return
@@ -943,6 +1078,12 @@ class Tour:
         (back onto Yes, in a menu that wraps)."""
         return self.s.no_video_seconds > 0 and not self.joystick
 
+    def down_past_repeats(self) -> bool:
+        """Whether the tour presses Down past a repeated video: with
+        ``SkipRepeatVideos`` on and ``RepeatSeconds`` (else ``NoVideoSeconds``)
+        above 0, and not with a joystick HyperSpin reads itself."""
+        return self.s.skip_repeat_videos and self.s.repeat_wait() > 0 and not self.joystick
+
     def _step_reason(self, wheel: str, item: str, seconds: float, missing: bool) -> str:
         """Why *item* gets a Down rather than its video to the end, for the
         log ("no video", "same video as …"), and :attr:`item_repeat` set;
@@ -950,7 +1091,7 @@ class Tour:
         self.item_repeat = False
         if missing:
             return "no video"
-        if not self.down_past_no_video() or not self.s.skip_repeat_videos:
+        if not self.down_past_repeats():
             return ""
         first = self.repeat_of(wheel, item, seconds)
         if not first:
@@ -966,7 +1107,8 @@ class Tour:
 
         A repeat no longer than the Down's wait (*seconds*, when known) counts
         as new: stepping past it would gain nothing.  The list starts over
-        with each wheel change and each time the tour starts counting again.
+        with each wheel change and each time the tour starts counting again
+        (a control used), not on a pause.
         """
         if self.hs.wheel_seq != self._played_wheel_seq:
             self._played, self._played_wheel_seq = {}, self.hs.wheel_seq
@@ -977,7 +1119,7 @@ class Tour:
         if first is None:
             self._played[key] = item
             return ""
-        if 0 < seconds <= self._no_video_wait():
+        if 0 < seconds <= self._repeat_wait():
             return ""
         return first
 
@@ -1009,6 +1151,11 @@ class Tour:
         ``NoVideoSeconds``, but at least 2, as for a press as a video ends."""
         return max(self.s.no_video_seconds, 2.0)
 
+    def _repeat_wait(self) -> float:
+        """Seconds on a repeated video before the Down (or the change):
+        ``RepeatSeconds`` (else ``NoVideoSeconds``), but at least 2."""
+        return max(self.s.repeat_wait(), 2.0)
+
     def _over(self, now: int) -> bool:
         """Past ``TourMaxMinutes`` since this tour began."""
         limit = self.s.tour_max_minutes
@@ -1025,10 +1172,11 @@ class Tour:
         self.act_at, self.act_at_landing, self.step_at = None, False, None
 
     def restart(self) -> None:
-        """Start counting again from HyperSpin's next idle spin."""
+        """Start counting again from HyperSpin's next idle spin (a control
+        was used, or HyperSpin started again)."""
         self._new_phase()
         self.session_start = None
-        self.suspended = self.limit_reached = False
+        self.suspended = self.limit_reached = self.paused = False
         self.seen_landing_seq, self.phase_wheel_seq = self.hs.landing_seq, self.hs.wheel_seq
         self._played, self._played_wheel_seq = {}, -1
 
@@ -1162,6 +1310,7 @@ class Tour:
                 self.log(f"back on the main menu after {what} games in {name}")
                 self.phase_wheel_seq, self.seen_landing_seq = hs.wheel_seq, hs.landing_seq
                 self._new_phase()
+                self.return_spin(name)
             elif result == 0:
                 # No second Exit until a new idle spin lands inside the console (a game line).
                 self.log(f"Exit in {name} didn't bring the main menu within 15 s; "
@@ -1195,6 +1344,139 @@ class Tour:
             self.new_item()
         # Neither: a wheel is loading or the log doesn't say. Wait for the next spin.
 
+    # ── back on the main menu ─────────────────────────────────────────────────
+
+    def return_spin(self, left: str) -> None:
+        """Right after the tour's Exit has brought the main menu back: step off
+        *left*, the console just left, which HyperSpin shows again and whose
+        video it would play a second time.
+
+        Down (or Up) to a random console ``ReturnSpinMin`` to ``ReturnSpinMax``
+        places away that the tour may open (:meth:`plan_return`), all within
+        ``ReturnSpinMs`` of the main menu coming back, with no new press in
+        its last 800 ms.  The first press waits for the main menu's own line
+        for *left* and 300 ms of quiet; each next one waits for the line the
+        last one brought (HyperSpin drops presses that come before the wheel
+        has settled, and a step takes about 0.8 s).  A press with no line
+        within 1.2 s is pressed again, 3 times at most.  If HyperSpin's order
+        turns out to differ from the file's, it stops at the first console
+        the tour may open instead.  Where the wheel stops is console 1 on the
+        main menu.  If HyperSpin spins by itself meanwhile, that landing takes
+        over; if nothing moved, the console's video plays as before.
+
+        Not with ``ReturnSpinMax=0``, and not with a joystick HyperSpin reads
+        itself (see :meth:`down_past_no_video`).
+        """
+        hs = self.hs
+        fewest, most = self.s.return_steps()
+        if not most or self.joystick:
+            return
+        start = self.ops.tick()
+        deadline = start + self.s.return_spin_ms
+        before = self._activity()
+        hs.read()
+        while not hs.on_main_menu:                    # the main menu's own line for the console just left
+            if self.foreign_input() or hs.wheel_seq != before.wheel or hs.launch_seq != before.launch:
+                return
+            if self.ops.tick() + 500 > deadline:
+                self.log(f"  the main menu didn't show {left} in time: its video plays again")
+                return
+            self.ops.sleep(0.1)
+            hs.read()
+        if not self.quiet(300):
+            return
+        steps, target = self.plan_return(left, menu_order(self.hs_dir))
+        aim = target
+        if not steps:                                 # Main Menu.xml doesn't know it: a random count instead
+            steps = self.rng.randint(fewest, most) * self.walk_dir
+        key, key_name = (self.keys.up, "Up") if steps < 0 else (self.keys.down, "Down")
+        steps = abs(steps)
+        moves = misses = 0
+        while True:
+            if target and moves and _same(hs.selection, target):
+                break
+            if target and moves >= steps:             # HyperSpin's order differs from the file's
+                target = ""
+            if not target and moves >= steps and self.allowed(hs.selection):
+                break
+            if self.ops.tick() + 800 > deadline:      # no time for another step
+                break
+            shown = hs.selection_seq
+            if not self.press(key):
+                break
+            pressed = self.ops.tick()
+            while hs.selection_seq == shown and self.ops.tick() - pressed < 1200 and not self.foreign_input():
+                self.ops.sleep(0.05)
+                hs.read()
+            if self.foreign_input():
+                return
+            if hs.wheel_seq != before.wheel or hs.launch_seq != before.launch:
+                self.suspend(f"!!! the log shows a wheel change or a game after the tour's {key_name}")
+                return
+            if hs.spin_seq != before.spin:            # HyperSpin spun by itself: its landing is the next console
+                return
+            if hs.selection_seq == shown:             # HyperSpin dropped the press
+                misses += 1
+                if misses >= 3:
+                    break
+                continue
+            moves += 1
+            self.ops.sleep(0.05)
+        if not moves:
+            self.log(f"  no {key_name} took on {left}: its video plays again")
+            return
+        note = ("" if aim and _same(hs.selection, aim) else
+                f" ({steps} at random: no console to aim for in Main Menu.xml)" if not aim else
+                f" (aimed for {aim}, {steps} {key_name.lower()})")
+        self.log(f"  stepped off {left}: {moves} x {key_name} in {(self.ops.tick() - start) / 1000:.1f} s{note}")
+        self.ops.sleep(0.25)                          # a late line from a press taken for dropped lands now
+        hs.read()
+        if (hs.wheel_seq, hs.launch_seq, hs.spin_seq) != (before.wheel, before.launch, before.spin):
+            return
+        self.phase_wheel_seq, self.seen_landing_seq = hs.wheel_seq, hs.landing_seq
+        self.phase_start, self.phase_count = self.ops.tick(), 1
+        self.new_item(stepped=True)
+
+    def plan_return(self, left: str, order: "list[str]") -> "tuple[int, str]":
+        """Where :meth:`return_spin` stops: places to move (down > 0, up < 0)
+        and the console there, by *order* (:func:`menu_order`); ``(0, "")``
+        when *left* isn't in it or nothing is in reach either way.
+
+        A random console ``ReturnSpinMin`` to ``ReturnSpinMax`` places from
+        *left*, the way the tour is walking (:attr:`walk_dir`), that it may
+        open (:meth:`allowed`); if none, the next one that way.  The menu
+        wraps round, and so does the walk.  If that's no good either, more
+        skipped consoles sit together there than it can step past in time, so
+        it turns round and walks the other way from then on (a walk that only
+        went down would bounce between the consoles before them for good).
+        """
+        at = next((i for i, name in enumerate(order) if _same(name, left)), -1)
+        if at < 0 or len(order) < 3:
+            return 0, ""
+        fewest, most = self.s.return_steps()
+
+        def reachable(way):
+            picks = self._reachable(order, at, fewest, most, way)
+            return picks or self._reachable(order, at, 1, 1, way)
+
+        picks = reachable(self.walk_dir)
+        if not picks:
+            picks = reachable(-self.walk_dir)
+            if picks:
+                self.walk_dir = -self.walk_dir
+                self.log(f"  {left} is at an end of the main menu: the tour works its way "
+                         f"{'down' if self.walk_dir > 0 else 'up'} from here")
+        if not picks:
+            return 0, ""
+        steps = self.rng.choice(picks)
+        return steps, order[(at + steps) % len(order)]
+
+    def _reachable(self, order: "list[str]", at: int, fewest: int, most: int, way: int) -> "list[int]":
+        """The places (times *way*: 1 down, -1 up) *fewest* to *most* from
+        *order*'s position *at* whose console the tour may open."""
+        return [way * d for d in range(fewest, min(most, len(order) - 1) + 1)
+                if self.allowed(order[(at + way * d) % len(order)])]
+
     def step_past(self) -> None:
         """Down: past an item with no video, or after the tour's own Down when
         HyperSpin didn't spin as the video ended.  The item it brings up
@@ -1202,7 +1484,10 @@ class Tour:
 
         Down only moves the wheel one step, wherever it is, but it gets the
         same checks as a press as a video ends: nothing logged since the item
-        appeared, no spin, nobody touching, HyperSpin usable.
+        appeared, no spin, nobody touching, HyperSpin usable.  A Down with
+        nothing at all in the log within 1.5 s is pressed once more (a
+        repeat is stepped past 2 s after it landed, while HyperSpin may still
+        be starting its video); then it waits for HyperSpin's next spin.
         """
         hs = self.hs
         hs.read()
@@ -1213,20 +1498,26 @@ class Tour:
         name, before = hs.selection, self._activity()
         if not self.item_repeat and self.has_video(MAIN_MENU if hs.on_main_menu else hs.wheel, name):
             self.log(f"  HyperSpin didn't spin after {name}'s video: Down again")
-        if not self.press(self.keys.down):
-            return
-        start = self.ops.tick()
-        while hs.selection_seq == before.selection:
-            if self.foreign_input():
+        tries = 0
+        while True:
+            if not self.press(self.keys.down):
                 return
-            if self.ops.tick() - start > 3000:
-                self.log(f"  Down on {name} showed nothing new within 3 s; waiting for HyperSpin's next spin")
+            tries += 1
+            start = self.ops.tick()
+            while hs.selection_seq == before.selection and self.ops.tick() - start < (1500 if tries == 1 else 3000):
+                if self.foreign_input():
+                    return
+                self.ops.sleep(0.1)
+                hs.read()
+            if hs.wheel_seq != before.wheel or hs.launch_seq != before.launch:
+                self.suspend("!!! the log shows a wheel change or a game after the tour's Down")
                 return
-            self.ops.sleep(0.1)
-            hs.read()
-        if hs.wheel_seq != before.wheel or hs.launch_seq != before.launch:
-            self.suspend("!!! the log shows a wheel change or a game after the tour's Down")
-            return
+            if hs.selection_seq != before.selection:
+                break
+            if tries >= 2 or hs.spinning or (hs.spin_seq, hs.call_seq) != (before.spin, before.call):
+                self.log(f"  Down on {name} showed nothing new ({tries} pressed); "
+                         "waiting for HyperSpin's next spin")
+                return
         self.seen_landing_seq = hs.landing_seq        # this item, however HyperSpin logged it
         self.phase_count += 1
         self.new_item(stepped=True)
@@ -1290,7 +1581,17 @@ class Tour:
                      f"Time={hyperspin_setting(folder, 'AttractMode', 'Time') or '?'}; "
                      f"LEDBlinky calls: Active={hyperspin_setting(folder, 'LEDBlinky', 'Active') or '?'}")
         lines.append(f"keys: Start = virtual key {self.keys.start}, Exit = virtual key {self.keys.exit}, "
-                     f"Down = virtual key {self.keys.down}")
+                     f"Down = virtual key {self.keys.down}, Up = virtual key {self.keys.up}")
+        fewest, most = self.s.return_steps()
+        if not most or self.joystick:
+            lines.append("back on the main menu: no step (the console's video plays again)"
+                         + (f", as HyperSpin reads the {self.joystick} itself" if most else ""))
+        else:
+            order = menu_order(folder)
+            opens = sum(1 for name in order if self.allowed(name))
+            lines.append(f"back on the main menu: {fewest}-{most} steps within {self.s.return_spin_ms} ms, "
+                         + (f"by Main Menu.xml ({len(order)} consoles shown, {opens} the tour opens)" if order
+                            else "a random count (Main Menu.xml not read)"))
         missing = [n for n in self.s.skip
                    if not folder or not (Path(folder) / "Databases" / n / f"{n}.xml").is_file()]
         lines.append(f"skip list: {len(self.s.skip)} wheel(s)"
