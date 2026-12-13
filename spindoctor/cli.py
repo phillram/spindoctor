@@ -8141,6 +8141,38 @@ def _print_import_videos(result) -> None:
         console.print(f"[yellow]Warning:[/yellow] {escape(warning)}")
 
 
+def _gen_print_stills(plan, result=None, names: bool = True) -> None:
+    """Videos for games whose video place holds a still (``PutIn.stills``):
+    without --overwrite the still stays beside the video, and this says so;
+    with it, the still goes, kept for undo.  *plan*: a dry run's, or with
+    *result* a put-in's (only the files that went in count).  *names* lists
+    the games, for callers that didn't list the files."""
+    if result is not None:
+        went = {target for _src, target in result.imported}
+        plan = [p for p in plan if p.target in went]
+    beside = [p for p in plan if p.stills and p.action == "new"]
+    over = [p for p in plan if p.stills and p.action == "replace"]
+    if beside and result is None:
+        console.print(f"[yellow]{len(beside)} video(s) go in beside a still the game has, which stays there.[/yellow] "
+                      "With --overwrite the video replaces it (kept for undo).")
+    elif beside:
+        console.print(f"[yellow]{len(beside)} video(s) went in beside a still the game has, which stayed "
+                      "there.[/yellow] To replace those stills: [cyan]spindoctor generate-media undo --apply[/cyan], "
+                      "then put in again with --overwrite.")
+    if over and result is None:
+        console.print(f"{len(over)} video(s) replace a still the game has (kept for undo).")
+    elif result is not None and result.also_replaced:
+        console.print(f"{len(result.also_replaced)} still(s) taken out for the videos that replace them "
+                      "(kept: undo puts them back).")
+    for p in (beside + over)[:10] if names else ():
+        console.print(f"  {escape(p.item.system)} > {escape(p.item.title)}: "
+                      f"{escape(', '.join(s.name for s in p.stills))}")
+    if names and len(beside + over) > 10:
+        console.print(f"  … and {len(beside + over) - 10} more.")
+    for path, why in result.left_beside if result is not None else ():
+        console.print(f"  [yellow]still there:[/yellow] {escape(path.name)} couldn't be taken out: {escape(why)}")
+
+
 def _gen_staged(stage, errors: list, *, config: Optional[Config] = None, put_in: bool = False,
                 overwrite: bool = False) -> None:
     """What was staged, and what to do with it; with *put_in*, put it in
@@ -8174,6 +8206,8 @@ def _gen_staged(stage, errors: list, *, config: Optional[Config] = None, put_in:
                   + (f", {left} left out (their places are filled)" if left else "") + ".")
     for path, why in result.skipped if result else ():
         console.print(f"  [yellow]left out:[/yellow] {escape(path.name)}: {escape(why)}")
+    if result:
+        _gen_print_stills(plan, result)
     _print_import_videos(result)
     _print_record_error(result)
     if result and result.manifest_path:
@@ -9073,7 +9107,8 @@ def generate_media_put_in(batch, systems, games, stage_dir, all_batches, overwri
     going = [p for p in plan if p.action != "skip"]
     skipped = [p for p in plan if p.action == "skip"]
     console.print(f"{escape(stage.name)}: {len(going)} file(s) to put in, {len(skipped)} left out.")
-    for p in going if verbose or (len(going) <= 20 and not apply_changes) else ():
+    listed = verbose or (len(going) <= 20 and not apply_changes)
+    for p in going if listed else ():
         note = f" [dim]({escape(p.why)})[/dim]" if p.why else (" [dim](replaces a placeholder)[/dim]"
                                                               if p.action == "replace" else "")
         console.print(f"  {escape(p.item.system)} > {escape(p.item.title)}  →  {escape(str(p.target))}{note}")
@@ -9082,6 +9117,7 @@ def generate_media_put_in(batch, systems, games, stage_dir, all_batches, overwri
     if not going:
         return
     if not apply_changes:
+        _gen_print_stills(going, names=not listed)
         _print_dry_run(False, "Nothing was copied.")
         return
     try:
@@ -9092,6 +9128,7 @@ def generate_media_put_in(batch, systems, games, stage_dir, all_batches, overwri
     console.print(f"[green]{len(result.imported)} file(s) put in.[/green]")
     for path, why in result.skipped:
         console.print(f"  [yellow]left out:[/yellow] {escape(path.name)}: {escape(why)}")
+    _gen_print_stills(going, result, names=not verbose)
     _print_import_videos(result)
     _print_record_error(result)
     if result.manifest_path:
@@ -9125,7 +9162,9 @@ def _gen_put_in_all(config, systems, games, stage_dir, verbose, apply_changes, o
     console.print(f"{total} file(s) to put in from {len(plans)} batch(es).")
     if not total:
         return
+    going = [p for _stage, plan in plans for p in plan if p.action != "skip"]
     if not apply_changes:
+        _gen_print_stills(going, names=not verbose)
         _print_dry_run(False, "Nothing was copied.")
         return
     try:
@@ -9137,6 +9176,7 @@ def _gen_put_in_all(config, systems, games, stage_dir, verbose, apply_changes, o
     console.print(f"[green]{len(result.imported)} file(s) put in.[/green]")
     for path, why in result.skipped:
         console.print(f"  [yellow]left out:[/yellow] {escape(path.name)}: {escape(why)}")
+    _gen_print_stills(going, result, names=not verbose)
     _print_import_videos(result)
     _print_record_error(result)
     if result.manifest_path:
@@ -9217,6 +9257,8 @@ def _gen_undo_games(systems, games, apply_changes) -> None:
             what = "taken out"
         if f.backup is not None and not f.later:
             what += ", and the file it replaced comes back"
+        if f.also_replaced and not f.later:
+            what += f", and {', '.join(p.name for p in f.also_replaced)} comes back"
         source = f" from {f.batch}" if f.batch else ""
         console.print(f"  {escape(f.system)} > {escape(f.title or f.game)}  {escape(str(f.dest))}  "
                       f"[dim](put in {escape(f.when + source)}: {escape(what)})[/dim]")
