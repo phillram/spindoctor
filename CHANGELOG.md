@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.9.0] - 2026-12-12
+
+Launch screens and play statistics release. Adds `generate-media launch-screens` for RocketLauncher fade screens, `scrub --stats` for picked wheels or games, a `doctor` check for big games RocketLauncher unpacks at every start and an idle tour that steps off the console it just left, with real play counts, still-to-video put-in, safer staging and favorite identity fixes.
+
 ### Added
 
 - **`doctor` "Games unpacked at start" lists big games RocketLauncher unpacks from an archive at every start, with the fix for each wheel's emulator.** With `7z_Enabled=true`, a module that calls `7z()` has RocketLauncher unpack the game into `7z_Extract_Path` before the emulator starts, and one that also calls `7zCleanUp()` deletes it again when the game closes (`7z_Delete_Temp=true`), or keeps only the newest `7z_Games_to_Keep`, so a disc game waits for the unpack every time: on a real cabinet a 2.5 GB PlayStation 2 zip took 53 s to reach the emulator, and 2 s once the game's `.iso` sat beside it. The new check follows each game to the file RocketLauncher starts (every `Rom_Path` folder, `Rom_Extension` with the 7z extensions in front, `Games.ini` emulators, game modules) and lists archives whose files come to 256 MB or more, read from the archive's index (zip, and 7z / rar with `py7zr` / `rarfile`): WARN from 1 GB, with the wait and why the unpack happens again. The fix follows what the archive holds and what the emulator reads: a `.chd` of a CD game (`chdman createcd`) for PCSX2, DuckStation, Flycast and MAME, the sheet and tracks for SSF and Mednafen, either for RetroArch by its core, the one `.iso` / `.cdi` / `.nds` unpacked beside the archive, and game folders (DOSBox, MUGEN, OpenBOR, Cxbx, PCLauncher, or a program inside) kept unpacked through `7z_Delete_Temp=false` and `sevenZGamesToKeep`. It says when `Rom_Extension` lacks the new file's extension, and when the archive must leave `Rom_Path` because RocketLauncher tries it first. Games already kept unpacked aren't listed, and an archive beside a file of the same game that RocketLauncher starts first (a `.zip` beside the `.gz`) is an INFO: it is never used. Covered by `tests/test_doctor_unpack_at_start.py`.
@@ -2708,7 +2712,8 @@ First public release. SpinDoctor is a command-line librarian for [HyperSpin](htt
 - `fetch-media` theme / fade / sound coverage is sparse — these come from ScreenScraper only. For EmuMovies-style theme packs, drop the files into a folder and use `media-scan --apply`.
 - ScreenScraper free tier is rate-limited to 500 requests/day.
 
-[Unreleased]: https://github.com/phillram/spindoctor/compare/v3.8.0...HEAD
+[Unreleased]: https://github.com/phillram/spindoctor/compare/v3.9.0...HEAD
+[3.9.0]: https://github.com/phillram/spindoctor/compare/v3.8.0...v3.9.0
 [3.8.0]: https://github.com/phillram/spindoctor/compare/v3.7.0...v3.8.0
 [3.7.0]: https://github.com/phillram/spindoctor/compare/v3.6.0...v3.7.0
 [3.6.0]: https://github.com/phillram/spindoctor/compare/v3.5.0...v3.6.0
