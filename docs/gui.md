@@ -136,7 +136,8 @@ an interrupted run. Leave the cabinet alone while tests run.
 ### Generate Media
 
 Show what a wheel is missing; draw wheel pictures, record videos or screenshots
-from the games, and make "No video found" placeholders; then look at the batch,
+from the games, make "No video found" placeholders, and make RocketLauncher
+launch screens from each game's own picture (or one you pick); then look at the batch,
 put it in, or undo the last one (**Undo these games**: only the games typed in
 Game names, from any put-in). With Apply on, **Record games** asks first and
 takes over the screen. Works without internet.

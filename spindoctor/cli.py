@@ -8418,6 +8418,7 @@ def generate_media_group():
        record           launch games and record a video or a screenshot
        placeholders     "No video found" for games with nothing
        menu-video       a wheel's Main Menu video, from its own game videos
+       launch-screens   RocketLauncher launch screens, from each game's own media
     3. put-in           copy a staged batch into HyperSpin's media
        undo             take the last batch out again
     """
@@ -9108,6 +9109,128 @@ def generate_media_menu_video(systems, all_systems, games, count, seconds, start
             genmedia.make_menu_video(stage, job, tools=tools, seconds=seconds, start=start, size=size)
         except (clips.ClipError, OSError) as exc:
             errors.append(f"{job.system}: {exc}")
+    stage.finish()
+    _gen_staged(stage, errors, config=config, put_in=put_in_after, overwrite=overwrite)
+
+
+@generate_media_group.command("launch-screens")
+@_gen_wheel_options
+@click.option("--picture", type=click.Path(exists=True), default=None,
+              help="Your own background: a picture for every screen, or a folder of pictures named like the "
+                   "games (and the wheel, for its own screen). Default: each game's own picture.")
+@click.option("--frame", "frame_at", type=click.FloatRange(0, 3600), default=None, metavar="SECONDS",
+              help="For a background from a game's video, its frame this many seconds in. "
+                   "Default: the liveliest of four frames.")
+@click.option("--art", "art", multiple=True, type=click.Choice(["Artwork1", "Artwork2", "Artwork3", "Artwork4", "none"]),
+              help="The theme art slots whose pictures go bottom left, in order (repeatable). "
+                   "[default: Artwork3 Artwork4, the box and cartridge] none: no art.")
+@click.option("--no-logo", is_flag=True, help="Leave out the game's wheel picture at the top.")
+@click.option("--wheel-screen/--no-wheel-screen", default=True, show_default=True,
+              help="Also the wheel's own screen (Fade\\<wheel>\\_Default), for games without theirs, "
+                   "when it has none. Not with --game.")
+@click.option("--stage-dir", type=click.Path(file_okay=False), default=None, help=_GEN_STAGE_HELP)
+@click.option("--verbose", "-v", is_flag=True, help="List every screen.")
+@click.option("--overwrite", is_flag=True,
+              help="Also make screens for games that have one, and with --put-in (or later put-in --overwrite) "
+                   "replace their layers of the same name. The old files are kept, and undo puts them back.")
+@click.option("--put-in", "put_in_after", is_flag=True,
+              help="Put the batch into RocketLauncher's media when it is made, as put-in --apply: only games "
+                   "without a launch screen, and generate-media undo takes it out.")
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="Make them, in a staging folder. Without it, only list them.")
+def generate_media_launch_screens(systems, all_systems, games, picture, frame_at, art, no_logo, wheel_screen,
+                                  stage_dir, verbose, overwrite, put_in_after, apply_changes):
+    """Make RocketLauncher launch screens from each game's own media.
+
+    While a game starts, RocketLauncher shows its fade screen, from the
+    pictures in Media\\Fade\\<wheel>\\<game>. This makes a game's two: its
+    Layer 1, the whole screen, a picture of the game blurred and darkened;
+    and its Layer 2 over it, see-through, with the game's wheel picture at
+    the top and its box and cartridge (Artwork3 and Artwork4) bottom left,
+    clear of RocketLauncher's loading bar in the middle. Layer 2 is named
+    the way the wheel's Fade_Layer_2_Prefix says.
+
+    \b
+    The picture: --picture, else the game's own Images\\Backgrounds picture,
+    else its still in Video, else a frame of its video (needs ffmpeg), else a
+    plain background. Games with a launch screen are left alone, and so are
+    clones without one, which show their parent's.
+    """
+    from . import clips, genmedia, launchscreen, titleart
+
+    config = _gen_config()
+    rl_dir = Path(config.rocketlauncher_dir) if config.rocketlauncher_dir else None
+    if rl_dir is None or not rl_dir.is_dir():
+        err_console.print("[red]Set rocketlauncher_dir first[/red] ([cyan]spindoctor config set "
+                          "rocketlauncher_dir ...[/cyan]): launch screens go in RocketLauncher's media.")
+        sys.exit(1)
+    try:
+        pictures = launchscreen.Pictures.from_option(picture)
+    except launchscreen.LaunchScreenError as exc:
+        err_console.print(f"[red]{escape(str(exc))}[/red]")
+        sys.exit(1)
+    slots = () if "none" in art else tuple(art or launchscreen.DEFAULT_ART)
+    states = _gen_states(config, systems, all_systems)
+    settings: dict = {}
+    jobs: list = []
+    for state in states:
+        if state.problem:
+            console.print(f"[yellow]{escape(state.system)}:[/yellow] {escape(state.problem)}")
+            continue
+        fade = settings[state.system] = launchscreen.fade_settings(rl_dir, state.system)
+        plan = genmedia.plan_launch_screens(state, fade, games=games, overwrite=overwrite,
+                                            wheel_screen=wheel_screen, pictures=pictures, art=slots,
+                                            logo=not no_logo)
+        jobs += plan.jobs
+        kinds: dict = {}
+        for job in plan.jobs:
+            if job.game is not None:
+                kinds[job.source.kind] = kinds.get(job.source.kind, 0) + 1
+        made = sum(kinds.values())
+        said = ", ".join(f"{n} {what}" for what, n in (
+            ("from your picture", kinds.get("yours", 0)), ("from a background picture", kinds.get("background", 0)),
+            ("from a still", kinds.get("still", 0)), ("from a video frame", kinds.get("video", 0)),
+            ("plain", kinds.get("", 0))) if n)
+        line = f"  {escape(state.system)}: {made} game(s)" + (f" ({said})" if said else "")
+        if plan.have:
+            line += f"; {plan.have} have their own"
+        if plan.from_parent:
+            line += f"; {plan.from_parent} clone(s) show their parent's"
+        if any(j.game is None for j in plan.jobs):
+            line += "; and the wheel's own screen"
+        elif plan.wheel_has:
+            line += "; the wheel has its own screen"
+        console.print(line)
+        console.print(f"    [dim]{escape(str(fade.fade_dir / state.system))}, Layer 2 named "
+                      f"\"{escape(fade.layer2)}\" (Fade_Layer_2_Prefix), {fade.size[0]}x{fade.size[1]}[/dim]")
+        for job in plan.jobs if verbose or (len(plan.jobs) <= 20 and not apply_changes) else ():
+            art_said = ", ".join(p.parent.name for p in job.art)
+            console.print(f"    {escape(job.title)}  [dim]{escape(job.source.note)}"
+                          + (f"; {escape(art_said)}" if art_said else "") + "[/dim]")
+    console.print(f"{len(jobs)} launch screen(s) to make.")
+    if not jobs:
+        return
+    if not apply_changes:
+        _print_dry_run(False, "No launch screens were made.")
+        return
+    tools = None
+    if any(j.source.kind == "video" for j in jobs):
+        try:
+            tools = clips.find_tools(config)
+        except clips.ClipError as exc:
+            err_console.print(f"[yellow]{escape(str(exc))}[/yellow] Screens from a video are left out: "
+                              "give them a picture with --picture.")
+    try:
+        titleart._need_pillow()
+        stage = genmedia.Stage.create(genmedia.stage_root(config, stage_dir or ""), "launch screens")
+    except (titleart.TitleArtError, OSError) as exc:
+        err_console.print(f"[red]{escape(str(exc))}[/red]")
+        sys.exit(1)
+    with _make_progress(count=True) as prog:
+        task = prog.add_task("Making launch screens…", total=len(jobs))
+        errors = genmedia.make_launch_screens(
+            stage, jobs, settings, tools=tools, frame_at=frame_at,
+            progress=lambda n, _total, title: prog.update(task, completed=n, description=escape(title[:40])))
     stage.finish()
     _gen_staged(stage, errors, config=config, put_in=put_in_after, overwrite=overwrite)
 
