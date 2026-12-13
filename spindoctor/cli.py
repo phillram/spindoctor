@@ -3934,18 +3934,12 @@ def stats_report_build_wheel(limit, target_system, media_mode,
         return
 
     # --output-dir stages only the HyperSpin-side artifacts (Databases + Media)
-    # into a scratch tree, exactly like `mainmenu`/`generate-config`. It must
+    # into a scratch tree, exactly like `mainmenu`/`generate-config`, while the
+    # games and their media are still read from the live hyperspin_dir. It must
     # never touch the live RocketLauncher install — writing (and, worse,
     # pruning) PCLauncher INIs there would delete real per-game launchers that
     # aren't in the staged set. So when staging we skip launcher writes.
     staging = bool(output_dir)
-    if staging:
-        from dataclasses import replace
-        out = Path(output_dir)
-        config = replace(
-            config,
-            hyperspin_dir=str(out),
-        )
 
     if not staging:
         _warn_rocketlauncher_dir(config)
@@ -3961,13 +3955,14 @@ def stats_report_build_wheel(limit, target_system, media_mode,
             skip_media=skip_media,
             skip_launchers=staging,
             verbose=verbose,
+            output_dir=Path(output_dir) if staging else None,
         )
     except ActiveRunError as exc:
         err_console.print(f"[red]{escape(str(exc))}[/red]")
         sys.exit(1)
     if staging:
         console.print(
-            "[dim]Staging to --output-dir: wrote database + media only; "
+            "[dim]Staging to --output-dir: nothing was written in the live folders; "
             "PCLauncher launcher INIs were skipped so the live RocketLauncher "
             "install is left untouched.[/dim]"
         )

@@ -7,7 +7,7 @@ import re
 import shutil
 import xml.etree.ElementTree as ET
 from pathlib import Path, PureWindowsPath
-from typing import Optional
+from typing import Collection, Optional
 
 from ._compat import et_indent
 from .config import Config, get_rom_extensions, get_system_overrides
@@ -1293,6 +1293,7 @@ def install_bundled_system_assets(
     *,
     dry_run: bool = False,
     overwrite: bool = False,
+    only: Optional[Collection[str]] = None,
 ) -> dict[str, tuple[Optional[Path], str]]:
     """Install all bundled media assets for *system_name* in one call.
 
@@ -1321,14 +1322,22 @@ def install_bundled_system_assets(
         }
 
     Each *status* ∈ ``{"installed", "overwritten", "skipped", "no_asset", "dry_run"}``.
+
+    *only* limits the run to those asset keys; the others are left out of
+    the result.
     """
+    installers = (
+        ("wheel_art",      install_system_wheel_art),
+        ("background",     install_system_background),
+        ("music",          install_system_music),
+        ("video",          install_system_video),
+        ("theme",          install_system_theme),
+        ("navigate_sound", install_system_navigate_sound),
+    )
     return {
-        "wheel_art":      install_system_wheel_art(     hyperspin_dir, system_name, dry_run=dry_run, overwrite=overwrite),
-        "background":     install_system_background(    hyperspin_dir, system_name, dry_run=dry_run, overwrite=overwrite),
-        "music":          install_system_music(         hyperspin_dir, system_name, dry_run=dry_run, overwrite=overwrite),
-        "video":          install_system_video(         hyperspin_dir, system_name, dry_run=dry_run, overwrite=overwrite),
-        "theme":          install_system_theme(         hyperspin_dir, system_name, dry_run=dry_run, overwrite=overwrite),
-        "navigate_sound": install_system_navigate_sound(hyperspin_dir, system_name, dry_run=dry_run, overwrite=overwrite),
+        key: install(hyperspin_dir, system_name, dry_run=dry_run, overwrite=overwrite)
+        for key, install in installers
+        if only is None or key in only
     }
 
 
