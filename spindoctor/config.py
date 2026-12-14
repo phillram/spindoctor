@@ -367,6 +367,11 @@ class Config:
     # Seconds a dialog box with no such word may stay (a game's start box its
     # starter answers) before it counts as a pop-up; 0 = at once.
     test_popup_grace: int = 5
+    # A screen that looks black when the game is judged is looked at this many
+    # more times, this many seconds apart, before it counts as black (a game
+    # between two scenes is dark for a moment); 0 rechecks = judge the first look.
+    test_black_rechecks: int = 3
+    test_black_recheck_gap: int = 2
     test_game_seconds: int = 20      # how long a game runs before it is judged
     test_launch_timeout: int = 90    # how long to wait for a game window
     test_close_timeout: int = 25     # how long to wait after the exit key
