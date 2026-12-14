@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **`test --with-hyperspin` no longer warns about HyperSpin 1.5's "Error intializing joysticks" line while HyperSpin's own joysticks are off.** HyperSpin 1.5 logs it (in its own spelling) at every start, right after the intro video, whatever is plugged in: its own joystick reader didn't start. So every HyperSpin 1.5 cabinet got "its log has 1 error line(s)" unless `test_ignore_hyperspin_log` listed it. With `[P1 Joystick]` and `[P2 Joystick]` `Enabled=false` in HyperSpin's `Settings\Settings.ini` the line is now left out; with either on, the warning stays and says those joystick controls won't work. Other error lines are judged as before. Covered by `tests/test_gametest_hyperspin.py`.
+
 ## [3.9.0] - 2026-12-12
 
 Launch screens and play statistics release. Adds `generate-media launch-screens` for RocketLauncher fade screens, `scrub --stats` for picked wheels or games, a `doctor` check for big games RocketLauncher unpacks at every start and an idle tour that steps off the console it just left, with real play counts, still-to-video put-in, safer staging and favorite identity fixes.

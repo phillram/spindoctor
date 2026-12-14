@@ -89,6 +89,70 @@ def test_log_errors_warn_unless_ignored(tmp_path):
     assert gametest_hyperspin.start_and_check(cfg, settings, fake, run_dir, journal)["status"] == "PASS"
 
 
+# HyperSpin 1.5 logs this at every start, whatever is plugged in (its own spelling).
+_JOY_LINE = "Error intializing joysticks"
+_HINT = ("'Error intializing joysticks' means HyperSpin's own joystick reader didn't start, "
+         "so the {} controls in its Settings.ini won't work")
+
+
+def _hyperspin_joysticks(cfg, text):
+    (Path(cfg.hyperspin_dir) / "Settings" / "Settings.ini").write_text(text, encoding="utf-8")
+
+
+def test_the_joystick_line_is_harmless_while_hyperspins_joysticks_are_off(tmp_path):
+    hs = HyperSpinBehaviour(log_lines=(_JOY_LINE,))
+    cfg, fake, settings, run_dir, journal = _start(tmp_path, hs)
+    _hyperspin_joysticks(cfg, "[P1 Joystick]\nEnabled=false\nJoy=0\n\n[p2 joystick]\nEnabled = False\nJoy=1\n")
+    res = gametest_hyperspin.start_and_check(cfg, settings, fake, run_dir, journal)
+    assert (res["status"], res["details"]) == ("PASS", [])
+    assert res["reason"].endswith(" seconds (intro video skipped)")
+    assert _JOY_LINE in (run_dir / "HyperSpin log.txt").read_text(encoding="utf-8")  # the saved log keeps it
+
+
+def test_other_error_lines_still_warn_while_the_joysticks_are_off(tmp_path):
+    hs = HyperSpinBehaviour(intro=False, log_lines=(_JOY_LINE, "Error loading theme"))
+    cfg, fake, settings, run_dir, journal = _start(tmp_path, hs)
+    _hyperspin_joysticks(cfg, "[P1 Joystick]\nEnabled=false\n[P2 Joystick]\nEnabled=false\n")
+    res = gametest_hyperspin.start_and_check(cfg, settings, fake, run_dir, journal)
+    assert res["status"] == "WARN" and res["reason"].endswith("but its log has 1 error line(s)")
+    assert res["details"] == ["12:00:00 PM |  Error loading theme"]
+
+
+def test_the_joystick_line_warns_with_a_hint_when_hyperspin_reads_a_joystick(tmp_path):
+    hs = HyperSpinBehaviour(log_lines=(_JOY_LINE,))
+    cfg, fake, settings, run_dir, journal = _start(tmp_path, hs)
+    _hyperspin_joysticks(cfg, "[P1 Joystick]\nEnabled=true\n[P2 Joystick]\nEnabled=false\n")
+    res = gametest_hyperspin.start_and_check(cfg, settings, fake, run_dir, journal)
+    assert res["status"] == "WARN"
+    assert res["details"] == [f"12:00:00 PM |  {_JOY_LINE}"]
+    assert res["reason"].endswith("but its log has 1 error line(s) (intro video skipped). "
+                                  + _HINT.format("[P1 Joystick]"))
+    cfg, fake, settings, run_dir, journal = _start(tmp_path / "b", hs)
+    _hyperspin_joysticks(cfg, "[P1 Joystick]\nEnabled=TRUE\n[P2 Joystick]\nEnabled=true\n")
+    res = gametest_hyperspin.start_and_check(cfg, settings, fake, run_dir, journal)
+    assert res["status"] == "WARN"
+    assert res["reason"].endswith(_HINT.format("[P1 Joystick] and [P2 Joystick]"))
+
+
+def test_the_joystick_line_warns_when_its_settings_are_unknown(tmp_path):
+    # Only P1 is known to be off: the line stays, without a hint (nothing says a joystick is on).
+    hs = HyperSpinBehaviour(intro=False, log_lines=(_JOY_LINE,))
+    cfg, fake, settings, run_dir, journal = _start(tmp_path, hs)
+    _hyperspin_joysticks(cfg, "[P1 Joystick]\nEnabled=false\n")
+    res = gametest_hyperspin.start_and_check(cfg, settings, fake, run_dir, journal)
+    assert res["status"] == "WARN" and res["reason"].endswith("but its log has 1 error line(s)")
+    assert res["details"] == [f"12:00:00 PM |  {_JOY_LINE}"]
+
+
+def test_joystick_settings_reads_hyperspins_settings_ini(tmp_path):
+    assert gametest_hyperspin.joystick_settings(tmp_path) == {"P1 Joystick": "", "P2 Joystick": ""}
+    (tmp_path / "Settings").mkdir()
+    (tmp_path / "Settings" / "Settings.ini").write_text(
+        "﻿[Main]\nEnabled=true\n[P1 JOYSTICK]\nENABLED=True\nEnabled=false\n[P2 Joystick]\nJoy=1\n",
+        encoding="utf-8")
+    assert gametest_hyperspin.joystick_settings(tmp_path) == {"P1 Joystick": "true", "P2 Joystick": ""}
+
+
 def test_an_open_hyperspin_is_left_alone(tmp_path):
     cfg, fake, settings, run_dir, journal = _start(tmp_path)
     fake.add_proc("HyperSpin.exe", 100)
