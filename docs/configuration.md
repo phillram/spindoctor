@@ -104,6 +104,7 @@ Use `ignore` for exclusions, `match` for cached match decisions, and
 | `test_ignore_log_errors` | `["No CRC defined"]` |
 | `test_error_window_words` | Blank uses built-in error-title regex |
 | `test_popup_grace` | `5` seconds a dialog box without such a word may stay (a game's start box its starter answers); `0` fails it at once |
+| `test_black_rechecks`, `test_black_recheck_gap` | `3` more looks, `2` seconds apart, at a screen that looked black before it counts as black; `0` rechecks judges the first look |
 | `test_screenshot_width`, `test_results_dir` | `480`; blank uses `.spindoctor/tests` |
 | `test_hyperspin_timeout`, `test_skip_intro_video` | `180` seconds, `true` |
 | `test_ignore_hyperspin_log` | Empty list of harmless log substrings |

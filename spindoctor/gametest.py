@@ -114,6 +114,8 @@ class RunSettings:
     ignore_hyperspin_log: tuple = ()
     skip_intro: bool = True
     popup_grace: int = 5            # seconds a game's dialog box may stay (LaunchWatch)
+    black_rechecks: int = 3         # more looks at a screen that looked black (0 = judge the first)
+    black_recheck_gap: int = 2      # seconds between those looks
 
 
 def settings_from_config(config: Config, seconds: Optional[int] = None) -> RunSettings:
@@ -142,6 +144,8 @@ def settings_from_config(config: Config, seconds: Optional[int] = None) -> RunSe
         ignore_hyperspin_log=tuple(s for s in config.test_ignore_hyperspin_log if s.strip()),
         skip_intro=config.test_skip_intro_video,
         popup_grace=config.test_popup_grace,
+        black_rechecks=config.test_black_rechecks,
+        black_recheck_gap=config.test_black_recheck_gap,
     )
 
 
@@ -1130,7 +1134,8 @@ class Runner:
 
     def _judge_running(self, item, proc, state, started, fails, warns, result) -> None:
         """Screenshot, black screen, window in front and not responding, for a
-        game that is still running at judging time."""
+        game that is still running at judging time.  A black screen is looked
+        at again a few times (:meth:`_look_again`) before it counts."""
         p = self.platform
         if state is not None and started and not fails:
             fg = p.foreground_pid()
@@ -1144,11 +1149,11 @@ class Runner:
         if state is not None and state.game_windows:
             w = max(state.game_windows, key=lambda win: win.width * win.height)
             region = (w.left, w.top, w.width, w.height)
-        try:
-            shot = p.capture(self.settings.screenshot_width)
-        except OSError:
-            shot = None
+        shot = self._capture()
         if shot is not None:
+            black = started and not fails and looks_black(shot.pixels, shot.width, shot.height, region)
+            if black:
+                shot, black = self._look_again(proc, shot, region)
             result.capture = shot.method
             data, ext = encode_image(shot.thumb_width, shot.thumb_height, shot.thumb)
             rel = f"screenshots/{_safe_name(item.system)}/{_safe_name(item.game)}.{ext}"
@@ -1159,7 +1164,7 @@ class Runner:
                 result.screenshot = rel
             except OSError:
                 pass
-            if started and not fails and looks_black(shot.pixels, shot.width, shot.height, region):
+            if black:
                 warns.append("Screen looked black (the game may still be loading, "
                              "or it uses a mode screenshots cannot capture)")
         if state is not None and not fails:
@@ -1169,6 +1174,27 @@ class Runner:
                     msg = f"{re.sub(r'(?i)[.]exe$', '', name)} stopped responding"
                     if msg not in fails:
                         fails.append(msg)
+
+    def _capture(self) -> Optional[Shot]:
+        try:
+            return self.platform.capture(self.settings.screenshot_width)
+        except OSError:
+            return None
+
+    def _look_again(self, proc, shot: Shot, region) -> tuple[Shot, bool]:
+        """Look at a screen that looked black ``black_rechecks`` more times,
+        ``black_recheck_gap`` seconds apart: a game between two scenes (a fade,
+        a loading screen) is dark for a moment.  ``(the first lit shot, False)``,
+        or ``(shot, True)`` when every look was black or RocketLauncher closed."""
+        p, s = self.platform, self.settings
+        for _ in range(max(0, s.black_rechecks)):
+            p.sleep(max(0, s.black_recheck_gap))
+            if proc.poll() is not None:
+                break  # the next look would be at whatever is behind the game
+            again = self._capture()
+            if again is not None and not looks_black(again.pixels, again.width, again.height, region):
+                return again, False
+        return shot, True
 
     def _close(self, proc, watch: LaunchWatch, state: Optional[Observation], system: str) -> str:
         """Close the game with the system's exit key; force it if it won't go.
