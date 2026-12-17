@@ -101,6 +101,7 @@ it can show a box hidden behind the frontend. Then check these:
   error box. `ahktextdll` doesn't return until that box is closed, and the box opens
   behind the frontend, so the cabinet looks frozen. A fault in a module hangs every
   game that uses it; one in a profile, the games that load that profile. `doctor`'s
+  **Keymapper profiles** check finds a profile that defines a hotkey twice, and its
   **Keymapper hotkeys** check reads the same profiles for hotkeys that RocketLauncher's
   menu keys switch off.
 - **An AutoHotkey runtime error.** An error while the script runs (its box ends
@@ -434,6 +435,7 @@ running and wrote its settings on exit. See [start-up logos](start-up-logos.md).
 | PC Engine games have no turbo button to hold, or a turbo option does nothing (RetroArch's Beetle cores) | The cores' turbo is an on/off switch (RetroPad X and Y), older `pce_pN_turbo_*` names are ignored, and a game's own `.opt` file replaces the core's: [PC Engine turbo](cabinet-architecture-reference.md#pc-engine-turbo-beetle-cores). For turbo while held, use [a key profile](controller-input.md#hold-to-fire-turbo). |
 | PC Engine games switch to 6-button mode by themselves ("6-button mode selected for pad 1") | RetroPad L2 is the Beetle cores' Mode Switch, and a PS4 pad's L2 trigger presses it: [switch it off with a core remap file](cabinet-architecture-reference.md#pc-engine-turbo-beetle-cores). |
 | A hotkey in an AHK key profile does nothing | RocketLauncher's menu navigation keys replace a plain `key::` in an Internal profile. `doctor` lists them; write `*key::` or a remap (`key::other`). |
+| No key in an AHK key profile works for a game, or a whole wheel's remaps stopped | RocketLauncher loads only `Profiles\AHK\<System>\<game>.ahk`, `<System>\<emulator>.ahk`, `<System>.ahk` or `_Default.ahk`, by those exact names, so a profile skips silently once its wheel or game is renamed. `doctor`'s **Keymapper profiles** check lists profiles whose folder or file name matches no wheel, game or emulator, and the wheel a renamed folder belongs to. |
 | One panel button does two things in a game | The game read the key before RocketLauncher's keymapper could block it: see [games that read the keyboard first](controller-input.md#games-that-read-the-keyboard-first). |
 | Future Pinball tables ignore coin, start and flippers | The table's script never started. `doctor` warns when the library is missing: [register it](#register-future-pinballs-type-library). |
 | An emulator hotkey on Coin + another button does nothing from the panel | Coin may be the encoder's shift button, which changes what the other buttons send: [hotkeys and the shift button](controller-input.md#emulator-hotkeys-and-the-encoders-shift-button). |
