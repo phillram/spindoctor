@@ -1092,7 +1092,8 @@ def list_systems():
 @click.option("--no-fuzzy", is_flag=True, help="Skip fuzzy ROM/DB matching.")
 @click.option("--detailed", is_flag=True,
               help="Show per-file details (size, dimensions, video length) "
-                   "for every game that needs attention.")
+                   "for every game that needs attention, and list the games "
+                   "hidden by a commented-out entry.")
 @click.option("--report", "-r", type=click.Path(), default=None,
               help="Write CSV report to this path.")
 @click.option("--show-matched", is_flag=True,
@@ -1127,7 +1128,7 @@ def audit(system, all_systems, no_media, no_fuzzy, detailed, report, show_matche
             prog.advance(task)
 
     for result in all_results:
-        _print_audit_result(result, show_matched)
+        _print_audit_result(result, show_matched, detailed=detailed)
 
     if detailed:
         _print_detailed_section(all_results, config)
@@ -1139,7 +1140,8 @@ def audit(system, all_systems, no_media, no_fuzzy, detailed, report, show_matche
         _auto_export_audit(config, systems)
 
 
-def _print_audit_result(result: SystemAuditResult, show_matched: bool) -> None:
+def _print_audit_result(result: SystemAuditResult, show_matched: bool,
+                        detailed: bool = False) -> None:
     console.print(Panel(f" {result.system_name} ", style="bold blue"))
 
     grid = Table.grid(padding=(0, 2))
@@ -1147,6 +1149,9 @@ def _print_audit_result(result: SystemAuditResult, show_matched: bool) -> None:
     grid.add_row("[cyan]Total DB entries:[/cyan]", str(result.total_db_entries))
     grid.add_row("[green]Exact matches:[/green]", str(result.roms_in_db))
     grid.add_row("[yellow]ROMs not in DB:[/yellow]", str(result.roms_not_in_db))
+    hidden = result.commented_out_roms
+    if hidden:
+        grid.add_row("[dim]Hidden by a commented-out entry:[/dim]", str(len(hidden)))
     # A Rom_Path folder other wheels use too (e.g. the MAME folder): only this
     # wheel's games are taken from it, so say why its other ROMs aren't listed.
     for folder, others in result.shared_rom_folders.items():
@@ -1204,6 +1209,12 @@ def _print_audit_result(result: SystemAuditResult, show_matched: bool) -> None:
             console.print(f"  [yellow]•[/yellow] {e.rom_name}")
         if len(result.roms_only) > 50:
             console.print(f"  [dim]... and {len(result.roms_only) - 50} more[/dim]")
+
+    if detailed and hidden:
+        console.print("\n[bold]Hidden by a commented-out entry[/bold] [dim](off the wheel on purpose; "
+                      "update-db leaves them out):[/dim]")
+        for e in hidden:
+            console.print(f"  [dim]•[/dim] {escape(e.rom_name)}")
 
     if result.db_only:
         console.print("\n[red bold]DB entries with no ROM:[/red bold]")
@@ -9615,6 +9626,24 @@ def _warn_zero_names(system: str, names) -> None:
         )
 
 
+def _note_commented_out(names) -> None:
+    """Say how many games hidden by a commented-out ``<game>`` entry were left
+    out (update-db, add-system, add-pc-system): a wheel's own way to keep a
+    file off it, so they aren't added back."""
+    count = len(set(names))
+    if count:
+        console.print(f"  [dim]{count} game(s) hidden by a commented-out entry were left out.[/dim]")
+
+
+def _commented_out_in(config, system: str, names) -> list[str]:
+    """The *names* whose ``<game>`` entry in *system*'s database is commented out."""
+    try:
+        hidden = {n.lower() for n in load_database(system, config.databases_dir).commented_out_names()}
+    except (OSError, ValueError):
+        return []
+    return [n for n in names if n.lower() in hidden]
+
+
 @cli.command("update-db")
 @_system_options
 @click.option("--game", "-g", "games", multiple=True,
@@ -9622,7 +9651,9 @@ def _warn_zero_names(system: str, names) -> None:
                    "Requires --system. Other files without an entry are left out.")
 @click.option("--add-missing/--no-add-missing", "add_missing", default=True,
               help="Add stub DB entries for ROMs missing from the database "
-                   "(default: on; --no-add-missing to skip).")
+                   "(default: on; --no-add-missing to skip). A ROM whose "
+                   "<game> entry is commented out (<!-- -->) is hidden on "
+                   "purpose and left out.")
 @click.option("--remove-orphans", is_flag=True)
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Commit XML writes (default: dry-run preview).")
@@ -9641,6 +9672,10 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
     Adds stub entries for ROMs not in the database; optionally removes entries
     with no matching ROM.  Variant ROM names (region, version, revision) are
     each written as their own individual database entry.
+
+    A ROM whose <game> entry is commented out (<!-- -->), the way older
+    builds, HyperList and hand edits hide a game, is left out and counted on
+    its own line; remove the comment marks to list it again.
 
     With --game, only the named ROMs are added (or removed): files kept off
     the wheel on purpose, such as a multi-disc game's Disc 2 or a light-gun
@@ -9700,6 +9735,8 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
                         db.upsert_game(stub)
                     added += 1
                 _warn_zero_names(sys_name, (e.rom_name for e in roms_to_add))
+            if wanted is None:  # with --game, each named one has its own line
+                _note_commented_out(e.rom_name for e in result.commented_out_roms)
 
         if remove_orphans:
             orphans = [
@@ -9759,10 +9796,16 @@ def _report_update_db_games(wanted, result, db, add_missing, remove_orphans) -> 
     orphans = {e.rom_name.casefold(): e.rom_name for e in result.db_only}
     listed = {name.casefold(): name for name in db.games()}
     ignored = {e.rom_name.casefold(): e.rom_name for e in result.entries if e.ignored}
+    hidden = {e.rom_name.casefold(): e.rom_name for e in result.commented_out_roms}
     unmatched = 0
     for key, typed in wanted.items():
         if key in ignored:
             console.print(f"  [yellow]![/yellow] {escape(ignored[key])}: on the ignore list, left out")
+        elif key in hidden:
+            console.print(
+                f"  [yellow]![/yellow] {escape(hidden[key])}: hidden by a commented-out entry, "
+                "left out (remove the comment marks to list it again)"
+            )
         elif key in roms:
             name = roms[key]
             if not add_missing:
@@ -14535,9 +14578,12 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
         else:
             db = load_database(system_name, config.databases_dir)
             existing = set(db.games().keys())
+            hidden = {n.lower() for n in db.commented_out_names()}
+            left_out = [r for r in roms if r not in existing and r.lower() in hidden]
+            skip = existing.union(left_out)
             new_count = 0
             for rom_name in sorted(roms):
-                if rom_name in existing:
+                if rom_name in skip:
                     continue
                 stub = build_stub_entry(
                     rom_name,
@@ -14549,7 +14595,8 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
                 else:
                     db.upsert_game(stub)
                 new_count += 1
-            _warn_zero_names(system_name, (r for r in roms if r not in existing))
+            _warn_zero_names(system_name, (r for r in roms if r not in skip))
+            _note_commented_out(left_out)
             if apply_changes and new_count:
                 saved = _save_system_db(db, config, system_name, out_base)
                 console.print(f"  [green]+[/green] {new_count} stub(s) → {saved}")
@@ -14826,6 +14873,8 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
 
     console.print(f"  [green]+[/green] {len(by_title)} title(s) accepted")
     _warn_zero_names(system_name, by_title)
+    # A title whose <game> entry is commented out stays hidden, as in update-db.
+    hidden_titles = set(_commented_out_in(config, system_name, by_title))
 
     # Verbose: resolve executables + diff against current DB before any writes.
     if verbose:
@@ -14842,6 +14891,8 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
         for title in sorted(by_title):
             if title in _vb_existing:
                 console.print(f"  [dim]existing[/dim]  [bold]{title}[/bold]")
+            elif title in hidden_titles:
+                console.print(f"  [dim]hidden[/dim]    [bold]{title}[/bold]")
             else:
                 console.print(f"  [green]new[/green]      [bold]{title}[/bold]")
             console.print(f"           {_vb_resolved[title]}")
@@ -14862,7 +14913,7 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
                 _dry_existing = set(_dry_db.games().keys())
             except Exception:  # noqa: BLE001
                 _dry_existing = set()
-            _dry_new = sorted(set(by_title) - _dry_existing)
+            _dry_new = sorted(set(by_title) - _dry_existing - hidden_titles)
             _dry_stale = sorted(_dry_existing - set(by_title))
             for t in _dry_new:
                 console.print(f"  [yellow]would add:[/yellow] {t}")
@@ -14878,7 +14929,7 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
         stale_titles = sorted(existing - set(by_title))
         new_titles: list[str] = []
         for title in sorted(by_title):
-            if title in existing:
+            if title in existing or title in hidden_titles:
                 continue
             stub = build_stub_entry(
                 title,
@@ -14901,6 +14952,7 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
             console.print(f"  [green]→[/green] saved {saved}")
         else:
             console.print("  [green]Database already in sync with titles.[/green]")
+    _note_commented_out(hidden_titles)
 
     # 4. PCLauncher per-game INIs ─────────────────────────────────────────────
     if no_pclauncher:
