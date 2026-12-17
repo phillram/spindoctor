@@ -33,6 +33,7 @@ from .favorites import FavoriteEntry
 from .medialink import LinkMode
 from .recent import _STATS_EXCLUDE, _build_synthetic_wheel, _parse_time
 from ._testrun import ActiveRunError, refuse_during_test_run
+from ._wheels import print_ledblinky_refresh
 
 
 DEFAULT_PLAYED_SYSTEM = "Most Played"
@@ -863,6 +864,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(f"  launchers:  {summary.inis_written}")
         for w in summary.read_warnings:
             print(f"  WARNING:    {w}", file=sys.stderr)
+        print_ledblinky_refresh(config, args.target_system)
         return 0
 
     if cmd == "clear-wheel":

@@ -1,5 +1,8 @@
-"""Safety checks shared by synthetic-wheel builders and clear commands."""
+"""Safety checks shared by synthetic-wheel builders and clear commands, and the
+LEDBlinky refresh every rebuild runs."""
+import sys
 from pathlib import Path
+from typing import Optional, Tuple
 
 from ._utils import win_safe_stem
 
@@ -34,3 +37,40 @@ def synthetic_names(config):
     if config.hyperspin_dir:
         names.update(p.parent.name for p in config.databases_dir.glob("*/.spindoctor-synthetic"))
     return names
+
+
+def refresh_ledblinky_profiles(config, name, dry_run=False) -> Optional[Tuple[bool, str]]:
+    """Copy each game's LEDBlinky profile to the rebuilt wheel *name*.
+
+    LEDBlinky looks a game up under the wheel it was started from, so a game
+    started from Favorites, Recently Played or Most Played lights nothing
+    unless that wheel has its own profiles. Every applied rebuild runs it: the
+    main CLI commands and the standalone ``spindoctor-fav`` / ``-recent`` /
+    ``-stats`` tools, which the Refresh helpers and the GUI's auto-run task run.
+
+    Returns ``None`` when LEDBlinky or RocketLauncher isn't configured, else
+    ``(ok, message)``. A refresh that fails is a warning, never a failed rebuild.
+    """
+    if not (config.ledblinky_dir and config.rocketlauncher_dir):
+        return None
+    from xml.etree.ElementTree import ParseError
+
+    from .ledblinky_profiles import sync_collection
+    try:
+        result = sync_collection(config, name, dry_run=dry_run)
+    except (OSError, ValueError, ParseError) as exc:
+        return False, f"LEDBlinky profiles not refreshed: {exc}"
+    verb = "would refresh" if result.dry_run else "refreshed"
+    return True, f"LEDBlinky: {verb} {result.groups_written} profile(s) for {name}."
+
+
+def print_ledblinky_refresh(config, name) -> None:
+    """:func:`refresh_ledblinky_profiles` for the standalone tools' plain output."""
+    outcome = refresh_ledblinky_profiles(config, name)
+    if outcome is None:
+        return
+    ok, message = outcome
+    if ok:
+        print(f"  {message}")
+    else:
+        print(f"WARNING: {message}", file=sys.stderr)
