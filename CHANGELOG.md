@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **`doctor` "Pause menu" finds RocketLauncher Pause menu items that do the wrong thing: a Change Disc that does nothing, and Load State keys that save.** Pause offers Change Disc for a game whose name has `(Disc`, `(Disk`, `(Side` and the like (with those capitals) when it finds two or more such files with the started file's extension, and picking a disc runs the module's `MultiGame:` step. RocketLauncher adds an empty step to a module that has none, so the menu lists the discs and picking one does nothing, with no error: on a real cabinet picking Disk 2 of an Atari ST game on Hatari closed the menu and changed nothing, and the new check finds two more wheels there whose modules have no disc step. It warns per wheel when such a game's module has no `MultiGame:` label while its Change Disc item is on (`Pause_Enabled`, then `ChangeDisc_Menu_Enabled` and `Main_Menu_Items` in the wheel's `Pause.ini` or `Global Pause.ini`), naming the `Pause.ini` to switch it off in. Load State sends the emulator's `Pause_Load_State_Keys` from its section in the wheel's own `Emulators.ini`, else `Global Emulators.ini`; on a real cabinet Kat5200's section had its Shift save keys there too, so Load State saved over the slot. The check warns for each section a wheel's `Default_Emulator` or `Games.ini` uses where a load slot sends a save slot's keys, unless the module has its own `LoadStateSlot` steps (INFO when Pause's Load State is off there or only hidden wheels use it). [docs/troubleshooting.md](docs/troubleshooting.md#library-and-launch-routing) has both fixes. Covered by new `tests/test_doctor_pause_menu.py`.
+
 ## [3.10.0] - 2026-12-17
 
 Cabinet diagnostics release. Adds `doctor` checks for AHK keymapper profiles that define a hotkey twice or match no wheel, game or emulator, and for Flash games on EZ Flasher without Flash's ActiveX, with steadier `test` black-screen and HyperSpin joystick-log handling and a new Nintendo 64DD guide.

@@ -2491,6 +2491,216 @@ def _wheel_scummvm(system: str, look: _RomLookup, databases_dir: Path, roms_dir:
     return node
 
 
+# RocketLauncher's Pause menu, in the order Pause.ahk lists it when Pause.ini
+# has no Main_Menu_Items.
+_RL_PAUSE_MENU_ITEMS = ("Controller|Change Disc|Save State|Load State|HighScore|Artwork|Guides|"
+                        "Manuals|Videos|Sound|Statistics|Moves List|History|Settings|Shutdown")
+# The words RocketLauncher's MultiGame and Change Disc look for in a game's
+# name, in its own order.
+_RL_DISC_WORDS = ("Disc", "Disk", "Cart", "Tape", "Cassette", "Part", "Side")
+
+
+def check_pause_menu(config: Config) -> Check:
+    """RocketLauncher Pause menu items that do the wrong thing when picked.
+
+    * **Change Disc that does nothing.**  Pause offers Change Disc for a game
+      whose database name has ``(Disc``, ``(Disk``, ``(Cart``, ``(Tape``,
+      ``(Cassette``, ``(Part`` or ``(Side`` in it (RocketLauncher's own test,
+      capitals as written) when it finds two or more files named like the
+      game up to that word, with the extension of the file it starts (the
+      ``Rom_Path`` folders and that file's folder are looked in).  Picking one runs
+      the module's ``MultiGame:`` step, and RocketLauncher adds an empty one
+      to a module that has none: the menu lists the discs and picking one
+      does nothing, with no error.  A WARN per wheel when such a game's
+      module has no ``MultiGame:`` label while its Change Disc item is on:
+      ``Pause_Enabled`` (``RocketLauncher.ini``), ``ChangeDisc_Menu_Enabled``
+      and ``Change Disc`` in ``Main_Menu_Items`` (``Pause.ini``), each the
+      system's own file unless ``use_global``, then the ``Global`` one.
+    * **Load State keys that save.**  Without ``LoadStateSlot<N>:`` labels in
+      the module, Pause sends the emulator's ``Pause_Load_State_Keys`` (one
+      ``|`` entry per slot; its section from the system's own
+      ``Emulators.ini`` first, then ``Global Emulators.ini``).  A load slot
+      whose keys are also a save slot's (``Pause_Save_State_Keys``) saves
+      over the slot: a WARN per section a wheel's ``Default_Emulator`` or
+      ``Games.ini`` uses, INFO when Pause's Load State is off on those wheels.
+
+    Main Menu wheels only, ``Games.ini`` ``Emulator=`` and ``System=``
+    followed; findings that only reach wheels hidden on the Main Menu are
+    INFO.  Diagnosis only: each fix names the INI and key.
+    """
+    import re
+
+    from ._ahk import iter_ahk_code_lines
+    from .rocketlauncher import SKIP_GENERATE_CONFIG
+
+    name = "Pause menu"
+    if not config.hyperspin_dir or not Path(config.hyperspin_dir).is_dir():
+        return Check(name=name, status=Status.INFO, detail="hyperspin_dir not configured; skipping")
+    if not config.rocketlauncher_dir or not Path(config.rocketlauncher_dir).is_dir():
+        return Check(name=name, status=Status.INFO, detail="rocketlauncher_dir not configured; skipping")
+
+    look = _RomLookup(Path(config.rocketlauncher_dir))
+    mm_path = Path(config.hyperspin_dir) / "Databases" / "Main Menu" / "Main Menu.xml"
+    hidden = _hidden_main_menu_wheels(mm_path)
+    wheels = [w for w in _main_menu_wheels(mm_path) if w not in SKIP_GENERATE_CONFIG]
+    words = "|".join(_RL_DISC_WORDS)
+    candidate = re.compile(rf"\((?:{words})")  # RocketLauncher's mgValidTypes: capitals count
+    disc_part = re.compile(rf"\s\((?:{words})\s[^/]*", re.I)
+    label = re.compile(r"([^\s,:`]+):")
+
+    modules: dict[str, Optional[set]] = {}
+    shown: dict[tuple[str, str], bool] = {}
+
+    def module_labels(module: Path) -> Optional[set]:
+        """The module's labels, lower-cased; None when it can't be read."""
+        key = os.path.normcase(str(module))
+        if key not in modules:
+            try:
+                text = _read_windows_text(module)
+            except OSError:
+                modules[key] = None
+            else:
+                modules[key] = {m.group(1).lower() for _n, code in iter_ahk_code_lines(text)
+                                for m in [label.fullmatch(code.strip())] if m}
+        return modules[key]
+
+    def item_on(system: str, item: str, switch: str) -> bool:
+        """Whether Pause shows *item* (lower-cased) for *system*'s games."""
+        key = (system.lower(), item)
+        if key not in shown:
+            items = look.rl_setting(system, "main menu appearance options", "main_menu_items",
+                                    _RL_PAUSE_MENU_ITEMS, file="Pause")
+            shown[key] = (
+                look.rl_setting(system, "pause", "pause_enabled", "false").lower() == "true"
+                and look.rl_setting(system, "general options", switch, "true", file="Pause").lower() == "true"
+                and item in items.lower().split("|"))
+        return shown[key]
+
+    def discs(src: _RomSource, game: str) -> int:
+        """How many discs Change Disc lists for *game*: the files in its
+        ``Rom_Path`` folders, and the folder it starts from, named like it up to
+        its disc word, with the extension it starts with."""
+        pick = look.pick(src, game)
+        if pick is None or not pick.ext:
+            return 0
+        low = game.lower()
+        word = next(f"({w.lower()}" for w in _RL_DISC_WORDS if f"({w.lower()}" in low)
+        prefix = f"{disc_part.sub('', game)} {word}".lower()
+        folders = [f for _el, f in src.folders if f is not None] + [pick.rom_dir]
+        files: set = set()
+        for folder in folders:
+            lst = look.listing(folder)
+            for file in (lst[0] if lst is not None else ()):
+                if file.startswith(prefix) and os.path.splitext(file)[1][1:] == pick.ext.lower():
+                    files.add(os.path.normcase(str(folder / file)))
+        return len(files)
+
+    # Change Disc: (settings system, module) -> (system, module, games, wheels)
+    no_step: dict[tuple[str, str], tuple[str, Path, list[str], list[str]]] = {}
+    # Load State: (emulator file, section) -> (file, emulator, load keys, save keys,
+    # load slots that save, {wheel: Load State is on there})
+    saving: dict[tuple[str, str], tuple[Path, str, list[str], list[str], list[int], dict[str, bool]]] = {}
+    for wheel in wheels:
+        games = _wheel_games(wheel, config.databases_dir)[0]
+        overrides = look.game_overrides(wheel)
+        for game in games:
+            if not candidate.search(game):
+                continue
+            src, other = look.game_source(wheel, game, overrides)
+            if src is None or src.stops or not src.emu_where:
+                continue
+            system = other or wheel
+            module = look.module_file(src, game)
+            defined = module_labels(module) if module is not None else None
+            if (defined is None or "multigame" in defined
+                    or not item_on(system, "change disc", "changedisc_menu_enabled")
+                    or discs(src, game) < 2):
+                continue
+            row = no_step.setdefault((system.lower(), os.path.normcase(str(module))), (system, module, [], []))
+            row[2].append(game)
+            if wheel not in row[3]:
+                row[3].append(wheel)
+
+        # The emulators the wheel's games start with: its Default_Emulator and Games.ini's picks.
+        uses = {(wheel, "")}
+        uses.update((other.strip() or wheel, emu.strip()) for emu, other in overrides.values()
+                    if emu.strip() or other.strip())
+        for system, emu in sorted(uses):
+            src = look.source(system, emu)
+            found = look.system(system)
+            if src is None or found is None or not src.emulator or system.lower() == "pclauncher":
+                continue
+            ini, keys = found[0], found[2].get(src.emulator.lower())
+            if keys is None:
+                ini, keys = look.global_emus_ini, look.global_emus.get(src.emulator.lower())
+            if keys is None:
+                continue
+            save = keys.get("pause_save_state_keys", "").split("|")
+            load = keys.get("pause_load_state_keys", "").split("|")
+            same = [i for i, k in enumerate(load, 1) if k.strip() and k in save]
+            if not same:
+                continue
+            module = look.module_file(src)
+            defined = module_labels(module) if module is not None else None
+            if defined is not None and any(re.fullmatch(r"loadstateslot\d+", lb) for lb in defined):
+                continue  # Pause runs the module's own load steps, not the keys
+            row = saving.setdefault((os.path.normcase(str(ini)), src.emulator.lower()),
+                                    (ini, src.emulator, load, save, same, {}))
+            on = item_on(system, "load state", "saveandload_menu_enabled")
+            row[5][wheel] = row[5].get(wheel, False) or on
+
+    parent = Check(name=name, status=Status.OK)
+    for system, module, games, used_by in no_step.values():
+        count = len(games)
+        node = Check(
+            name=f"Change Disc: {_some(used_by)}", status=Status.WARN,
+            detail=(f"{count} {'entries' if count != 1 else 'entry'} for multi-disc games ({_some(games)}) "
+                    f"{'offer' if count != 1 else 'offers'} Change Disc, but {module.name} has no "
+                    "MultiGame step, so picking a disc does nothing"),
+            fix=(f"Set ChangeDisc_Menu_Enabled=false under [General Options] in "
+                 f"{look.settings_dir / system / 'Pause.ini'}, or add a MultiGame step that changes "
+                 f"the disc to {module}"),
+        )
+        if all(w in hidden for w in used_by):
+            node.name += " (hidden on the Main Menu)"
+            _cap_at_info(node)
+        parent.children.append(node)
+    for ini, emulator, load, save, same, used_by in saving.values():
+        section = _ini_section_as_written(ini, emulator.lower())
+        if load == save:
+            what = "Pause_Load_State_Keys is the same as Pause_Save_State_Keys"
+        else:
+            plural = len(same) != 1
+            what = (f"load slot{'s' if plural else ''} {', '.join(str(i) for i in same)} "
+                    f"{'send' if plural else 'sends'} a save slot's keys ({load[same[0] - 1]})")
+        wheels_using = sorted(used_by, key=str.lower)
+        node = Check(
+            name=f"Load State keys: [{section}] in {ini}", status=Status.WARN,
+            detail=f"{what}, so Load State saves over the slot ({_some(wheels_using)})",
+            fix=(f"Under [{section}] in {ini}, set Pause_Load_State_Keys to the keys {section} "
+                 "loads a state with, one entry per slot separated by |"),
+        )
+        if not any(on and w not in hidden for w, on in used_by.items()):
+            node.status = Status.INFO
+            node.detail += ("; only wheels hidden on the Main Menu use it" if any(used_by.values())
+                            else "; Pause's Load State is off on those wheels")
+        parent.children.append(node)
+
+    if not parent.children:
+        parent.detail = "no Change Disc without a disc step, and no Load State keys that save"
+        return parent
+    parent.status = _worst(c.status for c in parent.children)
+    parts = []
+    disc_wheels = len({w.lower() for row in no_step.values() for w in row[3]})
+    if disc_wheels:
+        parts.append(f"Change Disc does nothing on {disc_wheels} wheel{'s' if disc_wheels != 1 else ''}")
+    if saving:
+        parts.append(f"Load State saves for {len(saving)} "
+                     f"emulator{'s' if len(saving) != 1 else ''}")
+    parent.detail = "; ".join(parts)
+    return parent
+
+
 def check_scummvm_game_list(config: Config) -> Check:
     """Will ScummVM find each ScummVM wheel game that RocketLauncher starts?
 
@@ -8107,6 +8317,7 @@ def run_health_checks(config: Config, fix: bool = False) -> HealthReport:
     _safe("Emulator ROM folders", lambda: check_emulator_rom_paths(config))
     _safe("Daphne keys", lambda: check_daphne_keys(config))
     _safe("Vectrex overlays", lambda: check_vectrex_overlays(config))
+    _safe("Pause menu", lambda: check_pause_menu(config))
     _safe("User Functions", lambda: check_user_functions(config))
     _safe("Coin/Start", lambda: check_coin_start(config))
     _safe("MAME key maps", lambda: check_mame_key_maps(config))
