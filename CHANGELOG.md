@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Documentation
+
+- **The PlayStation Vita page covers PSN sign-in per game, add-ons, official updates, dumps Vita3K won't install, games on another drive and Vita3K's compatibility list.** Vita3K's `psn-signed-in` is a pretend sign-in that never goes online, but some games quit, stay black or stop at a PSN notice without it and a few stick with it on; Vita3K has no switch for it and `-w` keeps `config.yml` as it is, so [docs/playstation-vita.md](docs/playstation-vita.md#psn-sign-in-per-game) shows how to tell which a game needs and how a module writes each game's value into `config.yml` before it starts. It also covers installing a NoNpDrm add-on with its license (one `.rif` per add-on in `ux0\license\<title ID>\`), and why an encrypted add-on without one makes a game quit seconds after it opens `addcont0:/...`; installing an official update `.pkg` with `--pkg` and the game's zRIF, which merges into the game's folder; dumps made for rePatch, whose files moved decrypted into `patch\` so Vita3K refuses them with "NoNpDrm installation failed, deleting data!"; running and installing games through `ux0\app\<title ID>` junctions to another drive, and removing a junction without emptying the game behind it; and `portable\cache\app_compat_db.xml`, its rating label numbers, and that the rating only guides which games to add. On a real cabinet 6 of 238 Vita games needed PSN on and one needed it off, a game quit about 7 s in until its unlicensed add-ons were moved out, one ran only after its official update, four rePatch dumps couldn't be installed, and 238 of 239 installs run from a second drive. The cabinet reference and two troubleshooting entries link to it.
+
 ## [3.10.0] - 2026-12-17
 
 Cabinet diagnostics release. Adds `doctor` checks for AHK keymapper profiles that define a hotkey twice or match no wheel, game or emulator, and for Flash games on EZ Flasher without Flash's ActiveX, with steadier `test` black-screen and HyperSpin joystick-log handling and a new Nintendo 64DD guide.
