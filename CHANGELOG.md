@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Documentation
+
+- **Media fetched with Skraper has its own section: where to point Skraper's output, which folder fills which HyperSpin slot, and checking its videos before `media-scan --apply`.** SpinDoctor's `screenscraper` source needs an issued developer pair, while Skraper, ScreenScraper's own app, brings its own developer key and works with a member login alone. But its first-run setup saves media inside the game folders, where HyperSpin doesn't look, ScreenScraper's plain videos can be whole playthroughs, and some of its clips have MP3 sound, which HyperSpin plays silent. [docs/media-sources.md](docs/media-sources.md#media-from-skraper) covers saving outside the game folders and HyperSpin's `Media`, a folder per wheel named like the wheel with a folder per media type named after its slot (a table of the names `media-scan` reads, and that a folder named `Artwork` reads as backgrounds); why the files match their games by name; choosing ScreenScraper's normalized 30-second clips; arcade wheels scraped through Skraper's MAME system and sorted by set name; the daily allowance; keeping Skraper's settings file, which holds the login, out of bug reports; listing each video's codecs with ffprobe and converting MP3 sound to AAC (or HEVC and MPEG-4 Part 2 video to H.264) before the import; then the `media-scan` dry run, `--apply` and `check-videos`. On a real cabinet about 2,200 Skraper clips went in this way: more than 100 had MP3 sound, a few had HEVC or MPEG-4 Part 2 video, and some Apple II videos ran 98 minutes. The index and the troubleshooting entry for ScreenScraper's refused developer ID link to it.
+
 ## [3.10.0] - 2026-12-17
 
 Cabinet diagnostics release. Adds `doctor` checks for AHK keymapper profiles that define a hotkey twice or match no wheel, game or emulator, and for Flash games on EZ Flasher without Flash's ActiveX, with steadier `test` black-screen and HyperSpin joystick-log handling and a new Nintendo 64DD guide.

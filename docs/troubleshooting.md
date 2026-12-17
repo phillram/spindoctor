@@ -221,7 +221,9 @@ Logs redact some secrets, not all identifying data.
   identifiants développeur !"), whatever the user login, and `doctor` warns while
   it is set. A developer pair comes from ScreenScraper on request, through its
   [forum](https://www.screenscraper.fr/forumsujets.php?frub=12&numpage=0); the
-  member sign-up page gives only the user login.
+  member sign-up page gives only the user login. Until you have a pair, Skraper,
+  ScreenScraper's own app, gets its media with the member login alone, and
+  `media-scan` puts them in: [media from Skraper](media-sources.md#media-from-skraper).
 - **Rate limit/closed API/non-JSON response:** inspect the provider message,
   wait or check current account limits. Quotas can change; repeated retries
   will not bypass them.
