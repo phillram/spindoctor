@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Removing a game no longer takes its letter's stop off HyperSpin's letter jump.** The jump stops only at database entries marked `index="true"` (with `image="<character>"`, the letter picture it shows), as HyperList marks the first game of each first character. SpinDoctor kept these attributes when it saved a list, but removing the marked entry deleted the mark with it, so `game remove`, `update-db --remove-orphans`, `add-pc-system`'s stale-entry clean-up, `uninstall-tools` and renames left that letter with no stop (a rename took it to the end of the list with the game): on a real cabinet one clean-up removed 245 entries from 72 game and genre lists, and 12 marks had to be moved by hand. Removing a marked entry now passes `index` and `image` to the next game in list order with the same first character, by the rule `doctor`'s letter-art check reads (the description's first character in lower case, so each digit and symbol counts as its own and "The ..." is under "t"); the mark goes with the entry only when no game of that character is left, or one of them is already a stop. A renamed or cloned game, and one put back by undo, adds no second stop. [docs/troubleshooting.md](docs/troubleshooting.md#media-and-wheels) has the fix for lists edited by an older build. Covered by new `tests/test_remove_game_letter_stop.py`.
+
 ## [3.10.0] - 2026-12-17
 
 Cabinet diagnostics release. Adds `doctor` checks for AHK keymapper profiles that define a hotkey twice or match no wheel, game or emulator, and for Flash games on EZ Flasher without Flash's ActiveX, with steadier `test` black-screen and HyperSpin joystick-log handling and a new Nintendo 64DD guide.
