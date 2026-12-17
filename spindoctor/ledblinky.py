@@ -3401,6 +3401,74 @@ def is_mame_section(emulator: str) -> bool:
     return is_mame_named(_xml_unescape(emulator))
 
 
+#: Primary controls LEDBlinky switches an Ultimarc ServoStik to 4-way for; it
+#: switches every other game to 8-way (its readme: "4-way mode for 2-way and
+#: 4-way games, all other games will switch to 8-way").
+SERVOSTIK_4WAY_CONTROLS = frozenset({"CONTROL_JOY4WAY", "CONTROL_JOY2WAY"})
+
+_EMULATOR_BLOCK_RE = re.compile(r'<emulator\b[^>]*\bemuname="([^"]*)"[^>]*>(.*?)</emulator>', re.S)
+_PRIMARY_CONTROL_RE = re.compile(r'<control\b[^>]*\bprimaryControl="1"[^>]*>')
+_CONTROL_NAME_RE = re.compile(r'\bname="([^"]*)"')
+
+
+def servostik_four_way_games(config: Config, systems: Iterable[str]) -> "dict[str, list[str]]":
+    """Per wheel, the games LEDBlinky switches a ServoStik to 4-way for.
+
+    With ``[JDR] UseServoStik=1`` LEDBlinky switches the stick at game start
+    from the game's primary control: 4-way for a 2-way or 4-way joystick, 8-way
+    for anything else, including a game it has no data for.  The primary
+    control is the ``primaryControl="1"`` control of the game's group in the
+    wheel's ``LEDBlinkyControls.xml`` section (looked up as
+    :func:`_emulator_in_text` does).  On a wheel LEDBlinky treats as MAME, a
+    game with no group there is looked up in ``controls.ini`` (controls.dat
+    ``P1Controls``, e.g. ``joy4way``); MAME's own XML, which LEDBlinky falls
+    back to after that, isn't read.  ``DEFAULT`` groups don't count.
+    Read-only; a wheel with no such game maps to an empty list.
+    """
+    from .ledblinky_profiles import community_joystick, read_ini_sections
+
+    wanted = list(systems)
+    out: dict[str, list[str]] = {s: [] for s in wanted}
+    if not config.ledblinky_dir:
+        return out
+    base = Path(config.ledblinky_dir)
+    xml = base / CONTROLS_XML_NAME
+    try:
+        text = _read_editable_text(xml) if xml.is_file() else ""
+    except OSError:
+        text = ""
+    # lower-cased emuname -> {groupName: its primary control, upper-cased, or ""}
+    sections: dict[str, dict[str, str]] = {}
+    for m in _EMULATOR_BLOCK_RE.finditer(text):
+        groups = sections.setdefault(_xml_unescape(m.group(1)).lower(), {})
+        for block in _CONTROLGROUP_RE.findall(m.group(2)):
+            gm = _GROUP_NAME_RE.search(block)
+            if gm is None:
+                continue
+            primary = ""
+            tag = _PRIMARY_CONTROL_RE.search(block)
+            if tag is not None:
+                nm = _CONTROL_NAME_RE.search(tag.group(0))
+                primary = nm.group(1).upper() if nm else ""
+            groups.setdefault(_xml_unescape(gm.group(1)), primary)
+    controls: Optional[dict[str, dict[str, str]]] = None
+    for system in wanted:
+        groups = (sections.get(wheel_section_name(system).lower())
+                  or sections.get(system.strip().replace(" ", "_").lower()) or {})
+        found = [g for g, primary in groups.items()
+                 if g.upper() != "DEFAULT" and primary in SERVOSTIK_4WAY_CONTROLS]
+        if is_mame_named(system):
+            if controls is None:
+                controls = read_ini_sections(base / CONTROLS_INI_NAME)
+            have = {g.lower() for g in groups}
+            for game in _wheel_game_names(config, system) or []:
+                entry = controls.get(game.lower())
+                if game.lower() not in have and entry and community_joystick(entry):
+                    found.append(game)
+        out[system] = found
+    return out
+
+
 def _ensure_game_groups(
     region: str, games: "list[str]", clone: bool = True,
 ) -> "tuple[str, dict[str, str], list[str]]":
