@@ -4454,6 +4454,47 @@ def check_black_videos(config: Config) -> Check:
     return parent
 
 
+def check_silent_videos(config: Config) -> Check:
+    """Videos HyperSpin plays silent: an MP4 whose sound isn't AAC.
+
+    HyperSpin's player plays MP3 sound inside an MP4 silent (on Windows 10
+    too), and SpinDoctor treats every sound but AAC the same way, as
+    ``fetch-media``'s own conversion does.  Every ``Media\\<wheel>\\Video``
+    folder, the Main Menu's too, is read (the first sound track's codec,
+    from the MP4 / M4V / MOV headers, no ffmpeg): a WARN per wheel with such
+    videos, with their codecs, naming up to three.  ``check-videos --apply``
+    converts the sound to AAC, the picture copied.  Diagnosis only.
+    """
+    from .videoflags import find_videos, video_folders
+
+    name = "Silent videos"
+    if not config.hyperspin_dir or not Path(config.media_dir).is_dir():
+        return Check(name=name, status=Status.INFO, detail="HyperSpin's Media folder not found; skipping")
+    scan = find_videos(video_folders(Path(config.media_dir)), black=False)
+    if not scan.silent:
+        return Check(name=name, status=Status.OK,
+                     detail=(f"{scan.read:,} video{'s' if scan.read != 1 else ''} read, none with sound "
+                             "HyperSpin can't play"))
+    wheels = scan.silent_by_wheel()
+    n = len(scan.silent)
+    parent = Check(name=name, status=Status.WARN,
+                   detail=(f"{n} of {scan.read:,} videos play silent in HyperSpin (their sound isn't AAC), "
+                           f"on {len(wheels)} wheel{'s' if len(wheels) != 1 else ''}"),
+                   fix="spindoctor check-videos --all --apply")
+    for system, videos in wheels.items():
+        codecs: dict[str, int] = {}
+        for video in videos:
+            codecs[video.codec] = codecs.get(video.codec, 0) + 1
+        sounds = ", ".join(f"{count} {codec}" for codec, count in codecs.items())
+        files = [video.path.name for video in videos]
+        more = f" and {len(files) - 3} more" if len(files) > 3 else ""
+        parent.children.append(Check(
+            name=system, status=Status.WARN,
+            detail=f"{len(files)} silent ({sounds}): {', '.join(files[:3])}{more}",
+            fix=f'spindoctor check-videos -s "{system}" --apply'))
+    return parent
+
+
 def check_lightguns(config: Config) -> Check:
     """Verify DemulShooter wiring for every system marked ``lightgun: true``.
 
@@ -8099,6 +8140,7 @@ def run_health_checks(config: Config, fix: bool = False) -> HealthReport:
     _safe("Letter art", lambda: check_letter_art(config))
     _safe("Theme video shape", lambda: check_theme_video_shape(config))
     _safe("Black videos", lambda: check_black_videos(config))
+    _safe("Silent videos", lambda: check_silent_videos(config))
     _safe("Match cache", lambda: check_match_cache(config, fix, report.fixes_applied))
     _safe("Global Emulators.ini", lambda: check_global_emulators(config, fix, report.fixes_applied))
     _safe("RocketLauncher settings", lambda: check_rocketlauncher_settings(config))

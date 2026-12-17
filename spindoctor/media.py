@@ -598,11 +598,11 @@ def _find_ffmpeg(hint: str = "") -> tuple[Optional[str], Optional[str]]:
 def _audio_needs_reencode(ffprobe: str, path: Path) -> bool:
     """Return True when the first audio stream is not AAC.
 
-    ScreenScraper's video-normalized files use MP3 audio inside an MP4
-    container with an mp4a tag (mime_codec mp4a.40.34). AVFoundation on macOS
-    and Windows Media Foundation on Windows 7 both expect AAC behind the mp4a
-    tag and silently drop the track. Any non-AAC codec in an MP4 container
-    gets the same treatment, so we flag everything except "aac".
+    Some ScreenScraper videos have MP3 audio inside an MP4 container, behind
+    an mp4a tag. HyperSpin's player plays such a video silent, on Windows 10
+    too (as do AVFoundation on macOS and Media Foundation on Windows 7), so
+    everything except "aac" is flagged. ``check-videos`` finds the ones
+    already in HyperSpin's media (:mod:`spindoctor.videoflags`).
     """
     try:
         result = subprocess.run(
@@ -651,9 +651,10 @@ def _reencode_audio_aac(ffmpeg: str, path: Path) -> bool:
 
 
 _FFMPEG_MISSING_WARNING = (
-    "ffmpeg not found — video audio may be silent on macOS and Windows 7. "
+    "ffmpeg not found — the video's sound wasn't checked, and HyperSpin plays "
+    "a video whose sound isn't AAC (MP3, for example) silent. "
     "Install ffmpeg and place ffmpeg.exe + ffprobe.exe next to spindoctor.exe "
-    "(or set ffmpeg_path in config). See docs/troubleshooting.md."
+    "(or set ffmpeg_path in config), then run: spindoctor check-videos --all --apply"
 )
 
 

@@ -8184,16 +8184,19 @@ def media_scan_cmd(
                    "only list them.")
 @click.option("--undo", is_flag=True, help="Put back the originals the last fix replaced.")
 def check_videos(system, all_systems, apply_changes, undo):
-    """Find videos HyperSpin shows black while their sound plays.
+    """Find videos HyperSpin shows black or plays silent, and fix them.
 
     \b
-    HyperSpin's player shows an H.264 video black when its header sets
-    constraint_set5, a flag that was reserved in older H.264 (some scraped
-    videos set it). Finding them needs no ffmpeg. --apply clears the flag
-    with ffmpeg's h264_metadata filter: the streams are copied, nothing is
+    HyperSpin's player shows an H.264 video black, with its sound, when its
+    header sets constraint_set5, a flag that was reserved in older H.264
+    (some scraped videos set it). It plays an MP4 whose sound isn't AAC
+    (MP3, AC-3 ...) silent. Finding them needs no ffmpeg. --apply fixes
+    them with ffmpeg: it clears the flag with the h264_metadata filter and
+    converts the sound to AAC (128 kb/s); the picture is copied, never
     re-encoded. Each original is kept, and --undo --apply puts them back.
     fetch-media, media-add, media-scan --apply and generate-media put-in
-    clear it in the videos they bring in.
+    clear the flag in the videos they bring in; fetch-media converts the
+    sound of the videos it downloads.
 
     \b
     Examples:
@@ -8241,14 +8244,21 @@ def check_videos(system, all_systems, apply_changes, undo):
         where = media_dir if all_systems else media_dir / system / "Video"
         err_console.print(f"[red]No video folder found:[/red] {escape(str(where))}")
         sys.exit(1)
-    scan = videoflags.find_black_videos(folders)
-    black = len(scan.black)
+    scan = videoflags.find_videos(folders)
+    black, silent = len(scan.black), len(scan.silent)
     console.print(f"{scan.read:,} video(s) read in {scan.wheels} wheel(s): "
                   + (f"[yellow]{black} HyperSpin shows black[/yellow] (their H.264 header sets constraint_set5)."
                      if black else "none that HyperSpin shows black."))
     for video in scan.black:
         console.print(f"  {escape(video.system)} > {escape(video.path.name)}")
-    if not black:
+    wheels = scan.silent_by_wheel()
+    console.print(f"[yellow]{silent} with sound HyperSpin can't play[/yellow] (it plays them silent: their sound "
+                  f"isn't AAC), on {len(wheels)} wheel(s):" if silent else "None with sound HyperSpin can't play.")
+    for wheel, videos in wheels.items():
+        console.print(f"  {escape(wheel)}: {len(videos)}")
+        for video in videos:
+            console.print(f"    {escape(video.path.name)} ({escape(video.codec)})")
+    if not (black or silent):
         return
     if not apply_changes:
         _print_dry_run(False, "Nothing was changed.")
@@ -8258,8 +8268,12 @@ def check_videos(system, all_systems, apply_changes, undo):
         err_console.print("[red]ffmpeg not found.[/red] Put ffmpeg.exe and ffprobe.exe next to spindoctor.exe, "
                           "or set ffmpeg_path (spindoctor config set ffmpeg_path <path to ffmpeg.exe>).")
         sys.exit(1)
-    fix = videoflags.fix_black_videos(config, scan.black, ffmpeg, ffprobe)
-    console.print(f"[green]Fixed {len(fix.fixed)} video(s)[/green] (streams copied, nothing re-encoded).")
+    fix = videoflags.fix_videos(config, scan, ffmpeg, ffprobe)
+    converted = len(fix.converted)
+    how = ("streams copied, nothing re-encoded" if not converted
+           else "the picture copied, not re-encoded; the sound converted to AAC" if converted == len(fix.fixed)
+           else f"the picture copied, not re-encoded; the sound of {converted} converted to AAC")
+    console.print(f"[green]Fixed {len(fix.fixed)} video(s)[/green] ({how}).")
     for path, why in fix.failed:
         console.print(f"  [yellow]not fixed:[/yellow] {escape(path.name)}: {escape(why)}")
     _print_record_error(fix.import_result)
