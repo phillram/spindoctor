@@ -90,6 +90,9 @@ PC game settings can be shadowed by stale system-level entries; inspect all
 levels. Filename sanitization does not change the game name expected in a
 module section. `pc-fix-exe`, `pc-set`, `pc-rename` and `add-pc-system` serve
 different purposes; see [PC workflows](workflows.md#managing-pc-games).
+`PreLaunch` and `PostExit` run a program before the game starts and after it
+closes, such as RocketLauncher's `Module Extensions\Display.exe` turning the screen
+for a vertical game: [PC games](pc-games.md#vertical-games-turning-the-screen).
 
 Synthetic wheels launch a source game through another RocketLauncher invocation.
 Generated launchers handle a distinct launcher EXE, frontend IPC, `AppWaitExe`
