@@ -83,6 +83,7 @@ command-specific; do not delete manifests to silence errors.
 | An N-Gage 2.0 game started with `--run` shows EKA2L1's phone menu instead ("imported DLL ArenaEnv.dll not found" in `EKA2L1.log`) | The games load the N-Gage app's libraries: keep the app installed on the phone ([N-Gage 2.0 games](nokia-ngage.md#n-gage-20-games)). |
 | Disc games (Saturn, Neo Geo CD, PC-FX, …) start without their own disc, and DAEMON Tools says “Close all running applications which may use your virtual drive” | An emulator was closed by force while it read the mounted disc, and DAEMON Tools Lite now refuses every mount and unmount, though no program shows a handle on the drive. Restart its “Disc Soft Lite Bus Service” as administrator. That frees the disc but also removes the virtual drive, so add it back (`DTCommandLine.exe --add --type "dt"`) and check its letter (`--get_letter --type "dt" --number 0`): RocketLauncher mounts on SCSI drive 0, else DT drive 0. Close emulators with the exit key, not by ending the process, while a disc is mounted. |
 | The screen freezes when a game starts, and only turning the PC off gets out of it | RocketLauncher waits for the game's script with no time limit, so an AutoHotkey or Windows error box behind the frontend can leave it waiting: [the cabinet freezes when a game starts](#the-cabinet-freezes-when-a-game-starts-rocketlauncher). |
+| Every Flash game on EZ Flasher waits about 43 s on the loading screen, then goes back to the wheel with no message | EZ Flasher has no Flash player of its own: it shows games in Adobe's Flash ActiveX control, which Windows' Flash removal update takes out, so it quits at once and RocketLauncher waits for its window. `doctor`'s **EZ Flasher** check warns: [play them with Flash Player Projector](#flash-games-wait-then-go-back-to-the-wheel). |
 
 ### The cabinet freezes when a game starts (RocketLauncher)
 
@@ -158,6 +159,50 @@ it can show a box hidden behind the frontend. Then check these:
   put it in RocketLauncher's modules, profiles or User Functions: AutoHotkey 1.1.13
   is older than `#Requires` (added in 1.1.33) and refuses the line (“This line does
   not contain a recognized action”), which is the first cause above.
+
+### Flash games wait, then go back to the wheel
+
+RocketLauncher's EZ Flasher module starts `flasher.exe` (E-Z Flasher), a small
+.NET program with no Flash player of its own: it shows each game in Adobe's Flash
+ActiveX control (CLSID `{D27CDB6E-AE6D-11cf-96B8-444553540000}`). Windows' Flash
+removal update (KB4577586, in Windows 10's cumulative updates since 2021) takes that
+control out, and Windows 11 never had it. `flasher.exe` then quits at once, with no
+window and no message, and
+the module waits for its "E-Z Flasher" window until RocketLauncher gives up: on a
+real cabinet every game went back to the wheel after about 43 s. `doctor`'s
+**EZ Flasher** check finds each wheel whose `Default_Emulator`, or a game's
+`Games.ini` `Emulator=`, runs the `EZ Flasher.ahk` module while the control isn't
+registered.
+
+- **Fix:** play the games with Flash Player Projector, Adobe's standalone player
+  (`flashplayer_<version>_sa.exe`), which needs no ActiveX and no install.
+  RocketLauncher has a module for it. Give it a section in
+  `Settings\Global Emulators.ini`:
+
+  ```ini
+  [Flash Player Projector]
+  Emu_Path=..\Emulators\Flash Player Projector\flashplayer_17_sa.exe
+  Rom_Extension=swf
+  Module=Flash Player Projector.ahk
+  ```
+
+  Then set `Default_Emulator=Flash Player Projector` in the wheel's
+  `Settings\<System>\Emulators.ini`, and change any `Emulator=EZ Flasher` in its
+  `Games.ini`. On a real cabinet, Flash Player 17's projector started every game
+  that EZ Flasher couldn't, full screen and in the game's own shape (EZ Flasher
+  stretched them). Per-game key profiles (`Profiles\AHK\<System>\<game>.ahk`)
+  work the same unless they name EZ Flasher's window, but one named after the
+  emulator (`<System>\EZ Flasher.ahk`) is loaded only for that emulator: rename it
+  after the new one (`Flash Player Projector.ahk`).
+- **The player's "Open" box:** the module loads each game by typing its path into
+  the projector's own Open box, which is on screen for well under a second.
+  `spindoctor test` gives a dialog box `test_popup_grace` seconds (5) before it
+  calls it a pop-up, so the game passes, with the box noted in its details ("A
+  dialog box went away … (not counted): 'Open'"). With `test_popup_grace 0` these
+  games fail.
+- **Putting the ActiveX control back** needs an old Adobe installer from outside
+  Adobe (Adobe no longer offers it) and puts an unsupported browser plug-in back
+  into Windows. Don't.
 
 ## Metadata and scraping
 

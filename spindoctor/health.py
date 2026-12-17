@@ -4754,6 +4754,179 @@ def check_future_pinball_typelib(config: Config) -> Check:
                  detail="type library registered" + (f" for {registered}" if registered else ""))
 
 
+# Adobe's Flash ActiveX control (Flash.ocx), the Flash player EZ Flasher hosts.
+# Windows' Flash removal update (KB4577586) takes it out of Windows 10; Windows
+# 11 never had it.
+FLASH_ACTIVEX_CLSID = "{D27CDB6E-AE6D-11cf-96B8-444553540000}"
+_EZ_FLASHER_MODULE = "ez flasher.ahk"
+_FLASH_PROJECTOR_MODULE = "flash player projector.ahk"
+
+
+def _flash_activex_registered() -> bool:
+    """Whether Windows has the Flash ActiveX control, in the 64-bit or the
+    32-bit view of ``HKEY_CLASSES_ROOT\\CLSID`` (the current user's classes
+    merged over the machine's)."""
+    import winreg
+
+    for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, rf"CLSID\{FLASH_ACTIVEX_CLSID}",
+                                0, winreg.KEY_READ | view):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _ini_section_as_written(ini: Path, low: str) -> str:
+    """Section *low* (lower-cased, as :func:`_read_rl_ini` gives it) with the
+    capitals it has in *ini*; *low* itself when it can't be read."""
+    try:
+        text = _read_windows_text(ini)
+    except OSError:
+        return low
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("[") and "]" in s and s[1:s.rindex("]")].strip().lower() == low:
+            return s[1:s.rindex("]")].strip()
+    return low
+
+
+def check_ez_flasher(config: Config) -> Check:
+    """Wheels that start games with EZ Flasher on a PC without Flash's ActiveX control.
+
+    RocketLauncher's EZ Flasher module runs ``flasher.exe``, a small .NET
+    program that has no Flash player of its own: it shows each game in Adobe's
+    Flash ActiveX control.  Windows' Flash removal update takes that control
+    out, and ``flasher.exe`` then quits at once, with no window and no message,
+    while the module waits for its "E-Z Flasher" window until RocketLauncher
+    gives up: every game goes back to the wheel after a long wait (about 43 s
+    on a real cabinet).  Flash Player Projector, Adobe's standalone player
+    (``flashplayer_*_sa.exe``) with RocketLauncher's module of that name,
+    needs no ActiveX.
+
+    A wheel uses EZ Flasher when its ``Default_Emulator``, or a game's
+    ``Games.ini`` ``Emulator=`` (and ``System=``), names an emulator whose
+    section (the wheel's own ``Emulators.ini`` first, then
+    ``Global Emulators.ini``) runs the ``EZ Flasher.ahk`` module.  With the
+    control missing from both registry views, that is a WARN for each wheel
+    (INFO when the wheel is hidden or not on the Main Menu).  Windows only;
+    diagnosis only.
+    """
+    import sys
+    from pathlib import PureWindowsPath
+
+    name = "EZ Flasher"
+    if not config.rocketlauncher_dir or not Path(config.rocketlauncher_dir).is_dir():
+        return Check(name=name, status=Status.INFO, detail="rocketlauncher_dir not configured; skipping")
+    look = _RomLookup(Path(config.rocketlauncher_dir))
+
+    def section_of(emulator: str, system: str) -> Optional[dict]:
+        """The ``[<emulator>]`` keys RocketLauncher reads for *system*: its own file's, else the global one's."""
+        found = look.system(system)
+        data = found[2] if found else {}
+        return data.get(emulator.lower(), look.global_emus.get(emulator.lower()))
+
+    def module_name(emulator: str, section: dict) -> str:
+        # Module= (a bare name, a path below Modules\<emulator>, or a full path), default <emulator>.ahk.
+        return PureWindowsPath(section.get("module", "").strip().strip('"') or f"{emulator}.ahk").name.lower()
+
+    def default_emulator(system: str) -> str:
+        found = look.system(system)
+        return found[2][found[1]].get("default_emulator", "").strip() if found else ""
+
+    def runs_ez_flasher(emulator: str, system: str) -> bool:
+        section = section_of(emulator, system) if emulator else None
+        return section is not None and module_name(emulator, section) == _EZ_FLASHER_MODULE
+
+    def projector_for(system: str) -> str:
+        """An emulator section that runs Flash Player Projector's module, named as
+        written (the wheel's own settings file first), or ""."""
+        found = look.system(system)
+        for ini, data in ([(found[0], found[2])] if found else []) + [(look.global_emus_ini, look.global_emus)]:
+            for emu, keys in data.items():
+                if module_name(emu, keys) == _FLASH_PROJECTOR_MODULE:
+                    return _ini_section_as_written(ini, emu)
+        return ""
+
+    try:
+        with os.scandir(look.settings_dir) as it:
+            systems = sorted((e.name for e in it if e.is_dir()), key=str.lower)
+    except OSError:
+        systems = []
+    hs = Path(config.hyperspin_dir) if config.hyperspin_dir else None
+    have_db = hs is not None and hs.is_dir()
+
+    # (system, settings file, default emulator or "", games on it, games through Games.ini, wheel's games)
+    users: list[tuple[str, Path, str, int, int, int]] = []
+    for system in systems:
+        found = look.system(system)
+        if found is None:
+            continue
+        default = default_emulator(system)
+        on_default = runs_ez_flasher(default, system)
+        overrides = look.game_overrides(system)
+        # lower-cased game -> uses EZ Flasher, for games whose Games.ini picks an emulator or a system
+        picked = {game: runs_ez_flasher(emu.strip() or default_emulator(other.strip()), other.strip() or system)
+                  for game, (emu, other) in overrides.items() if emu.strip() or other.strip()}
+        if not on_default and not any(picked.values()):
+            continue
+        games = _wheel_games(system, config.databases_dir)[0] if have_db else []
+        if games:
+            keys = [g.lower() for g in games]
+            via_default = sum(1 for k in keys if k not in picked) if on_default else 0
+            via_games_ini = sum(1 for k in keys if picked.get(k))
+            if not via_default + via_games_ini:
+                continue  # every game the wheel lists picks another emulator
+        else:
+            via_default = 0
+            via_games_ini = sum(1 for v in picked.values() if v)
+        users.append((system, found[0], default if on_default else "", via_default, via_games_ini, len(games)))
+    if not users:
+        return Check(name=name, status=Status.INFO, detail="no wheel starts games with RocketLauncher's EZ Flasher module")
+    if sys.platform != "win32":
+        return Check(name=name, status=Status.INFO, detail="can only be checked on Windows")
+    wheels = (f"{len(users)} wheel{'s' if len(users) != 1 else ''} "
+              f"{'use' if len(users) != 1 else 'uses'} it")
+    if _flash_activex_registered():
+        return Check(name=name, status=Status.OK,
+                     detail=f"the Flash ActiveX control EZ Flasher needs is registered ({wheels})")
+
+    mm_path = hs / "Databases" / "Main Menu" / "Main Menu.xml" if hs is not None else None
+    on_menu = {w.lower() for w in _main_menu_wheels(mm_path)} if mm_path is not None else set()
+    hidden = {w.lower() for w in _hidden_main_menu_wheels(mm_path)} if mm_path is not None else set()
+    parent = Check(name=name, status=Status.OK)
+    for system, ini, default, via_default, via_games_ini, total in users:
+        projector = projector_for(system)
+        target = projector or "Flash Player Projector"
+        parts: list[str] = []
+        fixes: list[str] = []
+        if default and (via_default or not total):
+            share = (("all " if via_default == total else f"{via_default} of ") + f"{total} games" if total > 1
+                     else "its game" if total else "its games")
+            parts.append(f"{share} (Default_Emulator={default})")
+            fixes.append(f"set Default_Emulator={target} in {ini}")
+        if via_games_ini:
+            parts.append(f"{via_games_ini} game{'s' if via_games_ini != 1 else ''} (by Games.ini)")
+            fixes.append(f"set their Emulator={target} in {look.settings_dir / system / 'Games.ini'}")
+        node = Check(name=system, status=Status.WARN,
+                     detail="EZ Flasher starts " + " and ".join(parts) + ", and can't start any of them",
+                     fix=("Use Flash Player Projector: " + ", and ".join(fixes)
+                          + ("" if projector else " (first add an emulator for Adobe's standalone "
+                                                  "flashplayer_*_sa.exe with RocketLauncher's Flash Player "
+                                                  "Projector module)")))
+        if on_menu and (system.lower() not in on_menu or system.lower() in hidden):
+            node.name += " (wheel hidden or not on the Main Menu)"
+            _cap_at_info(node)
+        parent.children.append(node)
+    parent.status = _worst(c.status for c in parent.children)
+    parent.detail = (f"the Flash ActiveX control isn't registered (Windows' Flash removal takes it out), "
+                     f"so EZ Flasher quits at once and RocketLauncher waits for its window: {wheels}")
+    parent.fix = ("Start Flash games with Flash Player Projector (Adobe's standalone player), "
+                  "which needs no ActiveX: see \"Flash games wait, then go back to the wheel\" in docs/troubleshooting.md")
+    return parent
+
+
 # ─── DOSBox game configs ──────────────────────────────────────────────────────
 #
 # RocketLauncher's DOSBox module (2.0.x, made for eXoDOS sets) gives each game a
@@ -7794,6 +7967,7 @@ def run_health_checks(config: Config, fix: bool = False) -> HealthReport:
     _safe("DOSBox game configs", lambda: check_dosbox_game_configs(config))
     _safe("Bezel window size", lambda: check_bezel_window(config))
     _safe("Games unpacked at start", lambda: check_unpack_at_start(config))
+    _safe("EZ Flasher", lambda: check_ez_flasher(config))
     _safe("LEDBlinky", lambda: check_ledblinky(config))
     _safe("LED coverage", lambda: check_led_coverage(config))
     _safe("Intro video", lambda: check_intro_video(config))
