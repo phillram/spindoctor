@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Documentation
+
+- **Original Nintendo 64DD disks in Project64 have their own page.** RocketLauncher's `Project64 (v2.x).ahk` module notes say only disk-to-cartridge conversions work, but LuigiBlood's 64DD build of Project64 2.4 (`2.4.0.1778-g28741a0`) runs original `.ndd` disk images with that module. [docs/nintendo-64dd.md](docs/nintendo-64dd.md) covers naming the 64DD BIOS (the Japanese retail IPL) under `[default]` in `Config\Project64.cfg` as `Disk IPL ROM Path=`, without which Project64 opens a file box asking for it and the launch hangs; `ndd` in `Rom_Extension`, first on a wheel that keeps cartridge conversions, and why a conversion archive with a disk's name still starts first; keeping disks unzipped, because Project64 saves each game into `<disk name>.ndr` beside the disk (a full 65 MB copy), which RocketLauncher deletes with an unpacked archive; games whose disk needs more (F-Zero X Expansion Kit needs the F-Zero X cartridge, Doshin the Giant 2 the first Doshin disk, and Dezaemon DD fails alone), for which conversions are the practical choice; and RetroArch's mupen64plus_next (RetroArch 1.22.2), which can't start a disk alone: its "N64 Disk Drive" subsystem wants a cartridge too, and a bare `.ndd` is refused. The index, the cabinet reference and three troubleshooting entries link to it.
+
 ## [3.9.0] - 2026-12-12
 
 Launch screens and play statistics release. Adds `generate-media launch-screens` for RocketLauncher fade screens, `scrub --stats` for picked wheels or games, a `doctor` check for big games RocketLauncher unpacks at every start and an idle tour that steps off the console it just left, with real play counts, still-to-video put-in, safer staging and favorite identity fixes.
