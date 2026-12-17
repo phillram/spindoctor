@@ -4688,6 +4688,155 @@ def check_keymapper_hotkeys(config: Config) -> Check:
     return parent
 
 
+def _lines(numbers: tuple[int, ...]) -> str:
+    """``(3, 9)`` -> ``"3 and 9"``; ``(3, 9, 12)`` -> ``"3, 9 and 12"``."""
+    text = [str(n) for n in numbers]
+    return text[0] if len(text) == 1 else ", ".join(text[:-1]) + " and " + text[-1]
+
+
+def check_keymapper_profiles(config: Config) -> Check:
+    """AHK keymapper profiles that stop a launch, or that never load.
+
+    RocketLauncher loads the first of ``Profiles\\AHK\\<System>\\<game>.ahk``,
+    ``<System>\\<emulator>.ahk``, ``<System>.ahk`` and ``_Default.ahk`` (see
+    :mod:`spindoctor.keymapper_profiles`).  A profile that defines the same
+    hotkey twice under one ``#If`` condition makes AutoHotkey refuse the whole
+    script: with the Internal method that is the game's launch script, so
+    RocketLauncher waits for ever, the error box behind the frontend (FAIL);
+    with External, the profile doesn't load (WARN).  A profile whose folder
+    names no wheel, or whose file names no game or emulator on its wheel,
+    never loads (WARN).  Emulator profiles no game uses yet, wheels whose AHK
+    keymapper is off and files in subfolders are INFO, and so is anything only
+    hidden wheels reach.  Names are checked against the HyperSpin Main Menu and
+    databases; without them only the hotkeys are.  Diagnosis only.
+    """
+    from .keymapper_hotkeys import _NOT_FOR_GAMES
+    from .keymapper_profiles import SystemIndex, ahk_method, duplicate_hotkeys, profile_tree, unloaded_profiles
+    from .ledblinky_profiles import RocketLauncherIndex
+
+    name = "Keymapper profiles"
+    if not config.rocketlauncher_dir:
+        return Check(name=name, status=Status.INFO,
+                     detail="rocketlauncher_dir not configured; skipping")
+    rl = RocketLauncherIndex(config)
+    tree = profile_tree(rl.ahk_dir)
+    profiles = tree.all()
+    if not profiles and not tree.deeper:
+        return Check(name=name, status=Status.INFO, detail=f"no AHK keymapper profiles in {rl.ahk_dir}")
+
+    mm_path = Path(config.hyperspin_dir) / "Databases" / "Main Menu" / "Main Menu.xml"
+    wheels = _main_menu_wheels(mm_path) if config.hyperspin_dir else []
+    index = SystemIndex(rl.settings, Path(config.databases_dir) if wheels else None, wheels,
+                        _hidden_main_menu_wheels(mm_path) if wheels else set())
+    methods: dict[str, str] = {}
+
+    def ahk_on(key: str) -> bool:
+        if key not in methods:
+            methods[key] = ahk_method(rl.settings, index.systems.get(key, key))
+        return methods[key] in ("internal", "external")
+
+    unloaded = (unloaded_profiles(tree, index.systems, index.reachable, index.names_of, ahk_on, index.wheel_games)
+                if wheels else [])
+    never = {p for u in unloaded for p in u.paths}
+
+    parent = Check(name=name, status=Status.OK)
+    stopped = 0
+    for path in profiles:
+        found = duplicate_hotkeys(_read_windows_text(path))
+        if not found:
+            continue
+        top = path.parent == rl.ahk_dir
+        system = path.stem if top else path.parent.name
+        listed = _some([f"{d.hotkey} on lines {_lines(d.lines)}" for d in found])
+        node = Check(name=path.name if top else f"{system}\\{path.name}", status=Status.FAIL,
+                     fix=(f"In {path}, keep one definition of each (delete or merge the others), "
+                          "or put each under its own #If condition"))
+        method = "external" if top and system.lower() in _NOT_FOR_GAMES else ahk_method(rl.settings, system)
+        if path in never or method not in ("internal", "external"):
+            node.detail = f"{listed}: AutoHotkey would refuse it, but it doesn't load now"
+            node.status = Status.INFO
+        elif method == "internal":
+            node.detail = (f"{listed}: AutoHotkey refuses a script that defines a hotkey twice (\"Duplicate hotkey\"), "
+                           "and this profile is appended to the launch script, so RocketLauncher waits for ever "
+                           "with the error box behind the frontend")
+        else:
+            node.detail = (f"{listed}: AutoHotkey refuses a script that defines a hotkey twice "
+                           "(\"Duplicate hotkey\"), so AhkLauncher shows an error and the profile doesn't load")
+            node.status = Status.WARN
+        key = system.lower()
+        if wheels and key in index.systems and not index.reachable(key):
+            node.name += " (wheel hidden or not on the Main Menu)"
+            _cap_at_info(node)
+        stopped += node.status in (Status.WARN, Status.FAIL)
+        parent.children.append(node)
+
+    lost = 0
+    for item in unloaded:
+        names = [p.name for p in item.paths]
+        count = f"{len(names)} profile{'s' if len(names) != 1 else ''}"
+        folder = rl.ahk_dir / item.system
+        if item.kind == "folder":
+            detail = f"{count} in a folder no wheel is named after, so none of them loads"
+            fix = (f"Name the folder {folder} exactly as the wheel is on the Main Menu, "
+                   "or delete it if the wheel is gone")
+            if item.matches:
+                wheel, hits = item.matches
+                detail += f"; {hits} of them are named after games on the {wheel} wheel"
+                fix = f"Rename {folder} to {wheel}"
+            node = Check(name=f"{item.system}\\", status=Status.WARN, detail=detail, fix=fix)
+        elif item.kind == "wheel":
+            near = f' (closest wheel: "{item.closest[0][1]}")' if item.closest else ""
+            node = Check(name=names[0], status=Status.WARN,
+                         detail=f"no wheel is named {item.system}, so it never loads{near}",
+                         fix=(f"A whole wheel's profile is {rl.ahk_dir}\\<wheel>.ahk, named as the Main Menu has "
+                              f"the wheel; a game's or an emulator's goes in {rl.ahk_dir}\\<wheel>\\"))
+        elif item.kind == "name":
+            closest = dict(item.closest)
+            shown = [f'{n} (closest game: "{closest[n]}")' if n in closest else n for n in names]
+            node = Check(name=item.system, status=Status.WARN,
+                         detail=f"{count} named after no game or emulator on this wheel, so they never load: "
+                                f"{_some(shown)}",
+                         fix=(f"In {folder}, name each exactly as the game is in the {item.system} database, "
+                              "or after an emulator its games launch with; delete it if the game is gone"))
+        elif item.kind == "waiting":
+            node = Check(name=f"{item.system} (emulators no game uses)", status=Status.INFO,
+                         detail=f"{count} named after an emulator no game on this wheel launches with yet: "
+                                f"{_some(names)}")
+        elif item.kind == "off":
+            node = Check(name=item.system, status=Status.INFO,
+                         detail=f"the AHK keymapper is off for this wheel, so its {count} don't load",
+                         fix=(f"Set Keymapper_AHK_Method=Internal under [Keymapper] in {rl.settings}\\"
+                              f"{item.system}\\RocketLauncher.ini (or use_global, with it set in "
+                              "Global RocketLauncher.ini) if they should"))
+        else:
+            node = Check(name=f"{item.system} (subfolders)", status=Status.INFO,
+                         detail=f"{count} in subfolders, which RocketLauncher never reads: {_some(names)}",
+                         fix=f"Move a profile that should load up into {folder}")
+        if not item.reachable:
+            node.name += " (wheel hidden or not on the Main Menu)"
+            _cap_at_info(node)
+        if node.status == Status.WARN:
+            lost += len(names)
+        parent.children.append(node)
+
+    total = f"{len(profiles)} profile{'s' if len(profiles) != 1 else ''}"
+    parts = []
+    if stopped:
+        parts.append(f"{stopped} with a hotkey defined twice")
+    if lost:
+        parts.append(f"{lost} that never load{'s' if lost == 1 else ''}")
+    if parts:
+        parent.detail = f"{total}: " + "; ".join(parts)
+    elif parent.children:
+        parent.detail = f"{total}: only notes on profiles players can't reach or that wait on purpose"
+    elif wheels:
+        parent.detail = f"{total}: no hotkey defined twice, each named after a wheel, game or emulator"
+    else:
+        parent.detail = f"{total}: no hotkey defined twice (names not checked: no HyperSpin Main Menu)"
+    parent.status = _worst(c.status for c in parent.children)
+    return parent
+
+
 # Future Pinball's own type library ("Future Pinball 1.0 Type Library").
 # Table scripts can't start unless it's registered with Windows.
 FUTURE_PINBALL_TYPELIB = "{FB22A459-4AD0-4CB3-B959-15158F7139F5}"
@@ -4752,6 +4901,179 @@ def check_future_pinball_typelib(config: Config) -> Check:
             fix="Register it again from where Future Pinball is now (docs/troubleshooting.md)")
     return Check(name=name, status=Status.OK,
                  detail="type library registered" + (f" for {registered}" if registered else ""))
+
+
+# Adobe's Flash ActiveX control (Flash.ocx), the Flash player EZ Flasher hosts.
+# Windows' Flash removal update (KB4577586) takes it out of Windows 10; Windows
+# 11 never had it.
+FLASH_ACTIVEX_CLSID = "{D27CDB6E-AE6D-11cf-96B8-444553540000}"
+_EZ_FLASHER_MODULE = "ez flasher.ahk"
+_FLASH_PROJECTOR_MODULE = "flash player projector.ahk"
+
+
+def _flash_activex_registered() -> bool:
+    """Whether Windows has the Flash ActiveX control, in the 64-bit or the
+    32-bit view of ``HKEY_CLASSES_ROOT\\CLSID`` (the current user's classes
+    merged over the machine's)."""
+    import winreg
+
+    for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, rf"CLSID\{FLASH_ACTIVEX_CLSID}",
+                                0, winreg.KEY_READ | view):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _ini_section_as_written(ini: Path, low: str) -> str:
+    """Section *low* (lower-cased, as :func:`_read_rl_ini` gives it) with the
+    capitals it has in *ini*; *low* itself when it can't be read."""
+    try:
+        text = _read_windows_text(ini)
+    except OSError:
+        return low
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("[") and "]" in s and s[1:s.rindex("]")].strip().lower() == low:
+            return s[1:s.rindex("]")].strip()
+    return low
+
+
+def check_ez_flasher(config: Config) -> Check:
+    """Wheels that start games with EZ Flasher on a PC without Flash's ActiveX control.
+
+    RocketLauncher's EZ Flasher module runs ``flasher.exe``, a small .NET
+    program that has no Flash player of its own: it shows each game in Adobe's
+    Flash ActiveX control.  Windows' Flash removal update takes that control
+    out, and ``flasher.exe`` then quits at once, with no window and no message,
+    while the module waits for its "E-Z Flasher" window until RocketLauncher
+    gives up: every game goes back to the wheel after a long wait (about 43 s
+    on a real cabinet).  Flash Player Projector, Adobe's standalone player
+    (``flashplayer_*_sa.exe``) with RocketLauncher's module of that name,
+    needs no ActiveX.
+
+    A wheel uses EZ Flasher when its ``Default_Emulator``, or a game's
+    ``Games.ini`` ``Emulator=`` (and ``System=``), names an emulator whose
+    section (the wheel's own ``Emulators.ini`` first, then
+    ``Global Emulators.ini``) runs the ``EZ Flasher.ahk`` module.  With the
+    control missing from both registry views, that is a WARN for each wheel
+    (INFO when the wheel is hidden or not on the Main Menu).  Windows only;
+    diagnosis only.
+    """
+    import sys
+    from pathlib import PureWindowsPath
+
+    name = "EZ Flasher"
+    if not config.rocketlauncher_dir or not Path(config.rocketlauncher_dir).is_dir():
+        return Check(name=name, status=Status.INFO, detail="rocketlauncher_dir not configured; skipping")
+    look = _RomLookup(Path(config.rocketlauncher_dir))
+
+    def section_of(emulator: str, system: str) -> Optional[dict]:
+        """The ``[<emulator>]`` keys RocketLauncher reads for *system*: its own file's, else the global one's."""
+        found = look.system(system)
+        data = found[2] if found else {}
+        return data.get(emulator.lower(), look.global_emus.get(emulator.lower()))
+
+    def module_name(emulator: str, section: dict) -> str:
+        # Module= (a bare name, a path below Modules\<emulator>, or a full path), default <emulator>.ahk.
+        return PureWindowsPath(section.get("module", "").strip().strip('"') or f"{emulator}.ahk").name.lower()
+
+    def default_emulator(system: str) -> str:
+        found = look.system(system)
+        return found[2][found[1]].get("default_emulator", "").strip() if found else ""
+
+    def runs_ez_flasher(emulator: str, system: str) -> bool:
+        section = section_of(emulator, system) if emulator else None
+        return section is not None and module_name(emulator, section) == _EZ_FLASHER_MODULE
+
+    def projector_for(system: str) -> str:
+        """An emulator section that runs Flash Player Projector's module, named as
+        written (the wheel's own settings file first), or ""."""
+        found = look.system(system)
+        for ini, data in ([(found[0], found[2])] if found else []) + [(look.global_emus_ini, look.global_emus)]:
+            for emu, keys in data.items():
+                if module_name(emu, keys) == _FLASH_PROJECTOR_MODULE:
+                    return _ini_section_as_written(ini, emu)
+        return ""
+
+    try:
+        with os.scandir(look.settings_dir) as it:
+            systems = sorted((e.name for e in it if e.is_dir()), key=str.lower)
+    except OSError:
+        systems = []
+    hs = Path(config.hyperspin_dir) if config.hyperspin_dir else None
+    have_db = hs is not None and hs.is_dir()
+
+    # (system, settings file, default emulator or "", games on it, games through Games.ini, wheel's games)
+    users: list[tuple[str, Path, str, int, int, int]] = []
+    for system in systems:
+        found = look.system(system)
+        if found is None:
+            continue
+        default = default_emulator(system)
+        on_default = runs_ez_flasher(default, system)
+        overrides = look.game_overrides(system)
+        # lower-cased game -> uses EZ Flasher, for games whose Games.ini picks an emulator or a system
+        picked = {game: runs_ez_flasher(emu.strip() or default_emulator(other.strip()), other.strip() or system)
+                  for game, (emu, other) in overrides.items() if emu.strip() or other.strip()}
+        if not on_default and not any(picked.values()):
+            continue
+        games = _wheel_games(system, config.databases_dir)[0] if have_db else []
+        if games:
+            keys = [g.lower() for g in games]
+            via_default = sum(1 for k in keys if k not in picked) if on_default else 0
+            via_games_ini = sum(1 for k in keys if picked.get(k))
+            if not via_default + via_games_ini:
+                continue  # every game the wheel lists picks another emulator
+        else:
+            via_default = 0
+            via_games_ini = sum(1 for v in picked.values() if v)
+        users.append((system, found[0], default if on_default else "", via_default, via_games_ini, len(games)))
+    if not users:
+        return Check(name=name, status=Status.INFO, detail="no wheel starts games with RocketLauncher's EZ Flasher module")
+    if sys.platform != "win32":
+        return Check(name=name, status=Status.INFO, detail="can only be checked on Windows")
+    wheels = (f"{len(users)} wheel{'s' if len(users) != 1 else ''} "
+              f"{'use' if len(users) != 1 else 'uses'} it")
+    if _flash_activex_registered():
+        return Check(name=name, status=Status.OK,
+                     detail=f"the Flash ActiveX control EZ Flasher needs is registered ({wheels})")
+
+    mm_path = hs / "Databases" / "Main Menu" / "Main Menu.xml" if hs is not None else None
+    on_menu = {w.lower() for w in _main_menu_wheels(mm_path)} if mm_path is not None else set()
+    hidden = {w.lower() for w in _hidden_main_menu_wheels(mm_path)} if mm_path is not None else set()
+    parent = Check(name=name, status=Status.OK)
+    for system, ini, default, via_default, via_games_ini, total in users:
+        projector = projector_for(system)
+        target = projector or "Flash Player Projector"
+        parts: list[str] = []
+        fixes: list[str] = []
+        if default and (via_default or not total):
+            share = (("all " if via_default == total else f"{via_default} of ") + f"{total} games" if total > 1
+                     else "its game" if total else "its games")
+            parts.append(f"{share} (Default_Emulator={default})")
+            fixes.append(f"set Default_Emulator={target} in {ini}")
+        if via_games_ini:
+            parts.append(f"{via_games_ini} game{'s' if via_games_ini != 1 else ''} (by Games.ini)")
+            fixes.append(f"set their Emulator={target} in {look.settings_dir / system / 'Games.ini'}")
+        node = Check(name=system, status=Status.WARN,
+                     detail="EZ Flasher starts " + " and ".join(parts) + ", and can't start any of them",
+                     fix=("Use Flash Player Projector: " + ", and ".join(fixes)
+                          + ("" if projector else " (first add an emulator for Adobe's standalone "
+                                                  "flashplayer_*_sa.exe with RocketLauncher's Flash Player "
+                                                  "Projector module)")))
+        if on_menu and (system.lower() not in on_menu or system.lower() in hidden):
+            node.name += " (wheel hidden or not on the Main Menu)"
+            _cap_at_info(node)
+        parent.children.append(node)
+    parent.status = _worst(c.status for c in parent.children)
+    parent.detail = (f"the Flash ActiveX control isn't registered (Windows' Flash removal takes it out), "
+                     f"so EZ Flasher quits at once and RocketLauncher waits for its window: {wheels}")
+    parent.fix = ("Start Flash games with Flash Player Projector (Adobe's standalone player), "
+                  "which needs no ActiveX: see \"Flash games wait, then go back to the wheel\" in docs/troubleshooting.md")
+    return parent
 
 
 # ─── DOSBox game configs ──────────────────────────────────────────────────────
@@ -7790,10 +8112,12 @@ def run_health_checks(config: Config, fix: bool = False) -> HealthReport:
     _safe("MAME key maps", lambda: check_mame_key_maps(config))
     _safe("MAME driving keys", lambda: check_mame_driving_keys(config))
     _safe("Keymapper hotkeys", lambda: check_keymapper_hotkeys(config))
+    _safe("Keymapper profiles", lambda: check_keymapper_profiles(config))
     _safe("Future Pinball scripting", lambda: check_future_pinball_typelib(config))
     _safe("DOSBox game configs", lambda: check_dosbox_game_configs(config))
     _safe("Bezel window size", lambda: check_bezel_window(config))
     _safe("Games unpacked at start", lambda: check_unpack_at_start(config))
+    _safe("EZ Flasher", lambda: check_ez_flasher(config))
     _safe("LEDBlinky", lambda: check_ledblinky(config))
     _safe("LED coverage", lambda: check_led_coverage(config))
     _safe("Intro video", lambda: check_intro_video(config))
