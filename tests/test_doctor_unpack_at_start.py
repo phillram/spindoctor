@@ -45,6 +45,40 @@ OWN_KEEP_MODULE = 'sevenZGamesToKeep := ""\n' + CLEANUP_MODULE
 # Like Cxbx-Reloaded and Azahar: the clean-up hangs on a module setting.
 CONDITIONAL_MODULE = CLEANUP_MODULE.replace(
     "7zCleanUp()\n", 'If (keepUnpacked != "true")\n\t7zCleanUp()\n')
+# Like the MUGEN module on a real cabinet: every build stays unpacked, the module's own
+# clean-up is commented out, and sevenZGamesToKeep := "" comes before StartModule().
+KEPT_MODULE = """MEmu := "MUGEN"
+sevenZGamesToKeep := ""
+StartModule()
+FadeInStart()
+7z(romPath, romName, romExtension, sevenZExtractPath,,,1)
+Run(romPath . "\\mugen.exe", romPath)
+; 7zCleanUp()
+ExitModule()
+"""
+KEPT_BELOW_MODULE = KEPT_MODULE.replace(
+    'sevenZGamesToKeep := ""\nStartModule()\n', 'StartModule()\nsevenZGamesToKeep := ""\n')
+KEPT_AFTER_7Z_MODULE = KEPT_MODULE.replace('sevenZGamesToKeep := ""\n', "").replace(
+    "; 7zCleanUp()\n", 'sevenZGamesToKeep := ""\n')
+UNGUARDED_MODULE = KEPT_MODULE.replace('sevenZGamesToKeep := ""\n', "")
+# OpenBOR's stock module, abridged: after 7z() it looks for the build by romName.
+OPENBOR_MODULE = """MEmu := "OpenBOR"
+StartModule()
+7z(romPath, romName, romExtension, sevenZExtractPath,,,1)
+If FileExist(romPath . "\\" . romName . "\\OpenBOR.exe")
+\tgamePath := romPath . "\\" . romName . "\\OpenBOR.exe"
+Run(gamePath)
+7zCleanUp()
+ExitModule()
+"""
+OPENBOR_KEPT_MODULE = 'sevenZGamesToKeep := ""\n' + OPENBOR_MODULE
+# ... and, as on a real cabinet, a kept build started straight from its folder.
+OPENBOR_STARTS_KEPT_MODULE = OPENBOR_KEPT_MODULE.replace("7z(romPath,", (
+    'keptBuild := sevenZExtractPath . "\\" . romName\n'
+    'If FileExist(keptBuild . "\\" . romName . "\\OpenBOR.exe")\n'
+    '\tromPath := keptBuild, romExtension := ".exe"\n'
+    "7z(romPath,"), 1)
+MUGEN_GAMES = ("Alpha", "Bravo", "Charlie")
 
 
 @pytest.fixture(autouse=True)
@@ -78,14 +112,15 @@ def _module_file(rl, emulator, module):
 
 def _cabinet(tmp_path, games=("Big Game",), *, system=PS2, emulator="PCSX2", module_text=CLEANUP_MODULE,
              rom_ext="zip|iso", seven_z="true", delete_temp="true", keep="1", wheel_7z="", hidden=False,
-             games_ini="", other_emulators=()):
+             games_ini="", other_emulators=(), skipchecks="false"):
     """A cabinet with one *system* wheel listing *games*, started with *emulator*.
 
     *seven_z*, *delete_temp* and ``7z_Extract_Path=..\\cache`` are in Global
     RocketLauncher.ini (the wheel's own file says ``use_global``, plus any
-    *wheel_7z* lines), *keep* is ``7z_Games_to_Keep`` in Settings\\RocketLauncher.ini.
-    *other_emulators* adds ``(name, module text)`` emulators to Global Emulators.ini.
-    The games' archives go in ``Games\\<system>``: see :func:`_roms`."""
+    *wheel_7z* lines, and its ``Skipchecks``), *keep* is ``7z_Games_to_Keep`` in
+    Settings\\RocketLauncher.ini.  *other_emulators* adds ``(name, module text)``
+    emulators to Global Emulators.ini.  The games' archives go in
+    ``Games\\<system>``: see :func:`_roms`."""
     hs = tmp_path / "Arcade"
     rl = hs / "RocketLauncher"
     enabled = ' enabled="False"' if hidden else ""
@@ -97,7 +132,7 @@ def _cabinet(tmp_path, games=("Big Game",), *, system=PS2, emulator="PCSX2", mod
     own = {"7z_Enabled": "use_global", "7z_Extract_Path": "use_global", "7z_Delete_Temp": "use_global"}
     own.update(line.split("=", 1) for line in wheel_7z.splitlines())
     _write(rl / "Settings" / system / "RocketLauncher.ini",
-           "[Settings]\nSkipchecks=false\n\n[7z]\n" + "".join(f"{k}={v}\n" for k, v in own.items()))
+           f"[Settings]\nSkipchecks={skipchecks}\n\n[7z]\n" + "".join(f"{k}={v}\n" for k, v in own.items()))
     _write(rl / "Settings" / "Global RocketLauncher.ini",
            f"[Settings]\nSkipchecks=false\n\n[7z]\n7z_Enabled={seven_z}\n7z_Extract_Path=..\\cache\n"
            f"7z_Attach_System_Name=false\n7z_Delete_Temp={delete_temp}\n")
@@ -135,6 +170,34 @@ def _iso(cfg, game="Big Game", size=6000, system=PS2):
 def _cd(cfg, game="Big Game", size=6000, system=PS2):
     """*game*'s zip holding a .cue and its track."""
     return _zip(_roms(cfg, system) / f"{game}.zip", {f"{game}.cue": 100, f"{game} (Track 1).bin": size})
+
+
+def _kept_dir(cfg):
+    return Path(cfg.hyperspin_dir) / "Mugen Games"
+
+
+def _kept_cabinet(tmp_path, module_text=KEPT_MODULE, *, unpacked=MUGEN_GAMES, delete_temp="false", extra_7z="",
+                  **kw):
+    """A Mugen wheel with three small builds, unpacked into its own ``..\\Mugen Games``
+    (the *unpacked* ones); *delete_temp* is the wheel's own ``7z_Delete_Temp``."""
+    lines = ["7z_Extract_Path=..\\Mugen Games", f"7z_Delete_Temp={delete_temp}"] + extra_7z.splitlines()
+    cfg = _cabinet(tmp_path, MUGEN_GAMES, system="Mugen", emulator="MUGEN", module_text=module_text,
+                   rom_ext="zip", wheel_7z="\n".join(lines), **kw)
+    for game in MUGEN_GAMES:
+        _zip(_roms(cfg, "Mugen") / f"{game}.zip", {f"{game}/mugen.exe": 10})
+    for game in unpacked:
+        (_kept_dir(cfg) / game).mkdir(parents=True)
+    return cfg
+
+
+def _openbor(tmp_path, module_text=OPENBOR_KEPT_MODULE, skipchecks="Rom Extension"):
+    """An OpenBOR wheel of two small builds kept in ``..\\OpenBOR Games``, nothing unpacked yet."""
+    cfg = _cabinet(tmp_path, ("Alpha", "Bravo"), system="OpenBOR", emulator="OpenBOR", rom_ext="zip",
+                   module_text=module_text, skipchecks=skipchecks,
+                   wheel_7z="7z_Extract_Path=..\\OpenBOR Games\n7z_Delete_Temp=false")
+    for game in ("Alpha", "Bravo"):
+        _zip(_roms(cfg, "OpenBOR") / f"{game}.zip", {f"{game}/OpenBOR.exe": 10})
+    return cfg
 
 
 def _run(cfg):
@@ -291,13 +354,15 @@ def test_games_already_unpacked_are_not_listed(tmp_path):
 
 
 def test_more_kept_than_the_cleanup_keeps_means_the_module_skips_it(tmp_path):
-    # Like Cxbx-Reloaded with KeepUnpacked=true: 7zCleanUp() is never reached.
+    # Like Cxbx-Reloaded with KeepUnpacked=true: 7zCleanUp() is never reached, so no
+    # game is listed as unpacked at every start (RocketLauncher's own clean-up still
+    # threatens the kept ones: see the kept games tests below).
     cfg = _cabinet(tmp_path, games=("Alpha", "Bravo", "Charlie"), module_text=CONDITIONAL_MODULE)
     for game in ("Alpha", "Bravo", "Charlie"):
         _iso(cfg, game)
     (_cache(cfg) / "Alpha").mkdir(parents=True)
     (_cache(cfg) / "Bravo").mkdir(parents=True)
-    assert _run(cfg).status == OK
+    assert [c.name for c in _run(cfg).children[0].children] == ["Kept games (PCSX2)"]
 
 
 def test_extract_folder_with_the_system_name(tmp_path):
@@ -403,18 +468,30 @@ def test_mugen_builds_are_kept_unpacked(tmp_path):
     own = _settings(cfg) / "Mugen" / "RocketLauncher.ini"
     assert child.fix == (
         f"Keep it unpacked: under [7z] in {own}, set 7z_Delete_Temp=false; point 7z_Extract_Path at a folder "
-        "of the wheel's own, on a drive with room for all of them; set sevenZGamesToKeep := \"\" in MUGEN.ahk "
-        f"before it calls 7zCleanUp(), as 7z_Games_to_Keep=1 in {_settings(cfg) / 'RocketLauncher.ini'} "
-        "deletes all but the newest. RocketLauncher then unpacks each game once and starts it from there while "
-        "the folder's size matches the archive's (7z()'s seventh argument, AllowLargerFolders, lets the folder "
-        "grow)")
+        "of the wheel's own, on a drive with room for all of them; set sevenZGamesToKeep := \"\" above "
+        f"StartModule() in MUGEN.ahk, as 7z_Games_to_Keep=1 in {_settings(cfg) / 'RocketLauncher.ini'} "
+        "deletes all but the newest, also when RocketLauncher cleans up after an error. RocketLauncher then "
+        "unpacks each game once and starts it from there while the folder's size matches the archive's "
+        "(7z()'s seventh argument, AllowLargerFolders, lets the folder grow)")
 
 
 def test_keep_fix_names_only_what_is_left(tmp_path):
     cfg = _cabinet(tmp_path, system="Mugen", emulator="MUGEN", rom_ext="zip",
                    wheel_7z="7z_Delete_Temp=false\n7z_Extract_Path=..\\Mugen Games")
     _zip(_roms(cfg, "Mugen") / "Big Game.zip", {"Big Game/mugen.exe": 6000})
-    assert _only(_run(cfg)).fix.startswith('Keep it unpacked: set sevenZGamesToKeep := "" in MUGEN.ahk before')
+    assert _only(_run(cfg)).fix.startswith(
+        'Keep it unpacked: set sevenZGamesToKeep := "" above StartModule() in MUGEN.ahk, as')
+
+
+def test_keep_fix_on_a_rom_extension_wheel_starts_kept_games_itself(tmp_path):
+    # OpenBOR's stock module looks for <romPath>\<romName>\OpenBOR.exe after 7z().
+    cfg = _cabinet(tmp_path, system="OpenBOR", emulator="OpenBOR", rom_ext="zip", module_text=OPENBOR_MODULE,
+                   skipchecks="Rom Extension")
+    _zip(_roms(cfg, "OpenBOR") / "Big Game.zip", {"Big Game/OpenBOR.exe": 6000})
+    assert ("; start a kept game straight from its folder in OpenBOR.ahk (before 7z(), when the game's program is "
+            "in its kept folder, point romPath at that folder and set romExtension to the program's extension, so "
+            "7z() sees no archive), as with Skipchecks=Rom Extension 7z() loses romName when it reuses a folder. "
+            "RocketLauncher then unpacks") in _only(_run(cfg)).fix
 
 
 def test_game_folder_with_a_program_is_kept_unpacked(tmp_path):
@@ -423,6 +500,161 @@ def test_game_folder_with_a_program_is_kept_unpacked(tmp_path):
     fix = _only(_run(cfg)).fix
     assert fix.startswith("For the game folder: keep it unpacked: under [7z] in ")
     assert "Then move" not in fix
+
+
+# ─── kept games RocketLauncher's own code can still lose ─────────────────────
+
+
+def test_kept_games_with_the_line_above_startmodule_are_ok(tmp_path):
+    result = _run(_kept_cabinet(tmp_path))
+    assert result.status == OK and result.detail == NOTHING
+
+
+def test_keep_line_below_startmodule_is_a_warn(tmp_path):
+    cfg = _kept_cabinet(tmp_path, KEPT_BELOW_MODULE)
+    result = _run(cfg)
+    assert result.status == WARN
+    assert result.detail == "1 wheel can lose the games it keeps unpacked to RocketLauncher's own clean-up (Mugen)"
+    (node,) = result.children
+    assert node.name == "Mugen" and node.detail == "RocketLauncher's own clean-up can delete its kept games"
+    child = _only(result)
+    assert child.name == "Kept games (MUGEN)" and child.status == WARN
+    assert child.detail == (
+        'MUGEN.ahk sets sevenZGamesToKeep := "" only after StartModule(), so a script error in StartModule() or '
+        "before that line (ScriptError() in Lib\\Shared.ahk) still runs 7zCleanUp() with 7z_Games_to_Keep=1 in "
+        f"{_settings(cfg) / 'RocketLauncher.ini'}, which deletes all but the newest of the 3 unpacked folders in "
+        f"{_kept_dir(cfg)}")
+    assert child.fix == (
+        'Move sevenZGamesToKeep := "" in MUGEN.ahk above StartModule(). RocketLauncher writes its settings above '
+        "the module's code, so the module's line overrides 7z_Games_to_Keep only from where it stands")
+
+
+def test_keep_line_after_7z_also_misses_a_cancelled_unpack(tmp_path):
+    detail = _only(_run(_kept_cabinet(tmp_path, KEPT_AFTER_7Z_MODULE))).detail
+    assert ("(ScriptError() in Lib\\Shared.ahk) or a key that interrupts the fade-in while 7-Zip unpacks "
+            "(Fade_Interrupt_Key, in Lib\\Fade.ahk) still runs 7zCleanUp() with 7z_Games_to_Keep=1") in detail
+
+
+def test_no_keep_line_leaves_the_kept_games_to_7z_games_to_keep(tmp_path):
+    # Leaving out the module's own 7zCleanUp() isn't enough.
+    cfg = _kept_cabinet(tmp_path, UNGUARDED_MODULE)
+    child = _only(_run(cfg))
+    assert child.name == "Kept games (MUGEN)" and child.status == WARN
+    assert child.detail == (
+        "RocketLauncher's own code runs 7zCleanUp() on a script error during a start (ScriptError() in "
+        "Lib\\Shared.ahk) and on a key that interrupts the fade-in while 7-Zip unpacks (Fade_Interrupt_Key, in "
+        "Lib\\Fade.ahk), whatever MUGEN.ahk does, and 7z_Games_to_Keep=1 in "
+        f"{_settings(cfg) / 'RocketLauncher.ini'} makes it delete all but the newest of the 3 unpacked folders "
+        f"in {_kept_dir(cfg)}")
+    assert child.fix == (
+        'Put sevenZGamesToKeep := "" above StartModule() in MUGEN.ahk. RocketLauncher writes its settings above '
+        "the module's code, so the module's line overrides 7z_Games_to_Keep only from where it stands")
+
+
+def test_adding_the_keep_line_needs_delete_temp_false_too(tmp_path):
+    cfg = _kept_cabinet(tmp_path, UNGUARDED_MODULE, delete_temp="use_global")
+    child = _only(_run(cfg))
+    assert "7z_Delete_Temp" not in child.detail  # 7z_Games_to_Keep decides while the module has no line
+    assert child.fix.startswith(
+        'Put sevenZGamesToKeep := "" above StartModule() in MUGEN.ahk; set 7z_Delete_Temp=false under [7z] in '
+        f"{_settings(cfg) / 'Mugen' / 'RocketLauncher.ini'}. RocketLauncher writes")
+
+
+@pytest.mark.parametrize("keep, deleted", [
+    ("0", "makes it delete all 3 unpacked folders in "),
+    ("2", "makes it delete all but the 2 newest of the 3 unpacked folders in "),
+])
+def test_other_keep_counts(tmp_path, keep, deleted):
+    assert deleted in _only(_run(_kept_cabinet(tmp_path, UNGUARDED_MODULE, keep=keep))).detail
+
+
+def test_no_more_folders_than_7z_games_to_keep_is_nothing_to_delete(tmp_path):
+    # Like the DOSBox module, which unpacks every game into one Games folder.
+    assert _run(_kept_cabinet(tmp_path, KEPT_BELOW_MODULE, unpacked=("Alpha",))).status == OK
+
+
+def test_attach_system_name_counts_the_folders_the_clean_up_sorts(tmp_path):
+    cfg = _kept_cabinet(tmp_path, UNGUARDED_MODULE, unpacked=(), extra_7z="7z_Attach_System_Name=true")
+    for game in MUGEN_GAMES:
+        (_kept_dir(cfg) / "Mugen" / game).mkdir(parents=True)
+    (_kept_dir(cfg) / "Other System" / "Delta").mkdir(parents=True)
+    # 7z_Delete_per_System=false: every system's folders in 7z_Extract_Path.
+    assert f"all but the newest of the 4 unpacked folders in {_kept_dir(cfg)}" in _only(_run(cfg)).detail
+    _write(_settings(cfg) / "RocketLauncher.ini",
+           "[Settings]\nModules_Path=.\\Modules\n\n[7z]\n7z_Games_to_Keep=1\n7z_Delete_per_System=true\n")
+    detail = _only(_run(cfg)).detail
+    assert f"all but the newest of the 3 unpacked folders in {_kept_dir(cfg) / 'Mugen'}" in detail
+
+
+def test_delete_temp_true_deletes_the_game_being_started(tmp_path):
+    cfg = _kept_cabinet(tmp_path, delete_temp="use_global")
+    child = _only(_run(cfg))
+    assert child.name == "Kept games (MUGEN)" and child.status == WARN
+    assert child.detail == (
+        "with MUGEN.ahk's sevenZGamesToKeep blank and 7z_Delete_Temp=true, a script error after 7z() has unpacked "
+        "or reused a game (ScriptError() in Lib\\Shared.ahk runs 7zCleanUp()) deletes that game's folder")
+    assert child.fix == f"Set 7z_Delete_Temp=false under [7z] in {_settings(cfg) / 'Mugen' / 'RocketLauncher.ini'}"
+
+
+def test_without_7z_games_to_keep_only_delete_temp_counts(tmp_path):
+    cfg = _kept_cabinet(tmp_path, UNGUARDED_MODULE, keep="", delete_temp="use_global")
+    assert _only(_run(cfg)).detail.startswith("with 7z_Games_to_Keep blank and 7z_Delete_Temp=true, a script error")
+    assert _run(_kept_cabinet(tmp_path / "b", UNGUARDED_MODULE, keep="")).status == OK
+
+
+def test_module_with_its_own_count_decides(tmp_path):
+    module = KEPT_MODULE.replace('sevenZGamesToKeep := ""', "sevenZGamesToKeep := 5")
+    assert _run(_kept_cabinet(tmp_path, module, delete_temp="use_global")).status == OK
+
+
+def test_games_that_are_not_kept_are_left_alone(tmp_path):
+    # A module that cleans up after each game: the one unpacked game is the newest 7z_Games_to_Keep=1 keeps.
+    module = UNGUARDED_MODULE.replace("; 7zCleanUp()", "7zCleanUp()")
+    assert _run(_kept_cabinet(tmp_path, module, unpacked=("Alpha",))).status == OK
+    # Nothing unpacked yet, and no line in the module: nothing is kept.
+    assert _run(_kept_cabinet(tmp_path / "b", UNGUARDED_MODULE, unpacked=())).status == OK
+
+
+def test_kept_games_on_a_hidden_wheel_are_info(tmp_path):
+    result = _run(_kept_cabinet(tmp_path, KEPT_BELOW_MODULE, hidden=True))
+    assert result.status == INFO and _only(result).status == INFO
+
+
+def test_rom_extension_wheel_starts_a_kept_game_without_its_name(tmp_path):
+    result = _run(_openbor(tmp_path))
+    assert result.status == WARN
+    assert result.detail == "1 wheel starts kept games without their name (OpenBOR)"
+    (node,) = result.children
+    assert node.detail == "kept games can start without their name"
+    child = _only(result)
+    assert child.name == "Kept game names (OpenBOR)" and child.status == WARN
+    assert child.detail == (
+        "with Skipchecks=Rom Extension, 7z() keeps a game's name (romName) only when it unpacks the game: when it "
+        "reuses a kept folder whose size matches the archive's, the name becomes that of the file it finds in the "
+        "archive by Rom_Extension, blank when there is none (Lib\\7z.ahk). OpenBOR.ahk uses romName after 7z(), "
+        "so from a kept game's second start it can look for the game under the wrong name and fail to start it")
+    assert child.fix == (
+        "Start a kept game straight from its folder in OpenBOR.ahk: before 7z(), when the game's program is in its "
+        "kept folder, point romPath at that folder and set romExtension to the program's extension, so 7z() sees "
+        "no archive. 7z() then keeps the name, and skips the size check that unpacks a game again when its own "
+        "log has made its folder smaller than the archive")
+
+
+def test_module_that_starts_kept_games_itself_keeps_the_name(tmp_path):
+    assert _run(_openbor(tmp_path, OPENBOR_STARTS_KEPT_MODULE)).status == OK
+
+
+@pytest.mark.parametrize("skipchecks", ["false", "Rom Only", "Rom and Emu"])
+def test_only_rom_extension_blanks_the_name_of_a_reused_folder(tmp_path, skipchecks):
+    # Under Rom Only and Rom and Emu a fresh unpack blanks it too, so the module copes from the first start.
+    assert _run(_openbor(tmp_path, skipchecks=skipchecks)).status == OK
+
+
+def test_kept_marks_ignore_comments_and_other_values():
+    code = health._ahk_code('; sevenZGamesToKeep := ""\nsevenZGamesToKeep := 3\nStartModule()\n'
+                            'sevenZGamesToKeep := ""\n7z(a, b, c, d)\n')
+    guard, start, first = health._kept_marks(code)
+    assert start < guard < first
 
 
 # ─── archives RocketLauncher never starts ────────────────────────────────────

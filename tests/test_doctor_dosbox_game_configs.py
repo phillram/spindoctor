@@ -278,7 +278,7 @@ def test_saves_info_names_games_to_keep(tmp_path):
     assert row is not None and row.status == INFO
     assert "only the newest unpacked game keeps its folder" in row.detail
     assert "7z_Games_to_Keep=1" in row.detail and str(rl / "Settings" / "RocketLauncher.ini") in row.detail
-    assert "sevenZGamesToKeep" in row.fix and "DOSBox.ahk" in row.fix
+    assert 'set sevenZGamesToKeep := "" above StartModule() in DOSBox.ahk' in row.fix
     cfg, _rl, folder = _cabinet(tmp_path / "b", ["Abuse (1995)"], keep="3")
     _conf(folder, "Abuse (1995)")
     assert "only the 3 newest unpacked games keep their folders" in _row(_wheel(cfg), "Saves").detail
