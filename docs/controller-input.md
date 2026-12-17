@@ -79,6 +79,8 @@ panel need it on all ports, and one key drives one action per port: [Flycast pan
 Dolphin can combine keyboard-encoder and pad inputs, but GameCube keyboard
 bindings need explicit device qualifiers when the selected pad is disconnected.
 Per-game Dolphin profiles can overwrite global controller edits.
+Wii games held sideways need the D-pad turned, panel and pad alike, in a profile only
+those games load: [sideways Wii games](nintendo-wii.md).
 SSF (Sega Saturn) keeps each game's keys in the game's own settings file once it
 has run, so a layout changed in `SSF.ini` must be copied there too:
 [SSF per-game settings](cabinet-architecture-reference.md#ssf-per-game-settings).

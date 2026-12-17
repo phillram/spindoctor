@@ -624,7 +624,10 @@ Check internal emulator paths, not only `Rom_Path`.
 - **Controller edits revert:** RL may install custom per-game pad/Wii profiles.
 - **Keyboard works only with gamepad on:** use explicit Dolphin keyboard device
   qualifiers alongside controller bindings.
-- **Sideways Wii directions rotated:** use an appropriate per-game sideways profile.
+- **Sideways Wii directions rotated:** turn the pad's D-pad as well as the panel's keys,
+  in a profile only those games load: [sideways Wii games](nintendo-wii.md#turn-the-d-pad-keys-and-pad).
+  A sideways game stuck in a pointer mode needs its
+  [pointer hidden](nintendo-wii.md#games-that-switch-to-the-pointer).
 - **Mapper still starts:** inspect RL Keymapper/User Functions, not just Windows startup.
 - **Every launch slow:** check whether RL debug logging was left enabled.
 - **A game is unpacked again at every start:** RL keeps only the last ones, and only
