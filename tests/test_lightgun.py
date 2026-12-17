@@ -37,11 +37,11 @@ def _touch(p: Path, body: str = "x") -> None:
 # ─── target mapping ───────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("system, expected", [
-    ("MAME", "mame"),
+    ("MAME", None),  # MAME and Supermodel read guns themselves
     ("Sega Naomi", "demul07a"),
     ("Sega Atomiswave", "demul07a"),
     ("Sega Model 2", "model2"),
-    ("Sega Model 3", "supermodel"),
+    ("Sega Model 3", None),
     ("Flycast", "flycast"),
 ])
 def test_guess_demulshooter_target_known(system, expected):
@@ -272,7 +272,7 @@ def test_detect_lightgun_systems_lists_wired_systems(tmp_path):
 def test_plan_wire_system_writes_target_with_equals(tmp_path):
     """DemulShooter reads -target=<name>; with a space it gets no target."""
     rl = tmp_path / "rl"
-    _wire_ini(rl, "MAME", "[Settings]\nDefault_Emulator=MAME\n")
+    _wire_ini(rl, "Sega Model 2", "[Settings]\nDefault_Emulator=Model2\n")
     cfg = Config(
         roms_dir=str(tmp_path / "roms"),
         hyperspin_dir=str(tmp_path / "hs"),
@@ -282,12 +282,12 @@ def test_plan_wire_system_writes_target_with_equals(tmp_path):
         demulshooter_exe=tmp_path / "tools" / "DemulShooter.exe",
     )
     _touch(install.demulshooter_exe)
-    plan = plan_wire_system("MAME", cfg, install)
-    assert plan.target == "mame"
+    plan = plan_wire_system("Sega Model 2", cfg, install)
+    assert plan.target == "model2"
     assert not plan.create_ini
     assert "DemulShooter.exe" in plan.pre_launch_command
-    assert "-target=mame" in plan.pre_launch_command
-    assert "-target mame" not in plan.pre_launch_command
+    assert "-target=model2" in plan.pre_launch_command
+    assert "-target model2" not in plan.pre_launch_command
     assert "taskkill" in plan.post_launch_command
 
 
@@ -302,7 +302,7 @@ def test_plan_wire_system_refuses_system_without_settings(tmp_path):
     install = LightgunInstall(demulshooter_exe=tmp_path / "DemulShooter.exe")
     _touch(install.demulshooter_exe)
     with pytest.raises(ValueError, match="No RocketLauncher settings"):
-        plan_wire_system("MAME", cfg, install)
+        plan_wire_system("Sega Model 2", cfg, install)
     assert not (tmp_path / "rl" / "Settings").exists()
 
 
@@ -385,10 +385,10 @@ def test_plan_wire_system_detects_existing_replacement(tmp_path):
     rl = tmp_path / "rl"
     body = (
         "[Settings]\n"
-        "Pre_Launch_App=C:\\Old\\DemulShooter.exe -target mame -oldarg\n"
+        "Pre_Launch_App=C:\\Old\\DemulShooter.exe -target model2 -oldarg\n"
         "Post_Launch_App=echo done\n"
     )
-    _wire_ini(rl, "MAME", body)
+    _wire_ini(rl, "Sega Model 2", body)
     cfg = Config(
         roms_dir=str(tmp_path), hyperspin_dir=str(tmp_path / "hs"),
         rocketlauncher_dir=str(rl),
@@ -397,7 +397,7 @@ def test_plan_wire_system_detects_existing_replacement(tmp_path):
         demulshooter_exe=tmp_path / "DemulShooter.exe",
     )
     _touch(install.demulshooter_exe)
-    plan = plan_wire_system("MAME", cfg, install)
+    plan = plan_wire_system("Sega Model 2", cfg, install)
     assert not plan.create_ini
     assert plan.replace_pre
     assert plan.replace_post
@@ -405,7 +405,7 @@ def test_plan_wire_system_detects_existing_replacement(tmp_path):
 
 def test_apply_wire_plan_writes_keys_idempotently(tmp_path):
     rl = tmp_path / "rl"
-    _wire_ini(rl, "MAME", "[Settings]\nDefault_Emulator=MAME\n")
+    _wire_ini(rl, "Sega Model 2", "[Settings]\nDefault_Emulator=Model2\n")
     cfg = Config(
         roms_dir=str(tmp_path / "roms"),
         hyperspin_dir=str(tmp_path / "hs"),
@@ -415,12 +415,12 @@ def test_apply_wire_plan_writes_keys_idempotently(tmp_path):
         demulshooter_exe=tmp_path / "DemulShooter.exe",
     )
     _touch(install.demulshooter_exe)
-    plan = plan_wire_system("MAME", cfg, install)
+    plan = plan_wire_system("Sega Model 2", cfg, install)
     written = apply_wire_plan(plan, cfg)
     body = written.read_text(encoding="utf-8")
     assert "Pre_Launch_App=" in body
     assert "Post_Launch_App=" in body
-    assert "-target=mame" in body
+    assert "-target=model2" in body
     # Re-running should be idempotent (no duplicate keys).
     apply_wire_plan(plan, cfg)
     body2 = written.read_text(encoding="utf-8")
@@ -432,13 +432,13 @@ def test_apply_wire_plan_preserves_unrelated_keys(tmp_path):
     rl = tmp_path / "rl"
     body = (
         "[Settings]\n"
-        "Default_Emulator=MAME\n"
-        "Rom_Path=C:\\Roms\\MAME\n"
+        "Default_Emulator=Model2\n"
+        "Rom_Path=C:\\Roms\\Model 2\n"
         "Custom_Field=keep me\n"
-        "[MAME]\n"
-        "Rom_Path=C:\\Roms\\MAME\n"
+        "[Model2]\n"
+        "Rom_Path=C:\\Roms\\Model 2\n"
     )
-    _wire_ini(rl, "MAME", body)
+    _wire_ini(rl, "Sega Model 2", body)
     cfg = Config(
         roms_dir=str(tmp_path), hyperspin_dir=str(tmp_path / "hs"),
         rocketlauncher_dir=str(rl),
@@ -447,11 +447,11 @@ def test_apply_wire_plan_preserves_unrelated_keys(tmp_path):
         demulshooter_exe=tmp_path / "DemulShooter.exe",
     )
     _touch(install.demulshooter_exe)
-    plan = plan_wire_system("MAME", cfg, install)
+    plan = plan_wire_system("Sega Model 2", cfg, install)
     apply_wire_plan(plan, cfg)
-    after = (rl / "Settings" / "MAME.ini").read_text(encoding="utf-8")
+    after = (rl / "Settings" / "Sega Model 2.ini").read_text(encoding="utf-8")
     assert "Custom_Field=keep me" in after
-    assert "[MAME]" in after
+    assert "[Model2]" in after
     assert "Pre_Launch_App=" in after
 
 

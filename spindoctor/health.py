@@ -4469,9 +4469,16 @@ def check_lightguns(config: Config) -> Check:
 
     Diagnosis only — wiring a system needs a DemulShooter path and a `-target`
     choice, so there is no safe blanket auto-fix; each finding names the exact
-    ``lightgun configure`` command instead.
+    ``lightgun configure`` command instead.  A system DemulShooter has no
+    target for (MAME, Supermodel, Dreamcast) needs no hook: INFO with how its
+    emulator reads the guns.  A hook with a default ``-target`` older releases
+    wrote that DemulShooter rejects (``mame``, ``supermodel``, ``dolphin``)
+    is a WARN.
     """
-    from .lightgun import audit_system_wiring, index_user_functions
+    from .lightgun import (
+        RETIRED_DEFAULT_TARGETS, audit_system_wiring, index_user_functions,
+        no_demulshooter_reason,
+    )
 
     systems = config.lightgun_systems()
     if not systems:
@@ -4518,6 +4525,11 @@ def check_lightguns(config: Config) -> Check:
                 node.status = Status.INFO
                 node.detail = (f"wired via User Functions for {n} game{'s' if n != 1 else ''} "
                                f"only ({where}); its other games may run with no gun")
+        elif (status is None or not status.is_wired) and no_demulshooter_reason(system):
+            # configure would refuse: the emulator reads the guns itself.
+            node.status = Status.INFO
+            node.detail = ("DemulShooter has no target for it, so it needs no hook. "
+                           + no_demulshooter_reason(system))
         elif status is None or not status.is_wired:
             node.status = Status.FAIL
             node.detail = ("marked lightgun but no DemulShooter Pre_Launch_App or User "
@@ -4530,10 +4542,24 @@ def check_lightguns(config: Config) -> Check:
                     detail="no DemulShooter Post_Launch_App — DemulShooter may keep running after exit",
                     fix=f'spindoctor lightgun configure --system "{system}" --apply',
                 ))
+            retired = (status.target or "").lower()
             if status.target is None:
                 node.children.append(Check(
                     name="target", status=Status.INFO,
                     detail="wired, but -target could not be parsed",
+                ))
+            elif retired in RETIRED_DEFAULT_TARGETS:
+                instead = RETIRED_DEFAULT_TARGETS[retired]
+                node.children.append(Check(
+                    name="target", status=Status.WARN,
+                    detail=(f"-target {status.target} isn't a DemulShooter target: "
+                            "DemulShooter exits at start"
+                            + (f"; use {instead}" if instead
+                               else "; the emulator reads light guns itself")),
+                    fix=(f'spindoctor lightgun configure --system "{system}" '
+                         f"--target {instead} --apply" if instead
+                         else "Remove the DemulShooter Pre_Launch_App and "
+                              f"Post_Launch_App from {status.ini_path}"),
                 ))
             else:
                 node.children.append(Check(
