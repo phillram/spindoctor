@@ -7521,6 +7521,281 @@ def check_led_coverage(config: Config) -> Check:
     return done(Status.OK, detail)
 
 
+# ─── ServoStik ────────────────────────────────────────────────────────────────
+#
+# An Ultimarc ServoStik turns its restrictor between 4-way and 8-way on command.
+# LEDBlinky switches it at game start when its Settings.ini has [JDR]
+# UseServoStik=1.  RocketLauncher switches it when [Ultimarc] ServoStik_Enabled
+# is 4 or 8 (Shared.ahk, before the module runs) or auto (the module does it,
+# if it calls ServoStik(): the MAME module picks each game's mode from MAME's
+# own data), and again as each game exits with ServoStik_Exit_Mode 4 or 8.
+# With both on, two programs switch the stick at every launch, and whichever
+# comes last decides the mode the game gets.
+
+
+@dataclass
+class _ServoStikWheel:
+    """How RocketLauncher switches the ServoStik for one wheel's games."""
+    system: str
+    launch: str = ""                     # "4", "8", "auto" (a module that switches it) or ""
+    launch_ini: Optional[Path] = None    # where ServoStik_Enabled comes from
+    exit_mode: str = ""                  # "4", "8" or ""
+    exit_ini: Optional[Path] = None
+    #: Game Options.ini: lower-cased game -> its own "4", "8" or "auto"
+    games: dict = field(default_factory=dict)
+    game_options: Optional[Path] = None
+
+    @property
+    def switches(self) -> bool:
+        return bool(self.launch or self.games)
+
+
+def _rl_servostik_wheels(rl_dir: Path) -> "tuple[list[_ServoStikWheel], Path]":
+    """Every RocketLauncher system (a ``Settings`` folder with its emulator
+    settings), with how RocketLauncher switches the ServoStik for it, and the
+    ``Global RocketLauncher.ini`` path.
+
+    ``ServoStik_Enabled`` and ``ServoStik_Exit_Mode`` under ``[Ultimarc]`` come
+    from the system's own ``RocketLauncher.ini`` unless missing or
+    ``use_global``, then from ``Global RocketLauncher.ini`` (RocketLauncher's
+    default is ``false``).  A game's section in the system's ``Game Options.ini``
+    can set its own ``ServoStik_Enabled``.  ``auto`` counts only when the
+    module of the system's default emulator calls ``ServoStik()``: other
+    modules leave the stick alone.  Diagnosis only.
+    """
+    import re
+
+    look = _RomLookup(rl_dir)
+    global_ini = look.settings_dir / "Global RocketLauncher.ini"
+    glob = _read_rl_ini(global_ini).get("ultimarc", {})
+    calls = re.compile(r"\bServoStik\s*\(", re.I)
+    module_calls: dict[str, bool] = {}
+
+    def module_switches(system: str) -> bool:
+        src = look.source(system)
+        if src is None or not src.emulator:
+            return False
+        path = look.module_file(src)
+        if path is None:
+            return True   # can't be read on this OS: take RocketLauncher's word for auto
+        key = os.path.normcase(str(path))
+        if key not in module_calls:
+            try:
+                module_calls[key] = bool(calls.search(_read_windows_text(path)))
+            except OSError:
+                module_calls[key] = False   # no module: no game starts at all
+        return module_calls[key]
+
+    try:
+        with os.scandir(look.settings_dir) as it:
+            systems = sorted((e.name for e in it if e.is_dir()), key=str.lower)
+    except OSError:
+        systems = []
+    wheels: list[_ServoStikWheel] = []
+    for system in systems:
+        if look.system(system) is None:
+            continue   # no emulator settings: RocketLauncher starts nothing here
+        own_ini = look.settings_dir / system / "RocketLauncher.ini"
+        own = _read_rl_ini(own_ini).get("ultimarc", {})
+        picked: dict[str, tuple[str, Path]] = {}
+        for key in ("servostik_enabled", "servostik_exit_mode"):
+            v = own.get(key)
+            if v is None or v.strip().lower() == "use_global":
+                picked[key] = (glob.get(key, "false").strip().lower(), global_ini)
+            else:
+                picked[key] = (v.strip().lower(), own_ini)
+        launch, launch_ini = picked["servostik_enabled"]
+        exit_mode, exit_ini = picked["servostik_exit_mode"]
+        w = _ServoStikWheel(system)
+        if exit_mode in ("4", "8"):
+            w.exit_mode, w.exit_ini = exit_mode, exit_ini
+        if launch in ("4", "8") or (launch == "auto" and module_switches(system)):
+            w.launch, w.launch_ini = launch, launch_ini
+        options = look.settings_dir / system / "Game Options.ini"
+        for game, keys in _read_rl_ini(options).items():
+            mode = keys.get("servostik_enabled", "").strip().lower()
+            if mode in ("4", "8") or (mode == "auto" and module_switches(system)):
+                w.games[game] = mode
+                w.game_options = options
+        wheels.append(w)
+    return wheels, global_ini
+
+
+def _some(names: "list[str]", shown: int = 3) -> str:
+    """``A, B, C and 4 more``."""
+    if len(names) <= shown:
+        return ", ".join(names)
+    return ", ".join(names[:shown]) + f" and {len(names) - shown} more"
+
+
+def _servostik_rl_mode(w: _ServoStikWheel) -> str:
+    """What RocketLauncher does with the stick for *w*, in words."""
+    parts = []
+    if w.launch == "auto":
+        parts.append("auto (the module sets each game's mode)")
+    elif w.launch:
+        parts.append(f"{w.launch}-way at every launch")
+    if w.games:
+        n = len(w.games)
+        parts.append(f"{n} game{'s' if n != 1 else ''} set in Game Options.ini")
+    if w.exit_mode:
+        parts.append(f"{w.exit_mode}-way when a game exits")
+    return ", ".join(parts)
+
+
+def check_servostik(config: Config) -> Check:
+    """A ServoStik that LEDBlinky and RocketLauncher both switch.
+
+    LEDBlinky (``[JDR] UseServoStik=1`` in its ``Settings.ini``) and
+    RocketLauncher (``[Ultimarc] ServoStik_Enabled`` 4, 8 or auto, see
+    :func:`_rl_servostik_wheels`) can each switch an Ultimarc ServoStik between
+    4-way and 8-way as a game starts.  With both on they race at every launch
+    and the stick can end in the wrong mode.  That is a WARN, with one child for
+    the wheels that take RocketLauncher's global value and one for each wheel
+    with its own (INFO for a wheel that is hidden or not on the Main Menu).
+
+    LEDBlinky's switch is all or nothing, so the check names one to keep for
+    the whole cabinet: LEDBlinky when its controls data marks 2-way or 4-way
+    games (:func:`spindoctor.ledblinky.servostik_four_way_games`) on wheels
+    where RocketLauncher sets one mode for every game; RocketLauncher when it
+    is on auto somewhere (the module takes each game's ways from the game's
+    own data: MAME's, for the MAME module), when it sets 4-way for a wheel
+    LEDBlinky knows no 4-way game on, or when LEDBlinky knows none at all.
+    Only one on: INFO.  Neither: OK.  Diagnosis only: these are the user's
+    settings, so the fix names the file and key to edit.
+    """
+    name = "ServoStik"
+    led_ini = Path(config.ledblinky_dir) / "Settings.ini" if config.ledblinky_dir else None
+    rl_dir = Path(config.rocketlauncher_dir) if config.rocketlauncher_dir else None
+    if rl_dir is not None and not rl_dir.is_dir():
+        rl_dir = None
+    if led_ini is None and rl_dir is None:
+        return Check(name=name, status=Status.INFO,
+                     detail="ledblinky_dir and rocketlauncher_dir not configured; skipping")
+    led_on = led_ini is not None and _read_rl_ini(led_ini).get("jdr", {}).get(
+        "useservostik", "").strip().lower() in ("1", "true")
+    wheels, global_ini = _rl_servostik_wheels(rl_dir) if rl_dir is not None else ([], None)
+    rl_on = [w for w in wheels if w.switches]
+    unread = (" (ledblinky_dir not configured, so LEDBlinky's own switch wasn't read)" if led_ini is None
+              else " (rocketlauncher_dir not configured, so RocketLauncher's wasn't read)" if rl_dir is None
+              else "")
+
+    # Wheels a player can't reach are listed apart and don't decide which to keep.
+    mm_path = config.databases_dir / "Main Menu" / "Main Menu.xml" if config.hyperspin_dir else None
+    on_menu = {w.lower() for w in _main_menu_wheels(mm_path)} if mm_path is not None else set()
+    hidden = {w.lower() for w in _hidden_main_menu_wheels(mm_path)} if on_menu else set()
+
+    def reachable(system: str) -> bool:
+        return not on_menu or (system.lower() in on_menu and system.lower() not in hidden)
+
+    deciding = [w for w in rl_on if reachable(w.system)] or rl_on
+    # ServoStik_Exit_Mode alone switches the stick after the game, not as it starts.
+    exits = sorted({w.exit_mode for w in ([w for w in wheels if reachable(w.system)] or wheels) if w.exit_mode})
+    on_exit = " or ".join(f"{m}-way" for m in exits)
+    if not rl_on:
+        after = f" (RocketLauncher sets it {on_exit} when a game exits)" if on_exit else ""
+        if not led_on:
+            return Check(name=name, status=Status.OK, detail=(
+                "neither LEDBlinky nor RocketLauncher switches a ServoStik as games start" + after + unread))
+        return Check(name=name, status=Status.INFO, detail=(
+            "LEDBlinky alone switches the ServoStik as games start ([JDR] UseServoStik=1): 4-way for games "
+            "its controls data marks 2-way or 4-way, 8-way for the rest" + after + unread))
+    if not led_on:
+        modes: list[str] = []
+        for label, test in (("auto", lambda w: w.launch == "auto"),
+                            ("4-way at every launch", lambda w: w.launch == "4"),
+                            ("8-way at every launch", lambda w: w.launch == "8"),
+                            ("per game (Game Options.ini)", lambda w: not w.launch and w.games)):
+            hit = [w.system for w in deciding if test(w)]
+            if hit:
+                modes.append(f"{label} on {len(hit)} wheel{'s' if len(hit) != 1 else ''} ({_some(hit)})")
+        return Check(name=name, status=Status.INFO, detail=(
+            "RocketLauncher alone switches the ServoStik: " + "; ".join(modes)
+            + (f"; {on_exit} when a game exits" if on_exit else "") + unread))
+
+    # Both on.  LEDBlinky's switch is all or nothing: one is kept for every wheel.
+    from .ledblinky import servostik_four_way_games
+
+    four = servostik_four_way_games(config, [w.system for w in rl_on])
+    rl_auto = [w.system for w in deciding if w.launch == "auto" or "auto" in w.games.values()]
+    four_way_blind = [w.system for w in deciding
+                      if (w.launch == "4" or "4" in w.games.values()) and not four[w.system]]
+    led_knows = [w.system for w in deciding if four[w.system]]
+    keep_led = not rl_auto and not four_way_blind and bool(led_knows)
+    if keep_led:
+        why = (f"LEDBlinky's: its controls data marks 2-way and 4-way games on {_some(led_knows)}, "
+               "where RocketLauncher sets one mode for every game")
+        fix = "Turn RocketLauncher's switching off, as each wheel below says"
+    else:
+        if rl_auto:
+            why = (f"RocketLauncher's: it is on auto for {_some(rl_auto)}, where the emulator's module "
+                   "sets each game's mode from the game's own data (MAME's, for the MAME module)")
+        elif four_way_blind:
+            why = (f"RocketLauncher's: it sets 4-way for {_some(four_way_blind)}, where LEDBlinky's "
+                   "controls data marks no game 2-way or 4-way, so LEDBlinky would set 8-way")
+        else:
+            why = ("RocketLauncher's: LEDBlinky's controls data marks no game 2-way or 4-way on these "
+                   "wheels, so it would set 8-way for every game")
+        fix = f"Set UseServoStik=0 under [JDR] in {led_ini}, with LEDBlinky and HyperSpin closed"
+
+    def rl_off(w: _ServoStikWheel) -> Optional[str]:
+        """The edits that stop RocketLauncher switching the stick for *w*."""
+        by_file: dict[Path, list[str]] = {}
+        if w.launch:
+            by_file.setdefault(w.launch_ini, []).append("ServoStik_Enabled=false")
+        if w.exit_mode:
+            by_file.setdefault(w.exit_ini, []).append("ServoStik_Exit_Mode=false")
+        edits = [f"set {' and '.join(keys)} under [Ultimarc] in {ini}" for ini, keys in by_file.items()]
+        if w.games:
+            n = len(w.games)
+            edits.append(f"set ServoStik_Enabled=false for its {n} game{'s' if n != 1 else ''} in {w.game_options}")
+        return "; ".join(edits) or None
+
+    def led_says(systems: "list[str]") -> str:
+        knows = [s for s in systems if four[s]]
+        if len(systems) == 1:
+            n = len(four[systems[0]])
+            return (f"LEDBlinky: 4-way for {n} game{'s' if n != 1 else ''} its controls data marks 2-way or "
+                    "4-way, 8-way for the rest" if n
+                    else "LEDBlinky: 8-way for every game (its controls data marks none 2-way or 4-way)")
+        if not knows:
+            return "LEDBlinky: 8-way for every game (its controls data marks none 2-way or 4-way on these wheels)"
+        return f"LEDBlinky's controls data marks 2-way or 4-way games on {len(knows)} of them ({_some(knows)})"
+
+    parent = Check(name=name, status=Status.OK, fix=fix)
+    # Wheels that take every ServoStik value from Global RocketLauncher.ini share one row.
+    inherit = [w for w in rl_on if w.launch_ini == global_ini and not w.games
+               and (not w.exit_mode or w.exit_ini == global_ini)]
+    if inherit:
+        shown = [w.system for w in inherit if reachable(w.system)]
+        listed = shown or [w.system for w in inherit]
+        node = Check(
+            name=f"{global_ini.name} ({len(listed)} wheel{'s' if len(listed) != 1 else ''})",
+            status=Status.WARN if shown else Status.INFO,
+            detail=(f"{_some(listed)} {'take' if len(listed) != 1 else 'takes'} its values. "
+                    f"RocketLauncher: {_servostik_rl_mode(inherit[0])}; "
+                    + led_says([w.system for w in inherit])),
+            fix=rl_off(inherit[0]) if keep_led else None,
+        )
+        parent.children.append(node)
+    for w in rl_on:
+        if w in inherit:
+            continue
+        node = Check(name=w.system, status=Status.WARN,
+                     detail=f"RocketLauncher: {_servostik_rl_mode(w)}; {led_says([w.system])}",
+                     fix=rl_off(w) if keep_led else None)
+        if not reachable(w.system):
+            node.name += " (wheel hidden or not on the Main Menu)"
+            _cap_at_info(node)
+        parent.children.append(node)
+    parent.status = _worst(c.status for c in parent.children)
+    n = len([w for w in rl_on if reachable(w.system)]) or len(rl_on)
+    parent.detail = (f"LEDBlinky ([JDR] UseServoStik=1) and RocketLauncher both switch the ServoStik between "
+                     f"4-way and 8-way as games start, on {n} wheel{'s' if n != 1 else ''}: they race, and the "
+                     f"stick can end in the wrong mode. Keep {why}")
+    return parent
+
+
 def _mmss(seconds: float) -> str:
     return f"{int(seconds // 60)}:{int(seconds % 60):02d}"
 
@@ -8120,6 +8395,7 @@ def run_health_checks(config: Config, fix: bool = False) -> HealthReport:
     _safe("EZ Flasher", lambda: check_ez_flasher(config))
     _safe("LEDBlinky", lambda: check_ledblinky(config))
     _safe("LED coverage", lambda: check_led_coverage(config))
+    _safe("ServoStik", lambda: check_servostik(config))
     _safe("Intro video", lambda: check_intro_video(config))
     _safe("SpinDoctor helpers", lambda: check_refresh_helpers(config))
     _safe("Idle tour", lambda: check_idle_tour(config))
