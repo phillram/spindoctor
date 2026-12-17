@@ -2547,6 +2547,236 @@ def check_scummvm_game_list(config: Config) -> Check:
     return parent
 
 
+# ─── Games.ini sections no game reads ───────────────────────────────────────
+#
+# RocketLauncher reads [<game>] in Settings\<System>\Games.ini only under the
+# exact database name of the game being started (ignoring case).  A section
+# under any other name does nothing, with no error: the game starts on the
+# wheel's Default_Emulator.
+
+# Words a section's name may add or drop and still be the game's title.
+_TITLE_ARTICLES = ("the", "a", "an")
+
+
+def _title_key(name: str) -> str:
+    """*name* as a bare title, to tell a section meant for a game under
+    another spelling: tags in brackets, case, punctuation, articles and
+    ``&amp;``-style entities ignored, so ``[Fairyland Story]`` and
+    ``Fairyland Story, The (1991)(SPS)(Craig)`` compare equal.  Names that
+    differ in their letters (``blitz`` and ``blitz2k``, ``Dracula`` and
+    ``Dracula II``) stay apart: they are as likely to be other games."""
+    import html
+
+    from .romutils import normalize
+
+    words = normalize(html.unescape(name).replace("&", " and ")).split()
+    return " ".join(w for w in words if w not in _TITLE_ARTICLES)
+
+
+def _rl_section_spelling(path: Path) -> dict[str, str]:
+    """``{lower-cased section: name as first written}`` of a RocketLauncher INI,
+    for display; sections are found as :func:`_read_rl_ini` finds them."""
+    out: dict[str, str] = {}
+    try:
+        text = _read_windows_text(path)
+    except OSError:
+        return out
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("[") and "]" in s:
+            section = s[1:s.rindex("]")].strip()
+            out.setdefault(section.lower(), section)
+    return out
+
+
+def _emulator_undefined(look: _RomLookup, system: str, emulator: str) -> bool:
+    """Whether RocketLauncher finds no ``[<emulator>]`` section for *system*'s
+    games, in its ``Emulators.ini`` or in ``Global Emulators.ini``, and stops
+    ("Could not locate a section called [...]"), as :meth:`_RomLookup.source`
+    reads them.  False when *system* has no settings."""
+    found = look.system(system)
+    if found is None:
+        return False
+    _ini, section, data = found
+    low = emulator.lower()
+    if low in data or low in look.global_emus:
+        return False
+    # The flat (HyperLaunch-era) layout keeps the emulator's keys in [Settings].
+    return not (section == "settings" and data[section].get("rom_extension"))
+
+
+def _wheel_games_ini(
+    system: str, look: _RomLookup, databases_dir: Path, totals: dict[str, int],
+) -> Optional[Check]:
+    """One wheel's node for :func:`check_games_ini_sections`; None when its
+    ``Games.ini`` has nothing to report.  Adds the sections it read and what
+    it found to *totals*."""
+    games_ini = look.settings_dir / system / "Games.ini"
+    sections = _read_rl_ini(games_ini)
+    if not sections:
+        return None
+    games, _raw = _wheel_games(system, databases_dir)
+    if not games:
+        return None  # no database (check_databases reports it), so nothing to compare with
+    totals["sections"] = totals.get("sections", 0) + len(sections)
+    totals["wheels"] = totals.get("wheels", 0) + 1
+    spelled = _rl_section_spelling(games_ini)
+    on_wheel = {g.lower(): g for g in games}
+    own = look.system(system)
+    default = own[2][own[1]].get("default_emulator", "").strip() if own is not None else ""
+    # A misnamed section can only be meant for a game with no section of its own.
+    bare: dict[str, str] = {}
+    for low, game in on_wheel.items():
+        if low not in sections:
+            bare.setdefault(_title_key(game), game)
+    bare.pop("", None)
+
+    near: list[tuple[str, str]] = []  # (section, the wheel game it is probably for)
+    stale: list[str] = []
+    no_system: list[str] = []
+    no_emulator: list[str] = []
+    for low, keys in sections.items():
+        shown = spelled.get(low, low)
+        emulator = keys.get("emulator", "").strip()
+        other = keys.get("system", "").strip()
+        borrowed = other if other and other.lower() != system.lower() else ""
+        if low in on_wheel:
+            uses = borrowed or system
+            if borrowed and look.system(borrowed) is None:
+                no_system.append(f"[{shown}] System={borrowed}")
+            elif emulator and _emulator_undefined(look, uses, emulator):
+                # Where RocketLauncher looks for the ROM, the ROM paths check
+                # already reports the stop; only report it where it doesn't.
+                src = look.source(uses)
+                if look.skips_rom_check(uses) or (src is not None and not src.checkable()):
+                    no_emulator.append(f"[{shown}] Emulator={emulator}")
+            continue
+        # Only a section that would change the launch matters when misnamed.
+        changes = bool(borrowed) or bool(emulator and emulator.lower() != default.lower())
+        game = bare.get(_title_key(shown)) if changes else None
+        if game is not None:
+            near.append((shown, game))
+        else:
+            stale.append(shown)
+
+    node = Check(name=system, status=Status.OK)
+    if no_system:
+        n = len(no_system)
+        node.children.append(Check(
+            name="System=", status=Status.WARN,
+            detail=(f"{_counted(n, 'game')} on the wheel {'is' if n == 1 else 'are'} sent to a system with no "
+                    f"RocketLauncher settings, so {'it does' if n == 1 else 'they do'}n't start: {_some(no_system)}"),
+            fix=(f"In {games_ini}, set System= to a system set up in RocketLauncher "
+                 "(Settings\\<System>\\Emulators.ini), or blank it"),
+        ))
+    if no_emulator:
+        n = len(no_emulator)
+        node.children.append(Check(
+            name="Emulator=", status=Status.WARN,
+            detail=(f"{_counted(n, 'game')} on the wheel name{'s' if n == 1 else ''} an emulator that neither "
+                    "Emulators.ini nor Global Emulators.ini defines, so RocketLauncher stops (\"Could not "
+                    f"locate a section called [...]\"): {_some(no_emulator)}"),
+            fix=(f"In {games_ini}, set Emulator= to an emulator defined for the system, "
+                 f"or add its section to {look.global_emus_ini}"),
+        ))
+    if near:
+        node.children.append(Check(
+            name="Misnamed sections", status=Status.WARN,
+            detail=(f"{_counted(len(near), 'section')} named like a game on the wheel but not exactly: "
+                    "RocketLauncher reads a section only under the game's database name, so the game starts "
+                    f"on the wheel's Default_Emulator{f' ({default})' if default else ''} instead: "
+                    + _some([f'[{s}] (game: "{g}")' for s, g in near])),
+            fix=f"In {games_ini}, rename each section to the game's name exactly as the wheel's database has it",
+        ))
+    if stale:
+        n = len(stale)
+        node.children.append(Check(
+            name="Sections with no game", status=Status.INFO,
+            detail=(f"{_counted(n, 'section')} for no game on the wheel (games removed or renamed), so "
+                    f"RocketLauncher never reads {'it' if n == 1 else 'them'}: {_some([f'[{s}]' for s in stale])}"),
+            fix=(f"Delete {'it' if n == 1 else 'them'} from {games_ini} if the game{'s are' if n != 1 else ' is'} "
+                 f"gone (a tidy-up: {'it changes' if n == 1 else 'they change'} nothing)"),
+        ))
+    for key, found in (("near", near), ("stale", stale), ("no_system", no_system), ("no_emulator", no_emulator)):
+        totals[key] = totals.get(key, 0) + len(found)
+    if not node.children:
+        return None
+    node.detail = f"{_counted(len(sections), 'section')} in {games_ini}"
+    node.status = _worst(c.status for c in node.children)
+    return node
+
+
+def _counted(n: int, word: str) -> str:
+    """``1 section``, ``2 sections``."""
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def check_games_ini_sections(config: Config) -> Check:
+    """``Games.ini`` sections RocketLauncher never reads, or that stop a game.
+
+    RocketLauncher reads a game's ``[<game>]`` section in
+    ``Settings\\<System>\\Games.ini`` (``Emulator=``, ``System=``) only under the
+    game's exact database name, ignoring case.  A section under another name
+    does nothing and shows no error: the game starts on the wheel's
+    ``Default_Emulator``.  For every Main Menu wheel:
+
+    * a section that matches no game, but names a game with no section of its
+      own under another spelling (:func:`_title_key`: tags, case,
+      punctuation and articles ignored), and would change how it starts, is
+      a WARN naming the game;
+    * other sections that match no game are INFO: leftovers of games removed
+      or renamed, which change nothing;
+    * a game whose ``System=`` names a system with no RocketLauncher settings
+      is a WARN: it doesn't start;
+    * a game whose ``Emulator=`` names an emulator with no section in the
+      system's ``Emulators.ini`` or ``Global Emulators.ini`` is a WARN, on
+      wheels where RocketLauncher doesn't look for the ROM
+      (``Skipchecks``); elsewhere the ROM paths check reports it.
+
+    Module INIs (``Modules\\<Module>\\<Module>.ini``) are not read: their game
+    sections are keyed by the ROM's file name, and they also hold the module's
+    own sections and sections for systems the cabinet may not have.  Wheels
+    switched off on the Main Menu are capped at INFO.  Diagnosis only.
+    """
+    name = "Games.ini sections"
+    if not config.hyperspin_dir or not Path(config.hyperspin_dir).is_dir():
+        return Check(name=name, status=Status.INFO, detail="hyperspin_dir not configured; skipping")
+    if not config.rocketlauncher_dir:
+        return Check(name=name, status=Status.INFO, detail="rocketlauncher_dir not configured; skipping")
+
+    from .rocketlauncher import SKIP_GENERATE_CONFIG
+
+    mm_path = Path(config.hyperspin_dir) / "Databases" / "Main Menu" / "Main Menu.xml"
+    look = _RomLookup(Path(config.rocketlauncher_dir))
+    hidden = _hidden_main_menu_wheels(mm_path)
+    parent = Check(name=name, status=Status.OK)
+    totals: dict[str, int] = {}
+    for system in _main_menu_wheels(mm_path):
+        if system in SKIP_GENERATE_CONFIG:
+            continue
+        node = _wheel_games_ini(system, look, config.databases_dir, totals)
+        if node is None:
+            continue
+        if system in hidden:
+            node.name = f"{system} (hidden on the Main Menu)"
+            _cap_at_info(node)
+        parent.children.append(node)
+
+    if not totals.get("sections"):
+        parent.detail = "no game sections in the wheels' Games.ini"
+        return parent
+    wheels = totals["wheels"]
+    whose = "wheel's" if wheels == 1 else "wheels'"
+    read = f"{_counted(totals['sections'], 'section')} in {wheels} {whose} Games.ini"
+    found = [f"{totals[key]} {label}" for key, label in (
+        ("near", "misnamed"), ("no_system", "sent to a system with no settings"),
+        ("no_emulator", "naming an undefined emulator"), ("stale", "for no game on the wheel"),
+    ) if totals.get(key)]
+    parent.detail = f"{read}: {'; '.join(found)}" if found else f"{read}, each for a game on its wheel"
+    parent.status = _worst(c.status for c in parent.children)
+    return parent
+
+
 # The "games are in a subfolder" hint only looks at Rom_Path folders with at
 # most this many subfolders (roms\, MultiDisc\, _Gun Games\ and the like).
 _SUBFOLDER_HINT_MAX = 50
@@ -8103,6 +8333,7 @@ def run_health_checks(config: Config, fix: bool = False) -> HealthReport:
     _safe("Global Emulators.ini", lambda: check_global_emulators(config, fix, report.fixes_applied))
     _safe("RocketLauncher settings", lambda: check_rocketlauncher_settings(config))
     _safe("ScummVM game list", lambda: check_scummvm_game_list(config))
+    _safe("Games.ini sections", lambda: check_games_ini_sections(config))
     _safe("Lightguns", lambda: check_lightguns(config))
     _safe("Emulator ROM folders", lambda: check_emulator_rom_paths(config))
     _safe("Daphne keys", lambda: check_daphne_keys(config))
