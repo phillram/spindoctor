@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **`test` looks at a black screen a few more times before it warns "Screen looked black".** A game was judged from one screenshot, so one caught between two scenes warned: on a real cabinet a Sega ST-V puzzle game goes dark for a few seconds at a time between scenes (about 15-20 s, 24-26 s and 49-50 s after it starts), and a launch test that judges the same way called it black twice, from pictures about 18 s and 50 s in. A screen that looks black is now looked at `test_black_rechecks` more times (3), `test_black_recheck_gap` seconds apart (2): the warning comes only when every look is black, in the same words as before, and otherwise the first lit look is the saved screenshot. A game whose screen isn't black takes no longer, pop-up, crash and not-responding failures are judged as before, and `test_black_rechecks 0` judges the first look only. Covered by `tests/test_gametest_launch.py`.
+
 ## [3.9.0] - 2026-12-12
 
 Launch screens and play statistics release. Adds `generate-media launch-screens` for RocketLauncher fade screens, `scrub --stats` for picked wheels or games, a `doctor` check for big games RocketLauncher unpacks at every start and an idle tour that steps off the console it just left, with real play counts, still-to-video put-in, safer staging and favorite identity fixes.
