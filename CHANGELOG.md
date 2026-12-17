@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Documentation
+
+- **The pinball page now covers Future Pinball's Model Render Quality and cabinet view settings, and Pinball Arcade under RocketLauncher.** Future Pinball keeps one Model Render Quality for every table (`ModelRenderQuality` under `HKCU\Software\Future Pinball\GamePlayer`). On Medium, which it uses when the value isn't set, or on Low it draws a part's low-detail model, and a table whose low-detail model is broken crashes as it starts: on a real cabinet 9 of 327 tables carried one, and the three that crashed on Medium start on High (`2`). [docs/pinball.md](docs/pinball.md#future-pinballs-own-settings) has that setting with the others a cabinet wants (Camera Follows the Ball off, the screen's `Width` and `Height`, `AspectRatio` `169`) and where Future Pinball keeps its keys. A new Pinball Arcade part covers its DirectX 11 program: its full-screen mode switched a 1920×1080 desktop to 1600×1200 on a real cabinet, so it runs in a window that the module makes borderless and fits to the screen ([full screen changes the screen's resolution](docs/pinball.md#full-screen-changes-the-screens-resolution)); RocketLauncher's module 2.1.1 stops its launches with “Cannot find” `settings.dat`, the DirectX 9 program's file; its default keys are panel letters and its Controls menu didn't keep new ones; and it saves its settings, such as the camera view, only when a game ends, so RocketLauncher's exit part-way through a game loses a change. Five troubleshooting entries and the index link to it.
+
 ## [3.10.0] - 2026-12-17
 
 Cabinet diagnostics release. Adds `doctor` checks for AHK keymapper profiles that define a hotkey twice or match no wheel, game or emulator, and for Flash games on EZ Flasher without Flash's ActiveX, with steadier `test` black-screen and HyperSpin joystick-log handling and a new Nintendo 64DD guide.
