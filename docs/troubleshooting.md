@@ -76,6 +76,9 @@ command-specific; do not delete manifests to silence errors.
 | A DSiWare game sits on a white screen in melonDS | melonDS runs DSiWare only once it is installed into the NAND; the melonDS DS core does that per game: [why the core](nintendo-dsi.md#why-the-core-not-melonds). |
 | RetroArch says "Could not read content file" for a DSiWare zip, or RocketLauncher finds no game in it | The zip holds a file named `00000000` (or similar) with no extension: [rename it inside the zip](nintendo-dsi.md#game-files). |
 | A RetroArch game plays behind the frontend, then RocketLauncher stops with "error waiting for the window RetroArch ahk_class RetroArch to become active" | The stock RetroArch module waits for the window to come forward but never brings it forward: [bring it forward](nintendo-dsi.md#starting-games-from-rocketlauncher). |
+| A PC Engine CD, TurboGrafx-CD or PC-FX game in `.chd` doesn't start, and RocketLauncher says "RetroArch only supports … games in ccd or cue format" | The cores read `.chd`, but RocketLauncher's RetroArch module accepts only `.ccd` and `.cue` for these systems: [let it pass `.chd`](cabinet-architecture-reference.md#rocketlaunchers-retroarch-module). |
+| TurboGrafx-CD games start on a Japanese System Card screen, and Coin opens a Japanese menu | Beetle PCE Fast uses the Japanese System Card 3.0 unless its options name the US card: [a US card for one wheel](cabinet-architecture-reference.md#options-for-one-wheel-or-one-game). |
+| One RetroArch game doesn't start while the rest of its wheel does, and RetroArch's log says "Failed to load content" | The core may not take that game (an old Nestopia core and Konami's VRC mapper games, for one): [another core for that game](cabinet-architecture-reference.md#rocketlaunchers-retroarch-module). |
 | An N-Gage game stops at start with "System error" in EKA2L1 | The card dump lacks N-Gage libraries other games install to the phone: [missing system libraries](nokia-ngage.md#missing-system-libraries). |
 | An N-Gage game says "Unable to create save game space", or quits right after it starts | EKA2L1 mounts a card read-only unless told otherwise, and the game writes to its card: [writable cards](nokia-ngage.md#game-files-memory-cards). |
 | EKA2L1 shows "New update available" over a game, or leaves a console window on screen | Its update check at start, and the console it opens for command-line options: [starting games](nokia-ngage.md#starting-games-from-rocketlauncher). |
@@ -488,6 +491,8 @@ running and wrote its settings on exit. See [start-up logos](start-up-logos.md).
 | DSi games (melonDS DS core) show no stylus, only a white square, or a button combination closes the lid | RetroArch hides the Windows pointer in full screen: [the stylus pointer](nintendo-dsi.md#the-stylus-pointer). The lid is Y while L2 is held, the microphone L3: [DSi panel and pad](nintendo-dsi.md#panel-and-pad). |
 | Games see four PS4 pads, or "pad 2" is sometimes a copy of pad 1 | Games see the real pads and DS4Windows' copies of them: [hide the real pads with HidHide](ps4-pads.md#each-pad-once-hidhide), then check the emulators' [pad numbers](ps4-pads.md#pad-numbers). |
 | PS4 pads do nothing in RetroArch, though Windows lists them | RetroArch's `sdl2` joypad driver may list no DS4Windows pads: use `dinput` ([emulators and the copies](ps4-pads.md#emulators-and-the-dualshock-4-copies)). |
+| RocketLauncher's Pause menu doesn't save or load a state in a RetroArch game | It presses RetroArch's default state keys (F2, F4, F6, F7), which the system's config may have moved or set to `nul`: [keep them bound](cabinet-architecture-reference.md#rocketlaunchers-retroarch-module). |
+| A turned Atari Lynx game shows upright, but the stick moves it a quarter turn off, or every Lynx game shows sideways after a RetroArch move | The module's `Rotation` turns only the picture; the Handy core's own `handy_rot` turns the D-pad too: [turned games](cabinet-architecture-reference.md#options-for-one-wheel-or-one-game). |
 | PS4 pads do nothing in EKA2L1 (N-Gage), though its key file binds them | The `SDL2.dll` that comes with it (2.0.20) lists no DS4Windows pads: [N-Gage panel and pads](nokia-ngage.md#panel-and-pads). |
 | An N-Gage 2.0 game ignores the panel's buttons in its menus (only the soft keys work) | These games confirm with OK, not 5: bind OK (167) to the main button ([N-Gage 2.0 games](nokia-ngage.md#n-gage-20-games)). |
 | PS4 pads do nothing in an emulator bound to the panel's keys (MAME, Model 2, Project64, Supermodel), or a pad bind there took a panel button away | It holds one input per control, or reads only Xbox pads: [let the pads press the panel's keys](ps4-pads.md#pads-as-panel-keys). |
@@ -661,6 +666,10 @@ Check internal emulator paths, not only `Rom_Path`.
 - **A RetroArch core option doesn't take in some games:** a game's own `.opt` file is
   read instead of the core's, for every option, and written back when the game closes:
   [core options](cabinet-architecture-reference.md#moving-retroarch-wheels-to-a-current-retroarch).
+- **A core option set in RetroArch's module INI (`Handy_Rotation`, `Nestopia_*`,
+  `Mupen_*`) does nothing, or one an older copy had didn't move with the wheel:** a
+  current RetroArch reads each core's own `.opt`, not `retroarch-core-options.cfg`:
+  [module core options](cabinet-architecture-reference.md#rocketlaunchers-retroarch-module).
 - **Restoring to new drive letters:** preview `backup restore --use-current-paths`.
 
 SpinDoctor cannot universally rewrite third-party emulator internals.
