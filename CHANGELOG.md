@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **`update-db` no longer brings back games hidden by commenting out their `<game>` entry.** A common way to hide a game in HyperSpin is to wrap its entry in `<!-- -->` and leave its file in place, as older builds, HyperList and hand edits do. SpinDoctor reads past comments, so each such file counted as a ROM with no entry: `update-db` (adding is on by default) proposed a new entry for it, and `--apply` put every hidden game back on its wheel; `add-system` and `add-pc-system` did the same. A name in a commented-out `<game …>` start tag now counts as hidden on purpose, however many entries one comment holds and whatever lines it spans (a comment with no `<game` tag counts for nothing, and a name that is also listed stays listed). These commands leave such games out and say how many on a line of their own (`update-db --game` names each one, `add-pc-system --verbose` marks it `hidden`), and `audit` counts them as "Hidden by a commented-out entry" instead of ROMs not in the database; `audit --detailed` lists them. The database is written as before. On a real cabinet 1,246 entries on 28 wheels are commented out, and 374 of those games still have their file where RocketLauncher looks (364 on the MAME wheel): the audit counted each as a ROM not in the database. [docs/troubleshooting.md](docs/troubleshooting.md#library-and-launch-routing) has the symptom. Covered by new `tests/test_update_db_commented_out.py`.
+
 ## [3.10.0] - 2026-12-17
 
 Cabinet diagnostics release. Adds `doctor` checks for AHK keymapper profiles that define a hotkey twice or match no wheel, game or emulator, and for Flash games on EZ Flasher without Flash's ActiveX, with steadier `test` black-screen and HyperSpin joystick-log handling and a new Nintendo 64DD guide.

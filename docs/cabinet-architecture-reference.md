@@ -41,6 +41,8 @@ or blank for the wheel's own folder.
 Game media stems must match database names exactly. Important slots include
 `Images/Wheel`, `Images/Backgrounds`, `Video`, `Themes` and `Sound`.
 Main Menu assets use system names, not game names.
+A `<game>` entry wrapped in `<!-- -->` hides one game and leaves its file in
+place; `update-db` leaves such games out.
 `wheels_only` hides games without wheel art, `parents_only` hides clones, and
 HyperSpin's own `roms_only` path/extensions can hide games RocketLauncher finds.
 Letter-jump art lives in `Images/Letters/<character>.png`.

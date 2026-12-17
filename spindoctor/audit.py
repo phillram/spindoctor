@@ -129,11 +129,15 @@ class GameAuditEntry:
     has_mame_input: Optional[bool] = None
     # The ROM file the audit found (None when rom_exists is False).
     rom_path: Optional[Path] = None
+    # A ROM file whose <game> entry is commented out (<!-- -->) in the
+    # database: hidden on purpose, so neither listed nor missing.
+    commented_out: bool = False
 
     @property
     def needs_attention(self) -> bool:
         return (
             not self.ignored
+            and not self.commented_out
             and (
                 not self.in_database
                 or not self.rom_exists
@@ -168,7 +172,13 @@ class SystemAuditResult:
 
     @property
     def roms_only(self) -> list[GameAuditEntry]:
-        return [e for e in self.entries if e.rom_exists and not e.in_database and not e.ignored]
+        return [e for e in self.entries
+                if e.rom_exists and not e.in_database and not e.ignored and not e.commented_out]
+
+    @property
+    def commented_out_roms(self) -> list[GameAuditEntry]:
+        """ROM files whose ``<game>`` entry is commented out: hidden on purpose."""
+        return [e for e in self.entries if e.commented_out and not e.ignored]
 
     @property
     def db_only(self) -> list[GameAuditEntry]:
@@ -593,6 +603,10 @@ def audit_system(
     db_by_lower: dict[str, str] = {}
     for k in db_games:
         db_by_lower.setdefault(k.lower(), k)
+    # Games hidden by commenting out their <game> entry (older builds,
+    # HyperList, hand edits): their files stay, but they're off the wheel on
+    # purpose, so they aren't "not in DB" and update-db doesn't bring them back.
+    commented_out = {name.lower() for name in db.commented_out_names()}
 
     db_name_list = list(db_games.keys())
     media_index = MediaIndex(system_name, config.media_dir) if check_media_flag and config.hyperspin_dir else None
@@ -636,6 +650,7 @@ def audit_system(
             ignored=is_ignored,
             has_mame_input=controls_state,
             rom_path=roms[rom_key].path if rom_key is not None else None,
+            commented_out=rom_exists and not in_database and low in commented_out,
         )
         result.entries.append(entry)
 
@@ -646,7 +661,8 @@ def audit_system(
     if fuzzy and db_name_list:
         candidates = [(name, normalize(name)) for name in db_name_list if name not in claimed_db_names]
         for entry in result.entries:
-            if entry.rom_exists and not entry.in_database and not entry.ignored:
+            if (entry.rom_exists and not entry.in_database and not entry.ignored
+                    and not entry.commented_out):
                 match = _find_best_normalized_match(
                     normalize(entry.rom_name),
                     (pair for pair in candidates if pair[0] not in claimed_db_names),
@@ -665,9 +681,7 @@ def audit_system(
                     claimed_db_names.add(db_name)
 
     result.roms_in_db = sum(1 for e in result.entries if e.rom_exists and e.in_database)
-    result.roms_not_in_db = sum(
-        1 for e in result.entries if e.rom_exists and not e.in_database and not e.ignored
-    )
+    result.roms_not_in_db = len(result.roms_only)
     result.db_entries_no_rom = sum(
         1 for e in result.entries if e.in_database and not e.rom_exists and not e.ignored
     )
