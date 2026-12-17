@@ -4688,6 +4688,155 @@ def check_keymapper_hotkeys(config: Config) -> Check:
     return parent
 
 
+def _lines(numbers: tuple[int, ...]) -> str:
+    """``(3, 9)`` -> ``"3 and 9"``; ``(3, 9, 12)`` -> ``"3, 9 and 12"``."""
+    text = [str(n) for n in numbers]
+    return text[0] if len(text) == 1 else ", ".join(text[:-1]) + " and " + text[-1]
+
+
+def check_keymapper_profiles(config: Config) -> Check:
+    """AHK keymapper profiles that stop a launch, or that never load.
+
+    RocketLauncher loads the first of ``Profiles\\AHK\\<System>\\<game>.ahk``,
+    ``<System>\\<emulator>.ahk``, ``<System>.ahk`` and ``_Default.ahk`` (see
+    :mod:`spindoctor.keymapper_profiles`).  A profile that defines the same
+    hotkey twice under one ``#If`` condition makes AutoHotkey refuse the whole
+    script: with the Internal method that is the game's launch script, so
+    RocketLauncher waits for ever, the error box behind the frontend (FAIL);
+    with External, the profile doesn't load (WARN).  A profile whose folder
+    names no wheel, or whose file names no game or emulator on its wheel,
+    never loads (WARN).  Emulator profiles no game uses yet, wheels whose AHK
+    keymapper is off and files in subfolders are INFO, and so is anything only
+    hidden wheels reach.  Names are checked against the HyperSpin Main Menu and
+    databases; without them only the hotkeys are.  Diagnosis only.
+    """
+    from .keymapper_hotkeys import _NOT_FOR_GAMES
+    from .keymapper_profiles import SystemIndex, ahk_method, duplicate_hotkeys, profile_tree, unloaded_profiles
+    from .ledblinky_profiles import RocketLauncherIndex
+
+    name = "Keymapper profiles"
+    if not config.rocketlauncher_dir:
+        return Check(name=name, status=Status.INFO,
+                     detail="rocketlauncher_dir not configured; skipping")
+    rl = RocketLauncherIndex(config)
+    tree = profile_tree(rl.ahk_dir)
+    profiles = tree.all()
+    if not profiles and not tree.deeper:
+        return Check(name=name, status=Status.INFO, detail=f"no AHK keymapper profiles in {rl.ahk_dir}")
+
+    mm_path = Path(config.hyperspin_dir) / "Databases" / "Main Menu" / "Main Menu.xml"
+    wheels = _main_menu_wheels(mm_path) if config.hyperspin_dir else []
+    index = SystemIndex(rl.settings, Path(config.databases_dir) if wheels else None, wheels,
+                        _hidden_main_menu_wheels(mm_path) if wheels else set())
+    methods: dict[str, str] = {}
+
+    def ahk_on(key: str) -> bool:
+        if key not in methods:
+            methods[key] = ahk_method(rl.settings, index.systems.get(key, key))
+        return methods[key] in ("internal", "external")
+
+    unloaded = (unloaded_profiles(tree, index.systems, index.reachable, index.names_of, ahk_on, index.wheel_games)
+                if wheels else [])
+    never = {p for u in unloaded for p in u.paths}
+
+    parent = Check(name=name, status=Status.OK)
+    stopped = 0
+    for path in profiles:
+        found = duplicate_hotkeys(_read_windows_text(path))
+        if not found:
+            continue
+        top = path.parent == rl.ahk_dir
+        system = path.stem if top else path.parent.name
+        listed = _some([f"{d.hotkey} on lines {_lines(d.lines)}" for d in found])
+        node = Check(name=path.name if top else f"{system}\\{path.name}", status=Status.FAIL,
+                     fix=(f"In {path}, keep one definition of each (delete or merge the others), "
+                          "or put each under its own #If condition"))
+        method = "external" if top and system.lower() in _NOT_FOR_GAMES else ahk_method(rl.settings, system)
+        if path in never or method not in ("internal", "external"):
+            node.detail = f"{listed}: AutoHotkey would refuse it, but it doesn't load now"
+            node.status = Status.INFO
+        elif method == "internal":
+            node.detail = (f"{listed}: AutoHotkey refuses a script that defines a hotkey twice (\"Duplicate hotkey\"), "
+                           "and this profile is appended to the launch script, so RocketLauncher waits for ever "
+                           "with the error box behind the frontend")
+        else:
+            node.detail = (f"{listed}: AutoHotkey refuses a script that defines a hotkey twice "
+                           "(\"Duplicate hotkey\"), so AhkLauncher shows an error and the profile doesn't load")
+            node.status = Status.WARN
+        key = system.lower()
+        if wheels and key in index.systems and not index.reachable(key):
+            node.name += " (wheel hidden or not on the Main Menu)"
+            _cap_at_info(node)
+        stopped += node.status in (Status.WARN, Status.FAIL)
+        parent.children.append(node)
+
+    lost = 0
+    for item in unloaded:
+        names = [p.name for p in item.paths]
+        count = f"{len(names)} profile{'s' if len(names) != 1 else ''}"
+        folder = rl.ahk_dir / item.system
+        if item.kind == "folder":
+            detail = f"{count} in a folder no wheel is named after, so none of them loads"
+            fix = (f"Name the folder {folder} exactly as the wheel is on the Main Menu, "
+                   "or delete it if the wheel is gone")
+            if item.matches:
+                wheel, hits = item.matches
+                detail += f"; {hits} of them are named after games on the {wheel} wheel"
+                fix = f"Rename {folder} to {wheel}"
+            node = Check(name=f"{item.system}\\", status=Status.WARN, detail=detail, fix=fix)
+        elif item.kind == "wheel":
+            near = f' (closest wheel: "{item.closest[0][1]}")' if item.closest else ""
+            node = Check(name=names[0], status=Status.WARN,
+                         detail=f"no wheel is named {item.system}, so it never loads{near}",
+                         fix=(f"A whole wheel's profile is {rl.ahk_dir}\\<wheel>.ahk, named as the Main Menu has "
+                              f"the wheel; a game's or an emulator's goes in {rl.ahk_dir}\\<wheel>\\"))
+        elif item.kind == "name":
+            closest = dict(item.closest)
+            shown = [f'{n} (closest game: "{closest[n]}")' if n in closest else n for n in names]
+            node = Check(name=item.system, status=Status.WARN,
+                         detail=f"{count} named after no game or emulator on this wheel, so they never load: "
+                                f"{_some(shown)}",
+                         fix=(f"In {folder}, name each exactly as the game is in the {item.system} database, "
+                              "or after an emulator its games launch with; delete it if the game is gone"))
+        elif item.kind == "waiting":
+            node = Check(name=f"{item.system} (emulators no game uses)", status=Status.INFO,
+                         detail=f"{count} named after an emulator no game on this wheel launches with yet: "
+                                f"{_some(names)}")
+        elif item.kind == "off":
+            node = Check(name=item.system, status=Status.INFO,
+                         detail=f"the AHK keymapper is off for this wheel, so its {count} don't load",
+                         fix=(f"Set Keymapper_AHK_Method=Internal under [Keymapper] in {rl.settings}\\"
+                              f"{item.system}\\RocketLauncher.ini (or use_global, with it set in "
+                              "Global RocketLauncher.ini) if they should"))
+        else:
+            node = Check(name=f"{item.system} (subfolders)", status=Status.INFO,
+                         detail=f"{count} in subfolders, which RocketLauncher never reads: {_some(names)}",
+                         fix=f"Move a profile that should load up into {folder}")
+        if not item.reachable:
+            node.name += " (wheel hidden or not on the Main Menu)"
+            _cap_at_info(node)
+        if node.status == Status.WARN:
+            lost += len(names)
+        parent.children.append(node)
+
+    total = f"{len(profiles)} profile{'s' if len(profiles) != 1 else ''}"
+    parts = []
+    if stopped:
+        parts.append(f"{stopped} with a hotkey defined twice")
+    if lost:
+        parts.append(f"{lost} that never load{'s' if lost == 1 else ''}")
+    if parts:
+        parent.detail = f"{total}: " + "; ".join(parts)
+    elif parent.children:
+        parent.detail = f"{total}: only notes on profiles players can't reach or that wait on purpose"
+    elif wheels:
+        parent.detail = f"{total}: no hotkey defined twice, each named after a wheel, game or emulator"
+    else:
+        parent.detail = f"{total}: no hotkey defined twice (names not checked: no HyperSpin Main Menu)"
+    parent.status = _worst(c.status for c in parent.children)
+    return parent
+
+
 # Future Pinball's own type library ("Future Pinball 1.0 Type Library").
 # Table scripts can't start unless it's registered with Windows.
 FUTURE_PINBALL_TYPELIB = "{FB22A459-4AD0-4CB3-B959-15158F7139F5}"
@@ -7963,6 +8112,7 @@ def run_health_checks(config: Config, fix: bool = False) -> HealthReport:
     _safe("MAME key maps", lambda: check_mame_key_maps(config))
     _safe("MAME driving keys", lambda: check_mame_driving_keys(config))
     _safe("Keymapper hotkeys", lambda: check_keymapper_hotkeys(config))
+    _safe("Keymapper profiles", lambda: check_keymapper_profiles(config))
     _safe("Future Pinball scripting", lambda: check_future_pinball_typelib(config))
     _safe("DOSBox game configs", lambda: check_dosbox_game_configs(config))
     _safe("Bezel window size", lambda: check_bezel_window(config))
