@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from .coin_start import BUILT_IN, Binding, _mame_cfg_root, _mame_ini_values, _mame_path, mame_binding
+from .coin_start import BUILT_IN, Binding, _mame_cfg_root, _mame_options, _mame_path, mame_binding
 
 PEDAL = re.compile(r"^P(\d+)_PEDAL([23]?)$")
 # Analog inputs: keys press them through increment / decrement; the standard
@@ -143,12 +143,13 @@ class MamePedalKeys:
 
     The folder-wide pedal keys come from the ``ctrlr`` file's ``default``
     section, then ``cfg\\default.cfg`` over it, then MAME's own keys; a
-    game's cfg wins over all of them.
+    game's cfg wins over all of them.  *params*: a wheel's own MAME
+    parameters (:func:`spindoctor.coin_start.wheel_mame_options`).
     """
 
-    def __init__(self, folder: Path, exe: str):
+    def __init__(self, folder: Path, exe: str, params: str = ""):
         self.folder = folder
-        ini = _mame_ini_values(folder, exe)
+        ini = _mame_options(folder, exe, params)
         self.cfg_label = ini.get("cfg_directory") or "cfg"
         cfg_dir = _mame_path(self.cfg_label, folder)
         self._cfgs: dict[str, Path] = {}
