@@ -173,13 +173,16 @@ one moves.
   global section into the wheel's file and change only `Emu_Path`; set the new
   `ConfigFolder` and `LibRetro_Core` in the wheel's module INI. The module loads
   cores from the `cores` folder beside `Emu_Path`, and uses `config\<system>.cfg`,
-  else `config\<core>.cfg`, else `retroarch.cfg`.
+  else `config\<core>.cfg`, else `retroarch.cfg`. A core the new copy doesn't have
+  stops every game set to it: `doctor`'s **RetroArch cores and hotkeys** check lists
+  them, game sections included, with the closest core the copy has.
 - **Build each config from the new version's own:** a config from a 1.7-era
   RetroArch lacks the hotkey lines added since, and RetroArch then uses their
   factory keys, several of which are letters a keyboard encoder sends (slow
   motion, netplay). Run the new version once with `-c <new file>` and close it
   normally, so it writes every setting; then copy over the panel binds and picture
-  settings, and set the hotkeys you don't use to `nul`.
+  settings, and set the hotkeys you don't use to `nul`. The same check lists configs
+  that leave a hotkey on a factory key the panel sends.
 - **Start-up popup:** current versions show the game and core name as a game
   starts (`menu_show_load_content_animation`) and other notices of their own
   (`notification_show_*`). Set the ones you don't want to `"false"`.
