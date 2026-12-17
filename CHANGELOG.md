@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **`test --with-hyperspin` no longer opens HyperSpin's exit menu when that menu shuts the PC down.** `[Main] Exit_Action` in HyperSpin's `Settings\Settings.ini` decides what the exit menu's Yes does: `exit` quits HyperSpin, `shutdown` turns the PC off. At the end of a run, and when `test --recover` closes the HyperSpin a killed run opened, SpinDoctor always left HyperSpin through that menu (Esc, then Enter on Yes), so on a cabinet set to shut down from its exit menu, a test with HyperSpin turned the PC off. It now presses Esc and Enter only when `[Main]` says the menu just quits HyperSpin: `Exit_Action=exit`, with `Enable_Exit=true` (with `false` Esc does nothing and the Enter would open the selected wheel) and `Exit_Default=yes` (with `no` the Enter answers No). With any other value, or none, HyperSpin gets no key: its window is closed (HyperSpin is ended if it doesn't close), which doesn't run its own exit steps, and LEDBlinky is told the frontend quit, as after a stuck exit menu before. On a real cabinet being set up to shut down from HyperSpin's exit menu, every such run would have ended with the PC off. [docs/troubleshooting.md](docs/troubleshooting.md#launch-tests) has the note. Covered by `tests/test_gametest_hyperspin.py`.
+
 ## [3.10.0] - 2026-12-17
 
 Cabinet diagnostics release. Adds `doctor` checks for AHK keymapper profiles that define a hotkey twice or match no wheel, game or emulator, and for Flash games on EZ Flasher without Flash's ActiveX, with steadier `test` black-screen and HyperSpin joystick-log handling and a new Nintendo 64DD guide.
