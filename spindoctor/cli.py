@@ -413,6 +413,9 @@ def config_set(key: str, value: str):
       test_error_window_words   Regex for pop-up titles that mean trouble
       test_popup_grace          Seconds a dialog box without such a word may stay
                                 before it counts as a pop-up (default 5; 0 = at once)
+      test_black_rechecks       More looks at a screen that looked black before it
+                                counts (default 3; 0 = judge the first look)
+      test_black_recheck_gap    Seconds between those looks (default 2)
       test_game_seconds         Seconds a game runs before it is judged (default 20)
       test_launch_timeout       Seconds to wait for a game window (default 90)
       test_close_timeout        Seconds to wait after the exit key (default 25)
@@ -451,6 +454,8 @@ def config_set(key: str, value: str):
         "test_screenshot_width": (64, 3840),
         "test_hyperspin_timeout": (10, 3600),
         "test_popup_grace": (0, 120),
+        "test_black_rechecks": (0, 30),
+        "test_black_recheck_gap": (1, 60),
     }
     current = getattr(config, key)
     if key == "default_metadata_source":

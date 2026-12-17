@@ -213,6 +213,12 @@ report. The reason quotes what a pop-up says after its title (`Pop-up window
 appeared: 'ERROR' saying "Required game data file not found: …"`), read from
 the box while it is up; a box the game draws itself gives its title only.
 
+A screen that looks black when the game is judged is looked at
+`test_black_rechecks` more times (3), `test_black_recheck_gap` seconds apart
+(2), because a game between two scenes (a fade, a loading screen) is dark for
+a moment. "Screen looked black" is reported only when every look was black;
+otherwise the first lit look is the saved screenshot.
+
 Default sampling is three games per system. PCLauncher, custom wheels and
 configured skipped systems are excluded unless requested. Entries that aren't
 games (SpinDoctor's Toolkit helpers, shut down / restart / exit entries) are
