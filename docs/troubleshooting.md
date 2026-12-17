@@ -498,6 +498,16 @@ running and wrote its settings on exit. See [start-up logos](start-up-logos.md).
 | Gun fails after configure | Check target, per-game ROM requirements, native RL gun settings and duplicate User Functions startup. |
 | Gun audit says partial coverage | Only some games/emulators have recognized direct startup. Indirect scripts may work but are not proof for the inspector. |
 | Player 2 gun controls player 1 | Supermodel needs raw input and distinct numbered mouse bindings; device order can change. |
+| Sinden's `Lightgun.exe` finds no gun, though Windows lists it | Windows' camera privacy setting for desktop programs is off: [Sinden on Windows](lightgun.md#sinden-on-windows). |
+| The wrong gun is player 1, or player 2 has no gun in DemulShooter or PCSX2 games | Sinden's Auto picks guns by firmware colour, and each emulator names a gun by its own device name: [player 1 and player 2](lightgun.md#player-1-and-player-2). |
+| MAME's crosshair flashes or jumps to a corner while the gun is held still | Sinden 1.x's Anti Jitter reports the gun off the screen: [turn it off](lightgun.md#anti-jitter-in-1x-makes-mames-crosshair-flash). |
+| Player 2's gun stopped working in every MAME gun game | MAME saved its binds empty after a game played with that gun unplugged: [MAME and guns](lightgun.md#mame). |
+| Shooting off the screen doesn't reload in a MAME gun game | It needs `offscreen_reload 1` in the game's own INI, in the folder `inipath` names: [MAME and guns](lightgun.md#mame). |
+| No white border in a gun game, and the gun aims badly | Sinden's border is off, or under an exclusive full screen: [the border](lightgun.md#the-border). |
+| A gun's Coin button opens Supermodel's service or test menu | `InputServiceA`/`B` or `InputTestA`/`B` is on that key: [Model 3](lightgun.md#two-guns-model-3-and-sinden). |
+| Aiming high opens Mesen's menu bar | Mesen 0.9.9 shows it for the top 30 pixels in full screen: [Mesen](lightgun.md#nes-mesen). |
+| A Demul gun game started from a `.bat` shows an error after about 15 s, or Coin and Start do nothing | `AppWaitExe` must name the program the `.bat` starts, with `HideConsole=true`: [RocketLauncher wiring](lightgun.md#rocketlauncher-wiring-for-gun-wheels). |
+| Gun software or DemulShooter still runs after a game | A failed `Run` in User Functions skipped the teardown after it: [RocketLauncher wiring](lightgun.md#rocketlauncher-wiring-for-gun-wheels). |
 | Super Scope starts single-shot | Snes9x turbo starts off; toggle after load and use matching automatic recoil. |
 | PC Engine games have no turbo button to hold, or a turbo option does nothing (RetroArch's Beetle cores) | The cores' turbo is an on/off switch (RetroPad X and Y), older `pce_pN_turbo_*` names are ignored, and a game's own `.opt` file replaces the core's: [PC Engine turbo](cabinet-architecture-reference.md#pc-engine-turbo-beetle-cores). For turbo while held, use [a key profile](controller-input.md#hold-to-fire-turbo). |
 | PC Engine games switch to 6-button mode by themselves ("6-button mode selected for pad 1") | RetroPad L2 is the Beetle cores' Mode Switch, and a PS4 pad's L2 trigger presses it: [switch it off with a core remap file](cabinet-architecture-reference.md#pc-engine-turbo-beetle-cores). |
