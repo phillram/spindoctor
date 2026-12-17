@@ -122,10 +122,12 @@ These are manual integration checks, not promises that migration rewrites them.
 | melonDS DS core (DSi, RetroArch) | Runs DSiWare: installs each game into the NAND image for the session (TMD from Nintendo's update server once), saves outside it. `dsi_bios7.bin`, `dsi_bios9.bin`, the NAND and DSi firmware in RetroArch's `system`. RocketLauncher's RetroArch module needs a "Nintendo DSi" line and has to bring the window forward; a borderless window (`Fullscreen=false` in the module's per-system INI) lets a stylus cursor show. DSiWare zips with a hex-named file need it renamed to `<game>.nds`. [DSi games](nintendo-dsi.md). |
 | EKA2L1 (N-Gage) | Portable: `config.yml`, `bindings\default.yml` and `Data\` beside `eka2l1_qt.exe`; both files are written back when it closes. No stock module: `--mount writeable "<card folder>" --runng --fullscreen` (`--run <UID>` for a card with other apps); a zip card is mounted read-only and unpacked afresh at every start. Hide the console it opens for command-line options, and switch off its update check at start (`noAutoCheckUpdate`). Some card dumps lack N-Gage system libraries ("System error"). Its bundled SDL 2.0.20 lists no DS4Windows pads. [N-Gage games](nokia-ngage.md). |
 | PCSX2 2.x (PS2) | Portable with `portable.ini` beside `pcsx2-qt.exe`: `inis\PCSX2.ini`, written back when PCSX2 closes. The stock module is for 1.x (wx windows, plugins). Start with `-batch -nogui`, wait for the window titled with the game (the main window is there from the start, hidden), and keep the keyboard focus on it for a panel. `ConfirmShutdown = false` and no Escape hotkey. [PS2 games](playstation-2.md). |
+| PPSSPP (PSP) | `memstick\PSP\SYSTEM\` beside `PPSSPPWindows64.exe` holds `ppsspp.ini` (settings) and `controls.ini` (keys). A game's own `<game ID>_ppsspp.ini` there replaces the whole key map, not only the keys it changes. Some games say the memory card is full on the default 16 GB memory stick: [PPSSPP per-game files and the memory stick](#ppsspp-per-game-files-and-the-memory-stick). |
 | BigPEmu (Jaguar) | With `-localdata`, `UserData\BigPEmuConfig.bigpcfg` (JSON) beside `BigPEmu.exe`, written back every time BigPEmu closes. No stock module: `BigPEmu.exe "<game>" -localdata`, the game first; give the window its place and size on the command line (`-noborder -windowx -windowy -forcewidth -forceheight`), because `-setcfgprop` can't switch the display mode at start. Its default keys are letters; pads are bound by DirectInput instance GUID. [Jaguar games](atari-jaguar.md). |
 | Flycast (Dreamcast, Naomi, Atomiswave) | Portable: `emu.cfg` and `mappings\` beside `flycast.exe`; BIOS, VMU saves and NVRAM in `data\`. `emu.cfg` is written back when Flycast closes; `-config` values on the command line last one run. No stock module: `flycast.exe "<game>"`, a Dreamcast disc unpacked first, a Naomi or Atomiswave zip as it is (Flycast knows the set by the zip's name). No disc hotkey or playlist. [Dreamcast and Naomi games](sega-dreamcast-naomi.md). |
 | Vita3K (PlayStation Vita) | Portable when `portable\` sits beside `Vita3K.exe`: `portable\config.yml` and the Vita file system `portable\fs` (games in `ux0\app\<title ID>`). Runs installed games only, by title ID: `--frontend sdl -w -r <title ID> -F`; `-w` keeps `config.yml` from being written back. No stock module. No-Intro `.psv` cartridge images lack the cartridge key and need each game's NoNpDrm license. [PlayStation Vita](playstation-vita.md). |
 | Project64 (64DD disks) | LuigiBlood's 64DD build of Project64 2.4 runs original `.ndd` disks with the stock `Project64 (v2.x).ahk` module, whose notes say only conversions work. `Config\Project64.cfg` (written back when Project64 closes) names the 64DD BIOS under `[default]` as `Disk IPL ROM Path=`; without it a file box asks for the IPL. Saves go to `<disk name>.ndr` beside the disk, so keep disks unzipped. RetroArch's mupen64plus_next can't start a disk alone. [64DD disks](nintendo-64dd.md). |
+| PokeMini (Pokemon Mini) | Its own full screen stretches the 3:2 picture to the screen's shape, and `fullscreen=yes` in `pokemini_win32.cfg` wins over the command line. For the right shape, run it in a borderless window sized to the picture: [PokeMini full screen](#pokemini-full-screen). |
 | Casual Games | `gamePath` override or `<Rom_Path>/<game>.exe` / `<game>/<game>.exe` must resolve. A placeholder alone is insufficient; stray text files can match the wrong title. |
 | Daphne | `.txt` framefile contains real timing data; first line is the video directory. Chip ROMs live under `<homedir>/roms`. A framefile is not an empty placeholder. |
 | Daphne Singe | Module expects matching `.singe` and `.txt`; script-relative assets depend on the emulator working directory. Action Max and ALG layouts differ. |
@@ -159,6 +161,61 @@ SSF module writes there before each start.
 - **SH-2 cache:** a few games need SH-2 cache emulation, Astal the best known.
   Some setups keep an older SSF build just for it. One build is enough once the
   game's own file has `SH2Cache="1"` (with `SH2enabled=true` in the module INI).
+
+### PPSSPP per-game files and the memory stick
+
+PPSSPP (1.20 when this was written) keeps its settings in `memstick\PSP\SYSTEM\`
+beside `PPSSPPWindows64.exe`: `ppsspp.ini` for the settings, `controls.ini` for the
+keys. A game can have its own file there too, `<game ID>_ppsspp.ini`, named by the
+game's product code (`ULUS10062`, `NPUZ00016`), which PPSSPP reads from the game. It
+is made by **Create Game Config** on the game's screen in PPSSPP, or by hand, and
+PPSSPP reads it only while that game runs.
+
+- **A game's own file replaces the whole key map** (from PPSSPP's source). PPSSPP
+  starts again from its factory keys, then takes each PSP button from the file's
+  `[ControlMapping]` section, and a button the section doesn't list gets no key.
+  `controls.ini` isn't read for that game, and a file with no `[ControlMapping]` gets
+  PPSSPP's factory keys, not the panel's. Copy the whole `[ControlMapping]` section
+  from `controls.ini` into the game's file and change only the lines that game needs.
+  After changing the panel's keys in `controls.ini`, change every game's file too.
+  Edit them with PPSSPP closed.
+- **LEDs:** `ledblinky profiles` reads only `controls.ini`, so a game with its own key
+  file lights the keys the other games use.
+- **"The memory card is full":** some PSP games, PSN and Minis games among them, can't
+  handle the free space PPSSPP reports for its default 16 GB memory stick, and say
+  there is no room to save. PPSSPP reports a 1 GB stick only to the games on its own
+  list (`[ReportSmallMemStick]` in `assets\compat.ini`, 11 games in 1.20.4). For every
+  game, set it in `ppsspp.ini`, with PPSSPP closed:
+
+  ```ini
+  [SystemParam]
+  MemStickSize = 1
+  ```
+
+  The number is in GB, and it is a setting for all games: a game's own file can't
+  change it. Only the number games see changes. Each game is told the stick's size
+  minus its own saves (save states don't count), never more than the drive really has
+  free, and no save file is touched.
+
+### PokeMini full screen
+
+PokeMini 0.60 for Windows (`PokeMini.exe`, with `pokemini.cfg` and
+`pokemini_win32.cfg` beside it) stretches its picture to the screen's shape in full
+screen, so the Pokemon Mini's 3:2 screen (96×64) comes out wide on a 16:9 screen. In a
+window it fits the picture to the window instead, whatever the window's shape.
+RocketLauncher's PokeMini module starts it with `-fullscreen` unless its `Fullscreen`
+setting is `false`.
+
+- **`fullscreen=` in `pokemini_win32.cfg` decides.** With `fullscreen=yes` the game
+  starts full screen even when the command line has no `-fullscreen` (PokeMini's
+  readme lists `-windowed` for its SDL build only). Set `fullscreen=no` with PokeMini
+  closed: it writes the file back when it closes.
+- **Size the window to the picture.** PokeMini draws the picture inside a 32-pixel
+  border on each side of the window, so for a 3:2 picture H pixels tall the window is
+  1.5 × H + 64 wide and H + 64 tall. Take off its title bar, border and menu, centre
+  it on a black background and keep it on top: in the module, once the window is open.
+- **Windows caps a window's height** at `SM_CYMAXTRACK` (1100 on a 1080-line screen),
+  so there the picture can be at most 1036 lines tall, about 96% of the screen.
 
 ### Moving RetroArch wheels to a current RetroArch
 
