@@ -19,6 +19,7 @@ CLI examples use `spindoctor` (pip); Windows binaries use `spindoctor-cli`.
 | Tour consoles while idle | [Idle tour](idle-tour.md) |
 | Show or skip consoles' start-up logos | [Start-up logos](start-up-logos.md) |
 | Run Xbox games | [Cxbx-Reloaded](xbox.md) |
+| Run old, vertical and ported PC games on Windows 10 | [PC games](pc-games.md) |
 | Run Nintendo 3DS games | [Azahar](nintendo-3ds.md) |
 | Run Nintendo DS and DSi games | [melonDS](nintendo-ds.md) |
 | Run DSiWare (Nintendo DSi download games) | [RetroArch's melonDS DS core](nintendo-dsi.md) |

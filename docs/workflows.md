@@ -188,8 +188,13 @@ The first line names the `game` column and the PCLauncher keys. An empty cell
 leaves that key as it is; on the command line `--set KEY=` takes a key out.
 Setting `Application` also sets `WorkingFolder` to the program's folder. When
 holding Esc doesn't close the engine, set an `ExitMethod`:
-`Process Close Application` ends the program RocketLauncher started.
+`Process Close Application` ends the program RocketLauncher started, before it
+saves its settings: set them in its settings file
+([Doom source ports](pc-games.md#doom-source-ports-settings-lost-to-a-forced-close)).
 `--output-dir` writes the changed INIs to another folder instead, to check first.
+
+Old games that need Windows' compatibility settings, vertical games that turn the
+screen, and N64 ports: [PC games](pc-games.md).
 
 ## Launch tests
 
