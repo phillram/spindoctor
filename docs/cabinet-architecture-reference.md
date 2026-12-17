@@ -109,6 +109,100 @@ Failed or recursive launches can leave records too; launching successfully is
 not evidence every statistic is meaningful. Launch tests back statistics up
 and restore them, with a journal for interrupted runs.
 
+### Starting and closing games
+
+- **What runs.** RocketLauncher 1.2's own code is inside `RocketLauncher.exe`. For each
+  game it puts that code, the `Lib` files, the module, the User Functions and the key
+  profile into one script ([the cabinet freezes when a game starts](troubleshooting.md#the-cabinet-freezes-when-a-game-starts-rocketlauncher)).
+  A `HyperLaunch.ahk` beside it is source left over from HyperLaunch 3 and never runs;
+  its rules differ (where 7-Zip extensions and emulator keys are read, for two). To see
+  what RocketLauncher 1.2 does, read the `Lib` files and the module, or the script text
+  among `RocketLauncher.exe`'s bytes (read as Windows-1252).
+- **One copy of an emulator at a time.** Before it starts a game, RocketLauncher looks
+  for a running program with the file name in the emulator's `Emu_Path`
+  (`retroarch.exe`, `mame64.exe`), from any folder. If one is running, it writes
+  “Possible duplicate launch or emulator never closed from previous launch. … is
+  already running with a Process ID of …, closing RocketLauncher” to
+  `RocketLauncher.log` and closes before its loading screen, so the frontend comes
+  straight back with no message. Usually an earlier game's emulator didn't close: it
+  crashed, a box kept it open, or its window was hidden. A copy of the same program
+  started for other work blocks the wheel too; give a copy kept for that its own file
+  name. On a real cabinet a MAME left running by an earlier game, and a RetroArch
+  started from another folder, stopped games this way.
+- **The exit key reaches the emulator.** RocketLauncher reads `Exit_Emulator_Key` from
+  the game's section in `Settings\<System>\Game Options.ini`, else from `[Exit]` in the
+  wheel's `RocketLauncher.ini`, else in `Global RocketLauncher.ini`, and adds `~` to
+  each key, whether the setting has one or not, so the emulator gets the key as well. The
+  emulator's own action on that key (a menu, leaving full screen, a pause screen) then
+  happens as RocketLauncher closes it, which is harmless while the emulator still
+  closes. Clear the emulator's key when its action gets in the way of the close, such
+  as PCSX2's pause menu on Escape ([PS2 settings](playstation-2.md#settings)). Games
+  that use Esc themselves (DOS and PC games) need a hold: `Exit_Emulator_Key=H2000:Esc`
+  closes the game once Esc is held for 2 s, and a tap reaches the game.
+  `Force_Hold_Key` and `Exit_Emulator_Key_Wait`, which older setups still have under
+  `[Exit]`, aren't read by RocketLauncher 1.2.
+- **Closing by force loses what a program writes on exit.** PCLauncher's
+  `ExitMethod=Process Close Application` and `Process Close AppWaitExe`, and a module
+  that ends its emulator with `Process Close` (some do when the window doesn't close in
+  time), end the program at once. Most engines and emulators write their settings file
+  as they quit, so settings changed in their own menus are lost, and so is anything
+  else they write on the way out. Set those options in the settings file, with the
+  program closed, and keep `Process Close` for programs that ignore a window close. On
+  a real cabinet a Doom source port closed this way never saved the marker that keeps
+  its pad binds, so it reset them at every start. An emulator ended while it reads a
+  mounted disc can also leave DAEMON Tools refusing every mount
+  ([troubleshooting](troubleshooting.md#library-and-launch-routing)).
+
+### Pause menu, bezels and cursors
+
+- **The Pause menu freezes the emulator.** While the menu is open, RocketLauncher
+  suspends the emulator's process, unless the module sets `disableSuspendEmu`, and
+  resumes it afterwards. An emulator with its own low-level keyboard hook freezes with
+  that hook, and the menu then gets no arrows or Enter, though letters and digits still
+  work. On a real cabinet AppleWin did this (its "hook system keys" is on by default)
+  until the module started it with `-no-hook-system-key`. It shows only when the
+  emulator starts after RocketLauncher's script, as in a real launch. Turn the
+  emulator's hook off where it has a setting for it, or let the module pause the
+  emulator instead: `disableSuspendEmu := true` in its `HaltEmu` label, then the
+  emulator's own pause command, as the ActiveGS module does. A key profile loaded the
+  Internal way stays on while the menu is open, so keep its remaps inside
+  `#If WinActive("ahk_class <emulator window>")`.
+- **Bezels are decided before the module runs.** RocketLauncher reads `Bezel_Enabled`
+  from the game's section in `Game Options.ini`, else from `[Bezel]` in the wheel's
+  `RocketLauncher.ini`, else in the global one, as it builds the game's script. With
+  `false` it leaves its bezel code (`Lib\Bezel.ahk`) out of the script and puts empty
+  functions in its place, so `bezelEnabled := "true"` or `BezelStart()` in a module
+  does nothing. There is no setting per emulator: on a wheel with two emulators,
+  bezels are on or off for both, unless set per game. A module can instead show the
+  bezel picture in a window of its own, just behind the emulator's, and move the
+  emulator into the screen area the picture's `.ini` gives.
+- **Where the game sits in a bezel.** The `.ini` beside a bezel picture, named like it
+  (`Bezel.png`, `Bezel.ini`), gives the screen area in the picture's own pixels:
+
+  ```ini
+  [General]
+  Bezel Screen Top Left X Coordinate=988
+  Bezel Screen Top Left Y Coordinate=0
+  Bezel Screen Bottom Right X Coordinate=2857
+  Bezel Screen Bottom Right Y Coordinate=2160
+  ```
+
+  Without one, RocketLauncher logs “Bezel Ini file not found” and takes the screen's
+  own width and height from the picture's top-left corner. A picture the size of the
+  screen then has the game over all of it; a bigger one, such as a 4K picture on a
+  1080p screen, has the game small in its top-left part. On a real cabinet, 4K bezels
+  copied in without their `.ini` files did that, and the games filled the art's screen
+  once the files were added.
+- **Custom cursors.** With `Hide_Cursor=custom` under `[Desktop]`, RocketLauncher shows
+  a `.cur` or `.ani` file from `Media\Cursors\<System>\<game>\`, else
+  `Media\Cursors\<System>\_Default\`, else `Media\Cursors\_Default\`, in place of
+  Windows' pointers. Windows clicks at the cursor's hotspot, a point stored in the
+  file, not where the picture's tip is drawn. On a real cabinet a stylus drawn with its
+  tip at the bottom-left and its hotspot at 0,0 touched the DS, 3DS and Vita screens
+  about a pointer's height above the tip. Set the hotspot on the tip with a cursor
+  editor, in every size the file holds (`Cursor_Size` picks one; left blank, Windows
+  took the 32-pixel one).
+
 ## Emulator-specific integration
 
 These are manual integration checks, not promises that migration rewrites them.
@@ -319,6 +413,27 @@ can't move, so it can only be moved in that game's own cfg (Tab > Input (this
 Machine)). `spindoctor mame-inputs` runs MAME with no window and lists the keys each
 game really uses, with the controls on keys the panel doesn't send and keys two
 controls share: [commands](commands.md#mame-inputs).
+
+### Emulator hotkeys on panel keys
+
+An emulator hotkey on a key the panel sends, often a player 2 direction or button,
+fires in the middle of a game: it freezes, fast-forwards or resets it, or saves or
+loads a state. RocketLauncher's exit key reaches the emulator too
+([the exit key](#starting-and-closing-games)), so a hotkey on it fires as the game
+closes. Check each emulator's hotkeys against the keys the panel sends, and clear or
+move the ones that clash; a key nothing sends, such as F15, keeps a hotkey you want.
+Edit the files with the emulator closed: many write their settings back when they close.
+
+| Emulator | Hotkeys in | Clashes found on a panel |
+|---|---|---|
+| RetroArch | The config the module loads; a hotkey with no line there gets RetroArch's factory key | Slow motion, netplay and others on letters: [build configs from the new version's own](#moving-retroarch-wheels-to-a-current-retroarch) |
+| DeSmuME | `desmume.ini`, `[Hotkeys]`: Windows key codes, `0` for none, and a `<hotkey> MOD=` line for Shift, Ctrl or Alt | Frame advance on N (`FrameAdvance=78`) froze a game when player 2 pressed up; quick save on I, quick load on P, load slot 9 on Esc |
+| SNESGT | `SNESGT.ini`: menu commands in `[key_accelerator_config]` (a `_main` and a `_sub` key each), fast-forward and auto-fire in `[key_function_config]`; DirectInput key codes, `0` for none | Fast-forward on P (`fast_forward_key=25`) as well as pause; Esc shows and hides the menu bar (`switch_menu_main=1`) |
+| Hatari | `hatari.cfg`, `[KeyShortcutsWithoutMod]` for keys alone and `[KeyShortcutsWithMod]`; key names, empty for none | Fast-forward on X (`kFastForward`) |
+| DuckStation | `settings.ini`, `[Hotkeys]` | A restart chord on a button that alone changes disc: [hotkeys and the shift button](controller-input.md#emulator-hotkeys-and-the-encoders-shift-button) |
+| PCSX2 2.x | `inis\PCSX2.ini`, `[Hotkeys]` | Its pause menu on Escape: [PS2 settings](playstation-2.md#settings) |
+| Azahar | `user\config\qt-config.ini`, `Shortcuts\...\KeySeq` lines | Leaving full screen on Esc: [3DS screens](nintendo-3ds.md#screens-and-full-screen) |
+| Daphne, Singe | `dapinput.ini` | A `0` key slot matches unmapped keys such as volume: `doctor`'s **Daphne keys** check |
 
 ## LEDBlinky
 
