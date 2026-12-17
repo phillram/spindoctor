@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **`ledblinky profiles` lights a MAME driving game's gas and brake.** A key presses a MAME pedal (`P1_PEDAL`, usually the gas; `P1_PEDAL2`, the brake; `P1_PEDAL3`) through the port's `increment` sequence, not the `standard` one (the axis), and LEDBlinky's `Controls.ini` lists a game's buttons but never its pedals. SpinDoctor read only buttons, Start and Coin from MAME's cfgs, so on a wheel that LEDBlinky doesn't treat as MAME but runs on MAME, no driving game lit its pedals: on a real cabinet none of a driving wheel's 73 MAME games lit gas or brake. Each pedal a game's own `cfg\<game>.cfg` names now joins its profile (`P1_PEDAL` to `P1_PEDAL3`, "Pedal 1" to "Pedal 3", player 2's too), lit on the game's own increment key or, where the cfg sets none, on the one `cfg\default.cfg` or the `ctrlr` file sets; an increment of `NONE` stays dark, and a pedal on a key a listed button lights already isn't added twice. Favorites, Most Played and Recently Played light them for such a game too. The folder-wide pedal keys reach no game whose cfg doesn't name the pedal, so games without pedals, and console drivers, light as before. On that cabinet 57 of the 73 games name a pedal in their own cfg (56 the gas, 40 the brake); a pedal a game leaves on the folder-wide key isn't in its cfg and stays dark. [docs/troubleshooting.md](docs/troubleshooting.md#ledblinky) says what lights. Covered by new `tests/test_ledblinky_profiles_mame_pedals.py`.
+
 ## [3.10.0] - 2026-12-17
 
 Cabinet diagnostics release. Adds `doctor` checks for AHK keymapper profiles that define a hotkey twice or match no wheel, game or emulator, and for Flash games on EZ Flasher without Flash's ActiveX, with steadier `test` black-screen and HyperSpin joystick-log handling and a new Nintendo 64DD guide.
