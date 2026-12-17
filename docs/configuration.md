@@ -37,7 +37,9 @@ change which MAME RocketLauncher launches. Newer builds can have different
 machine coverage. Listxml is cached per executable and invalidated by mtime.
 
 Install compatible ffmpeg/ffprobe to inspect media and repair unsupported MP4
-audio. Automatic repair copies video and re-encodes audio to AAC when needed.
+audio. Automatic repair copies video and re-encodes audio to AAC when needed;
+`check-videos --all --apply` repairs videos already in HyperSpin's media
+([video plays with no sound](troubleshooting.md#media-and-wheels)).
 [`generate-media`](generate-media.md) also records games and makes clips with them.
 
 ## Scraping and library policy
