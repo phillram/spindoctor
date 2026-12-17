@@ -430,6 +430,17 @@ running and wrote its settings on exit. See [start-up logos](start-up-logos.md).
   one look, so a game caught in a fade between two scenes warned.
 - **HyperSpin startup timeout:** check live `log.txt`, intro behavior and
   `test_hyperspin_timeout`; skip-intro depends on logged state.
+- **HyperSpin's log says "Error intializing joysticks"** (HyperSpin's own
+  spelling): HyperSpin 1.5 logs it at every start, right after the intro
+  video, whatever is plugged in. Its own joystick reader didn't start. It costs
+  no start-up time, and it matters only when HyperSpin reads a joystick itself
+  (`[P1 Joystick]` or `[P2 Joystick]` `Enabled=true` in HyperSpin's
+  `Settings\Settings.ini`). Menus driven by keys (a keyboard encoder, or a pad
+  mapped to keys) aren't affected. With both `Enabled=false`, `test
+  --with-hyperspin` leaves the line out; with either on, it warns and says
+  those joystick controls won't work. If they do move the wheels on your
+  cabinet, add the line to `test_ignore_hyperspin_log`. Older versions warned
+  "its log has 1 error line(s)" for it on every HyperSpin 1.5 cabinet.
 - **`generate-media record` stopped: "games in a row didn't start":** the
   emulator or its module is most likely failing for every game (a missing BIOS,
   a file it downloads on a game's first start while the PC is offline, a broken

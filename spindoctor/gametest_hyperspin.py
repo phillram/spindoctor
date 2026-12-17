@@ -11,6 +11,13 @@ leaves through HyperSpin's exit menu (Esc, then Enter), and only closes or
 ends it when that doesn't work, then tells LEDBlinky the frontend quit as
 HyperSpin would have.
 
+HyperSpin 1.5 logs ``Error intializing joysticks`` (its own spelling) at every
+start, right after the intro video, whatever is plugged in: its own joystick
+reader doesn't start.  That only matters when HyperSpin reads a joystick
+itself, so the line is left out while ``Settings\\Settings.ini`` has
+``[P1 Joystick]`` and ``[P2 Joystick]`` ``Enabled=false``
+(:func:`joystick_settings`); with either on it stays, with a hint.
+
 HyperSpin reacts to keys sent the way .NET's ``SendKeys`` sends them (down and
 up at once, :func:`spindoctor._win32.type_keys`), not to the held raw key
 events games get, so this module uses ``platform.type_keys``.
@@ -28,6 +35,24 @@ VK_RETURN, VK_ESCAPE, VK_SPACE = 0x0D, 0x1B, 0x20
 _LOADED = "wheel loaded successfully"
 _INTRO = "playing intro video"
 _ERROR_LINE = re.compile(r"error|fail|unable|cannot|could not|not found|missing|exception", re.I)
+_JOYSTICK_LINE = re.compile(r"error ini?tiali[sz]ing joysticks", re.I)  # 1.5 writes "intializing"
+_JOYSTICKS = ("P1 Joystick", "P2 Joystick")
+
+
+def joystick_settings(hs_dir: Path) -> dict[str, str]:
+    """``Enabled=`` of HyperSpin's own joystick reading, ``[P1 Joystick]`` and
+    ``[P2 Joystick]`` in ``Settings\\Settings.ini``, lower-cased; ``""`` when
+    the section or key isn't there."""
+    ini = _read_rl_ini(hs_dir / "Settings" / "Settings.ini")
+    return {name: ini.get(name.lower(), {}).get("enabled", "").strip().lower() for name in _JOYSTICKS}
+
+
+def _joystick_hint(joysticks: dict[str, str]) -> str:
+    on = [f"[{name}]" for name, enabled in joysticks.items() if enabled == "true"]
+    if not on:
+        return ""
+    return (f"'Error intializing joysticks' means HyperSpin's own joystick reader didn't start, "
+            f"so the {' and '.join(on)} controls in its Settings.ini won't work")
 
 
 def hyperspin_pid(platform) -> int:
@@ -156,8 +181,12 @@ def start_and_check(config: Config, settings, platform, run_dir: Path, journal,
         except OSError:
             pass
     ignore = [i.lower() for i in settings.ignore_hyperspin_log]
+    joysticks = joystick_settings(hs_dir)
+    joysticks_off = all(enabled == "false" for enabled in joysticks.values())
     res["details"] = [line.strip() for line in text.splitlines()
-                      if _ERROR_LINE.search(line) and not any(i in line.lower() for i in ignore)]
+                      if _ERROR_LINE.search(line) and not any(i in line.lower() for i in ignore)
+                      and not (joysticks_off and _JOYSTICK_LINE.search(line))]
+    hint = ""
 
     if proc.poll() is not None:
         res.update(status=FAIL, reason=f"HyperSpin closed by itself {seconds} seconds after opening")
@@ -176,8 +205,12 @@ def start_and_check(config: Config, settings, platform, run_dir: Path, journal,
         if res["details"]:
             res["status"] = WARN
             res["reason"] += f", but its log has {len(res['details'])} error line(s)"
+            if any(_JOYSTICK_LINE.search(line) for line in res["details"]):
+                hint = _joystick_hint(joysticks)
     journal.save()
     res["reason"] += note
+    if hint:
+        res["reason"] += f". {hint}"
     return res
 
 
