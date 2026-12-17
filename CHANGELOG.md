@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Documentation
+
+- **The docs now say how to keep a wheel's unpacked games safe from RocketLauncher's own clean-up.** A wheel that keeps its games unpacked in its own `7z_Extract_Path` (DOS games, MUGEN and OpenBOR builds, Xbox and 3DS games) can still lose them when its module never calls `7zCleanUp()`: RocketLauncher's shared code calls it on an error that ends a start (`ScriptError()` in `Lib\Shared.ahk`) and when the fade's interrupt key (`Fade_Interrupt_Key`) stops an unpack (`Lib\Fade.ahk`, whose cancel the clean-up doesn't see), and with `7z_Games_to_Keep=1` that deletes every kept game but the newest. [docs/xbox.md](docs/xbox.md#games-kept-unpacked) gives the fix, `sevenZGamesToKeep := ""` above `StartModule()` in the module plus `7z_Delete_Temp=false` for the wheel, and why the line goes above `StartModule()`: RocketLauncher puts its settings above the module's code, so the line covers only what runs after it. [A kept game loses its name](docs/xbox.md#a-kept-game-loses-its-name) on a wheel with `Skipchecks=Rom Extension`, because a reused folder takes the name of a file the archive search didn't find (`Lib\7z.ahk`); starting kept games straight from their folder avoids it. Troubleshooting has rows for both and for saves that seem gone after a game is unpacked for good or made into a `.chd` (an emulator that names saves after the game's file needs them renamed too), and says that a CloneCD set's `.chd` leaves out its `.sub` subchannel data. On a real cabinet a launch test after the two lines left the Xbox and 3DS wheels' kept games whole, and three kept OpenBOR builds that stopped with a blank name at their second start started again once the module ran kept builds from their folder.
+
 ## [3.10.0] - 2026-12-17
 
 Cabinet diagnostics release. Adds `doctor` checks for AHK keymapper profiles that define a hotkey twice or match no wheel, game or emulator, and for Flash games on EZ Flasher without Flash's ActiveX, with steadier `test` black-screen and HyperSpin joystick-log handling and a new Nintendo 64DD guide.

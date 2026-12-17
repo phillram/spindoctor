@@ -176,6 +176,80 @@ FileSetAttrib, -R, %romPath%\*.*, 0, 1   ; after the emulator closes, before 7zC
   subtracts the two clock readings as plain numbers, so 17 seconds can be logged as 4057.
   Compare the times of the log lines.
 
+### Games kept unpacked
+
+A wheel can keep its games unpacked in its own `7z_Extract_Path`, so each one is unpacked
+only at its first start: DOS games, MUGEN and OpenBOR builds, Xbox and 3DS games. Leaving
+out the module's own `7zCleanUp()` call isn't enough, because RocketLauncher's shared code
+calls it too:
+
+- **On an error during a start.** `ScriptError()` in `Lib\Shared.ahk` calls `7zCleanUp()`
+  for every error that ends the start.
+- **When a key cancels an unpack.** With `Fade_Interrupt_Key` set under `[Fade]` in
+  `Settings\RocketLauncher.ini` (`anykey` or set keys), a key pressed while 7-Zip unpacks
+  the game interrupts the fade-in: the fade code in `Lib\Fade.ahk` stops 7-Zip and calls
+  `7zCleanUp()` to remove the half-unpacked game. The exit key doesn't do this; the fade
+  turns it off while it runs. It marks the cancel as `7zCanceled`, but
+  the clean-up reads `sevenZCanceled`, so it misses the cancel and cleans up as after a game.
+
+What `7zCleanUp()` deletes depends on two settings:
+
+| Settings | `7zCleanUp()` deletes |
+|---|---|
+| `7z_Games_to_Keep=N` in `Settings\RocketLauncher.ini` | Every folder in the wheel's `7z_Extract_Path` but the N newest, even when the game wasn't unpacked. A cancelled unpack is the newest, so with `1` it is the one kept. |
+| No `7z_Games_to_Keep`, `7z_Delete_Temp=true` | The game's unpacked folder. |
+| No `7z_Games_to_Keep`, `7z_Delete_Temp=false` | Nothing. |
+
+So a wheel that keeps its games needs both of these:
+
+1. In the module, above `StartModule()`:
+
+   ```autohotkey
+   sevenZGamesToKeep := ""   ; keep every unpacked game, whatever 7z_Games_to_Keep says
+   StartModule()
+   ```
+
+2. `7z_Delete_Temp=false` under `[7z]` in the wheel's own `Settings\<System>\RocketLauncher.ini`
+   (`use_global` takes the global value). With an empty `sevenZGamesToKeep` and
+   `7z_Delete_Temp=true`, the clean-up deletes the game being started.
+
+**Why above `StartModule()`.** RocketLauncher builds each start's script from its settings
+and the module, settings first: `RocketLauncher.log` lists them under “BuildScript - User
+Variables” (`sevenZGamesToKeep := "1"`), then the module's code under “BuildScript -
+Module”. So the module's line overrides the setting only from where it stands. An error
+before it, in `StartModule()` (which sets up keymappers, LEDBlinky and MultiGame) or in the
+module's own setting reads, still cleans up with `7z_Games_to_Keep`, and a line placed just
+before the module's own `7zCleanUp()` covers that call only.
+
+With both, no clean-up deletes anything on that wheel, the module's own `7zCleanUp()`
+included. A cancelled first unpack leaves a short folder, which the size check unpacks
+again at the next start.
+
+### A kept game loses its name
+
+When RocketLauncher reuses an unpacked folder (its size matches the archive's), `7z()` in
+`Lib\7z.ahk` sets the game's name (`romName`) to the file it found inside the archive by
+`Rom_Extension`. On a wheel with `Skipchecks=Rom Extension` (archives that hold a game
+folder, such as OpenBOR builds) it found no such file, so the name is blank. A fresh unpack
+keeps the name there, so the game starts the first time, and from its second start a module
+that looks for `<folder>\<game name>\<program>` stops with “Could not find …”.
+
+Start a kept game straight from its folder. Before `7z()`, when the program is in the kept
+folder, point `romPath` at the folder and pass the program's extension. `7z()` then sees no
+archive: it keeps the name and skips the size check, so it also stops unpacking a game over
+itself when the game's own log has made its folder smaller than the archive. A game whose
+folder is missing is unpacked from its archive as before.
+
+```autohotkey
+keptGame := sevenZExtractPath . "\" . romName
+If FileExist(keptGame . "\" . romName . "\OpenBOR.exe")
+    romPath := keptGame, romExtension := ".exe"   ; 7z() sees no archive
+7z(romPath, romName, romExtension, sevenZExtractPath,,,1)
+```
+
+Keep `sevenZGamesToKeep := ""` too: the clean-up's `7z_Games_to_Keep` branch runs even for
+a game that wasn't unpacked.
+
 ## A passed launch test is not a playable game
 
 A [launch test](workflows.md#launch-tests) can pass on a logo. Look at the screenshot,
