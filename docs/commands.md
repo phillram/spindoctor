@@ -92,7 +92,7 @@ Options: `--system/-s`, `--all`, `--help`.
 
 ## `check-discs`
 
-Validate multi-disc games and .m3u playlists.
+Check multi-disc games, .m3u playlists and .cue/.gdi disc sheets.
 
 Options: `--system/-s`, `--all`, `--help`.
 

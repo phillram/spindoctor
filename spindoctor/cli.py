@@ -2247,43 +2247,78 @@ def find_orphan_media(system, all_systems, apply_changes, verbose):
 @cli.command("check-discs")
 @_system_options
 def check_discs_cmd(system, all_systems):
-    """Validate multi-disc games and .m3u playlists.
+    """Check multi-disc games, .m3u playlists and .cue/.gdi disc sheets.
 
     \b
-    Two checks per system:
+    Per wheel, in its RocketLauncher Rom_Path folders (else <roms_dir>/<system>):
       • every (Disc N) file has a matching (Disc 1..N-1) sibling
       • every .m3u line resolves to a file that exists on disk
+      • every .cue FILE line and .gdi track line names a file that is there
+        (FAIL; WARN for a name in another case or with spaces but no
+        quotes), a .gdi lists as many tracks as its first line says, and no
+        .cue track starts past the end of its file (WARN: a cut-short dump)
+      • INFO: games the wheel lists once per disc, disk or side
+        ("Game (Disc 1)", "Game (Disc 2)"), with how to show each game once
+    Report only: nothing is changed.
     """
+    from .audit import RomPathIndex
     from .discs import check_discs
 
     config = _checked_cfg()
     systems = _resolve_systems(config, system, all_systems)
+    rom_index = RomPathIndex(config)
+    styles = {"fail": "red", "warn": "yellow"}
 
-    total_issues = 0
+    total_issues = total_per_disc = 0
     for sys_name in systems:
-        report = check_discs(sys_name, config)
-        if not report.issues:
+        report = check_discs(sys_name, config, rom_index=rom_index)
+        if not report.issues and not report.per_disc:
             console.print(
-                f"[green]✓[/green] {sys_name}: "
+                f"[green]✓[/green] {escape(sys_name)}: "
                 f"{report.games_checked} game(s), "
-                f"{report.playlists_checked} playlist(s) — all good"
+                f"{report.playlists_checked} playlist(s), "
+                f"{report.sheets_checked} sheet(s) — all good"
             )
             continue
+        heading = []
+        if report.issues:
+            heading.append(f"{len(report.issues)} disc issue(s)")
+        if report.per_disc:
+            heading.append(f"{len(report.per_disc)} game(s) listed once per disc")
         console.print(Panel(
-            f" {sys_name} — {len(report.issues)} disc issue(s) ",
-            style="bold yellow"))
+            f" {escape(sys_name)} — {', '.join(heading)} ",
+            style="bold yellow" if report.issues else "bold cyan"))
         for issue in report.issues:
+            style = styles.get(issue.level, "yellow")
             console.print(
-                f"  [yellow]·[/yellow] [cyan]{issue.kind}[/cyan] "
-                f"[dim]{issue.location}[/dim]"
+                f"  [{style}]{issue.level.upper()}[/{style}] [cyan]{issue.kind}[/cyan] "
+                f"[dim]{escape(str(issue.location))}[/dim]"
             )
-            console.print(f"      {issue.detail}")
+            console.print(f"      {escape(issue.detail)}")
+        if report.per_disc:
+            entries = sum(len(g.entries) for g in report.per_disc)
+            console.print(
+                f"  [cyan]INFO[/cyan] {len(report.per_disc)} game(s) listed once per disc, "
+                f"disk or side ({entries} entries):"
+            )
+            for game in report.per_disc:
+                line = f"      {escape(game.base)}: {escape(', '.join(game.parts))}"
+                if game.playlist:
+                    line += f" [dim](later discs already in {escape(game.playlist)})[/dim]"
+                console.print(line)
+            console.print(f"      [dim]{escape(report.one_entry_hint)}[/dim]")
         total_issues += len(report.issues)
+        total_per_disc += len(report.per_disc)
 
-    if total_issues == 0:
+    if total_issues == 0 and total_per_disc == 0:
         console.print("\n[green]Clean — all multi-disc layouts are intact.[/green]")
-    else:
-        console.print(f"\n[yellow]{total_issues}[/yellow] disc issue(s) total.")
+        return
+    parts = []
+    if total_issues:
+        parts.append(f"[yellow]{total_issues}[/yellow] disc issue(s)")
+    if total_per_disc:
+        parts.append(f"[cyan]{total_per_disc}[/cyan] game(s) listed once per disc")
+    console.print("\n" + ", ".join(parts) + " total.")
 
 
 @cli.command("check-archive-ext")
@@ -9645,6 +9680,10 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
     With --game, only the named ROMs are added (or removed): files kept off
     the wheel on purpose, such as a multi-disc game's Disc 2 or a light-gun
     game listed on another wheel, stay off it.
+
+    Without --game, a disc file an .m3u in its folder plays as part of
+    another game ("Game (Disc 2)" in "Game (Disc 1).m3u") is not added; the
+    run says how many it left out.
     """
     if games and (not system or all_systems):
         err_console.print("[red]--game requires --system NAME (one system at a time).[/red]")
@@ -9686,6 +9725,8 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
                 if not config.is_ignored(e.rom_name, sys_name)
                 and (wanted is None or e.rom_name.casefold() in wanted)
             ]
+            if wanted is None and roms_to_add:
+                roms_to_add = _leave_out_playlist_discs(roms_to_add, result, apply_changes)
             if roms_to_add:
                 console.print(f"  Adding [cyan]{len(roms_to_add)}[/cyan] stub entries…")
                 for entry in roms_to_add:
@@ -9748,6 +9789,24 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
             "(file name without its extension).[/red]"
         )
         sys.exit(1)
+
+
+def _leave_out_playlist_discs(roms_to_add, result, apply_changes) -> list:
+    """``update-db``: drop later discs an ``.m3u`` beside them already plays as
+    part of another game ("Game (Disc 2)" in "Game (Disc 1).m3u"), and say so."""
+    from .discs import split_playlist_discs
+
+    keep, skipped = split_playlist_discs(
+        roms_to_add, [e.rom_path for e in result.entries if e.rom_path is not None])
+    if skipped:
+        console.print(
+            f"  Left out [cyan]{len(skipped)}[/cyan] disc file(s) an .m3u already plays "
+            "as part of another game (name one with --game to add it anyway)."
+        )
+        if not apply_changes:
+            for entry, playlist in skipped:
+                console.print(f"  [dim]·[/dim] {escape(entry.rom_name)} [dim]in {escape(playlist.name)}[/dim]")
+    return keep
 
 
 def _report_update_db_games(wanted, result, db, add_missing, remove_orphans) -> int:
