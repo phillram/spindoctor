@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **The GUI's auto-run task, the Refresh helpers and the standalone `spindoctor-fav` / `spindoctor-recent` / `spindoctor-stats` tools now refresh the LEDBlinky profiles of the wheels they rebuild.** LEDBlinky looks a game up under the wheel it was started from, so a game started from Favorites, Recently Played or Most Played lights nothing unless that wheel has profiles of its own. `fav rebuild`, `recent rebuild` and `stats-report build-wheel` copied each game's profile after an `--apply` rebuild, but the standalone tools didn't, and they are what the auto-run task, the `install-tools` Refresh helpers, the GUI's **Refresh selected** and the checkout's `scripts\Refresh *.bat` run; pressing **Enable auto-run** again put a task switched to the main commands back on those tools. On a real cabinet LEDBlinky had profiles for 0 of 20 Recently Played games and 4 of 20 Most Played ones. Every applied rebuild now runs the same refresh, so tasks and helpers already set up need no change once they run the new version. When `ledblinky_dir` or `rocketlauncher_dir` isn't set it is skipped quietly, and a refresh that fails (now including an XML parse error) prints a warning instead of failing the rebuild. [docs/troubleshooting.md](docs/troubleshooting.md#ledblinky) has the symptom. Covered by new `tests/test_collection_ledblinky_refresh.py`.
+
 ## [3.10.0] - 2026-12-17
 
 Cabinet diagnostics release. Adds `doctor` checks for AHK keymapper profiles that define a hotkey twice or match no wheel, game or emulator, and for Flash games on EZ Flasher without Flash's ActiveX, with steadier `test` black-screen and HyperSpin joystick-log handling and a new Nintendo 64DD guide.

@@ -35,7 +35,7 @@ from .config import CONFIG_DIR, Config, load_config
 from .database import GameEntry, HyperspinDatabase, load_database
 from ._text import read_windows_text_with_encoding
 from ._utils import atomic_write_bytes, win_safe_stem
-from ._wheels import mark_synthetic, validate_target
+from ._wheels import mark_synthetic, print_ledblinky_refresh, validate_target
 from .medialink import MirrorSourceIndex, LinkMode, apply_plan, plan_mirror, remove_target, _read_hs_video_dir, prune_mirrored_media
 from .rocketlauncher import (
     ensure_rl_game_exe,
@@ -1503,6 +1503,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             print(f"  system INI: {summary.system_ini_path}")
         else:
             print("  system INI: skipped (rocketlauncher_dir not set)")
+        if args.apply:
+            print_ledblinky_refresh(config, store.target_system)
         return 0
 
     if args.cmd == "clear":
