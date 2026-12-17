@@ -11,9 +11,13 @@ import zlib
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 
+import spindoctor.config as config_mod
 from spindoctor import _win32, gametest
-from spindoctor._win32 import ProcInfo, WinInfo
+from spindoctor._win32 import ProcInfo, Shot, WinInfo
+from spindoctor.cli import cli
+from spindoctor.config import save_config
 from spindoctor.rl_rom_paths import _RomLookup
 
 from tests.gametest_helpers import FakeWindows, GameBehaviour, build_cabinet
@@ -120,6 +124,119 @@ def test_a_black_screen_is_a_warning(tmp_path):
     result = runner.launch(ALPHA)
     assert result.status == "WARN"
     assert result.reason.startswith("Screen looked black")
+
+
+# A black screen is looked at again before it counts: a game between two
+# scenes is dark for a moment (on a real cabinet a Sega ST-V game was dark at
+# 15-20 s and 49-50 s and lit in between, and warned at both).
+
+BLACK_WARNING = ("Screen looked black (the game may still be loading, "
+                 "or it uses a mode screenshots cannot capture)")
+DARK, LIT, LIT2 = b"\x00\x00\x00\x00", b"\x80\x90\xa0\x00", b"\x30\xc0\x60\x00"
+
+
+def _shot(pixel):
+    w, h, tw, th = 192, 108, 48, 27
+    px = pixel * (w * h)
+    return Shot(w, h, px, tw, th, px[: tw * th * 4], "fake")
+
+
+def _screens(fake, *pixels):
+    """*fake*'s screenshots show *pixels* in turn, the last one from then on.
+    Returns the list of (fake) times they are taken at."""
+    taken = []
+
+    def capture(thumb_width):
+        taken.append(fake.t)
+        return _shot(pixels[min(len(taken), len(pixels)) - 1])
+
+    fake.capture = capture
+    return taken
+
+
+def _gaps(taken):
+    return [round(b - a, 3) for a, b in zip(taken, taken[1:])]
+
+
+def test_a_black_screen_that_lights_up_on_a_second_look_passes(tmp_path):
+    runner, fake, run_dir = _runner(tmp_path, GameBehaviour())
+    taken = _screens(fake, DARK, LIT, LIT2)
+    result = runner.launch(ALPHA)
+    assert (result.status, result.reason) == ("PASS", "Opened and ran normally")
+    assert BLACK_WARNING not in result.details
+    # Looked again 2 s later, and stopped at the first lit look ...
+    assert _gaps(taken) == [2]
+    # ... which is the screenshot kept.
+    lit = _shot(LIT)
+    data, ext = gametest.encode_image(lit.thumb_width, lit.thumb_height, lit.thumb)
+    assert result.screenshot == f"screenshots/NES/Alpha.{ext}"
+    assert (run_dir / result.screenshot).read_bytes() == data
+
+
+def test_a_screen_black_at_every_look_warns_as_before(tmp_path):
+    runner, fake, run_dir = _runner(tmp_path, GameBehaviour())
+    taken = _screens(fake, DARK)
+    result = runner.launch(ALPHA)
+    assert (result.status, result.reason) == ("WARN", BLACK_WARNING)
+    assert result.details == [BLACK_WARNING]
+    assert _gaps(taken) == [2, 2, 2]            # the first look and 3 more, over 6 s
+    dark = _shot(DARK)
+    assert (run_dir / result.screenshot).read_bytes() == gametest.encode_image(
+        dark.thumb_width, dark.thumb_height, dark.thumb)[0]
+    assert fake.pressed == [[0x1B]]             # then closed with the exit key
+
+
+def test_a_screen_that_isnt_black_is_looked_at_once(tmp_path):
+    runner, fake, _ = _runner(tmp_path, GameBehaviour())
+    taken = _screens(fake, LIT, DARK)
+    assert runner.launch(ALPHA).status == "PASS"
+    assert len(taken) == 1
+
+
+def test_the_number_of_looks_and_their_gap_are_settings(tmp_path):
+    runner, fake, _ = _runner(tmp_path, GameBehaviour(), black_rechecks=5, black_recheck_gap=1)
+    taken = _screens(fake, DARK)
+    assert runner.launch(ALPHA).reason == BLACK_WARNING
+    assert _gaps(taken) == [1, 1, 1, 1, 1]
+    # 0 judges the first look alone.
+    (tmp_path / "once").mkdir()
+    runner, fake, _ = _runner(tmp_path / "once", GameBehaviour(), black_rechecks=0)
+    taken = _screens(fake, DARK, LIT)
+    assert runner.launch(ALPHA).reason == BLACK_WARNING
+    assert len(taken) == 1
+
+
+def test_rocketlauncher_closing_between_looks_ends_them(tmp_path):
+    runner, fake, _ = _runner(tmp_path, GameBehaviour())
+    taken = _screens(fake, DARK, LIT)
+
+    def quit_after_the_first_look(f):
+        if taken and f.current["rl"].returncode is None:
+            f.remove(f.current["rl"].pid)
+
+    fake.on_sleep = quit_after_the_first_look
+    result = runner.launch(ALPHA)
+    # What is behind the game isn't looked at: the screen it showed was black.
+    assert len(taken) == 1
+    assert result.reason == BLACK_WARNING
+
+
+def test_the_black_rechecks_come_from_the_config(tmp_path, home):
+    cfg = build_cabinet(tmp_path)
+    s = gametest.settings_from_config(cfg)
+    assert (s.black_rechecks, s.black_recheck_gap) == (3, 2)
+    cfg.test_black_rechecks, cfg.test_black_recheck_gap = 6, 4
+    s = gametest.settings_from_config(cfg)
+    assert (s.black_rechecks, s.black_recheck_gap) == (6, 4)
+    save_config(cfg)
+    for key, value in (("test_black_rechecks", "0"), ("test_black_recheck_gap", "5")):
+        result = CliRunner().invoke(cli, ["config", "set", key, value])
+        assert result.exit_code == 0, result.output
+    loaded = config_mod.load_config()
+    assert (loaded.test_black_rechecks, loaded.test_black_recheck_gap) == (0, 5)
+    for key, value in (("test_black_rechecks", "500"), ("test_black_recheck_gap", "0")):
+        result = CliRunner().invoke(cli, ["config", "set", key, value])
+        assert result.exit_code == 1 and "Out of range" in result.output
 
 
 def test_log_errors_warn_unless_ignored(tmp_path):

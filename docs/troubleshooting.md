@@ -375,6 +375,14 @@ running and wrote its settings on exit. See [start-up logos](start-up-logos.md).
   data file not found: …"`) when they can be read. A box the game draws itself
   (no Windows controls in it) can't be read: start the game by hand to see it,
   or look in the emulator's or game's own log.
+- **"Screen looked black" for a game that plays fine:** the screen was black
+  at every look: the first when the game was judged, then
+  `test_black_rechecks` more (3), `test_black_recheck_gap` seconds apart (2).
+  A game that stays dark longer between scenes, or loads for longer, can still
+  be caught: raise the count or the gap (`spindoctor config set
+  test_black_rechecks 6`), or `--seconds`. A game that draws in a mode
+  screenshots can't capture stays black at every look. Older versions judged
+  one look, so a game caught in a fade between two scenes warned.
 - **HyperSpin startup timeout:** check live `log.txt`, intro behavior and
   `test_hyperspin_timeout`; skip-intro depends on logged state.
 - **`generate-media record` stopped: "games in a row didn't start":** the
