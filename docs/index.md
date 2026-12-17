@@ -18,6 +18,7 @@ CLI examples use `spindoctor` (pip); Windows binaries use `spindoctor-cli`.
 | Put several programs on one wheel | [Combined wheels](combined-wheels.md) |
 | Tour consoles while idle | [Idle tour](idle-tour.md) |
 | Show or skip consoles' start-up logos | [Start-up logos](start-up-logos.md) |
+| Keep archived games unpacked after their first start | [Unpacked games](xbox.md#unpacked-games), [games kept unpacked](xbox.md#games-kept-unpacked) |
 | Run Xbox games | [Cxbx-Reloaded](xbox.md) |
 | Run Nintendo 3DS games | [Azahar](nintendo-3ds.md) |
 | Run Nintendo DS and DSi games | [melonDS](nintendo-ds.md) |

@@ -133,7 +133,10 @@ window (an error box instead), close the process.
   - `7z()`'s seventh argument, `AllowLargerFolders`, reuses a kept folder even if it has
     grown since.
   - Don't call `7zCleanUp()` after the game: it deletes all but the last few
-    (`7z_Games_to_Keep`; see [unpacked games](xbox.md#unpacked-games)).
+    (`7z_Games_to_Keep`; see [unpacked games](xbox.md#unpacked-games)). That alone
+    doesn't keep them, as RocketLauncher calls it too on an error, or when the fade's interrupt key stops an unpack:
+    set `sevenZGamesToKeep := ""` above `StartModule()` in the module and
+    `7z_Delete_Temp=false` for the wheel ([games kept unpacked](xbox.md#games-kept-unpacked)).
 
   A kept game starts in seconds. A whole wheel of about 160 games took about 190 GB.
 
