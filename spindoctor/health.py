@@ -6692,6 +6692,316 @@ def check_mame_driving_keys(config: Config) -> Check:
     return parent
 
 
+# ─── RetroArch cores and hotkeys ─────────────────────────────────────────────
+#
+# RocketLauncher's RetroArch module gives each game a core and a config
+# (spindoctor.retroarch).  A core that isn't in the cores folder stops every
+# game that gets it; a config from an older RetroArch leaves the hotkeys added
+# since on RetroArch's factory keys, letters a keyboard encoder sends.
+
+_RETROARCH_MOVE_DOCS = "docs/cabinet-architecture-reference.md#moving-retroarch-wheels-to-a-current-retroarch"
+
+
+@dataclass
+class _RaCoreGap:
+    """Games on one wheel that get a core whose DLL isn't there."""
+    wheel: str
+    system: str              # the system the module reads (a Games.ini System= can borrow one)
+    system_id: str           # the module's ID for it, as in its error message
+    core: str
+    cores_dir: Path
+    module: Path
+    ini: Optional[Path]      # the module INI that sets LibRetro_Core; None: the module's default
+    own: bool                # set under each game's own section, not the system's
+    fallback: str            # the core these games would get without their own sections
+    default: str             # the module's default core for the system
+    games: list[str] = field(default_factory=list)
+    sections: list[str] = field(default_factory=list)  # where LibRetro_Core is set, per game
+
+
+@dataclass
+class _RaConfig:
+    """One config RocketLauncher's RetroArch module starts RetroArch with."""
+    path: Path
+    exists: bool
+    program: Path
+    wheels: list[str] = field(default_factory=list)
+    shown: bool = False      # a wheel shown on the Main Menu uses it
+
+
+def check_retroarch_cores_hotkeys(config: Config) -> Check:
+    """RetroArch cores that aren't installed, and configs that leave hotkeys on factory keys.
+
+    For every Main Menu wheel, each game RocketLauncher starts through a
+    RetroArch module (``RetroArch.ahk`` 2.x, or a copy under another name) is
+    given the core and the config the module gives it (see
+    :mod:`spindoctor.retroarch`):
+
+    * The core's ``cores\\<core>.dll`` isn't in the folder ``Emu_Path``
+      names: WARN.  The module stops each such game ("dll is set to <core>
+      but could not locate this file").  The node names the games, where
+      ``LibRetro_Core`` is set and the closest installed core.
+    * The config has no line for a hotkey the running RetroArch has (read
+      from its program) whose factory key a panel sends: a letter or digit,
+      or another key ``LEDBlinkyInputMap.xml`` or the config's own player
+      binds use.  RetroArch gives the hotkey that key, so a panel button
+      also slows the game down, rewinds or resets it: WARN, unless the
+      config makes hotkeys wait for a held key (``input_enable_hotkey``).
+      No config at all is the same: RetroArch starts with every factory key.
+
+    Games RocketLauncher can't find are left to the ROM paths check.  Hidden
+    wheels are capped at INFO.  A config RetroArch has already saved over
+    holds the factory keys as lines of its own, which can't be told from keys
+    set on purpose, so those aren't flagged.  Diagnosis only.
+    """
+    from .ledblinky_profiles import INPUT_MAP_NAME, key_from_retroarch, load_panel
+    from .retroarch import (
+        closest_core,
+        hotkey_enable,
+        key_text,
+        known_hotkeys,
+        module_systems,
+        player_keys,
+        read_cfg,
+        unset_hotkeys,
+    )
+    from .rocketlauncher import SKIP_GENERATE_CONFIG
+
+    name = "RetroArch cores and hotkeys"
+    if not config.hyperspin_dir or not Path(config.hyperspin_dir).is_dir():
+        return Check(name=name, status=Status.INFO, detail="hyperspin_dir not configured; skipping")
+    if not config.rocketlauncher_dir:
+        return Check(name=name, status=Status.INFO, detail="rocketlauncher_dir not configured; skipping")
+
+    mm_path = Path(config.hyperspin_dir) / "Databases" / "Main Menu" / "Main Menu.xml"
+    look = _RomLookup(Path(config.rocketlauncher_dir))
+    hidden = _hidden_main_menu_wheels(mm_path)
+    tables: dict[str, Optional[dict[str, tuple[str, str, str]]]] = {}
+    gaps: dict[tuple[str, str, str, str, str], _RaCoreGap] = {}
+    configs: dict[str, _RaConfig] = {}
+    ra_games: dict[str, int] = {}  # wheel -> its games the RetroArch module starts
+
+    def child(folder: Path, file: str) -> Optional[Path]:
+        """*folder*\\*file*, found ignoring case; None when it isn't there."""
+        lst = look.listing(folder)
+        real = lst[0].get(file.lower()) if lst is not None else None
+        return folder / real if real is not None else None
+
+    # A game module (Modules\Game Modules\<game>\<game>.ahk) replaces the
+    # emulator's; every other game of a source gets the same module and
+    # program, so those are worked out once per source.
+    listed = look.listing(look.modules_dir() / "Game Modules")
+    game_modules = listed[1] if listed is not None else {}
+    per_source: dict[int, tuple[Optional[Path], Optional[Path]]] = {}
+    inis: dict[str, dict[str, dict[str, str]]] = {}
+    folders: dict[tuple[str, str], str] = {}
+
+    for system in _main_menu_wheels(mm_path):
+        if system in SKIP_GENERATE_CONFIG:
+            continue
+        games, raw = _wheel_games(system, config.databases_dir)
+        overrides = look.game_overrides(system)
+        for game in games:
+            src, _other = look.game_source(system, game, overrides)
+            if src is None or src.stops or not src.emu_path:
+                continue
+            rl_name = raw.get(game, game)  # RL gets the XML name exactly as written
+            if id(src) not in per_source:
+                per_source[id(src)] = (look.module_file(src), _resolve_rom_path(src.emu_path, look.rl_dir))
+            module, program = per_source[id(src)]
+            if rl_name.lower() in game_modules:
+                module = look.module_file(src, rl_name)
+            if module is None:
+                continue
+            mkey = os.path.normcase(str(module))
+            if mkey not in tables:
+                tables[mkey] = module_systems(module) if look.exists(module) else None
+            table = tables[mkey]
+            # None: not a RetroArch module, or it stops at "not one of the known supported systems".
+            entry = table.get(src.system.lower()) if table is not None else None
+            if entry is None:
+                continue
+            if program is None or not look.exists(program):
+                continue  # "emulator not found": the ROM paths check says so
+            picked = look.pick(src, rl_name) if src.checkable() else None
+            if picked is None and src.checkable() and not look.skips_rom_check(src.system):
+                continue  # "Cannot find Rom": the ROM paths check says so
+            rom_name = picked.rom_name if picked is not None else rl_name
+            ra_games[system] = ra_games.get(system, 0) + 1
+
+            # The core: LibRetro_Core under [<romName>], then [<System>], else the module's default.
+            sections = [rom_name, src.system]
+            core, ini = look.module_setting(module, src.system, rl_name, sections, "LibRetro_Core")
+            core, section = core.strip(), ""
+            if core and ini is not None:
+                # In the file the value came from, [<romName>] is read first.
+                ikey = os.path.normcase(str(ini))
+                if ikey not in inis:
+                    inis[ikey] = _read_rl_ini(ini)
+                own = inis[ikey].get(rom_name.lower(), {}).get("libretro_core", "").strip()
+                section = rom_name if own else src.system
+            else:
+                core, ini = entry[2], None
+            cores_dir = program.parent / "cores"
+            if child(cores_dir, f"{core}.dll") is None:
+                own = section == rom_name
+                key = (system.lower(), src.system.lower(), core.lower(), os.path.normcase(str(cores_dir)),
+                       str(ini), str(own))
+                if key not in gaps:
+                    # Games with sections of their own would otherwise get the wheel's core.
+                    fallback = (look.module_setting(module, src.system, rl_name, [src.system], "LibRetro_Core")[0]
+                                .strip() or entry[2]) if own else ""
+                    gaps[key] = _RaCoreGap(system, src.system, entry[1], core, cores_dir, module, ini, own,
+                                           fallback, entry[2])
+                gaps[key].games.append(game)
+                gaps[key].sections.append(section)
+                continue  # the module stops before RetroArch starts
+
+            # The config: <ConfigFolder>\<System>.cfg, else <ConfigFolder>\<core>.cfg, else retroarch.cfg.
+            # ConfigFolder is the same for every game without a module INI of its own.
+            per_game = look.listing(module.parent / src.system)
+            has_own = per_game is not None and f"{rl_name.lower()}.ini" in per_game[0]
+            fkey = (mkey, src.system.lower())
+            if has_own or fkey not in folders:
+                folder = look.module_setting(module, src.system, rl_name, ["Settings"], "ConfigFolder")[0].strip()
+                if not has_own:
+                    folders[fkey] = folder
+            else:
+                folder = folders[fkey]
+            cfg_dir = _resolve_rom_path(folder, look.rl_dir) if folder else program.parent / "config"
+            if cfg_dir is None or not look.exists(cfg_dir):
+                continue  # the module stops: "make sure ConfigFolder is pointing to your RetroArch config folder"
+            sgb = look.module_setting(module, src.system, rl_name, sections, "SuperGameBoy")[0].strip()
+            retro_system = ("Nintendo Super Game Boy" if entry[1].lower() == "libretro_sgb" or sgb.lower() == "true"
+                            else entry[0])
+            path = (child(cfg_dir, f"{retro_system}.cfg") or child(cfg_dir, f"{core}.cfg")
+                    or child(program.parent, "retroarch.cfg"))
+            used = configs.setdefault(
+                os.path.normcase(str(path or program.parent / "retroarch.cfg")) + "|" + os.path.normcase(str(program)),
+                _RaConfig(path or program.parent / "retroarch.cfg", path is not None, program))
+            if system not in used.wheels:
+                used.wheels.append(system)
+            used.shown = used.shown or system not in hidden
+
+    if not ra_games:
+        return Check(name=name, status=Status.INFO,
+                     detail="no Main Menu wheel starts games through RocketLauncher's RetroArch module")
+
+    parent = Check(name=name, status=Status.OK)
+    for gap in gaps.values():
+        lst = look.listing(gap.cores_dir)
+        installed = sorted((f[:-4] for f in (lst[0].values() if lst is not None else ())
+                            if f.lower().endswith(".dll")), key=str.lower)
+        # A module copy for a mixed wheel (hacks of several systems) has no real
+        # default core; its games' cores say nothing about each other's.
+        mixed = not gap.default.lower().endswith("_libretro")
+        best, why = closest_core(gap.core, installed, [] if mixed else [
+            (gap.fallback, "what the wheel's other games get"),
+            (gap.default, f"the module's default for {gap.system}"),
+        ])
+        n = len(gap.games)
+        who = (f"all {n} games get" if n > 1 and n == ra_games.get(gap.wheel)
+               else f"{n} game{'s' if n != 1 else ''} ({_some(gap.games)}) {'get' if n != 1 else 'gets'}")
+        under = (f"[{gap.sections[0]}]" if len(set(gap.sections)) == 1
+                 else "each game's own section" if gap.own else f"[{gap.system}]")
+        where = (f"LibRetro_Core under {under} in {gap.ini}" if gap.ini is not None
+                 else f"the module's default for {gap.system}")
+        have = (f"; closest installed core: {best} ({why})" if best
+                else "" if installed else f"; {gap.cores_dir} holds no cores at all")
+        pick = best or "<an installed core>"
+        if gap.ini is not None:
+            fix = (f"Set LibRetro_Core={pick} under {'their sections' if under.startswith('each') else under} "
+                   f"in {gap.ini}, or put {gap.core}.dll in {gap.cores_dir}")
+        else:
+            fix = (f"Put {gap.core}.dll in {gap.cores_dir}, or set LibRetro_Core={pick} under [{gap.system}] "
+                   f"in {gap.module.parent / (gap.module.stem + '.ini')}")
+        node = Check(
+            name=f"{gap.wheel}: {gap.core}", status=Status.WARN,
+            detail=(f"{who} {gap.core} ({where}), which isn't in {gap.cores_dir}: RocketLauncher's RetroArch "
+                    f"module stops {'it' if n == 1 else 'each one'} (\"Your {gap.system_id} dll is set to "
+                    f"{gap.core} but could not locate this file\"){have}"),
+            fix=fix)
+        if gap.wheel in hidden:
+            node.name += " (hidden on the Main Menu)"
+            _cap_at_info(node)
+        parent.children.append(node)
+
+    panel: dict[str, str] = {}
+    if config.ledblinky_dir and (Path(config.ledblinky_dir) / INPUT_MAP_NAME).is_file():
+        try:
+            panel = load_panel(Path(config.ledblinky_dir))
+        except OSError:
+            panel = {}
+    knowns: dict[str, Optional[frozenset[str]]] = {}
+    flagged = unchecked = 0
+    for used in configs.values():
+        pkey = os.path.normcase(str(used.program))
+        if pkey not in knowns:
+            knowns[pkey] = known_hotkeys(used.program)
+            if knowns[pkey] is None:
+                parent.children.append(Check(
+                    name=str(used.program), status=Status.INFO,
+                    detail="no hotkey names found in it, so which hotkeys it has can't be told; "
+                           "its configs weren't checked"))
+        known = knowns[pkey]
+        if known is None:
+            unchecked += 1
+            continue
+        cfg = read_cfg(used.path) if used.exists else {}
+        if hotkey_enable(cfg):
+            continue
+        players = player_keys(cfg)
+        items, lines = [], []
+        for setting, key, what in unset_hotkeys(cfg, known):
+            # A panel key: a letter or digit (a keyboard encoder sends those, its
+            # sticks too), or a key the input map or the config's player binds use.
+            label = panel.get(key_from_retroarch(key) or "") or players.get(key, "")
+            if label or (len(key) == 1 and key.isalnum()):
+                items.append(f"{what} on {key_text(key)}" + (f" ({label})" if label else ""))
+                lines.append(f'input_{setting} = "nul"')
+        if not items:
+            continue
+        wheels = f"used by {_some(used.wheels)}"
+        if used.exists:
+            count = (f"{len(items)} hotkeys have no line, so RetroArch gives each" if len(items) != 1
+                     else "1 hotkey has no line, so RetroArch gives it")
+            detail = f"{count} its factory key: {_some(items, 4)}; {wheels}"
+            fix = (f"With RetroArch closed, add {_some(lines, 6)} to it (\"nul\" turns a hotkey off), or build "
+                   f"it from a config the running RetroArch wrote: {_RETROARCH_MOVE_DOCS}")
+        else:
+            detail = ("isn't there, and neither is a <System>.cfg or <core>.cfg in the module's config folder, "
+                      f"so RetroArch starts with its factory keys, among them {_some(items, 4)}; {wheels}")
+            fix = ("Build a config\\<System>.cfg for these wheels from a config the running RetroArch wrote, "
+                   f"with the panel's keys and the hotkeys you don't use set to \"nul\": {_RETROARCH_MOVE_DOCS}")
+        flagged += 1
+        parent.children.append(Check(name=str(used.path), status=Status.WARN if used.shown else Status.INFO,
+                                     detail=detail, fix=fix))
+
+    found = []
+    if gaps:
+        n_games = sum(len(g.games) for g in gaps.values())
+        n_gap_wheels = len({g.wheel for g in gaps.values()})
+        found.append(f"{n_games} game{'s' if n_games != 1 else ''} on {n_gap_wheels} "
+                     f"wheel{'s' if n_gap_wheels != 1 else ''} {'get' if n_games != 1 else 'gets'} a core "
+                     "that isn't installed")
+    if flagged:
+        found.append(f"{flagged} config{'s leave' if flagged != 1 else ' leaves'} hotkeys on factory keys "
+                     "a panel sends")
+    parent.status = _worst(c.status for c in parent.children)
+    if found:
+        parent.detail = "; ".join(found) + ("" if parent.status == Status.WARN
+                                            else " (only on wheels hidden on the Main Menu)")
+    else:
+        n_wheels, checked = len(ra_games), len(configs) - unchecked
+        parent.detail = f"{n_wheels} RetroArch wheel{'s' if n_wheels != 1 else ''}: every core is installed"
+        if checked:
+            parent.detail += (f", and {checked} config{'s leave' if checked != 1 else ' leaves'} no hotkey on a "
+                              "factory key a panel sends")
+        if unchecked:
+            parent.detail += f"; {unchecked} config{'s' if unchecked != 1 else ''} not checked"
+    return parent
+
+
 @dataclass(frozen=True)
 class _EmuFolderSetting:
     """One emulator config value that names a ROM or save folder.
@@ -8111,6 +8421,7 @@ def run_health_checks(config: Config, fix: bool = False) -> HealthReport:
     _safe("Coin/Start", lambda: check_coin_start(config))
     _safe("MAME key maps", lambda: check_mame_key_maps(config))
     _safe("MAME driving keys", lambda: check_mame_driving_keys(config))
+    _safe("RetroArch cores and hotkeys", lambda: check_retroarch_cores_hotkeys(config))
     _safe("Keymapper hotkeys", lambda: check_keymapper_hotkeys(config))
     _safe("Keymapper profiles", lambda: check_keymapper_profiles(config))
     _safe("Future Pinball scripting", lambda: check_future_pinball_typelib(config))
