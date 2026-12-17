@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.10.0] - 2026-12-17
+
+Cabinet diagnostics release. Adds `doctor` checks for AHK keymapper profiles that define a hotkey twice or match no wheel, game or emulator, and for Flash games on EZ Flasher without Flash's ActiveX, with steadier `test` black-screen and HyperSpin joystick-log handling and a new Nintendo 64DD guide.
+
 ### Added
 
 - **`doctor` "EZ Flasher" warns when a wheel starts Flash games with EZ Flasher on a PC without Flash's ActiveX control, and points to Flash Player Projector.** RocketLauncher's EZ Flasher module runs `flasher.exe`, which has no Flash player of its own: it shows each game in Adobe's Flash ActiveX control (CLSID `{D27CDB6E-AE6D-11cf-96B8-444553540000}`), which Windows' Flash removal update (KB4577586) takes out of Windows 10. `flasher.exe` then quits at once with no window and no message, and the module waits for its window until RocketLauncher gives up: on a real cabinet every game on the wheel went back to it after about 43 s. The new check finds each wheel whose `Default_Emulator`, or a game's `Games.ini` `Emulator=` (or `System=`), names an emulator whose section (the wheel's own `Emulators.ini` first, then `Global Emulators.ini`) runs the `EZ Flasher.ahk` module, and, when the control is in neither the 64-bit nor the 32-bit view of `HKEY_CLASSES_ROOT\CLSID`, warns with how many games it starts and the setting to change, naming the RocketLauncher emulator that already runs the Flash Player Projector module if there is one (INFO for a wheel that is hidden or not on the Main Menu; INFO on other systems or without an EZ Flasher wheel). `spindoctor test` already lets the Projector module's own "Open" box go (it gets `test_popup_grace`), and now has a test that says so. [docs/troubleshooting.md](docs/troubleshooting.md#flash-games-wait-then-go-back-to-the-wheel) has the switch. Covered by new `tests/test_flash_games.py`.
@@ -2726,7 +2730,8 @@ First public release. SpinDoctor is a command-line librarian for [HyperSpin](htt
 - `fetch-media` theme / fade / sound coverage is sparse — these come from ScreenScraper only. For EmuMovies-style theme packs, drop the files into a folder and use `media-scan --apply`.
 - ScreenScraper free tier is rate-limited to 500 requests/day.
 
-[Unreleased]: https://github.com/phillram/spindoctor/compare/v3.9.0...HEAD
+[Unreleased]: https://github.com/phillram/spindoctor/compare/v3.10.0...HEAD
+[3.10.0]: https://github.com/phillram/spindoctor/compare/v3.9.0...v3.10.0
 [3.9.0]: https://github.com/phillram/spindoctor/compare/v3.8.0...v3.9.0
 [3.8.0]: https://github.com/phillram/spindoctor/compare/v3.7.0...v3.8.0
 [3.7.0]: https://github.com/phillram/spindoctor/compare/v3.6.0...v3.7.0
