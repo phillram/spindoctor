@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **`doctor` "Keymapper profiles" finds AHK keymapper profiles that stop a game's launch, and profiles that never load.** RocketLauncher loads the first of `Profiles\AHK\<System>\<game>.ahk`, `<System>\<emulator>.ahk`, `<System>.ahk` and `_Default.ahk`. A profile that defines the same hotkey twice under one `#If` condition (`a::b` and `a::c`, or `~a::` and `a::`) makes AutoHotkey refuse the whole script with "Duplicate hotkey". With the Internal method the profile is appended to the game's launch script, so RocketLauncher waits for it with no time limit while the error box sits behind the frontend, and the cabinet looks frozen: a FAIL. With External, `AhkLauncher` shows the error and the profile doesn't load: a WARN. What counts as the same hotkey follows AutoHotkey itself, checked pair by pair in RocketLauncher's `AutoHotkey.dll`: `~` and `$` don't make another hotkey, `*a`, `a up` and `<^a` do, key names are compared as written (`Enter` and `Return` are two), and a remap is the pair `*a` and `*a up`. A profile whose folder names no wheel (wheels on the Main Menu and systems a `Games.ini` `System=` sends games to), or whose file names no game or emulator on its wheel, never loads and is a WARN, naming the wheel a renamed folder's files belong to and the closest game name. On a real cabinet a wheel renamed from "Doujin Soft" to "Doujin Games" had silently stopped the 26 profiles in its folder. Emulator profiles no game uses yet, wheels whose AHK keymapper is off, files in subfolders and anything only hidden wheels reach are INFO. Covered by `tests/test_doctor_keymapper_profiles.py`.
+
 ## [3.9.0] - 2026-12-12
 
 Launch screens and play statistics release. Adds `generate-media launch-screens` for RocketLauncher fade screens, `scrub --stats` for picked wheels or games, a `doctor` check for big games RocketLauncher unpacks at every start and an idle tour that steps off the console it just left, with real play counts, still-to-video put-in, safer staging and favorite identity fixes.
