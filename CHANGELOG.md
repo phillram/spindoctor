@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Documentation
+
+- **Wii games made for the remote held sideways have their own page.** Such a game reads the Wii Remote's D-pad a quarter-turn round, and the troubleshooting entry said only to use "an appropriate per-game sideways profile", while a layout that turns only the panel's keys leaves the pad wrong: on a real cabinet a PS4 pad's D-pad stayed a quarter-turn out (Up moved the player left). [docs/nintendo-wii.md](docs/nintendo-wii.md) covers turning the D-pad binds for the panel's joystick and the pad's D-pad alike; loading that layout for those games only, through a Wii Remote profile named in `GameSettings\<game ID>.ini` (`[Controls]` `WiimoteProfile1`), with RocketLauncher's `UseCustomWiimoteProfiles` left off; games that switch to a pointer mode whenever the remote points at the screen, which Dolphin's emulated remote always does unless its pointer is hidden, kept out of it with `IR/Hide = !toggle(...)` until a button is pressed, and a trackball that aims the pointer only while the pad's stick is untouched; Dolphin's `Options/Upright Wiimote` bound to a held button; and games steered by tilting the remote, which need Dolphin's own `Options/Sideways Wiimote` with the D-pad unturned instead. Checked with Dolphin 2606 on six sideways games. The index, the controller guide, the cabinet reference, the PS4 pads page and the troubleshooting entry link to it.
+
 ## [3.10.0] - 2026-12-17
 
 Cabinet diagnostics release. Adds `doctor` checks for AHK keymapper profiles that define a hotkey twice or match no wheel, game or emulator, and for Flash games on EZ Flasher without Flash's ActiveX, with steadier `test` black-screen and HyperSpin joystick-log handling and a new Nintendo 64DD guide.

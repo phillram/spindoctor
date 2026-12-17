@@ -97,7 +97,7 @@ HyperSpin's player 2 keys works too.
 | Emulator | Reads the copies through | Notes |
 |---|---|---|
 | RetroArch 1.22 | `input_joypad_driver = "dinput"` and its `autoconfig\dinput\DUALSHOCK_4.cfg` profile | Its `sdl2` driver (SDL 2.0.14 in the Windows build checked) listed no DS4Windows copies, even with `SDL_JOYSTICK_HIDAPI=0`, while `dinput` found both. Leave the pad binds `nul` so the profile applies, and keep the panel's keys beside them. |
-| Dolphin | SDL | See [pad numbers](#pad-numbers). |
+| Dolphin | SDL | See [pad numbers](#pad-numbers). In Wii games held sideways, turn the pad's D-pad with the panel's keys: [sideways Wii games](nintendo-wii.md#turn-the-d-pad-keys-and-pad). |
 | DuckStation | SDL (`SDL-0`, `SDL-1`) | Panel keys and pad binds side by side in `settings.ini`. |
 | PCSX2 2.x | SDL (`SDL-0`, `SDL-1`) | [PS2 panel and pads](playstation-2.md#panel-and-pads). |
 | PPSSPP 1.20 | Its own DualShock 4 reader (device `10` in `controls.ini`), the first pad it finds | Its DirectInput list leaves `054C:05C4` out. One pad, all a PSP needs. |
