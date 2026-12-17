@@ -2496,6 +2496,11 @@ def mame_inputs_cmd(games, wheels, mame_exe, rompaths, panel_keys, players, show
     are checked.
 
     \b
+    A wheel that RocketLauncher's MAME module gives its own -cfg_directory
+    or -ctrlr (StaticParameters / Parameters under [<wheel>] in its
+    settings) runs with those, as RocketLauncher starts it.
+
+    \b
     Read-only for the cabinet: MAME runs with -noreadconfig in a new
     temporary folder, with copies of default.cfg and the game's cfg, and
     every folder MAME writes points there; it is deleted afterwards.
@@ -2550,7 +2555,9 @@ def mame_inputs_cmd(games, wheels, mame_exe, rompaths, panel_keys, players, show
                           "(hidden wheels and MESS console wheels are left out).")
             return
     if mame_exe:
-        merged = MameGroup(exe=Path(mame_exe), emulators=[Path(mame_exe).name])
+        own = {g.params for g in groups}
+        merged = MameGroup(exe=Path(mame_exe), emulators=[Path(mame_exe).name],
+                           params=own.pop() if len(own) == 1 else "")
         for g in groups:
             for k, value in g.games.items():
                 merged.games.setdefault(k, value)
@@ -2573,12 +2580,15 @@ def mame_inputs_cmd(games, wheels, mame_exe, rompaths, panel_keys, players, show
         names = sorted(group.games.values(), key=lambda v: v[0].lower())
         console.print(Panel(f" {escape(str(exe))} ({escape(', '.join(group.emulators))}) ",
                             style="bold blue"))
+        if group.params:
+            console.print(f"  [dim]The wheels' own MAME options (RocketLauncher's MAME module): "
+                          f"{escape(group.params)}[/dim]")
         if not exe.is_file():
             console.print(f"  [red]✗[/red] {escape(str(exe))} not found: {len(names)} game(s) not read")
             failed += len(names)
             continue
         panel = panel_override or panel_from_input_map(config.ledblinky_dir, exe.parent, exe.name,
-                                                       players or 0)
+                                                       players or 0, group.params)
         if panel is not None:
             panel_known = True
             console.print(f"  [dim]Panel keys: {escape(panel.source)}[/dim]")
@@ -2587,7 +2597,8 @@ def mame_inputs_cmd(games, wheels, mame_exe, rompaths, panel_keys, players, show
                           "only keys two controls share are checked.")
         try:
             with MameRunner(exe, list(rompaths) + group.rompaths,
-                            Path(work_dir) if work_dir else None, timeout, keep_work_dir) as runner:
+                            Path(work_dir) if work_dir else None, timeout, keep_work_dir,
+                            params=group.params) as runner:
                 if keep_work_dir:
                     console.print(f"  [dim]Working folder: {escape(str(runner.work))}[/dim]")
                 for name, on in names:
