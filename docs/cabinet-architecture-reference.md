@@ -79,6 +79,10 @@ Check the effective selection, not just the global entry. `audit` uses
 RocketLauncher ROM paths where configured; `check-archive-ext` compares archive
 contents with effective allowed extensions.
 
+A game on several discs can be one wheel entry. RocketLauncher's Pause menu
+(Change Disc) runs the module's disc step, and some emulators change discs from a
+playlist: [multi-disc games](multi-disc-games.md).
+
 ### PCLauncher
 
 PCLauncher ROM placeholders use `Rom_Extension=ini`. Distinguish:
@@ -134,7 +138,7 @@ These are manual integration checks, not promises that migration rewrites them.
 | Phoenix Jaguar | The configured XML library's `<Dump>` paths and cartridge selection can remain stale even when RocketLauncher passes the new ROM path. BIOS paths are separate. |
 | RetroArch | Many wheels can share one RetroArch, and each can still move on its own through its `Emulators.ini` section and `Modules\RetroArch\<wheel>.ini`. Moving wheels from a 1.7-era RetroArch to a current one changes hotkeys, picture position, save folders and core options: [moving to a current RetroArch](#moving-retroarch-wheels-to-a-current-retroarch). MSU-1 (SNES CD) packs need renaming: [MSU-1 packs](#msu-1-snes-cd-packs). |
 | ScummVM | The module reads `scummvm.ini` from `CustomConfig` (module INI, relative to the RocketLauncher folder), else from `%APPDATA%\ScummVM\`; a list kept beside the exe (a portable setup) is read only through `CustomConfig`. Per-game `path=` values inside it survive a ROM drive change; update deliberately. `doctor` checks both. |
-| SSF (Saturn) | Once a game has run, its own `Setting\Saturn\<product code>_<title>.ini` wins over `SSF.ini`, keys included: [SSF per-game settings](#ssf-per-game-settings). Discs come through the virtual drive. |
+| SSF (Saturn) | Once a game has run, its own `Setting\Saturn\<product code>_<title>.ini` wins over `SSF.ini`, keys included: [SSF per-game settings](#ssf-per-game-settings). Discs come through the virtual drive. Change Disc in the Pause menu closes SSF in full screen: [Saturn discs](multi-disc-games.md#sega-saturn-on-ssf). |
 | Virtual-drive systems | Reinstall the correct drive type and update `Virtual_Drive_Path`/drive letter; changing the ROM root alone is insufficient. If DAEMON Tools refuses every mount after an emulator was closed by force: [a stuck virtual drive](troubleshooting.md#library-and-launch-routing). |
 | Other emulators | Inspect internal ROM/save paths, module INIs, framefiles and per-game overrides after a move. |
 
