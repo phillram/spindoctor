@@ -18,7 +18,8 @@ while that idle mode runs:
   (it waits for the next one).
 
 "As the video ends" is ``EndMarginMs`` before its end, from the length in the
-``.mp4`` file: HyperSpin spins as soon as a video ends and swallows keys
+video file (the ``.flv`` when there is an ``.mp4`` too, as HyperSpin plays
+it): HyperSpin spins as soon as a video ends and swallows keys
 mid-spin.  The minutes are checked against "now + this video's length".
 With no length (a file it can't read), or when the video ends sooner than
 its file says (a spin starts first), it changes right after the next spin
@@ -1127,13 +1128,13 @@ class Tour:
         """What tells *item*'s video file from another: its size and a hash of
         its first and last :data:`SAMPLE` bytes (copies of one clip match;
         two different videos of one size don't).  ``None`` when there is no
-        readable ``.mp4`` / ``.flv`` (the ``.mp4`` first, as HyperSpin plays)."""
+        readable ``.flv`` / ``.mp4`` (the ``.flv`` first, as HyperSpin plays)."""
         if not item or "�" in item or re.search(r'[\\/:*?"<>|]', item):
             return None
         folder = self.video_folder(wheel)
         if folder is None:
             return None
-        for path in (folder / f"{item}.mp4", folder / f"{item}.flv"):
+        for path in (folder / f"{item}.flv", folder / f"{item}.mp4"):
             try:
                 with open(path, "rb") as fh:
                     size = os.fstat(fh.fileno()).st_size
@@ -1549,21 +1550,23 @@ class Tour:
         return (folder / f"{item}.mp4").is_file() or (folder / f"{item}.flv").is_file()
 
     def video_seconds(self, wheel: str, item: str) -> float:
-        """Seconds of *item*'s video in *wheel*, read from its ``.mp4`` (first)
-        or ``.flv``, as HyperSpin plays both; 0 when unknown (no video, a
-        still, a file that can't be read)."""
+        """Seconds of *item*'s video in *wheel*, read from its ``.flv`` (first:
+        HyperSpin plays it when there are both) or ``.mp4``; 0 when unknown
+        (no video, a still, a file that can't be read)."""
         if not item or re.search(r'[\\/:*?"<>|]', item):
             return 0.0
         folder = self.video_folder(wheel)
         if folder is None:
             return 0.0
         mp4, flv = folder / f"{item}.mp4", folder / f"{item}.flv"
-        if mp4.is_file():
+        if flv.is_file():
+            seconds = flv_seconds(flv)
+        elif mp4.is_file():
             from .introvideo import video_duration_seconds
 
             seconds = video_duration_seconds(mp4)
         else:
-            seconds = flv_seconds(flv) if flv.is_file() else None
+            seconds = None
         # Over 10 hours is a damaged header, not a HyperSpin video.
         return round(seconds, 1) if seconds and 0 < seconds < 36_000 else 0.0
 
