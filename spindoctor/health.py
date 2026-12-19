@@ -3096,8 +3096,9 @@ def check_hyperspin_roms_only(config: Config) -> Check:
     return parent
 
 
-# Files HyperSpin plays as a game's video (a .png in the video folder is a still).
-_HS_VIDEO_EXTS = (".mp4", ".flv")
+# Files HyperSpin plays as a game's video, in the order it picks one: a game
+# with both plays its .flv (a .png in the video folder is a still).
+_HS_VIDEO_EXTS = (".flv", ".mp4")
 
 
 def _hs_video_path(hs_dir: Path, system: str) -> str:
@@ -3752,9 +3753,10 @@ _THEME_SLIGHT_OFF = 5
 # own shape on the canvas, which the screen then stretches.  Other values
 # (vertical, false, ...) weren't seen, so those boxes aren't judged.
 _THEME_FILL_ASPECTS = ("both", "none", "horizontal")
-# What HyperSpin plays from a Video folder, best first: a game with no video
-# shows its .png still in the same box.
-_THEME_CLIP_EXTS = (".mp4", ".flv", ".png")
+# What HyperSpin plays from a Video folder, in the order it picks one: a game
+# with both videos plays its .flv, and one with no video shows its .png still
+# in the same box.
+_THEME_CLIP_EXTS = (".flv", ".mp4", ".png")
 # A picture at a TV's or monitor's own low-resolution pixel grid, as emulator
 # snaps and screenshots store it (a 304x224 arcade snap, a 320x200 computer
 # screen), was drawn for a 4:3 screen (3:4 for a vertical game), so that is
@@ -3885,7 +3887,7 @@ def _hs_video_folder(config: Config, system: str) -> Path:
 
 def _hs_game_videos(folder: Path) -> "dict[str, str]":
     """``{game name.lower(): file name}`` of what HyperSpin plays for each
-    game from *folder*: its video (an ``.mp4`` before an ``.flv``), else its
+    game from *folder*: its video (an ``.flv`` before an ``.mp4``), else its
     ``.png`` still; {} if the folder can't be listed."""
     found: "dict[str, str]" = {}
     try:
@@ -4416,6 +4418,14 @@ def check_theme_video_shape(config: Config) -> Check:
     return parent
 
 
+def _unplayed_note(scan) -> str:
+    """The end of a video check's detail for the videos *scan* left out,
+    each beside an ``.flv`` of its name that HyperSpin plays instead; ""
+    when none."""
+    n = len(scan.unplayed)
+    return f"; {n:,} left out, as HyperSpin plays the .flv of the same name" if n else ""
+
+
 def check_black_videos(config: Config) -> Check:
     """Videos HyperSpin shows black while their sound plays.
 
@@ -4424,8 +4434,9 @@ def check_black_videos(config: Config) -> Check:
     set it; :mod:`spindoctor.videoflags`).  Every ``Media\\<wheel>\\Video``
     folder, the Main Menu's too, is read (a few header bytes per MP4 / M4V /
     MOV / FLV, no ffmpeg): a WARN per wheel with such videos, naming up to
-    three.  ``check-videos --apply`` clears the flag without re-encoding.
-    Diagnosis only.
+    three.  A video beside an ``.flv`` of its name is left out (counted):
+    HyperSpin plays the ``.flv``.  ``check-videos --apply`` clears the flag
+    without re-encoding.  Diagnosis only.
     """
     from .videoflags import find_black_videos, video_folders
 
@@ -4436,14 +4447,15 @@ def check_black_videos(config: Config) -> Check:
     if not scan.black:
         return Check(name=name, status=Status.OK,
                      detail=(f"{scan.read:,} video{'s' if scan.read != 1 else ''} read, none with the H.264 "
-                             "flag HyperSpin shows black"))
+                             f"flag HyperSpin shows black{_unplayed_note(scan)}"))
     by_wheel: dict[str, list[str]] = {}
     for video in scan.black:
         by_wheel.setdefault(video.system, []).append(video.path.name)
     n = len(scan.black)
     parent = Check(name=name, status=Status.WARN,
                    detail=(f"{n} of {scan.read:,} videos play black in HyperSpin, sound only (their H.264 "
-                           f"header sets constraint_set5), on {len(by_wheel)} wheel{'s' if len(by_wheel) != 1 else ''}"),
+                           f"header sets constraint_set5), on {len(by_wheel)} wheel{'s' if len(by_wheel) != 1 else ''}"
+                           f"{_unplayed_note(scan)}"),
                    fix="spindoctor check-videos --all --apply")
     for system, files in by_wheel.items():
         more = f" and {len(files) - 3} more" if len(files) > 3 else ""
@@ -4462,8 +4474,10 @@ def check_silent_videos(config: Config) -> Check:
     ``fetch-media``'s own conversion does.  Every ``Media\\<wheel>\\Video``
     folder, the Main Menu's too, is read (the first sound track's codec,
     from the MP4 / M4V / MOV headers, no ffmpeg): a WARN per wheel with such
-    videos, with their codecs, naming up to three.  ``check-videos --apply``
-    converts the sound to AAC, the picture copied.  Diagnosis only.
+    videos, with their codecs, naming up to three.  A video beside an
+    ``.flv`` of its name is left out (counted): HyperSpin plays the ``.flv``.
+    ``check-videos --apply`` converts the sound to AAC, the picture copied.
+    Diagnosis only.
     """
     from .videoflags import find_videos, video_folders
 
@@ -4474,12 +4488,12 @@ def check_silent_videos(config: Config) -> Check:
     if not scan.silent:
         return Check(name=name, status=Status.OK,
                      detail=(f"{scan.read:,} video{'s' if scan.read != 1 else ''} read, none with sound "
-                             "HyperSpin can't play"))
+                             f"HyperSpin can't play{_unplayed_note(scan)}"))
     wheels = scan.silent_by_wheel()
     n = len(scan.silent)
     parent = Check(name=name, status=Status.WARN,
                    detail=(f"{n} of {scan.read:,} videos play silent in HyperSpin (their sound isn't AAC), "
-                           f"on {len(wheels)} wheel{'s' if len(wheels) != 1 else ''}"),
+                           f"on {len(wheels)} wheel{'s' if len(wheels) != 1 else ''}{_unplayed_note(scan)}"),
                    fix="spindoctor check-videos --all --apply")
     for system, videos in wheels.items():
         codecs: dict[str, int] = {}

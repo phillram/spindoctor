@@ -8190,10 +8190,12 @@ def check_videos(system, all_systems, apply_changes, undo):
     HyperSpin's player shows an H.264 video black, with its sound, when its
     header sets constraint_set5, a flag that was reserved in older H.264
     (some scraped videos set it). It plays an MP4 whose sound isn't AAC
-    (MP3, AC-3 ...) silent. Finding them needs no ffmpeg. --apply fixes
-    them with ffmpeg: it clears the flag with the h264_metadata filter and
-    converts the sound to AAC (128 kb/s); the picture is copied, never
-    re-encoded. Each original is kept, and --undo --apply puts them back.
+    (MP3, AC-3 ...) silent. A video beside an .flv of its name is left out
+    and named, as HyperSpin plays the .flv. Finding them needs no ffmpeg.
+    --apply fixes them with ffmpeg: it clears the flag with the
+    h264_metadata filter and converts the sound to AAC (128 kb/s); the
+    picture is copied, never re-encoded. Each original is kept, and
+    --undo --apply puts them back.
     fetch-media, media-add, media-scan --apply and generate-media put-in
     clear the flag in the videos they bring in; fetch-media converts the
     sound of the videos it downloads.
@@ -8258,6 +8260,11 @@ def check_videos(system, all_systems, apply_changes, undo):
         console.print(f"  {escape(wheel)}: {len(videos)}")
         for video in videos:
             console.print(f"    {escape(video.path.name)} ({escape(video.codec)})")
+    if scan.unplayed:
+        console.print(f"{len(scan.unplayed)} video(s) not checked: HyperSpin plays the .flv of the same name "
+                      "instead.")
+        for video in scan.unplayed:
+            console.print(f"  {escape(video.system)} > {escape(video.path.name)}")
     if not (black or silent):
         return
     if not apply_changes:
