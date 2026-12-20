@@ -13231,17 +13231,12 @@ def ledblinky_profiles(apply_changes, no_backup, verbose):
 
 def _sync_ledblinky_collection(config, target_system: str, apply_changes: bool) -> None:
     """Refresh LEDBlinky profiles for a rebuilt collection wheel (best effort)."""
-    if not (config.ledblinky_dir and config.rocketlauncher_dir):
+    from ._wheels import refresh_ledblinky_profiles
+    outcome = refresh_ledblinky_profiles(config, target_system, dry_run=not apply_changes)
+    if outcome is None:
         return
-    from . import ledblinky_profiles as lp
-    try:
-        result = lp.sync_collection(config, target_system, dry_run=not apply_changes)
-    except (OSError, ValueError) as exc:
-        console.print(f"[yellow]WARNING:[/yellow] LEDBlinky profiles not refreshed: {exc}")
-        return
-    n = result.groups_written
-    verb = "would refresh" if result.dry_run else "refreshed"
-    console.print(f"LEDBlinky: {verb} {n} profile(s) for [cyan]{target_system}[/cyan].")
+    ok, message = outcome
+    console.print(escape(message) if ok else f"[yellow]WARNING:[/yellow] {escape(message)}")
 
 
 @ledblinky_group.command("fill-defaults")
