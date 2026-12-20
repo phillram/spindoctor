@@ -29,7 +29,8 @@ CLI examples use `spindoctor` (pip); Windows binaries use `spindoctor-cli`.
 | Run Nokia N-Gage and N-Gage 2.0 games | [EKA2L1](nokia-ngage.md) |
 | Run PlayStation 2 games | [PCSX2 2.x](playstation-2.md) |
 | Run Atari Jaguar games | [BigPEmu](atari-jaguar.md) |
-| Run Sega Dreamcast, Naomi and Atomiswave games | [Flycast](sega-dreamcast-naomi.md) |
+| Run Sega Dreamcast, Naomi and Atomiswave games | [Flycast](sega-dreamcast-naomi.md), [Demul](sega-dreamcast-naomi.md#naomi-and-atomiswave-in-demul) |
+| Set up arcade wheels (a MAME wheel of its own, Model 2, Supermodel, ZiNc, Daphne) | [Arcade emulators](cabinet-architecture-reference.md#arcade-emulators) |
 | Run PlayStation Vita games | [Vita3K](playstation-vita.md) |
 | Run original Nintendo 64DD disks | [Project64's 64DD build](nintendo-64dd.md) |
 | Run home-computer games from a panel (Apple II, SAM Coupe, Commodore 64, Camputers Lynx, Sharp X68000) | [Home-computer wheels](computer-wheels.md) |

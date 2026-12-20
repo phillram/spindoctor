@@ -7,7 +7,8 @@ Flycast 2.7 on Windows 10: check again after an upgrade, on a copy first.
 RocketLauncher has no stock Flycast module. Its NullDC, Redream and Demul modules don't
 fit: Flycast takes the game on its command line and has no options window to drive, so a
 short module is enough: see [Starting games from RocketLauncher](#starting-games-from-rocketlauncher).
-Sega Hikaru games don't run in Flycast; see [Hikaru in Demul](#hikaru-in-demul).
+Sega Hikaru games don't run in Flycast; see [Hikaru in Demul](#hikaru-in-demul). For games
+that stay on Demul, see [Naomi and Atomiswave in Demul](#naomi-and-atomiswave-in-demul).
 
 ## Settings
 
@@ -140,6 +141,47 @@ looks in the game's zip by CRC, then in its parent zip in the same folder, then 
   Flycast reads `data\<product number>_vmu_save_A1.bin`: rename each game's file.
 - **Demul's per-game control styles** (button orders, driving layouts) become per-game key
   files.
+
+## Naomi and Atomiswave in Demul
+
+RocketLauncher has a module for each of two Demul builds: 0.5.7 (`Demul (v0.5.7).ahk`) and
+0.7a (`Demul (v0.7).ahk`). They can run side by side, each from
+its own folder with its own `Demul.ini`. Demul 0.7a knows more Naomi and Atomiswave sets
+than 0.5.7 and reads MAME's GD-ROM disc images (`.chd`); 0.5.7 does neither.
+
+### Demul 0.7a
+
+The module starts a game with `-run=<system> -rom=<set>`.
+
+- **Naomi 2 games run with `-run=naomi`.** Demul 0.7a (build 221215) quits at once on
+  `-run=naomi2`, so nothing shows. The module takes the switch from the wheel's name, and
+  for a wheel named `Sega Naomi 2` it passes `naomi2`: keep Naomi 2 games on the
+  `Sega Naomi` wheel, or change that entry in the module's system list (`mType`) to
+  `naomi`.
+- **It wants MAME's BIOS zips.** It looks for the files inside `naomi.zip` and `awbios.zip`
+  by MAME's names. Older Demul-style BIOS zips, which 0.5.7 still needs, use other names,
+  and 0.7a stops at a "Load File" box: "Unable to find 'epr-21578h.ic27' in romset 'naomi'",
+  or "'bios0.ic23' in romset 'awbios'". Put the folder with MAME's BIOS zips first among
+  the ROM folders in 0.7a's own `Demul.ini` (`roms0`, `roms1`, … and `romsPathsCount`
+  under `[files]`), ahead of a folder that keeps the old zips for 0.5.7. The module adds
+  the game's own folder at the end of that list when it isn't there.
+- To read such a box, start `demul.exe` with the same `-run` and `-rom` outside
+  RocketLauncher.
+
+### The small window in Demul 0.5.7
+
+For its windowed full screen (`GlobalMax=true`, or a game's `Max=true`, in
+`Demul (v0.5.7).ini`) the 0.5.7 module maximises Demul's window, then writes a window size
+it never works out: a blank one. With the gpuDXv3 plugin the blank goes into `wWidth` and
+`wHeight`, and Naomi and Atomiswave games play in a small window at the top left of the
+screen.
+
+- Set `GlobalPlugin=gpuDX11` under `[Settings]` in that INI. The DX11 plugin draws into the
+  maximised window: the game shows 4:3, centred, at about 91 % of the screen's height (the
+  rest is the plugin's own margin).
+- True full screen (`Max=fullscreen`) and a fixed window size squeezed the picture or
+  crashed instead.
+- A game that draws wrongly with DX11 can keep `Plugin=gpuDXv3` in its own section.
 
 ## Hikaru in Demul
 
