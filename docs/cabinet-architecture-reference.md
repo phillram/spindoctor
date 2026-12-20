@@ -136,7 +136,7 @@ These are manual integration checks, not promises that migration rewrites them.
 | ALG Singe | `SingePathUpdate`/`ForcePathUpdate` can perform a one-time path rewrite; inspect both loaded scripts and their `dofile` dependencies, then disable forced rewriting. Preserve writable game configs/high scores. |
 | Dolphin | Use a module compatible with the installed wx/Qt generation. Verify actual window title/class, fullscreen and focus. RVZ is already compressed and must be permitted in effective `Rom_Extension`. |
 | Phoenix Jaguar | The configured XML library's `<Dump>` paths and cartridge selection can remain stale even when RocketLauncher passes the new ROM path. BIOS paths are separate. |
-| RetroArch | Many wheels can share one RetroArch, and each can still move on its own through its `Emulators.ini` section and `Modules\RetroArch\<wheel>.ini`. Moving wheels from a 1.7-era RetroArch to a current one changes hotkeys, picture position, save folders and core options: [moving to a current RetroArch](#moving-retroarch-wheels-to-a-current-retroarch). MSU-1 (SNES CD) packs need renaming: [MSU-1 packs](#msu-1-snes-cd-packs). |
+| RetroArch | Many wheels can share one RetroArch, and each can still move on its own through its `Emulators.ini` section and `Modules\RetroArch\<wheel>.ini`. Moving wheels from a 1.7-era RetroArch to a current one changes hotkeys, picture position, save folders and core options: [moving to a current RetroArch](#moving-retroarch-wheels-to-a-current-retroarch). MSU-1 (SNES CD) packs need renaming: [MSU-1 packs](#msu-1-snes-cd-packs). The module's Pause-menu state keys, its core options and `.chd` for the NEC CD systems: [the RetroArch module](#rocketlaunchers-retroarch-module); options for one wheel or game: [per-wheel options](#options-for-one-wheel-or-one-game). |
 | ScummVM | The module reads `scummvm.ini` from `CustomConfig` (module INI, relative to the RocketLauncher folder), else from `%APPDATA%\ScummVM\`; a list kept beside the exe (a portable setup) is read only through `CustomConfig`. Per-game `path=` values inside it survive a ROM drive change; update deliberately. `doctor` checks both. |
 | SSF (Saturn) | Once a game has run, its own `Setting\Saturn\<product code>_<title>.ini` wins over `SSF.ini`, keys included: [SSF per-game settings](#ssf-per-game-settings). Discs come through the virtual drive. Change Disc in the Pause menu closes SSF in full screen: [Saturn discs](multi-disc-games.md#sega-saturn-on-ssf). |
 | Virtual-drive systems | Reinstall the correct drive type and update `Virtual_Drive_Path`/drive letter; changing the ROM root alone is insufficient. If DAEMON Tools refuses every mount after an emulator was closed by force: [a stuck virtual drive](troubleshooting.md#library-and-launch-routing). |
@@ -292,6 +292,76 @@ input_player1_btn_r3 = "-1"
 - **A game made for the 6-button pad** can start in that mode instead:
   `pce_fast_default_joypad_type_p1 = "6 Buttons"` (`sgx_default_joypad_type_p1` on
   SuperGrafx) in its own options file.
+
+#### RocketLauncher's RetroArch module
+
+RocketLauncher's `RetroArch.ahk` (2.4.3, and 2.4.1 kept for one system on some
+setups) needs a few things set around it with a current RetroArch:
+
+- **Pause menu save states:** RocketLauncher's Pause menu saves and loads a state by
+  pressing the keys in the emulator's `Pause_Save_State_Keys` and
+  `Pause_Load_State_Keys` (`Emulators.ini`). On a real cabinet they are RetroArch's
+  default keys: F6 (state slot down) four times, F7 (slot up) once for each slot
+  after the first, then F2 (save state) or F4 (load state). Keep
+  `input_save_state = "f2"`, `input_load_state = "f4"`,
+  `input_state_slot_decrease = "f6"` and `input_state_slot_increase = "f7"` when the
+  other hotkeys go to `nul`. Older system configs there had save state on F3 and the
+  slots on F1 and F2, so the Pause menu's save did nothing on those wheels.
+- **Core options in the module INI do nothing:** the module reads a few core options
+  from its INI, per system or per game (`Handy_Rotation`, `Nestopia_*`, `Mupen_*`,
+  `PSX_*`). Version 2.4.1 writes them into `retroarch-core-options.cfg` (beside
+  `retroarch.exe`, or in the config folder), the one options file of older RetroArch
+  versions. A current RetroArch takes a core's options from its own `.opt` (see core
+  options above), and 2.4.3 doesn't name a file for them at all: `RocketLauncher.log`
+  shows `LoadProperties` and `SaveProperties` with an empty file name. Set such
+  options in the core's or the game's `.opt`. Values an older copy kept in its
+  `retroarch-core-options.cfg` don't move with a wheel either: copy each core's lines
+  into its `.opt`.
+- **`.chd` for PC Engine CD, TurboGrafx-CD and PC-FX:** Beetle PCE Fast and Beetle
+  PC-FX read `.chd`, but the module checks the game's extension for these systems
+  first and stops with "RetroArch only supports … games in ccd or cue format" for
+  any other. In `RetroArch.ahk`, the checks under `LibRetro_PCECD|LibRetro_TGCD` and
+  `LibRetro_PCFX` test `"\.ccd|\.cue"`; make both `"\.ccd|\.cue|\.chd"`, and add
+  `chd` to the emulator's `Rom_Extension`. Change the module before moving a
+  converted game's archive out of the ROM folder. A replaced or updated module loses
+  the change. `doctor`'s "Games unpacked at start" check suggests `.chd` for these
+  games: [unpacked at every start](troubleshooting.md#library-and-launch-routing).
+- **Another core for one game:** the module reads `LibRetro_Core` from the game's own
+  `[<game>]` section before the system's, so one game can run on another core of
+  its system. Try it when one game fails while the rest of its wheel starts, and
+  RetroArch's log says "Failed to load content". A Nestopia core from 2018, for one,
+  refused Famicom games on Konami's VRC mappers (iNES mappers 21, 23 and 25), most
+  of them fan translations; Mesen ran all of them.
+
+#### Options for one wheel or one game
+
+With `game_specific_options = "true"`, RetroArch takes a core's options from the
+first of these it finds: the game's own `config\<core name>\<content name>.opt`, its
+folder's `config\<core name>\<folder name>.opt`, and the core's
+`config\<core name>\<core name>.opt`. The folder file is named after the folder the
+game file is in, so it gives one wheel its own options when wheels share a core; it
+doesn't apply to a game RocketLauncher unpacks into its temp folder first. Like a
+game's own file, it replaces the core's file for every option: make it a full copy
+of the core's file with only the lines that differ changed, and copy a later change
+to the core's file into it too.
+
+- **Turned games (Atari Lynx):** the module's `Rotation` sets RetroArch's
+  `video_rotation`, which turns the picture only. The D-pad stays as it was, so the
+  stick moves a turned game a quarter turn off. The Handy core turns both:
+  `handy_rot = "90"` or `"270"` in the game's own `config\Handy\<game>.opt`, with
+  `Rotation=0` for that game in the module INI. Handy's `"Auto"` turns only games
+  whose file marks them as vertical, and some vertical games' files don't. On a real
+  cabinet, a Lynx wheel that turned every game with `Rotation=1` and back with a
+  `handy_rot` line in the old copy's `retroarch-core-options.cfg` showed all its
+  games sideways after the move to RetroArch 1.22.
+- **A US System Card for TurboGrafx-CD:** Beetle PCE Fast starts CD games on the
+  System Card its `pce_fast_cdbios` names: `"System Card 3"` by default, the
+  Japanese Super CD-ROM² card (`syscard3.pce`). So US TurboGrafx-CD games open on a
+  Japanese start screen, and Select there (often the panel's Coin) opens the card's
+  backup RAM menu, in Japanese too. For the TurboGrafx-CD wheel alone, add
+  `config\Beetle PCE Fast\<ROM folder name>.opt` with
+  `pce_fast_cdbios = "System Card 3 US"`, and put `syscard3u.pce` in `system\`.
+  Keep `syscard3.pce` there as well: the module checks for it.
 
 ## Input
 
