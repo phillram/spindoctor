@@ -164,3 +164,16 @@ Return
 - **Not carried over:** Phoenix's save states (BigPEmu can't load them) and its key
   setup. Bind the panel and pads again (see [Panel and pads](#panel-and-pads)).
 - Phoenix's game library and the `<Dump>` paths its module rewrites aren't needed any more.
+- **A second player while the games are still on Phoenix:** add a second `Joy` line to the
+  `<Input>` block in `<Platform-Jaguar>` of `phoenix.config.xml`. Each line is one
+  controller's keys, as Windows virtual-key codes (`vk38` is Up, `vk65` A), in this order: up,
+  down, left, right, C, B, A, Pause, Option, keypad 0–9, `*`, `#`. Phoenix 2.8 read the second
+  line as the second controller and kept both lines when it saved the file on exit;
+  RocketLauncher's Phoenix module rewrites the file at each start but leaves `<Input>` alone.
+
+  ```xml
+  <Input hide-cursor="false">
+      <Device name="Joy">vk38,vk40,vk37,vk39,vk67,vk66,vk65,vk82,vk83,vk48,vk68,vk69,vk70,vk52,vk53,vk54,vk55,vk56,vk57,vk86,vk87</Device>
+      <Device name="Joy">vk78,vk81,vk77,vk79,vk73,vk72,vk71,vk84,vk85,vk96,vk74,vk75,vk76,vk100,vk101,vk102,vk103,vk104,vk105,vk89,vk88</Device>
+  </Input>
+  ```
