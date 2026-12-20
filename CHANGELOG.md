@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **The Systems page's "Save order" can no longer run twice at once.** Each confirmed click started its own background save, even while the previous save, or another command, was still running, and each save reads Main Menu.xml, changes it and writes it back, so the one that finished last could silently undo the other's changes. A save now waits its turn: while one is writing, another click or a command from another page says SpinDoctor is busy, and it doesn't start while a command is running. Covered by `tests/test_gui.py`.
+
 ## [3.10.0] - 2026-12-17
 
 Cabinet diagnostics release. Adds `doctor` checks for AHK keymapper profiles that define a hotkey twice or match no wheel, game or emulator, and for Flash games on EZ Flasher without Flash's ActiveX, with steadier `test` black-screen and HyperSpin joystick-log handling and a new Nintendo 64DD guide.
