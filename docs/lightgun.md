@@ -30,18 +30,32 @@ The system must already have RocketLauncher settings:
 
 | System name contains | Default DemulShooter target |
 |---|---|
-| MAME | `mame` |
-| Naomi / Atomiswave / Dreamcast | `demul07a` |
-| Model 2 / Model 3 | `model2` / `supermodel` |
-| Flycast / Chihiro | `flycast` / `chihiro` |
-| Triforce / Lindbergh | `dolphin` / `lindbergh` |
+| Naomi / Atomiswave | `demul07a` |
+| Model 2 | `model2` |
+| Flycast | `flycast`, run by `DemulShooterX64.exe` beside `DemulShooter.exe` |
+| Chihiro / Lindbergh | `chihiro` / `lindbergh` |
+| Triforce | `dolphin5` |
 | Ringedge / Global VR | `ringedge2` / `globalvr` |
+| MAME / Model 3 / Dreamcast | none: no hook is written |
+
+DemulShooter accepts only its own target list and exits on any other
+`-target`. It has no MAME or Supermodel target: both emulators read every gun
+themselves through raw input. For guns that act as mice, MAME needs
+`lightgun 1`, `lightgun_device mouse` and `multimouse 1` in `mame.ini`, and
+`mapdevice` lines in a `ctrlr` file to bind each gun to a player; Supermodel
+needs `rawinput` and numbered mouse bindings (see Model 3 below). Its Demul and
+Flycast targets run Naomi and Atomiswave games, not Dreamcast ones: Flycast
+emulates the Dreamcast light gun itself (port device Light Gun, and Use Raw
+Input for two guns). For these systems `configure` says so and changes nothing,
+and `doctor` warns about a hook with `-target=mame`, `supermodel` or `dolphin`
+from older releases.
 
 Override with `--target`; optional `--extra-args` overrides defaults
 (`-noresize` when no other default is set). DemulShooter uses `-target=value`,
 not `-target value`; reconfigure hooks from releases that wrote the latter.
-No per-game `-rom=` is generated. For targets needing it, use RocketLauncher's
-own per-game DemulShooter support.
+No per-game `-rom=` is generated, and DemulShooter exits at start without one
+for every target except `dolphin5`. For those, use RocketLauncher's own
+per-game DemulShooter support.
 
 ## Auditing and reverting
 
