@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.11.0] - 2026-12-20
+
+Cabinet launch checks release. Adds `doctor` checks for RocketLauncher Pause menu items that do the wrong thing, `Games.ini` sections RocketLauncher never reads, missing RetroArch cores and factory hotkeys, unpacked games its clean-up can delete and ServoStiks switched twice, finds videos HyperSpin plays silent, and stops the GUI dropping unsaved game and Main Menu orders without asking.
+
 ### Added
 
 - **`doctor` "Pause menu" finds RocketLauncher Pause menu items that do the wrong thing: a Change Disc that does nothing, and Load State keys that save.** Pause offers Change Disc for a game whose name has `(Disc`, `(Disk`, `(Side` and the like (with those capitals) when it finds two or more such files with the started file's extension, and picking a disc runs the module's `MultiGame:` step. RocketLauncher adds an empty step to a module that has none, so the menu lists the discs and picking one does nothing, with no error: on a real cabinet picking Disk 2 of an Atari ST game on Hatari closed the menu and changed nothing, and the new check finds two more wheels there whose modules have no disc step. It warns per wheel when such a game's module has no `MultiGame:` label while its Change Disc item is on (`Pause_Enabled`, then `ChangeDisc_Menu_Enabled` and `Main_Menu_Items` in the wheel's `Pause.ini` or `Global Pause.ini`), naming the `Pause.ini` to switch it off in. Load State sends the emulator's `Pause_Load_State_Keys` from its section in the wheel's own `Emulators.ini`, else `Global Emulators.ini`; on a real cabinet Kat5200's section had its Shift save keys there too, so Load State saved over the slot. The check warns for each section a wheel's `Default_Emulator` or `Games.ini` uses where a load slot sends a save slot's keys, unless the module has its own `LoadStateSlot` steps (INFO when Pause's Load State is off there or only hidden wheels use it). [docs/troubleshooting.md](docs/troubleshooting.md#library-and-launch-routing) has both fixes. Covered by new `tests/test_doctor_pause_menu.py`.
@@ -2774,7 +2778,8 @@ First public release. SpinDoctor is a command-line librarian for [HyperSpin](htt
 - `fetch-media` theme / fade / sound coverage is sparse — these come from ScreenScraper only. For EmuMovies-style theme packs, drop the files into a folder and use `media-scan --apply`.
 - ScreenScraper free tier is rate-limited to 500 requests/day.
 
-[Unreleased]: https://github.com/phillram/spindoctor/compare/v3.10.0...HEAD
+[Unreleased]: https://github.com/phillram/spindoctor/compare/v3.11.0...HEAD
+[3.11.0]: https://github.com/phillram/spindoctor/compare/v3.10.0...v3.11.0
 [3.10.0]: https://github.com/phillram/spindoctor/compare/v3.9.0...v3.10.0
 [3.9.0]: https://github.com/phillram/spindoctor/compare/v3.8.0...v3.9.0
 [3.8.0]: https://github.com/phillram/spindoctor/compare/v3.7.0...v3.8.0
