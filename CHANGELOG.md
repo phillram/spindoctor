@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **File > Exit closes SpinDoctor the same way as the window's close button.** It destroyed the window directly, so it skipped saving the window size, position and last page, and a running command (an audit, a migration, a launch test) was left running with no window. Exit now stops a running command, gives a launch test time to put the play statistics back, and saves the window state first. Covered by `tests/test_gui.py`.
+
 ## [3.10.0] - 2026-12-17
 
 Cabinet diagnostics release. Adds `doctor` checks for AHK keymapper profiles that define a hotkey twice or match no wheel, game or emulator, and for Flash games on EZ Flasher without Flash's ActiveX, with steadier `test` black-screen and HyperSpin joystick-log handling and a new Nintendo 64DD guide.

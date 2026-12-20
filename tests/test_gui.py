@@ -5119,3 +5119,29 @@ def test_secondary_text_has_readable_contrast(background):
 def test_diagnostics_summary_does_not_promise_no_disk_writes():
     assert "Reports and caches" in gui._PAGE_SUMMARIES["Diagnostics"]
     assert "Nothing on this page changes files" not in gui._PAGE_SUMMARIES["Diagnostics"]
+
+def test_file_exit_closes_like_the_window_close_button(monkeypatch):
+    """File > Exit saves window state and stops a running worker, like the X button."""
+    app, tk = _build_gui_for_test(monkeypatch)
+    saved, stopped = Mock(), Mock()
+    monkeypatch.setattr(app, "_save_gui_state", saved)
+    monkeypatch.setattr(gui, "stop_worker", stopped)
+    proc = Mock()
+    proc.poll.return_value = None
+    app._proc = proc
+    file_menu = app.root.nametowidget(app.root.cget("menu")).nametowidget(
+        app.root.nametowidget(app.root.cget("menu")).entrycget("File", "menu"))
+    exit_index = next(i for i in range(file_menu.index("end") + 1)
+                      if file_menu.type(i) == "command" and file_menu.entrycget(i, "label") == "Exit")
+    try:
+        file_menu.invoke(exit_index)
+        saved.assert_called_once_with()
+        stopped.assert_called_once_with(proc, timeout=3.0)
+        with pytest.raises(tk.TclError):
+            app.root.winfo_exists()
+    finally:
+        app._proc = None
+        try:
+            app.root.destroy()
+        except tk.TclError:
+            pass
