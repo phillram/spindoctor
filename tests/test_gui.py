@@ -5186,3 +5186,27 @@ def test_a_second_window_does_not_scale_tk_twice(monkeypatch):
             app.root.destroy()
     assert scalings[0] == scalings[1] == scalings[2]
     assert sizes[0] == sizes[1] == sizes[2]
+
+
+def test_diagnostics_preview_asks_for_a_folder_and_sends_it(monkeypatch, tmp_path):
+    from spindoctor.cli import cli
+    app = object.__new__(gui._SpinDoctorGUI)
+    monkeypatch.setattr(gui, "load_config", lambda: SimpleNamespace(output_dir=str(tmp_path)))
+    app.filedialog = Mock()
+    app._run_cli = Mock()
+    done = Mock()
+
+    app.filedialog.askdirectory.return_value = ""
+    app._run_preview(done)
+    app._run_cli.assert_not_called()                     # cancelled: nothing runs
+
+    out = tmp_path / "Preview"
+    app.filedialog.askdirectory.return_value = str(out)
+    app._run_preview(done)
+    assert app.filedialog.askdirectory.call_args.kwargs["initialdir"] == str(tmp_path)
+    program, args = app._run_cli.call_args.args
+    assert program == "spindoctor"
+    assert args == ["preview", "--all", "--output-dir", str(out), "--open"]
+    assert app._run_cli.call_args.kwargs["on_complete"] is done
+    preview = cli.get_command(None, "preview")
+    preview.make_context("preview", list(args[1:]))      # raises if a required option is missing
