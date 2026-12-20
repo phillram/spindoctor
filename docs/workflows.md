@@ -69,6 +69,55 @@ Play statistics of "Every game except these", with the games' names.
    [generate](generate-media.md) what can't be fetched.
 5. Refresh custom wheels and test representative games.
 
+## Checking disc games
+
+`check-discs --all` (or `--system <System>`) reads each wheel's game folders:
+its RocketLauncher `Rom_Path` folders, else `<roms_dir>\<System>`. A folder other
+wheels share is read only for the wheel it is named after. It changes nothing.
+
+| Finding | What it means |
+|---|---|
+| FAIL `sheet-missing-file` | A `.cue` `FILE` line or a `.gdi` track line names a file that isn't beside the sheet, often after the sheet or the file was renamed. The emulator can't open the disc, and chdman stops on the sheet. When one file there fits (the sheet's own name, or the same track number), the finding names it: correct the line. |
+| FAIL `sheet-track-count` | A `.gdi`'s first line gives another number of tracks than it lists. |
+| WARN `sheet-track-past-end` | A `.cue` track starts at or past the end of its `BINARY` file: the dump is cut short, and those tracks (often CD music) are missing. The game may still start; only a complete dump fixes it. |
+| WARN `sheet-unquoted-name` | A file name with spaces but no quotes. Tools that read the sheet word by word, chdman among them, take only its first word. |
+| WARN `sheet-name-case` | The file is there in another case. Windows finds it; a file system that tells case apart doesn't. |
+| FAIL `playlist-references-missing` | An `.m3u` line names a file that isn't there. |
+| WARN `missing-disc` | A folder has `Game (Disc 3)` but no `Game (Disc 2)`. |
+| INFO | Games the wheel lists once per disc, disk or side, with how to show each once (below). |
+
+Only sheets on disk are read: a sheet inside a `.zip`, `.7z` or `.rar` isn't.
+
+### One entry per game
+
+A wheel that lists `Game (Disc 1)` and `Game (Disc 2)` (or `(Disk 1 Side A)`,
+`(Side B)`) shows one game several times. `check-discs` names those games per
+wheel, and says when an `.m3u` there already plays the later discs. To show
+each game once:
+
+- **A playlist**, where the emulator takes `.m3u` files (DuckStation and
+  RetroArch's disc cores do): `Game (Disc 1).m3u` beside the discs lists their
+  file names, one per line, relative to the playlist (Genesis Plus GX didn't
+  start games whose playlist held full paths). Put `m3u` first in the
+  emulator's `Rom_Extension`, so RocketLauncher starts the playlist for the
+  entry `Game (Disc 1)`. Keep that entry, whose media and statistics stay,
+  and remove the others with `game remove`.
+- **The boot disc's entry**, elsewhere: keep `Game (Disc 1)` and change discs
+  from RocketLauncher's Pause menu, which lists the discs it finds by the
+  entry's name. The Pause menu must be on for the wheel, and the module needs
+  a disc-change step.
+
+Keep one entry per disc for games whose discs each start on their own
+(compilations, a second scenario): a running game can't switch to them.
+
+Plain `update-db` then doesn't put the later discs back. It leaves out each
+disc file that an `.m3u` in its folder plays as part of another game, and
+says how many. The playlist's boot disc stays a game: the file named like the
+playlist (`Game (Disc 1).chd` for `Game (Disc 1).m3u`), else the lowest disc,
+for a playlist the wheel doesn't start itself (a module that writes
+`Game.m3u` at each start). A `Game.m3u` the wheel starts (`m3u` in
+`Rom_Extension`) is the game's only entry. `--game` adds a named disc anyway.
+
 ## Filling game details from a list
 
 When no source knows a wheel's games (mods, homebrew, a wheel you built),

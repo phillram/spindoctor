@@ -19,7 +19,7 @@ def test_no_issues_for_complete_set(isolated_config, tmp_path):
     game = sys_dir / "FF VII"
     game.mkdir()
     for n in (1, 2, 3):
-        (game / f"FF VII (Disc {n}).cue").touch()
+        (game / f"FF VII (Disc {n}).chd").touch()
     cfg = _cfg(tmp_path / "roms")
 
     report = check_discs("ps1", cfg)
@@ -32,8 +32,8 @@ def test_missing_intermediate_disc_flagged(isolated_config, tmp_path):
     sys_dir.mkdir(parents=True)
     game = sys_dir / "FF VII"
     game.mkdir()
-    (game / "FF VII (Disc 1).cue").touch()
-    (game / "FF VII (Disc 3).cue").touch()
+    (game / "FF VII (Disc 1).chd").touch()
+    (game / "FF VII (Disc 3).chd").touch()
     cfg = _cfg(tmp_path / "roms")
 
     report = check_discs("ps1", cfg)
