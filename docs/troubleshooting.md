@@ -728,7 +728,14 @@ Check internal emulator paths, not only `Rom_Path`.
 - **Every launch slow:** check whether RL debug logging was left enabled.
 - **A game is unpacked again at every start:** RL keeps only the last ones, and only
   while their size still matches: [unpacked games](xbox.md#unpacked-games). `doctor`'s
-  "Games unpacked at start" lists the big ones, with the fix for each emulator.
+  "Games unpacked at start" lists the big ones, with the fix for each emulator. For a
+  wheel that keeps its games unpacked, it warns when RL's own clean-up can still delete
+  them: RL calls `7zCleanUp()` itself on a script error, and when a key interrupts the
+  fade-in during an unpack. RL puts its settings before the module's code, so
+  `sevenZGamesToKeep := ""` belongs above `StartModule()` in the module, and the wheel
+  needs `7z_Delete_Temp=false`. On a `Skipchecks=Rom Extension` wheel it also warns when
+  a kept game would start without its name: RL's `7z()` blanks it when it reuses a kept
+  folder, so the module should start kept games straight from their folder.
 - **Xbox games crawl:** one full CPU core and an idle GPU point to Cxbx-R's
   [core setting or build](xbox.md#one-cpu-core-is-full-and-the-game-crawls).
 - **An Azahar setting doesn't take:** its `\default` line still says `true`, so Azahar

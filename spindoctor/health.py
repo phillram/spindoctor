@@ -5627,7 +5627,8 @@ def _dosbox_saves(system: str, look: _RomLookup, mods: _DosboxModules, module: P
         detail = (f"DOS games save inside their own folder, but {what}: 7z_Games_to_Keep={keep} "
                   f"under [7z] in {general} (for every system; it overrides 7z_Delete_Temp)")
         fix = (f"Set 7z_Delete_Temp=false under [7z] in {own}, and (since 7z_Games_to_Keep is for every "
-               f"system) set sevenZGamesToKeep := \"\" in {module.name} before it calls 7zCleanUp")
+               f"system) set sevenZGamesToKeep := \"\" above StartModule() in {module.name}, so it also covers "
+               "RocketLauncher's own clean-up after an error")
     elif delete:
         detail = ("DOS games save inside their own folder, but RocketLauncher deletes each game's "
                   "unpacked folder when it closes (7z_Delete_Temp=true)")
@@ -6193,6 +6194,7 @@ class _UnpackGroup:
     code: str
     games: list[_UnpackGame] = field(default_factory=list)
     keep: bool = False  # its emulator starts whole game folders (_UNPACK_KEEP_EMULATORS)
+    names: set[str] = field(default_factory=set)  # lower-cased romName of every game it unpacks, big or small
 
 
 class _UnpackLook:
@@ -6305,6 +6307,31 @@ class _UnpackLook:
             folder = folder / system
         return folder
 
+    def cleanup_folders(self, system: str) -> tuple[Optional[Path], int]:
+        """``(folder, how many)``: the unpacked folders ``7zCleanUp()`` sorts by
+        age for *system* when ``sevenZGamesToKeep`` is a number, deleting all
+        but that many of the newest (``Lib\\7z.ahk``).  They are the subfolders
+        of ``7z_Extract_Path``; with ``7z_Attach_System_Name=true``, those of its
+        ``<System>`` folder (``7z_Delete_per_System=true`` in
+        ``Settings\\RocketLauncher.ini``) or of every system folder in it."""
+        rl = self.look
+        raw = rl.rl_setting(system, "7z", "7z_extract_path", "").strip().strip('"')
+        root = _resolve_rom_path(raw, rl.rl_dir) if raw else None
+        if root is None:
+            return None, 0
+
+        def subfolders(folder: Path) -> list[str]:
+            listed = rl.listing(folder)
+            return list(listed[1].values()) if listed is not None else []
+
+        if rl.rl_setting(system, "7z", "7z_attach_system_name", "false").lower() != "true":
+            return root, len(subfolders(root))
+        per_system = rl._rl_ini(rl.settings_dir / "RocketLauncher.ini").get("7z", {}).get(
+            "7z_delete_per_system", "false")
+        if per_system.strip().lower() == "true":
+            return root / system, len(subfolders(root / system))
+        return root, sum(len(subfolders(root / sub)) for sub in subfolders(root))
+
 
 def _unpack_again(state: _UnpackLook, system: str, code: str) -> tuple[str, int]:
     """``(why, how many stay)``: why RocketLauncher unpacks *system*'s games again
@@ -6367,11 +6394,14 @@ def _unpack_keep_fix(group: _UnpackGroup, look: _UnpackLook, games: int) -> str:
     if not own_path or own_path.lower() == "use_global":
         steps.append("point 7z_Extract_Path at a folder of the wheel's own, on a drive with room for all of them")
     keep = look.games_to_keep()
+    module = group.module.name if group.module is not None else "the module"
     if keep.isdigit() and not re.search(r"(?m)^\s*sevenzgamestokeep\s*:?=", group.code):
-        module = group.module.name if group.module is not None else "the module"
-        steps.append(f"set sevenZGamesToKeep := \"\" in {module} before it calls 7zCleanUp(), as "
+        steps.append(f"set sevenZGamesToKeep := \"\" above StartModule() in {module}, as "
                      f"7z_Games_to_Keep={keep} in {rl.settings_dir / 'RocketLauncher.ini'} deletes all but "
-                     "the newest")
+                     "the newest, also when RocketLauncher cleans up after an error")
+    if _kept_name_lost(rl, src, group.code):
+        steps.append(f"start a kept game straight from its folder in {module} ({_KEPT_START_ITSELF}), as with "
+                     "Skipchecks=Rom Extension 7z() loses romName when it reuses a folder")
     text = f"Keep {'them' if games != 1 else 'it'} unpacked"
     if steps:
         where = f"under [7z] in {own}, " if steps[0].startswith(("set 7z_", "point")) else ""
@@ -6502,6 +6532,158 @@ def _unpack_group_check(wheel: str, group: _UnpackGroup, look: _UnpackLook) -> O
     return Check(name=name, status=status, detail=detail, fix=_unpack_fix(group, look, games)), n
 
 
+# ─── kept games RocketLauncher's own code can still lose ────────────────────
+#
+# A wheel that keeps its games unpacked (DOSBox, MUGEN, OpenBOR, Xbox, 3DS)
+# leaves out or skips the module's own 7zCleanUp(), but RocketLauncher's shared
+# code calls it too: ScriptError() in Lib\Shared.ahk on every error that ends a
+# start, and Lib\Fade.ahk when a key interrupts the fade-in while 7-Zip
+# unpacks.  With sevenZGamesToKeep a number (7z_Games_to_Keep) it deletes all
+# but that many of the newest folders in 7z_Extract_Path; blank, with
+# 7z_Delete_Temp=true, the folder of the game being started.  RocketLauncher
+# writes its settings above the module's code ("BuildScript - User Variables"
+# in RocketLauncher.log), so a module's own sevenZGamesToKeep := "" covers only
+# what runs after it, and above StartModule() it covers everything.
+
+_KEPT_ERROR = "a script error during a start (ScriptError() in Lib\\Shared.ahk)"
+_KEPT_FADE = "a key that interrupts the fade-in while 7-Zip unpacks (Fade_Interrupt_Key, in Lib\\Fade.ahk)"
+_KEPT_DELETED = "Kept games ("      # + "<emulator>)": the clean-up can delete them
+_KEPT_NAMES = "Kept game names ("   # + "<emulator>)": a reused folder loses the game's name
+# How a module starts a kept game itself, as the fix for a blank name.
+_KEPT_START_ITSELF = ("before 7z(), when the game's program is in its kept folder, point romPath at that folder "
+                      "and set romExtension to the program's extension, so 7z() sees no archive")
+
+
+def _kept_marks(code: str) -> tuple[Optional[int], Optional[int], Optional[int]]:
+    """Where the module's *code* (:func:`_ahk_code`) first sets
+    ``sevenZGamesToKeep`` blank, calls ``StartModule()`` and calls ``7z()``:
+    offsets, None for what it doesn't do."""
+    import re
+
+    guard = next((m.start() for m in re.finditer(r"(?m)^[ \t]*sevenzgamestokeep[ \t]*:?=[ \t]*(.*?)[ \t]*$", code)
+                  if not m.group(1).strip('"').strip()), None)
+    start = re.search(r"(?<![\w.])startmodule\s*\(\s*\)", code)
+    first = re.search(r"(?<![\w.])7z\s*\(", code)
+    return guard, start.start() if start else None, first.start() if first else None
+
+
+def _kept_name_lost(look: _RomLookup, src: _RomSource, code: str) -> bool:
+    """Whether a kept game would start without its name: *src*'s system has
+    ``Skipchecks=Rom Extension`` and the module (its *code*) uses ``romName``
+    after its first ``7z()`` call without starting a kept game itself first
+    (setting ``romExtension``, so ``7z()`` sees no archive).
+
+    When ``7z()`` reuses an unpacked folder whose size matches the archive's, it
+    sets the name to the file it found in the archive by ``Rom_Extension``,
+    blank when there is none; a fresh unpack keeps the name on such a wheel
+    (``Lib\\7z.ahk``), so the game starts the first time only."""
+    import re
+
+    if look.launch_settings(src.system)[0].strip().lower() != "rom extension":
+        return False
+    first = re.search(r"(?<![\w.])7z\s*\(", code)
+    if first is None or re.search(r"(?<![\w.])romextension\s*:=", code[:first.start()]):
+        return False
+    after = code.find("\n", first.end())
+    return after >= 0 and re.search(r"(?<![\w.])romname(?!\w)", code[after:]) is not None
+
+
+def _unpack_kept_checks(wheel: str, group: _UnpackGroup, look: _UnpackLook) -> list[Check]:
+    """Findings for *wheel*'s games on one emulator when they stay unpacked
+    after their first start: RocketLauncher's own clean-up can still delete
+    them (``Kept games``), or a kept game starts without its name (``Kept
+    game names``).  Empty when they are safe, or aren't kept.
+
+    Its games count as kept when the module's own clean-up leaves them (it
+    never calls ``7zCleanUp()``, or the settings make that delete nothing) and
+    the module sets ``sevenZGamesToKeep := ""`` or some are unpacked already,
+    or when more are unpacked than the clean-up keeps (the module skips it by
+    a setting).  ``7z_Games_to_Keep`` counts only when the folders it would
+    delete are there, and a module that sets ``sevenZGamesToKeep`` to a number
+    decides on its own."""
+    import re
+
+    src, rl = group.src, look.look
+    why, stay = _unpack_again(look, src.system, group.code)
+    guard, start, first = _kept_marks(group.code)
+    extract = look.extract_dir(src.system)
+    listed = rl.listing(extract) if extract is not None else None
+    kept = len(group.names & set(listed[1])) if listed is not None else 0
+    if not ((not why and (guard is not None or kept)) or kept > max(stay, 1)):
+        return []
+    name = src.emulator or "no emulator"
+    if src.system.lower() != wheel.lower():
+        name += f" ({src.system}'s settings)"
+    module = group.module.name if group.module is not None else "the module"
+    general = rl.settings_dir / "RocketLauncher.ini"
+    keep = look.games_to_keep()
+    delete = rl.rl_setting(src.system, "7z", "7z_delete_temp", "true").lower() == "true"
+    # A module that sets its own count of unpacked games decides on its own.
+    numbered = guard is None and re.search(r"(?m)^[ \t]*sevenzgamestokeep[ \t]*:?=", group.code) is not None
+    problems: list[str] = []
+    steps: list[str] = []
+    if not numbered and keep.isdigit() and (guard is None or (start is not None and guard > start)):
+        where, folders = look.cleanup_folders(src.system)
+        n = int(keep)
+        if folders > n:
+            newest = "newest" if n == 1 else f"{n} newest"
+            deleted = (f"all {folders} unpacked folders in {where}" if not n
+                       else f"all but the {newest} of the {folders} unpacked folders in {where}")
+            if guard is None:
+                problems.append(f"RocketLauncher's own code runs 7zCleanUp() on {_KEPT_ERROR} and on {_KEPT_FADE}, "
+                                f"whatever {module} does, and 7z_Games_to_Keep={n} in {general} makes it delete "
+                                f"{deleted}")
+                steps.append(f"put sevenZGamesToKeep := \"\" above StartModule() in {module}")
+            else:
+                paths = "a script error in StartModule() or before that line (ScriptError() in Lib\\Shared.ahk)"
+                if first is not None and guard > first:
+                    paths += f" or {_KEPT_FADE}"
+                problems.append(f"{module} sets sevenZGamesToKeep := \"\" only after StartModule(), so {paths} still "
+                                f"runs 7zCleanUp() with 7z_Games_to_Keep={n} in {general}, which deletes {deleted}")
+                steps.append(f"move sevenZGamesToKeep := \"\" in {module} above StartModule()")
+    if delete and not numbered and (guard is not None or not keep.isdigit()):
+        blank = f"{module}'s sevenZGamesToKeep" if guard is not None else "7z_Games_to_Keep"
+        problems.append(f"with {blank} blank and 7z_Delete_Temp=true, a script error after 7z() has unpacked or "
+                        "reused a game (ScriptError() in Lib\\Shared.ahk runs 7zCleanUp()) deletes that game's folder")
+    found: list[Check] = []
+    if problems:
+        if delete:
+            own = rl.settings_dir / src.system / "RocketLauncher.ini"
+            steps.append(f"set 7z_Delete_Temp=false under [7z] in {own}")
+        fix = "; ".join(steps)
+        fix = fix[:1].upper() + fix[1:]
+        if any(s.startswith(("put", "move")) for s in steps):
+            fix += (". RocketLauncher writes its settings above the module's code, so the module's line overrides "
+                    "7z_Games_to_Keep only from where it stands")
+        found.append(Check(name=f"{_KEPT_DELETED}{name})", status=Status.WARN, detail="; ".join(problems), fix=fix))
+    if _kept_name_lost(rl, src, group.code):
+        found.append(Check(
+            name=f"{_KEPT_NAMES}{name})", status=Status.WARN,
+            detail=("with Skipchecks=Rom Extension, 7z() keeps a game's name (romName) only when it unpacks the game: "
+                    "when it reuses a kept folder whose size matches the archive's, the name becomes that of the "
+                    "file it finds in the archive by Rom_Extension, blank when there is none (Lib\\7z.ahk). "
+                    f"{module} uses romName after 7z(), so from a kept game's second start it can look for the "
+                    "game under the wrong name and fail to start it"),
+            fix=(f"Start a kept game straight from its folder in {module}: {_KEPT_START_ITSELF}. 7z() then keeps "
+                 "the name, and skips the size check that unpacks a game again when its own log has made its "
+                 "folder smaller than the archive"),
+        ))
+    return found
+
+
+def _unpack_child_kind(child: Check) -> str:
+    """Which finding a wheel's node holds in *child*: ``"spare"`` (archives
+    never started), ``"deleted"`` / ``"names"`` (:func:`_unpack_kept_checks`)
+    or ``"slow"`` (big games unpacked at every start)."""
+    if child.name == "Archives never started":
+        return "spare"
+    if child.name.startswith(_KEPT_DELETED):
+        return "deleted"
+    if child.name.startswith(_KEPT_NAMES):
+        return "names"
+    return "slow"
+
+
 def _human_size(n: int) -> str:
     """Bytes as ``2.5 GB`` / ``300 MB``."""
     return f"{n / 1024 ** 3:.1f} GB" if n >= 1024 ** 3 else f"{n / 1024 ** 2:.0f} MB"
@@ -6563,6 +6745,7 @@ def _wheel_unpacking(system: str, look: _UnpackLook, databases_dir: Path) -> Opt
         if group is None:
             group = groups[key] = _UnpackGroup(src, module, look.code(module))
             group.keep = _unpack_emulator(group)[0]
+        group.names.add(picked.rom_name.lower())
         archive = picked.rom_dir / real
         packed = look.sizes(picked.rom_dir).get(real.lower(), 0)
         # A game folder's fix doesn't depend on what's inside, and a MUGEN build
@@ -6584,8 +6767,14 @@ def _wheel_unpacking(system: str, look: _UnpackLook, databases_dir: Path) -> Opt
         if found is not None:
             node.children.append(found[0])
             slow += found[1]
+        node.children.extend(_unpack_kept_checks(system, group, look))
     if slow:
         notes.append(f"{slow} big game{'s' if slow != 1 else ''} unpacked at every start")
+    kinds = {_unpack_child_kind(c) for c in node.children}
+    if "deleted" in kinds:
+        notes.append("RocketLauncher's own clean-up can delete its kept games")
+    if "names" in kinds:
+        notes.append("kept games can start without their name")
     if spares:
         found = sorted(spares.values(), key=lambda s: s[1].name.lower())
         total = sum(s[2] for s in found)
@@ -6637,8 +6826,19 @@ def check_unpack_at_start(config: Config) -> Check:
     ``7zCleanUp()`` by a setting) not at all.
 
     Archives beside a file of the same game that RocketLauncher starts first
-    (a ``.zip`` beside the ``.gz`` or ``.iso``) are never used: INFO.  Wheels
-    switched off on the Main Menu are capped at INFO.  Diagnosis only.
+    (a ``.zip`` beside the ``.gz`` or ``.iso``) are never used: INFO.
+
+    Games a wheel keeps unpacked can still be lost (:func:`_unpack_kept_checks`),
+    a WARN: RocketLauncher's shared code calls ``7zCleanUp()`` itself, on a
+    script error during a start and when a key interrupts the fade-in while
+    7-Zip unpacks.  ``7z_Games_to_Keep`` then deletes all but the newest
+    folders in ``7z_Extract_Path`` unless the module sets
+    ``sevenZGamesToKeep := ""`` above ``StartModule()`` (RocketLauncher's
+    settings come before the module's code), and ``7z_Delete_Temp=true``
+    deletes the game being started.  On a ``Skipchecks=Rom Extension`` wheel a
+    kept folder that ``7z()`` reuses loses the game's name, which a module that
+    doesn't start kept games itself goes on to use.  Wheels switched off on
+    the Main Menu are capped at INFO.  Diagnosis only.
     """
     from .rocketlauncher import SKIP_GENERATE_CONFIG
 
@@ -6665,12 +6865,23 @@ def check_unpack_at_start(config: Config) -> Check:
     if not parent.children:
         parent.detail = "no big game on the Main Menu's wheels is unpacked at every start"
         return parent
-    slow = [c.name for c in parent.children if any(ch.name != "Archives never started" for ch in c.children)]
-    spare = sum(1 for c in parent.children if any(ch.name == "Archives never started" for ch in c.children))
+
+    def wheels(kind: str) -> list[str]:
+        return [c.name for c in parent.children if any(_unpack_child_kind(ch) == kind for ch in c.children)]
+
+    slow, deleted, names = wheels("slow"), wheels("deleted"), wheels("names")
+    spare = len(wheels("spare"))
     parts = []
     if slow:
         parts.append(f"{len(slow)} wheel{'s wait' if len(slow) != 1 else ' waits'} for RocketLauncher to unpack "
                      f"big games at every start ({', '.join(slow)})")
+    if deleted:
+        parts.append(f"{len(deleted)} wheel{'s' if len(deleted) != 1 else ''} can lose the games "
+                     f"{'they keep' if len(deleted) != 1 else 'it keeps'} unpacked to RocketLauncher's own clean-up "
+                     f"({', '.join(deleted)})")
+    if names:
+        parts.append(f"{len(names)} wheel{'s start' if len(names) != 1 else ' starts'} kept games without their "
+                     f"name ({', '.join(names)})")
     if spare:
         parts.append(f"{spare} wheel{'s have' if spare != 1 else ' has'} archives RocketLauncher never starts")
     parent.detail = "; ".join(parts)
