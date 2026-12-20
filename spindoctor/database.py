@@ -280,6 +280,36 @@ class HyperspinDatabase:
         self._ensure_loaded()
         return frozenset(self._duplicate_names)
 
+    def commented_out_names(self) -> list[str]:
+        """Names of ``<game>`` entries commented out with ``<!-- -->``, in file order.
+
+        Older builds, HyperList and hand edits hide a game that way and leave
+        its file in place, so it is off the wheel on purpose, not missing.
+        Every ``<game name=…>`` start tag in a comment counts, however many
+        there are and whatever lines the comment spans; a comment with none
+        counts for nothing. A name a listed game also has (in any case) is
+        left out.
+        """
+        self._ensure_loaded()
+        if self._root is None:
+            return []
+        LET = _lxml_etree()
+        if LET is not None and isinstance(self._root, LET._Element):
+            # lxml also keeps the comments before and after the root element.
+            nodes = list(self._root.itersiblings(LET.Comment, preceding=True))[::-1]
+            nodes.extend(self._root.iter(LET.Comment))
+            nodes.extend(self._root.itersiblings(LET.Comment))
+        else:
+            nodes = list(self._root.iter(ET.Comment))
+        listed = {name.lower() for name in self._games}
+        names: list[str] = []
+        for node in nodes:
+            for name in _game_names_in(node.text or ""):
+                if name.lower() not in listed:
+                    listed.add(name.lower())
+                    names.append(name)
+        return names
+
     def ensure_writable(self) -> None:
         """Raise before any edit could save a database with duplicate names."""
         self._ensure_loaded()
@@ -1168,6 +1198,19 @@ def _game_spans(text: str) -> Optional[list[tuple[int, int, str]]]:
         spans.append((m.start(), end, name))
         pos = end
     return spans
+
+
+def _game_names_in(text: str) -> list[str]:
+    """The ``name`` of each ``<game …>`` start tag in *text* (a comment's text)."""
+    names = []
+    for m in _GAME_START_TAG.finditer(text):
+        named = _NAME_ATTR.search(m.group(0))
+        if named:
+            raw = named.group(1) if named.group(1) is not None else named.group(2)
+            name = html.unescape(raw).strip()
+            if name:
+                names.append(name)
+    return names
 
 
 def _own_line_start(text: str, index: int) -> Optional[int]:
