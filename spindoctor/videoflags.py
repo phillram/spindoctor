@@ -16,6 +16,13 @@ and every sound but AAC is treated the same way, as ``fetch-media``'s own
 conversion does (``media._audio_needs_reencode``).  FLVs are not checked:
 FLV is Flash's own format, and MP3 is its usual sound.
 
+When a wheel's Video folder holds both ``<game>.flv`` and ``<game>.mp4``,
+HyperSpin plays the ``.flv`` (seen on a cabinet running HyperSpin 1.5.1:
+a Pinball table played its 19-second ``.flv`` with sound, not the 1-minute
+``.mp4`` with AC-3 sound beside it; a HyperSpin forum user found the same).
+A video beside an ``.flv`` of its name never plays, so it isn't judged:
+:attr:`Scan.unplayed` lists it instead.
+
 Reading the flag and the sound's codec needs no ffmpeg: the flag is in the
 ``profile_compatibility`` byte of the stream's decoder configuration
 (``avcC`` in an MP4 / M4V / MOV, the first AVC sequence header in an FLV),
@@ -438,11 +445,18 @@ class SilentVideo:
 
 
 @dataclass
+class UnplayedVideo:
+    system: str
+    path: Path                       # an .mp4 (.m4v, .mov) beside an .flv of its name
+
+
+@dataclass
 class Scan:
     read: int = 0                    # videos looked at
     wheels: int = 0                  # Video folders looked in
     black: list[BlackVideo] = field(default_factory=list)
     silent: list[SilentVideo] = field(default_factory=list)
+    unplayed: list[UnplayedVideo] = field(default_factory=list)    # not looked at: the .flv plays
 
     def silent_by_wheel(self) -> dict[str, list[SilentVideo]]:
         """:attr:`silent`, wheel by wheel, in the order they were found."""
@@ -469,7 +483,8 @@ def video_folders(media_dir: Path, systems: Optional[Iterable[str]] = None) -> l
 def find_videos(folders: Iterable[tuple[str, Path]], *, black: bool = True, silent: bool = True) -> Scan:
     """The videos HyperSpin shows black (*black*) and the ones it plays
     silent (*silent*) in each ``(wheel, folder)``: the files directly in
-    it, as HyperSpin reads them."""
+    it, as HyperSpin reads them.  A video beside an ``.flv`` of its name
+    (in any case) never plays: it goes in :attr:`Scan.unplayed`, unread."""
     scan = Scan()
     for system, folder in folders:
         scan.wheels += 1
@@ -478,8 +493,12 @@ def find_videos(folders: Iterable[tuple[str, Path]], *, black: bool = True, sile
                            key=lambda p: p.name.lower())
         except OSError:
             continue
+        flvs = {p.stem.lower() for p in files if p.suffix.lower() == ".flv" and p.is_file()}
         for path in files:
             if path.is_symlink() or not path.is_file():
+                continue
+            if path.suffix.lower() != ".flv" and path.stem.lower() in flvs:
+                scan.unplayed.append(UnplayedVideo(system, path))
                 continue
             scan.read += 1
             if black and shows_black(path):

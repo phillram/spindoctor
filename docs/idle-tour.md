@@ -66,9 +66,10 @@ Other keys are edited in the INI. Restart the tour/HyperSpin to reload.
 
 ## Timing and safety
 
-The tour reads HyperSpin's live wheel/LEDBlinky log events and MP4/FLV durations,
-honoring video-path redirects. Unknown timing falls back to a quiet idle-spin
-landing. It reads Start/Exit/Down/Up from `[P1 Controls]` and verifies transitions.
+The tour reads HyperSpin's live wheel/LEDBlinky log events and MP4/FLV durations
+(the `.flv` when a game has both, as HyperSpin plays it), honoring video-path
+redirects. Unknown timing falls back to a quiet idle-spin landing. It reads
+Start/Exit/Down/Up from `[P1 Controls]` and verifies transitions.
 
 A repeated video is the very same file under another game's name (one clip
 copied to many games, or a shared placeholder) or the same game landed on again.

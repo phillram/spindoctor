@@ -1366,9 +1366,10 @@ def _database_game_names(hyperspin_dir: Path, system_name: str) -> Optional[set]
 
 
 #: What a Video folder can hold for a game, in the order one is picked for
-#: the shape of a wheel's default theme (a ``.png`` still is shown in the
-#: video box when a game has no video).
-_WHEEL_MEDIA_ORDER = (".mp4", ".flv", ".avi", ".mkv", ".png")
+#: the shape of a wheel's default theme: HyperSpin plays a game's ``.flv``
+#: when it has an ``.mp4`` too, and shows a ``.png`` still in the video box
+#: when a game has no video.
+_WHEEL_MEDIA_ORDER = (".flv", ".mp4", ".avi", ".mkv", ".png")
 
 
 def _plain_theme(
@@ -1471,7 +1472,7 @@ def fill_missing_themes(
     made: "dict[tuple[float, float], bytes]" = {}
     games = _database_game_names(hyperspin_dir, system_name)
     results: dict[str, str] = {}
-    # One video per game, the one HyperSpin plays (an .mp4 before an .flv),
+    # One video per game, the one HyperSpin plays (an .flv before an .mp4),
     # so its box is the one the theme gets.
     rank = {ext: n for n, ext in enumerate(_WHEEL_MEDIA_ORDER)}
     picked: "dict[str, Path]" = {}
