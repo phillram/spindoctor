@@ -208,6 +208,12 @@ error windows/logs, hangs and black screens, save a screenshot, then close the
 game. These heuristics do not prove that gameplay or controls work.
 Leave the cabinet idle; screenshots can include the whole monitor.
 
+With `--with-hyperspin`, HyperSpin is opened first and its start-up judged,
+and it is closed when the run ends (unless `--leave-hyperspin-open`). The run
+leaves through HyperSpin's exit menu only when that menu just quits HyperSpin;
+on a cabinet whose exit menu shuts the PC down, HyperSpin's window is closed
+instead ([details](troubleshooting.md#launch-tests)).
+
 A small dialog box the game shows as it starts, with no error word in its
 title (an engine's version box that the game's starter answers a moment
 later), gets `test_popup_grace` seconds (5) to go. If it goes and the game

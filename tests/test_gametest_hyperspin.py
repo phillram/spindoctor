@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from spindoctor import _testrun, gametest, gametest_hyperspin
 
 from tests.gametest_helpers import (
@@ -162,27 +164,111 @@ def test_an_open_hyperspin_is_left_alone(tmp_path):
     assert "hyperspin" not in journal.data and fake.launches == []
 
 
+# ─── closing it ───────────────────────────────────────────────────────────────
+
+# HyperSpin's [Main] as on a real cabinet, with its three exit settings to fill in.
+_MAIN = ("[Main]\nMenu_Mode=multi\nEnable_Exit_Menu=true\nEnable_Exit={enable}\n"
+         "Exit_Default={default}\nExit_Action={action}\nVersion=1.0.0.0\n")
+_LEDBLINKY = "[LEDBlinky]\nActive=true\nPath=LEDBlinky\n"
+_ESC, _ENTER, _SPACE = [0x1B], [0x0D], [0x20]
+
+
+def _exit_settings(cfg, action="exit", enable="true", default="yes", more=""):
+    hs_dir = Path(cfg.hyperspin_dir)
+    (hs_dir / "Settings" / "Settings.ini").write_text(
+        _MAIN.format(enable=enable, default=default, action=action) + more, encoding="utf-8")
+    (hs_dir / "LEDBlinky").mkdir(exist_ok=True)
+    (hs_dir / "LEDBlinky" / "LEDBlinky.exe").write_text("exe", encoding="utf-8")
+    return [str(hs_dir / "LEDBlinky" / "LEDBlinky.exe"), "2"]
+
+
 def test_closing_goes_through_the_exit_menu(tmp_path):
     cfg, fake, settings, run_dir, journal = _start(tmp_path)
+    _exit_settings(cfg, more=_LEDBLINKY)
     gametest_hyperspin.start_and_check(cfg, settings, fake, run_dir, journal)
     assert gametest_hyperspin.close(cfg, fake, journal.data["hyperspin"]) == "exit menu"
-    assert fake.typed[-2:] == [[0x1B], [0x0D]]
+    assert fake.typed == [_SPACE, _ESC, _ENTER]
     assert fake.hs["proc"].returncode is not None
-    assert not any("LEDBlinky" in a[0] for a in fake.launches)
+    assert fake.closed_windows == []
+    assert not any("LEDBlinky" in a[0] for a in fake.launches)  # HyperSpin's own exit tells it
 
 
 def test_a_stuck_exit_menu_closes_the_window_and_tells_ledblinky(tmp_path):
     cfg, fake, settings, run_dir, journal = _start(tmp_path, HyperSpinBehaviour(intro=False))
-    hs_dir = Path(cfg.hyperspin_dir)
-    (hs_dir / "LEDBlinky").mkdir()
-    (hs_dir / "LEDBlinky" / "LEDBlinky.exe").write_text("exe", encoding="utf-8")
-    (hs_dir / "Settings" / "Settings.ini").write_text(
-        "[LEDBlinky]\nActive=true\nPath=LEDBlinky\n", encoding="utf-8")
+    quit_ledblinky = _exit_settings(cfg, more=_LEDBLINKY)
     gametest_hyperspin.start_and_check(cfg, settings, fake, run_dir, journal)
     fake.hyperspin.reacts_to_keys = False
     assert gametest_hyperspin.close(cfg, fake, journal.data["hyperspin"]) == "window"
+    assert fake.typed == [_ESC, _ENTER]
     assert fake.closed_windows == [fake.hs["hwnd"]]
-    assert fake.launches[-1] == [str(hs_dir / "LEDBlinky" / "LEDBlinky.exe"), "2"]
+    assert fake.launches[-1] == quit_ledblinky
+
+
+@pytest.mark.parametrize("action", ["shutdown", "Shutdown", "restart", "reboot", "logoff", "standby", "", "quit"],
+                         ids=lambda action: action or "blank")
+def test_an_exit_menu_that_does_more_than_quit_is_never_opened(tmp_path, action):
+    # With Exit_Action=shutdown the menu's Yes turns the PC off: not one key is
+    # sent to HyperSpin; its window is closed and LEDBlinky told the frontend quit.
+    cfg, fake, settings, run_dir, journal = _start(tmp_path)
+    quit_ledblinky = _exit_settings(cfg, action=action, more=_LEDBLINKY)
+    gametest_hyperspin.start_and_check(cfg, settings, fake, run_dir, journal)
+    assert gametest_hyperspin.close(cfg, fake, journal.data["hyperspin"]) == "window"
+    assert fake.typed == [_SPACE]  # the intro skip only: no Esc, no Enter
+    assert fake.closed_windows == [fake.hs["hwnd"]]
+    assert fake.hs["proc"].returncode is not None
+    assert fake.launches[-1] == quit_ledblinky
+
+
+@pytest.mark.parametrize("enable, default", [("false", "yes"), ("true", "no"), ("", "yes"), ("true", "")],
+                         ids=["exit-not-allowed", "default-no", "no-enable-exit", "no-exit-default"])
+def test_an_exit_menu_that_wouldnt_quit_is_not_opened(tmp_path, enable, default):
+    # Enable_Exit=false: Esc does nothing and the Enter would open a wheel.
+    # Exit_Default=no: the Enter would answer No.
+    cfg, fake, settings, run_dir, journal = _start(tmp_path)
+    _exit_settings(cfg, enable=enable, default=default)
+    gametest_hyperspin.start_and_check(cfg, settings, fake, run_dir, journal)
+    assert gametest_hyperspin.close(cfg, fake, journal.data["hyperspin"]) == "window"
+    assert fake.typed == [_SPACE]
+    assert fake.hs["proc"].returncode is not None
+
+
+def test_without_hyperspins_settings_its_window_is_closed(tmp_path):
+    cfg, fake, settings, run_dir, journal = _start(tmp_path)
+    assert not (Path(cfg.hyperspin_dir) / "Settings" / "Settings.ini").exists()
+    gametest_hyperspin.start_and_check(cfg, settings, fake, run_dir, journal)
+    assert gametest_hyperspin.close(cfg, fake, journal.data["hyperspin"]) == "window"
+    assert fake.typed == [_SPACE]
+    assert fake.closed_windows == [fake.hs["hwnd"]]
+
+
+def test_a_hyperspin_ignoring_the_close_is_ended_without_a_key(tmp_path):
+    cfg, fake, settings, run_dir, journal = _start(tmp_path)
+    quit_ledblinky = _exit_settings(cfg, action="shutdown", more=_LEDBLINKY)
+    gametest_hyperspin.start_and_check(cfg, settings, fake, run_dir, journal)
+    fake.close_window = fake.closed_windows.append  # HyperSpin waiting on something ignores WM_CLOSE
+    assert gametest_hyperspin.close(cfg, fake, journal.data["hyperspin"]) == "killed"
+    assert fake.typed == [_SPACE]
+    assert fake.terminated == ["HyperSpin.exe"]
+    assert fake.hs["proc"].returncode is not None
+    assert fake.launches[-1] == quit_ledblinky
+
+
+@pytest.mark.parametrize("text, quits", [
+    (_MAIN.format(enable="true", default="yes", action="exit"), True),
+    ("\ufeff[MAIN]\r\nENABLE_EXIT = True\r\nexit_default=YES\r\nExit_Action= Exit \r\n", True),
+    (_MAIN.format(enable="true", default="yes", action="shutdown"), False),
+    (_MAIN.format(enable="false", default="yes", action="exit"), False),
+    (_MAIN.format(enable="true", default="no", action="exit"), False),
+    ("[Main]\nEnable_Exit=true\nExit_Default=yes\n", False),
+    ("[Main]\nEnable_Exit=true\nExit_Default=yes\n[Sound]\nExit_Action=exit\n", False),
+    ("", False),
+], ids=["exit", "any-case", "shutdown", "exit-not-allowed", "default-no", "no-exit-action",
+        "not-in-main", "empty"])
+def test_exit_menu_quits_reads_hyperspins_main_settings(tmp_path, text, quits):
+    assert gametest_hyperspin.exit_menu_quits(tmp_path) is False  # no Settings.ini
+    (tmp_path / "Settings").mkdir()
+    (tmp_path / "Settings" / "Settings.ini").write_bytes(text.encode("utf-8"))
+    assert gametest_hyperspin.exit_menu_quits(tmp_path) is quits
 
 
 def test_closing_hyperspin_that_is_gone(tmp_path):
@@ -206,6 +292,18 @@ def test_a_run_with_hyperspin_opens_judges_and_closes_it(tmp_path, home):
     assert gametest.Journal.load(summary.run_dir / "journal.json").data["hyperspin"] == {}
 
 
+def test_a_run_never_opens_an_exit_menu_that_shuts_the_pc_down(tmp_path, home):
+    cfg, fake, settings, _run_dir, _journal = _start(tmp_path)
+    _exit_settings(cfg, action="shutdown")
+    fake.behaviours = [GameBehaviour()]
+    plan = gametest.Plan(games=[gametest.PlannedGame("NES", "Alpha")])
+    summary = gametest.run_plan(cfg, plan, settings, fake, with_hyperspin=True)
+    assert summary.counts["PASS"] == 1
+    assert fake.typed == [_SPACE]
+    assert fake.closed_windows == [fake.hs["hwnd"]]
+    assert fake.hs["proc"].returncode is not None
+
+
 def test_leave_hyperspin_open(tmp_path, home):
     cfg, fake, settings, _run_dir, _journal = _start(tmp_path)
     plan = gametest.Plan(games=[gametest.PlannedGame("NES", "Alpha")])
@@ -222,3 +320,15 @@ def test_recover_closes_the_hyperspin_a_killed_run_opened(tmp_path, home):
     assert report.closed == ["HyperSpin.exe"]
     assert fake.hs["proc"].returncode is not None
     assert json.loads((run_dir / "journal.json").read_text(encoding="utf-8"))["hyperspin"] == {}
+
+
+def test_recover_never_opens_an_exit_menu_that_shuts_the_pc_down(tmp_path, home):
+    cfg, fake, settings, run_dir, journal = _start(tmp_path)
+    _exit_settings(cfg, action="shutdown")
+    gametest_hyperspin.start_and_check(cfg, settings, fake, run_dir, journal)
+    gametest._save_run(run_dir, {"started": "x", "finished": False})
+    _testrun.set_active(run_dir, {"pid": WORKER_PID + 1})
+    assert gametest.recover(cfg, fake).closed == ["HyperSpin.exe"]
+    assert fake.typed == [_SPACE]
+    assert fake.closed_windows == [fake.hs["hwnd"]]
+    assert fake.hs["proc"].returncode is not None

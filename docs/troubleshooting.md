@@ -500,6 +500,17 @@ running and wrote its settings on exit. See [start-up logos](start-up-logos.md).
   those joystick controls won't work. If they do move the wheels on your
   cabinet, add the line to `test_ignore_hyperspin_log`. Older versions warned
   "its log has 1 error line(s)" for it on every HyperSpin 1.5 cabinet.
+- **HyperSpin's exit menu shuts the PC down, and `test --with-hyperspin`
+  closes HyperSpin:** `[Main] Exit_Action` in HyperSpin's
+  `Settings\Settings.ini` decides what the exit menu's Yes does: `exit` quits
+  HyperSpin, `shutdown` turns the PC off. A run (or `test --recover`) leaves
+  through that menu (Esc, then Enter) only with `Exit_Action=exit`,
+  `Enable_Exit=true` and `Exit_Default=yes`. With any other value, or none, it
+  sends HyperSpin no key: it closes HyperSpin's window (or ends HyperSpin if it
+  doesn't close), which doesn't run HyperSpin's own exit steps, and tells
+  LEDBlinky the frontend quit. Older versions always pressed Esc, then Enter,
+  so on a cabinet set to shut down from its exit menu the end of a run turned
+  the PC off.
 - **`generate-media record` stopped: "games in a row didn't start":** the
   emulator or its module is most likely failing for every game (a missing BIOS,
   a file it downloads on a game's first start while the PC is offline, a broken
