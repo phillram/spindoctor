@@ -5237,3 +5237,81 @@ def test_file_exit_closes_like_the_window_close_button(monkeypatch):
             app.root.destroy()
         except tk.TclError:
             pass
+
+
+def test_unsaved_game_order_survives_a_system_round_trip(monkeypatch, tmp_path):
+    from spindoctor import config as cfg_mod
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        databases = tmp_path / "HyperSpin" / "Databases"
+        for system, names in (("MAME", ("orbit", "pixel")), ("NES", ("quest", "rally"))):
+            (databases / system).mkdir(parents=True)
+            (databases / system / f"{system}.xml").write_text(
+                "<menu>" + "".join(f'<game name="{n}"><description>{n}</description></game>' for n in names)
+                + "</menu>", encoding="utf-8")
+        cfg = cfg_mod.Config()
+        cfg.hyperspin_dir = str(tmp_path / "HyperSpin")
+        monkeypatch.setattr(gui, "load_config", lambda: cfg)
+        asks = []
+        monkeypatch.setattr(app.messagebox, "askyesno", lambda *a, **k: asks.append(a) or False)
+        app._current_system_combo["values"] = ["MAME", "NES"]
+        app.root.withdraw()                              # nothing here needs drawing
+        app.root.update()                                # lets the startup checks pick their page first
+        app._select_page("Games")
+        app.root.update()
+        assert app._tab_base_names[int(app._nb.index("current"))] == "Games"
+        app._current_system_var.set("MAME")
+        app._push_current_system()
+        assert [g["name"] for g in app._gwm_data] == ["orbit", "pixel"]
+        app._gwm_tree.selection_set("1")
+        app._gwm_move_down()
+        assert [g["name"] for g in app._gwm_data] == ["pixel", "orbit"]
+
+        for system in ("NES", "MAME"):
+            app._current_system_var.set(system)
+            app._push_current_system()
+        assert [g["name"] for g in app._gwm_data] == ["pixel", "orbit"]
+        assert app._gwm_loaded_system == "MAME"
+        # Reloading asks first, and saying no keeps the unsaved order.
+        app._gwm_load()
+        assert len(asks) == 1
+        assert [g["name"] for g in app._gwm_data] == ["pixel", "orbit"]
+        monkeypatch.setattr(app.messagebox, "askyesno", lambda *a, **k: True)
+        app._gwm_load()
+        assert [g["name"] for g in app._gwm_data] == ["orbit", "pixel"]
+        assert not app._gwm_dirty
+    finally:
+        app.root.destroy()
+
+
+def test_main_menu_refresh_asks_before_dropping_unsaved_changes(monkeypatch, tmp_path):
+    from spindoctor import config as cfg_mod
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        hyperspin = tmp_path / "HyperSpin"
+        (hyperspin / "Databases" / "Main Menu").mkdir(parents=True)
+        (hyperspin / "Databases" / "Main Menu" / "Main Menu.xml").write_text(
+            '<menu><game name="MAME"/><game name="NES"/></menu>', encoding="utf-8")
+        cfg = cfg_mod.Config()
+        cfg.hyperspin_dir = str(hyperspin)
+        monkeypatch.setattr("spindoctor.gui.load_config", lambda: cfg)
+        answers = []
+        monkeypatch.setattr(app.messagebox, "askyesno", lambda *a, **k: answers.pop(0))
+        app._mm_refresh()
+        app._mm_tree.selection_set("1")
+        app._mm_move_down()
+        assert [d["system"] for d in app._mm_data] == ["NES", "MAME"]
+
+        answers.append(False)
+        app._mm_refresh()
+        assert [d["system"] for d in app._mm_data] == ["NES", "MAME"]
+
+        answers.append(True)
+        app._mm_refresh()
+        assert [d["system"] for d in app._mm_data] == ["MAME", "NES"]
+        app._mm_refresh()                                # nothing unsaved: no question
+        assert answers == []
+    finally:
+        app.root.destroy()

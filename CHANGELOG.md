@@ -78,6 +78,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - **File > Exit closes SpinDoctor the same way as the window's close button.** It destroyed the window directly, so it skipped saving the window size, position and last page, and a running command (an audit, a migration, a launch test) was left running with no window. Exit now stops a running command, gives a launch test time to put the play statistics back, and saves the window state first. Covered by `tests/test_gui.py`.
+### Fixed
+
+- **Unsaved game and Main Menu orders are no longer thrown away without asking.** Moving games on the Games page and then picking another system in the sidebar emptied the table, and coming back loaded the saved order from the database, so the moves were gone; the Systems page's Refresh did the same to moved or hidden systems. A system's unsaved game order is now kept while you look at other systems and comes back when you pick it again, and reloading a table with unsaved changes (the Games page's reload button, the Systems page's Refresh) asks before it drops them. Restoring Main Menu.xml from a backup still reloads without asking. Covered by `tests/test_gui.py`.
 
 ## [3.10.0] - 2026-12-17
 
