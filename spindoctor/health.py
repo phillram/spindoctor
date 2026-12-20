@@ -6226,9 +6226,11 @@ def check_coin_start(config: Config) -> Check:
     has, or names only a device that's gone (see :mod:`spindoctor.coin_start`).
     A folder-wide binding with no key is INFO (a joystick-encoder panel works
     that way), or a WARN when it names a lost device.  Hidden wheels and MESS
-    console wheels are skipped.  Diagnosis only.
+    console wheels are skipped.  A wheel whose RocketLauncher MAME module
+    parameters give it its own ``-cfg_directory`` or ``-ctrlr`` is read from
+    those (:func:`spindoctor.coin_start.wheel_mame_options`).  Diagnosis only.
     """
-    from .coin_start import LABELS, PORTS, check_game, inputs_for
+    from .coin_start import LABELS, PORTS, check_game, inputs_for, wheel_mame_options
     from .ledblinky_profiles import MESS_DRIVERS, MESS_PER_GAME_DRIVER
     from .rl_rom_paths import _resolve_rom_path
 
@@ -6243,7 +6245,8 @@ def check_coin_start(config: Config) -> Check:
     mess_systems = {s.lower() for s in (*MESS_DRIVERS, *MESS_PER_GAME_DRIVER)}
 
     defaults: dict[str, str] = {}
-    readers: dict[tuple[Path, str], object] = {}
+    readers: dict[tuple[Path, str, str], object] = {}
+    found_readers: dict[tuple[str, str], tuple] = {}
 
     def default_emulator(system: str) -> str:
         if system not in defaults:
@@ -6252,9 +6255,13 @@ def check_coin_start(config: Config) -> Check:
         return defaults[system]
 
     def reader_for(emulator: str, system: str):
-        """``(reader, emulator name)`` for games *system* launches with *emulator*."""
+        """``(reader, emulator name, the wheel's own MAME options)`` for games
+        *system* launches with *emulator*."""
         if not emulator or system.lower() in mess_systems:
-            return None, ""
+            return None, "", ""
+        key = (emulator.lower(), system.lower())
+        if key in found_readers:
+            return found_readers[key]
         found = rl.system(system)
         data = found[2] if found else {}
         # Like RL, use the local emulator section when present, even if empty.
@@ -6262,14 +6269,18 @@ def check_coin_start(config: Config) -> Check:
         raw = next((section[k] for k in _EMU_PATH_KEYS if section.get(k)), "")
         path = _resolve_rom_path(raw, rl.rl_dir) if raw else None
         if path is None:
-            return None, ""
-        identity = (path.parent, path.name.lower())
+            found_readers[key] = (None, "", "")
+            return found_readers[key]
+        own = wheel_mame_options(rl, path.parent, path.name, system, emulator) if path.parent.is_dir() else ""
+        identity = (path.parent, path.name.lower(), own)
         if identity not in readers:
-            readers[identity] = (inputs_for(path.parent, path.name)
+            readers[identity] = (inputs_for(path.parent, path.name, own)
                                  if path.parent.is_dir() else None)
-        return readers[identity], emulator
+        found_readers[key] = (readers[identity], emulator, own)
+        return found_readers[key]
 
-    # Reader identity includes the executable: MAME and HBMAME may share a folder.
+    # Reader identity includes the executable (MAME and HBMAME may share a
+    # folder) and the wheel's own cfg folder and ctrlr file.
     groups: dict[object, dict] = {}
     for wheel in wheels:
         overrides = rl.game_overrides(wheel)
@@ -6281,11 +6292,11 @@ def check_coin_start(config: Config) -> Check:
         for game in games:
             emu, other = overrides.get(game.lower(), ("", ""))
             system = other or wheel
-            reader, emulator = reader_for(emu or default_emulator(system), system)
+            reader, emulator, own = reader_for(emu or default_emulator(system), system)
             if reader is None:
                 continue
             g = groups.setdefault(reader, {"emulators": [], "wheels": [], "games": {},
-                                          "reader": reader})
+                                          "reader": reader, "own": own})
             for key, value in (("emulators", emulator), ("wheels", wheel)):
                 if value not in g[key]:
                     g[key].append(value)
@@ -6297,7 +6308,8 @@ def check_coin_start(config: Config) -> Check:
     for identity, g in groups.items():
         reader, games = g["reader"], list(g["games"].values())
         checked += len(games)
-        node = Check(name=" / ".join(g["emulators"]), status=Status.OK)
+        node = Check(name=" / ".join(g["emulators"]) + (f" ({g['own']})" if g["own"] else ""),
+                     status=Status.OK)
         wheels_text = ", ".join(g["wheels"])
         findings = [f for _, f in games if f is not None]
         if findings:
@@ -6418,8 +6430,11 @@ def check_mame_key_maps(config: Config) -> Check:
     * Game cfgs of 0 bytes (the same crash while saving a game's own
       settings): INFO.
 
-    Diagnosis only.
+    A cfg folder that a visible wheel's own MAME parameters point MAME at
+    (RocketLauncher's MAME module, :func:`spindoctor.coin_start.wheel_mame_options`)
+    is listed as well, with that wheel's ctrlr file.  Diagnosis only.
     """
+    from .coin_start import _mame_options, _mame_path
     from .mame_keymaps import exe_product_version, read_key_maps
 
     name = "MAME key maps"
@@ -6427,11 +6442,23 @@ def check_mame_key_maps(config: Config) -> Check:
     if not folders:
         return Check(name=name, status=Status.INFO, detail="no MAME or HBMAME emulator found")
 
+    # (folder, exe, the wheel's own options, node name): each folder as its
+    # mame.ini sets it, then the other cfg folders wheels point it at.
+    targets = [(folder, exe, "", f"{', '.join(emulators) or folder.name}: {folder}")
+               for (folder, exe), emulators in folders.items()]
+    if config.hyperspin_dir and config.rocketlauncher_dir:
+        for (folder, _exe, own), g in _mame_wheel_games(config, with_games=False).items():
+            cfg_dirs = {_mame_path(_mame_options(folder, g["exe"], params).get("cfg_directory") or "cfg",
+                                   folder) for params in ("", own)}
+            if own and len(cfg_dirs) == 2:
+                targets.append((folder, g["exe"], own, f"{' / '.join(g['emulators'])} ({own}): {folder}"))
+
     parent = Check(name=name, status=Status.OK)
-    for (folder, exe), emulators in folders.items():
-        maps = read_key_maps(folder, exe)
+    warned_folders: set[tuple[str, str]] = set()
+    for folder, exe, own, label in targets:
+        maps = read_key_maps(folder, exe, own)
         default = maps.default
-        node = Check(name=f"{', '.join(emulators) or folder.name}: {folder}", status=Status.OK)
+        node = Check(name=label, status=Status.OK)
         restore = ""
         if maps.spares:
             spare = maps.spares[0]
@@ -6446,7 +6473,7 @@ def check_mame_key_maps(config: Config) -> Check:
                        "backup, or set the keys again in MAME's menu (Tab > Input (general))")
         controller = maps.controller if maps.controller is not None and maps.controller.has_map else None
         if controller is not None:
-            keys = f"only the map in {controller.label} ({maps.ini_name}'s ctrlr)"
+            keys = f"only the map in {controller.label} ({maps.ctrlr_from})"
         else:
             keys = "MAME's own keys (5 coin, 1 start, Ctrl / Alt / Space)"
         lost = f"the next run ignores it, starts from {keys} and saves an empty map at exit"
@@ -6465,8 +6492,8 @@ def check_mame_key_maps(config: Config) -> Check:
         elif not default.has_map and maps.spares and controller is None:
             spare = maps.spares[0]
             where = "isn't there" if default.path is None else "holds no key map"
-            ctrlr = (f"{maps.ini_name}'s ctrlr is blank" if not maps.controller_option
-                     else f"{maps.ini_name}'s ctrlr names {maps.controller_option}")
+            ctrlr = (f"{maps.ctrlr_from} is blank" if not maps.controller_option
+                     else f"{maps.ctrlr_from} names {maps.controller_option}")
             node.children.append(Check(
                 name=default.label, status=Status.WARN,
                 detail=(f"{where}, while {spare.label} holds {spare.ports} bindings MAME never "
@@ -6497,9 +6524,11 @@ def check_mame_key_maps(config: Config) -> Check:
             node.detail = f"{exe}, MAME {version}" if version else exe
             node.status = _worst(c.status for c in node.children)
             parent.children.append(node)
+            if node.status == Status.WARN:
+                warned_folders.add((os.path.normcase(str(folder)), exe.lower()))
 
-    total = len(folders)
-    warned = sum(1 for c in parent.children if c.status == Status.WARN)
+    total = len({(os.path.normcase(str(folder)), exe.lower()) for folder, exe, _, _ in targets})
+    warned = len(warned_folders)
     plural = "s" if total != 1 else ""
     if warned:
         parent.detail = f"{warned} of {total} MAME folder{plural} lost or can lose the panel's key map"
@@ -6511,15 +6540,19 @@ def check_mame_key_maps(config: Config) -> Check:
     return parent
 
 
-def _mame_wheel_games(config: Config) -> dict[tuple[Path, str], dict]:
-    """``(folder, exe)`` -> the games the Main Menu's visible wheels launch with that MAME build.
+def _mame_wheel_games(config: Config, with_games: bool = True) -> dict[tuple[Path, str, str], dict]:
+    """``(folder, exe, own options)`` -> the games the Main Menu's visible wheels launch that way.
 
     Follows each wheel's ``Default_Emulator`` and its ``Games.ini`` overrides,
     as the Coin/Start check does, for ``mame*`` / ``hbmame*`` programs; MESS
-    console wheels are skipped.  Each value has ``exe`` (as RocketLauncher
-    names it), ``emulators`` (in order) and ``games`` (``{lower-case name:
-    (name, [wheels])}``).
+    console wheels are skipped.  *own options* is the wheel's own cfg folder
+    and ctrlr file (:func:`spindoctor.coin_start.wheel_mame_options`, "" =
+    ``mame.ini``'s).  Each value has ``exe`` (as RocketLauncher names it),
+    ``params`` (the own options), ``emulators`` and ``wheels`` (in order) and
+    ``games`` (``{lower-case name: (name, [wheels])}``).  Without
+    *with_games* no wheel's database is read and ``games`` stays empty.
     """
+    from .coin_start import wheel_mame_options
     from .ledblinky_profiles import MESS_DRIVERS, MESS_PER_GAME_DRIVER
 
     mm_path = Path(config.hyperspin_dir) / "Databases" / "Main Menu" / "Main Menu.xml"
@@ -6528,7 +6561,7 @@ def _mame_wheel_games(config: Config) -> dict[tuple[Path, str], dict]:
     rl = _RomLookup(Path(config.rocketlauncher_dir))
     mess_systems = {s.lower() for s in (*MESS_DRIVERS, *MESS_PER_GAME_DRIVER)}
     defaults: dict[str, str] = {}
-    programs: dict[tuple[str, str], Optional[Path]] = {}
+    programs: dict[tuple[str, str], Optional[tuple[Path, str]]] = {}
 
     def default_emulator(system: str) -> str:
         if system not in defaults:
@@ -6536,7 +6569,8 @@ def _mame_wheel_games(config: Config) -> dict[tuple[Path, str], dict]:
             defaults[system] = found[2][found[1]].get("default_emulator", "") if found else ""
         return defaults[system]
 
-    def mame_program(emulator: str, system: str) -> Optional[Path]:
+    def mame_program(emulator: str, system: str) -> Optional[tuple[Path, str]]:
+        """``(MAME program, the wheel's own options)``, or None."""
         key = (emulator.lower(), system.lower())
         if key not in programs:
             path = None
@@ -6550,12 +6584,30 @@ def _mame_wheel_games(config: Config) -> dict[tuple[Path, str], dict]:
                 if path is not None and not (path.name.lower().startswith(("mame", "hbmame"))
                                              and path.parent.is_dir()):
                     path = None
-            programs[key] = path
+            programs[key] = (None if path is None else
+                             (path, wheel_mame_options(rl, path.parent, path.name, system, emulator)))
         return programs[key]
 
-    out: dict[tuple[Path, str], dict] = {}
+    out: dict[tuple[Path, str, str], dict] = {}
+
+    def add(found: tuple[Path, str], emulator: str, wheel: str) -> dict:
+        path, own = found
+        g = out.setdefault((path.parent, path.name.lower(), own),
+                           {"exe": path.name, "params": own, "emulators": [], "wheels": [], "games": {}})
+        for key, value in (("emulators", emulator), ("wheels", wheel)):
+            if value not in g[key]:
+                g[key].append(value)
+        return g
+
     for wheel in wheels:
         overrides = rl.game_overrides(wheel)
+        if not with_games:
+            for emu, other in [("", ""), *overrides.values()]:
+                emulator = emu or default_emulator(other or wheel)
+                found = mame_program(emulator, other or wheel)
+                if found is not None:
+                    add(found, emulator, wheel)
+            continue
         if mame_program(default_emulator(wheel), wheel) is None and not any(
                 mame_program(emu or default_emulator(other or wheel), other or wheel) is not None
                 for emu, other in overrides.values()):
@@ -6565,13 +6617,10 @@ def _mame_wheel_games(config: Config) -> dict[tuple[Path, str], dict]:
             emu, other = overrides.get(game.lower(), ("", ""))
             system = other or wheel
             emulator = emu or default_emulator(system)
-            path = mame_program(emulator, system)
-            if path is None:
+            found = mame_program(emulator, system)
+            if found is None:
                 continue
-            g = out.setdefault((path.parent, path.name.lower()),
-                               {"exe": path.name, "emulators": [], "games": {}})
-            if emulator not in g["emulators"]:
-                g["emulators"].append(emulator)
+            g = add(found, emulator, wheel)
             on = g["games"].setdefault(game.lower(), (game, []))[1]
             if wheel not in on:
                 on.append(wheel)
@@ -6595,7 +6644,9 @@ def check_mame_driving_keys(config: Config) -> Check:
       a WARN when it names only a lost device.
 
     Keys a driver gives its own inputs never appear in a cfg, so they aren't
-    covered.  Diagnosis only.
+    covered.  A wheel's own ``-cfg_directory`` / ``-ctrlr`` (RocketLauncher's
+    MAME module parameters) are followed, as in the Coin/Start check.
+    Diagnosis only.
     """
     from .mame_pedals import MamePedalKeys, _pedal_order, input_name
 
@@ -6610,8 +6661,8 @@ def check_mame_driving_keys(config: Config) -> Check:
 
     parent = Check(name=name, status=Status.OK)
     checked, with_pedals, bad = 0, 0, 0
-    for (folder, _exe), g in groups.items():
-        reader = MamePedalKeys(folder, g["exe"])
+    for (folder, _exe, own), g in groups.items():
+        reader = MamePedalKeys(folder, g["exe"], own)
         checked += len(g["games"])
         games = [r for r in (reader.game(game) for game, _ in g["games"].values()) if r is not None]
         if not games:
@@ -6620,7 +6671,7 @@ def check_mame_driving_keys(config: Config) -> Check:
         for r in games:
             wheels.extend(w for w in g["games"][r.game.lower()][1] if w not in wheels)
         with_pedals += len(games)
-        node = Check(name=" / ".join(g["emulators"]), status=Status.OK)
+        node = Check(name=" / ".join(g["emulators"]) + (f" ({own})" if own else ""), status=Status.OK)
         n_games = f"{len(games)} game{'s' if len(games) != 1 else ''}"
 
         no_key = sorted((r for r in games if r.no_key),
