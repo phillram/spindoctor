@@ -212,7 +212,7 @@ def test_sections_for_removed_games_are_info_with_the_first_few(tmp_path):
     assert row.detail == ("5 sections for no game on the wheel (games removed or renamed), so RocketLauncher "
                           "never reads them: [Old Game 1], [Old Game 2], [Old Game 3] and 2 more")
     games_ini = rl / "Settings" / "Commodore 64" / "Games.ini"
-    assert row.fix == f"Delete them from {games_ini} if the games are gone (a tidy-up: they change nothing)"
+    assert row.fix == f"Remove them from {games_ini} if the games are gone (a tidy-up: they change nothing)"
     assert result.detail == "5 sections in 1 wheel's Games.ini: 5 for no game on the wheel"
 
 
@@ -301,7 +301,7 @@ def test_undefined_emulator_in_a_section_for_no_game_is_only_a_leftover(tmp_path
     row = _row(node, "Sections with no game")
     assert row.detail.startswith("1 section for no game on the wheel")
     assert row.detail.endswith("so RocketLauncher never reads it: [zookeep]")
-    assert row.fix.startswith("Delete it from ")
+    assert row.fix.startswith("Remove it from ")
     assert row.fix.endswith(" if the game is gone (a tidy-up: it changes nothing)")
 
 

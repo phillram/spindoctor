@@ -2904,7 +2904,7 @@ def _wheel_games_ini(
             name="Sections with no game", status=Status.INFO,
             detail=(f"{_counted(n, 'section')} for no game on the wheel (games removed or renamed), so "
                     f"RocketLauncher never reads {'it' if n == 1 else 'them'}: {_some([f'[{s}]' for s in stale])}"),
-            fix=(f"Delete {'it' if n == 1 else 'them'} from {games_ini} if the game{'s are' if n != 1 else ' is'} "
+            fix=(f"Remove {'it' if n == 1 else 'them'} from {games_ini} if the game{'s are' if n != 1 else ' is'} "
                  f"gone (a tidy-up: {'it changes' if n == 1 else 'they change'} nothing)"),
         ))
     for key, found in (("near", near), ("stale", stale), ("no_system", no_system), ("no_emulator", no_emulator)):
