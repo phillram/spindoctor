@@ -48,6 +48,54 @@ Letter-jump art lives in `Images/Letters/<character>.png`.
 [Bundled synthetic-wheel media](synthetic-wheel-media.md) and
 [intro rotation](workflows.md#managing-intro-videos) are separate features.
 
+### Screen size and HyperSearch
+
+`[Resolution]` `Width` / `Height` in `Settings/Settings.ini` is the size HyperSpin
+draws at, not a screen mode. HyperSpin 1.5 never changes the display mode: it
+scales its picture to fill the screen, so a build that kept 800×600 looks soft
+on a 1920×1080 screen. Set it to the screen's own size, with HyperSpin closed.
+SpinDoctor takes it as the screen as well: `theme-fill` and `doctor` (Theme
+video shape) size video boxes for it, and `toolkit set-resolution` sets Windows
+to it.
+
+HyperSearch's on-screen keyboard follows `KeyboardType` in
+`HyperSearch.exe.config` beside `HyperSearch.exe`: `Qwerty`, `Azerty` or `AtoZ`.
+Its keys keep one size whatever the screen. On a real cabinet's 1920×1080
+screen the `Qwerty` keyboard came out jumbled at every `[Resolution]` tried
+(800×600, 1440×1080 and 1920×1080); `AtoZ` gave a tidy A–Z grid.
+
+### Video slots and theme overlays
+
+A game's `Video` slot can hold a still, `<game>.png`, instead of a video. When
+it holds both, HyperSpin 1.5 plays the video and never shows the still; a still
+on its own shows as a still.
+
+A theme's `Video.png` is the art drawn over its video (a TV set, a handheld's
+case). HyperSpin draws it at its own size, centred on the `<video>` element's
+`x`, `y` plus `overlayoffsetx` / `overlayoffsety`. So moving a video box moves
+the overlay too: to keep the art in place, change the offsets by the same amount
+the other way. A smaller box, or one of a new shape, can end up under the
+overlay's art: on a real cabinet a DS theme's hinge hid half or more of some
+games' videos until their box moved into the console's top screen.
+
+### Bottom button bar (Special Art)
+
+A strip of button hints along the bottom of the screen (Xbox A/B/X/Y on some
+builds) is Special Art B: `Media/<System>/Images/Special/SpecialB1.swf`, and the
+Main Menu's own in `Media/Main Menu/Images/Special`. HyperSpin shows it while
+`[Special Art B]` has `active=true` in `Settings/<System>.ini`. Special Art A
+(`SpecialA1.swf`) is often only a frame.
+
+- **To show your panel's buttons,** change the picture in each wheel's file. On
+  a real cabinet each file was one full-screen picture inside the SWF, so
+  swapping that picture (an SWF editor can, leaving the rest of the file as it
+  was) changed the bar.
+- **To hide the bar,** set `active=false` under `[Special Art B]`, with
+  HyperSpin closed.
+
+`theme-scan` and `theme-apply` work on picture files in `Images/Special A` and
+`Images/Special B` folders, so they don't see these `.swf` files.
+
 ## RocketLauncher settings and ROM lookup
 
 Folder layout uses `Settings/<System>/Emulators.ini`, section `[ROMS]`;
@@ -527,6 +575,14 @@ missing saved library entries before synthesizing MAME data.
 `ledblinky prune` preserves removed sections in `.spindoctor/ledblinky_library`;
 do not delete that library as a cache.
 
+`ledblinky profiles` also reads the community controls data LEDBlinky ships in
+`Controls.ini` (curated button counts and names, joystick types). SpinDoctor
+finds it in the oldest `controls.ini.<date>_<time>.bak` that holds such data,
+beside `Controls.ini` or under `backup_dir`: the backup made the first time
+SpinDoctor wrote the file. Keep that backup when clearing old `.bak` files.
+`ledblinky prune --apply` copies it into the library when it removes entries,
+and `profiles` uses that copy once the backup is gone.
+
 `ledblinky profiles` can derive emulator/ROM controls and AHK-remapped admin
 keys; inspect coverage rather than assuming every emulator has a MAME schema.
 Where an emulator's own keys can't be read (PC game launchers, Flash players),
@@ -549,6 +605,10 @@ brightness.
 `FELWAFile=<Random>` selects frontend animations. `LightFEControls=1` can hold
 active menu controls at fixed colors over the animation. Use
 `ledblinky patch-settings --help` rather than guessing unrelated settings.
+`<Random>` picks only animation files directly in LEDBlinky's `lwa` folder, not
+in its subfolders: on a real cabinet 109 random picks never took one of the 19
+files moved into `lwa\archive`. Moving a file into a subfolder takes it out of
+the rotation without deleting it.
 
 Persistent blinking on one PAC-LED64 can be onboard flash mode, not an animation.
 `toolkit reset-button-lights` clears board flash speeds through the compatible
