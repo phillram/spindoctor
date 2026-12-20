@@ -1855,6 +1855,16 @@ class _SpinDoctorGUI:
         """*n* 96-DPI pixels in physical pixels on this display."""
         return int(round(n * getattr(self, "_dpi_scale", 1.0)))
 
+    def _named_font(self, name: str):
+        """Tk's named font *name* in this window's own interpreter."""
+        from tkinter import font as tkfont
+
+        # nametofont() asks tkinter's default root, which is another
+        # window's interpreter once a second Tk root exists: its fonts were
+        # scaled again on every new window until Treeview rows (sized from
+        # the font) needed pixmaps Tk could not create.
+        return tkfont.Font(root=self.root, name=name, exists=True)
+
     def _sync_treeview_rowheight(self) -> None:
         """Size Treeview rows to the current font.
 
@@ -1867,9 +1877,7 @@ class _SpinDoctorGUI:
         if style is None:
             return
         try:
-            from tkinter import font as tkfont
-
-            line = int(tkfont.nametofont("TkDefaultFont").metrics("linespace"))
+            line = int(self._named_font("TkDefaultFont").metrics("linespace"))
         except Exception:  # noqa: BLE001
             return
         try:
@@ -1886,16 +1894,12 @@ class _SpinDoctorGUI:
         which Tk's geometry managers pick up on the next idle tick.
         """
         scale = _clamp_ui_scale(scale)
-        try:
-            from tkinter import font as tkfont
-        except ImportError:
-            return
 
         # Capture baselines on first call so repeated zooms stay precise.
         if not self._base_font_sizes:
             for name in _SCALED_FONT_NAMES:
                 try:
-                    f = tkfont.nametofont(name)
+                    f = self._named_font(name)
                     size = int(f.cget("size"))
                 except Exception:  # noqa: BLE001
                     continue
@@ -1920,7 +1924,7 @@ class _SpinDoctorGUI:
 
         for name, base in self._base_font_sizes.items():
             try:
-                f = tkfont.nametofont(name)
+                f = self._named_font(name)
             except Exception:  # noqa: BLE001
                 continue
             sign = -1 if base < 0 else 1
@@ -16487,11 +16491,10 @@ class _SpinDoctorGUI:
             avail_w = lbl.winfo_width()
             # avail_w is 1 (unmapped) or 0 during construction — skip truncation.
             if avail_w > 20 and len(text) > 10:
-                from tkinter.font import nametofont
                 try:
-                    font = nametofont(lbl.cget("font") or "TkDefaultFont")
+                    font = self._named_font(str(lbl.cget("font")) or "TkDefaultFont")
                 except Exception:  # noqa: BLE001
-                    font = nametofont("TkDefaultFont")
+                    font = self._named_font("TkDefaultFont")
                 if font.measure(text) > avail_w:
                     # Binary search for the longest prefix that fits within avail_w.
                     lo, hi = 0, len(text)

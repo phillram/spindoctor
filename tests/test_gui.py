@@ -3841,8 +3841,6 @@ def test_rescale_geometry_scales_size_and_position():
 def test_treeview_rows_grow_with_the_font(monkeypatch):
     # A fixed rowheight clipped text at UI scale 1.5×/2× and on high-DPI
     # displays; rows now follow the font.
-    from tkinter import font as tkfont
-
     app, _tk = _build_gui_for_test(monkeypatch)
     try:
         monkeypatch.setattr(app, "_persist_ui_pref", lambda **_k: None)
@@ -3851,7 +3849,7 @@ def test_treeview_rows_grow_with_the_font(monkeypatch):
             return int(app._ttk_style.lookup("Treeview", "rowheight"))
 
         def line():
-            return int(tkfont.nametofont("TkDefaultFont").metrics("linespace"))
+            return int(app._named_font("TkDefaultFont").metrics("linespace"))
 
         assert rowheight() >= max(app._px(22), line())
         app._set_ui_scale(2.0)
@@ -3861,6 +3859,26 @@ def test_treeview_rows_grow_with_the_font(monkeypatch):
         assert rowheight() >= max(app._px(22), line())
     finally:
         app.root.destroy()
+
+
+def test_ui_scale_changes_only_its_own_windows_fonts(monkeypatch):
+    # tkinter's nametofont() goes to the first root still open, so each new
+    # window scaled that window's fonts again: by a test's 17th window its
+    # Treeview rows were 2 million pixels tall and Tk could not draw them.
+    first, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        before = first._named_font("TkDefaultFont").cget("size")
+        second, _tk = _build_gui_for_test(monkeypatch)
+        try:
+            monkeypatch.setattr(second, "_persist_ui_pref", lambda **_k: None)
+            second._set_ui_scale(2.0)
+            assert first._named_font("TkDefaultFont").cget("size") == before
+            assert abs(second._named_font("TkDefaultFont").cget("size")) > abs(before)
+            assert int(second._ttk_style.lookup("Treeview", "rowheight")) < second._px(200)
+        finally:
+            second.root.destroy()
+    finally:
+        first.root.destroy()
 
 
 def test_saved_geometry_records_its_dpi_scale(monkeypatch):
@@ -5022,6 +5040,8 @@ def test_apply_off_hint_explains_its_limits(monkeypatch):
 def test_sidebar_scrolls_to_keyboard_focus_at_different_scales(monkeypatch, scale):
     app, _tk = _build_gui_for_test(monkeypatch)
     try:
+        # Saving the scale would start every later test's window at it.
+        monkeypatch.setattr(app, "_persist_ui_pref", lambda **_k: None)
         app._set_ui_scale(scale)
         app.root.geometry("960x540")
         app.root.update()
