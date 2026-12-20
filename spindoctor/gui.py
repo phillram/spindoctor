@@ -7363,6 +7363,9 @@ class _SpinDoctorGUI:
         # ── Step 1 — Manage the game wheel ───────────────────────────────────
         self._gwm_data: list[dict] = []
         self._gwm_loaded_system: str = ""
+        self._gwm_dirty = False
+        # Unsaved orders of other systems, put back when their system is picked again.
+        self._gwm_drafts: dict[str, list[dict]] = {}
         # System the automatic load last tried, so a failing database is
         # reported once rather than on every visit to the page.
         self._gwm_autoload_system: str = ""
@@ -7600,7 +7603,7 @@ class _SpinDoctorGUI:
         from pathlib import Path as _Path
         return _Path(hdir) / "Databases" / "Main Menu" / "Main Menu.xml"
 
-    def _mm_refresh(self) -> None:
+    def _mm_refresh(self, *, discard: bool = False) -> None:
         """Re-read Main Menu.xml via :mod:`spindoctor.mainmenu`.
 
         Going through the shared module (rather than parsing the XML
@@ -7608,7 +7611,17 @@ class _SpinDoctorGUI:
         does — there's only one reader, so the GUI can't disagree with
         ``spindoctor mainmenu`` about whether a system is hidden, which
         previously corrupted Main Menu.xml on save.
+
+        Unsaved moves and visibility changes are only thrown away after
+        the user agrees, unless *discard* says the file was just replaced.
         """
+        if getattr(self, "_mm_dirty", False) and not discard and not self.messagebox.askyesno(
+            "Discard unsaved changes?",
+            "The Main Menu table has changes that are not saved yet.\n\n"
+            "Reload Main Menu.xml and lose them?",
+        ):
+            return
+        self._mm_dirty = False
         xml_path = self._mm_xml_path()
         if xml_path is None:
             self._mm_data = []
@@ -7705,6 +7718,7 @@ class _SpinDoctorGUI:
         if target == idx:
             return
         data.insert(target, data.pop(idx))
+        setattr(self, f"_{prefix}_dirty", True)
         tree = getattr(self, f"_{prefix}_tree")
         # Row IIDs are positions, so only the rows between the two ends change.
         for pos in range(min(idx, target), max(idx, target) + 1):
@@ -7737,6 +7751,7 @@ class _SpinDoctorGUI:
             return
         current = self._mm_data[idx]["enabled"].strip().lower()
         self._mm_data[idx]["enabled"] = "No" if current != "no" else "Yes"
+        self._mm_dirty = True
         self._mm_repopulate_tree()
         iid = str(idx + 1)
         self._mm_tree.selection_set(iid)
@@ -7818,11 +7833,14 @@ class _SpinDoctorGUI:
             except Exception as exc:  # noqa: BLE001 - report to UI thread
                 self.root.after(0, self._mm_save_failed, record, str(exc))
                 return
-            self.root.after(0, self._mm_save_succeeded, record, saved_path)
+            self.root.after(0, self._mm_save_succeeded, record, saved_path, data_snapshot)
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def _mm_save_succeeded(self, record: "_RunRecord", xml_path) -> None:
+    def _mm_save_succeeded(self, record: "_RunRecord", xml_path, saved=None) -> None:
+        # Rows moved while the save ran are still unsaved.
+        if saved is None or saved == self._mm_data:
+            self._mm_dirty = False
         record.append(f"Main Menu order saved to {xml_path}\n")
         record.exit_code = 0
         self._append_output(f"Main Menu order saved to {xml_path}\n")
@@ -7964,7 +7982,7 @@ class _SpinDoctorGUI:
 
     def _mm_restore_done(self, rc: int) -> None:
         if rc == 0:
-            self._mm_refresh()
+            self._mm_refresh(discard=True)
             self._flash_status("Main Menu.xml restored from backup.")
         # Non-zero rc — _on_proc_done already showed the error in
         # status + output; no extra dialog needed.
@@ -10680,6 +10698,7 @@ class _SpinDoctorGUI:
         # the XML itself; that would be a parallel implementation and
         # is exactly what caused the previous Main Menu corruption bug.
         self._mm_data: list[dict] = []  # [{system, enabled}]
+        self._mm_dirty = False
 
         mm_lf = self.ttk.LabelFrame(frame, text="Main menu order")
         mm_lf.pack(fill="x", pady=(0, 8))
@@ -11345,7 +11364,17 @@ class _SpinDoctorGUI:
     # ── Game Wheel Manager handlers ──────────────────────────────────────────
 
     def _gwm_on_system_change(self) -> None:
-        """Clear loaded game data when the sidebar system changes."""
+        """Clear loaded game data when the sidebar system changes.
+
+        An unsaved order is kept aside and comes back with its system.
+        """
+        if self._gwm_dirty and self._gwm_loaded_system:
+            self._gwm_drafts[self._gwm_loaded_system] = self._gwm_data
+            self._set_status(
+                f"The unsaved game order for {self._gwm_loaded_system} is kept "
+                "until you pick that system again."
+            )
+        self._gwm_dirty = False
         self._gwm_data = []
         self._gwm_loaded_system = ""
         self._gwm_autoload_system = ""
@@ -11357,6 +11386,22 @@ class _SpinDoctorGUI:
         if not system:
             self._set_status("Select a system first.")
             return
+        if self._gwm_dirty and self._gwm_loaded_system == system:
+            if not self.messagebox.askyesno(
+                "Discard unsaved order?",
+                f"The game order for {system} has changes that are not saved yet.\n\n"
+                "Reload it from the database and lose them?",
+            ):
+                return
+        elif system in self._gwm_drafts:
+            self._gwm_data = self._gwm_drafts.pop(system)
+            self._gwm_loaded_system = system
+            self._gwm_dirty = True
+            self._gwm_repopulate_tree()
+            count = len(self._gwm_data)
+            self._gwm_count_label.configure(text=f"{count} game{'s' if count != 1 else ''}")
+            self._set_status(f"Back to your unsaved game order for {system}. Click Save order to write it.")
+            return
         try:
             cfg = load_config()
             games = self._database_summary(system, cfg.databases_dir)[2]
@@ -11365,6 +11410,7 @@ class _SpinDoctorGUI:
             return
         self._gwm_data = [{"name": name, "description": desc} for name, desc in games]
         self._gwm_loaded_system = system
+        self._gwm_dirty = False
         self._gwm_repopulate_tree()
         count = len(self._gwm_data)
         self._gwm_count_label.configure(text=f"{count} game{'s' if count != 1 else ''}")
@@ -11416,6 +11462,7 @@ class _SpinDoctorGUI:
             return value.lower()
 
         self._gwm_data.sort(key=_sort_key)
+        self._gwm_dirty = True
         self._gwm_repopulate_tree()
         self._set_status(f"Sorted {len(self._gwm_data)} games A→Z by {label}. Click Save order to write.")
 
@@ -11517,6 +11564,9 @@ class _SpinDoctorGUI:
                 Path(tmp_path).unlink(missing_ok=True)
             except OSError:
                 pass
+            if (rc == 0 and self._gwm_loaded_system == system
+                    and [entry["name"] for entry in self._gwm_data] == names):
+                self._gwm_dirty = False
 
         args = ["game", "save-order", "--system", system,
                 "--order-file", tmp_path, "--apply"]

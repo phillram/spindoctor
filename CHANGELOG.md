@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Unsaved game and Main Menu orders are no longer thrown away without asking.** Moving games on the Games page and then picking another system in the sidebar emptied the table, and coming back loaded the saved order from the database, so the moves were gone; the Systems page's Refresh did the same to moved or hidden systems. A system's unsaved game order is now kept while you look at other systems and comes back when you pick it again, and reloading a table with unsaved changes (the Games page's reload button, the Systems page's Refresh) asks before it drops them. Restoring Main Menu.xml from a backup still reloads without asking. Covered by `tests/test_gui.py`.
+
 ## [3.10.0] - 2026-12-17
 
 Cabinet diagnostics release. Adds `doctor` checks for AHK keymapper profiles that define a hotkey twice or match no wheel, game or emulator, and for Flash games on EZ Flasher without Flash's ActiveX, with steadier `test` black-screen and HyperSpin joystick-log handling and a new Nintendo 64DD guide.
