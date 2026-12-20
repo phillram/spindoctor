@@ -5119,3 +5119,24 @@ def test_secondary_text_has_readable_contrast(background):
 def test_diagnostics_summary_does_not_promise_no_disk_writes():
     assert "Reports and caches" in gui._PAGE_SUMMARIES["Diagnostics"]
     assert "Nothing on this page changes files" not in gui._PAGE_SUMMARIES["Diagnostics"]
+
+def test_a_second_window_does_not_scale_tk_twice(monkeypatch):
+    """Tk keeps one ``tk scaling`` per display, shared by every root on the
+    thread; reading it back after a scaled window multiplied it again, and a
+    few windows later Tk could not draw the giant window at all."""
+    from spindoctor import config as cfg_mod
+
+    cfg = cfg_mod.Config()
+    cfg.ui_scale = 2.0
+    monkeypatch.setattr(gui, "load_config", lambda: cfg)
+    scalings, sizes = [], []
+    for _ in range(3):
+        app, _tk = _build_gui_for_test(monkeypatch)
+        try:
+            app.root.withdraw()
+            scalings.append(float(app.root.tk.call("tk", "scaling")))
+            sizes.append(app._px(960))
+        finally:
+            app.root.destroy()
+    assert scalings[0] == scalings[1] == scalings[2]
+    assert sizes[0] == sizes[1] == sizes[2]

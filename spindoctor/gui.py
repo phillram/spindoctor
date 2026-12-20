@@ -198,6 +198,9 @@ _APPLY_ON_BG_ACTIVE = "#cc5a10"
 _APPLY_ON_HINT_FG   = "#ffb070"
 _PREVIEW_FG         = "#8fd18f"  # Apply switch while in safe preview mode
 
+# Unscaled ``tk scaling`` per screen, read before SpinDoctor first changes it.
+_DISPLAY_TK_SCALING: dict[str, float] = {}
+
 # Per-section system variables that follow the sidebar's System picker,
 # with the refresher a manual pick in that section's dropdown would fire.
 _SYSTEM_FOLLOWERS: tuple[tuple[str, str], ...] = (
@@ -1902,9 +1905,13 @@ class _SpinDoctorGUI:
 
         if initial:
             try:
-                self._base_tk_scaling = float(
-                    self.root.tk.call("tk", "scaling")
-                )
+                # Tk keeps one scaling per display, shared by every root on
+                # this thread, so a later window would read the already
+                # scaled value back and multiply it again.
+                screen = str(self.root.winfo_screen())
+                if screen not in _DISPLAY_TK_SCALING:
+                    _DISPLAY_TK_SCALING[screen] = float(self.root.tk.call("tk", "scaling"))
+                self._base_tk_scaling = _DISPLAY_TK_SCALING[screen]
                 self.root.tk.call(
                     "tk", "scaling", self._base_tk_scaling * scale,
                 )
