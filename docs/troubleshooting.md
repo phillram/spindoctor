@@ -47,6 +47,11 @@ command-specific; do not delete manifests to silence errors.
 | PCLauncher: a PC game starts its engine (a Doom source port, DOSBox, ScummVM) without the game, or holding Esc to exit does nothing | PCLauncher starts `Application` with the game's `Parameters`, and an engine started without the game's arguments opens its own launcher, picker or prompt. Set them per game with `spindoctor pc-set <System> "<game>" --set "Parameters=…"`, or for a whole wheel with `--from-csv` ([one engine, many games](workflows.md#managing-pc-games)). On exit PCLauncher uses the game's `ExitMethod`. With none, an unknown one, `WinClose Application` without `FadeTitle` or an `AppWaitExe` method without `AppWaitExe`, it closes the program's first window, which some engines ignore or answer with a quit question: `--set "ExitMethod=Process Close Application"` ends the program instead, and `InGame` leaves quitting to the game. `pc-set` refuses keys and `ExitMethod` values PCLauncher doesn't know and warns about a method missing its other key. |
 | No game on a wheel starts, and Windows says “System Error … MSVCR100.dll (or another DLL) was not found” for the emulator | `doctor`'s **Emulator programs** check reads each wheel's emulator program (`Emu_Path`, also those a `Games.ini` `Emulator=` picks) and lists the DLLs it needs that aren't there, with the runtime that installs them: a Visual C++ Redistributable by year (x86 for a 32-bit emulator, x64 for a 64-bit one), the DirectX End-User Runtime (June 2010) for `d3dx9_*` / `xinput1_3`, or OpenAL. Newer Visual C++ runtimes don't replace older ones: [restore cabinet dependencies](windows-10-migration.md#restore-cabinet-dependencies). DLLs an emulator loads later (RetroArch's cores, plugins) aren't read. |
 | PCLauncher: a PC game starts, but not with the program, settings or controls you set up for it (another copy of the program starts) | PCLauncher starts the `Application` by its file name inside `WorkingFolder`, so when that folder holds its own file of that name (a game that ships its own copy of its engine or emulator), that copy starts, not the one `Application` names. `doctor`'s **PC game programs** check warns about it (**Other copy in start folder**) and names both. Set `WorkingFolder` to the `Application`'s folder, or remove the line so the program starts in its own folder; if the game's own copy is the one to start, point `Application` at it instead. |
+| An old PC game (about 2000–2006) stays in a small window, stops with “could not SetDisplayMode with error '16385'”, or hangs before its window opens | It asks Windows 10 for a 16-bit colour mode. Give its program Windows' `DWM8And16BitMitigation` (or `16BITCOLOR`) compatibility layer, not a Windows XP mode: [old games](pc-games.md#old-games-windows-compatibility-settings). |
+| The exit key doesn't close a PC game, it stays over the frontend, and ending it says “Access is denied” | It runs with administrator rights, which a Windows XP compatibility mode (`WINXPSP3`) can give it without asking, and RocketLauncher, which runs without them, can't close it: [don't use the Windows XP modes](pc-games.md#dont-use-the-windows-xp-modes). |
+| A vertical PC or Type X game shows on its side, or the screen stays turned after a game | PCLauncher can turn the screen with RocketLauncher's `Display.exe` before the game and back after it; `Display_0.bat` beside it turns it back by hand: [vertical games](pc-games.md#vertical-games-turning-the-screen). |
+| A Doom source port forgets settings changed in its menus, or UZDoom loses the pads' stick binds in some game types (Heretic, Hexen) at every start | `Process Close Application` ends the engine before it saves its settings, and UZDoom 5 needs a `[<Game>.LastRun]` section per game type: [Doom source ports](pc-games.md#doom-source-ports-settings-lost-to-a-forced-close). |
+| An N64 PC port shows its “Select ROM” screen at every start, or opens in a window | Pick a `.z64` ROM once from the desktop, as the cabinet's Windows user, and turn on full screen in the port's own settings: [N64 ports](pc-games.md#n64-recompilations-and-ports). |
 | AHK cannot launch a program | Inspect effective User Functions for stale helper paths and working directories. |
 | DOSBox (eXoDOS module): a game stops with a CheckFile error naming `…\!dos\<folder>\dosbox.conf` | The module starts each game with its own config: `<Config_Folder>\<folder>\dosbox.conf`, by default the `!dos` folder beside the games (`!win3x` for a Windows system). `<folder>` is the game's name, or its short name under `[mapping]` in `Modules\DOSBox\ZipMapping\<System>.ini`. Add the config, or map the game to the folder its config is in. `doctor`'s "DOSBox game configs" check lists every game without one. |
 | DOS games lose their saves | They save inside their own folder, which RocketLauncher unpacks from the archive at each start. With `7z_Delete_Temp=true` it deletes that folder when the game closes; `7z_Games_to_Keep` (read only from `Settings\RocketLauncher.ini`, for every system) keeps only that many of the newest unpacked games, whatever `7z_Delete_Temp` says ([unpacked games](xbox.md#unpacked-games)). To keep every DOS game: `7z_Delete_Temp=false` and the wheel's own `7z_Extract_Path` in its `RocketLauncher.ini`, and, with `7z_Games_to_Keep` set, `sevenZGamesToKeep := ""` above `StartModule()` in the DOSBox module, so it also covers RocketLauncher's own clean-up on an error ([games kept unpacked](xbox.md#games-kept-unpacked)). `doctor` notes it under "DOSBox game configs". |
@@ -156,10 +161,14 @@ it can show a box hidden behind the frontend. Then check these:
 
 - **Antivirus took a game file.** Antivirus programs often quarantine `steam_api.dll`,
   `steam_api64.dll` and similar files from game folders, and the game then can't
-  start (above). Defender's own list (`Get-MpThreatDetection`) can have dropped
-  detections that its event log still holds: events 1116 (found) and 1117 (action
-  taken) in `Microsoft-Windows-Windows Defender/Operational`, with the file after
-  “Path:”. This lists the files it quarantined:
+  start (above). It happens when anything reads the file, not only when the game
+  starts: a scan of the games drive (on a real cabinet one took 15 files at once), a
+  copy, a hash, a backup or `doctor`'s program checks, so a game that ran yesterday can
+  fail today. Moving a game folder within its drive is a rename and reads no file.
+  Defender's own list (`Get-MpThreatDetection`) can have dropped detections that its
+  event log still holds: events 1116 (found) and 1117 (action taken) in
+  `Microsoft-Windows-Windows Defender/Operational`, with the file after “Path:”. This
+  lists the files it quarantined:
 
   ```powershell
   Get-WinEvent -LogName 'Microsoft-Windows-Windows Defender/Operational' -FilterXPath '*[System[(EventID=1117)]]' |
@@ -167,8 +176,9 @@ it can show a box hidden behind the frontend. Then check these:
       ForEach-Object { '{0:yyyy-MM-dd HH:mm}  {1}' -f $_.TimeCreated, [regex]::Match($_.Message, 'Path:\s*(.+)').Groups[1].Value.Trim() }
   ```
 
-  Restore or replace only files you trust: some are named as trojans, not only as
-  cracks.
+  Restore (from Windows Security's Protection history) or replace only files you
+  trust: some are named as trojans, not only as cracks. Allow a file you trust on its
+  own; don't exclude a whole games folder.
 - **Finding where it stopped.** Below `Logging_Level=10` (under `[Logging]` in
   `Settings\RocketLauncher.ini`), RocketLauncher keeps its log lines in memory and
   writes them to `RocketLauncher.log` only at a few points. One is just before the
@@ -225,6 +235,11 @@ registered.
   calls it a pop-up, so the game passes, with the box noted in its details ("A
   dialog box went away … (not counted): 'Open'"). With `test_popup_grace 0` these
   games fail.
+- **A game that stays on a white screen** in any player may be no game at all: a
+  `.swf` of only a few KB is usually a web loader, which fetches the real game from
+  its website. It can't play offline, and not at all once the site is gone. On a real
+  cabinet the one such file was 7 KB, and the smallest real game on the wheel 29 KB.
+  Put the full game's `.swf` on the wheel instead.
 - **Putting the ActiveX control back** needs an old Adobe installer from outside
   Adobe (Adobe no longer offers it) and puts an unsupported browser plug-in back
   into Windows. Don't.
