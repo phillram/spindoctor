@@ -41,44 +41,111 @@ from ._text import read_windows_text as _read_windows_text
 # ─── DemulShooter target mapping ──────────────────────────────────────────────
 #
 # DemulShooter's -target argument identifies the emulator process it should
-# attach to.  Mapping HyperSpin/RocketLauncher system names → DemulShooter
-# targets is well-defined for the supported emulators.
+# attach to.  DemulShooter.exe and DemulShooterX64.exe each accept a fixed
+# list; any other -target prints "Unsupported [target] parameter" and exits.
 
-# Substring → -target value.  First match wins.  Lower-cased.
-DEMULSHOOTER_TARGET_MAP: tuple[tuple[str, str], ...] = (
-    # MAME
-    ("mame", "mame"),
-    # Demul (Sega Naomi / Atomiswave / etc.)
+# Substring → -target value.  First match wins.  Lower-cased.  None: the
+# system's emulator reads light guns itself and DemulShooter has no target
+# for it (NO_DEMULSHOOTER_TARGET says how instead).
+DEMULSHOOTER_TARGET_MAP: tuple[tuple[str, Optional[str]], ...] = (
+    # MAME: raw input and ctrlr mapdevice, no DemulShooter target
+    ("mame", None),
+    # Demul 0.7a: Sega Naomi and Atomiswave games only, no Dreamcast
     ("naomi", "demul07a"),
     ("atomiswave", "demul07a"),
-    ("dreamcast", "demul07a"),
-    # Sega Model 2 / 3
+    ("dreamcast", None),
+    # Sega Model 2; Model 3's Supermodel reads guns through raw input
     ("model 2", "model2"),
-    ("model 3", "supermodel"),
-    # Sega Lindbergh
+    ("model 3", None),
+    # Sega Lindbergh (TeknoParrot)
     ("lindbergh", "lindbergh"),
-    # Flycast (also runs Naomi/Atomiswave but attach key differs)
+    # Flycast: a DemulShooterX64.exe target
     ("flycast", "flycast"),
-    # ChiHiro / Triforce
+    # Chihiro (Cxbx-Reloaded); Triforce runs on Dolphin, target dolphin5
     ("chihiro", "chihiro"),
-    ("triforce", "dolphin"),
-    # Other lightgun-supported emulators handled by DemulShooter
+    ("triforce", "dolphin5"),
+    # RingEdge 2 and Global VR games
     ("ringedge", "ringedge2"),
     ("global vr", "globalvr"),
 )
+
+# How the emulator reads guns, for each hint above that has no target.
+NO_DEMULSHOOTER_TARGET: dict[str, str] = {
+    "mame": ("MAME reads light guns itself: for guns that act as mice, set "
+             "lightgun 1, lightgun_device mouse and multimouse 1 in mame.ini, "
+             "and bind each gun to a player with mapdevice in a ctrlr file."),
+    "dreamcast": ("Its Demul and Flycast targets run Naomi and Atomiswave games "
+                  "only. Flycast emulates the Dreamcast light gun itself: set the "
+                  "port's device to Light Gun, and turn on Use Raw Input for two guns."),
+    "model 3": ("Supermodel reads light guns itself through raw input: set its "
+                "input system to rawinput (the RocketLauncher module's InputSystem "
+                "wins over Supermodel.ini) and give each gun its own numbered "
+                "mouse bindings."),
+}
+
+# Targets only DemulShooterX64.exe accepts (64-bit emulators and games):
+# DemulShooter.exe rejects them.
+DEMULSHOOTER_X64_TARGETS = frozenset({"alls", "es3", "flycast", "rpcs3", "seganu"})
+
+# Default targets older releases wrote that DemulShooter rejects, with the
+# target to use instead (None: the emulator reads light guns itself).
+RETIRED_DEFAULT_TARGETS: dict[str, Optional[str]] = {
+    "mame": None,
+    "supermodel": None,
+    "dolphin": "dolphin5",
+}
 
 # Default extra args for DemulShooter — Sinden-friendly defaults.
 # Users can override via spindoctor config (demulshooter_extra_args).
 DEFAULT_DEMULSHOOTER_ARGS = "-noresize"
 
 
-def guess_demulshooter_target(system_name: str) -> Optional[str]:
-    """Return the DemulShooter ``-target`` for *system_name*, if known."""
+class NoDemulShooterTarget(ValueError):
+    """DemulShooter has no target for the system: its emulator reads guns itself."""
+
+
+def _target_entry(system_name: str) -> Optional[tuple[str, Optional[str]]]:
+    """The first ``(hint, target)`` in DEMULSHOOTER_TARGET_MAP for *system_name*."""
     lower = system_name.lower()
     for hint, target in DEMULSHOOTER_TARGET_MAP:
         if hint in lower:
-            return target
+            return hint, target
     return None
+
+
+def guess_demulshooter_target(system_name: str) -> Optional[str]:
+    """Return the DemulShooter ``-target`` for *system_name*, if known."""
+    entry = _target_entry(system_name)
+    return entry[1] if entry else None
+
+
+def no_demulshooter_reason(system_name: str) -> Optional[str]:
+    """How *system_name*'s emulator reads light guns, when DemulShooter has
+    no target for it; None for every other system."""
+    entry = _target_entry(system_name)
+    if entry is not None and entry[1] is None:
+        return NO_DEMULSHOOTER_TARGET[entry[0]]
+    return None
+
+
+def demulshooter_default_targets() -> list[str]:
+    """Every target DEMULSHOOTER_TARGET_MAP can pick, once each, in map order."""
+    return list(dict.fromkeys(t for _hint, t in DEMULSHOOTER_TARGET_MAP if t))
+
+
+def _exe_for_target(exe: Path, target: str) -> Path:
+    """*exe*, or DemulShooterX64.exe beside it for a target only that accepts."""
+    if (target.lower() not in DEMULSHOOTER_X64_TARGETS
+            or exe.name.lower() == "demulshooterx64.exe"):
+        return exe
+    x64 = exe.with_name("DemulShooterX64.exe")
+    if x64.is_file():
+        return x64
+    raise ValueError(
+        f"DemulShooter's '{target}' target runs only in DemulShooterX64.exe, "
+        f"and there is none beside {exe}. Use a DemulShooter release that "
+        "has both programs in that folder."
+    )
 
 
 # ─── installation detection ───────────────────────────────────────────────────
@@ -587,7 +654,18 @@ def plan_wire_system(
     target_override: Optional[str] = None,
     extra_args: str = DEFAULT_DEMULSHOOTER_ARGS,
 ) -> WirePlan:
-    """Build the WirePlan for wiring *system_name* into DemulShooter."""
+    """Build the WirePlan for wiring *system_name* into DemulShooter.
+
+    Raises :class:`NoDemulShooterTarget` for a system whose emulator reads
+    light guns itself (MAME, Supermodel, Dreamcast), unless *target_override*
+    is given; :class:`ValueError` for anything else that stops the wiring.
+    """
+    if not target_override:
+        reason = no_demulshooter_reason(system_name)
+        if reason:
+            raise NoDemulShooterTarget(
+                f"DemulShooter has no target for '{system_name}'. {reason}"
+            )
     if not config.rocketlauncher_dir:
         raise ValueError(
             "rocketlauncher_dir not configured. "
@@ -605,6 +683,7 @@ def plan_wire_system(
             f"No DemulShooter target known for system '{system_name}'. "
             "Pass --target <name> explicitly (see DemulShooter docs)."
         )
+    demul_exe = _exe_for_target(install.demulshooter_exe, target)
 
     found = system_settings_ini(Path(config.rocketlauncher_dir), system_name)
     if found is None:
@@ -617,7 +696,6 @@ def plan_wire_system(
             "'spindoctor generate-config --apply' first."
         )
     ini_path, section = found
-    demul_exe = install.demulshooter_exe
     # DemulShooter options take "=": -target=<name>, not "-target <name>".
     pre_cmd = f'"{demul_exe}" -target={target} {extra_args}'.strip()
     # taskkill is the standard RL post-launch teardown for DemulShooter.

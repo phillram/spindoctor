@@ -18104,6 +18104,12 @@ def lightgun_configure(system, target, extra_args, apply_changes, verbose):
             system, config, install,
             target_override=target, extra_args=args,
         )
+    except lg.NoDemulShooterTarget as e:
+        # Nothing is wrong: the emulator reads the guns without DemulShooter.
+        console.print(f"[yellow]{escape(str(e))}[/yellow]")
+        console.print("Nothing to wire: no INI changed. Pass --target to "
+                      "start DemulShooter for this system anyway.")
+        return
     except ValueError as e:
         err_console.print(f"[red]{e}[/red]")
         sys.exit(1)

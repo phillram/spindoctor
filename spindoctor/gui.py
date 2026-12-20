@@ -12851,11 +12851,8 @@ class _SpinDoctorGUI:
             row=1, column=0, sticky="w", padx=6, pady=2,
         )
         self._lg_target_var = self.tk.StringVar()
-        _DEMUL_TARGETS = [
-            "", "mame", "demul07a", "model2", "supermodel",
-            "lindbergh", "flycast", "chihiro", "dolphin",
-            "ringedge2", "globalvr",
-        ]
+        from .lightgun import demulshooter_default_targets
+        _DEMUL_TARGETS = [""] + demulshooter_default_targets()
         self.ttk.Combobox(
             cfg_frame, textvariable=self._lg_target_var,
             values=_DEMUL_TARGETS, width=28,
