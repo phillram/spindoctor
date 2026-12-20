@@ -7,9 +7,12 @@ intro video is skipped the way a player would, by pressing a key while
 HyperSpin's log says ``Playing intro video`` (HyperSpin's own
 ``[IntroVideo] Stop_On_Keypress=true``); Space, because no HyperSpin control
 uses it, so a press that lands as the intro ends does nothing.  :func:`close`
-leaves through HyperSpin's exit menu (Esc, then Enter), and only closes or
-ends it when that doesn't work, then tells LEDBlinky the frontend quit as
-HyperSpin would have.
+leaves through HyperSpin's exit menu (Esc, then Enter) when
+``Settings\\Settings.ini`` says that menu only quits HyperSpin
+(:func:`exit_menu_quits`: with ``[Main] Exit_Action=shutdown`` its Yes turns
+the PC off).  Otherwise, or when the menu doesn't work, it closes HyperSpin's
+window or ends it, then tells LEDBlinky the frontend quit as HyperSpin would
+have.
 
 HyperSpin 1.5 logs ``Error intializing joysticks`` (its own spelling) at every
 start, right after the intro video, whatever is plugged in: its own joystick
@@ -37,6 +40,24 @@ _INTRO = "playing intro video"
 _ERROR_LINE = re.compile(r"error|fail|unable|cannot|could not|not found|missing|exception", re.I)
 _JOYSTICK_LINE = re.compile(r"error ini?tiali[sz]ing joysticks", re.I)  # 1.5 writes "intializing"
 _JOYSTICKS = ("P1 Joystick", "P2 Joystick")
+#: ``[Main]`` of ``Settings\\Settings.ini`` when Esc, then Enter, only quits
+#: HyperSpin: leaving is allowed, the exit menu opens on Yes, and Yes exits.
+_MENU_QUITS = (("enable_exit", "true"), ("exit_default", "yes"), ("exit_action", "exit"))
+
+
+def exit_menu_quits(hs_dir: Path) -> bool:
+    """True when HyperSpin's exit menu, Esc then Enter, does nothing but quit it.
+
+    ``[Main] Exit_Action`` in ``Settings\\Settings.ini`` decides what the menu's
+    Yes does: ``exit`` quits HyperSpin, ``shutdown`` turns the PC off.  With
+    ``Enable_Exit=false`` Esc does nothing, so the Enter would open the selected
+    wheel; with ``Exit_Default=no`` the menu opens on No.  So it needs
+    ``Enable_Exit=true``, ``Exit_Default=yes`` and ``Exit_Action=exit`` (any
+    case): any other or missing value is False, and the caller closes
+    HyperSpin from outside instead.
+    """
+    main = _read_rl_ini(hs_dir / "Settings" / "Settings.ini").get("main", {})
+    return all(main.get(key, "").strip().lower() == value for key, value in _MENU_QUITS)
 
 
 def joystick_settings(hs_dir: Path) -> dict[str, str]:
@@ -216,16 +237,20 @@ def start_and_check(config: Config, settings, platform, run_dir: Path, journal,
 
 def close(config: Config, platform, entry: Optional[dict] = None) -> str:
     """Close HyperSpin (the tester's ``Stop-HyperSpin``): its exit menu (Esc,
-    then Enter once the menu has animated in), else close its window, else
-    end it.  Returns how: ``exit menu``, ``window``, ``killed`` or ``gone``."""
+    then Enter once the menu has animated in) when :func:`exit_menu_quits`,
+    else close its window, else end it.  When the menu might do more than quit
+    (``Exit_Action=shutdown`` turns the PC off), no key is sent: closing the
+    window doesn't run HyperSpin's own exit steps.  Returns how: ``exit menu``,
+    ``window``, ``killed`` or ``gone``."""
     pid = (entry or {}).get("pid") or hyperspin_pid(platform)
     if not pid or not any(p.pid == pid for p in platform.list_processes()):
         return "gone"
     win = _main_window(platform, pid)
-    if platform.foreground_pid() != pid and win is not None:
+    use_menu = exit_menu_quits(Path(config.hyperspin_dir))
+    if use_menu and platform.foreground_pid() != pid and win is not None:
         platform.bring_to_front(win.hwnd)
         platform.sleep(0.7)
-    if platform.foreground_pid() == pid:
+    if use_menu and platform.foreground_pid() == pid:
         platform.type_keys([VK_ESCAPE])
         platform.sleep(3.5)  # the menu ignores Enter while it is still animating in
         if platform.foreground_pid() == pid:
