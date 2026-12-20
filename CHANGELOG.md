@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **GUI buttons no longer jump long pages to the bottom on first use after switching sidebar sections.** Focus events for a button's parent frames were mistakenly scrolling the whole page into view. Only the control that actually has focus is now revealed, preserving keyboard navigation without the jumps on Intro Video's Refresh, Custom Wheels' Sync, and other page controls.
+
 ## [3.10.0] - 2026-12-17
 
 Cabinet diagnostics release. Adds `doctor` checks for AHK keymapper profiles that define a hotkey twice or match no wheel, game or emulator, and for Flash games on EZ Flasher without Flash's ActiveX, with steadier `test` black-screen and HyperSpin joystick-log handling and a new Nintendo 64DD guide.
