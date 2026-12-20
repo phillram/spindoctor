@@ -7790,6 +7790,20 @@ class _SpinDoctorGUI:
         if not self._mm_data:
             self._flash_validation("No systems loaded.")
             return
+        # Two writers would each read, change and rewrite Main Menu.xml, and
+        # the last one to finish would silently undo the other's changes.
+        if getattr(self, "_mm_save_running", False):
+            self.messagebox.showinfo(
+                "Busy", "Main Menu.xml is still being saved. Try again when it finishes.",
+            )
+            return
+        if self._proc is not None:
+            self.messagebox.showinfo(
+                "Busy",
+                "Another command is still running. Wait for it to finish or "
+                "click Stop in the bottom bar.",
+            )
+            return
         if not self.messagebox.askyesno(
             "Save Main Menu order",
             f"This will overwrite {xml_path.name} with the current table order "
@@ -7847,9 +7861,15 @@ class _SpinDoctorGUI:
                 return
             self.root.after(0, self._mm_save_succeeded, record, saved_path, data_snapshot)
 
-        threading.Thread(target=_worker, daemon=True).start()
+        self._mm_save_running = True
+        try:
+            threading.Thread(target=_worker, daemon=True).start()
+        except Exception:
+            self._mm_save_running = False
+            raise
 
     def _mm_save_succeeded(self, record: "_RunRecord", xml_path, saved=None) -> None:
+        self._mm_save_running = False
         # Rows moved while the save ran are still unsaved.
         if saved is None or saved == self._mm_data:
             self._mm_dirty = False
@@ -7860,6 +7880,7 @@ class _SpinDoctorGUI:
         self._refresh_logs_tab()
 
     def _mm_save_failed(self, record: "_RunRecord", msg: str) -> None:
+        self._mm_save_running = False
         record.append(f"ERROR: {msg}\n")
         record.exit_code = 1
         self._set_status("Save failed.")
@@ -15579,6 +15600,11 @@ class _SpinDoctorGUI:
         # also covers a process that has exited while its output and done
         # marker are still queued; starting another run then would let
         # the old marker finalise the new one.
+        if getattr(self, "_mm_save_running", False):
+            self.messagebox.showinfo(
+                "Busy", "Main Menu.xml is still being saved. Try again when it finishes.",
+            )
+            return False
         if self._proc is not None:
             self.messagebox.showinfo(
                 "Busy",
