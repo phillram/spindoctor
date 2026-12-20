@@ -21,6 +21,7 @@ CLI examples use `spindoctor` (pip); Windows binaries use `spindoctor-cli`.
 | Show or skip consoles' start-up logos | [Start-up logos](start-up-logos.md) |
 | Keep archived games unpacked after their first start | [Unpacked games](xbox.md#unpacked-games), [games kept unpacked](xbox.md#games-kept-unpacked) |
 | Run Xbox games | [Cxbx-Reloaded](xbox.md) |
+| Run old, vertical and ported PC games on Windows 10 | [PC games](pc-games.md) |
 | Run Nintendo 3DS games | [Azahar](nintendo-3ds.md) |
 | Run Nintendo DS and DSi games | [melonDS](nintendo-ds.md) |
 | Run DSiWare (Nintendo DSi download games) | [RetroArch's melonDS DS core](nintendo-dsi.md) |
