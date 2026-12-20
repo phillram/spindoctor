@@ -272,13 +272,18 @@ These are manual integration checks, not promises that migration rewrites them.
 | EKA2L1 (N-Gage) | Portable: `config.yml`, `bindings\default.yml` and `Data\` beside `eka2l1_qt.exe`; both files are written back when it closes. No stock module: `--mount writeable "<card folder>" --runng --fullscreen` (`--run <UID>` for a card with other apps); a zip card is mounted read-only and unpacked afresh at every start. Hide the console it opens for command-line options, and switch off its update check at start (`noAutoCheckUpdate`). Some card dumps lack N-Gage system libraries ("System error"). Its bundled SDL 2.0.20 lists no DS4Windows pads. [N-Gage games](nokia-ngage.md). |
 | PCSX2 2.x (PS2) | Portable with `portable.ini` beside `pcsx2-qt.exe`: `inis\PCSX2.ini`, written back when PCSX2 closes. The stock module is for 1.x (wx windows, plugins). Start with `-batch -nogui`, wait for the window titled with the game (the main window is there from the start, hidden), and keep the keyboard focus on it for a panel. `ConfirmShutdown = false` and no Escape hotkey. [PS2 games](playstation-2.md). |
 | BigPEmu (Jaguar) | With `-localdata`, `UserData\BigPEmuConfig.bigpcfg` (JSON) beside `BigPEmu.exe`, written back every time BigPEmu closes. No stock module: `BigPEmu.exe "<game>" -localdata`, the game first; give the window its place and size on the command line (`-noborder -windowx -windowy -forcewidth -forceheight`), because `-setcfgprop` can't switch the display mode at start. Its default keys are letters; pads are bound by DirectInput instance GUID. [Jaguar games](atari-jaguar.md). |
+| Demul (Naomi, Atomiswave, Hikaru) | 0.5.7 and 0.7a can run side by side, each with its own module and `Demul.ini`. 0.7a quits on `-run=naomi2` (Naomi 2 games run with `-run=naomi`) and wants MAME's BIOS zips; 0.5.7's module leaves games in a small window unless the gpuDX11 plugin draws them: [Naomi and Atomiswave in Demul](sega-dreamcast-naomi.md#naomi-and-atomiswave-in-demul). |
 | Flycast (Dreamcast, Naomi, Atomiswave) | Portable: `emu.cfg` and `mappings\` beside `flycast.exe`; BIOS, VMU saves and NVRAM in `data\`. `emu.cfg` is written back when Flycast closes; `-config` values on the command line last one run. No stock module: `flycast.exe "<game>"`, a Dreamcast disc unpacked first, a Naomi or Atomiswave zip as it is (Flycast knows the set by the zip's name). No disc hotkey or playlist. [Dreamcast and Naomi games](sega-dreamcast-naomi.md). |
 | Vita3K (PlayStation Vita) | Portable when `portable\` sits beside `Vita3K.exe`: `portable\config.yml` and the Vita file system `portable\fs` (games in `ux0\app\<title ID>`). Runs installed games only, by title ID: `--frontend sdl -w -r <title ID> -F`; `-w` keeps `config.yml` from being written back. No stock module. No-Intro `.psv` cartridge images lack the cartridge key and need each game's NoNpDrm license. `psn-signed-in` has no switch and some games need it on, so a module sets it per game. Games and add-ons can sit on another drive through `ux0\app\<title ID>` and `ux0\addcont\<title ID>` junctions. [PlayStation Vita](playstation-vita.md). |
 | Project64 (64DD disks) | LuigiBlood's 64DD build of Project64 2.4 runs original `.ndd` disks with the stock `Project64 (v2.x).ahk` module, whose notes say only conversions work. `Config\Project64.cfg` (written back when Project64 closes) names the 64DD BIOS under `[default]` as `Disk IPL ROM Path=`; without it a file box asks for the IPL. Saves go to `<disk name>.ndr` beside the disk, so keep disks unzipped. RetroArch's mupen64plus_next can't start a disk alone. [64DD disks](nintendo-64dd.md). |
 | Casual Games | `gamePath` override or `<Rom_Path>/<game>.exe` / `<game>/<game>.exe` must resolve. A placeholder alone is insufficient; stray text files can match the wrong title. |
-| Daphne | `.txt` framefile contains real timing data; first line is the video directory. Chip ROMs live under `<homedir>/roms`. A framefile is not an empty placeholder. |
+| Daphne | `.txt` framefile contains real timing data; first line is the video directory. Chip ROMs live under `<homedir>/roms`. A framefile is not an empty placeholder. `.m2v.bf` and `.ogg.bf` files aren't video: [Daphne video files](#daphne-video-files-and-hypseus-singe). |
 | Daphne Singe | Module expects matching `.singe` and `.txt`; script-relative assets depend on the emulator working directory. Action Max and ALG layouts differ. |
 | ALG Singe | `SingePathUpdate`/`ForcePathUpdate` can perform a one-time path rewrite; inspect both loaded scripts and their `dofile` dependencies, then disable forced rewriting. Preserve writable game configs/high scores. |
+| Hypseus Singe | Its free 3.0.2 Windows build shows a nag screen before the game, it rewrites Daphne's video index files, and its key file takes SDL3 key names: [Hypseus Singe](#daphne-video-files-and-hypseus-singe). |
+| Sega Model 2 1.1a | Each game's controls are a binary `CFG\<set>.input`; ticked "analog input" boxes make driving games ignore keys. `EMULATOR.INI` `HoldGears`: [Model 2 key files](#sega-model-2-driving-games-that-ignore-keys). |
+| Supermodel (Model 3) | 0.4 builds ran, but didn't start through RocketLauncher's SuperModel module: [Supermodel 0.4](#supermodel-04-builds). |
+| ZiNc | Its Namco System 11 player loads `c:\pr1data.8k`; without it those games crash at start: [ZiNc](#zinc-namco-system-11-games). With a bezel it plays in a small window ([troubleshooting](troubleshooting.md#library-and-launch-routing)). |
 | Dolphin | Use a module compatible with the installed wx/Qt generation. Verify actual window title/class, fullscreen and focus. RVZ is already compressed and must be permitted in effective `Rom_Extension`. |
 | Phoenix Jaguar | The configured XML library's `<Dump>` paths and cartridge selection can remain stale even when RocketLauncher passes the new ROM path. BIOS paths are separate. |
 | RetroArch | Many wheels can share one RetroArch, and each can still move on its own through its `Emulators.ini` section and `Modules\RetroArch\<wheel>.ini`. Moving wheels from a 1.7-era RetroArch to a current one changes hotkeys, picture position, save folders and core options: [moving to a current RetroArch](#moving-retroarch-wheels-to-a-current-retroarch). MSU-1 (SNES CD) packs need renaming: [MSU-1 packs](#msu-1-snes-cd-packs). The module's Pause-menu state keys, its core options and `.chd` for the NEC CD systems: [the RetroArch module](#rocketlaunchers-retroarch-module); options for one wheel or game: [per-wheel options](#options-for-one-wheel-or-one-game). |
@@ -287,6 +292,143 @@ These are manual integration checks, not promises that migration rewrites them.
 | Virtual-drive systems | Reinstall the correct drive type and update `Virtual_Drive_Path`/drive letter; changing the ROM root alone is insufficient. If DAEMON Tools refuses every mount after an emulator was closed by force: [a stuck virtual drive](troubleshooting.md#library-and-launch-routing). |
 | Home computers (AppleWin, SimCoupe, WinVICE, Jynx, XM6 TypeG, MESS) | Games stop at a prompt unless the disk, a module command (`Command=` with `{Space}`) or a script starts them; joysticks are keys, so a panel needs a key file kept to the emulator's window. AppleWin shows its About box until `Configuration\Version` matches the exe and needs `-no-hook-system-key` for the Pause menu; WinVICE's keysets follow `DefaultJoyPort`; Jynx takes the 96K model only from a settings file; XM6 save states carry their own settings and disk paths. MAME/MESS run an `-autoboot_script` again after every reset. [Home-computer wheels](computer-wheels.md). |
 | Other emulators | Inspect internal ROM/save paths, module INIs, framefiles and per-game overrides after a move. |
+
+### Arcade emulators
+
+Notes for arcade wheels. Flycast and Demul (Naomi, Atomiswave, Hikaru) have their own
+page: [Dreamcast and Naomi games](sega-dreamcast-naomi.md).
+
+#### A MAME wheel with its own settings
+
+RocketLauncher's MAME module reads a wheel's options from the section of
+`Modules\MAME\MAME.ini` named after the wheel (its system name). Its `StaticParameters` go
+on the command line of every game on the wheel, so one wheel can have a MAME settings
+folder of its own:
+
+```ini
+[Casino]
+StaticParameters=-ctrlr <ctrlr file> -cfg_directory cfg\casino
+```
+
+- **A wheel reads only its own section.** The `[MAME]` section's `StaticParameters` go to
+  the wheel named `MAME` alone, so repeat in the new section whatever else that one
+  passes (a `-ctrlr` file, say).
+- **MAME then reads `default.cfg` from that folder and writes each game's `<set>.cfg`
+  there**, and the other wheels' files are left alone. Start from a copy of the main
+  `default.cfg` and change only what the wheel needs: binds in `default.cfg` win over the
+  `-ctrlr` file.
+- **A casino and mahjong wheel** is the usual reason. Mahjong games read the tile letters
+  (A to N) plus Kan, Pon, Chi, Reach and Ron, and poker and slot games read holds, reel
+  stops, Bet, Deal and Take, keys the main `default.cfg` often gives other jobs. One
+  layout for every game on the wheel (holds and reel stops on the same buttons) is easiest
+  to learn.
+- **Games with keys of their own:** many casino games' MAME drivers give door switches,
+  book-keeping, service and attendant inputs (key-in, key-out, payout) keys of their own,
+  often keys a panel sends for other buttons. Give each such game its own `<set>.cfg` in
+  the wheel's folder, with doors and test switches on no key and attendant inputs on spare
+  buttons: bind them in MAME's menu for that game, and MAME writes the file.
+- **First start:** many casino sets stop at an operator setup screen or a memory error
+  until they are set up once, with the game's operator keys, a door switch or DIP switch,
+  or a few starts in a row. MAME keeps the result in `nvram\<set>` (its `nvram_directory`,
+  shared by every wheel on that MAME): set each game up once and keep that folder with the
+  game. Some machines never get past it in MAME; leave those off the wheel.
+
+#### A MAME wheel with its own ROM folder
+
+The MAME module gives MAME a `-rompath` of the wheel's `Rom_Path` folders plus the
+module's `MAME_BIOS_Path` (under `[Settings]`; by default the `roms` folder beside the MAME
+program), so `rompath` in `mame.ini` isn't used.
+
+- A clone loads the ROMs it shares with its parent from the parent's zip, a game on a BIOS
+  (Neo Geo, PlayChoice-10) needs the BIOS zip, and some games need a device's zip. All of
+  them have to be in those folders. With split or non-merged sets that means:
+  - taking a parent off a wheel (to keep only its English clone, say) has to leave the
+    parent's zip in the folder, also when MAME marks the parent "not working";
+  - a wheel with a folder of its own (a wheel of hacks, a collection) needs a copy of
+    every parent, BIOS and device zip its games use, from the same MAME version.
+- `mame -listxml <set>` shows what a game needs: `cloneof` and `romof` name its parent or
+  BIOS set, and each `<device_ref>` a device, whose own entry lists the ROMs it has.
+- Check a folder on its own with `mame -rompath "<folder>" -verifyroms <set>`, run from the
+  MAME folder: a missing parent, BIOS or device zip shows as missing ROMs.
+
+#### Sega Model 2: driving games that ignore keys
+
+Model 2 Emulator 1.1a keeps each game's controls in a binary `CFG\<set>.input` beside the
+program, written from **Game > Configure Controls...**. In that list, a box beside each
+analog control (steering, gas, brake) turns on analog input. While it is ticked, that
+control reads only the joystick axis it names and ignores keys, even keys bound to it: on
+a keyboard panel a driving game takes Start and Coin but doesn't steer, speed up or brake.
+
+- **To fix it,** untick the boxes in **Configure Controls...**, or, with the emulator
+  closed, set the file's last 8 bytes to `00`: they are the boxes, one byte per analog
+  control, `01` for ticked. In Daytona USA, for one, Left and Right then steer, and Up and
+  Down are gas and brake.
+- **The file** has one 32-bit little-endian word per input, in an order that depends on the
+  game (the files are 68 to 104 bytes). A key is its DirectInput scan code (`0x13` R,
+  `0x1F` S), `0x1n0` is joystick 1's button n (`0x1A0` button 10), and `0x1000` in an axis
+  word inverts the axis. Find a word by comparing with a file of the same game whose keys
+  you know, and edit byte for byte.
+- **One binding per input:** a key and a wheel or pad can't share an input.
+- **Gears:** `HoldGears=1` under `[Input]` in `EMULATOR.INI` puts the gear back in neutral
+  when its key is let go, so a gear button has to be held; `0` keeps the gear, which suits
+  panel buttons.
+
+#### Supermodel 0.4 builds
+
+RocketLauncher's SuperModel module (written for r271-era builds) starts Supermodel
+minimised and waits for an active window titled `Supermodel` of class `SDL_app`. Supermodel
+0.4 (`0.4-20261213-git-4eb6418` for Windows) loaded every set of a Model 3 wheel, and
+started through the module it ran too (its log showed the set, the NVRAM and OpenGL up),
+but RocketLauncher never got its window, and none of five games started. Most stopped with
+"There was an error waiting for the window "Supermodel ahk_class SDL_app" to become
+active"; one, with a bezel on, with `RLDLL.hideWindowTitleBar - Exception thrown`. The
+cause wasn't found, so keep the wheel on r458 until a module is shown to work with 0.4, and
+try a new build in a folder of its own, with its own emulator entry.
+
+A move to 0.4 changes more:
+
+- **`Config\Games.xml`** no longer lists some older dumps that sets still hold; such a zip
+  doesn't load until its entry is added back.
+- **NVRAM and save states:** several games have new set names, so their `NVRAM\<set>.nv`
+  files must be renamed to match, and r458's save states don't load.
+- **Anything tied to the program's path** (a keymapper's per-program profiles) has to
+  follow it to the new folder.
+
+The same "to become active" error also comes now and then on r458; a second start passes.
+
+#### ZiNc: Namco System 11 games
+
+ZiNc's Namco System 11 player, `s11player.dll`, loads `c:\pr1data.8k`, a fixed path at the
+root of drive C:. Without that file every System 11 game (Tekken and Soul Edge, for
+example) crashes as it starts. The file is a 512 KB ROM from Namco's Prop Cycle board:
+MAME's `propcycl` set has the same file under the same name.
+
+- Put it at `C:\`, or
+- change the path inside the DLL to `pr1data.8k` (the text `c:\pr1data.8k` without `c:\`,
+  the 3 bytes left over set to zero) and put the file in ZiNc's own folder, which is its
+  working folder when RocketLauncher starts it.
+
+#### Daphne video files and Hypseus Singe
+
+- **`.m2v.bf` and `.ogg.bf` files aren't video.** Some packs keep a `vldp_dl` folder of them
+  beside `vldp`. They aren't MPEG (a real `.m2v` starts with the bytes `00 00 01 B3`; these
+  look random), and Daphne can't play them. A game whose framefile folder holds only `.bf`
+  files can't run, though its ROM and "video" both seem to be there: it needs plain `.m2v`
+  and `.ogg` files with the names its framefile gives. Don't count them as a game's video,
+  and keep video tools (converters, size and duplicate checks) away from them.
+- **Hypseus Singe** is a newer engine for Daphne and Singe games:
+  - Its only free Windows build of 3.0.2 is the "nag" build. On about half the starts it
+    holds a "Support this project to remove nags" screen for about 13 seconds before the
+    game; `-nosplash` brings that screen up rather than skipping it. The full build is
+    paid.
+  - The first time it starts a game it rewrites the game's video index (the `.dat` beside
+    its `.m2v` in `vldp`) in its own format. Daphne 1.0.12 rebuilds it in Daphne's format
+    at its next start of that game, which then takes longer. Try Hypseus on a copy of
+    `vldp`, or back up the `.dat` files first.
+  - Its key file, `hypinput.ini`, takes SDL3 key names or numbers, not the SDL 1.2 numbers
+    of Daphne's `dapinput.ini`. A name it doesn't know (it has no F15) becomes key 0, which
+    matches keys nobody bound, as in Daphne ([the volume key row](troubleshooting.md#controls-and-guns));
+    give an unused slot the number `1073741928` (SDL3's F15) instead.
 
 ### SSF per-game settings
 
