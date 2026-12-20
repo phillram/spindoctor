@@ -198,6 +198,9 @@ _APPLY_ON_BG_ACTIVE = "#cc5a10"
 _APPLY_ON_HINT_FG   = "#ffb070"
 _PREVIEW_FG         = "#8fd18f"  # Apply switch while in safe preview mode
 
+# Unscaled ``tk scaling`` per screen, read before SpinDoctor first changes it.
+_DISPLAY_TK_SCALING: dict[str, float] = {}
+
 # Per-section system variables that follow the sidebar's System picker,
 # with the refresher a manual pick in that section's dropdown would fire.
 _SYSTEM_FOLLOWERS: tuple[tuple[str, str], ...] = (
@@ -1852,6 +1855,16 @@ class _SpinDoctorGUI:
         """*n* 96-DPI pixels in physical pixels on this display."""
         return int(round(n * getattr(self, "_dpi_scale", 1.0)))
 
+    def _named_font(self, name: str):
+        """Tk's named font *name* in this window's own interpreter."""
+        from tkinter import font as tkfont
+
+        # nametofont() asks tkinter's default root, which is another
+        # window's interpreter once a second Tk root exists: its fonts were
+        # scaled again on every new window until Treeview rows (sized from
+        # the font) needed pixmaps Tk could not create.
+        return tkfont.Font(root=self.root, name=name, exists=True)
+
     def _sync_treeview_rowheight(self) -> None:
         """Size Treeview rows to the current font.
 
@@ -1864,9 +1877,7 @@ class _SpinDoctorGUI:
         if style is None:
             return
         try:
-            from tkinter import font as tkfont
-
-            line = int(tkfont.nametofont("TkDefaultFont").metrics("linespace"))
+            line = int(self._named_font("TkDefaultFont").metrics("linespace"))
         except Exception:  # noqa: BLE001
             return
         try:
@@ -1883,16 +1894,12 @@ class _SpinDoctorGUI:
         which Tk's geometry managers pick up on the next idle tick.
         """
         scale = _clamp_ui_scale(scale)
-        try:
-            from tkinter import font as tkfont
-        except ImportError:
-            return
 
         # Capture baselines on first call so repeated zooms stay precise.
         if not self._base_font_sizes:
             for name in _SCALED_FONT_NAMES:
                 try:
-                    f = tkfont.nametofont(name)
+                    f = self._named_font(name)
                     size = int(f.cget("size"))
                 except Exception:  # noqa: BLE001
                     continue
@@ -1902,9 +1909,13 @@ class _SpinDoctorGUI:
 
         if initial:
             try:
-                self._base_tk_scaling = float(
-                    self.root.tk.call("tk", "scaling")
-                )
+                # Tk keeps one scaling per display, shared by every root on
+                # this thread, so a later window would read the already
+                # scaled value back and multiply it again.
+                screen = str(self.root.winfo_screen())
+                if screen not in _DISPLAY_TK_SCALING:
+                    _DISPLAY_TK_SCALING[screen] = float(self.root.tk.call("tk", "scaling"))
+                self._base_tk_scaling = _DISPLAY_TK_SCALING[screen]
                 self.root.tk.call(
                     "tk", "scaling", self._base_tk_scaling * scale,
                 )
@@ -1913,7 +1924,7 @@ class _SpinDoctorGUI:
 
         for name, base in self._base_font_sizes.items():
             try:
-                f = tkfont.nametofont(name)
+                f = self._named_font(name)
             except Exception:  # noqa: BLE001
                 continue
             sign = -1 if base < 0 else 1
@@ -3256,7 +3267,11 @@ class _SpinDoctorGUI:
             widget = getattr(widget, "master", None)
 
     def _reveal_page_focus(self, event) -> None:
-        self._reveal_in_scroll_frame(event.widget)
+        # Tk also sends FocusIn to ancestors of the newly focused control.
+        # Revealing a full-height page frame scrolls to its bottom before the
+        # control's own event, so a first click in each section jumps the page.
+        if event.widget == event.widget.focus_get():
+            self._reveal_in_scroll_frame(event.widget)
 
     @staticmethod
     def _reveal_in_scroll_frame(widget) -> None:
@@ -3596,7 +3611,7 @@ class _SpinDoctorGUI:
             command=self._show_theme_browser,
         )
         file_menu.add_separator()
-        file_menu.add_command(label="Exit", command=self.root.destroy)
+        file_menu.add_command(label="Exit", command=self._on_close)
         menubar.add_cascade(label="File", menu=file_menu)
 
         # ── View menu ────────────────────────────────────────────────────────
@@ -6070,8 +6085,13 @@ class _SpinDoctorGUI:
         scans_lf = self.ttk.LabelFrame(frame, text="Library-wide scans")
         scans_lf.pack(fill="x", pady=(0, 8))
 
+        def _scan_done(code: int) -> None:
+            if code == 0:
+                self._set_status("Scan complete — see output for results.")
+            else:
+                self._set_status(f"Scan finished with errors (exit {code}) — see output for details.")
 
-        rows_scan: list[tuple[str, list[str]]] = [
+        rows_scan: list[tuple[str, object]] = [
             ("Find duplicate ROMs",        ["find-dupes", "--all"]),
             ("Find cross-system dupes",    ["find-dupes", "--cross-systems"]),
             ("Find misplaced ROMs",        ["find-misplaced", "--all"]),
@@ -6080,23 +6100,19 @@ class _SpinDoctorGUI:
             ("Check archive extensions",   ["check-archive-ext", "--all"]),
             ("Lint config + databases",    ["lint"]),
             ("Generate report",            ["report"]),
-            ("Preview HyperSpin XML",      ["preview"]),
+            ("Preview HyperSpin XML",      lambda: self._run_preview(_scan_done)),
             ("Stats — playtime overview",  ["stats"]),
         ]
         scan_grid = self.ttk.Frame(scans_lf)
         scan_grid.pack(anchor="w", padx=6, pady=(0, 6))
 
-        def _scan_done(code: int) -> None:
-            if code == 0:
-                self._set_status("Scan complete — see output for results.")
-            else:
-                self._set_status(f"Scan finished with errors (exit {code}) — see output for details.")
-
         for i, (label, args) in enumerate(rows_scan):
             r, c = divmod(i, 2)
+            command = args if callable(args) else (
+                lambda a=args: self._run_cli("spindoctor", a, on_complete=_scan_done)
+            )
             self.ttk.Button(
-                scan_grid, text=label, width=32,
-                command=lambda a=args: self._run_cli("spindoctor", a, on_complete=_scan_done),
+                scan_grid, text=label, width=32, command=command,
             ).grid(row=r, column=c, sticky="w", padx=4, pady=2)
 
         # ── Step 4 — Search & verify ─────────────────────────────────────────
@@ -7363,6 +7379,9 @@ class _SpinDoctorGUI:
         # ── Step 1 — Manage the game wheel ───────────────────────────────────
         self._gwm_data: list[dict] = []
         self._gwm_loaded_system: str = ""
+        self._gwm_dirty = False
+        # Unsaved orders of other systems, put back when their system is picked again.
+        self._gwm_drafts: dict[str, list[dict]] = {}
         # System the automatic load last tried, so a failing database is
         # reported once rather than on every visit to the page.
         self._gwm_autoload_system: str = ""
@@ -7600,7 +7619,7 @@ class _SpinDoctorGUI:
         from pathlib import Path as _Path
         return _Path(hdir) / "Databases" / "Main Menu" / "Main Menu.xml"
 
-    def _mm_refresh(self) -> None:
+    def _mm_refresh(self, *, discard: bool = False) -> None:
         """Re-read Main Menu.xml via :mod:`spindoctor.mainmenu`.
 
         Going through the shared module (rather than parsing the XML
@@ -7608,7 +7627,17 @@ class _SpinDoctorGUI:
         does — there's only one reader, so the GUI can't disagree with
         ``spindoctor mainmenu`` about whether a system is hidden, which
         previously corrupted Main Menu.xml on save.
+
+        Unsaved moves and visibility changes are only thrown away after
+        the user agrees, unless *discard* says the file was just replaced.
         """
+        if getattr(self, "_mm_dirty", False) and not discard and not self.messagebox.askyesno(
+            "Discard unsaved changes?",
+            "The Main Menu table has changes that are not saved yet.\n\n"
+            "Reload Main Menu.xml and lose them?",
+        ):
+            return
+        self._mm_dirty = False
         xml_path = self._mm_xml_path()
         if xml_path is None:
             self._mm_data = []
@@ -7705,6 +7734,7 @@ class _SpinDoctorGUI:
         if target == idx:
             return
         data.insert(target, data.pop(idx))
+        setattr(self, f"_{prefix}_dirty", True)
         tree = getattr(self, f"_{prefix}_tree")
         # Row IIDs are positions, so only the rows between the two ends change.
         for pos in range(min(idx, target), max(idx, target) + 1):
@@ -7737,6 +7767,7 @@ class _SpinDoctorGUI:
             return
         current = self._mm_data[idx]["enabled"].strip().lower()
         self._mm_data[idx]["enabled"] = "No" if current != "no" else "Yes"
+        self._mm_dirty = True
         self._mm_repopulate_tree()
         iid = str(idx + 1)
         self._mm_tree.selection_set(iid)
@@ -7762,6 +7793,20 @@ class _SpinDoctorGUI:
             return
         if not self._mm_data:
             self._flash_validation("No systems loaded.")
+            return
+        # Two writers would each read, change and rewrite Main Menu.xml, and
+        # the last one to finish would silently undo the other's changes.
+        if getattr(self, "_mm_save_running", False):
+            self.messagebox.showinfo(
+                "Busy", "Main Menu.xml is still being saved. Try again when it finishes.",
+            )
+            return
+        if self._proc is not None:
+            self.messagebox.showinfo(
+                "Busy",
+                "Another command is still running. Wait for it to finish or "
+                "click Stop in the bottom bar.",
+            )
             return
         if not self.messagebox.askyesno(
             "Save Main Menu order",
@@ -7818,11 +7863,20 @@ class _SpinDoctorGUI:
             except Exception as exc:  # noqa: BLE001 - report to UI thread
                 self.root.after(0, self._mm_save_failed, record, str(exc))
                 return
-            self.root.after(0, self._mm_save_succeeded, record, saved_path)
+            self.root.after(0, self._mm_save_succeeded, record, saved_path, data_snapshot)
 
-        threading.Thread(target=_worker, daemon=True).start()
+        self._mm_save_running = True
+        try:
+            threading.Thread(target=_worker, daemon=True).start()
+        except Exception:
+            self._mm_save_running = False
+            raise
 
-    def _mm_save_succeeded(self, record: "_RunRecord", xml_path) -> None:
+    def _mm_save_succeeded(self, record: "_RunRecord", xml_path, saved=None) -> None:
+        self._mm_save_running = False
+        # Rows moved while the save ran are still unsaved.
+        if saved is None or saved == self._mm_data:
+            self._mm_dirty = False
         record.append(f"Main Menu order saved to {xml_path}\n")
         record.exit_code = 0
         self._append_output(f"Main Menu order saved to {xml_path}\n")
@@ -7830,6 +7884,7 @@ class _SpinDoctorGUI:
         self._refresh_logs_tab()
 
     def _mm_save_failed(self, record: "_RunRecord", msg: str) -> None:
+        self._mm_save_running = False
         record.append(f"ERROR: {msg}\n")
         record.exit_code = 1
         self._set_status("Save failed.")
@@ -7964,7 +8019,7 @@ class _SpinDoctorGUI:
 
     def _mm_restore_done(self, rc: int) -> None:
         if rc == 0:
-            self._mm_refresh()
+            self._mm_refresh(discard=True)
             self._flash_status("Main Menu.xml restored from backup.")
         # Non-zero rc — _on_proc_done already showed the error in
         # status + output; no extra dialog needed.
@@ -8089,6 +8144,21 @@ class _SpinDoctorGUI:
         )
         if path:
             self._verify_dat_var.set(str(Path(path)))
+
+    def _run_preview(self, on_complete=None) -> None:
+        """Ask where the preview pages go, then render every system's wheels there."""
+        cfg = load_config()
+        path = self.filedialog.askdirectory(
+            title="Pick a folder for the preview pages",
+            initialdir=self._resolve_initialdir(cfg.output_dir or ""),
+        )
+        if not path:
+            return
+        self._run_cli(
+            "spindoctor",
+            ["preview", "--all", "--output-dir", str(Path(path)), "--open"],
+            on_complete=on_complete,
+        )
 
     def _run_find_global(self) -> None:
         query = self._diagnose_query_var.get().strip()
@@ -10680,6 +10750,7 @@ class _SpinDoctorGUI:
         # the XML itself; that would be a parallel implementation and
         # is exactly what caused the previous Main Menu corruption bug.
         self._mm_data: list[dict] = []  # [{system, enabled}]
+        self._mm_dirty = False
 
         mm_lf = self.ttk.LabelFrame(frame, text="Main menu order")
         mm_lf.pack(fill="x", pady=(0, 8))
@@ -11345,7 +11416,17 @@ class _SpinDoctorGUI:
     # ── Game Wheel Manager handlers ──────────────────────────────────────────
 
     def _gwm_on_system_change(self) -> None:
-        """Clear loaded game data when the sidebar system changes."""
+        """Clear loaded game data when the sidebar system changes.
+
+        An unsaved order is kept aside and comes back with its system.
+        """
+        if self._gwm_dirty and self._gwm_loaded_system:
+            self._gwm_drafts[self._gwm_loaded_system] = self._gwm_data
+            self._set_status(
+                f"The unsaved game order for {self._gwm_loaded_system} is kept "
+                "until you pick that system again."
+            )
+        self._gwm_dirty = False
         self._gwm_data = []
         self._gwm_loaded_system = ""
         self._gwm_autoload_system = ""
@@ -11357,6 +11438,22 @@ class _SpinDoctorGUI:
         if not system:
             self._set_status("Select a system first.")
             return
+        if self._gwm_dirty and self._gwm_loaded_system == system:
+            if not self.messagebox.askyesno(
+                "Discard unsaved order?",
+                f"The game order for {system} has changes that are not saved yet.\n\n"
+                "Reload it from the database and lose them?",
+            ):
+                return
+        elif system in self._gwm_drafts:
+            self._gwm_data = self._gwm_drafts.pop(system)
+            self._gwm_loaded_system = system
+            self._gwm_dirty = True
+            self._gwm_repopulate_tree()
+            count = len(self._gwm_data)
+            self._gwm_count_label.configure(text=f"{count} game{'s' if count != 1 else ''}")
+            self._set_status(f"Back to your unsaved game order for {system}. Click Save order to write it.")
+            return
         try:
             cfg = load_config()
             games = self._database_summary(system, cfg.databases_dir)[2]
@@ -11365,6 +11462,7 @@ class _SpinDoctorGUI:
             return
         self._gwm_data = [{"name": name, "description": desc} for name, desc in games]
         self._gwm_loaded_system = system
+        self._gwm_dirty = False
         self._gwm_repopulate_tree()
         count = len(self._gwm_data)
         self._gwm_count_label.configure(text=f"{count} game{'s' if count != 1 else ''}")
@@ -11416,6 +11514,7 @@ class _SpinDoctorGUI:
             return value.lower()
 
         self._gwm_data.sort(key=_sort_key)
+        self._gwm_dirty = True
         self._gwm_repopulate_tree()
         self._set_status(f"Sorted {len(self._gwm_data)} games A→Z by {label}. Click Save order to write.")
 
@@ -11517,6 +11616,9 @@ class _SpinDoctorGUI:
                 Path(tmp_path).unlink(missing_ok=True)
             except OSError:
                 pass
+            if (rc == 0 and self._gwm_loaded_system == system
+                    and [entry["name"] for entry in self._gwm_data] == names):
+                self._gwm_dirty = False
 
         args = ["game", "save-order", "--system", system,
                 "--order-file", tmp_path, "--apply"]
@@ -12851,11 +12953,8 @@ class _SpinDoctorGUI:
             row=1, column=0, sticky="w", padx=6, pady=2,
         )
         self._lg_target_var = self.tk.StringVar()
-        _DEMUL_TARGETS = [
-            "", "mame", "demul07a", "model2", "supermodel",
-            "lindbergh", "flycast", "chihiro", "dolphin",
-            "ringedge2", "globalvr",
-        ]
+        from .lightgun import demulshooter_default_targets
+        _DEMUL_TARGETS = [""] + demulshooter_default_targets()
         self.ttk.Combobox(
             cfg_frame, textvariable=self._lg_target_var,
             values=_DEMUL_TARGETS, width=28,
@@ -15505,6 +15604,11 @@ class _SpinDoctorGUI:
         # also covers a process that has exited while its output and done
         # marker are still queued; starting another run then would let
         # the old marker finalise the new one.
+        if getattr(self, "_mm_save_running", False):
+            self.messagebox.showinfo(
+                "Busy", "Main Menu.xml is still being saved. Try again when it finishes.",
+            )
+            return False
         if self._proc is not None:
             self.messagebox.showinfo(
                 "Busy",
@@ -16387,11 +16491,10 @@ class _SpinDoctorGUI:
             avail_w = lbl.winfo_width()
             # avail_w is 1 (unmapped) or 0 during construction — skip truncation.
             if avail_w > 20 and len(text) > 10:
-                from tkinter.font import nametofont
                 try:
-                    font = nametofont(lbl.cget("font") or "TkDefaultFont")
+                    font = self._named_font(str(lbl.cget("font")) or "TkDefaultFont")
                 except Exception:  # noqa: BLE001
-                    font = nametofont("TkDefaultFont")
+                    font = self._named_font("TkDefaultFont")
                 if font.measure(text) > avail_w:
                     # Binary search for the longest prefix that fits within avail_w.
                     lo, hi = 0, len(text)

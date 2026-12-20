@@ -70,6 +70,9 @@ command's `--output`/`--output-dir` behavior before treating it as staging.
 Default snapshot root and supported automatic backup mirror. Some writers leave
 timestamped `.bak` files beside originals instead. Inspect `backup sidecar` to
 locate/restore individual versions. A sidecar is not a full snapshot.
+Keep the oldest `controls.ini.*.bak` beside LEDBlinky's `Controls.ini` when
+clearing old ones: `ledblinky profiles` reads LEDBlinky's community controls
+data from it ([LEDBlinky](cabinet-architecture-reference.md#ledblinky)).
 
 ### `atomic_tmp_dir`
 

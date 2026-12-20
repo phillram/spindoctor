@@ -2491,6 +2491,216 @@ def _wheel_scummvm(system: str, look: _RomLookup, databases_dir: Path, roms_dir:
     return node
 
 
+# RocketLauncher's Pause menu, in the order Pause.ahk lists it when Pause.ini
+# has no Main_Menu_Items.
+_RL_PAUSE_MENU_ITEMS = ("Controller|Change Disc|Save State|Load State|HighScore|Artwork|Guides|"
+                        "Manuals|Videos|Sound|Statistics|Moves List|History|Settings|Shutdown")
+# The words RocketLauncher's MultiGame and Change Disc look for in a game's
+# name, in its own order.
+_RL_DISC_WORDS = ("Disc", "Disk", "Cart", "Tape", "Cassette", "Part", "Side")
+
+
+def check_pause_menu(config: Config) -> Check:
+    """RocketLauncher Pause menu items that do the wrong thing when picked.
+
+    * **Change Disc that does nothing.**  Pause offers Change Disc for a game
+      whose database name has ``(Disc``, ``(Disk``, ``(Cart``, ``(Tape``,
+      ``(Cassette``, ``(Part`` or ``(Side`` in it (RocketLauncher's own test,
+      capitals as written) when it finds two or more files named like the
+      game up to that word, with the extension of the file it starts (the
+      ``Rom_Path`` folders and that file's folder are looked in).  Picking one runs
+      the module's ``MultiGame:`` step, and RocketLauncher adds an empty one
+      to a module that has none: the menu lists the discs and picking one
+      does nothing, with no error.  A WARN per wheel when such a game's
+      module has no ``MultiGame:`` label while its Change Disc item is on:
+      ``Pause_Enabled`` (``RocketLauncher.ini``), ``ChangeDisc_Menu_Enabled``
+      and ``Change Disc`` in ``Main_Menu_Items`` (``Pause.ini``), each the
+      system's own file unless ``use_global``, then the ``Global`` one.
+    * **Load State keys that save.**  Without ``LoadStateSlot<N>:`` labels in
+      the module, Pause sends the emulator's ``Pause_Load_State_Keys`` (one
+      ``|`` entry per slot; its section from the system's own
+      ``Emulators.ini`` first, then ``Global Emulators.ini``).  A load slot
+      whose keys are also a save slot's (``Pause_Save_State_Keys``) saves
+      over the slot: a WARN per section a wheel's ``Default_Emulator`` or
+      ``Games.ini`` uses, INFO when Pause's Load State is off on those wheels.
+
+    Main Menu wheels only, ``Games.ini`` ``Emulator=`` and ``System=``
+    followed; findings that only reach wheels hidden on the Main Menu are
+    INFO.  Diagnosis only: each fix names the INI and key.
+    """
+    import re
+
+    from ._ahk import iter_ahk_code_lines
+    from .rocketlauncher import SKIP_GENERATE_CONFIG
+
+    name = "Pause menu"
+    if not config.hyperspin_dir or not Path(config.hyperspin_dir).is_dir():
+        return Check(name=name, status=Status.INFO, detail="hyperspin_dir not configured; skipping")
+    if not config.rocketlauncher_dir or not Path(config.rocketlauncher_dir).is_dir():
+        return Check(name=name, status=Status.INFO, detail="rocketlauncher_dir not configured; skipping")
+
+    look = _RomLookup(Path(config.rocketlauncher_dir))
+    mm_path = Path(config.hyperspin_dir) / "Databases" / "Main Menu" / "Main Menu.xml"
+    hidden = _hidden_main_menu_wheels(mm_path)
+    wheels = [w for w in _main_menu_wheels(mm_path) if w not in SKIP_GENERATE_CONFIG]
+    words = "|".join(_RL_DISC_WORDS)
+    candidate = re.compile(rf"\((?:{words})")  # RocketLauncher's mgValidTypes: capitals count
+    disc_part = re.compile(rf"\s\((?:{words})\s[^/]*", re.I)
+    label = re.compile(r"([^\s,:`]+):")
+
+    modules: dict[str, Optional[set]] = {}
+    shown: dict[tuple[str, str], bool] = {}
+
+    def module_labels(module: Path) -> Optional[set]:
+        """The module's labels, lower-cased; None when it can't be read."""
+        key = os.path.normcase(str(module))
+        if key not in modules:
+            try:
+                text = _read_windows_text(module)
+            except OSError:
+                modules[key] = None
+            else:
+                modules[key] = {m.group(1).lower() for _n, code in iter_ahk_code_lines(text)
+                                for m in [label.fullmatch(code.strip())] if m}
+        return modules[key]
+
+    def item_on(system: str, item: str, switch: str) -> bool:
+        """Whether Pause shows *item* (lower-cased) for *system*'s games."""
+        key = (system.lower(), item)
+        if key not in shown:
+            items = look.rl_setting(system, "main menu appearance options", "main_menu_items",
+                                    _RL_PAUSE_MENU_ITEMS, file="Pause")
+            shown[key] = (
+                look.rl_setting(system, "pause", "pause_enabled", "false").lower() == "true"
+                and look.rl_setting(system, "general options", switch, "true", file="Pause").lower() == "true"
+                and item in items.lower().split("|"))
+        return shown[key]
+
+    def discs(src: _RomSource, game: str) -> int:
+        """How many discs Change Disc lists for *game*: the files in its
+        ``Rom_Path`` folders, and the folder it starts from, named like it up to
+        its disc word, with the extension it starts with."""
+        pick = look.pick(src, game)
+        if pick is None or not pick.ext:
+            return 0
+        low = game.lower()
+        word = next(f"({w.lower()}" for w in _RL_DISC_WORDS if f"({w.lower()}" in low)
+        prefix = f"{disc_part.sub('', game)} {word}".lower()
+        folders = [f for _el, f in src.folders if f is not None] + [pick.rom_dir]
+        files: set = set()
+        for folder in folders:
+            lst = look.listing(folder)
+            for file in (lst[0] if lst is not None else ()):
+                if file.startswith(prefix) and os.path.splitext(file)[1][1:] == pick.ext.lower():
+                    files.add(os.path.normcase(str(folder / file)))
+        return len(files)
+
+    # Change Disc: (settings system, module) -> (system, module, games, wheels)
+    no_step: dict[tuple[str, str], tuple[str, Path, list[str], list[str]]] = {}
+    # Load State: (emulator file, section) -> (file, emulator, load keys, save keys,
+    # load slots that save, {wheel: Load State is on there})
+    saving: dict[tuple[str, str], tuple[Path, str, list[str], list[str], list[int], dict[str, bool]]] = {}
+    for wheel in wheels:
+        games = _wheel_games(wheel, config.databases_dir)[0]
+        overrides = look.game_overrides(wheel)
+        for game in games:
+            if not candidate.search(game):
+                continue
+            src, other = look.game_source(wheel, game, overrides)
+            if src is None or src.stops or not src.emu_where:
+                continue
+            system = other or wheel
+            module = look.module_file(src, game)
+            defined = module_labels(module) if module is not None else None
+            if (defined is None or "multigame" in defined
+                    or not item_on(system, "change disc", "changedisc_menu_enabled")
+                    or discs(src, game) < 2):
+                continue
+            row = no_step.setdefault((system.lower(), os.path.normcase(str(module))), (system, module, [], []))
+            row[2].append(game)
+            if wheel not in row[3]:
+                row[3].append(wheel)
+
+        # The emulators the wheel's games start with: its Default_Emulator and Games.ini's picks.
+        uses = {(wheel, "")}
+        uses.update((other.strip() or wheel, emu.strip()) for emu, other in overrides.values()
+                    if emu.strip() or other.strip())
+        for system, emu in sorted(uses):
+            src = look.source(system, emu)
+            found = look.system(system)
+            if src is None or found is None or not src.emulator or system.lower() == "pclauncher":
+                continue
+            ini, keys = found[0], found[2].get(src.emulator.lower())
+            if keys is None:
+                ini, keys = look.global_emus_ini, look.global_emus.get(src.emulator.lower())
+            if keys is None:
+                continue
+            save = keys.get("pause_save_state_keys", "").split("|")
+            load = keys.get("pause_load_state_keys", "").split("|")
+            same = [i for i, k in enumerate(load, 1) if k.strip() and k in save]
+            if not same:
+                continue
+            module = look.module_file(src)
+            defined = module_labels(module) if module is not None else None
+            if defined is not None and any(re.fullmatch(r"loadstateslot\d+", lb) for lb in defined):
+                continue  # Pause runs the module's own load steps, not the keys
+            row = saving.setdefault((os.path.normcase(str(ini)), src.emulator.lower()),
+                                    (ini, src.emulator, load, save, same, {}))
+            on = item_on(system, "load state", "saveandload_menu_enabled")
+            row[5][wheel] = row[5].get(wheel, False) or on
+
+    parent = Check(name=name, status=Status.OK)
+    for system, module, games, used_by in no_step.values():
+        count = len(games)
+        node = Check(
+            name=f"Change Disc: {_some(used_by)}", status=Status.WARN,
+            detail=(f"{count} {'entries' if count != 1 else 'entry'} for multi-disc games ({_some(games)}) "
+                    f"{'offer' if count != 1 else 'offers'} Change Disc, but {module.name} has no "
+                    "MultiGame step, so picking a disc does nothing"),
+            fix=(f"Set ChangeDisc_Menu_Enabled=false under [General Options] in "
+                 f"{look.settings_dir / system / 'Pause.ini'}, or add a MultiGame step that changes "
+                 f"the disc to {module}"),
+        )
+        if all(w in hidden for w in used_by):
+            node.name += " (hidden on the Main Menu)"
+            _cap_at_info(node)
+        parent.children.append(node)
+    for ini, emulator, load, save, same, used_by in saving.values():
+        section = _ini_section_as_written(ini, emulator.lower())
+        if load == save:
+            what = "Pause_Load_State_Keys is the same as Pause_Save_State_Keys"
+        else:
+            plural = len(same) != 1
+            what = (f"load slot{'s' if plural else ''} {', '.join(str(i) for i in same)} "
+                    f"{'send' if plural else 'sends'} a save slot's keys ({load[same[0] - 1]})")
+        wheels_using = sorted(used_by, key=str.lower)
+        node = Check(
+            name=f"Load State keys: [{section}] in {ini}", status=Status.WARN,
+            detail=f"{what}, so Load State saves over the slot ({_some(wheels_using)})",
+            fix=(f"Under [{section}] in {ini}, set Pause_Load_State_Keys to the keys {section} "
+                 "loads a state with, one entry per slot separated by |"),
+        )
+        if not any(on and w not in hidden for w, on in used_by.items()):
+            node.status = Status.INFO
+            node.detail += ("; only wheels hidden on the Main Menu use it" if any(used_by.values())
+                            else "; Pause's Load State is off on those wheels")
+        parent.children.append(node)
+
+    if not parent.children:
+        parent.detail = "no Change Disc without a disc step, and no Load State keys that save"
+        return parent
+    parent.status = _worst(c.status for c in parent.children)
+    parts = []
+    disc_wheels = len({w.lower() for row in no_step.values() for w in row[3]})
+    if disc_wheels:
+        parts.append(f"Change Disc does nothing on {disc_wheels} wheel{'s' if disc_wheels != 1 else ''}")
+    if saving:
+        parts.append(f"Load State saves for {len(saving)} "
+                     f"emulator{'s' if len(saving) != 1 else ''}")
+    parent.detail = "; ".join(parts)
+    return parent
+
+
 def check_scummvm_game_list(config: Config) -> Check:
     """Will ScummVM find each ScummVM wheel game that RocketLauncher starts?
 
@@ -2543,6 +2753,236 @@ def check_scummvm_game_list(config: Config) -> Check:
         parent.children.append(node)
     if not parent.children:
         return Check(name=name, status=Status.INFO, detail="no wheels start games with the ScummVM module")
+    parent.status = _worst(c.status for c in parent.children)
+    return parent
+
+
+# ─── Games.ini sections no game reads ───────────────────────────────────────
+#
+# RocketLauncher reads [<game>] in Settings\<System>\Games.ini only under the
+# exact database name of the game being started (ignoring case).  A section
+# under any other name does nothing, with no error: the game starts on the
+# wheel's Default_Emulator.
+
+# Words a section's name may add or drop and still be the game's title.
+_TITLE_ARTICLES = ("the", "a", "an")
+
+
+def _title_key(name: str) -> str:
+    """*name* as a bare title, to tell a section meant for a game under
+    another spelling: tags in brackets, case, punctuation, articles and
+    ``&amp;``-style entities ignored, so ``[Fairyland Story]`` and
+    ``Fairyland Story, The (1991)(SPS)(Craig)`` compare equal.  Names that
+    differ in their letters (``blitz`` and ``blitz2k``, ``Dracula`` and
+    ``Dracula II``) stay apart: they are as likely to be other games."""
+    import html
+
+    from .romutils import normalize
+
+    words = normalize(html.unescape(name).replace("&", " and ")).split()
+    return " ".join(w for w in words if w not in _TITLE_ARTICLES)
+
+
+def _rl_section_spelling(path: Path) -> dict[str, str]:
+    """``{lower-cased section: name as first written}`` of a RocketLauncher INI,
+    for display; sections are found as :func:`_read_rl_ini` finds them."""
+    out: dict[str, str] = {}
+    try:
+        text = _read_windows_text(path)
+    except OSError:
+        return out
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("[") and "]" in s:
+            section = s[1:s.rindex("]")].strip()
+            out.setdefault(section.lower(), section)
+    return out
+
+
+def _emulator_undefined(look: _RomLookup, system: str, emulator: str) -> bool:
+    """Whether RocketLauncher finds no ``[<emulator>]`` section for *system*'s
+    games, in its ``Emulators.ini`` or in ``Global Emulators.ini``, and stops
+    ("Could not locate a section called [...]"), as :meth:`_RomLookup.source`
+    reads them.  False when *system* has no settings."""
+    found = look.system(system)
+    if found is None:
+        return False
+    _ini, section, data = found
+    low = emulator.lower()
+    if low in data or low in look.global_emus:
+        return False
+    # The flat (HyperLaunch-era) layout keeps the emulator's keys in [Settings].
+    return not (section == "settings" and data[section].get("rom_extension"))
+
+
+def _wheel_games_ini(
+    system: str, look: _RomLookup, databases_dir: Path, totals: dict[str, int],
+) -> Optional[Check]:
+    """One wheel's node for :func:`check_games_ini_sections`; None when its
+    ``Games.ini`` has nothing to report.  Adds the sections it read and what
+    it found to *totals*."""
+    games_ini = look.settings_dir / system / "Games.ini"
+    sections = _read_rl_ini(games_ini)
+    if not sections:
+        return None
+    games, _raw = _wheel_games(system, databases_dir)
+    if not games:
+        return None  # no database (check_databases reports it), so nothing to compare with
+    totals["sections"] = totals.get("sections", 0) + len(sections)
+    totals["wheels"] = totals.get("wheels", 0) + 1
+    spelled = _rl_section_spelling(games_ini)
+    on_wheel = {g.lower(): g for g in games}
+    own = look.system(system)
+    default = own[2][own[1]].get("default_emulator", "").strip() if own is not None else ""
+    # A misnamed section can only be meant for a game with no section of its own.
+    bare: dict[str, str] = {}
+    for low, game in on_wheel.items():
+        if low not in sections:
+            bare.setdefault(_title_key(game), game)
+    bare.pop("", None)
+
+    near: list[tuple[str, str]] = []  # (section, the wheel game it is probably for)
+    stale: list[str] = []
+    no_system: list[str] = []
+    no_emulator: list[str] = []
+    for low, keys in sections.items():
+        shown = spelled.get(low, low)
+        emulator = keys.get("emulator", "").strip()
+        other = keys.get("system", "").strip()
+        borrowed = other if other and other.lower() != system.lower() else ""
+        if low in on_wheel:
+            uses = borrowed or system
+            if borrowed and look.system(borrowed) is None:
+                no_system.append(f"[{shown}] System={borrowed}")
+            elif emulator and _emulator_undefined(look, uses, emulator):
+                # Where RocketLauncher looks for the ROM, the ROM paths check
+                # already reports the stop; only report it where it doesn't.
+                src = look.source(uses)
+                if look.skips_rom_check(uses) or (src is not None and not src.checkable()):
+                    no_emulator.append(f"[{shown}] Emulator={emulator}")
+            continue
+        # Only a section that would change the launch matters when misnamed.
+        changes = bool(borrowed) or bool(emulator and emulator.lower() != default.lower())
+        game = bare.get(_title_key(shown)) if changes else None
+        if game is not None:
+            near.append((shown, game))
+        else:
+            stale.append(shown)
+
+    node = Check(name=system, status=Status.OK)
+    if no_system:
+        n = len(no_system)
+        node.children.append(Check(
+            name="System=", status=Status.WARN,
+            detail=(f"{_counted(n, 'game')} on the wheel {'is' if n == 1 else 'are'} sent to a system with no "
+                    f"RocketLauncher settings, so {'it does' if n == 1 else 'they do'}n't start: {_some(no_system)}"),
+            fix=(f"In {games_ini}, set System= to a system set up in RocketLauncher "
+                 "(Settings\\<System>\\Emulators.ini), or blank it"),
+        ))
+    if no_emulator:
+        n = len(no_emulator)
+        node.children.append(Check(
+            name="Emulator=", status=Status.WARN,
+            detail=(f"{_counted(n, 'game')} on the wheel name{'s' if n == 1 else ''} an emulator that neither "
+                    "Emulators.ini nor Global Emulators.ini defines, so RocketLauncher stops (\"Could not "
+                    f"locate a section called [...]\"): {_some(no_emulator)}"),
+            fix=(f"In {games_ini}, set Emulator= to an emulator defined for the system, "
+                 f"or add its section to {look.global_emus_ini}"),
+        ))
+    if near:
+        node.children.append(Check(
+            name="Misnamed sections", status=Status.WARN,
+            detail=(f"{_counted(len(near), 'section')} named like a game on the wheel but not exactly: "
+                    "RocketLauncher reads a section only under the game's database name, so the game starts "
+                    f"on the wheel's Default_Emulator{f' ({default})' if default else ''} instead: "
+                    + _some([f'[{s}] (game: "{g}")' for s, g in near])),
+            fix=f"In {games_ini}, rename each section to the game's name exactly as the wheel's database has it",
+        ))
+    if stale:
+        n = len(stale)
+        node.children.append(Check(
+            name="Sections with no game", status=Status.INFO,
+            detail=(f"{_counted(n, 'section')} for no game on the wheel (games removed or renamed), so "
+                    f"RocketLauncher never reads {'it' if n == 1 else 'them'}: {_some([f'[{s}]' for s in stale])}"),
+            fix=(f"Remove {'it' if n == 1 else 'them'} from {games_ini} if the game{'s are' if n != 1 else ' is'} "
+                 f"gone (a tidy-up: {'it changes' if n == 1 else 'they change'} nothing)"),
+        ))
+    for key, found in (("near", near), ("stale", stale), ("no_system", no_system), ("no_emulator", no_emulator)):
+        totals[key] = totals.get(key, 0) + len(found)
+    if not node.children:
+        return None
+    node.detail = f"{_counted(len(sections), 'section')} in {games_ini}"
+    node.status = _worst(c.status for c in node.children)
+    return node
+
+
+def _counted(n: int, word: str) -> str:
+    """``1 section``, ``2 sections``."""
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def check_games_ini_sections(config: Config) -> Check:
+    """``Games.ini`` sections RocketLauncher never reads, or that stop a game.
+
+    RocketLauncher reads a game's ``[<game>]`` section in
+    ``Settings\\<System>\\Games.ini`` (``Emulator=``, ``System=``) only under the
+    game's exact database name, ignoring case.  A section under another name
+    does nothing and shows no error: the game starts on the wheel's
+    ``Default_Emulator``.  For every Main Menu wheel:
+
+    * a section that matches no game, but names a game with no section of its
+      own under another spelling (:func:`_title_key`: tags, case,
+      punctuation and articles ignored), and would change how it starts, is
+      a WARN naming the game;
+    * other sections that match no game are INFO: leftovers of games removed
+      or renamed, which change nothing;
+    * a game whose ``System=`` names a system with no RocketLauncher settings
+      is a WARN: it doesn't start;
+    * a game whose ``Emulator=`` names an emulator with no section in the
+      system's ``Emulators.ini`` or ``Global Emulators.ini`` is a WARN, on
+      wheels where RocketLauncher doesn't look for the ROM
+      (``Skipchecks``); elsewhere the ROM paths check reports it.
+
+    Module INIs (``Modules\\<Module>\\<Module>.ini``) are not read: their game
+    sections are keyed by the ROM's file name, and they also hold the module's
+    own sections and sections for systems the cabinet may not have.  Wheels
+    switched off on the Main Menu are capped at INFO.  Diagnosis only.
+    """
+    name = "Games.ini sections"
+    if not config.hyperspin_dir or not Path(config.hyperspin_dir).is_dir():
+        return Check(name=name, status=Status.INFO, detail="hyperspin_dir not configured; skipping")
+    if not config.rocketlauncher_dir:
+        return Check(name=name, status=Status.INFO, detail="rocketlauncher_dir not configured; skipping")
+
+    from .rocketlauncher import SKIP_GENERATE_CONFIG
+
+    mm_path = Path(config.hyperspin_dir) / "Databases" / "Main Menu" / "Main Menu.xml"
+    look = _RomLookup(Path(config.rocketlauncher_dir))
+    hidden = _hidden_main_menu_wheels(mm_path)
+    parent = Check(name=name, status=Status.OK)
+    totals: dict[str, int] = {}
+    for system in _main_menu_wheels(mm_path):
+        if system in SKIP_GENERATE_CONFIG:
+            continue
+        node = _wheel_games_ini(system, look, config.databases_dir, totals)
+        if node is None:
+            continue
+        if system in hidden:
+            node.name = f"{system} (hidden on the Main Menu)"
+            _cap_at_info(node)
+        parent.children.append(node)
+
+    if not totals.get("sections"):
+        parent.detail = "no game sections in the wheels' Games.ini"
+        return parent
+    wheels = totals["wheels"]
+    whose = "wheel's" if wheels == 1 else "wheels'"
+    read = f"{_counted(totals['sections'], 'section')} in {wheels} {whose} Games.ini"
+    found = [f"{totals[key]} {label}" for key, label in (
+        ("near", "misnamed"), ("no_system", "sent to a system with no settings"),
+        ("no_emulator", "naming an undefined emulator"), ("stale", "for no game on the wheel"),
+    ) if totals.get(key)]
+    parent.detail = f"{read}: {'; '.join(found)}" if found else f"{read}, each for a game on its wheel"
     parent.status = _worst(c.status for c in parent.children)
     return parent
 
@@ -3096,8 +3536,9 @@ def check_hyperspin_roms_only(config: Config) -> Check:
     return parent
 
 
-# Files HyperSpin plays as a game's video (a .png in the video folder is a still).
-_HS_VIDEO_EXTS = (".mp4", ".flv")
+# Files HyperSpin plays as a game's video, in the order it picks one: a game
+# with both plays its .flv (a .png in the video folder is a still).
+_HS_VIDEO_EXTS = (".flv", ".mp4")
 
 
 def _hs_video_path(hs_dir: Path, system: str) -> str:
@@ -3752,9 +4193,10 @@ _THEME_SLIGHT_OFF = 5
 # own shape on the canvas, which the screen then stretches.  Other values
 # (vertical, false, ...) weren't seen, so those boxes aren't judged.
 _THEME_FILL_ASPECTS = ("both", "none", "horizontal")
-# What HyperSpin plays from a Video folder, best first: a game with no video
-# shows its .png still in the same box.
-_THEME_CLIP_EXTS = (".mp4", ".flv", ".png")
+# What HyperSpin plays from a Video folder, in the order it picks one: a game
+# with both videos plays its .flv, and one with no video shows its .png still
+# in the same box.
+_THEME_CLIP_EXTS = (".flv", ".mp4", ".png")
 # A picture at a TV's or monitor's own low-resolution pixel grid, as emulator
 # snaps and screenshots store it (a 304x224 arcade snap, a 320x200 computer
 # screen), was drawn for a 4:3 screen (3:4 for a vertical game), so that is
@@ -3885,7 +4327,7 @@ def _hs_video_folder(config: Config, system: str) -> Path:
 
 def _hs_game_videos(folder: Path) -> "dict[str, str]":
     """``{game name.lower(): file name}`` of what HyperSpin plays for each
-    game from *folder*: its video (an ``.mp4`` before an ``.flv``), else its
+    game from *folder*: its video (an ``.flv`` before an ``.mp4``), else its
     ``.png`` still; {} if the folder can't be listed."""
     found: "dict[str, str]" = {}
     try:
@@ -4416,6 +4858,14 @@ def check_theme_video_shape(config: Config) -> Check:
     return parent
 
 
+def _unplayed_note(scan) -> str:
+    """The end of a video check's detail for the videos *scan* left out,
+    each beside an ``.flv`` of its name that HyperSpin plays instead; ""
+    when none."""
+    n = len(scan.unplayed)
+    return f"; {n:,} left out, as HyperSpin plays the .flv of the same name" if n else ""
+
+
 def check_black_videos(config: Config) -> Check:
     """Videos HyperSpin shows black while their sound plays.
 
@@ -4424,8 +4874,9 @@ def check_black_videos(config: Config) -> Check:
     set it; :mod:`spindoctor.videoflags`).  Every ``Media\\<wheel>\\Video``
     folder, the Main Menu's too, is read (a few header bytes per MP4 / M4V /
     MOV / FLV, no ffmpeg): a WARN per wheel with such videos, naming up to
-    three.  ``check-videos --apply`` clears the flag without re-encoding.
-    Diagnosis only.
+    three.  A video beside an ``.flv`` of its name is left out (counted):
+    HyperSpin plays the ``.flv``.  ``check-videos --apply`` clears the flag
+    without re-encoding.  Diagnosis only.
     """
     from .videoflags import find_black_videos, video_folders
 
@@ -4436,20 +4887,64 @@ def check_black_videos(config: Config) -> Check:
     if not scan.black:
         return Check(name=name, status=Status.OK,
                      detail=(f"{scan.read:,} video{'s' if scan.read != 1 else ''} read, none with the H.264 "
-                             "flag HyperSpin shows black"))
+                             f"flag HyperSpin shows black{_unplayed_note(scan)}"))
     by_wheel: dict[str, list[str]] = {}
     for video in scan.black:
         by_wheel.setdefault(video.system, []).append(video.path.name)
     n = len(scan.black)
     parent = Check(name=name, status=Status.WARN,
                    detail=(f"{n} of {scan.read:,} videos play black in HyperSpin, sound only (their H.264 "
-                           f"header sets constraint_set5), on {len(by_wheel)} wheel{'s' if len(by_wheel) != 1 else ''}"),
+                           f"header sets constraint_set5), on {len(by_wheel)} wheel{'s' if len(by_wheel) != 1 else ''}"
+                           f"{_unplayed_note(scan)}"),
                    fix="spindoctor check-videos --all --apply")
     for system, files in by_wheel.items():
         more = f" and {len(files) - 3} more" if len(files) > 3 else ""
         parent.children.append(Check(
             name=system, status=Status.WARN,
             detail=f"{len(files)} black: {', '.join(files[:3])}{more}",
+            fix=f'spindoctor check-videos -s "{system}" --apply'))
+    return parent
+
+
+def check_silent_videos(config: Config) -> Check:
+    """Videos HyperSpin plays silent: an MP4 whose sound isn't AAC.
+
+    HyperSpin's player plays MP3 sound inside an MP4 silent (on Windows 10
+    too), and SpinDoctor treats every sound but AAC the same way, as
+    ``fetch-media``'s own conversion does.  Every ``Media\\<wheel>\\Video``
+    folder, the Main Menu's too, is read (the first sound track's codec,
+    from the MP4 / M4V / MOV headers, no ffmpeg): a WARN per wheel with such
+    videos, with their codecs, naming up to three.  A video beside an
+    ``.flv`` of its name is left out (counted): HyperSpin plays the ``.flv``.
+    ``check-videos --apply`` converts the sound to AAC, the picture copied.
+    Diagnosis only.
+    """
+    from .videoflags import find_videos, video_folders
+
+    name = "Silent videos"
+    if not config.hyperspin_dir or not Path(config.media_dir).is_dir():
+        return Check(name=name, status=Status.INFO, detail="HyperSpin's Media folder not found; skipping")
+    scan = find_videos(video_folders(Path(config.media_dir)), black=False)
+    if not scan.silent:
+        return Check(name=name, status=Status.OK,
+                     detail=(f"{scan.read:,} video{'s' if scan.read != 1 else ''} read, none with sound "
+                             f"HyperSpin can't play{_unplayed_note(scan)}"))
+    wheels = scan.silent_by_wheel()
+    n = len(scan.silent)
+    parent = Check(name=name, status=Status.WARN,
+                   detail=(f"{n} of {scan.read:,} videos play silent in HyperSpin (their sound isn't AAC), "
+                           f"on {len(wheels)} wheel{'s' if len(wheels) != 1 else ''}{_unplayed_note(scan)}"),
+                   fix="spindoctor check-videos --all --apply")
+    for system, videos in wheels.items():
+        codecs: dict[str, int] = {}
+        for video in videos:
+            codecs[video.codec] = codecs.get(video.codec, 0) + 1
+        sounds = ", ".join(f"{count} {codec}" for codec, count in codecs.items())
+        files = [video.path.name for video in videos]
+        more = f" and {len(files) - 3} more" if len(files) > 3 else ""
+        parent.children.append(Check(
+            name=system, status=Status.WARN,
+            detail=f"{len(files)} silent ({sounds}): {', '.join(files[:3])}{more}",
             fix=f'spindoctor check-videos -s "{system}" --apply'))
     return parent
 
@@ -4469,9 +4964,16 @@ def check_lightguns(config: Config) -> Check:
 
     Diagnosis only — wiring a system needs a DemulShooter path and a `-target`
     choice, so there is no safe blanket auto-fix; each finding names the exact
-    ``lightgun configure`` command instead.
+    ``lightgun configure`` command instead.  A system DemulShooter has no
+    target for (MAME, Supermodel, Dreamcast) needs no hook: INFO with how its
+    emulator reads the guns.  A hook with a default ``-target`` older releases
+    wrote that DemulShooter rejects (``mame``, ``supermodel``, ``dolphin``)
+    is a WARN.
     """
-    from .lightgun import audit_system_wiring, index_user_functions
+    from .lightgun import (
+        RETIRED_DEFAULT_TARGETS, audit_system_wiring, index_user_functions,
+        no_demulshooter_reason,
+    )
 
     systems = config.lightgun_systems()
     if not systems:
@@ -4518,6 +5020,11 @@ def check_lightguns(config: Config) -> Check:
                 node.status = Status.INFO
                 node.detail = (f"wired via User Functions for {n} game{'s' if n != 1 else ''} "
                                f"only ({where}); its other games may run with no gun")
+        elif (status is None or not status.is_wired) and no_demulshooter_reason(system):
+            # configure would refuse: the emulator reads the guns itself.
+            node.status = Status.INFO
+            node.detail = ("DemulShooter has no target for it, so it needs no hook. "
+                           + no_demulshooter_reason(system))
         elif status is None or not status.is_wired:
             node.status = Status.FAIL
             node.detail = ("marked lightgun but no DemulShooter Pre_Launch_App or User "
@@ -4530,10 +5037,24 @@ def check_lightguns(config: Config) -> Check:
                     detail="no DemulShooter Post_Launch_App — DemulShooter may keep running after exit",
                     fix=f'spindoctor lightgun configure --system "{system}" --apply',
                 ))
+            retired = (status.target or "").lower()
             if status.target is None:
                 node.children.append(Check(
                     name="target", status=Status.INFO,
                     detail="wired, but -target could not be parsed",
+                ))
+            elif retired in RETIRED_DEFAULT_TARGETS:
+                instead = RETIRED_DEFAULT_TARGETS[retired]
+                node.children.append(Check(
+                    name="target", status=Status.WARN,
+                    detail=(f"-target {status.target} isn't a DemulShooter target: "
+                            "DemulShooter exits at start"
+                            + (f"; use {instead}" if instead
+                               else "; the emulator reads light guns itself")),
+                    fix=(f'spindoctor lightgun configure --system "{system}" '
+                         f"--target {instead} --apply" if instead
+                         else "Remove the DemulShooter Pre_Launch_App and "
+                              f"Post_Launch_App from {status.ini_path}"),
                 ))
             else:
                 node.children.append(Check(
@@ -5161,7 +5682,8 @@ def _dosbox_saves(system: str, look: _RomLookup, mods: _DosboxModules, module: P
         detail = (f"DOS games save inside their own folder, but {what}: 7z_Games_to_Keep={keep} "
                   f"under [7z] in {general} (for every system; it overrides 7z_Delete_Temp)")
         fix = (f"Set 7z_Delete_Temp=false under [7z] in {own}, and (since 7z_Games_to_Keep is for every "
-               f"system) set sevenZGamesToKeep := \"\" in {module.name} before it calls 7zCleanUp")
+               f"system) set sevenZGamesToKeep := \"\" above StartModule() in {module.name}, so it also covers "
+               "RocketLauncher's own clean-up after an error")
     elif delete:
         detail = ("DOS games save inside their own folder, but RocketLauncher deletes each game's "
                   "unpacked folder when it closes (7z_Delete_Temp=true)")
@@ -5727,6 +6249,7 @@ class _UnpackGroup:
     code: str
     games: list[_UnpackGame] = field(default_factory=list)
     keep: bool = False  # its emulator starts whole game folders (_UNPACK_KEEP_EMULATORS)
+    names: set[str] = field(default_factory=set)  # lower-cased romName of every game it unpacks, big or small
 
 
 class _UnpackLook:
@@ -5839,6 +6362,31 @@ class _UnpackLook:
             folder = folder / system
         return folder
 
+    def cleanup_folders(self, system: str) -> tuple[Optional[Path], int]:
+        """``(folder, how many)``: the unpacked folders ``7zCleanUp()`` sorts by
+        age for *system* when ``sevenZGamesToKeep`` is a number, deleting all
+        but that many of the newest (``Lib\\7z.ahk``).  They are the subfolders
+        of ``7z_Extract_Path``; with ``7z_Attach_System_Name=true``, those of its
+        ``<System>`` folder (``7z_Delete_per_System=true`` in
+        ``Settings\\RocketLauncher.ini``) or of every system folder in it."""
+        rl = self.look
+        raw = rl.rl_setting(system, "7z", "7z_extract_path", "").strip().strip('"')
+        root = _resolve_rom_path(raw, rl.rl_dir) if raw else None
+        if root is None:
+            return None, 0
+
+        def subfolders(folder: Path) -> list[str]:
+            listed = rl.listing(folder)
+            return list(listed[1].values()) if listed is not None else []
+
+        if rl.rl_setting(system, "7z", "7z_attach_system_name", "false").lower() != "true":
+            return root, len(subfolders(root))
+        per_system = rl._rl_ini(rl.settings_dir / "RocketLauncher.ini").get("7z", {}).get(
+            "7z_delete_per_system", "false")
+        if per_system.strip().lower() == "true":
+            return root / system, len(subfolders(root / system))
+        return root, sum(len(subfolders(root / sub)) for sub in subfolders(root))
+
 
 def _unpack_again(state: _UnpackLook, system: str, code: str) -> tuple[str, int]:
     """``(why, how many stay)``: why RocketLauncher unpacks *system*'s games again
@@ -5901,11 +6449,14 @@ def _unpack_keep_fix(group: _UnpackGroup, look: _UnpackLook, games: int) -> str:
     if not own_path or own_path.lower() == "use_global":
         steps.append("point 7z_Extract_Path at a folder of the wheel's own, on a drive with room for all of them")
     keep = look.games_to_keep()
+    module = group.module.name if group.module is not None else "the module"
     if keep.isdigit() and not re.search(r"(?m)^\s*sevenzgamestokeep\s*:?=", group.code):
-        module = group.module.name if group.module is not None else "the module"
-        steps.append(f"set sevenZGamesToKeep := \"\" in {module} before it calls 7zCleanUp(), as "
+        steps.append(f"set sevenZGamesToKeep := \"\" above StartModule() in {module}, as "
                      f"7z_Games_to_Keep={keep} in {rl.settings_dir / 'RocketLauncher.ini'} deletes all but "
-                     "the newest")
+                     "the newest, also when RocketLauncher cleans up after an error")
+    if _kept_name_lost(rl, src, group.code):
+        steps.append(f"start a kept game straight from its folder in {module} ({_KEPT_START_ITSELF}), as with "
+                     "Skipchecks=Rom Extension 7z() loses romName when it reuses a folder")
     text = f"Keep {'them' if games != 1 else 'it'} unpacked"
     if steps:
         where = f"under [7z] in {own}, " if steps[0].startswith(("set 7z_", "point")) else ""
@@ -6036,6 +6587,158 @@ def _unpack_group_check(wheel: str, group: _UnpackGroup, look: _UnpackLook) -> O
     return Check(name=name, status=status, detail=detail, fix=_unpack_fix(group, look, games)), n
 
 
+# ─── kept games RocketLauncher's own code can still lose ────────────────────
+#
+# A wheel that keeps its games unpacked (DOSBox, MUGEN, OpenBOR, Xbox, 3DS)
+# leaves out or skips the module's own 7zCleanUp(), but RocketLauncher's shared
+# code calls it too: ScriptError() in Lib\Shared.ahk on every error that ends a
+# start, and Lib\Fade.ahk when a key interrupts the fade-in while 7-Zip
+# unpacks.  With sevenZGamesToKeep a number (7z_Games_to_Keep) it deletes all
+# but that many of the newest folders in 7z_Extract_Path; blank, with
+# 7z_Delete_Temp=true, the folder of the game being started.  RocketLauncher
+# writes its settings above the module's code ("BuildScript - User Variables"
+# in RocketLauncher.log), so a module's own sevenZGamesToKeep := "" covers only
+# what runs after it, and above StartModule() it covers everything.
+
+_KEPT_ERROR = "a script error during a start (ScriptError() in Lib\\Shared.ahk)"
+_KEPT_FADE = "a key that interrupts the fade-in while 7-Zip unpacks (Fade_Interrupt_Key, in Lib\\Fade.ahk)"
+_KEPT_DELETED = "Kept games ("      # + "<emulator>)": the clean-up can delete them
+_KEPT_NAMES = "Kept game names ("   # + "<emulator>)": a reused folder loses the game's name
+# How a module starts a kept game itself, as the fix for a blank name.
+_KEPT_START_ITSELF = ("before 7z(), when the game's program is in its kept folder, point romPath at that folder "
+                      "and set romExtension to the program's extension, so 7z() sees no archive")
+
+
+def _kept_marks(code: str) -> tuple[Optional[int], Optional[int], Optional[int]]:
+    """Where the module's *code* (:func:`_ahk_code`) first sets
+    ``sevenZGamesToKeep`` blank, calls ``StartModule()`` and calls ``7z()``:
+    offsets, None for what it doesn't do."""
+    import re
+
+    guard = next((m.start() for m in re.finditer(r"(?m)^[ \t]*sevenzgamestokeep[ \t]*:?=[ \t]*(.*?)[ \t]*$", code)
+                  if not m.group(1).strip('"').strip()), None)
+    start = re.search(r"(?<![\w.])startmodule\s*\(\s*\)", code)
+    first = re.search(r"(?<![\w.])7z\s*\(", code)
+    return guard, start.start() if start else None, first.start() if first else None
+
+
+def _kept_name_lost(look: _RomLookup, src: _RomSource, code: str) -> bool:
+    """Whether a kept game would start without its name: *src*'s system has
+    ``Skipchecks=Rom Extension`` and the module (its *code*) uses ``romName``
+    after its first ``7z()`` call without starting a kept game itself first
+    (setting ``romExtension``, so ``7z()`` sees no archive).
+
+    When ``7z()`` reuses an unpacked folder whose size matches the archive's, it
+    sets the name to the file it found in the archive by ``Rom_Extension``,
+    blank when there is none; a fresh unpack keeps the name on such a wheel
+    (``Lib\\7z.ahk``), so the game starts the first time only."""
+    import re
+
+    if look.launch_settings(src.system)[0].strip().lower() != "rom extension":
+        return False
+    first = re.search(r"(?<![\w.])7z\s*\(", code)
+    if first is None or re.search(r"(?<![\w.])romextension\s*:=", code[:first.start()]):
+        return False
+    after = code.find("\n", first.end())
+    return after >= 0 and re.search(r"(?<![\w.])romname(?!\w)", code[after:]) is not None
+
+
+def _unpack_kept_checks(wheel: str, group: _UnpackGroup, look: _UnpackLook) -> list[Check]:
+    """Findings for *wheel*'s games on one emulator when they stay unpacked
+    after their first start: RocketLauncher's own clean-up can still delete
+    them (``Kept games``), or a kept game starts without its name (``Kept
+    game names``).  Empty when they are safe, or aren't kept.
+
+    Its games count as kept when the module's own clean-up leaves them (it
+    never calls ``7zCleanUp()``, or the settings make that delete nothing) and
+    the module sets ``sevenZGamesToKeep := ""`` or some are unpacked already,
+    or when more are unpacked than the clean-up keeps (the module skips it by
+    a setting).  ``7z_Games_to_Keep`` counts only when the folders it would
+    delete are there, and a module that sets ``sevenZGamesToKeep`` to a number
+    decides on its own."""
+    import re
+
+    src, rl = group.src, look.look
+    why, stay = _unpack_again(look, src.system, group.code)
+    guard, start, first = _kept_marks(group.code)
+    extract = look.extract_dir(src.system)
+    listed = rl.listing(extract) if extract is not None else None
+    kept = len(group.names & set(listed[1])) if listed is not None else 0
+    if not ((not why and (guard is not None or kept)) or kept > max(stay, 1)):
+        return []
+    name = src.emulator or "no emulator"
+    if src.system.lower() != wheel.lower():
+        name += f" ({src.system}'s settings)"
+    module = group.module.name if group.module is not None else "the module"
+    general = rl.settings_dir / "RocketLauncher.ini"
+    keep = look.games_to_keep()
+    delete = rl.rl_setting(src.system, "7z", "7z_delete_temp", "true").lower() == "true"
+    # A module that sets its own count of unpacked games decides on its own.
+    numbered = guard is None and re.search(r"(?m)^[ \t]*sevenzgamestokeep[ \t]*:?=", group.code) is not None
+    problems: list[str] = []
+    steps: list[str] = []
+    if not numbered and keep.isdigit() and (guard is None or (start is not None and guard > start)):
+        where, folders = look.cleanup_folders(src.system)
+        n = int(keep)
+        if folders > n:
+            newest = "newest" if n == 1 else f"{n} newest"
+            deleted = (f"all {folders} unpacked folders in {where}" if not n
+                       else f"all but the {newest} of the {folders} unpacked folders in {where}")
+            if guard is None:
+                problems.append(f"RocketLauncher's own code runs 7zCleanUp() on {_KEPT_ERROR} and on {_KEPT_FADE}, "
+                                f"whatever {module} does, and 7z_Games_to_Keep={n} in {general} makes it delete "
+                                f"{deleted}")
+                steps.append(f"put sevenZGamesToKeep := \"\" above StartModule() in {module}")
+            else:
+                paths = "a script error in StartModule() or before that line (ScriptError() in Lib\\Shared.ahk)"
+                if first is not None and guard > first:
+                    paths += f" or {_KEPT_FADE}"
+                problems.append(f"{module} sets sevenZGamesToKeep := \"\" only after StartModule(), so {paths} still "
+                                f"runs 7zCleanUp() with 7z_Games_to_Keep={n} in {general}, which deletes {deleted}")
+                steps.append(f"move sevenZGamesToKeep := \"\" in {module} above StartModule()")
+    if delete and not numbered and (guard is not None or not keep.isdigit()):
+        blank = f"{module}'s sevenZGamesToKeep" if guard is not None else "7z_Games_to_Keep"
+        problems.append(f"with {blank} blank and 7z_Delete_Temp=true, a script error after 7z() has unpacked or "
+                        "reused a game (ScriptError() in Lib\\Shared.ahk runs 7zCleanUp()) deletes that game's folder")
+    found: list[Check] = []
+    if problems:
+        if delete:
+            own = rl.settings_dir / src.system / "RocketLauncher.ini"
+            steps.append(f"set 7z_Delete_Temp=false under [7z] in {own}")
+        fix = "; ".join(steps)
+        fix = fix[:1].upper() + fix[1:]
+        if any(s.startswith(("put", "move")) for s in steps):
+            fix += (". RocketLauncher writes its settings above the module's code, so the module's line overrides "
+                    "7z_Games_to_Keep only from where it stands")
+        found.append(Check(name=f"{_KEPT_DELETED}{name})", status=Status.WARN, detail="; ".join(problems), fix=fix))
+    if _kept_name_lost(rl, src, group.code):
+        found.append(Check(
+            name=f"{_KEPT_NAMES}{name})", status=Status.WARN,
+            detail=("with Skipchecks=Rom Extension, 7z() keeps a game's name (romName) only when it unpacks the game: "
+                    "when it reuses a kept folder whose size matches the archive's, the name becomes that of the "
+                    "file it finds in the archive by Rom_Extension, blank when there is none (Lib\\7z.ahk). "
+                    f"{module} uses romName after 7z(), so from a kept game's second start it can look for the "
+                    "game under the wrong name and fail to start it"),
+            fix=(f"Start a kept game straight from its folder in {module}: {_KEPT_START_ITSELF}. 7z() then keeps "
+                 "the name, and skips the size check that unpacks a game again when its own log has made its "
+                 "folder smaller than the archive"),
+        ))
+    return found
+
+
+def _unpack_child_kind(child: Check) -> str:
+    """Which finding a wheel's node holds in *child*: ``"spare"`` (archives
+    never started), ``"deleted"`` / ``"names"`` (:func:`_unpack_kept_checks`)
+    or ``"slow"`` (big games unpacked at every start)."""
+    if child.name == "Archives never started":
+        return "spare"
+    if child.name.startswith(_KEPT_DELETED):
+        return "deleted"
+    if child.name.startswith(_KEPT_NAMES):
+        return "names"
+    return "slow"
+
+
 def _human_size(n: int) -> str:
     """Bytes as ``2.5 GB`` / ``300 MB``."""
     return f"{n / 1024 ** 3:.1f} GB" if n >= 1024 ** 3 else f"{n / 1024 ** 2:.0f} MB"
@@ -6097,6 +6800,7 @@ def _wheel_unpacking(system: str, look: _UnpackLook, databases_dir: Path) -> Opt
         if group is None:
             group = groups[key] = _UnpackGroup(src, module, look.code(module))
             group.keep = _unpack_emulator(group)[0]
+        group.names.add(picked.rom_name.lower())
         archive = picked.rom_dir / real
         packed = look.sizes(picked.rom_dir).get(real.lower(), 0)
         # A game folder's fix doesn't depend on what's inside, and a MUGEN build
@@ -6118,8 +6822,14 @@ def _wheel_unpacking(system: str, look: _UnpackLook, databases_dir: Path) -> Opt
         if found is not None:
             node.children.append(found[0])
             slow += found[1]
+        node.children.extend(_unpack_kept_checks(system, group, look))
     if slow:
         notes.append(f"{slow} big game{'s' if slow != 1 else ''} unpacked at every start")
+    kinds = {_unpack_child_kind(c) for c in node.children}
+    if "deleted" in kinds:
+        notes.append("RocketLauncher's own clean-up can delete its kept games")
+    if "names" in kinds:
+        notes.append("kept games can start without their name")
     if spares:
         found = sorted(spares.values(), key=lambda s: s[1].name.lower())
         total = sum(s[2] for s in found)
@@ -6171,8 +6881,19 @@ def check_unpack_at_start(config: Config) -> Check:
     ``7zCleanUp()`` by a setting) not at all.
 
     Archives beside a file of the same game that RocketLauncher starts first
-    (a ``.zip`` beside the ``.gz`` or ``.iso``) are never used: INFO.  Wheels
-    switched off on the Main Menu are capped at INFO.  Diagnosis only.
+    (a ``.zip`` beside the ``.gz`` or ``.iso``) are never used: INFO.
+
+    Games a wheel keeps unpacked can still be lost (:func:`_unpack_kept_checks`),
+    a WARN: RocketLauncher's shared code calls ``7zCleanUp()`` itself, on a
+    script error during a start and when a key interrupts the fade-in while
+    7-Zip unpacks.  ``7z_Games_to_Keep`` then deletes all but the newest
+    folders in ``7z_Extract_Path`` unless the module sets
+    ``sevenZGamesToKeep := ""`` above ``StartModule()`` (RocketLauncher's
+    settings come before the module's code), and ``7z_Delete_Temp=true``
+    deletes the game being started.  On a ``Skipchecks=Rom Extension`` wheel a
+    kept folder that ``7z()`` reuses loses the game's name, which a module that
+    doesn't start kept games itself goes on to use.  Wheels switched off on
+    the Main Menu are capped at INFO.  Diagnosis only.
     """
     from .rocketlauncher import SKIP_GENERATE_CONFIG
 
@@ -6199,12 +6920,23 @@ def check_unpack_at_start(config: Config) -> Check:
     if not parent.children:
         parent.detail = "no big game on the Main Menu's wheels is unpacked at every start"
         return parent
-    slow = [c.name for c in parent.children if any(ch.name != "Archives never started" for ch in c.children)]
-    spare = sum(1 for c in parent.children if any(ch.name == "Archives never started" for ch in c.children))
+
+    def wheels(kind: str) -> list[str]:
+        return [c.name for c in parent.children if any(_unpack_child_kind(ch) == kind for ch in c.children)]
+
+    slow, deleted, names = wheels("slow"), wheels("deleted"), wheels("names")
+    spare = len(wheels("spare"))
     parts = []
     if slow:
         parts.append(f"{len(slow)} wheel{'s wait' if len(slow) != 1 else ' waits'} for RocketLauncher to unpack "
                      f"big games at every start ({', '.join(slow)})")
+    if deleted:
+        parts.append(f"{len(deleted)} wheel{'s' if len(deleted) != 1 else ''} can lose the games "
+                     f"{'they keep' if len(deleted) != 1 else 'it keeps'} unpacked to RocketLauncher's own clean-up "
+                     f"({', '.join(deleted)})")
+    if names:
+        parts.append(f"{len(names)} wheel{'s start' if len(names) != 1 else ' starts'} kept games without their "
+                     f"name ({', '.join(names)})")
     if spare:
         parts.append(f"{spare} wheel{'s have' if spare != 1 else ' has'} archives RocketLauncher never starts")
     parent.detail = "; ".join(parts)
@@ -6226,9 +6958,11 @@ def check_coin_start(config: Config) -> Check:
     has, or names only a device that's gone (see :mod:`spindoctor.coin_start`).
     A folder-wide binding with no key is INFO (a joystick-encoder panel works
     that way), or a WARN when it names a lost device.  Hidden wheels and MESS
-    console wheels are skipped.  Diagnosis only.
+    console wheels are skipped.  A wheel whose RocketLauncher MAME module
+    parameters give it its own ``-cfg_directory`` or ``-ctrlr`` is read from
+    those (:func:`spindoctor.coin_start.wheel_mame_options`).  Diagnosis only.
     """
-    from .coin_start import LABELS, PORTS, check_game, inputs_for
+    from .coin_start import LABELS, PORTS, check_game, inputs_for, wheel_mame_options
     from .ledblinky_profiles import MESS_DRIVERS, MESS_PER_GAME_DRIVER
     from .rl_rom_paths import _resolve_rom_path
 
@@ -6243,7 +6977,8 @@ def check_coin_start(config: Config) -> Check:
     mess_systems = {s.lower() for s in (*MESS_DRIVERS, *MESS_PER_GAME_DRIVER)}
 
     defaults: dict[str, str] = {}
-    readers: dict[tuple[Path, str], object] = {}
+    readers: dict[tuple[Path, str, str], object] = {}
+    found_readers: dict[tuple[str, str], tuple] = {}
 
     def default_emulator(system: str) -> str:
         if system not in defaults:
@@ -6252,9 +6987,13 @@ def check_coin_start(config: Config) -> Check:
         return defaults[system]
 
     def reader_for(emulator: str, system: str):
-        """``(reader, emulator name)`` for games *system* launches with *emulator*."""
+        """``(reader, emulator name, the wheel's own MAME options)`` for games
+        *system* launches with *emulator*."""
         if not emulator or system.lower() in mess_systems:
-            return None, ""
+            return None, "", ""
+        key = (emulator.lower(), system.lower())
+        if key in found_readers:
+            return found_readers[key]
         found = rl.system(system)
         data = found[2] if found else {}
         # Like RL, use the local emulator section when present, even if empty.
@@ -6262,14 +7001,18 @@ def check_coin_start(config: Config) -> Check:
         raw = next((section[k] for k in _EMU_PATH_KEYS if section.get(k)), "")
         path = _resolve_rom_path(raw, rl.rl_dir) if raw else None
         if path is None:
-            return None, ""
-        identity = (path.parent, path.name.lower())
+            found_readers[key] = (None, "", "")
+            return found_readers[key]
+        own = wheel_mame_options(rl, path.parent, path.name, system, emulator) if path.parent.is_dir() else ""
+        identity = (path.parent, path.name.lower(), own)
         if identity not in readers:
-            readers[identity] = (inputs_for(path.parent, path.name)
+            readers[identity] = (inputs_for(path.parent, path.name, own)
                                  if path.parent.is_dir() else None)
-        return readers[identity], emulator
+        found_readers[key] = (readers[identity], emulator, own)
+        return found_readers[key]
 
-    # Reader identity includes the executable: MAME and HBMAME may share a folder.
+    # Reader identity includes the executable (MAME and HBMAME may share a
+    # folder) and the wheel's own cfg folder and ctrlr file.
     groups: dict[object, dict] = {}
     for wheel in wheels:
         overrides = rl.game_overrides(wheel)
@@ -6281,11 +7024,11 @@ def check_coin_start(config: Config) -> Check:
         for game in games:
             emu, other = overrides.get(game.lower(), ("", ""))
             system = other or wheel
-            reader, emulator = reader_for(emu or default_emulator(system), system)
+            reader, emulator, own = reader_for(emu or default_emulator(system), system)
             if reader is None:
                 continue
             g = groups.setdefault(reader, {"emulators": [], "wheels": [], "games": {},
-                                          "reader": reader})
+                                          "reader": reader, "own": own})
             for key, value in (("emulators", emulator), ("wheels", wheel)):
                 if value not in g[key]:
                     g[key].append(value)
@@ -6297,7 +7040,8 @@ def check_coin_start(config: Config) -> Check:
     for identity, g in groups.items():
         reader, games = g["reader"], list(g["games"].values())
         checked += len(games)
-        node = Check(name=" / ".join(g["emulators"]), status=Status.OK)
+        node = Check(name=" / ".join(g["emulators"]) + (f" ({g['own']})" if g["own"] else ""),
+                     status=Status.OK)
         wheels_text = ", ".join(g["wheels"])
         findings = [f for _, f in games if f is not None]
         if findings:
@@ -6418,8 +7162,11 @@ def check_mame_key_maps(config: Config) -> Check:
     * Game cfgs of 0 bytes (the same crash while saving a game's own
       settings): INFO.
 
-    Diagnosis only.
+    A cfg folder that a visible wheel's own MAME parameters point MAME at
+    (RocketLauncher's MAME module, :func:`spindoctor.coin_start.wheel_mame_options`)
+    is listed as well, with that wheel's ctrlr file.  Diagnosis only.
     """
+    from .coin_start import _mame_options, _mame_path
     from .mame_keymaps import exe_product_version, read_key_maps
 
     name = "MAME key maps"
@@ -6427,11 +7174,23 @@ def check_mame_key_maps(config: Config) -> Check:
     if not folders:
         return Check(name=name, status=Status.INFO, detail="no MAME or HBMAME emulator found")
 
+    # (folder, exe, the wheel's own options, node name): each folder as its
+    # mame.ini sets it, then the other cfg folders wheels point it at.
+    targets = [(folder, exe, "", f"{', '.join(emulators) or folder.name}: {folder}")
+               for (folder, exe), emulators in folders.items()]
+    if config.hyperspin_dir and config.rocketlauncher_dir:
+        for (folder, _exe, own), g in _mame_wheel_games(config, with_games=False).items():
+            cfg_dirs = {_mame_path(_mame_options(folder, g["exe"], params).get("cfg_directory") or "cfg",
+                                   folder) for params in ("", own)}
+            if own and len(cfg_dirs) == 2:
+                targets.append((folder, g["exe"], own, f"{' / '.join(g['emulators'])} ({own}): {folder}"))
+
     parent = Check(name=name, status=Status.OK)
-    for (folder, exe), emulators in folders.items():
-        maps = read_key_maps(folder, exe)
+    warned_folders: set[tuple[str, str]] = set()
+    for folder, exe, own, label in targets:
+        maps = read_key_maps(folder, exe, own)
         default = maps.default
-        node = Check(name=f"{', '.join(emulators) or folder.name}: {folder}", status=Status.OK)
+        node = Check(name=label, status=Status.OK)
         restore = ""
         if maps.spares:
             spare = maps.spares[0]
@@ -6446,7 +7205,7 @@ def check_mame_key_maps(config: Config) -> Check:
                        "backup, or set the keys again in MAME's menu (Tab > Input (general))")
         controller = maps.controller if maps.controller is not None and maps.controller.has_map else None
         if controller is not None:
-            keys = f"only the map in {controller.label} ({maps.ini_name}'s ctrlr)"
+            keys = f"only the map in {controller.label} ({maps.ctrlr_from})"
         else:
             keys = "MAME's own keys (5 coin, 1 start, Ctrl / Alt / Space)"
         lost = f"the next run ignores it, starts from {keys} and saves an empty map at exit"
@@ -6465,8 +7224,8 @@ def check_mame_key_maps(config: Config) -> Check:
         elif not default.has_map and maps.spares and controller is None:
             spare = maps.spares[0]
             where = "isn't there" if default.path is None else "holds no key map"
-            ctrlr = (f"{maps.ini_name}'s ctrlr is blank" if not maps.controller_option
-                     else f"{maps.ini_name}'s ctrlr names {maps.controller_option}")
+            ctrlr = (f"{maps.ctrlr_from} is blank" if not maps.controller_option
+                     else f"{maps.ctrlr_from} names {maps.controller_option}")
             node.children.append(Check(
                 name=default.label, status=Status.WARN,
                 detail=(f"{where}, while {spare.label} holds {spare.ports} bindings MAME never "
@@ -6497,9 +7256,11 @@ def check_mame_key_maps(config: Config) -> Check:
             node.detail = f"{exe}, MAME {version}" if version else exe
             node.status = _worst(c.status for c in node.children)
             parent.children.append(node)
+            if node.status == Status.WARN:
+                warned_folders.add((os.path.normcase(str(folder)), exe.lower()))
 
-    total = len(folders)
-    warned = sum(1 for c in parent.children if c.status == Status.WARN)
+    total = len({(os.path.normcase(str(folder)), exe.lower()) for folder, exe, _, _ in targets})
+    warned = len(warned_folders)
     plural = "s" if total != 1 else ""
     if warned:
         parent.detail = f"{warned} of {total} MAME folder{plural} lost or can lose the panel's key map"
@@ -6511,15 +7272,19 @@ def check_mame_key_maps(config: Config) -> Check:
     return parent
 
 
-def _mame_wheel_games(config: Config) -> dict[tuple[Path, str], dict]:
-    """``(folder, exe)`` -> the games the Main Menu's visible wheels launch with that MAME build.
+def _mame_wheel_games(config: Config, with_games: bool = True) -> dict[tuple[Path, str, str], dict]:
+    """``(folder, exe, own options)`` -> the games the Main Menu's visible wheels launch that way.
 
     Follows each wheel's ``Default_Emulator`` and its ``Games.ini`` overrides,
     as the Coin/Start check does, for ``mame*`` / ``hbmame*`` programs; MESS
-    console wheels are skipped.  Each value has ``exe`` (as RocketLauncher
-    names it), ``emulators`` (in order) and ``games`` (``{lower-case name:
-    (name, [wheels])}``).
+    console wheels are skipped.  *own options* is the wheel's own cfg folder
+    and ctrlr file (:func:`spindoctor.coin_start.wheel_mame_options`, "" =
+    ``mame.ini``'s).  Each value has ``exe`` (as RocketLauncher names it),
+    ``params`` (the own options), ``emulators`` and ``wheels`` (in order) and
+    ``games`` (``{lower-case name: (name, [wheels])}``).  Without
+    *with_games* no wheel's database is read and ``games`` stays empty.
     """
+    from .coin_start import wheel_mame_options
     from .ledblinky_profiles import MESS_DRIVERS, MESS_PER_GAME_DRIVER
 
     mm_path = Path(config.hyperspin_dir) / "Databases" / "Main Menu" / "Main Menu.xml"
@@ -6528,7 +7293,7 @@ def _mame_wheel_games(config: Config) -> dict[tuple[Path, str], dict]:
     rl = _RomLookup(Path(config.rocketlauncher_dir))
     mess_systems = {s.lower() for s in (*MESS_DRIVERS, *MESS_PER_GAME_DRIVER)}
     defaults: dict[str, str] = {}
-    programs: dict[tuple[str, str], Optional[Path]] = {}
+    programs: dict[tuple[str, str], Optional[tuple[Path, str]]] = {}
 
     def default_emulator(system: str) -> str:
         if system not in defaults:
@@ -6536,7 +7301,8 @@ def _mame_wheel_games(config: Config) -> dict[tuple[Path, str], dict]:
             defaults[system] = found[2][found[1]].get("default_emulator", "") if found else ""
         return defaults[system]
 
-    def mame_program(emulator: str, system: str) -> Optional[Path]:
+    def mame_program(emulator: str, system: str) -> Optional[tuple[Path, str]]:
+        """``(MAME program, the wheel's own options)``, or None."""
         key = (emulator.lower(), system.lower())
         if key not in programs:
             path = None
@@ -6550,12 +7316,30 @@ def _mame_wheel_games(config: Config) -> dict[tuple[Path, str], dict]:
                 if path is not None and not (path.name.lower().startswith(("mame", "hbmame"))
                                              and path.parent.is_dir()):
                     path = None
-            programs[key] = path
+            programs[key] = (None if path is None else
+                             (path, wheel_mame_options(rl, path.parent, path.name, system, emulator)))
         return programs[key]
 
-    out: dict[tuple[Path, str], dict] = {}
+    out: dict[tuple[Path, str, str], dict] = {}
+
+    def add(found: tuple[Path, str], emulator: str, wheel: str) -> dict:
+        path, own = found
+        g = out.setdefault((path.parent, path.name.lower(), own),
+                           {"exe": path.name, "params": own, "emulators": [], "wheels": [], "games": {}})
+        for key, value in (("emulators", emulator), ("wheels", wheel)):
+            if value not in g[key]:
+                g[key].append(value)
+        return g
+
     for wheel in wheels:
         overrides = rl.game_overrides(wheel)
+        if not with_games:
+            for emu, other in [("", ""), *overrides.values()]:
+                emulator = emu or default_emulator(other or wheel)
+                found = mame_program(emulator, other or wheel)
+                if found is not None:
+                    add(found, emulator, wheel)
+            continue
         if mame_program(default_emulator(wheel), wheel) is None and not any(
                 mame_program(emu or default_emulator(other or wheel), other or wheel) is not None
                 for emu, other in overrides.values()):
@@ -6565,13 +7349,10 @@ def _mame_wheel_games(config: Config) -> dict[tuple[Path, str], dict]:
             emu, other = overrides.get(game.lower(), ("", ""))
             system = other or wheel
             emulator = emu or default_emulator(system)
-            path = mame_program(emulator, system)
-            if path is None:
+            found = mame_program(emulator, system)
+            if found is None:
                 continue
-            g = out.setdefault((path.parent, path.name.lower()),
-                               {"exe": path.name, "emulators": [], "games": {}})
-            if emulator not in g["emulators"]:
-                g["emulators"].append(emulator)
+            g = add(found, emulator, wheel)
             on = g["games"].setdefault(game.lower(), (game, []))[1]
             if wheel not in on:
                 on.append(wheel)
@@ -6595,7 +7376,9 @@ def check_mame_driving_keys(config: Config) -> Check:
       a WARN when it names only a lost device.
 
     Keys a driver gives its own inputs never appear in a cfg, so they aren't
-    covered.  Diagnosis only.
+    covered.  A wheel's own ``-cfg_directory`` / ``-ctrlr`` (RocketLauncher's
+    MAME module parameters) are followed, as in the Coin/Start check.
+    Diagnosis only.
     """
     from .mame_pedals import MamePedalKeys, _pedal_order, input_name
 
@@ -6610,8 +7393,8 @@ def check_mame_driving_keys(config: Config) -> Check:
 
     parent = Check(name=name, status=Status.OK)
     checked, with_pedals, bad = 0, 0, 0
-    for (folder, _exe), g in groups.items():
-        reader = MamePedalKeys(folder, g["exe"])
+    for (folder, _exe, own), g in groups.items():
+        reader = MamePedalKeys(folder, g["exe"], own)
         checked += len(g["games"])
         games = [r for r in (reader.game(game) for game, _ in g["games"].values()) if r is not None]
         if not games:
@@ -6620,7 +7403,7 @@ def check_mame_driving_keys(config: Config) -> Check:
         for r in games:
             wheels.extend(w for w in g["games"][r.game.lower()][1] if w not in wheels)
         with_pedals += len(games)
-        node = Check(name=" / ".join(g["emulators"]), status=Status.OK)
+        node = Check(name=" / ".join(g["emulators"]) + (f" ({own})" if own else ""), status=Status.OK)
         n_games = f"{len(games)} game{'s' if len(games) != 1 else ''}"
 
         no_key = sorted((r for r in games if r.no_key),
@@ -6689,6 +7472,316 @@ def check_mame_driving_keys(config: Config) -> Check:
         parent.detail = (f"{with_pedals} {games_text}: every pedal has a key and no key does "
                          "two jobs, as far as their cfgs show")
     parent.status = _worst(c.status for c in parent.children)
+    return parent
+
+
+# ─── RetroArch cores and hotkeys ─────────────────────────────────────────────
+#
+# RocketLauncher's RetroArch module gives each game a core and a config
+# (spindoctor.retroarch).  A core that isn't in the cores folder stops every
+# game that gets it; a config from an older RetroArch leaves the hotkeys added
+# since on RetroArch's factory keys, letters a keyboard encoder sends.
+
+_RETROARCH_MOVE_DOCS = "docs/cabinet-architecture-reference.md#moving-retroarch-wheels-to-a-current-retroarch"
+
+
+@dataclass
+class _RaCoreGap:
+    """Games on one wheel that get a core whose DLL isn't there."""
+    wheel: str
+    system: str              # the system the module reads (a Games.ini System= can borrow one)
+    system_id: str           # the module's ID for it, as in its error message
+    core: str
+    cores_dir: Path
+    module: Path
+    ini: Optional[Path]      # the module INI that sets LibRetro_Core; None: the module's default
+    own: bool                # set under each game's own section, not the system's
+    fallback: str            # the core these games would get without their own sections
+    default: str             # the module's default core for the system
+    games: list[str] = field(default_factory=list)
+    sections: list[str] = field(default_factory=list)  # where LibRetro_Core is set, per game
+
+
+@dataclass
+class _RaConfig:
+    """One config RocketLauncher's RetroArch module starts RetroArch with."""
+    path: Path
+    exists: bool
+    program: Path
+    wheels: list[str] = field(default_factory=list)
+    shown: bool = False      # a wheel shown on the Main Menu uses it
+
+
+def check_retroarch_cores_hotkeys(config: Config) -> Check:
+    """RetroArch cores that aren't installed, and configs that leave hotkeys on factory keys.
+
+    For every Main Menu wheel, each game RocketLauncher starts through a
+    RetroArch module (``RetroArch.ahk`` 2.x, or a copy under another name) is
+    given the core and the config the module gives it (see
+    :mod:`spindoctor.retroarch`):
+
+    * The core's ``cores\\<core>.dll`` isn't in the folder ``Emu_Path``
+      names: WARN.  The module stops each such game ("dll is set to <core>
+      but could not locate this file").  The node names the games, where
+      ``LibRetro_Core`` is set and the closest installed core.
+    * The config has no line for a hotkey the running RetroArch has (read
+      from its program) whose factory key a panel sends: a letter or digit,
+      or another key ``LEDBlinkyInputMap.xml`` or the config's own player
+      binds use.  RetroArch gives the hotkey that key, so a panel button
+      also slows the game down, rewinds or resets it: WARN, unless the
+      config makes hotkeys wait for a held key (``input_enable_hotkey``).
+      No config at all is the same: RetroArch starts with every factory key.
+
+    Games RocketLauncher can't find are left to the ROM paths check.  Hidden
+    wheels are capped at INFO.  A config RetroArch has already saved over
+    holds the factory keys as lines of its own, which can't be told from keys
+    set on purpose, so those aren't flagged.  Diagnosis only.
+    """
+    from .ledblinky_profiles import INPUT_MAP_NAME, key_from_retroarch, load_panel
+    from .retroarch import (
+        closest_core,
+        hotkey_enable,
+        key_text,
+        known_hotkeys,
+        module_systems,
+        player_keys,
+        read_cfg,
+        unset_hotkeys,
+    )
+    from .rocketlauncher import SKIP_GENERATE_CONFIG
+
+    name = "RetroArch cores and hotkeys"
+    if not config.hyperspin_dir or not Path(config.hyperspin_dir).is_dir():
+        return Check(name=name, status=Status.INFO, detail="hyperspin_dir not configured; skipping")
+    if not config.rocketlauncher_dir:
+        return Check(name=name, status=Status.INFO, detail="rocketlauncher_dir not configured; skipping")
+
+    mm_path = Path(config.hyperspin_dir) / "Databases" / "Main Menu" / "Main Menu.xml"
+    look = _RomLookup(Path(config.rocketlauncher_dir))
+    hidden = _hidden_main_menu_wheels(mm_path)
+    tables: dict[str, Optional[dict[str, tuple[str, str, str]]]] = {}
+    gaps: dict[tuple[str, str, str, str, str], _RaCoreGap] = {}
+    configs: dict[str, _RaConfig] = {}
+    ra_games: dict[str, int] = {}  # wheel -> its games the RetroArch module starts
+
+    def child(folder: Path, file: str) -> Optional[Path]:
+        """*folder*\\*file*, found ignoring case; None when it isn't there."""
+        lst = look.listing(folder)
+        real = lst[0].get(file.lower()) if lst is not None else None
+        return folder / real if real is not None else None
+
+    # A game module (Modules\Game Modules\<game>\<game>.ahk) replaces the
+    # emulator's; every other game of a source gets the same module and
+    # program, so those are worked out once per source.
+    listed = look.listing(look.modules_dir() / "Game Modules")
+    game_modules = listed[1] if listed is not None else {}
+    per_source: dict[int, tuple[Optional[Path], Optional[Path]]] = {}
+    inis: dict[str, dict[str, dict[str, str]]] = {}
+    folders: dict[tuple[str, str], str] = {}
+
+    for system in _main_menu_wheels(mm_path):
+        if system in SKIP_GENERATE_CONFIG:
+            continue
+        games, raw = _wheel_games(system, config.databases_dir)
+        overrides = look.game_overrides(system)
+        for game in games:
+            src, _other = look.game_source(system, game, overrides)
+            if src is None or src.stops or not src.emu_path:
+                continue
+            rl_name = raw.get(game, game)  # RL gets the XML name exactly as written
+            if id(src) not in per_source:
+                per_source[id(src)] = (look.module_file(src), _resolve_rom_path(src.emu_path, look.rl_dir))
+            module, program = per_source[id(src)]
+            if rl_name.lower() in game_modules:
+                module = look.module_file(src, rl_name)
+            if module is None:
+                continue
+            mkey = os.path.normcase(str(module))
+            if mkey not in tables:
+                tables[mkey] = module_systems(module) if look.exists(module) else None
+            table = tables[mkey]
+            # None: not a RetroArch module, or it stops at "not one of the known supported systems".
+            entry = table.get(src.system.lower()) if table is not None else None
+            if entry is None:
+                continue
+            if program is None or not look.exists(program):
+                continue  # "emulator not found": the ROM paths check says so
+            picked = look.pick(src, rl_name) if src.checkable() else None
+            if picked is None and src.checkable() and not look.skips_rom_check(src.system):
+                continue  # "Cannot find Rom": the ROM paths check says so
+            rom_name = picked.rom_name if picked is not None else rl_name
+            ra_games[system] = ra_games.get(system, 0) + 1
+
+            # The core: LibRetro_Core under [<romName>], then [<System>], else the module's default.
+            sections = [rom_name, src.system]
+            core, ini = look.module_setting(module, src.system, rl_name, sections, "LibRetro_Core")
+            core, section = core.strip(), ""
+            if core and ini is not None:
+                # In the file the value came from, [<romName>] is read first.
+                ikey = os.path.normcase(str(ini))
+                if ikey not in inis:
+                    inis[ikey] = _read_rl_ini(ini)
+                own = inis[ikey].get(rom_name.lower(), {}).get("libretro_core", "").strip()
+                section = rom_name if own else src.system
+            else:
+                core, ini = entry[2], None
+            cores_dir = program.parent / "cores"
+            if child(cores_dir, f"{core}.dll") is None:
+                own = section == rom_name
+                key = (system.lower(), src.system.lower(), core.lower(), os.path.normcase(str(cores_dir)),
+                       str(ini), str(own))
+                if key not in gaps:
+                    # Games with sections of their own would otherwise get the wheel's core.
+                    fallback = (look.module_setting(module, src.system, rl_name, [src.system], "LibRetro_Core")[0]
+                                .strip() or entry[2]) if own else ""
+                    gaps[key] = _RaCoreGap(system, src.system, entry[1], core, cores_dir, module, ini, own,
+                                           fallback, entry[2])
+                gaps[key].games.append(game)
+                gaps[key].sections.append(section)
+                continue  # the module stops before RetroArch starts
+
+            # The config: <ConfigFolder>\<System>.cfg, else <ConfigFolder>\<core>.cfg, else retroarch.cfg.
+            # ConfigFolder is the same for every game without a module INI of its own.
+            per_game = look.listing(module.parent / src.system)
+            has_own = per_game is not None and f"{rl_name.lower()}.ini" in per_game[0]
+            fkey = (mkey, src.system.lower())
+            if has_own or fkey not in folders:
+                folder = look.module_setting(module, src.system, rl_name, ["Settings"], "ConfigFolder")[0].strip()
+                if not has_own:
+                    folders[fkey] = folder
+            else:
+                folder = folders[fkey]
+            cfg_dir = _resolve_rom_path(folder, look.rl_dir) if folder else program.parent / "config"
+            if cfg_dir is None or not look.exists(cfg_dir):
+                continue  # the module stops: "make sure ConfigFolder is pointing to your RetroArch config folder"
+            sgb = look.module_setting(module, src.system, rl_name, sections, "SuperGameBoy")[0].strip()
+            retro_system = ("Nintendo Super Game Boy" if entry[1].lower() == "libretro_sgb" or sgb.lower() == "true"
+                            else entry[0])
+            path = (child(cfg_dir, f"{retro_system}.cfg") or child(cfg_dir, f"{core}.cfg")
+                    or child(program.parent, "retroarch.cfg"))
+            used = configs.setdefault(
+                os.path.normcase(str(path or program.parent / "retroarch.cfg")) + "|" + os.path.normcase(str(program)),
+                _RaConfig(path or program.parent / "retroarch.cfg", path is not None, program))
+            if system not in used.wheels:
+                used.wheels.append(system)
+            used.shown = used.shown or system not in hidden
+
+    if not ra_games:
+        return Check(name=name, status=Status.INFO,
+                     detail="no Main Menu wheel starts games through RocketLauncher's RetroArch module")
+
+    parent = Check(name=name, status=Status.OK)
+    for gap in gaps.values():
+        lst = look.listing(gap.cores_dir)
+        installed = sorted((f[:-4] for f in (lst[0].values() if lst is not None else ())
+                            if f.lower().endswith(".dll")), key=str.lower)
+        # A module copy for a mixed wheel (hacks of several systems) has no real
+        # default core; its games' cores say nothing about each other's.
+        mixed = not gap.default.lower().endswith("_libretro")
+        best, why = closest_core(gap.core, installed, [] if mixed else [
+            (gap.fallback, "what the wheel's other games get"),
+            (gap.default, f"the module's default for {gap.system}"),
+        ])
+        n = len(gap.games)
+        who = (f"all {n} games get" if n > 1 and n == ra_games.get(gap.wheel)
+               else f"{n} game{'s' if n != 1 else ''} ({_some(gap.games)}) {'get' if n != 1 else 'gets'}")
+        under = (f"[{gap.sections[0]}]" if len(set(gap.sections)) == 1
+                 else "each game's own section" if gap.own else f"[{gap.system}]")
+        where = (f"LibRetro_Core under {under} in {gap.ini}" if gap.ini is not None
+                 else f"the module's default for {gap.system}")
+        have = (f"; closest installed core: {best} ({why})" if best
+                else "" if installed else f"; {gap.cores_dir} holds no cores at all")
+        pick = best or "<an installed core>"
+        if gap.ini is not None:
+            fix = (f"Set LibRetro_Core={pick} under {'their sections' if under.startswith('each') else under} "
+                   f"in {gap.ini}, or put {gap.core}.dll in {gap.cores_dir}")
+        else:
+            fix = (f"Put {gap.core}.dll in {gap.cores_dir}, or set LibRetro_Core={pick} under [{gap.system}] "
+                   f"in {gap.module.parent / (gap.module.stem + '.ini')}")
+        node = Check(
+            name=f"{gap.wheel}: {gap.core}", status=Status.WARN,
+            detail=(f"{who} {gap.core} ({where}), which isn't in {gap.cores_dir}: RocketLauncher's RetroArch "
+                    f"module stops {'it' if n == 1 else 'each one'} (\"Your {gap.system_id} dll is set to "
+                    f"{gap.core} but could not locate this file\"){have}"),
+            fix=fix)
+        if gap.wheel in hidden:
+            node.name += " (hidden on the Main Menu)"
+            _cap_at_info(node)
+        parent.children.append(node)
+
+    panel: dict[str, str] = {}
+    if config.ledblinky_dir and (Path(config.ledblinky_dir) / INPUT_MAP_NAME).is_file():
+        try:
+            panel = load_panel(Path(config.ledblinky_dir))
+        except OSError:
+            panel = {}
+    knowns: dict[str, Optional[frozenset[str]]] = {}
+    flagged = unchecked = 0
+    for used in configs.values():
+        pkey = os.path.normcase(str(used.program))
+        if pkey not in knowns:
+            knowns[pkey] = known_hotkeys(used.program)
+            if knowns[pkey] is None:
+                parent.children.append(Check(
+                    name=str(used.program), status=Status.INFO,
+                    detail="no hotkey names found in it, so which hotkeys it has can't be told; "
+                           "its configs weren't checked"))
+        known = knowns[pkey]
+        if known is None:
+            unchecked += 1
+            continue
+        cfg = read_cfg(used.path) if used.exists else {}
+        if hotkey_enable(cfg):
+            continue
+        players = player_keys(cfg)
+        items, lines = [], []
+        for setting, key, what in unset_hotkeys(cfg, known):
+            # A panel key: a letter or digit (a keyboard encoder sends those, its
+            # sticks too), or a key the input map or the config's player binds use.
+            label = panel.get(key_from_retroarch(key) or "") or players.get(key, "")
+            if label or (len(key) == 1 and key.isalnum()):
+                items.append(f"{what} on {key_text(key)}" + (f" ({label})" if label else ""))
+                lines.append(f'input_{setting} = "nul"')
+        if not items:
+            continue
+        wheels = f"used by {_some(used.wheels)}"
+        if used.exists:
+            count = (f"{len(items)} hotkeys have no line, so RetroArch gives each" if len(items) != 1
+                     else "1 hotkey has no line, so RetroArch gives it")
+            detail = f"{count} its factory key: {_some(items, 4)}; {wheels}"
+            fix = (f"With RetroArch closed, add {_some(lines, 6)} to it (\"nul\" turns a hotkey off), or build "
+                   f"it from a config the running RetroArch wrote: {_RETROARCH_MOVE_DOCS}")
+        else:
+            detail = ("isn't there, and neither is a <System>.cfg or <core>.cfg in the module's config folder, "
+                      f"so RetroArch starts with its factory keys, among them {_some(items, 4)}; {wheels}")
+            fix = ("Build a config\\<System>.cfg for these wheels from a config the running RetroArch wrote, "
+                   f"with the panel's keys and the hotkeys you don't use set to \"nul\": {_RETROARCH_MOVE_DOCS}")
+        flagged += 1
+        parent.children.append(Check(name=str(used.path), status=Status.WARN if used.shown else Status.INFO,
+                                     detail=detail, fix=fix))
+
+    found = []
+    if gaps:
+        n_games = sum(len(g.games) for g in gaps.values())
+        n_gap_wheels = len({g.wheel for g in gaps.values()})
+        found.append(f"{n_games} game{'s' if n_games != 1 else ''} on {n_gap_wheels} "
+                     f"wheel{'s' if n_gap_wheels != 1 else ''} {'get' if n_games != 1 else 'gets'} a core "
+                     "that isn't installed")
+    if flagged:
+        found.append(f"{flagged} config{'s leave' if flagged != 1 else ' leaves'} hotkeys on factory keys "
+                     "a panel sends")
+    parent.status = _worst(c.status for c in parent.children)
+    if found:
+        parent.detail = "; ".join(found) + ("" if parent.status == Status.WARN
+                                            else " (only on wheels hidden on the Main Menu)")
+    else:
+        n_wheels, checked = len(ra_games), len(configs) - unchecked
+        parent.detail = f"{n_wheels} RetroArch wheel{'s' if n_wheels != 1 else ''}: every core is installed"
+        if checked:
+            parent.detail += (f", and {checked} config{'s leave' if checked != 1 else ' leaves'} no hotkey on a "
+                              "factory key a panel sends")
+        if unchecked:
+            parent.detail += f"; {unchecked} config{'s' if unchecked != 1 else ''} not checked"
     return parent
 
 
@@ -7521,6 +8614,281 @@ def check_led_coverage(config: Config) -> Check:
     return done(Status.OK, detail)
 
 
+# ─── ServoStik ────────────────────────────────────────────────────────────────
+#
+# An Ultimarc ServoStik turns its restrictor between 4-way and 8-way on command.
+# LEDBlinky switches it at game start when its Settings.ini has [JDR]
+# UseServoStik=1.  RocketLauncher switches it when [Ultimarc] ServoStik_Enabled
+# is 4 or 8 (Shared.ahk, before the module runs) or auto (the module does it,
+# if it calls ServoStik(): the MAME module picks each game's mode from MAME's
+# own data), and again as each game exits with ServoStik_Exit_Mode 4 or 8.
+# With both on, two programs switch the stick at every launch, and whichever
+# comes last decides the mode the game gets.
+
+
+@dataclass
+class _ServoStikWheel:
+    """How RocketLauncher switches the ServoStik for one wheel's games."""
+    system: str
+    launch: str = ""                     # "4", "8", "auto" (a module that switches it) or ""
+    launch_ini: Optional[Path] = None    # where ServoStik_Enabled comes from
+    exit_mode: str = ""                  # "4", "8" or ""
+    exit_ini: Optional[Path] = None
+    #: Game Options.ini: lower-cased game -> its own "4", "8" or "auto"
+    games: dict = field(default_factory=dict)
+    game_options: Optional[Path] = None
+
+    @property
+    def switches(self) -> bool:
+        return bool(self.launch or self.games)
+
+
+def _rl_servostik_wheels(rl_dir: Path) -> "tuple[list[_ServoStikWheel], Path]":
+    """Every RocketLauncher system (a ``Settings`` folder with its emulator
+    settings), with how RocketLauncher switches the ServoStik for it, and the
+    ``Global RocketLauncher.ini`` path.
+
+    ``ServoStik_Enabled`` and ``ServoStik_Exit_Mode`` under ``[Ultimarc]`` come
+    from the system's own ``RocketLauncher.ini`` unless missing or
+    ``use_global``, then from ``Global RocketLauncher.ini`` (RocketLauncher's
+    default is ``false``).  A game's section in the system's ``Game Options.ini``
+    can set its own ``ServoStik_Enabled``.  ``auto`` counts only when the
+    module of the system's default emulator calls ``ServoStik()``: other
+    modules leave the stick alone.  Diagnosis only.
+    """
+    import re
+
+    look = _RomLookup(rl_dir)
+    global_ini = look.settings_dir / "Global RocketLauncher.ini"
+    glob = _read_rl_ini(global_ini).get("ultimarc", {})
+    calls = re.compile(r"\bServoStik\s*\(", re.I)
+    module_calls: dict[str, bool] = {}
+
+    def module_switches(system: str) -> bool:
+        src = look.source(system)
+        if src is None or not src.emulator:
+            return False
+        path = look.module_file(src)
+        if path is None:
+            return True   # can't be read on this OS: take RocketLauncher's word for auto
+        key = os.path.normcase(str(path))
+        if key not in module_calls:
+            try:
+                module_calls[key] = bool(calls.search(_read_windows_text(path)))
+            except OSError:
+                module_calls[key] = False   # no module: no game starts at all
+        return module_calls[key]
+
+    try:
+        with os.scandir(look.settings_dir) as it:
+            systems = sorted((e.name for e in it if e.is_dir()), key=str.lower)
+    except OSError:
+        systems = []
+    wheels: list[_ServoStikWheel] = []
+    for system in systems:
+        if look.system(system) is None:
+            continue   # no emulator settings: RocketLauncher starts nothing here
+        own_ini = look.settings_dir / system / "RocketLauncher.ini"
+        own = _read_rl_ini(own_ini).get("ultimarc", {})
+        picked: dict[str, tuple[str, Path]] = {}
+        for key in ("servostik_enabled", "servostik_exit_mode"):
+            v = own.get(key)
+            if v is None or v.strip().lower() == "use_global":
+                picked[key] = (glob.get(key, "false").strip().lower(), global_ini)
+            else:
+                picked[key] = (v.strip().lower(), own_ini)
+        launch, launch_ini = picked["servostik_enabled"]
+        exit_mode, exit_ini = picked["servostik_exit_mode"]
+        w = _ServoStikWheel(system)
+        if exit_mode in ("4", "8"):
+            w.exit_mode, w.exit_ini = exit_mode, exit_ini
+        if launch in ("4", "8") or (launch == "auto" and module_switches(system)):
+            w.launch, w.launch_ini = launch, launch_ini
+        options = look.settings_dir / system / "Game Options.ini"
+        for game, keys in _read_rl_ini(options).items():
+            mode = keys.get("servostik_enabled", "").strip().lower()
+            if mode in ("4", "8") or (mode == "auto" and module_switches(system)):
+                w.games[game] = mode
+                w.game_options = options
+        wheels.append(w)
+    return wheels, global_ini
+
+
+def _some(names: "list[str]", shown: int = 3) -> str:
+    """``A, B, C and 4 more``."""
+    if len(names) <= shown:
+        return ", ".join(names)
+    return ", ".join(names[:shown]) + f" and {len(names) - shown} more"
+
+
+def _servostik_rl_mode(w: _ServoStikWheel) -> str:
+    """What RocketLauncher does with the stick for *w*, in words."""
+    parts = []
+    if w.launch == "auto":
+        parts.append("auto (the module sets each game's mode)")
+    elif w.launch:
+        parts.append(f"{w.launch}-way at every launch")
+    if w.games:
+        n = len(w.games)
+        parts.append(f"{n} game{'s' if n != 1 else ''} set in Game Options.ini")
+    if w.exit_mode:
+        parts.append(f"{w.exit_mode}-way when a game exits")
+    return ", ".join(parts)
+
+
+def check_servostik(config: Config) -> Check:
+    """A ServoStik that LEDBlinky and RocketLauncher both switch.
+
+    LEDBlinky (``[JDR] UseServoStik=1`` in its ``Settings.ini``) and
+    RocketLauncher (``[Ultimarc] ServoStik_Enabled`` 4, 8 or auto, see
+    :func:`_rl_servostik_wheels`) can each switch an Ultimarc ServoStik between
+    4-way and 8-way as a game starts.  With both on they race at every launch
+    and the stick can end in the wrong mode.  That is a WARN, with one child for
+    the wheels that take RocketLauncher's global value and one for each wheel
+    with its own (INFO for a wheel that is hidden or not on the Main Menu).
+
+    LEDBlinky's switch is all or nothing, so the check names one to keep for
+    the whole cabinet: LEDBlinky when its controls data marks 2-way or 4-way
+    games (:func:`spindoctor.ledblinky.servostik_four_way_games`) on wheels
+    where RocketLauncher sets one mode for every game; RocketLauncher when it
+    is on auto somewhere (the module takes each game's ways from the game's
+    own data: MAME's, for the MAME module), when it sets 4-way for a wheel
+    LEDBlinky knows no 4-way game on, or when LEDBlinky knows none at all.
+    Only one on: INFO.  Neither: OK.  Diagnosis only: these are the user's
+    settings, so the fix names the file and key to edit.
+    """
+    name = "ServoStik"
+    led_ini = Path(config.ledblinky_dir) / "Settings.ini" if config.ledblinky_dir else None
+    rl_dir = Path(config.rocketlauncher_dir) if config.rocketlauncher_dir else None
+    if rl_dir is not None and not rl_dir.is_dir():
+        rl_dir = None
+    if led_ini is None and rl_dir is None:
+        return Check(name=name, status=Status.INFO,
+                     detail="ledblinky_dir and rocketlauncher_dir not configured; skipping")
+    led_on = led_ini is not None and _read_rl_ini(led_ini).get("jdr", {}).get(
+        "useservostik", "").strip().lower() in ("1", "true")
+    wheels, global_ini = _rl_servostik_wheels(rl_dir) if rl_dir is not None else ([], None)
+    rl_on = [w for w in wheels if w.switches]
+    unread = (" (ledblinky_dir not configured, so LEDBlinky's own switch wasn't read)" if led_ini is None
+              else " (rocketlauncher_dir not configured, so RocketLauncher's wasn't read)" if rl_dir is None
+              else "")
+
+    # Wheels a player can't reach are listed apart and don't decide which to keep.
+    mm_path = config.databases_dir / "Main Menu" / "Main Menu.xml" if config.hyperspin_dir else None
+    on_menu = {w.lower() for w in _main_menu_wheels(mm_path)} if mm_path is not None else set()
+    hidden = {w.lower() for w in _hidden_main_menu_wheels(mm_path)} if on_menu else set()
+
+    def reachable(system: str) -> bool:
+        return not on_menu or (system.lower() in on_menu and system.lower() not in hidden)
+
+    deciding = [w for w in rl_on if reachable(w.system)] or rl_on
+    # ServoStik_Exit_Mode alone switches the stick after the game, not as it starts.
+    exits = sorted({w.exit_mode for w in ([w for w in wheels if reachable(w.system)] or wheels) if w.exit_mode})
+    on_exit = " or ".join(f"{m}-way" for m in exits)
+    if not rl_on:
+        after = f" (RocketLauncher sets it {on_exit} when a game exits)" if on_exit else ""
+        if not led_on:
+            return Check(name=name, status=Status.OK, detail=(
+                "neither LEDBlinky nor RocketLauncher switches a ServoStik as games start" + after + unread))
+        return Check(name=name, status=Status.INFO, detail=(
+            "LEDBlinky alone switches the ServoStik as games start ([JDR] UseServoStik=1): 4-way for games "
+            "its controls data marks 2-way or 4-way, 8-way for the rest" + after + unread))
+    if not led_on:
+        modes: list[str] = []
+        for label, test in (("auto", lambda w: w.launch == "auto"),
+                            ("4-way at every launch", lambda w: w.launch == "4"),
+                            ("8-way at every launch", lambda w: w.launch == "8"),
+                            ("per game (Game Options.ini)", lambda w: not w.launch and w.games)):
+            hit = [w.system for w in deciding if test(w)]
+            if hit:
+                modes.append(f"{label} on {len(hit)} wheel{'s' if len(hit) != 1 else ''} ({_some(hit)})")
+        return Check(name=name, status=Status.INFO, detail=(
+            "RocketLauncher alone switches the ServoStik: " + "; ".join(modes)
+            + (f"; {on_exit} when a game exits" if on_exit else "") + unread))
+
+    # Both on.  LEDBlinky's switch is all or nothing: one is kept for every wheel.
+    from .ledblinky import servostik_four_way_games
+
+    four = servostik_four_way_games(config, [w.system for w in rl_on])
+    rl_auto = [w.system for w in deciding if w.launch == "auto" or "auto" in w.games.values()]
+    four_way_blind = [w.system for w in deciding
+                      if (w.launch == "4" or "4" in w.games.values()) and not four[w.system]]
+    led_knows = [w.system for w in deciding if four[w.system]]
+    keep_led = not rl_auto and not four_way_blind and bool(led_knows)
+    if keep_led:
+        why = (f"LEDBlinky's: its controls data marks 2-way and 4-way games on {_some(led_knows)}, "
+               "where RocketLauncher sets one mode for every game")
+        fix = "Turn RocketLauncher's switching off, as each wheel below says"
+    else:
+        if rl_auto:
+            why = (f"RocketLauncher's: it is on auto for {_some(rl_auto)}, where the emulator's module "
+                   "sets each game's mode from the game's own data (MAME's, for the MAME module)")
+        elif four_way_blind:
+            why = (f"RocketLauncher's: it sets 4-way for {_some(four_way_blind)}, where LEDBlinky's "
+                   "controls data marks no game 2-way or 4-way, so LEDBlinky would set 8-way")
+        else:
+            why = ("RocketLauncher's: LEDBlinky's controls data marks no game 2-way or 4-way on these "
+                   "wheels, so it would set 8-way for every game")
+        fix = f"Set UseServoStik=0 under [JDR] in {led_ini}, with LEDBlinky and HyperSpin closed"
+
+    def rl_off(w: _ServoStikWheel) -> Optional[str]:
+        """The edits that stop RocketLauncher switching the stick for *w*."""
+        by_file: dict[Path, list[str]] = {}
+        if w.launch:
+            by_file.setdefault(w.launch_ini, []).append("ServoStik_Enabled=false")
+        if w.exit_mode:
+            by_file.setdefault(w.exit_ini, []).append("ServoStik_Exit_Mode=false")
+        edits = [f"set {' and '.join(keys)} under [Ultimarc] in {ini}" for ini, keys in by_file.items()]
+        if w.games:
+            n = len(w.games)
+            edits.append(f"set ServoStik_Enabled=false for its {n} game{'s' if n != 1 else ''} in {w.game_options}")
+        return "; ".join(edits) or None
+
+    def led_says(systems: "list[str]") -> str:
+        knows = [s for s in systems if four[s]]
+        if len(systems) == 1:
+            n = len(four[systems[0]])
+            return (f"LEDBlinky: 4-way for {n} game{'s' if n != 1 else ''} its controls data marks 2-way or "
+                    "4-way, 8-way for the rest" if n
+                    else "LEDBlinky: 8-way for every game (its controls data marks none 2-way or 4-way)")
+        if not knows:
+            return "LEDBlinky: 8-way for every game (its controls data marks none 2-way or 4-way on these wheels)"
+        return f"LEDBlinky's controls data marks 2-way or 4-way games on {len(knows)} of them ({_some(knows)})"
+
+    parent = Check(name=name, status=Status.OK, fix=fix)
+    # Wheels that take every ServoStik value from Global RocketLauncher.ini share one row.
+    inherit = [w for w in rl_on if w.launch_ini == global_ini and not w.games
+               and (not w.exit_mode or w.exit_ini == global_ini)]
+    if inherit:
+        shown = [w.system for w in inherit if reachable(w.system)]
+        listed = shown or [w.system for w in inherit]
+        node = Check(
+            name=f"{global_ini.name} ({len(listed)} wheel{'s' if len(listed) != 1 else ''})",
+            status=Status.WARN if shown else Status.INFO,
+            detail=(f"{_some(listed)} {'take' if len(listed) != 1 else 'takes'} its values. "
+                    f"RocketLauncher: {_servostik_rl_mode(inherit[0])}; "
+                    + led_says([w.system for w in inherit])),
+            fix=rl_off(inherit[0]) if keep_led else None,
+        )
+        parent.children.append(node)
+    for w in rl_on:
+        if w in inherit:
+            continue
+        node = Check(name=w.system, status=Status.WARN,
+                     detail=f"RocketLauncher: {_servostik_rl_mode(w)}; {led_says([w.system])}",
+                     fix=rl_off(w) if keep_led else None)
+        if not reachable(w.system):
+            node.name += " (wheel hidden or not on the Main Menu)"
+            _cap_at_info(node)
+        parent.children.append(node)
+    parent.status = _worst(c.status for c in parent.children)
+    n = len([w for w in rl_on if reachable(w.system)]) or len(rl_on)
+    parent.detail = (f"LEDBlinky ([JDR] UseServoStik=1) and RocketLauncher both switch the ServoStik between "
+                     f"4-way and 8-way as games start, on {n} wheel{'s' if n != 1 else ''}: they race, and the "
+                     f"stick can end in the wrong mode. Keep {why}")
+    return parent
+
+
 def _mmss(seconds: float) -> str:
     return f"{int(seconds // 60)}:{int(seconds % 60):02d}"
 
@@ -8099,18 +9467,22 @@ def run_health_checks(config: Config, fix: bool = False) -> HealthReport:
     _safe("Letter art", lambda: check_letter_art(config))
     _safe("Theme video shape", lambda: check_theme_video_shape(config))
     _safe("Black videos", lambda: check_black_videos(config))
+    _safe("Silent videos", lambda: check_silent_videos(config))
     _safe("Match cache", lambda: check_match_cache(config, fix, report.fixes_applied))
     _safe("Global Emulators.ini", lambda: check_global_emulators(config, fix, report.fixes_applied))
     _safe("RocketLauncher settings", lambda: check_rocketlauncher_settings(config))
     _safe("ScummVM game list", lambda: check_scummvm_game_list(config))
+    _safe("Games.ini sections", lambda: check_games_ini_sections(config))
     _safe("Lightguns", lambda: check_lightguns(config))
     _safe("Emulator ROM folders", lambda: check_emulator_rom_paths(config))
     _safe("Daphne keys", lambda: check_daphne_keys(config))
     _safe("Vectrex overlays", lambda: check_vectrex_overlays(config))
+    _safe("Pause menu", lambda: check_pause_menu(config))
     _safe("User Functions", lambda: check_user_functions(config))
     _safe("Coin/Start", lambda: check_coin_start(config))
     _safe("MAME key maps", lambda: check_mame_key_maps(config))
     _safe("MAME driving keys", lambda: check_mame_driving_keys(config))
+    _safe("RetroArch cores and hotkeys", lambda: check_retroarch_cores_hotkeys(config))
     _safe("Keymapper hotkeys", lambda: check_keymapper_hotkeys(config))
     _safe("Keymapper profiles", lambda: check_keymapper_profiles(config))
     _safe("Future Pinball scripting", lambda: check_future_pinball_typelib(config))
@@ -8120,6 +9492,7 @@ def run_health_checks(config: Config, fix: bool = False) -> HealthReport:
     _safe("EZ Flasher", lambda: check_ez_flasher(config))
     _safe("LEDBlinky", lambda: check_ledblinky(config))
     _safe("LED coverage", lambda: check_led_coverage(config))
+    _safe("ServoStik", lambda: check_servostik(config))
     _safe("Intro video", lambda: check_intro_video(config))
     _safe("SpinDoctor helpers", lambda: check_refresh_helpers(config))
     _safe("Idle tour", lambda: check_idle_tour(config))

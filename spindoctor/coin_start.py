@@ -140,6 +140,75 @@ def _mame_ini_values(folder: Path, exe: str) -> dict[str, str]:
     return out
 
 
+# Options a wheel's own MAME parameters can set that move the files these
+# readers read, with MAME's defaults.
+_WHEEL_OPTIONS = (("cfg_directory", "cfg"), ("ctrlr", ""), ("ctrlrpath", "ctrlr"))
+
+
+def _mame_params(params: str) -> dict[str, str]:
+    """``cfg_directory``, ``ctrlr`` and ``ctrlrpath`` as the MAME command-line
+    text *params* sets them (``-cfg_directory cfg\\casino``); the last one wins."""
+    tokens = [m.group(1) if m.group(1) is not None else m.group(2)
+              for m in re.finditer(r'"([^"]*)"|(\S+)', params or "")]
+    names = {name for name, _ in _WHEEL_OPTIONS}
+    out: dict[str, str] = {}
+    for option, value in zip(tokens, tokens[1:]):
+        if option.startswith("-") and option[1:].lower() in names:
+            out[option[1:].lower()] = value
+    return out
+
+
+def _mame_options(folder: Path, exe: str, params: str = "") -> dict[str, str]:
+    """:func:`_mame_ini_values`, with what *params* (a wheel's own MAME
+    parameters, :func:`wheel_mame_options`) sets over it: MAME takes its
+    command line over its INIs."""
+    out = _mame_ini_values(folder, exe)
+    out.update(_mame_params(params))
+    return out
+
+
+def mame_wheel_params(look, system: str, emulator: str) -> str:
+    """The parameters RocketLauncher's MAME module adds to MAME's command line
+    for *system*'s games launched with *emulator*: ``StaticParameters``, then
+    ``Parameters``, from the ``[<system>]`` section of the module's settings
+    (``Modules\\MAME\\<system>.ini``, then ``Modules\\MAME\\MAME.ini``; see
+    :meth:`~spindoctor.rl_rom_paths._RomLookup.module_setting`).  *look* is a
+    :class:`~spindoctor.rl_rom_paths._RomLookup`.  A game's own
+    ``Parameters`` (a ``[<game>]`` section), which replace the wheel's, aren't
+    followed."""
+    src = look.source(system, emulator)
+    module = look.module_file(src) if src is not None and src.emu_where else None
+    if module is None:
+        return ""
+    values = [look.module_setting(module, system, "", [system], key)[0]
+              for key in ("StaticParameters", "Parameters")]
+    return " ".join(v for v in values if v)
+
+
+def wheel_mame_options(look, folder: Path, exe: str, system: str, emulator: str) -> str:
+    """The cfg folder and ctrlr file MAME really uses for *system*'s games, where
+    they differ from ``mame.ini``'s, as command-line text (``""`` = as ``mame.ini`` says).
+
+    RocketLauncher's MAME module can give a wheel its own MAME settings: a
+    ``-cfg_directory`` or ``-ctrlr`` in its parameters (:func:`mame_wheel_params`)
+    wins over ``mame.ini``, and a relative folder is MAME's folder's, as for
+    ``mame.ini``.  The readers here take this text as *params*; wheels with the
+    same text read the same files.  Only for ``mame*`` / ``hbmame*`` programs.
+    """
+    if not exe.lower().startswith(("mame", "hbmame")):
+        return ""
+    own = _mame_params(mame_wheel_params(look, system, emulator))
+    if not own:
+        return ""
+    ini = _mame_ini_values(folder, exe)
+    parts = []
+    for name, default in _WHEEL_OPTIONS:
+        if name in own and own[name].strip().lower() != (ini.get(name) or default).strip().lower():
+            value = own[name]
+            parts.append(f"-{name} " + (f'"{value}"' if not value or " " in value else value))
+    return " ".join(parts)
+
+
 def _mame_cfg_root(path: Path) -> Optional[ET.Element]:
     try:
         text = _read_windows_text(path)
@@ -167,20 +236,29 @@ def _mame_cfg_systems(path: Path) -> dict[str, dict[str, str]]:
     return out
 
 
+_DRIVERS_READ: dict[tuple[str, int, int], dict[str, tuple[str, str]]] = {}
+
+
 def _cached_mame_drivers(folder: Path, exe: str) -> dict[str, tuple[str, str]]:
     """Source basename and clone parent from this executable's fresh XML cache.
 
     Never execute MAME, and never borrow metadata from a different MAME build.
     BIOS ancestry and field/tag validity are not established by this metadata.
+    Kept per cache file and date: wheels with their own MAME options read the
+    same executable's cache again.
     """
     from .ledblinky import listxml_cache_path
 
     binary = folder / exe
     cache = listxml_cache_path(str(binary))
-    out = {}
+    out: dict[str, tuple[str, str]] = {}
     try:
-        if not binary.is_file() or cache.stat().st_mtime < binary.stat().st_mtime:
+        stamp = cache.stat().st_mtime_ns
+        if not binary.is_file() or stamp < binary.stat().st_mtime_ns:
             return {}
+        key = (os.path.normcase(str(cache)), stamp, cache.stat().st_size)
+        if key in _DRIVERS_READ:
+            return _DRIVERS_READ[key]
         with cache.open("rb") as fh:
             for _, node in ET.iterparse(fh, events=("end",)):
                 if node.tag in ("machine", "game"):
@@ -190,6 +268,8 @@ def _cached_mame_drivers(folder: Path, exe: str) -> dict[str, tuple[str, str]]:
                     node.clear()
     except (OSError, ET.ParseError, ValueError):
         return {}
+    _DRIVERS_READ.clear()  # one executable's list at a time: they are large
+    _DRIVERS_READ[key] = out
     return out
 
 
@@ -202,11 +282,12 @@ class MameInputs:
     Source/clone matching uses only fresh cached metadata for this executable;
     without it only default and exact-game sections are known. We cannot
     validate controller tags/masks against the driver's live input fields.
+    *params*: a wheel's own MAME parameters (:func:`wheel_mame_options`).
     """
 
-    def __init__(self, folder: Path, exe: str):
+    def __init__(self, folder: Path, exe: str, params: str = ""):
         self.folder = folder
-        ini = _mame_ini_values(folder, exe)
+        ini = _mame_options(folder, exe, params)
         cfg_dir = _mame_path(ini.get("cfg_directory") or "cfg", folder)
         self.cfg_label = ini.get("cfg_directory") or "cfg"
         self._cfgs: dict[str, Path] = {}
@@ -396,11 +477,12 @@ class SupermodelInputs:
                 "Config\\Supermodel.ini, or delete the line so [ Global ] applies")
 
 
-def inputs_for(folder: Path, exe: str):
-    """The reader for an emulator folder, or None for emulators not covered."""
+def inputs_for(folder: Path, exe: str, params: str = ""):
+    """The reader for an emulator folder, or None for emulators not covered.
+    *params*: a MAME wheel's own parameters (:func:`wheel_mame_options`)."""
     low = exe.lower()
     if low.startswith(("mame", "hbmame")):
-        return MameInputs(folder, exe)
+        return MameInputs(folder, exe, params)
     if low.startswith("supermodel"):
         return SupermodelInputs(folder)
     return None

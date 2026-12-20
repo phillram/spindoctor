@@ -3841,8 +3841,6 @@ def test_rescale_geometry_scales_size_and_position():
 def test_treeview_rows_grow_with_the_font(monkeypatch):
     # A fixed rowheight clipped text at UI scale 1.5×/2× and on high-DPI
     # displays; rows now follow the font.
-    from tkinter import font as tkfont
-
     app, _tk = _build_gui_for_test(monkeypatch)
     try:
         monkeypatch.setattr(app, "_persist_ui_pref", lambda **_k: None)
@@ -3851,7 +3849,7 @@ def test_treeview_rows_grow_with_the_font(monkeypatch):
             return int(app._ttk_style.lookup("Treeview", "rowheight"))
 
         def line():
-            return int(tkfont.nametofont("TkDefaultFont").metrics("linespace"))
+            return int(app._named_font("TkDefaultFont").metrics("linespace"))
 
         assert rowheight() >= max(app._px(22), line())
         app._set_ui_scale(2.0)
@@ -3861,6 +3859,26 @@ def test_treeview_rows_grow_with_the_font(monkeypatch):
         assert rowheight() >= max(app._px(22), line())
     finally:
         app.root.destroy()
+
+
+def test_ui_scale_changes_only_its_own_windows_fonts(monkeypatch):
+    # tkinter's nametofont() goes to the first root still open, so each new
+    # window scaled that window's fonts again: by a test's 17th window its
+    # Treeview rows were 2 million pixels tall and Tk could not draw them.
+    first, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        before = first._named_font("TkDefaultFont").cget("size")
+        second, _tk = _build_gui_for_test(monkeypatch)
+        try:
+            monkeypatch.setattr(second, "_persist_ui_pref", lambda **_k: None)
+            second._set_ui_scale(2.0)
+            assert first._named_font("TkDefaultFont").cget("size") == before
+            assert abs(second._named_font("TkDefaultFont").cget("size")) > abs(before)
+            assert int(second._ttk_style.lookup("Treeview", "rowheight")) < second._px(200)
+        finally:
+            second.root.destroy()
+    finally:
+        first.root.destroy()
 
 
 def test_saved_geometry_records_its_dpi_scale(monkeypatch):
@@ -5022,19 +5040,67 @@ def test_apply_off_hint_explains_its_limits(monkeypatch):
 def test_sidebar_scrolls_to_keyboard_focus_at_different_scales(monkeypatch, scale):
     app, _tk = _build_gui_for_test(monkeypatch)
     try:
+        # Saving the scale would start every later test's window at it.
+        monkeypatch.setattr(app, "_persist_ui_pref", lambda **_k: None)
         app._set_ui_scale(scale)
         app.root.geometry("960x540")
         app.root.update()
         canvas = app._nav_canvas
         canvas.yview_moveto(0)
         button = app._nav_buttons["Console"]
-        button.event_generate("<FocusIn>")
+        button.focus_force()
         app.root.update()
         assert canvas.winfo_height() > button.winfo_height()
         assert button.winfo_rooty() >= canvas.winfo_rooty()
         assert button.winfo_rooty() + button.winfo_height() <= canvas.winfo_rooty() + canvas.winfo_height()
     finally:
         app.root.destroy()
+
+
+@pytest.mark.parametrize("page,button_text", [
+    ("Intro Video", "↻ Refresh"),
+    ("Custom Wheels", "Sync favorites from HyperSpin"),
+])
+def test_first_button_focus_on_a_page_does_not_jump_to_the_bottom(monkeypatch, page, button_text):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app.root.geometry("960x540")
+        app.root.update()
+        app._nav_buttons[page].focus_force()
+        app._select_page(page)
+        app.root.update()
+        container = app._nb.nametowidget(app._nb.select())
+        canvas = next(w for w in container.winfo_children() if w.winfo_class() == "Canvas")
+        button = next(w for w in _descendants(container)
+                      if w.winfo_class() == "TButton" and w.cget("text") == button_text)
+        canvas.yview_moveto(0)
+        app._reveal_in_scroll_frame(button)
+        app.root.update()
+        assert canvas.yview()[1] < 1
+        assert button.winfo_rooty() >= canvas.winfo_rooty()
+        assert button.winfo_rooty() + button.winfo_height() <= canvas.winfo_rooty() + canvas.winfo_height()
+        position = canvas.yview()
+        # A first click focuses the button and sends FocusIn to its ancestors,
+        # including the full-height page frames, before the button itself.
+        button.focus_force()
+        app.root.update()
+        assert app.root.focus_get() == button
+        assert canvas.yview() == position
+    finally:
+        app.root.destroy()
+
+
+def test_page_focus_reveals_only_the_actual_focus_target():
+    app = object.__new__(gui._SpinDoctorGUI)
+    app._reveal_in_scroll_frame = Mock()
+    button = Mock()
+    button.focus_get.return_value = button
+    ancestor = Mock()
+    ancestor.focus_get.return_value = button
+    app._reveal_page_focus(SimpleNamespace(widget=ancestor))
+    app._reveal_in_scroll_frame.assert_not_called()
+    app._reveal_page_focus(SimpleNamespace(widget=button))
+    app._reveal_in_scroll_frame.assert_called_once_with(button)
 
 
 @pytest.mark.parametrize("delta,num,expected", [(240, None, -2), (-360, None, 3),
@@ -5119,3 +5185,204 @@ def test_secondary_text_has_readable_contrast(background):
 def test_diagnostics_summary_does_not_promise_no_disk_writes():
     assert "Reports and caches" in gui._PAGE_SUMMARIES["Diagnostics"]
     assert "Nothing on this page changes files" not in gui._PAGE_SUMMARIES["Diagnostics"]
+
+def test_a_second_window_does_not_scale_tk_twice(monkeypatch):
+    """Tk keeps one ``tk scaling`` per display, shared by every root on the
+    thread; reading it back after a scaled window multiplied it again, and a
+    few windows later Tk could not draw the giant window at all."""
+    from spindoctor import config as cfg_mod
+
+    cfg = cfg_mod.Config()
+    cfg.ui_scale = 2.0
+    monkeypatch.setattr(gui, "load_config", lambda: cfg)
+    scalings, sizes = [], []
+    for _ in range(3):
+        app, _tk = _build_gui_for_test(monkeypatch)
+        try:
+            app.root.withdraw()
+            scalings.append(float(app.root.tk.call("tk", "scaling")))
+            sizes.append(app._px(960))
+        finally:
+            app.root.destroy()
+    assert scalings[0] == scalings[1] == scalings[2]
+    assert sizes[0] == sizes[1] == sizes[2]
+
+
+def test_diagnostics_preview_asks_for_a_folder_and_sends_it(monkeypatch, tmp_path):
+    from spindoctor.cli import cli
+    app = object.__new__(gui._SpinDoctorGUI)
+    monkeypatch.setattr(gui, "load_config", lambda: SimpleNamespace(output_dir=str(tmp_path)))
+    app.filedialog = Mock()
+    app._run_cli = Mock()
+    done = Mock()
+
+    app.filedialog.askdirectory.return_value = ""
+    app._run_preview(done)
+    app._run_cli.assert_not_called()                     # cancelled: nothing runs
+
+    out = tmp_path / "Preview"
+    app.filedialog.askdirectory.return_value = str(out)
+    app._run_preview(done)
+    assert app.filedialog.askdirectory.call_args.kwargs["initialdir"] == str(tmp_path)
+    program, args = app._run_cli.call_args.args
+    assert program == "spindoctor"
+    assert args == ["preview", "--all", "--output-dir", str(out), "--open"]
+    assert app._run_cli.call_args.kwargs["on_complete"] is done
+    preview = cli.get_command(None, "preview")
+    preview.make_context("preview", list(args[1:]))      # raises if a required option is missing
+
+
+def test_file_exit_closes_like_the_window_close_button(monkeypatch):
+    """File > Exit saves window state and stops a running worker, like the X button."""
+    app, tk = _build_gui_for_test(monkeypatch)
+    saved, stopped = Mock(), Mock()
+    monkeypatch.setattr(app, "_save_gui_state", saved)
+    monkeypatch.setattr(gui, "stop_worker", stopped)
+    proc = Mock()
+    proc.poll.return_value = None
+    app._proc = proc
+    file_menu = app.root.nametowidget(app.root.cget("menu")).nametowidget(
+        app.root.nametowidget(app.root.cget("menu")).entrycget("File", "menu"))
+    exit_index = next(i for i in range(file_menu.index("end") + 1)
+                      if file_menu.type(i) == "command" and file_menu.entrycget(i, "label") == "Exit")
+    try:
+        file_menu.invoke(exit_index)
+        saved.assert_called_once_with()
+        stopped.assert_called_once_with(proc, timeout=3.0)
+        with pytest.raises(tk.TclError):
+            app.root.winfo_exists()
+    finally:
+        app._proc = None
+        try:
+            app.root.destroy()
+        except tk.TclError:
+            pass
+
+
+def test_unsaved_game_order_survives_a_system_round_trip(monkeypatch, tmp_path):
+    from spindoctor import config as cfg_mod
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        databases = tmp_path / "HyperSpin" / "Databases"
+        for system, names in (("MAME", ("orbit", "pixel")), ("NES", ("quest", "rally"))):
+            (databases / system).mkdir(parents=True)
+            (databases / system / f"{system}.xml").write_text(
+                "<menu>" + "".join(f'<game name="{n}"><description>{n}</description></game>' for n in names)
+                + "</menu>", encoding="utf-8")
+        cfg = cfg_mod.Config()
+        cfg.hyperspin_dir = str(tmp_path / "HyperSpin")
+        monkeypatch.setattr(gui, "load_config", lambda: cfg)
+        asks = []
+        monkeypatch.setattr(app.messagebox, "askyesno", lambda *a, **k: asks.append(a) or False)
+        app._current_system_combo["values"] = ["MAME", "NES"]
+        app.root.withdraw()                              # nothing here needs drawing
+        app.root.update()                                # lets the startup checks pick their page first
+        app._select_page("Games")
+        app.root.update()
+        assert app._tab_base_names[int(app._nb.index("current"))] == "Games"
+        app._current_system_var.set("MAME")
+        app._push_current_system()
+        assert [g["name"] for g in app._gwm_data] == ["orbit", "pixel"]
+        app._gwm_tree.selection_set("1")
+        app._gwm_move_down()
+        assert [g["name"] for g in app._gwm_data] == ["pixel", "orbit"]
+
+        for system in ("NES", "MAME"):
+            app._current_system_var.set(system)
+            app._push_current_system()
+        assert [g["name"] for g in app._gwm_data] == ["pixel", "orbit"]
+        assert app._gwm_loaded_system == "MAME"
+        # Reloading asks first, and saying no keeps the unsaved order.
+        app._gwm_load()
+        assert len(asks) == 1
+        assert [g["name"] for g in app._gwm_data] == ["pixel", "orbit"]
+        monkeypatch.setattr(app.messagebox, "askyesno", lambda *a, **k: True)
+        app._gwm_load()
+        assert [g["name"] for g in app._gwm_data] == ["orbit", "pixel"]
+        assert not app._gwm_dirty
+    finally:
+        app.root.destroy()
+
+
+def test_main_menu_refresh_asks_before_dropping_unsaved_changes(monkeypatch, tmp_path):
+    from spindoctor import config as cfg_mod
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        hyperspin = tmp_path / "HyperSpin"
+        (hyperspin / "Databases" / "Main Menu").mkdir(parents=True)
+        (hyperspin / "Databases" / "Main Menu" / "Main Menu.xml").write_text(
+            '<menu><game name="MAME"/><game name="NES"/></menu>', encoding="utf-8")
+        cfg = cfg_mod.Config()
+        cfg.hyperspin_dir = str(hyperspin)
+        monkeypatch.setattr("spindoctor.gui.load_config", lambda: cfg)
+        answers = []
+        monkeypatch.setattr(app.messagebox, "askyesno", lambda *a, **k: answers.pop(0))
+        app._mm_refresh()
+        app._mm_tree.selection_set("1")
+        app._mm_move_down()
+        assert [d["system"] for d in app._mm_data] == ["NES", "MAME"]
+
+        answers.append(False)
+        app._mm_refresh()
+        assert [d["system"] for d in app._mm_data] == ["NES", "MAME"]
+
+        answers.append(True)
+        app._mm_refresh()
+        assert [d["system"] for d in app._mm_data] == ["MAME", "NES"]
+        app._mm_refresh()                                # nothing unsaved: no question
+        assert answers == []
+    finally:
+        app.root.destroy()
+
+
+def test_main_menu_save_never_overlaps_another_write(monkeypatch, tmp_path):
+    from spindoctor import config as cfg_mod
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        hyperspin = tmp_path / "HyperSpin"
+        (hyperspin / "Databases" / "Main Menu").mkdir(parents=True)
+        (hyperspin / "Databases" / "Main Menu" / "Main Menu.xml").write_text(
+            '<menu><game name="MAME"/><game name="NES"/></menu>', encoding="utf-8")
+        cfg = cfg_mod.Config()
+        cfg.hyperspin_dir = str(hyperspin)
+        cfg.backup_before_modify = False
+        monkeypatch.setattr("spindoctor.gui.load_config", lambda: cfg)
+        monkeypatch.setattr(app.messagebox, "askyesno", lambda *a, **k: True)
+        busy = Mock()
+        monkeypatch.setattr(app.messagebox, "showinfo", busy)
+        app._mm_refresh()
+        workers = []
+
+        class _HeldThread:
+            def __init__(self, target=None, daemon=None, **_kw):
+                workers.append(target)
+
+            def start(self):
+                pass
+
+        monkeypatch.setattr("spindoctor.gui.threading.Thread", _HeldThread)
+        monkeypatch.setattr(app.root, "after", lambda _ms, fn, *args: fn(*args))
+
+        # Another command is running: nothing starts.
+        app._proc = Mock()
+        app._mm_save_order()
+        app._proc = None
+        assert workers == [] and busy.call_count == 1
+
+        # A second click while the first save is still writing starts nothing.
+        app._mm_save_order()
+        app._mm_save_order()
+        assert len(workers) == 1 and busy.call_count == 2
+        # Nor can a command that may write the same file start meanwhile.
+        assert app._run_cli("spindoctor", ["mainmenu", "sort", "alpha", "--apply"]) is False
+        assert busy.call_count == 3
+
+        workers[0]()                                     # the first save finishes
+        app._mm_save_order()
+        assert len(workers) == 2
+    finally:
+        app._proc = None
+        app.root.destroy()

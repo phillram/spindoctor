@@ -30,6 +30,8 @@ spindoctor preview --all --output-dir D:\Preview --open
 
 Content deduplication ignores recognized NES/FDS/SNES ROM headers, including
 inside supported archives; it does not imply wrapper files are byte-identical.
+`check-discs` also reads `.cue`/`.gdi` sheets and lists games a wheel shows
+once per disc: [checking disc games](workflows.md#checking-disc-games).
 
 ## Systems and games
 

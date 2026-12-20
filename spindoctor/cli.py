@@ -1092,7 +1092,8 @@ def list_systems():
 @click.option("--no-fuzzy", is_flag=True, help="Skip fuzzy ROM/DB matching.")
 @click.option("--detailed", is_flag=True,
               help="Show per-file details (size, dimensions, video length) "
-                   "for every game that needs attention.")
+                   "for every game that needs attention, and list the games "
+                   "hidden by a commented-out entry.")
 @click.option("--report", "-r", type=click.Path(), default=None,
               help="Write CSV report to this path.")
 @click.option("--show-matched", is_flag=True,
@@ -1127,7 +1128,7 @@ def audit(system, all_systems, no_media, no_fuzzy, detailed, report, show_matche
             prog.advance(task)
 
     for result in all_results:
-        _print_audit_result(result, show_matched)
+        _print_audit_result(result, show_matched, detailed=detailed)
 
     if detailed:
         _print_detailed_section(all_results, config)
@@ -1139,7 +1140,8 @@ def audit(system, all_systems, no_media, no_fuzzy, detailed, report, show_matche
         _auto_export_audit(config, systems)
 
 
-def _print_audit_result(result: SystemAuditResult, show_matched: bool) -> None:
+def _print_audit_result(result: SystemAuditResult, show_matched: bool,
+                        detailed: bool = False) -> None:
     console.print(Panel(f" {result.system_name} ", style="bold blue"))
 
     grid = Table.grid(padding=(0, 2))
@@ -1147,6 +1149,9 @@ def _print_audit_result(result: SystemAuditResult, show_matched: bool) -> None:
     grid.add_row("[cyan]Total DB entries:[/cyan]", str(result.total_db_entries))
     grid.add_row("[green]Exact matches:[/green]", str(result.roms_in_db))
     grid.add_row("[yellow]ROMs not in DB:[/yellow]", str(result.roms_not_in_db))
+    hidden = result.commented_out_roms
+    if hidden:
+        grid.add_row("[dim]Hidden by a commented-out entry:[/dim]", str(len(hidden)))
     # A Rom_Path folder other wheels use too (e.g. the MAME folder): only this
     # wheel's games are taken from it, so say why its other ROMs aren't listed.
     for folder, others in result.shared_rom_folders.items():
@@ -1204,6 +1209,12 @@ def _print_audit_result(result: SystemAuditResult, show_matched: bool) -> None:
             console.print(f"  [yellow]•[/yellow] {e.rom_name}")
         if len(result.roms_only) > 50:
             console.print(f"  [dim]... and {len(result.roms_only) - 50} more[/dim]")
+
+    if detailed and hidden:
+        console.print("\n[bold]Hidden by a commented-out entry[/bold] [dim](off the wheel on purpose; "
+                      "update-db leaves them out):[/dim]")
+        for e in hidden:
+            console.print(f"  [dim]•[/dim] {escape(e.rom_name)}")
 
     if result.db_only:
         console.print("\n[red bold]DB entries with no ROM:[/red bold]")
@@ -2247,43 +2258,78 @@ def find_orphan_media(system, all_systems, apply_changes, verbose):
 @cli.command("check-discs")
 @_system_options
 def check_discs_cmd(system, all_systems):
-    """Validate multi-disc games and .m3u playlists.
+    """Check multi-disc games, .m3u playlists and .cue/.gdi disc sheets.
 
     \b
-    Two checks per system:
+    Per wheel, in its RocketLauncher Rom_Path folders (else <roms_dir>/<system>):
       • every (Disc N) file has a matching (Disc 1..N-1) sibling
       • every .m3u line resolves to a file that exists on disk
+      • every .cue FILE line and .gdi track line names a file that is there
+        (FAIL; WARN for a name in another case or with spaces but no
+        quotes), a .gdi lists as many tracks as its first line says, and no
+        .cue track starts past the end of its file (WARN: a cut-short dump)
+      • INFO: games the wheel lists once per disc, disk or side
+        ("Game (Disc 1)", "Game (Disc 2)"), with how to show each game once
+    Report only: nothing is changed.
     """
+    from .audit import RomPathIndex
     from .discs import check_discs
 
     config = _checked_cfg()
     systems = _resolve_systems(config, system, all_systems)
+    rom_index = RomPathIndex(config)
+    styles = {"fail": "red", "warn": "yellow"}
 
-    total_issues = 0
+    total_issues = total_per_disc = 0
     for sys_name in systems:
-        report = check_discs(sys_name, config)
-        if not report.issues:
+        report = check_discs(sys_name, config, rom_index=rom_index)
+        if not report.issues and not report.per_disc:
             console.print(
-                f"[green]✓[/green] {sys_name}: "
+                f"[green]✓[/green] {escape(sys_name)}: "
                 f"{report.games_checked} game(s), "
-                f"{report.playlists_checked} playlist(s) — all good"
+                f"{report.playlists_checked} playlist(s), "
+                f"{report.sheets_checked} sheet(s) — all good"
             )
             continue
+        heading = []
+        if report.issues:
+            heading.append(f"{len(report.issues)} disc issue(s)")
+        if report.per_disc:
+            heading.append(f"{len(report.per_disc)} game(s) listed once per disc")
         console.print(Panel(
-            f" {sys_name} — {len(report.issues)} disc issue(s) ",
-            style="bold yellow"))
+            f" {escape(sys_name)} — {', '.join(heading)} ",
+            style="bold yellow" if report.issues else "bold cyan"))
         for issue in report.issues:
+            style = styles.get(issue.level, "yellow")
             console.print(
-                f"  [yellow]·[/yellow] [cyan]{issue.kind}[/cyan] "
-                f"[dim]{issue.location}[/dim]"
+                f"  [{style}]{issue.level.upper()}[/{style}] [cyan]{issue.kind}[/cyan] "
+                f"[dim]{escape(str(issue.location))}[/dim]"
             )
-            console.print(f"      {issue.detail}")
+            console.print(f"      {escape(issue.detail)}")
+        if report.per_disc:
+            entries = sum(len(g.entries) for g in report.per_disc)
+            console.print(
+                f"  [cyan]INFO[/cyan] {len(report.per_disc)} game(s) listed once per disc, "
+                f"disk or side ({entries} entries):"
+            )
+            for game in report.per_disc:
+                line = f"      {escape(game.base)}: {escape(', '.join(game.parts))}"
+                if game.playlist:
+                    line += f" [dim](later discs already in {escape(game.playlist)})[/dim]"
+                console.print(line)
+            console.print(f"      [dim]{escape(report.one_entry_hint)}[/dim]")
         total_issues += len(report.issues)
+        total_per_disc += len(report.per_disc)
 
-    if total_issues == 0:
+    if total_issues == 0 and total_per_disc == 0:
         console.print("\n[green]Clean — all multi-disc layouts are intact.[/green]")
-    else:
-        console.print(f"\n[yellow]{total_issues}[/yellow] disc issue(s) total.")
+        return
+    parts = []
+    if total_issues:
+        parts.append(f"[yellow]{total_issues}[/yellow] disc issue(s)")
+    if total_per_disc:
+        parts.append(f"[cyan]{total_per_disc}[/cyan] game(s) listed once per disc")
+    console.print("\n" + ", ".join(parts) + " total.")
 
 
 @cli.command("check-archive-ext")
@@ -2496,6 +2542,11 @@ def mame_inputs_cmd(games, wheels, mame_exe, rompaths, panel_keys, players, show
     are checked.
 
     \b
+    A wheel that RocketLauncher's MAME module gives its own -cfg_directory
+    or -ctrlr (StaticParameters / Parameters under [<wheel>] in its
+    settings) runs with those, as RocketLauncher starts it.
+
+    \b
     Read-only for the cabinet: MAME runs with -noreadconfig in a new
     temporary folder, with copies of default.cfg and the game's cfg, and
     every folder MAME writes points there; it is deleted afterwards.
@@ -2550,7 +2601,9 @@ def mame_inputs_cmd(games, wheels, mame_exe, rompaths, panel_keys, players, show
                           "(hidden wheels and MESS console wheels are left out).")
             return
     if mame_exe:
-        merged = MameGroup(exe=Path(mame_exe), emulators=[Path(mame_exe).name])
+        own = {g.params for g in groups}
+        merged = MameGroup(exe=Path(mame_exe), emulators=[Path(mame_exe).name],
+                           params=own.pop() if len(own) == 1 else "")
         for g in groups:
             for k, value in g.games.items():
                 merged.games.setdefault(k, value)
@@ -2573,12 +2626,15 @@ def mame_inputs_cmd(games, wheels, mame_exe, rompaths, panel_keys, players, show
         names = sorted(group.games.values(), key=lambda v: v[0].lower())
         console.print(Panel(f" {escape(str(exe))} ({escape(', '.join(group.emulators))}) ",
                             style="bold blue"))
+        if group.params:
+            console.print(f"  [dim]The wheels' own MAME options (RocketLauncher's MAME module): "
+                          f"{escape(group.params)}[/dim]")
         if not exe.is_file():
             console.print(f"  [red]✗[/red] {escape(str(exe))} not found: {len(names)} game(s) not read")
             failed += len(names)
             continue
         panel = panel_override or panel_from_input_map(config.ledblinky_dir, exe.parent, exe.name,
-                                                       players or 0)
+                                                       players or 0, group.params)
         if panel is not None:
             panel_known = True
             console.print(f"  [dim]Panel keys: {escape(panel.source)}[/dim]")
@@ -2587,7 +2643,8 @@ def mame_inputs_cmd(games, wheels, mame_exe, rompaths, panel_keys, players, show
                           "only keys two controls share are checked.")
         try:
             with MameRunner(exe, list(rompaths) + group.rompaths,
-                            Path(work_dir) if work_dir else None, timeout, keep_work_dir) as runner:
+                            Path(work_dir) if work_dir else None, timeout, keep_work_dir,
+                            params=group.params) as runner:
                 if keep_work_dir:
                     console.print(f"  [dim]Working folder: {escape(str(runner.work))}[/dim]")
                 for name, on in names:
@@ -8184,16 +8241,21 @@ def media_scan_cmd(
                    "only list them.")
 @click.option("--undo", is_flag=True, help="Put back the originals the last fix replaced.")
 def check_videos(system, all_systems, apply_changes, undo):
-    """Find videos HyperSpin shows black while their sound plays.
+    """Find videos HyperSpin shows black or plays silent, and fix them.
 
     \b
-    HyperSpin's player shows an H.264 video black when its header sets
-    constraint_set5, a flag that was reserved in older H.264 (some scraped
-    videos set it). Finding them needs no ffmpeg. --apply clears the flag
-    with ffmpeg's h264_metadata filter: the streams are copied, nothing is
-    re-encoded. Each original is kept, and --undo --apply puts them back.
+    HyperSpin's player shows an H.264 video black, with its sound, when its
+    header sets constraint_set5, a flag that was reserved in older H.264
+    (some scraped videos set it). It plays an MP4 whose sound isn't AAC
+    (MP3, AC-3 ...) silent. A video beside an .flv of its name is left out
+    and named, as HyperSpin plays the .flv. Finding them needs no ffmpeg.
+    --apply fixes them with ffmpeg: it clears the flag with the
+    h264_metadata filter and converts the sound to AAC (128 kb/s); the
+    picture is copied, never re-encoded. Each original is kept, and
+    --undo --apply puts them back.
     fetch-media, media-add, media-scan --apply and generate-media put-in
-    clear it in the videos they bring in.
+    clear the flag in the videos they bring in; fetch-media converts the
+    sound of the videos it downloads.
 
     \b
     Examples:
@@ -8241,14 +8303,26 @@ def check_videos(system, all_systems, apply_changes, undo):
         where = media_dir if all_systems else media_dir / system / "Video"
         err_console.print(f"[red]No video folder found:[/red] {escape(str(where))}")
         sys.exit(1)
-    scan = videoflags.find_black_videos(folders)
-    black = len(scan.black)
+    scan = videoflags.find_videos(folders)
+    black, silent = len(scan.black), len(scan.silent)
     console.print(f"{scan.read:,} video(s) read in {scan.wheels} wheel(s): "
                   + (f"[yellow]{black} HyperSpin shows black[/yellow] (their H.264 header sets constraint_set5)."
                      if black else "none that HyperSpin shows black."))
     for video in scan.black:
         console.print(f"  {escape(video.system)} > {escape(video.path.name)}")
-    if not black:
+    wheels = scan.silent_by_wheel()
+    console.print(f"[yellow]{silent} with sound HyperSpin can't play[/yellow] (it plays them silent: their sound "
+                  f"isn't AAC), on {len(wheels)} wheel(s):" if silent else "None with sound HyperSpin can't play.")
+    for wheel, videos in wheels.items():
+        console.print(f"  {escape(wheel)}: {len(videos)}")
+        for video in videos:
+            console.print(f"    {escape(video.path.name)} ({escape(video.codec)})")
+    if scan.unplayed:
+        console.print(f"{len(scan.unplayed)} video(s) not checked: HyperSpin plays the .flv of the same name "
+                      "instead.")
+        for video in scan.unplayed:
+            console.print(f"  {escape(video.system)} > {escape(video.path.name)}")
+    if not (black or silent):
         return
     if not apply_changes:
         _print_dry_run(False, "Nothing was changed.")
@@ -8258,8 +8332,12 @@ def check_videos(system, all_systems, apply_changes, undo):
         err_console.print("[red]ffmpeg not found.[/red] Put ffmpeg.exe and ffprobe.exe next to spindoctor.exe, "
                           "or set ffmpeg_path (spindoctor config set ffmpeg_path <path to ffmpeg.exe>).")
         sys.exit(1)
-    fix = videoflags.fix_black_videos(config, scan.black, ffmpeg, ffprobe)
-    console.print(f"[green]Fixed {len(fix.fixed)} video(s)[/green] (streams copied, nothing re-encoded).")
+    fix = videoflags.fix_videos(config, scan, ffmpeg, ffprobe)
+    converted = len(fix.converted)
+    how = ("streams copied, nothing re-encoded" if not converted
+           else "the picture copied, not re-encoded; the sound converted to AAC" if converted == len(fix.fixed)
+           else f"the picture copied, not re-encoded; the sound of {converted} converted to AAC")
+    console.print(f"[green]Fixed {len(fix.fixed)} video(s)[/green] ({how}).")
     for path, why in fix.failed:
         console.print(f"  [yellow]not fixed:[/yellow] {escape(path.name)}: {escape(why)}")
     _print_record_error(fix.import_result)
@@ -9615,6 +9693,24 @@ def _warn_zero_names(system: str, names) -> None:
         )
 
 
+def _note_commented_out(names) -> None:
+    """Say how many games hidden by a commented-out ``<game>`` entry were left
+    out (update-db, add-system, add-pc-system): a wheel's own way to keep a
+    file off it, so they aren't added back."""
+    count = len(set(names))
+    if count:
+        console.print(f"  [dim]{count} game(s) hidden by a commented-out entry were left out.[/dim]")
+
+
+def _commented_out_in(config, system: str, names) -> list[str]:
+    """The *names* whose ``<game>`` entry in *system*'s database is commented out."""
+    try:
+        hidden = {n.lower() for n in load_database(system, config.databases_dir).commented_out_names()}
+    except (OSError, ValueError):
+        return []
+    return [n for n in names if n.lower() in hidden]
+
+
 @cli.command("update-db")
 @_system_options
 @click.option("--game", "-g", "games", multiple=True,
@@ -9622,7 +9718,9 @@ def _warn_zero_names(system: str, names) -> None:
                    "Requires --system. Other files without an entry are left out.")
 @click.option("--add-missing/--no-add-missing", "add_missing", default=True,
               help="Add stub DB entries for ROMs missing from the database "
-                   "(default: on; --no-add-missing to skip).")
+                   "(default: on; --no-add-missing to skip). A ROM whose "
+                   "<game> entry is commented out (<!-- -->) is hidden on "
+                   "purpose and left out.")
 @click.option("--remove-orphans", is_flag=True)
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Commit XML writes (default: dry-run preview).")
@@ -9642,9 +9740,17 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
     with no matching ROM.  Variant ROM names (region, version, revision) are
     each written as their own individual database entry.
 
+    A ROM whose <game> entry is commented out (<!-- -->), the way older
+    builds, HyperList and hand edits hide a game, is left out and counted on
+    its own line; remove the comment marks to list it again.
+
     With --game, only the named ROMs are added (or removed): files kept off
     the wheel on purpose, such as a multi-disc game's Disc 2 or a light-gun
     game listed on another wheel, stay off it.
+
+    Without --game, a disc file an .m3u in its folder plays as part of
+    another game ("Game (Disc 2)" in "Game (Disc 1).m3u") is not added; the
+    run says how many it left out.
     """
     if games and (not system or all_systems):
         err_console.print("[red]--game requires --system NAME (one system at a time).[/red]")
@@ -9686,6 +9792,8 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
                 if not config.is_ignored(e.rom_name, sys_name)
                 and (wanted is None or e.rom_name.casefold() in wanted)
             ]
+            if wanted is None and roms_to_add:
+                roms_to_add = _leave_out_playlist_discs(roms_to_add, result, apply_changes)
             if roms_to_add:
                 console.print(f"  Adding [cyan]{len(roms_to_add)}[/cyan] stub entries…")
                 for entry in roms_to_add:
@@ -9700,6 +9808,8 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
                         db.upsert_game(stub)
                     added += 1
                 _warn_zero_names(sys_name, (e.rom_name for e in roms_to_add))
+            if wanted is None:  # with --game, each named one has its own line
+                _note_commented_out(e.rom_name for e in result.commented_out_roms)
 
         if remove_orphans:
             orphans = [
@@ -9750,6 +9860,24 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
         sys.exit(1)
 
 
+def _leave_out_playlist_discs(roms_to_add, result, apply_changes) -> list:
+    """``update-db``: drop later discs an ``.m3u`` beside them already plays as
+    part of another game ("Game (Disc 2)" in "Game (Disc 1).m3u"), and say so."""
+    from .discs import split_playlist_discs
+
+    keep, skipped = split_playlist_discs(
+        roms_to_add, [e.rom_path for e in result.entries if e.rom_path is not None])
+    if skipped:
+        console.print(
+            f"  Left out [cyan]{len(skipped)}[/cyan] disc file(s) an .m3u already plays "
+            "as part of another game (name one with --game to add it anyway)."
+        )
+        if not apply_changes:
+            for entry, playlist in skipped:
+                console.print(f"  [dim]·[/dim] {escape(entry.rom_name)} [dim]in {escape(playlist.name)}[/dim]")
+    return keep
+
+
 def _report_update_db_games(wanted, result, db, add_missing, remove_orphans) -> int:
     """Say what ``update-db --game`` does with each named ROM.
 
@@ -9759,10 +9887,16 @@ def _report_update_db_games(wanted, result, db, add_missing, remove_orphans) -> 
     orphans = {e.rom_name.casefold(): e.rom_name for e in result.db_only}
     listed = {name.casefold(): name for name in db.games()}
     ignored = {e.rom_name.casefold(): e.rom_name for e in result.entries if e.ignored}
+    hidden = {e.rom_name.casefold(): e.rom_name for e in result.commented_out_roms}
     unmatched = 0
     for key, typed in wanted.items():
         if key in ignored:
             console.print(f"  [yellow]![/yellow] {escape(ignored[key])}: on the ignore list, left out")
+        elif key in hidden:
+            console.print(
+                f"  [yellow]![/yellow] {escape(hidden[key])}: hidden by a commented-out entry, "
+                "left out (remove the comment marks to list it again)"
+            )
         elif key in roms:
             name = roms[key]
             if not add_missing:
@@ -13188,17 +13322,12 @@ def ledblinky_profiles(apply_changes, no_backup, verbose):
 
 def _sync_ledblinky_collection(config, target_system: str, apply_changes: bool) -> None:
     """Refresh LEDBlinky profiles for a rebuilt collection wheel (best effort)."""
-    if not (config.ledblinky_dir and config.rocketlauncher_dir):
+    from ._wheels import refresh_ledblinky_profiles
+    outcome = refresh_ledblinky_profiles(config, target_system, dry_run=not apply_changes)
+    if outcome is None:
         return
-    from . import ledblinky_profiles as lp
-    try:
-        result = lp.sync_collection(config, target_system, dry_run=not apply_changes)
-    except (OSError, ValueError) as exc:
-        console.print(f"[yellow]WARNING:[/yellow] LEDBlinky profiles not refreshed: {exc}")
-        return
-    n = result.groups_written
-    verb = "would refresh" if result.dry_run else "refreshed"
-    console.print(f"LEDBlinky: {verb} {n} profile(s) for [cyan]{target_system}[/cyan].")
+    ok, message = outcome
+    console.print(escape(message) if ok else f"[yellow]WARNING:[/yellow] {escape(message)}")
 
 
 @ledblinky_group.command("fill-defaults")
@@ -14535,9 +14664,12 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
         else:
             db = load_database(system_name, config.databases_dir)
             existing = set(db.games().keys())
+            hidden = {n.lower() for n in db.commented_out_names()}
+            left_out = [r for r in roms if r not in existing and r.lower() in hidden]
+            skip = existing.union(left_out)
             new_count = 0
             for rom_name in sorted(roms):
-                if rom_name in existing:
+                if rom_name in skip:
                     continue
                 stub = build_stub_entry(
                     rom_name,
@@ -14549,7 +14681,8 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
                 else:
                     db.upsert_game(stub)
                 new_count += 1
-            _warn_zero_names(system_name, (r for r in roms if r not in existing))
+            _warn_zero_names(system_name, (r for r in roms if r not in skip))
+            _note_commented_out(left_out)
             if apply_changes and new_count:
                 saved = _save_system_db(db, config, system_name, out_base)
                 console.print(f"  [green]+[/green] {new_count} stub(s) → {saved}")
@@ -14826,6 +14959,8 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
 
     console.print(f"  [green]+[/green] {len(by_title)} title(s) accepted")
     _warn_zero_names(system_name, by_title)
+    # A title whose <game> entry is commented out stays hidden, as in update-db.
+    hidden_titles = set(_commented_out_in(config, system_name, by_title))
 
     # Verbose: resolve executables + diff against current DB before any writes.
     if verbose:
@@ -14842,6 +14977,8 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
         for title in sorted(by_title):
             if title in _vb_existing:
                 console.print(f"  [dim]existing[/dim]  [bold]{title}[/bold]")
+            elif title in hidden_titles:
+                console.print(f"  [dim]hidden[/dim]    [bold]{title}[/bold]")
             else:
                 console.print(f"  [green]new[/green]      [bold]{title}[/bold]")
             console.print(f"           {_vb_resolved[title]}")
@@ -14862,7 +14999,7 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
                 _dry_existing = set(_dry_db.games().keys())
             except Exception:  # noqa: BLE001
                 _dry_existing = set()
-            _dry_new = sorted(set(by_title) - _dry_existing)
+            _dry_new = sorted(set(by_title) - _dry_existing - hidden_titles)
             _dry_stale = sorted(_dry_existing - set(by_title))
             for t in _dry_new:
                 console.print(f"  [yellow]would add:[/yellow] {t}")
@@ -14878,7 +15015,7 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
         stale_titles = sorted(existing - set(by_title))
         new_titles: list[str] = []
         for title in sorted(by_title):
-            if title in existing:
+            if title in existing or title in hidden_titles:
                 continue
             stub = build_stub_entry(
                 title,
@@ -14901,6 +15038,7 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
             console.print(f"  [green]→[/green] saved {saved}")
         else:
             console.print("  [green]Database already in sync with titles.[/green]")
+    _note_commented_out(hidden_titles)
 
     # 4. PCLauncher per-game INIs ─────────────────────────────────────────────
     if no_pclauncher:
@@ -18046,6 +18184,12 @@ def lightgun_configure(system, target, extra_args, apply_changes, verbose):
             system, config, install,
             target_override=target, extra_args=args,
         )
+    except lg.NoDemulShooterTarget as e:
+        # Nothing is wrong: the emulator reads the guns without DemulShooter.
+        console.print(f"[yellow]{escape(str(e))}[/yellow]")
+        console.print("Nothing to wire: no INI changed. Pass --target to "
+                      "start DemulShooter for this system anyway.")
+        return
     except ValueError as e:
         err_console.print(f"[red]{e}[/red]")
         sys.exit(1)

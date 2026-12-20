@@ -43,7 +43,7 @@ from ._utils import win_safe_stem, atomic_write_bytes, export_safe_stem
 
 
 _IMG_EXTS = (".png", ".jpg", ".jpeg")
-_VIDEO_EXTS = (".mp4", ".avi", ".flv", ".mkv")
+_VIDEO_EXTS = (".flv", ".mp4", ".avi", ".mkv")     # HyperSpin plays the .flv when there is an .mp4 too
 _SOUND_EXTS = (".mp3", ".wav", ".ogg")
 _THEME_EXTS = (".zip", ".swf")
 

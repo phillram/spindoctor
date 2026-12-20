@@ -296,7 +296,7 @@ def test_the_usual_shape_wins(tmp_path):
     videos["odd.flv"] = _flv(720, 480)
     cfg, _hs = _cabinet(tmp_path, {"Nintendo DSi": {"box": FULL_SCREEN, "videos": videos}})
     node = _node(health.check_theme_video_shape(cfg), "Nintendo DSi")
-    # One video per game (the .mp4 before the .flv), so 6 games' videos.
+    # One video per game (the .flv before the .mp4), so 6 games' videos.
     assert "its videos are 2:3 (the usual shape of 6 read)" in node.detail
     assert ('Not all its videos are that shape (1 of the 6 read is 3:2: "odd"), and one box '
             "can't fit them all: give those games their own copy of the theme") in node.fix

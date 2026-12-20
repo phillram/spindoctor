@@ -934,7 +934,9 @@ def apply_rename(
     )
     if not clone:
         db.remove_game(op.old_rom_name)
-    db.upsert_game(renamed)
+    # A letter-jump marker stays with the list (remove_game passes it on),
+    # so the renamed or cloned entry doesn't add a second stop.
+    db.upsert_copy(renamed, was=existing)
 
     # Use explicit output_dir only — do NOT fall back to config.output_dir.
     out_root = output_dir
@@ -1028,7 +1030,7 @@ def undo_rename(
             if not is_clone:
                 before = data.get("db_before") or {}
                 if before:
-                    db.upsert_game(GameEntry(**{
+                    db.upsert_copy(GameEntry(**{
                         k: v for k, v in before.items()
                         if k in GameEntry.__dataclass_fields__
                     }))

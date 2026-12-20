@@ -30,6 +30,11 @@ stays anyway.
    System=
    ```
 
+   Name the section exactly as the game is in the database. A section under any
+   other name is skipped with no error, and the game starts on
+   `Default_Emulator`: `doctor`'s **Games.ini sections** check lists such
+   sections.
+
 5. If a program keeps its games inside itself, set `Skipchecks=Rom and Emu` in
    `Settings\<Wheel>\RocketLauncher.ini`. RocketLauncher still looks for a file
    and uses it when there is one, so the other programs keep working. File checks

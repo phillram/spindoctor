@@ -69,6 +69,55 @@ Play statistics of "Every game except these", with the games' names.
    [generate](generate-media.md) what can't be fetched.
 5. Refresh custom wheels and test representative games.
 
+## Checking disc games
+
+`check-discs --all` (or `--system <System>`) reads each wheel's game folders:
+its RocketLauncher `Rom_Path` folders, else `<roms_dir>\<System>`. A folder other
+wheels share is read only for the wheel it is named after. It changes nothing.
+
+| Finding | What it means |
+|---|---|
+| FAIL `sheet-missing-file` | A `.cue` `FILE` line or a `.gdi` track line names a file that isn't beside the sheet, often after the sheet or the file was renamed. The emulator can't open the disc, and chdman stops on the sheet. When one file there fits (the sheet's own name, or the same track number), the finding names it: correct the line. |
+| FAIL `sheet-track-count` | A `.gdi`'s first line gives another number of tracks than it lists. |
+| WARN `sheet-track-past-end` | A `.cue` track starts at or past the end of its `BINARY` file: the dump is cut short, and those tracks (often CD music) are missing. The game may still start; only a complete dump fixes it. |
+| WARN `sheet-unquoted-name` | A file name with spaces but no quotes. Tools that read the sheet word by word, chdman among them, take only its first word. |
+| WARN `sheet-name-case` | The file is there in another case. Windows finds it; a file system that tells case apart doesn't. |
+| FAIL `playlist-references-missing` | An `.m3u` line names a file that isn't there. |
+| WARN `missing-disc` | A folder has `Game (Disc 3)` but no `Game (Disc 2)`. |
+| INFO | Games the wheel lists once per disc, disk or side, with how to show each once (below). |
+
+Only sheets on disk are read: a sheet inside a `.zip`, `.7z` or `.rar` isn't.
+
+### One entry per game
+
+A wheel that lists `Game (Disc 1)` and `Game (Disc 2)` (or `(Disk 1 Side A)`,
+`(Side B)`) shows one game several times. `check-discs` names those games per
+wheel, and says when an `.m3u` there already plays the later discs. To show
+each game once:
+
+- **A playlist**, where the emulator takes `.m3u` files (DuckStation and
+  RetroArch's disc cores do): `Game (Disc 1).m3u` beside the discs lists their
+  file names, one per line, relative to the playlist (Genesis Plus GX didn't
+  start games whose playlist held full paths). Put `m3u` first in the
+  emulator's `Rom_Extension`, so RocketLauncher starts the playlist for the
+  entry `Game (Disc 1)`. Keep that entry, whose media and statistics stay,
+  and remove the others with `game remove`.
+- **The boot disc's entry**, elsewhere: keep `Game (Disc 1)` and change discs
+  from RocketLauncher's Pause menu, which lists the discs it finds by the
+  entry's name. The Pause menu must be on for the wheel, and the module needs
+  a disc-change step.
+
+Keep one entry per disc for games whose discs each start on their own
+(compilations, a second scenario): a running game can't switch to them.
+
+Plain `update-db` then doesn't put the later discs back. It leaves out each
+disc file that an `.m3u` in its folder plays as part of another game, and
+says how many. The playlist's boot disc stays a game: the file named like the
+playlist (`Game (Disc 1).chd` for `Game (Disc 1).m3u`), else the lowest disc,
+for a playlist the wheel doesn't start itself (a module that writes
+`Game.m3u` at each start). A `Game.m3u` the wheel starts (`m3u` in
+`Rom_Extension`) is the game's only entry. `--game` adds a named disc anyway.
+
 ## Filling game details from a list
 
 When no source knows a wheel's games (mods, homebrew, a wheel you built),
@@ -188,8 +237,13 @@ The first line names the `game` column and the PCLauncher keys. An empty cell
 leaves that key as it is; on the command line `--set KEY=` takes a key out.
 Setting `Application` also sets `WorkingFolder` to the program's folder. When
 holding Esc doesn't close the engine, set an `ExitMethod`:
-`Process Close Application` ends the program RocketLauncher started.
+`Process Close Application` ends the program RocketLauncher started, before it
+saves its settings: set them in its settings file
+([Doom source ports](pc-games.md#doom-source-ports-settings-lost-to-a-forced-close)).
 `--output-dir` writes the changed INIs to another folder instead, to check first.
+
+Old games that need Windows' compatibility settings, vertical games that turn the
+screen, and N64 ports: [PC games](pc-games.md).
 
 ## Launch tests
 
@@ -202,6 +256,12 @@ Windows tests launch through RocketLauncher, look for startup failures,
 error windows/logs, hangs and black screens, save a screenshot, then close the
 game. These heuristics do not prove that gameplay or controls work.
 Leave the cabinet idle; screenshots can include the whole monitor.
+
+With `--with-hyperspin`, HyperSpin is opened first and its start-up judged,
+and it is closed when the run ends (unless `--leave-hyperspin-open`). The run
+leaves through HyperSpin's exit menu only when that menu just quits HyperSpin;
+on a cabinet whose exit menu shuts the PC down, HyperSpin's window is closed
+instead ([details](troubleshooting.md#launch-tests)).
 
 A small dialog box the game shows as it starts, with no error word in its
 title (an engine's version box that the game's starter answers a moment
@@ -267,7 +327,7 @@ command-specific, not universal guarantees.
 | XML/INI edits with a `.bak` | Inspect `backup sidecar --help`, or restore a reviewed backup |
 | Migration | `migrate --undo latest` or a manifest path, with `--apply` to commit |
 | Curation archive | `curate --undo --apply` (latest supported archive run) |
-| Black-video fix | `check-videos --undo --apply` (the originals of the last fix) |
+| Black or silent video fix | `check-videos --undo --apply` (the originals of the last fix) |
 | Media import | `media-scan --undo --apply` |
 | Generated media | `generate-media undo --apply` (the last batch put in); `undo --system WHEEL --game GAME --apply` (only those games' files, from any put-in) |
 | Batch edit / rename / clone | Owning command's `--undo <manifest>` and Apply gate |

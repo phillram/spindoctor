@@ -15,7 +15,7 @@ import tempfile
 import warnings
 import xml.etree.ElementTree as ET
 from bisect import bisect_right
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterator, Optional
@@ -280,6 +280,36 @@ class HyperspinDatabase:
         self._ensure_loaded()
         return frozenset(self._duplicate_names)
 
+    def commented_out_names(self) -> list[str]:
+        """Names of ``<game>`` entries commented out with ``<!-- -->``, in file order.
+
+        Older builds, HyperList and hand edits hide a game that way and leave
+        its file in place, so it is off the wheel on purpose, not missing.
+        Every ``<game name=…>`` start tag in a comment counts, however many
+        there are and whatever lines the comment spans; a comment with none
+        counts for nothing. A name a listed game also has (in any case) is
+        left out.
+        """
+        self._ensure_loaded()
+        if self._root is None:
+            return []
+        LET = _lxml_etree()
+        if LET is not None and isinstance(self._root, LET._Element):
+            # lxml also keeps the comments before and after the root element.
+            nodes = list(self._root.itersiblings(LET.Comment, preceding=True))[::-1]
+            nodes.extend(self._root.iter(LET.Comment))
+            nodes.extend(self._root.itersiblings(LET.Comment))
+        else:
+            nodes = list(self._root.iter(ET.Comment))
+        listed = {name.lower() for name in self._games}
+        names: list[str] = []
+        for node in nodes:
+            for name in _game_names_in(node.text or ""):
+                if name.lower() not in listed:
+                    listed.add(name.lower())
+                    names.append(name)
+        return names
+
     def ensure_writable(self) -> None:
         """Raise before any edit could save a database with duplicate names."""
         self._ensure_loaded()
@@ -303,12 +333,74 @@ class HyperspinDatabase:
         self._ensure_loaded()
         self._games[game.name] = game
 
-    def remove_game(self, name: str) -> bool:
+    def upsert_copy(self, game: GameEntry, was: Optional[GameEntry] = None) -> None:
+        """:meth:`upsert_game` for a copy of an entry: a rename, a clone, an undo.
+
+        The copy keeps the entry's attributes, but its letter-jump marker
+        (``index="true"``) is blanked when its first character differs from
+        that of *was*, the entry it copies (the stop belongs to the old
+        letter, which :meth:`remove_game` took care of), or when another game
+        in the list is already the stop for its character. So a renamed or
+        cloned game never adds a second stop for a letter.
+        """
         self._ensure_loaded()
-        if name in self._games:
-            del self._games[name]
-            return True
-        return False
+        if is_letter_stop(game):
+            char = letter_stop_char(game)
+            moved = was is not None and letter_stop_char(was) != char
+            if moved or any(g.name != game.name and is_letter_stop(g)
+                            and letter_stop_char(g) == char for g in self._games.values()):
+                # Blank, not delete: an attribute missing from extra_attrs
+                # would come back from the entry's xml_template on save.
+                attrs = dict(game.extra_attrs)
+                for key in _LETTER_STOP_ATTRS:
+                    if key in attrs:
+                        attrs[key] = ""
+                game = replace(game, extra_attrs=attrs)
+        self.upsert_game(game)
+
+    def remove_game(self, name: str) -> bool:
+        """Remove *name*'s entry; True when it was there.
+
+        HyperSpin's letter jump stops only at entries marked
+        ``index="true"`` (``image`` names the letter picture it shows), as a
+        rule the first game of each first character. When the removed entry
+        is one, its ``index`` and ``image`` move to the next game in list
+        order (wrapping round to the top) that has the same first character
+        (:func:`letter_stop_char`), so the letter keeps its stop. They go
+        with the entry when no such game is left, or when one of them is
+        already a stop.
+        """
+        self._ensure_loaded()
+        game = self._games.get(name)
+        if game is None:
+            return False
+        if is_letter_stop(game):
+            self._pass_letter_stop(game)
+        del self._games[name]
+        return True
+
+    def _pass_letter_stop(self, game: GameEntry) -> None:
+        """Give *game*'s ``index`` / ``image`` to the next game with its first character."""
+        order = self._list_order()
+        at = order.index(game.name)
+        char = letter_stop_char(game)
+        same = [self._games[n] for n in order[at + 1:] + order[:at]
+                if letter_stop_char(self._games[n]) == char]
+        if not same or any(is_letter_stop(g) for g in same):
+            return
+        heir = same[0]
+        attrs = dict(heir.extra_attrs or {})
+        for key in _LETTER_STOP_ATTRS:
+            if key in game.extra_attrs:
+                attrs[key] = game.extra_attrs[key]
+        # A new dict on the same entry, so a caller holding it sees the stop.
+        heir.extra_attrs = attrs
+
+    def _list_order(self) -> list[str]:
+        """Game names in the order :meth:`save` writes them: the wheel's order."""
+        if self._root is None and not (self._enabled_as_attribute or self._preserve_order):
+            return sorted(self._games, key=str.lower)  # as _write_fresh
+        return list(self._games)
 
     def reorder_games(self, names: list) -> None:
         """Reorder games to match the given sequence of ROM names.
@@ -703,6 +795,32 @@ def _update_game_element(el, game: "GameEntry", enabled_as_attribute: bool = Fal
         el.set(key, value)
 
 
+# ─── letter-jump stops ────────────────────────────────────────────────────────
+
+# HyperSpin's letter jump (its skip keys) stops only at entries marked
+# index="true"; image="<character>" names the Images\Letters picture shown.
+# HyperList marks the first game of each first character this way.
+_LETTER_STOP_ATTRS = ("index", "image")
+
+
+def letter_stop_char(game: "GameEntry") -> str:
+    """The first character *game* is filed under for HyperSpin's letter jump.
+
+    The first character of its description (its name when it has none), in
+    lower case: what ``doctor``'s letter-art check reads, and what the
+    ``image`` of HyperList's markers holds. Each digit and symbol is a
+    character of its own, and "The ..." goes under "t" (unlike the "Sort by
+    Letter" buckets of :func:`_letter_bucket`).
+    """
+    text = (game.description or "").strip() or (game.name or "").strip()
+    return text[:1].lower()
+
+
+def is_letter_stop(game: "GameEntry") -> bool:
+    """Whether *game*'s entry is a letter-jump stop (``index="true"``)."""
+    return str((game.extra_attrs or {}).get("index", "")).strip().lower() == "true"
+
+
 # ─── secondary sort databases ─────────────────────────────────────────────────
 
 # HyperSpin reads these per-system sub-folders to build "Sort by …" wheels.
@@ -1080,6 +1198,19 @@ def _game_spans(text: str) -> Optional[list[tuple[int, int, str]]]:
         spans.append((m.start(), end, name))
         pos = end
     return spans
+
+
+def _game_names_in(text: str) -> list[str]:
+    """The ``name`` of each ``<game …>`` start tag in *text* (a comment's text)."""
+    names = []
+    for m in _GAME_START_TAG.finditer(text):
+        named = _NAME_ATTR.search(m.group(0))
+        if named:
+            raw = named.group(1) if named.group(1) is not None else named.group(2)
+            name = html.unescape(raw).strip()
+            if name:
+                names.append(name)
+    return names
 
 
 def _own_line_start(text: str, index: int) -> Optional[int]:
