@@ -380,7 +380,8 @@ Other emulators read one source and drop the panel while a controller is on:
 Dolphin's selected device and per-game profile matter. A GameCube mapping needs
 explicit keyboard device qualifiers if the selected gamepad is disconnected;
 Wii profiles may behave differently. RocketLauncher custom controller profiles
-can overwrite global edits on launch.
+can overwrite global edits on launch. Wii games held sideways load a turned layout
+per game: [sideways Wii games](nintendo-wii.md).
 
 For raw-input Supermodel, use distinct numbered mice and real keyboard keys.
 AHK profile precedence and gun details are in [light guns](lightgun.md).
