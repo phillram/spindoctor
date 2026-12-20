@@ -3607,7 +3607,7 @@ class _SpinDoctorGUI:
             command=self._show_theme_browser,
         )
         file_menu.add_separator()
-        file_menu.add_command(label="Exit", command=self.root.destroy)
+        file_menu.add_command(label="Exit", command=self._on_close)
         menubar.add_cascade(label="File", menu=file_menu)
 
         # ── View menu ────────────────────────────────────────────────────────
