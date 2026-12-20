@@ -277,11 +277,11 @@ def test_media_scan_replaces_such_a_file_without_overwrite(cabinet, tmp_path):
 
 
 def test_a_main_menu_video_never_takes_such_a_clip(cabinet):
-    _put(cabinet.media_dir / "C64" / "Video" / "Pixel.mp4", NOMEDIA)      # looked at first
-    _put(cabinet.media_dir / "C64" / "Video" / "Pixel.flv", MP4)
+    _put(cabinet.media_dir / "C64" / "Video" / "Pixel.flv", NOMEDIA)      # looked at first
+    _put(cabinet.media_dir / "C64" / "Video" / "Pixel.mp4", MP4)
     menu = genmedia.wheel_state(cabinet, genmedia.MAIN_MENU)
     job = genmedia.plan_menu_video(menu, genmedia.wheel_state(cabinet, "C64"))
-    assert [p.name for p in job.clips] == ["Flash.flv", "Grid.mp4", "Pixel.flv"]
+    assert [p.name for p in job.clips] == ["Flash.flv", "Grid.mp4", "Pixel.mp4"]
 
 
 def test_a_wheel_picture_holding_nothing_is_never_reused(cabinet):

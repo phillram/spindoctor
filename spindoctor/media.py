@@ -65,11 +65,12 @@ MEDIA_EXTENSIONS: dict[str, str] = {
 }
 
 # Ordered discovery formats, shared by imports, audit and detailed inspection.
-# The first extension remains the preferred lookup when several files exist.
+# The first extension remains the preferred lookup when several files exist:
+# for videos the .flv, which HyperSpin plays when a game has an .mp4 too.
 MEDIA_SEARCH_EXTENSIONS: dict[str, tuple[str, ...]] = {
     **{kind: (".png", ".jpg", ".jpeg", ".gif", ".bmp")
        for kind in ("wheel", "background", "artwork", "title", "snap", "fade")},
-    **{kind: (".mp4", ".avi", ".flv", ".mkv", ".mov", ".webm")
+    **{kind: (".flv", ".mp4", ".avi", ".mkv", ".mov", ".webm")
        for kind in ("video", "trailer")},
     "sound": (".mp3", ".wav", ".ogg", ".flac"),
     "theme": (".zip", ".swf"),
