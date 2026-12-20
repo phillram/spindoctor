@@ -66,6 +66,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - **SpinDoctor judges a game's `.flv`, the clip HyperSpin plays, when its Video folder also holds an `.mp4` of the same name.** On a real cabinet running HyperSpin 1.5.1, `check-videos` flagged a Pinball table's 1-minute `.mp4` (AC-3 sound) as playing silent, but the wheel played the 19-second `.flv` beside it, with sound; a HyperSpin forum user who put old `.flv` and new `.mp4` snaps in one folder found the same. `check-videos` now leaves out a video beside an `.flv` of its name and names it ("not checked: HyperSpin plays the .flv of the same name instead"), `doctor`'s Black videos and Silent videos count it, and the theme video shape check, `theme-fill`'s video box, the idle tour's video lengths and repeat check, `inspect`, `preview` and `generate-media`'s Main Menu clips go by the `.flv`.
+### Fixed
+
+- **GUI buttons no longer jump long pages to the bottom on first use after switching sidebar sections.** Focus events for a button's parent frames were mistakenly scrolling the whole page into view. Only the control that actually has focus is now revealed, preserving keyboard navigation without the jumps on Intro Video's Refresh, Custom Wheels' Sync, and other page controls.
 
 ## [3.10.0] - 2026-12-17
 
