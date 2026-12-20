@@ -5210,3 +5210,30 @@ def test_diagnostics_preview_asks_for_a_folder_and_sends_it(monkeypatch, tmp_pat
     assert app._run_cli.call_args.kwargs["on_complete"] is done
     preview = cli.get_command(None, "preview")
     preview.make_context("preview", list(args[1:]))      # raises if a required option is missing
+
+
+def test_file_exit_closes_like_the_window_close_button(monkeypatch):
+    """File > Exit saves window state and stops a running worker, like the X button."""
+    app, tk = _build_gui_for_test(monkeypatch)
+    saved, stopped = Mock(), Mock()
+    monkeypatch.setattr(app, "_save_gui_state", saved)
+    monkeypatch.setattr(gui, "stop_worker", stopped)
+    proc = Mock()
+    proc.poll.return_value = None
+    app._proc = proc
+    file_menu = app.root.nametowidget(app.root.cget("menu")).nametowidget(
+        app.root.nametowidget(app.root.cget("menu")).entrycget("File", "menu"))
+    exit_index = next(i for i in range(file_menu.index("end") + 1)
+                      if file_menu.type(i) == "command" and file_menu.entrycget(i, "label") == "Exit")
+    try:
+        file_menu.invoke(exit_index)
+        saved.assert_called_once_with()
+        stopped.assert_called_once_with(proc, timeout=3.0)
+        with pytest.raises(tk.TclError):
+            app.root.winfo_exists()
+    finally:
+        app._proc = None
+        try:
+            app.root.destroy()
+        except tk.TclError:
+            pass

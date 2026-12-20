@@ -75,6 +75,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - **The Diagnostics page's "Preview HyperSpin XML" button now works.** It ran `spindoctor preview` without the `--output-dir` the command requires, so it always stopped at once with "Missing option '--output-dir'". It now asks for a folder (starting in the Setup page's output folder), renders every system's wheel preview there with `preview --all --output-dir <folder> --open` and opens the result; cancelling the folder box runs nothing. Covered by `tests/test_gui.py`.
+### Fixed
+
+- **File > Exit closes SpinDoctor the same way as the window's close button.** It destroyed the window directly, so it skipped saving the window size, position and last page, and a running command (an audit, a migration, a launch test) was left running with no window. Exit now stops a running command, gives a launch test time to put the play statistics back, and saves the window state first. Covered by `tests/test_gui.py`.
 
 ## [3.10.0] - 2026-12-17
 
