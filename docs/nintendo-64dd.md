@@ -79,6 +79,34 @@ go into it.
   saves: don't remove them as duplicates or files no game uses, and back them up with the
   disks.
 
+## GLideN64 sees every disk as the IPL
+
+The build draws with GLideN64 (`Plugin\GFX\GLideN64.dll`; Project64's `Config\Project64.cfg`
+names it `GLideN64 rev.41b0bffe`). GLideN64 takes per-game settings from
+`Plugin\GFX\GLideN64.custom.ini`, one section per game, found by the game's name (a few by a
+checksum). A disk game starts from the 64DD IPL, so to this GLideN64 every disk is the same game, `64DD IPL (JPN)`,
+and a section with that name applies to every disk game.
+
+- **Remove a `[64DD%20IPL%20(JPN)]` section** from `GLideN64.custom.ini`, with Project64
+  closed and the file backed up. The one found on a real cabinet turned on N64 depth compare,
+  native resolution and frame-buffer copies to and from RDRAM:
+
+  ```ini
+  [64DD%20IPL%20(JPN)]
+  Good_Name=64DD IPL (JPN)
+  frameBufferEmulation\N64DepthCompare=1
+  frameBufferEmulation\copyToRDRAM=1
+  frameBufferEmulation\copyAuxToRDRAM=1
+  frameBufferEmulation\copyFromRDRAM=1
+  frameBufferEmulation\copyDepthToRDRAM=2
+  frameBufferEmulation\nativeResFactor=1
+  ```
+
+  It drew dotted lines over shapes and jagged edges in every disk game, while their cartridge
+  conversions, which GLideN64 knows by their own names, looked right. Without it, the disks
+  are drawn with the same settings as the conversions.
+- **Don't add a section for one disk game:** it would apply to all of them.
+
 ## Games that need more than their disk
 
 RocketLauncher starts one file per game, and a few disks need a second disk or a cartridge
