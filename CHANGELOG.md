@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **The Diagnostics page's "Preview HyperSpin XML" button now works.** It ran `spindoctor preview` without the `--output-dir` the command requires, so it always stopped at once with "Missing option '--output-dir'". It now asks for a folder (starting in the Setup page's output folder), renders every system's wheel preview there with `preview --all --output-dir <folder> --open` and opens the result; cancelling the folder box runs nothing. Covered by `tests/test_gui.py`.
+
 ## [3.10.0] - 2026-12-17
 
 Cabinet diagnostics release. Adds `doctor` checks for AHK keymapper profiles that define a hotkey twice or match no wheel, game or emulator, and for Flash games on EZ Flasher without Flash's ActiveX, with steadier `test` black-screen and HyperSpin joystick-log handling and a new Nintendo 64DD guide.

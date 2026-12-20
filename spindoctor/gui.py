@@ -6070,8 +6070,13 @@ class _SpinDoctorGUI:
         scans_lf = self.ttk.LabelFrame(frame, text="Library-wide scans")
         scans_lf.pack(fill="x", pady=(0, 8))
 
+        def _scan_done(code: int) -> None:
+            if code == 0:
+                self._set_status("Scan complete — see output for results.")
+            else:
+                self._set_status(f"Scan finished with errors (exit {code}) — see output for details.")
 
-        rows_scan: list[tuple[str, list[str]]] = [
+        rows_scan: list[tuple[str, object]] = [
             ("Find duplicate ROMs",        ["find-dupes", "--all"]),
             ("Find cross-system dupes",    ["find-dupes", "--cross-systems"]),
             ("Find misplaced ROMs",        ["find-misplaced", "--all"]),
@@ -6080,23 +6085,19 @@ class _SpinDoctorGUI:
             ("Check archive extensions",   ["check-archive-ext", "--all"]),
             ("Lint config + databases",    ["lint"]),
             ("Generate report",            ["report"]),
-            ("Preview HyperSpin XML",      ["preview"]),
+            ("Preview HyperSpin XML",      lambda: self._run_preview(_scan_done)),
             ("Stats — playtime overview",  ["stats"]),
         ]
         scan_grid = self.ttk.Frame(scans_lf)
         scan_grid.pack(anchor="w", padx=6, pady=(0, 6))
 
-        def _scan_done(code: int) -> None:
-            if code == 0:
-                self._set_status("Scan complete — see output for results.")
-            else:
-                self._set_status(f"Scan finished with errors (exit {code}) — see output for details.")
-
         for i, (label, args) in enumerate(rows_scan):
             r, c = divmod(i, 2)
+            command = args if callable(args) else (
+                lambda a=args: self._run_cli("spindoctor", a, on_complete=_scan_done)
+            )
             self.ttk.Button(
-                scan_grid, text=label, width=32,
-                command=lambda a=args: self._run_cli("spindoctor", a, on_complete=_scan_done),
+                scan_grid, text=label, width=32, command=command,
             ).grid(row=r, column=c, sticky="w", padx=4, pady=2)
 
         # ── Step 4 — Search & verify ─────────────────────────────────────────
@@ -8089,6 +8090,21 @@ class _SpinDoctorGUI:
         )
         if path:
             self._verify_dat_var.set(str(Path(path)))
+
+    def _run_preview(self, on_complete=None) -> None:
+        """Ask where the preview pages go, then render every system's wheels there."""
+        cfg = load_config()
+        path = self.filedialog.askdirectory(
+            title="Pick a folder for the preview pages",
+            initialdir=self._resolve_initialdir(cfg.output_dir or ""),
+        )
+        if not path:
+            return
+        self._run_cli(
+            "spindoctor",
+            ["preview", "--all", "--output-dir", str(Path(path)), "--open"],
+            on_complete=on_complete,
+        )
 
     def _run_find_global(self) -> None:
         query = self._diagnose_query_var.get().strip()
