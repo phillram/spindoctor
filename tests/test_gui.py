@@ -5028,13 +5028,59 @@ def test_sidebar_scrolls_to_keyboard_focus_at_different_scales(monkeypatch, scal
         canvas = app._nav_canvas
         canvas.yview_moveto(0)
         button = app._nav_buttons["Console"]
-        button.event_generate("<FocusIn>")
+        button.focus_force()
         app.root.update()
         assert canvas.winfo_height() > button.winfo_height()
         assert button.winfo_rooty() >= canvas.winfo_rooty()
         assert button.winfo_rooty() + button.winfo_height() <= canvas.winfo_rooty() + canvas.winfo_height()
     finally:
         app.root.destroy()
+
+
+@pytest.mark.parametrize("page,button_text", [
+    ("Intro Video", "↻ Refresh"),
+    ("Custom Wheels", "Sync favorites from HyperSpin"),
+])
+def test_first_button_focus_on_a_page_does_not_jump_to_the_bottom(monkeypatch, page, button_text):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app.root.geometry("960x540")
+        app.root.update()
+        app._nav_buttons[page].focus_force()
+        app._select_page(page)
+        app.root.update()
+        container = app._nb.nametowidget(app._nb.select())
+        canvas = next(w for w in container.winfo_children() if w.winfo_class() == "Canvas")
+        button = next(w for w in _descendants(container)
+                      if w.winfo_class() == "TButton" and w.cget("text") == button_text)
+        canvas.yview_moveto(0)
+        app._reveal_in_scroll_frame(button)
+        app.root.update()
+        assert canvas.yview()[1] < 1
+        assert button.winfo_rooty() >= canvas.winfo_rooty()
+        assert button.winfo_rooty() + button.winfo_height() <= canvas.winfo_rooty() + canvas.winfo_height()
+        position = canvas.yview()
+        # A first click focuses the button and sends FocusIn to its ancestors,
+        # including the full-height page frames, before the button itself.
+        button.focus_force()
+        app.root.update()
+        assert app.root.focus_get() == button
+        assert canvas.yview() == position
+    finally:
+        app.root.destroy()
+
+
+def test_page_focus_reveals_only_the_actual_focus_target():
+    app = object.__new__(gui._SpinDoctorGUI)
+    app._reveal_in_scroll_frame = Mock()
+    button = Mock()
+    button.focus_get.return_value = button
+    ancestor = Mock()
+    ancestor.focus_get.return_value = button
+    app._reveal_page_focus(SimpleNamespace(widget=ancestor))
+    app._reveal_in_scroll_frame.assert_not_called()
+    app._reveal_page_focus(SimpleNamespace(widget=button))
+    app._reveal_in_scroll_frame.assert_called_once_with(button)
 
 
 @pytest.mark.parametrize("delta,num,expected", [(240, None, -2), (-360, None, 3),

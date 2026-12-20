@@ -3256,7 +3256,11 @@ class _SpinDoctorGUI:
             widget = getattr(widget, "master", None)
 
     def _reveal_page_focus(self, event) -> None:
-        self._reveal_in_scroll_frame(event.widget)
+        # Tk also sends FocusIn to ancestors of the newly focused control.
+        # Revealing a full-height page frame scrolls to its bottom before the
+        # control's own event, so a first click in each section jumps the page.
+        if event.widget == event.widget.focus_get():
+            self._reveal_in_scroll_frame(event.widget)
 
     @staticmethod
     def _reveal_in_scroll_frame(widget) -> None:
