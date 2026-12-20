@@ -5119,3 +5119,53 @@ def test_secondary_text_has_readable_contrast(background):
 def test_diagnostics_summary_does_not_promise_no_disk_writes():
     assert "Reports and caches" in gui._PAGE_SUMMARIES["Diagnostics"]
     assert "Nothing on this page changes files" not in gui._PAGE_SUMMARIES["Diagnostics"]
+
+def test_main_menu_save_never_overlaps_another_write(monkeypatch, tmp_path):
+    from spindoctor import config as cfg_mod
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        hyperspin = tmp_path / "HyperSpin"
+        (hyperspin / "Databases" / "Main Menu").mkdir(parents=True)
+        (hyperspin / "Databases" / "Main Menu" / "Main Menu.xml").write_text(
+            '<menu><game name="MAME"/><game name="NES"/></menu>', encoding="utf-8")
+        cfg = cfg_mod.Config()
+        cfg.hyperspin_dir = str(hyperspin)
+        cfg.backup_before_modify = False
+        monkeypatch.setattr("spindoctor.gui.load_config", lambda: cfg)
+        monkeypatch.setattr(app.messagebox, "askyesno", lambda *a, **k: True)
+        busy = Mock()
+        monkeypatch.setattr(app.messagebox, "showinfo", busy)
+        app._mm_refresh()
+        workers = []
+
+        class _HeldThread:
+            def __init__(self, target=None, daemon=None, **_kw):
+                workers.append(target)
+
+            def start(self):
+                pass
+
+        monkeypatch.setattr("spindoctor.gui.threading.Thread", _HeldThread)
+        monkeypatch.setattr(app.root, "after", lambda _ms, fn, *args: fn(*args))
+
+        # Another command is running: nothing starts.
+        app._proc = Mock()
+        app._mm_save_order()
+        app._proc = None
+        assert workers == [] and busy.call_count == 1
+
+        # A second click while the first save is still writing starts nothing.
+        app._mm_save_order()
+        app._mm_save_order()
+        assert len(workers) == 1 and busy.call_count == 2
+        # Nor can a command that may write the same file start meanwhile.
+        assert app._run_cli("spindoctor", ["mainmenu", "sort", "alpha", "--apply"]) is False
+        assert busy.call_count == 3
+
+        workers[0]()                                     # the first save finishes
+        app._mm_save_order()
+        assert len(workers) == 2
+    finally:
+        app._proc = None
+        app.root.destroy()
