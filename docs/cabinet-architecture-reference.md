@@ -43,7 +43,12 @@ Game media stems must match database names exactly. Important slots include
 Main Menu assets use system names, not game names.
 `wheels_only` hides games without wheel art, `parents_only` hides clones, and
 HyperSpin's own `roms_only` path/extensions can hide games RocketLauncher finds.
-Letter-jump art lives in `Images/Letters/<character>.png`.
+Letter-jump art lives in `Images/Letters/<character>.png`. The jump stops only
+at database entries marked `index="true"`, whose `image="<character>"` names
+that picture; HyperList marks the first game of each first character (of the
+description, in lower case). SpinDoctor keeps the marks when it saves a list,
+and passes a mark to the next game with the same first character when it
+removes or renames the marked game.
 
 [Bundled synthetic-wheel media](synthetic-wheel-media.md) and
 [intro rotation](workflows.md#managing-intro-videos) are separate features.
