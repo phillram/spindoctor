@@ -24,7 +24,9 @@ from typing import Iterable, Optional
 from . import __app_name__, __version__
 from .config import Config, get_systems, load_config
 from ._testrun import ActiveRunError, refuse_during_test_run
-from ._wheels import DEFAULT_SYNTHETIC_NAMES, synthetic_names, validate_target
+from ._wheels import (
+    DEFAULT_SYNTHETIC_NAMES, print_ledblinky_refresh, synthetic_names, validate_target,
+)
 from .favorites import FavoriteEntry, _safe_load, _write_synthetic_wheel
 from .medialink import LinkMode
 from .rocketlauncher import install_bundled_system_assets
@@ -724,6 +726,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             print("  system INI: skipped (rocketlauncher_dir not set)")
         for w in summary.read_warnings:
             print(f"  WARNING:    {w}", file=sys.stderr)
+        if args.apply:
+            print_ledblinky_refresh(config, args.target_system)
         return 0
 
     if args.cmd == "clear":
