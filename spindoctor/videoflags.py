@@ -1,4 +1,5 @@
-"""H.264 videos HyperSpin shows black while their sound plays.
+"""Videos HyperSpin shows black while their sound plays, and videos it
+plays silent.
 
 HyperSpin 1.5's video player shows an H.264 video black, with its sound
 playing, when the stream's sequence header (SPS) sets
@@ -9,17 +10,27 @@ has an option to zero both for that reason.  Some scraped videos set
 set5 (ScreenScraper clips of PlayStation Vita and Commodore 64 games, for
 example).  ``constraint_set4`` alone plays, so only set5 is looked for.
 
-Reading the flag needs no ffmpeg: it is in the ``profile_compatibility``
-byte of the stream's decoder configuration (``avcC`` in an MP4 / M4V /
-MOV, the first AVC sequence header in an FLV), whose bits are the SPS's.
-Clearing it needs ffmpeg, and changes nothing else: the streams are
-copied, not re-encoded (:func:`clear_flags`).
+The same player plays an MP4 whose sound isn't AAC silent: MP3 sound in an
+MP4 (``mp4a`` with MPEG-1/2 audio in its ``esds``) does, on Windows 10 too,
+and every sound but AAC is treated the same way, as ``fetch-media``'s own
+conversion does (``media._audio_needs_reencode``).  FLVs are not checked:
+FLV is Flash's own format, and MP3 is its usual sound.
+
+Reading the flag and the sound's codec needs no ffmpeg: the flag is in the
+``profile_compatibility`` byte of the stream's decoder configuration
+(``avcC`` in an MP4 / M4V / MOV, the first AVC sequence header in an FLV),
+whose bits are the SPS's; the codec is the first sound track's sample entry
+(and, for ``mp4a``, its ``esds``).  Fixing needs ffmpeg, and leaves the
+picture as it is: the flag is cleared with the streams copied
+(:func:`clear_flags`), and the sound is converted to AAC with the picture
+copied (:func:`convert_sound`).
 
 Videos come in through ``fetch-media`` downloads, ``media-add``,
 ``media-scan --apply`` and ``generate-media put-in``, which clear the flag
-on the way in (``media._maybe_fix_video_flags``); ``check-videos`` finds
-and fixes the ones already in HyperSpin's media (:func:`find_black_videos`,
-:func:`fix_black_videos`, :func:`undo_last_fix`).
+on the way in (``media._maybe_fix_video_flags``); ``fetch-media`` also
+converts the sound of what it downloads (``media._maybe_fix_video_audio``).
+``check-videos`` finds and fixes the ones already in HyperSpin's media
+(:func:`find_videos`, :func:`fix_videos`, :func:`undo_last_fix`).
 """
 from __future__ import annotations
 
@@ -45,8 +56,17 @@ SET5 = 0x04
 #: Containers whose H.264 header :func:`compat_byte` reads.
 EXTENSIONS = frozenset({".mp4", ".m4v", ".mov", ".flv"})
 
+#: Containers whose sound :func:`sound_codec` reads.
+SOUND_EXTENSIONS = frozenset({".mp4", ".m4v", ".mov"})
+
+#: The one sound HyperSpin plays in an MP4.
+AAC = "AAC"
+
 #: The bitstream filter that zeroes ``constraint_set4`` and ``constraint_set5``.
 CLEAR_FLAGS = "h264_metadata=zero_new_constraint_set_flags=1"
+
+#: ffmpeg's options that convert the sound to AAC, as ``fetch-media`` does.
+TO_AAC = ("-c:a", "aac", "-b:a", "128k")
 
 #: The ``media-scan`` import manifest label of a ``check-videos --apply``.
 LABEL = "check-videos"
@@ -54,7 +74,23 @@ LABEL = "check-videos"
 _CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 _AVC_ENTRIES = (b"avc1", b"avc2", b"avc3", b"avc4")
 _VISUAL_FIELDS = 78      # a VisualSampleEntry's fields, between its header and its boxes
+_SOUND_FIELDS = 28       # an AudioSampleEntry's; QuickTime's version 1 adds 16, version 2 36
+_SOUND_EXTRA = {0: 0, 1: 16, 2: 36}
 _FLV_TAGS = 64           # FLV tags looked at for the first video tag
+
+#: Sound sample entries other than ``mp4a``, by the codec they hold.
+_SOUND_ENTRIES = {
+    b".mp3": "MP3", b"ms\x00\x55": "MP3", b"ac-3": "AC-3", b"ec-3": "E-AC-3", b"ac-4": "AC-4",
+    b"Opus": "Opus", b"fLaC": "FLAC", b"alac": "ALAC", b"samr": "AMR", b"sawb": "AMR",
+    b"dtsc": "DTS", b"dtsh": "DTS", b"dtsl": "DTS", b"dtse": "DTS", b"ima4": "ADPCM",
+    b"sowt": "PCM", b"twos": "PCM", b"lpcm": "PCM", b"in24": "PCM", b"in32": "PCM",
+    b"fl32": "PCM", b"fl64": "PCM", b"raw ": "PCM", b"NONE": "PCM", b"ulaw": "PCM", b"alaw": "PCM",
+}
+#: ``mp4a`` sound by its ``esds`` objectTypeIndication.
+_OBJECT_TYPES = {0x40: AAC, 0x66: AAC, 0x67: AAC, 0x68: AAC, 0x69: "MP3", 0x6B: "MP3",
+                 0xA5: "AC-3", 0xA6: "E-AC-3", 0xA9: "DTS", 0xAD: "Opus", 0xDD: "Vorbis"}
+#: MPEG-4 audio (0x40) object types that aren't AAC: MPEG-1/2 layers 1-3 and ALS.
+_NOT_AAC = {32: "MP1", 33: "MP2", 34: "MP3", 36: "ALS"}
 
 
 # ─── reading ──────────────────────────────────────────────────────────────────
@@ -92,22 +128,35 @@ def _child(fh, start: int, end: int, kind: bytes) -> Optional[tuple[int, int]]:
     return None
 
 
-def _mp4_compat(fh, end: int) -> Optional[int]:
+def _tracks(fh, end: int):
+    """``(handler type, stsd payload start, stsd end)`` of each track of an
+    MP4's ``moov``, in the file's order."""
     moov = _child(fh, 0, end, b"moov")
     if moov is None:
-        return None
+        return
     for kind, trak, trak_end in _boxes(fh, *moov):
         if kind != b"trak":
             continue
-        box: Optional[tuple[int, int]] = (trak, trak_end)
-        for step in (b"mdia", b"minf", b"stbl", b"stsd"):
-            box = _child(fh, box[0], box[1], step)
+        mdia = _child(fh, trak, trak_end, b"mdia")
+        box = mdia
+        for step in (b"minf", b"stbl", b"stsd"):
             if box is None:
                 break
-        if box is None:
+            box = _child(fh, box[0], box[1], step)
+        if mdia is None or box is None:
             continue
+        handler = b""
+        hdlr = _child(fh, mdia[0], mdia[1], b"hdlr")
+        if hdlr is not None:
+            fh.seek(hdlr[0] + 8)                     # past version, flags and pre_defined
+            handler = fh.read(4)
+        yield handler, box[0], box[1]
+
+
+def _mp4_compat(fh, end: int) -> Optional[int]:
+    for _handler, stsd, stsd_end in _tracks(fh, end):
         # stsd: version and flags, an entry count, then the sample entries.
-        for entry, payload, entry_end in _boxes(fh, box[0] + 8, box[1]):
+        for entry, payload, entry_end in _boxes(fh, stsd + 8, stsd_end):
             if entry not in _AVC_ENTRIES:
                 continue
             avcc = _child(fh, payload + _VISUAL_FIELDS, entry_end, b"avcC")
@@ -117,6 +166,84 @@ def _mp4_compat(fh, end: int) -> Optional[int]:
             record = fh.read(4)
             if len(record) == 4 and record[0] == 1:
                 return record[2]
+    return None
+
+
+def _descriptor(data: bytes, pos: int) -> Optional[tuple[int, int, int]]:
+    """``(tag, payload start, payload end)`` of the MPEG-4 descriptor at
+    *pos* in an ``esds``, or None."""
+    if pos >= len(data):
+        return None
+    tag, pos = data[pos], pos + 1
+    size = 0
+    for _ in range(4):                              # 7 bits a byte, the top bit "more"
+        if pos >= len(data):
+            return None
+        byte, pos = data[pos], pos + 1
+        size = (size << 7) | (byte & 0x7F)
+        if not byte & 0x80:
+            break
+    return tag, pos, min(pos + size, len(data))
+
+
+def _esds_codec(data: bytes) -> str:
+    """The codec an ``esds`` box's payload names, or "" when it can't be
+    told: its ES descriptor's decoder config, by objectTypeIndication, and
+    for MPEG-4 audio by the AudioSpecificConfig's object type (an MP3 can
+    be one: ``mp4a.40.34``)."""
+    es = _descriptor(data, 4)                       # past the box's version and flags
+    if es is None or es[0] != 0x03 or es[1] + 3 > es[2]:
+        return ""
+    flags, pos = data[es[1] + 2], es[1] + 3         # after ES_ID and the flags
+    if flags & 0x80:                                # streamDependenceFlag
+        pos += 2
+    if flags & 0x40:                                # URL_Flag
+        pos += 1 + (data[pos] if pos < len(data) else 0)
+    if flags & 0x20:                                # OCRstreamFlag
+        pos += 2
+    config = _descriptor(data, pos)
+    if config is None or config[0] != 0x04 or config[1] >= config[2]:
+        return ""
+    oti = data[config[1]]
+    if oti == 0x40:
+        info = _descriptor(data, config[1] + 13)    # after the decoder config's 13 bytes
+        if info is not None and info[0] == 0x05 and info[1] < info[2]:
+            aot = data[info[1]] >> 3
+            if aot == 31 and info[1] + 1 < info[2]:  # an escape: 32 + the next 6 bits
+                aot = 32 + (((data[info[1]] & 0x07) << 3) | (data[info[1] + 1] >> 5))
+            return _NOT_AAC.get(aot, AAC)
+    return _OBJECT_TYPES.get(oti, f"MPEG-4 audio 0x{oti:02X}")
+
+
+def _sound_entry(fh, stsd: int, stsd_end: int) -> str:
+    """The codec of a sound track's first sample entry, or "" when it can't
+    be told."""
+    for entry, payload, entry_end in _boxes(fh, stsd + 8, stsd_end):
+        if entry != b"mp4a":
+            name = entry.decode("latin-1").strip()
+            return _SOUND_ENTRIES.get(entry) or (name if name.isprintable() else "")
+        fh.seek(payload + 8)                         # past reserved and data_reference_index
+        head = fh.read(2)
+        version = struct.unpack(">H", head)[0] if len(head) == 2 else 0
+        # The esds follows the entry's fields, or sits in a QuickTime wave box.
+        extras = sorted(_SOUND_EXTRA.values(), key=lambda n: n != _SOUND_EXTRA.get(version, 0))
+        for extra in extras:
+            first = payload + _SOUND_FIELDS + extra
+            esds = _child(fh, first, entry_end, b"esds")
+            if esds is None:
+                wave = _child(fh, first, entry_end, b"wave")
+                esds = _child(fh, wave[0], wave[1], b"esds") if wave else None
+            if esds is not None:
+                fh.seek(esds[0])
+                return _esds_codec(fh.read(min(esds[1] - esds[0], 512)))
+        return ""
+    return ""
+
+
+def _mp4_sound(fh, end: int) -> Optional[str]:
+    for handler, stsd, stsd_end in _tracks(fh, end):
+        if handler == b"soun":
+            return _sound_entry(fh, stsd, stsd_end) or None
     return None
 
 
@@ -166,12 +293,41 @@ def shows_black(path: Path) -> bool:
     return compat is not None and bool(compat & SET5)
 
 
-# ─── clearing ─────────────────────────────────────────────────────────────────
+def sound_codec(path: Path) -> Optional[str]:
+    """The codec of *path*'s first sound track (``"AAC"``, ``"MP3"``,
+    ``"AC-3"`` …), or None: no sound track, another container, a codec that
+    can't be told, or a file that can't be read.  Reads the MP4's ``moov``
+    box headers; no ffmpeg."""
+    if Path(path).suffix.lower() not in SOUND_EXTENSIONS:
+        return None
+    try:
+        with open(path, "rb") as fh:
+            return _mp4_sound(fh, os.fstat(fh.fileno()).st_size)
+    except (OSError, struct.error):
+        return None
 
-def fix_command(ffmpeg: str, src: Path, out: Path) -> list[str]:
-    """Every stream copied, the video's ``constraint_set4`` / ``set5`` zeroed."""
-    return [ffmpeg, "-y", "-hide_banner", "-nostdin", "-loglevel", "error", "-i", str(src),
-            "-map", "0", "-c", "copy", "-bsf:v", CLEAR_FLAGS, str(out)]
+
+def plays_silent(path: Path) -> Optional[str]:
+    """The codec of *path*'s sound when HyperSpin plays it silent (an MP4 /
+    M4V / MOV whose sound isn't AAC), else None."""
+    codec = sound_codec(path)
+    return codec if codec and codec != AAC else None
+
+
+# ─── clearing and converting ──────────────────────────────────────────────────
+
+def fix_command(ffmpeg: str, src: Path, out: Path, *, flags: bool = True, sound: bool = False) -> list[str]:
+    """Every stream copied, the video's ``constraint_set4`` / ``set5``
+    zeroed (*flags*), the sound converted to AAC (*sound*).  Data tracks
+    are left out: ffmpeg can't copy a timecode track into an MP4, and
+    writes it again from the video's own tag."""
+    cmd = [ffmpeg, "-y", "-hide_banner", "-nostdin", "-loglevel", "error", "-i", str(src),
+           "-map", "0", "-map", "-0:d", "-c", "copy"]
+    if flags:
+        cmd += ["-bsf:v", CLEAR_FLAGS]
+    if sound:
+        cmd += [*TO_AAC, "-movflags", "+faststart"]
+    return cmd + [str(out)]
 
 
 def _streams(ffprobe: str, path: Path) -> Optional[tuple[list, float]]:
@@ -196,30 +352,56 @@ def _last_line(stderr: bytes) -> str:
     return lines[-1][:200] if lines else "no reason given"
 
 
+def _kept(streams: list, sound: bool) -> list:
+    """The streams a fix keeps as they were: all but data tracks, and the
+    sound tracks only by their number when the sound was converted."""
+    return [("audio",) if sound and s[0] == "audio" else s for s in streams if s[0] != "data"]
+
+
 def clear_flags(path: Path, ffmpeg: str, ffprobe: str, out: Optional[Path] = None) -> Optional[str]:
     """Clear *path*'s ``constraint_set4`` / ``set5`` without re-encoding:
     into *out*, or in place (through a temp file beside it, then an atomic
-    replace).  The result must read clear and have the same streams, frame
-    counts and length (within 0.1 s) by ffprobe, or nothing is replaced.
+    replace).  The result must read clear and have the same streams (data
+    tracks aside), frame counts and length (within 0.1 s) by ffprobe, or
+    nothing is replaced.  None when done, else why not."""
+    return _rewrite(path, ffmpeg, ffprobe, out, flags=True, sound=False)
+
+
+def convert_sound(path: Path, ffmpeg: str, ffprobe: str, out: Optional[Path] = None, *,
+                  clear: bool = False) -> Optional[str]:
+    """Convert *path*'s sound to AAC with the picture copied, not
+    re-encoded, and clear ``constraint_set4`` / ``set5`` too when *clear*:
+    into *out*, or in place.  The result's sound must read AAC, its other
+    streams and frame counts be the same, with as many sound tracks, and
+    its length the same within 0.1 s by ffprobe, or nothing is replaced.
     None when done, else why not."""
+    return _rewrite(path, ffmpeg, ffprobe, out, flags=clear, sound=True)
+
+
+def _rewrite(path: Path, ffmpeg: str, ffprobe: str, out: Optional[Path], *, flags: bool,
+             sound: bool) -> Optional[str]:
     target = out or path.with_name(path.stem + "._flagtmp" + path.suffix)
     try:
         try:
-            done = subprocess.run(fix_command(ffmpeg, path, target), capture_output=True, timeout=300,
-                                  creationflags=_CREATE_NO_WINDOW)
+            done = subprocess.run(fix_command(ffmpeg, path, target, flags=flags, sound=sound),
+                                  capture_output=True, timeout=300, creationflags=_CREATE_NO_WINDOW)
         except subprocess.TimeoutExpired:
             return "ffmpeg took longer than 300 seconds"
         except OSError as exc:
             return f"couldn't run ffmpeg: {exc}"
         if done.returncode != 0 or not target.is_file() or target.stat().st_size == 0:
             return f"ffmpeg failed: {_last_line(done.stderr)}"
-        compat = compat_byte(target)
-        if compat is None or compat & (SET4 | SET5):
-            return "the flag was still set after ffmpeg"
+        if flags:
+            compat = compat_byte(target)
+            if compat is None or compat & (SET4 | SET5):
+                return "the flag was still set after ffmpeg"
+        if sound and sound_codec(target) != AAC:
+            return "the sound wasn't AAC after ffmpeg"
         before, after = _streams(ffprobe, path), _streams(ffprobe, target)
         if before is None or after is None:
             return "ffprobe couldn't read the video"
-        if before[0] != after[0] or abs(before[1] - after[1]) > 0.1:
+        if (_kept(before[0], sound) != _kept(after[0], sound) or abs(before[1] - after[1]) > 0.1
+                or (sound and any(s[1] != "aac" for s in after[0] if s[0] == "audio"))):
             return "the copy didn't have the same streams and length"
         if out is None:
             _replace_when_free(str(target), path)
@@ -249,10 +431,25 @@ class BlackVideo:
 
 
 @dataclass
+class SilentVideo:
+    system: str
+    path: Path
+    codec: str                       # its sound's: "MP3", "AC-3" …
+
+
+@dataclass
 class Scan:
     read: int = 0                    # videos looked at
     wheels: int = 0                  # Video folders looked in
     black: list[BlackVideo] = field(default_factory=list)
+    silent: list[SilentVideo] = field(default_factory=list)
+
+    def silent_by_wheel(self) -> dict[str, list[SilentVideo]]:
+        """:attr:`silent`, wheel by wheel, in the order they were found."""
+        wheels: dict[str, list[SilentVideo]] = {}
+        for video in self.silent:
+            wheels.setdefault(video.system, []).append(video)
+        return wheels
 
 
 def video_folders(media_dir: Path, systems: Optional[Iterable[str]] = None) -> list[tuple[str, Path]]:
@@ -269,9 +466,10 @@ def video_folders(media_dir: Path, systems: Optional[Iterable[str]] = None) -> l
     return [(name, media_dir / name / "Video") for name in names if (media_dir / name / "Video").is_dir()]
 
 
-def find_black_videos(folders: Iterable[tuple[str, Path]]) -> Scan:
-    """The videos HyperSpin shows black in each ``(wheel, folder)``: the
-    files directly in it, as HyperSpin reads them."""
+def find_videos(folders: Iterable[tuple[str, Path]], *, black: bool = True, silent: bool = True) -> Scan:
+    """The videos HyperSpin shows black (*black*) and the ones it plays
+    silent (*silent*) in each ``(wheel, folder)``: the files directly in
+    it, as HyperSpin reads them."""
     scan = Scan()
     for system, folder in folders:
         scan.wheels += 1
@@ -284,51 +482,70 @@ def find_black_videos(folders: Iterable[tuple[str, Path]]) -> Scan:
             if path.is_symlink() or not path.is_file():
                 continue
             scan.read += 1
-            if shows_black(path):
+            if black and shows_black(path):
                 scan.black.append(BlackVideo(system, path))
+            codec = plays_silent(path) if silent else None
+            if codec:
+                scan.silent.append(SilentVideo(system, path, codec))
     return scan
+
+
+def find_black_videos(folders: Iterable[tuple[str, Path]]) -> Scan:
+    """The videos HyperSpin shows black in each ``(wheel, folder)``."""
+    return find_videos(folders, silent=False)
 
 
 @dataclass
 class FixResult:
     fixed: list[Path] = field(default_factory=list)
+    converted: list[Path] = field(default_factory=list)    # the fixed ones whose sound is now AAC
     failed: list[tuple[Path, str]] = field(default_factory=list)    # (video, why not)
     import_result: Optional[ImportResult] = None   # putting the fixed copies in, if any
 
 
-def fix_black_videos(config, videos: list[BlackVideo], ffmpeg: str, ffprobe: str,
-                     manifest_dir: Optional[Path] = None) -> FixResult:
-    """Clear the flag in *videos*: each fixed into a temp folder, then put
-    over the original with ``media-scan``'s import (the original backed up
-    first, the manifest labelled :data:`LABEL`, so :func:`undo_last_fix`
-    or ``media-scan --undo`` puts them back)."""
+def fix_videos(config, scan: Scan, ffmpeg: str, ffprobe: str, manifest_dir: Optional[Path] = None) -> FixResult:
+    """Fix the videos *scan* found, each once: a black one's flag cleared
+    (:func:`clear_flags`), a silent one's sound converted to AAC, its flag
+    cleared too if set (:func:`convert_sound`).  Each is fixed into a temp
+    folder, then put over the original with ``media-scan``'s import (the
+    original backed up first, the manifest labelled :data:`LABEL`, so
+    :func:`undo_last_fix` or ``media-scan --undo`` puts them back)."""
     from .media_scan import LocalMediaFile, MediaScanReport, ScanMatch, import_media
 
+    black = {video.path for video in scan.black}
+    silent = {video.path for video in scan.silent}
+    videos: dict[Path, str] = {}                    # each video once, in the order found
+    for video in [*scan.black, *scan.silent]:
+        videos.setdefault(video.path, video.system)
     result = FixResult()
     with tempfile.TemporaryDirectory(prefix="spindoctor-videos-") as tmp:
         report = MediaScanReport(source_dir=Path(tmp))
         originals: dict[Path, Path] = {}
-        for n, video in enumerate(videos):
-            fixed = Path(tmp) / f"{n}{video.path.suffix.lower()}"
-            why = clear_flags(video.path, ffmpeg, ffprobe, out=fixed)
+        for n, (path, system) in enumerate(videos.items()):
+            fixed = Path(tmp) / f"{n}{path.suffix.lower()}"
+            if path in silent:
+                why = convert_sound(path, ffmpeg, ffprobe, out=fixed, clear=path in black)
+            else:
+                why = clear_flags(path, ffmpeg, ffprobe, out=fixed)
             if why:
-                result.failed.append((video.path, why))
+                result.failed.append((path, why))
                 continue
-            originals[fixed] = video.path
+            originals[fixed] = path
             report.matched.append(ScanMatch(
-                local=LocalMediaFile(fixed, "video"), system=video.system, game_name=video.path.stem,
-                score=1.0, target_path=video.path, target_exists=True, bucket="matched"))
+                local=LocalMediaFile(fixed, "video"), system=system, game_name=path.stem,
+                score=1.0, target_path=path, target_exists=True, bucket="matched"))
         if report.matched:
             done = import_media(report, config, action="copy", overwrite=True,
                                 manifest_dir=manifest_dir, label=LABEL)
             result.import_result = done
             result.fixed = [target for _src, target in done.imported]
+            result.converted = [target for src, target in done.imported if originals.get(src) in silent]
             result.failed += [(originals.get(src, src), why) for src, why in done.skipped]
     return result
 
 
 def last_fix(manifest_dir: Optional[Path] = None) -> Optional[Path]:
-    """The newest import manifest a :func:`fix_black_videos` wrote."""
+    """The newest import manifest a :func:`fix_videos` wrote."""
     from .media_scan import list_manifests
 
     for path in reversed(list_manifests(manifest_dir)):
@@ -342,7 +559,7 @@ def last_fix(manifest_dir: Optional[Path] = None) -> Optional[Path]:
 
 
 def fixed_in(manifest: Path) -> list[Path]:
-    """The videos a :func:`fix_black_videos` manifest replaced."""
+    """The videos a :func:`fix_videos` manifest replaced."""
     try:
         entries = json.loads(manifest.read_text(encoding="utf-8")).get("imports", [])
         return [Path(e["dest"]) for e in entries]

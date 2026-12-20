@@ -1,10 +1,14 @@
-"""Videos HyperSpin shows black: the H.264 ``constraint_set5`` flag.
+"""Videos HyperSpin shows black: the H.264 ``constraint_set5`` flag; and
+videos it plays silent: MP4s whose sound isn't AAC.
 
 Found on a cabinet: two PlayStation Vita videos from ScreenScraper played
 black with their sound in HyperSpin 1.5; the same files with only that flag
 cleared (``h264_metadata=zero_new_constraint_set_flags=1``, streams copied)
-played.  These tests build tiny MP4 / FLV files with the flag set or clear,
-and run the real ffmpeg where it is installed.
+played.  And 272 wheel videos with MP3 sound in their MP4 played silent in
+HyperSpin 1.5.1 on Windows 10, and played with sound once it was converted
+to AAC, the picture copied.  These tests build tiny MP4 / FLV files with
+the flag set or clear and with each kind of sound, and run the real ffmpeg
+where it is installed.
 """
 from __future__ import annotations
 
@@ -13,17 +17,18 @@ import shutil
 import struct
 import subprocess
 from pathlib import Path
+from typing import Optional
 
 import pytest
 from click.testing import CliRunner
 
-from spindoctor import media_scan, videoflags
+from spindoctor import health, media_scan, videoflags
 from spindoctor.cli import cli
 from spindoctor.config import Config, save_config
-from spindoctor.health import Status, check_black_videos
+from spindoctor.health import Status, check_black_videos, check_silent_videos
 from spindoctor.media import MediaDownloader, _maybe_fix_video_flags
 from spindoctor.media_scan import LocalMediaFile, MediaScanReport, ScanMatch, import_media
-from spindoctor.videoflags import SET4, SET5, compat_byte, shows_black
+from spindoctor.videoflags import SET4, SET5, compat_byte, plays_silent, shows_black, sound_codec
 
 MAIN = 0x40   # constraint_set1, as a Main-profile encoder sets it
 
@@ -60,12 +65,50 @@ def _trak(entry: bytes, handler: bytes) -> bytes:
     return _box(b"trak", _box(b"tkhd", bytes(84)) + mdia)
 
 
-def mp4(compat: int = SET5, *, kind: bytes = b"avc1", audio_first: bool = True, moov_last: bool = False) -> bytes:
-    """An MP4 whose video track's ``avcC`` has *compat*; an AAC track first
-    (as some muxers write it), and the ``moov`` box first or last."""
-    audio = _trak(_box(b"mp4a", bytes(28) + _box(b"esds", bytes(20))), b"soun")
-    moov = _box(b"moov", _box(b"mvhd", bytes(100)) + (audio if audio_first else b"")
-                + _trak(_video_entry(compat, kind), b"vide"))
+def _desc(tag: int, payload: bytes, *, long: bool = False) -> bytes:
+    """An MPEG-4 descriptor; *long* writes its size in four bytes, as
+    ffmpeg does."""
+    size = bytes([0x80, 0x80, 0x80, len(payload)]) if long else bytes([len(payload)])
+    return bytes([tag]) + size + payload
+
+
+def esds(oti: int = 0x40, config: bytes = b"\x12\x10", *, long: bool = False, es_flags: int = 0) -> bytes:
+    """An ``esds``: ES descriptor > decoder config (objectTypeIndication
+    *oti*) > decoder specific info (*config*: AAC LC, 44.1 kHz, stereo)."""
+    dsi = _desc(0x05, config, long=long)
+    dcd = _desc(0x04, bytes([oti, 0x15]) + bytes(3) + struct.pack(">II", 128000, 128000) + dsi, long=long)
+    extra = (bytes(2) if es_flags & 0x80 else b"") + (b"\x03abc" if es_flags & 0x40 else b"") \
+        + (bytes(2) if es_flags & 0x20 else b"")
+    es = _desc(0x03, struct.pack(">H", 1) + bytes([es_flags]) + extra + dcd + _desc(0x06, b"\x02", long=long),
+               long=long)
+    return _box(b"esds", bytes(4) + es)
+
+
+def sound(kind: bytes = b"mp4a", config: bytes = b"", *, version: int = 0, wave: bool = False) -> bytes:
+    """A sound sample entry: *config* is its ``esds`` (for ``mp4a``),
+    inside a QuickTime ``wave`` box when *wave*; QuickTime's version 1 and
+    2 entries carry 16 and 36 more bytes of fields."""
+    fields = (bytes(8) + struct.pack(">H", version) + bytes(6) + struct.pack(">HHHH", 2, 16, 0, 0)
+              + struct.pack(">I", 44100 << 16) + bytes({1: 16, 2: 36}.get(version, 0)))
+    if wave:
+        config = _box(b"wave", _box(b"frma", b"mp4a") + config + bytes(8))
+    return _box(kind, fields + config)
+
+
+AAC = sound(config=esds())
+MP3 = sound(config=esds(0x6B))
+
+
+def mp4(compat: int = SET5, *, kind: bytes = b"avc1", audio_first: bool = True, moov_last: bool = False,
+        audio: Optional[bytes] = AAC, more_audio: Optional[bytes] = None) -> bytes:
+    """An MP4 whose video track's ``avcC`` has *compat*; a sound track
+    (*audio*, an entry; None for none) first (as some muxers write it) or
+    after the video, a second one (*more_audio*) last, and the ``moov`` box
+    first or last."""
+    sound_trak = _trak(audio, b"soun") if audio is not None else b""
+    moov = _box(b"moov", _box(b"mvhd", bytes(100)) + (sound_trak if audio_first else b"")
+                + _trak(_video_entry(compat, kind), b"vide") + (b"" if audio_first else sound_trak)
+                + (_trak(more_audio, b"soun") if more_audio is not None else b""))
     mdat = struct.pack(">I4sQ", 1, b"mdat", 16 + 64) + bytes(64)     # a 64-bit size
     ftyp = _box(b"ftyp", b"isom" + bytes(4) + b"isomavc1")
     return ftyp + (mdat + moov if moov_last else moov + mdat)
@@ -151,6 +194,74 @@ def test_no_answer_for_a_missing_file(tmp_path):
     assert compat_byte(tmp_path / "gone.mp4") is None
 
 
+# ─── reading the sound ────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("entry, codec", [
+    (AAC, "AAC"),                                           # mp4a.40.2, AAC LC
+    (sound(config=esds(0x40, b"\x2b\x92\x08\x00")), "AAC"),  # HE-AAC (object type 5)
+    (sound(config=esds(0x67)), "AAC"),                       # MPEG-2 AAC LC
+    (MP3, "MP3"),                                           # mp4a.6B: the cabinet's 272 silent videos
+    (sound(config=esds(0x69)), "MP3"),                       # MPEG-2 audio
+    (sound(config=esds(0x40, b"\xf8\x40")), "MP3"),           # mp4a.40.34: MP3 as MPEG-4 audio
+    (sound(config=esds(0x40, b"\xf8\x20")), "MP2"),           # mp4a.40.33
+    (sound(config=esds(0xA5)), "AC-3"),
+    (sound(config=esds(0xE1)), "MPEG-4 audio 0xE1"),
+    (sound(b".mp3"), "MP3"),                                 # MP3 in a MOV
+    (sound(b"ac-3"), "AC-3"),
+    (sound(b"ec-3"), "E-AC-3"),
+    (sound(b"Opus"), "Opus"),
+    (sound(b"fLaC"), "FLAC"),
+    (sound(b"alac"), "ALAC"),
+    (sound(b"sowt"), "PCM"),
+    (sound(b"twos"), "PCM"),
+    (sound(b"QDM2"), "QDM2"),                                # any other codec, by its name
+], ids=["aac", "he-aac", "mpeg2-aac", "mp3", "mpeg2-audio", "mp4a.40.34", "mp4a.40.33", "ac-3-esds",
+        "other-esds", ".mp3", "ac-3", "ec-3", "opus", "flac", "alac", "sowt", "twos", "qdm2"])
+def test_reads_the_sound_codec(tmp_path, entry, codec):
+    path = _write(tmp_path / "Game.mp4", mp4(MAIN, audio=entry))
+    assert sound_codec(path) == codec
+    assert plays_silent(path) == (None if codec == "AAC" else codec)
+
+
+@pytest.mark.parametrize("entry", [
+    sound(config=esds(0x6B, long=True)),                     # four-byte descriptor sizes, as ffmpeg writes
+    sound(config=esds(0x6B, es_flags=0xE0)),                 # an ES descriptor with every optional field
+    sound(config=esds(0x6B), version=1),                     # QuickTime's longer entries
+    sound(config=esds(0x6B), version=2),
+    sound(config=esds(0x6B, long=True), version=1, wave=True),   # the esds in a wave box
+], ids=["long-sizes", "es-flags", "quicktime-v1", "quicktime-v2", "wave-box"])
+def test_reads_any_sound_entry_layout(tmp_path, entry):
+    assert plays_silent(_write(tmp_path / "Game.mov", mp4(MAIN, audio=entry))) == "MP3"
+
+
+@pytest.mark.parametrize("kwargs", [{"moov_last": True}, {"audio_first": False}])
+def test_reads_the_sound_in_any_mp4_layout(tmp_path, kwargs):
+    assert plays_silent(_write(tmp_path / "Game.m4v", mp4(MAIN, audio=MP3, **kwargs))) == "MP3"
+
+
+def test_the_first_sound_track_counts(tmp_path):
+    # Like the cabinet's pinball videos: AAC first, AC-3 second.
+    aac_first = _write(tmp_path / "a.mp4", mp4(MAIN, audio=AAC, more_audio=sound(b"ac-3")))
+    ac3_first = _write(tmp_path / "b.mp4", mp4(MAIN, audio=sound(b"ac-3"), more_audio=AAC))
+    assert sound_codec(aac_first) == "AAC" and plays_silent(aac_first) is None
+    assert plays_silent(ac3_first) == "AC-3"
+
+
+@pytest.mark.parametrize("name, data", [
+    ("no-sound.mp4", mp4(MAIN, audio=None)),                 # no sound track: nothing to convert
+    ("unreadable.mp4", mp4(MAIN, audio=sound(config=_box(b"esds", bytes(20))))),
+    ("no-esds.mp4", mp4(MAIN, audio=sound())),
+    ("Game.flv", flv(MAIN)),                                 # FLVs aren't checked
+    ("other.avi", mp4(MAIN, audio=MP3)),
+    ("text.mp4", b"NOMEDIA"),
+    ("cut.mp4", mp4(MAIN, audio=MP3)[:60]),
+], ids=lambda value: value if isinstance(value, str) else "file")
+def test_no_sound_answer_for_other_files(tmp_path, name, data):
+    path = _write(tmp_path / name, data)
+    assert sound_codec(path) is None
+    assert plays_silent(path) is None
+
+
 # ─── clearing (ffmpeg faked) ──────────────────────────────────────────────────
 
 class _Done:
@@ -158,17 +269,21 @@ class _Done:
         self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
 
 
-def _probe_json(seconds: float = 30.0, frames: str = "750") -> bytes:
-    return json.dumps({"streams": [
-        {"codec_type": "video", "codec_name": "h264", "width": 854, "height": 480, "nb_frames": frames},
-        {"codec_type": "audio", "codec_name": "aac", "nb_frames": "1292"}],
-        "format": {"duration": str(seconds)}}).encode()
+def _probe_json(seconds: float = 30.0, frames: str = "750", audio: tuple = ("aac",), data: bool = False) -> bytes:
+    """ffprobe's answer: an H.264 stream, a sound stream of each codec in
+    *audio*, and a timecode (data) track when *data*."""
+    streams = [{"codec_type": "video", "codec_name": "h264", "width": 854, "height": 480, "nb_frames": frames}]
+    streams += [{"codec_type": "audio", "codec_name": codec, "nb_frames": "1292"} for codec in audio]
+    if data:
+        streams.append({"codec_type": "data", "nb_frames": "1"})
+    return json.dumps({"streams": streams, "format": {"duration": str(seconds)}}).encode()
 
 
 def _fake_tools(monkeypatch, *, rc: int = 0, out_compat: int = MAIN, stderr: bytes = b"",
-                copy_probe: bytes = b"") -> list:
-    """ffmpeg writes a copy with *out_compat* (unless *rc*); ffprobe says the
-    same of both files, or *copy_probe* of the copy."""
+                copy_probe: bytes = b"", out_audio: bytes = AAC, probe: bytes = b"") -> list:
+    """ffmpeg writes a copy with *out_compat* and *out_audio* (unless *rc*);
+    ffprobe says *probe* (or AAC sound) of both files, or *copy_probe* of
+    the copy."""
     calls: list = []
 
     def run(cmd, capture_output=True, timeout=None, creationflags=0):  # noqa: ARG001
@@ -176,11 +291,11 @@ def _fake_tools(monkeypatch, *, rc: int = 0, out_compat: int = MAIN, stderr: byt
         if cmd[0] == "ffmpeg":
             if rc == 0:
                 src = Path(cmd[cmd.index("-i") + 1])
-                data = flv(out_compat) if src.suffix.lower() == ".flv" else mp4(out_compat)
+                data = flv(out_compat) if src.suffix.lower() == ".flv" else mp4(out_compat, audio=out_audio)
                 Path(cmd[-1]).write_bytes(data)
             return _Done(rc, stderr=stderr)
         copy = len([c for c in calls if c[0] == "ffprobe"]) % 2 == 0    # the original first, then the copy
-        return _Done(0, stdout=copy_probe if copy and copy_probe else _probe_json())
+        return _Done(0, stdout=copy_probe if copy and copy_probe else probe or _probe_json())
 
     monkeypatch.setattr(videoflags.subprocess, "run", run)
     return calls
@@ -234,6 +349,63 @@ def test_clear_flags_says_when_ffmpeg_cant_start(tmp_path, monkeypatch):
 
     monkeypatch.setattr(videoflags.subprocess, "run", run)
     assert videoflags.clear_flags(path, "ffmpeg", "ffprobe").startswith("couldn't run ffmpeg")
+
+
+def test_clear_flags_leaves_out_data_tracks(tmp_path, monkeypatch):
+    # ffmpeg can't copy a timecode track into an MP4 ("Could not find tag for
+    # codec none"); left out, it writes it again from the video's tag.
+    path = _write(tmp_path / "Game.mp4", mp4(SET5))
+    calls = _fake_tools(monkeypatch, probe=_probe_json(data=True), copy_probe=_probe_json())
+    assert videoflags.clear_flags(path, "ffmpeg", "ffprobe") is None
+    ffmpeg = calls[0]
+    assert ffmpeg[ffmpeg.index("-map") + 3] == "-0:d"
+
+
+# ─── converting the sound (ffmpeg faked) ──────────────────────────────────────
+
+MP3_PROBE = _probe_json(audio=("mp3",))
+
+
+def test_convert_sound_replaces_the_video(tmp_path, monkeypatch):
+    path = _write(tmp_path / "Castlevania (USA).mp4", mp4(MAIN, audio=MP3))
+    calls = _fake_tools(monkeypatch, probe=MP3_PROBE, copy_probe=_probe_json(seconds=30.02))
+    assert videoflags.convert_sound(path, "ffmpeg", "ffprobe") is None
+    assert sound_codec(path) == "AAC" and compat_byte(path) == MAIN
+    assert list(tmp_path.iterdir()) == [path]
+    ffmpeg = calls[0]
+    assert ffmpeg[ffmpeg.index("-c") + 1] == "copy"           # the picture copied
+    assert ffmpeg[ffmpeg.index("-c:a") + 1] == "aac" and ffmpeg[ffmpeg.index("-b:a") + 1] == "128k"
+    assert ffmpeg[ffmpeg.index("-map") + 1] == "0" and "-0:d" in ffmpeg
+    assert "-bsf:v" not in ffmpeg and "+faststart" in ffmpeg
+
+
+def test_convert_sound_can_clear_the_flag_too(tmp_path, monkeypatch):
+    path = _write(tmp_path / "Game.mp4", mp4(SET5, audio=MP3))
+    out = tmp_path / "fixed.mp4"
+    calls = _fake_tools(monkeypatch, probe=MP3_PROBE, copy_probe=_probe_json())
+    assert videoflags.convert_sound(path, "ffmpeg", "ffprobe", out=out, clear=True) is None
+    assert path.read_bytes() == mp4(SET5, audio=MP3)
+    assert compat_byte(out) == MAIN and sound_codec(out) == "AAC"
+    assert calls[0][calls[0].index("-bsf:v") + 1] == videoflags.CLEAR_FLAGS
+
+
+@pytest.mark.parametrize("fake, reason", [
+    ({"rc": 1, "stderr": b"Unknown encoder 'aac'"}, "ffmpeg failed: Unknown encoder 'aac'"),
+    ({"out_audio": MP3}, "the sound wasn't AAC after ffmpeg"),
+    ({"copy_probe": _probe_json(audio=("mp3",))}, "the copy didn't have the same streams and length"),
+    ({"copy_probe": _probe_json(frames="700")}, "the copy didn't have the same streams and length"),
+    ({"copy_probe": _probe_json(audio=())}, "the copy didn't have the same streams and length"),
+    ({"copy_probe": _probe_json(audio=("aac", "aac"))}, "the copy didn't have the same streams and length"),
+    ({"copy_probe": _probe_json(seconds=29.5)}, "the copy didn't have the same streams and length"),
+    ({"copy_probe": b"not json"}, "ffprobe couldn't read the video"),
+])
+def test_convert_sound_never_replaces_on_failure(tmp_path, monkeypatch, fake, reason):
+    original = mp4(MAIN, audio=MP3)
+    path = _write(tmp_path / "Game.mp4", original)
+    _fake_tools(monkeypatch, probe=MP3_PROBE, **fake)
+    assert videoflags.convert_sound(path, "ffmpeg", "ffprobe") == reason
+    assert path.read_bytes() == original
+    assert list(tmp_path.iterdir()) == [path]
 
 
 # ─── videos coming in ─────────────────────────────────────────────────────────
@@ -542,6 +714,124 @@ def test_check_videos_reports_a_video_it_couldnt_fix(cabinet, monkeypatch):
     assert not shows_black(cabinet / "Main Menu" / "Video" / "Sony PlayStation Vita.mp4")
 
 
+def _sound_cabinet(tmp_path: Path) -> Path:
+    media = tmp_path / "HyperSpin" / "Media"
+    nes = media / "Nintendo Entertainment System" / "Video"
+    _write(nes / "Castlevania (USA).mp4", mp4(MAIN, audio=MP3))
+    _write(nes / "Cabal (USA).mp4", mp4(MAIN, audio=MP3, moov_last=True))
+    _write(nes / "Contra (USA).mp4", mp4(MAIN))                                    # AAC: plays
+    _write(nes / "Racermate Challenge II (USA) (Unl).mp4", mp4(MAIN, audio=None))  # no sound track
+    _write(media / "Pinball" / "Video" / "Table A.mp4", mp4(MAIN, audio=sound(b"ac-3")))
+    _write(media / "Pinball" / "Video" / "Table B.mp4", mp4(MAIN, more_audio=sound(b"ac-3")))  # AAC first
+    _write(media / "Atari 8-Bit" / "Video" / "Ace of Aces.flv", flv(MAIN))         # FLVs aren't checked
+    _write(media / "Main Menu" / "Video" / "Nintendo Entertainment System.mp4", mp4(SET5, audio=MP3))
+    return media
+
+
+def test_find_videos_lists_the_silent_ones(tmp_path):
+    media = _sound_cabinet(tmp_path)
+    scan = videoflags.find_videos(videoflags.video_folders(media))
+    assert scan.wheels == 4 and scan.read == 8
+    assert [(v.system, v.path.name, v.codec) for v in scan.silent] == [
+        ("Main Menu", "Nintendo Entertainment System.mp4", "MP3"),
+        ("Nintendo Entertainment System", "Cabal (USA).mp4", "MP3"),
+        ("Nintendo Entertainment System", "Castlevania (USA).mp4", "MP3"),
+        ("Pinball", "Table A.mp4", "AC-3"),
+    ]
+    assert [v.path.name for v in scan.black] == ["Nintendo Entertainment System.mp4"]
+    assert list(scan.silent_by_wheel()) == ["Main Menu", "Nintendo Entertainment System", "Pinball"]
+    assert not videoflags.find_black_videos(videoflags.video_folders(media)).silent
+    assert not videoflags.find_videos(videoflags.video_folders(media), black=False).black
+
+
+@pytest.fixture
+def sound_cabinet(tmp_path, monkeypatch, config_home, manifests):
+    media = _sound_cabinet(tmp_path)
+    save_config(Config(hyperspin_dir=str(media.parent)))
+    return media
+
+
+def test_check_videos_lists_silent_videos_by_wheel(sound_cabinet):
+    before = {p: p.read_bytes() for p in sound_cabinet.rglob("*.*")}
+    result = _run("--all")
+    assert result.exit_code == 0, result.output
+    assert "8 video(s) read in 4 wheel(s): 1 HyperSpin shows black" in result.output
+    assert ("4 with sound HyperSpin can't play (it plays them silent: their sound isn't AAC), "
+            "on 3 wheel(s):\n") in result.output
+    assert ("  Nintendo Entertainment System: 2\n    Cabal (USA).mp4 (MP3)\n"
+            "    Castlevania (USA).mp4 (MP3)\n  Pinball: 1\n    Table A.mp4 (AC-3)\n") in result.output
+    assert "Contra" not in result.output and "Table B" not in result.output
+    assert "[DRY RUN]" in result.output
+    assert {p: p.read_bytes() for p in sound_cabinet.rglob("*.*")} == before
+
+
+def test_check_videos_says_when_none_are_silent(sound_cabinet):
+    result = _run("-s", "Atari 8-Bit")
+    assert result.exit_code == 0, result.output
+    assert "1 video(s) read in 1 wheel(s): none that HyperSpin shows black." in result.output
+    assert "None with sound HyperSpin can't play." in result.output and "[DRY RUN]" not in result.output
+
+
+def test_check_videos_sound_fix_needs_ffmpeg(sound_cabinet, monkeypatch):
+    monkeypatch.setattr("spindoctor.media._find_ffmpeg", lambda _hint: (None, None))
+    result = _run("-s", "Pinball", "--apply")
+    assert result.exit_code == 1 and "ffmpeg not found" in result.output
+    assert plays_silent(sound_cabinet / "Pinball" / "Video" / "Table A.mp4") == "AC-3"
+
+
+def _aac_copy(path, ffmpeg, ffprobe, out=None, clear=False):  # noqa: ARG001
+    """convert_sound as ffmpeg would do it: the same file, AAC sound (and
+    the flag cleared when *clear*)."""
+    compat = compat_byte(path) & ~((SET4 | SET5) if clear else 0)
+    (out or path).write_bytes(mp4(compat, audio=AAC))
+    return None
+
+
+def test_check_videos_converts_the_sound_and_undo_puts_it_back(sound_cabinet, monkeypatch):
+    monkeypatch.setattr("spindoctor.media._find_ffmpeg", lambda _hint: ("ffmpeg", "ffprobe"))
+    converted: list = []
+
+    def convert(path, ffmpeg, ffprobe, out=None, clear=False):
+        converted.append((path.name, clear))
+        return _aac_copy(path, ffmpeg, ffprobe, out, clear)
+
+    def no_second_pass(*_a, **_k):
+        raise AssertionError("a black and silent video is fixed in one pass")
+
+    monkeypatch.setattr(videoflags, "convert_sound", convert)
+    monkeypatch.setattr(videoflags, "clear_flags", no_second_pass)
+    originals = {p: p.read_bytes() for p in sound_cabinet.rglob("*.*")}
+
+    result = _run("--all", "--apply")
+    assert result.exit_code == 0, result.output
+    assert ("Fixed 4 video(s) (the picture copied, not re-encoded; the sound converted to AAC)."
+            in result.output)
+    assert sorted(converted) == [("Cabal (USA).mp4", False), ("Castlevania (USA).mp4", False),
+                                 ("Nintendo Entertainment System.mp4", True), ("Table A.mp4", False)]
+    assert not any(plays_silent(p) or shows_black(p) for p in sound_cabinet.rglob("*.mp4"))
+    untouched = [p for p in originals if p.name not in {name for name, _clear in converted}]
+    assert len(untouched) == 4 and all(p.read_bytes() == originals[p] for p in untouched)
+
+    undone = _run("--undo", "--apply")
+    assert undone.exit_code == 0, undone.output
+    assert "Put back 4 original video(s)" in undone.output
+    assert {p: p.read_bytes() for p in sound_cabinet.rglob("*.*")} == originals
+
+
+def test_check_videos_says_how_many_had_their_sound_converted(cabinet, monkeypatch):
+    _write(cabinet / "Commodore 64" / "Video" / "Paradroid (Europe).mp4", mp4(MAIN, audio=MP3))
+    monkeypatch.setattr("spindoctor.media._find_ffmpeg", lambda _hint: ("ffmpeg", "ffprobe"))
+    monkeypatch.setattr(videoflags, "clear_flags", _clean_copy)
+    monkeypatch.setattr(videoflags, "convert_sound", _aac_copy)
+    result = _run("-s", "Commodore 64", "--apply")
+    assert result.exit_code == 0, result.output
+    assert "1 with sound HyperSpin can't play" in result.output
+    assert ("Fixed 2 video(s) (the picture copied, not re-encoded; the sound of 1 converted to AAC)."
+            in result.output)
+    assert plays_silent(cabinet / "Commodore 64" / "Video" / "Paradroid (Europe).mp4") is None
+    assert not shows_black(cabinet / "Commodore 64" / "Video" / "Speed Ball (USA).flv")
+
+
 def test_the_undo_leaves_other_imports_alone(cabinet, monkeypatch, tmp_path):
     monkeypatch.setattr("spindoctor.media._find_ffmpeg", lambda _hint: ("ffmpeg", "ffprobe"))
     monkeypatch.setattr(videoflags, "clear_flags", _clean_copy)
@@ -586,6 +876,44 @@ def test_doctor_ok_and_skipped(tmp_path):
     assert check_black_videos(Config()).status == Status.INFO
 
 
+def test_doctor_names_the_silent_videos(tmp_path):
+    media = _sound_cabinet(tmp_path)
+    check = check_silent_videos(Config(hyperspin_dir=str(media.parent)))
+    assert check.status == Status.WARN
+    assert check.detail == "4 of 8 videos play silent in HyperSpin (their sound isn't AAC), on 3 wheels"
+    assert check.fix == "spindoctor check-videos --all --apply"
+    nes = next(c for c in check.children if c.name == "Nintendo Entertainment System")
+    assert nes.status == Status.WARN
+    assert nes.detail == "2 silent (2 MP3): Cabal (USA).mp4, Castlevania (USA).mp4"
+    assert nes.fix == 'spindoctor check-videos -s "Nintendo Entertainment System" --apply'
+
+
+def test_doctor_names_three_silent_videos_and_their_codecs(tmp_path):
+    folder = tmp_path / "HyperSpin" / "Media" / "Pinball" / "Video"
+    for n in range(4):
+        _write(folder / f"Table {n}.mp4", mp4(MAIN, audio=MP3 if n % 2 else sound(b"ac-3")))
+    check = check_silent_videos(Config(hyperspin_dir=str(tmp_path / "HyperSpin")))
+    assert check.children[0].detail == "4 silent (2 AC-3, 2 MP3): Table 0.mp4, Table 1.mp4, Table 2.mp4 and 1 more"
+
+
+def test_doctor_silent_ok_and_skipped(tmp_path):
+    folder = tmp_path / "HyperSpin" / "Media" / "Run N Gun" / "Video"
+    _write(folder / "Broforce.mp4", mp4(MAIN))
+    _write(folder / "Quiet.mp4", mp4(MAIN, audio=None))
+    check = check_silent_videos(Config(hyperspin_dir=str(tmp_path / "HyperSpin")))
+    assert check.status == Status.OK
+    assert check.detail == "2 videos read, none with sound HyperSpin can't play"
+    assert check_silent_videos(Config()).status == Status.INFO
+
+
+def test_doctor_runs_the_silent_check_after_the_black_one(tmp_path):
+    media = _sound_cabinet(tmp_path)
+    report = health.run_health_checks(Config(hyperspin_dir=str(media.parent)))
+    names = [c.name for c in report.checks]
+    assert names.index("Silent videos") == names.index("Black videos") + 1
+    assert next(c for c in report.checks if c.name == "Silent videos").status == Status.WARN
+
+
 # ─── the real ffmpeg ──────────────────────────────────────────────────────────
 
 @pytest.fixture(scope="module")
@@ -600,12 +928,21 @@ def tools():
     return ffmpeg, ffprobe
 
 
-def _encode(ffmpeg: str, out: Path) -> None:
+@pytest.fixture(scope="module")
+def mp3_tools(tools):
+    encoders = subprocess.run([tools[0], "-hide_banner", "-encoders"], capture_output=True, text=True)
+    if "libmp3lame" not in encoders.stdout:
+        pytest.skip("this ffmpeg has no MP3 encoder")
+    return tools
+
+
+def _encode(ffmpeg: str, out: Path, audio: str = "aac", timecode: bool = False) -> None:
     subprocess.run([ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
                     "-f", "lavfi", "-i", "testsrc=size=160x120:rate=25",
                     "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
                     "-t", "1", "-c:v", "libx264", "-profile:v", "main", "-pix_fmt", "yuv420p",
-                    "-c:a", "aac", "-shortest", str(out)], check=True, capture_output=True)
+                    "-c:a", audio, *(["-timecode", "01:00:00:00"] if timecode else []),
+                    "-shortest", str(out)], check=True, capture_output=True)
 
 
 def _set_flag(path: Path, start: bytes) -> None:
@@ -658,6 +995,57 @@ def test_real_check_videos_fix_and_undo(tmp_path, tools, config_home, manifests,
     assert result.exit_code == 0, result.output
     assert "Fixed 1 video(s)" in result.output
     assert compat_byte(path) == MAIN and _decodes(ffmpeg, path)
+
+    assert _run("--undo", "--apply").exit_code == 0
+    assert path.read_bytes() == original
+
+
+def test_real_ffmpeg_clears_the_flag_beside_a_timecode_track(tmp_path, tools):
+    # ffmpeg refuses "-map 0 -c copy" of an MP4 with a timecode track.
+    ffmpeg, ffprobe = tools
+    path = tmp_path / "Game.mp4"
+    _encode(ffmpeg, path, timecode=True)
+    _set_flag(path, b"avcC")
+    assert "data" in [s[0] for s in videoflags._streams(ffprobe, path)[0]]
+    assert videoflags.clear_flags(path, ffmpeg, ffprobe) is None
+    assert compat_byte(path) == MAIN and _decodes(ffmpeg, path)
+
+
+@pytest.mark.parametrize("name, timecode", [
+    ("Castlevania (USA).mp4", False),
+    ("Gumshoe (USA, Europe).mp4", True),
+    ("Chiller (USA) (Unl).mov", True),
+])
+def test_real_ffmpeg_converts_only_the_sound(tmp_path, mp3_tools, name, timecode):
+    ffmpeg, ffprobe = mp3_tools
+    path = tmp_path / name
+    _encode(ffmpeg, path, audio="libmp3lame", timecode=timecode)
+    assert plays_silent(path) == "MP3"
+    before = videoflags._streams(ffprobe, path)
+
+    assert videoflags.convert_sound(path, ffmpeg, ffprobe) is None
+    after = videoflags._streams(ffprobe, path)
+    assert sound_codec(path) == "AAC" and plays_silent(path) is None
+    assert [s for s in after[0] if s[0] == "video"] == [s for s in before[0] if s[0] == "video"]
+    assert [s[1] for s in after[0] if s[0] == "audio"] == ["aac"]
+    assert _decodes(ffmpeg, path)
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_real_check_videos_converts_the_sound_and_undoes_it(tmp_path, mp3_tools, config_home, manifests):
+    ffmpeg, _ffprobe = mp3_tools
+    folder = tmp_path / "HyperSpin" / "Media" / "Nintendo Entertainment System" / "Video"
+    folder.mkdir(parents=True)
+    path = folder / "Castlevania (USA).mp4"
+    _encode(ffmpeg, path, audio="libmp3lame")
+    _set_flag(path, b"avcC")
+    original = path.read_bytes()
+    save_config(Config(hyperspin_dir=str(tmp_path / "HyperSpin")))
+
+    result = _run("-s", "Nintendo Entertainment System", "--apply")
+    assert result.exit_code == 0, result.output
+    assert "Fixed 1 video(s) (the picture copied, not re-encoded; the sound converted to AAC)." in result.output
+    assert sound_codec(path) == "AAC" and compat_byte(path) == MAIN and _decodes(ffmpeg, path)
 
     assert _run("--undo", "--apply").exit_code == 0
     assert path.read_bytes() == original
