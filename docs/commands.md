@@ -92,14 +92,14 @@ Options: `--system/-s`, `--all`, `--help`.
 
 ## `check-discs`
 
-Validate multi-disc games and .m3u playlists.
+Check multi-disc games, .m3u playlists and .cue/.gdi disc sheets.
 
 Options: `--system/-s`, `--all`, `--help`.
 
 
 ## `check-videos`
 
-Find videos HyperSpin shows black while their sound plays.
+Find videos HyperSpin shows black or plays silent, and fix them.
 
 Options: `--system/-s`, `--all`, `--apply`, `--undo`, `--help`.
 

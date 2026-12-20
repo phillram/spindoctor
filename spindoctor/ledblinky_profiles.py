@@ -47,7 +47,9 @@ from .ledblinky import (
     wheel_section_name,
 )
 from .ledblinky_library import Library, RawIni, find_community_controls, render_section
+from .mame_pedals import PEDAL
 from .rl_rom_paths import _RomLookup
+from .coin_start import _mame_params, _mame_path, wheel_mame_options
 from ._text import read_editable_text, read_windows_text, write_windows_text
 
 INPUT_MAP_NAME = "LEDBlinkyInputMap.xml"
@@ -403,8 +405,16 @@ def _mame_console_ports(path: Path) -> list[tuple[str, int, str, list[str]]]:
     return out
 
 
-def _mame_cfg_ports(path: Path) -> dict[str, list[str]]:
-    out: dict[str, list[str]] = {}
+def _mame_cfg_ports(path: Path) -> dict[str, Optional[list[str]]]:
+    """Keys a MAME cfg sets, by port type: buttons, Start, Coin and pedals.
+
+    A button's keys are its ``standard`` sequence.  A key presses a pedal
+    (``P1_PEDAL``, ``P1_PEDAL2``, ``P1_PEDAL3``) through its ``increment``
+    sequence; the standard one is the axis.  A game's own pedal port (it has a
+    tag) with no increment is ``None``: the game has that pedal, on the
+    folder-wide key.
+    """
+    out: dict[str, Optional[list[str]]] = {}
     if not path.is_file() or path.stat().st_size == 0:
         return out
     try:
@@ -413,6 +423,13 @@ def _mame_cfg_ports(path: Path) -> dict[str, list[str]]:
         return out
     for port in root.iter("port"):
         t = port.get("type") or ""
+        if PEDAL.match(t):
+            seq = port.find("newseq[@type='increment']")
+            if seq is not None and seq.text is not None:
+                out[t] = keys_from_mame_seq(seq.text.strip())
+            elif port.get("tag") is not None:
+                out.setdefault(t, None)
+            continue
         seq = port.find("newseq[@type='standard']")
         if seq is not None and seq.text is not None and re.match(r"(P\d_BUTTON\d+|START\d|COIN\d)$", t):
             out[t] = keys_from_mame_seq(seq.text.strip())
@@ -425,10 +442,20 @@ class MameIndex:
     Only ports one of those files remaps count. A port left on MAME's built-in
     key (P2 Button 1 = A, P2 Button 4 = W, ...) was never set up for the panel,
     and lighting it would light whichever button happens to send that letter.
+    *params*: a wheel's own MAME parameters
+    (:func:`~spindoctor.coin_start.wheel_mame_options`); its ``-cfg_directory``
+    and ``-ctrlr`` win over the INI's.
+
+    A pedal (``(1, "PEDAL2")``) counts only for a game whose own cfg names it:
+    the folder-wide files set pedal keys whatever the game.  Its keys are the
+    game's own increment, else the folder-wide one.
     """
 
-    def __init__(self, folder: Path, exe: str):
+    def __init__(self, folder: Path, exe: str, params: str = ""):
         self.folder = folder
+        own = _mame_params(params)
+        self.cfg_label = own.get("cfg_directory") or "cfg"
+        self.cfg = _mame_path(self.cfg_label, folder) or folder / "cfg"
         self.base: dict[str, list[str]] = {}
         ctrlr = ""
         ini = folder / (Path(exe).stem.replace("64", "") + ".ini")
@@ -438,9 +465,12 @@ class MameIndex:
                 m = re.search(r"^ctrlr[ \t]+(\S[^\r\n]*?)[ \t]*$", _read_text(cand), re.M)
                 ctrlr = m.group(1) if m else ""
                 break
+        ctrlr = own.get("ctrlr", ctrlr)
         if ctrlr and ctrlr.lower() != "none":
             self.base.update(_mame_cfg_ports(folder / "ctrlr" / f"{ctrlr}.cfg"))
-        self.base.update(_mame_cfg_ports(folder / "cfg" / "default.cfg"))
+        self.base.update(_mame_cfg_ports(self.cfg / "default.cfg"))
+        # Folder-wide pedal keys, kept out of the ports every game inherits.
+        self.pedals = {p: self.base.pop(p) for p in [p for p in self.base if PEDAL.match(p)]}
         self._cache: dict[str, Keymap] = {}
 
     def driver_keymap(self, driver: str, panel: Optional[dict[str, str]] = None) -> Optional[Keymap]:
@@ -453,12 +483,12 @@ class MameIndex:
         keyboard or other key on *panel*, named by the port's other key
         ("Keypad 9") and given to the player whose side of *panel* it is on.
         """
-        cfg = self.folder / "cfg" / f"{driver}.cfg"
-        ports = _mame_cfg_ports(cfg)
+        cfg = self.cfg / f"{driver}.cfg"
+        ports = {p: k for p, k in _mame_cfg_ports(cfg).items() if not PEDAL.match(p)}
         console = _mame_console_ports(cfg)
         if not ports and not console:
             return None
-        km = Keymap(source=f"{self.folder.name}\\cfg\\{driver}.cfg")
+        km = Keymap(source=f"{self.folder.name}\\{self.cfg_label}\\{driver}.cfg")
         for port, keys in ports.items():
             m = re.match(r"P(\d)_(BUTTON\d+)$", port) or re.match(r"(START|COIN)(\d)$", port)
             if not m:
@@ -490,8 +520,8 @@ class MameIndex:
             return self._cache[key]
         ports = dict(self.base)
         if game:
-            ports.update(_mame_cfg_ports(self.folder / "cfg" / f"{game}.cfg"))
-        km = Keymap(source=f"{self.folder.name}\\cfg")
+            ports.update(_mame_cfg_ports(self.cfg / f"{game}.cfg"))
+        km = Keymap(source=f"{self.folder.name}\\{self.cfg_label}")
         for port, keys in ports.items():
             m = re.match(r"P(\d)_(BUTTON\d+)$", port)
             if m:
@@ -499,6 +529,10 @@ class MameIndex:
             m = re.match(r"(START|COIN)(\d)$", port)
             if m:
                 km.keys[(int(m.group(2)), m.group(1))] = keys
+            m = PEDAL.match(port)   # only the game's own cfg names pedals here
+            if m:
+                km.keys[(int(m.group(1)), "PEDAL" + m.group(2))] = (
+                    keys if keys is not None else self.pedals.get(port) or [])
         self._cache[key] = km
         return km
 
@@ -1716,7 +1750,8 @@ class KeymapResolver:
     def __init__(self, config: Config):
         self.rl = RocketLauncherIndex(config)
         self._ra: dict[Path, RetroArchIndex] = {}
-        self._mame: dict[Path, MameIndex] = {}
+        self._mame: dict[tuple[Path, str], MameIndex] = {}
+        self._mame_own: dict[tuple[str, str], str] = {}
         self._simple: dict[tuple[str, Path], Optional[Keymap]] = {}
         self._flycast: dict[tuple[Path, bool], Optional[Keymap]] = {}
         self._mapping_files: dict[Path, dict[str, Path]] = {}
@@ -1744,9 +1779,17 @@ class KeymapResolver:
                 km.labels = dict(CONSOLE_LABELS.get(system, {}))
             return km
         if exe.startswith(("mame", "hbmame", "mess")):
-            if folder not in self._mame:
-                self._mame[folder] = MameIndex(folder, launcher.exe)
-            idx = self._mame[folder]
+            # The wheel's own -cfg_directory / -ctrlr (RocketLauncher's MAME module).
+            own_key = (launcher.emulator.lower(), system.lower())
+            if own_key not in self._mame_own:
+                if self._roms is None:
+                    self._roms = _RomLookup(self.rl.rl_dir)
+                self._mame_own[own_key] = wheel_mame_options(self._roms, folder, launcher.exe, system,
+                                                             launcher.emulator)
+            key = (folder, self._mame_own[own_key])
+            if key not in self._mame:
+                self._mame[key] = MameIndex(folder, launcher.exe, key[1])
+            idx = self._mame[key]
             if system in MESS_DRIVERS:
                 # Console run through MESS/MAME: one driver for the whole wheel.
                 km = idx.driver_keymap(MESS_DRIVERS[system], self.panel) if not game else None
@@ -2201,7 +2244,7 @@ def build_console_group(name: str, keymap: Keymap, panel: dict[str, str],
     return g
 
 
-_ARCADE_KEY_RE = re.compile(r"P(\d)_(BUTTON\d+|START|COIN|TRACKBALL)$")
+_ARCADE_KEY_RE = re.compile(r"P(\d)_(BUTTON\d+|START|COIN|TRACKBALL|PEDAL[23]?)$")
 
 
 def build_arcade_group(game: str, controls: dict[str, str], colors: dict[str, str],
@@ -2209,13 +2252,20 @@ def build_arcade_group(game: str, controls: dict[str, str], colors: dict[str, st
                        voices: Optional[dict[int, str]] = None,
                        default_colors: Optional[dict[str, str]] = None,
                        description: str = "") -> GroupXml:
-    """A per-game arcade profile from a Controls.ini section and the emulator's keys."""
+    """A per-game arcade profile from a Controls.ini section and the emulator's keys.
+
+    Controls.ini lists no pedals, so the keymap's pedals (those a MAME game's
+    own cfg names) follow the listed controls; one on keys a listed control
+    lights already is left out.
+    """
     voices = voices or {}
     default_colors = default_colors or {}
     g = GroupXml(name=group_name(game), voice=description, player0=player0,
                  num_players=max(1, min(int(controls.get("numPlayers") or 1), 2)),
                  alternating=controls.get("alternating", "0") or "0")
-    for key in controls:
+    pedals = [f"P{p}_{act}" for p, act in sorted(keymap.keys) if re.fullmatch(r"PEDAL[23]?", act)]
+    lit: set[str] = set()
+    for key in list(controls) + [k for k in pedals if k not in controls]:
         m = _ARCADE_KEY_RE.match(key)
         if not m or int(m.group(1)) > 2:
             continue
@@ -2227,12 +2277,15 @@ def build_arcade_group(game: str, controls: dict[str, str], colors: dict[str, st
             keys = keymap.get(p, act)
             name = {"START": f"START{p}", "COIN": f"COIN{p}"}.get(act, f"P{p}_{act}")
             voice = {"START": "Start Game", "COIN": "Insert Coin"}.get(
-                act, voices.get(int(act[6:]), "") if act.startswith("BUTTON") else "")
+                act, voices.get(int(act[6:]), "") if act.startswith("BUTTON") else f"Pedal {act[5:] or 1}")
         if not _routed(keys, panel):
             continue
+        if act.startswith("PEDAL") and all(k in lit for k in keys if k in panel):
+            continue    # a listed control on the same key lights it already
         color = (colors.get(key) or colors.get(f"P1_{act}") or default_colors.get(name)
                  or default_colors.get(f"P1_{act}") or "White")
         g.controls.append(ControlXml(p, name, voice, color, keys))
+        lit.update(keys)
     return g
 
 

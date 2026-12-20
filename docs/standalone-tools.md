@@ -25,6 +25,11 @@ tiebreaker. Recent/Most Played read RocketLauncher statistics. Play counts are
 real plays: RocketLauncher saves them two low (-1 after one play), so 2 is
 added to those read from `Data\Statistics`.
 
+With `--apply` and `ledblinky_dir` set, each rebuild also copies every game's
+LEDBlinky profile to the wheel, as the main CLI commands do: LEDBlinky looks a
+game up under the wheel it was started from
+([LEDBlinky troubleshooting](troubleshooting.md#ledblinky)).
+
 Windows v3 ships no separate helper EXEs. Either standalone EXE embeds them:
 
 ```text

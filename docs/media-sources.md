@@ -50,6 +50,87 @@ undo; HyperSpin reads the image's content even when its encoding changes.
 New import records store absolute paths so undo works from another working
 directory. Older records with relative paths still need their original directory.
 
+## Media from Skraper
+
+[Skraper](https://www.skraper.net/) is ScreenScraper's own scraping app. It brings
+its own developer key, so a ScreenScraper member login is enough, while the
+`screenscraper` source needs an issued developer pair
+([troubleshooting](troubleshooting.md#metadata-and-scraping)). Skraper only saves
+files; `media-scan` puts them in HyperSpin's slots.
+
+- **Where it saves:** Skraper's first-run setup saves its media and a list file
+  inside each system's game folder, where HyperSpin doesn't look. Set every output of
+  each system, the list too, outside the game folders and HyperSpin's `Media`: a
+  folder per wheel, named like the wheel (`D:\Skraper\Output\Nintendo DS`), holding a
+  folder per media type named after its slot (below). The system's game folder stays
+  the wheel's real one; Skraper only reads it. Nothing then reaches HyperSpin before
+  you have looked at it, and `media-scan` fills only empty slots, with `--undo`.
+- **Names:** Skraper names each file after the game file. RocketLauncher finds a
+  game's file by its name on the wheel, so the names are the same and each file goes
+  to the game named exactly like it. Games kept one to a folder work too when the file
+  inside has the game's name.
+- **Videos:** ScreenScraper's plain video can be a whole playthrough (on a real
+  cabinet some Apple II videos ran 98 minutes). Choose its normalized video instead:
+  short clips of about 30 seconds.
+- **Arcade wheels:** a cabinet with a wheel per arcade board can scrape those games
+  through Skraper's MAME system, which names files by MAME set name. Sort its output
+  into a folder per wheel by the wheels' set names first: `media-scan` matches a
+  folder against one wheel.
+- **The allowance:** a big run stops part-way when the day's ScreenScraper allowance
+  runs out. Run the rest another day.
+- **Its settings file** (`skraper.config.json`) holds your ScreenScraper login and
+  password: keep it out of bug reports and shared logs ([privacy](privacy.md)).
+
+| Skraper media | Folder name | HyperSpin slot |
+|---|---|---|
+| Video (normalized) | `Video` | `Media\<wheel>\Video` |
+| Wheel logo | `Wheel` | `Media\<wheel>\Images\Wheel` |
+| Box front | `Artwork1` or `Box` | `Media\<wheel>\Images\Artwork1` |
+| Title screen | `Artwork2` or `Titles` | `Media\<wheel>\Images\Artwork2` |
+| In-game screenshot | `Artwork3` or `Snaps` | `Media\<wheel>\Images\Artwork3` |
+| Fan art | `Backgrounds` | `Media\<wheel>\Images\Backgrounds` |
+
+`media-scan` takes a file's type from the deepest folder name it knows (`video` and
+`Video` alike). A picture in a folder with another name is "unknown type" and stays
+out, and a folder named `Artwork` reads as backgrounds. Skraper's list file isn't
+needed: `media-scan` skips it.
+
+### Checking a run, then putting it in
+
+HyperSpin plays H.264 video with AAC sound. Most ScreenScraper clips are, but on a
+real cabinet more than 100 of about 2,200 clips from Skraper had MP3 sound, which
+HyperSpin plays silent, and a few had HEVC or MPEG-4 Part 2 video. So list each
+video's codecs before `--apply` with ffprobe, which SpinDoctor uses too (in
+PowerShell, with `ffprobe.exe` on `PATH`):
+
+```powershell
+Get-ChildItem "D:\Skraper\Output\Nintendo DS\Video" -Filter *.mp4 | ForEach-Object {
+  "{0}: {1}" -f $_.Name, ((& ffprobe -v error -show_entries stream=codec_name -of csv=p=0 $_.FullName) -join ", ") }
+```
+
+A good clip shows `h264, aac`. For `mp3` sound, copy the picture and convert the
+sound, as `fetch-media` does with its own downloads:
+`ffmpeg -i "Game.mp4" -c:v copy -c:a aac -b:a 128k "D:\Fixed\Game.mp4"`. For `hevc`
+or `mpeg4` video, encode the picture too:
+`ffmpeg -i "Game.mp4" -c:v libx264 -profile:v main -pix_fmt yuv420p -c:a aac -b:a 128k "D:\Fixed\Game.mp4"`.
+Then put the fixed copy in place of the one in Skraper's folder. Look at the wheel
+logos too: a few are dark lettering that hardly shows on a dark wheel. Move any you
+don't want out of the folder.
+
+```text
+spindoctor media-scan "D:\Skraper\Output\Nintendo DS" --system "Nintendo DS"
+spindoctor media-scan "D:\Skraper\Output\Nintendo DS" --system "Nintendo DS" --apply
+spindoctor check-videos --system "Nintendo DS"
+```
+
+The dry run says where each file goes: `matched` files fill empty slots,
+`replacement` files are for slots already filled and stay out, and `unmatched`
+files name no game on the wheel. `--apply` copies the matched files in (Skraper's
+folder keeps its own) and clears `constraint_set5` as they come in (above);
+`media-scan --undo` takes the import out again. Then `check-videos` lists any of the
+wheel's videos HyperSpin shows black, such as ones that came in while ffmpeg
+couldn't be found.
+
 ## Several sources in turn
 
 A comma list asks the sources in that order, each filling what the ones before it

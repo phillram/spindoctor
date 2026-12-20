@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from .coin_start import _mame_cfg_root, _mame_ini_values, _mame_path
+from .coin_start import _mame_cfg_root, _mame_options, _mame_params, _mame_path
 
 # MAME minor versions (0.145 .. 0.179) that crash saving a pad code they couldn't place.
 CRASH_VERSIONS = (145, 179)
@@ -128,6 +128,7 @@ class KeyMaps:
     spares: list[MapFile] = field(default_factory=list)  # copies holding a map MAME never reads
     empty_games: list[str] = field(default_factory=list)  # games whose cfg is 0 bytes
     version: str = ""                    # the exe's ProductVersion, read only when it matters
+    ctrlr_from: str = ""                 # "mame.ini's ctrlr", or "the wheel's -ctrlr"
 
     @property
     def crashes_saving(self) -> bool:
@@ -140,14 +141,15 @@ def _same(a: Path, b: Path) -> bool:
     return os.path.normcase(os.path.normpath(str(a))) == os.path.normcase(os.path.normpath(str(b)))
 
 
-def read_key_maps(folder: Path, exe: str) -> KeyMaps:
+def read_key_maps(folder: Path, exe: str, params: str = "") -> KeyMaps:
     """Read the key-map files of the MAME (or HBMAME) folder *folder*.
 
     ``cfg_directory``, ``ctrlr`` and ``ctrlrpath`` come from the folder's
-    ``mame.ini`` / ``hbmame.ini``; command-line options (RocketLauncher's
-    MAME module can pass ``-cfg_directory`` and ``-ctrlr``) aren't seen.
+    ``mame.ini`` / ``hbmame.ini``, or from *params*: a wheel's own MAME
+    parameters, which RocketLauncher's MAME module passes on the command
+    line (:func:`spindoctor.coin_start.wheel_mame_options`).
     """
-    ini = _mame_ini_values(folder, exe)
+    ini = _mame_options(folder, exe, params)
     ini_name = "hbmame.ini" if exe.lower().startswith("hbmame") else "mame.ini"
     cfg_label = ini.get("cfg_directory") or "cfg"
     cfg_dir = _mame_path(cfg_label, folder)
@@ -200,7 +202,9 @@ def read_key_maps(folder: Path, exe: str) -> KeyMaps:
 
     maps = KeyMaps(folder=folder, exe=exe, default=default, controller=controller,
                    controller_option=option, ini_name=ini_name, spares=spares,
-                   empty_games=empty_games)
+                   empty_games=empty_games,
+                   ctrlr_from=("the wheel's -ctrlr" if "ctrlr" in _mame_params(params)
+                               else f"{ini_name}'s ctrlr"))
     if default.unplaceable or any(s.unplaceable for s in spares):
         maps.version = exe_product_version(folder / exe)
     return maps

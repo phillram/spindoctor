@@ -715,12 +715,13 @@ def test_video_lengths_come_from_the_wheels_video_folder(tmp_path):
     assert tour.video_seconds("MAME", "bad|name") == 0 and tour.video_seconds("MAME", "") == 0
     _mp4(hs / "Media" / "MAME" / "Video" / "broken.mp4", 50_000)    # a damaged header: 14 hours
     assert tour.video_seconds("MAME", "broken") == 0
-    # HyperSpin plays .flv too: its length is in its onMetaData header. The .mp4 comes first.
+    # HyperSpin plays .flv too: its length is in its onMetaData header. With
+    # both, HyperSpin plays the .flv (test_hyperspin_flv_first.py).
     video = hs / "Media" / "MAME" / "Video"
     _flv(video / "galaga.flv", 52.53)
     assert tour.video_seconds("MAME", "galaga") == 52.5
     _flv(video / "pacman.flv", 99)
-    assert tour.video_seconds("MAME", "pacman") == 46.2
+    assert tour.video_seconds("MAME", "pacman") == 99
     (video / "digdug.flv").write_bytes(b"FLV" + b"\0" * 100)       # no onMetaData duration
     (video / "mappy.flv").write_bytes(b"FLV")
     assert tour.video_seconds("MAME", "digdug") == 0 == tour.video_seconds("MAME", "mappy")

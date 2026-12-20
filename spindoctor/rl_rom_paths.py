@@ -220,14 +220,16 @@ class _RomLookup:
         self._sources[key] = src
         return src
 
-    def rl_setting(self, system: str, section: str, key: str, default: str) -> str:
+    def rl_setting(self, system: str, section: str, key: str, default: str,
+                   file: str = "RocketLauncher") -> str:
         """A RocketLauncher.ini setting as RL's ``RIniLoadVar`` reads it: the
         system's own ``Settings/<System>/RocketLauncher.ini`` value unless it is
         missing or ``use_global``, then ``Global RocketLauncher.ini``, then
-        *default*.  *section* and *key* are lower-case."""
-        value = self._rl_ini(self.settings_dir / system / "RocketLauncher.ini").get(section, {}).get(key)
+        *default*.  *file* ``"Pause"`` reads ``Pause.ini`` and ``Global
+        Pause.ini`` the same way.  *section* and *key* are lower-case."""
+        value = self._rl_ini(self.settings_dir / system / f"{file}.ini").get(section, {}).get(key)
         if value is None or value.lower() == "use_global":
-            value = self._rl_ini(self.settings_dir / "Global RocketLauncher.ini").get(section, {}).get(key)
+            value = self._rl_ini(self.settings_dir / f"Global {file}.ini").get(section, {}).get(key)
         return default if value is None else value
 
     def _rl_ini(self, path: Path) -> dict[str, dict[str, str]]:

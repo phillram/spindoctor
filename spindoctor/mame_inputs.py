@@ -51,7 +51,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from .coin_start import _mame_cfg_root, _mame_ini_values, _mame_path, _mame_positive_tokens
+from .coin_start import _mame_cfg_root, _mame_options, _mame_path, _mame_positive_tokens
 
 PLUGIN_NAME = "spindoctor_inputs"
 
@@ -322,17 +322,18 @@ def parse_panel_keys(text: str, players: int = 0) -> Panel:
     return Panel(frozenset(codes), players or 2, "--panel-keys")
 
 
-def stick_keys(folder: Path, exe: str, players: int) -> tuple[set, str]:
+def stick_keys(folder: Path, exe: str, players: int, params: str = "") -> tuple[set, str]:
     """Single keys of players 1..*players*' sticks, as that MAME folder has them.
 
     The ``ctrlr`` file's ``default`` section, then ``default.cfg``'s, then
-    MAME's own keys; a direction a file names replaces MAME's.
+    MAME's own keys; a direction a file names replaces MAME's.  *params*: a
+    wheel's own MAME parameters (:func:`spindoctor.coin_start.wheel_mame_options`).
     """
     seqs: dict[str, str] = {}
     for player, keys in _BUILT_IN_STICKS.items():
         for direction, key in zip(_DIRECTIONS, keys):
             seqs[f"P{player}_JOYSTICK_{direction}"] = key
-    ini = _mame_ini_values(folder, exe)
+    ini = _mame_options(folder, exe, params)
     sources = []
     files = []
     ctrlr = ini.get("ctrlr", "")
@@ -374,7 +375,7 @@ def stick_keys(folder: Path, exe: str, players: int) -> tuple[set, str]:
 
 
 def panel_from_input_map(ledblinky_dir: str, folder: Path, exe: str,
-                         players: int = 0) -> Optional[Panel]:
+                         players: int = 0, params: str = "") -> Optional[Panel]:
     """LEDBlinky's input map (the buttons) plus the sticks' keys in *folder*; None without a map.
 
     The panel has as many players as the map's labels name (``P1B1``,
@@ -393,7 +394,7 @@ def panel_from_input_map(ledblinky_dir: str, folder: Path, exe: str,
         numbers = [int(m.group(1)) for label in mapped.values()
                    for m in [re.match(r"^P(\d+)", label, re.IGNORECASE)] if m]
         players = max(numbers) if numbers else 2
-    sticks, where = stick_keys(folder, exe, players)
+    sticks, where = stick_keys(folder, exe, players, params)
     return Panel(frozenset(codes | sticks), players,
                  f"{INPUT_MAP_NAME} (buttons) and {where} (sticks), players 1-{players}")
 
@@ -568,10 +569,14 @@ class MameRunner:
     Use as a context manager: the folder is made on entry and deleted on
     exit (unless *keep*).  *work_parent* is where that folder is made (the
     system's temp folder by default); it may not be inside MAME's folder.
+    *params*: a wheel's own MAME parameters
+    (:func:`spindoctor.coin_start.wheel_mame_options`): its cfg folder's
+    files are copied and its ctrlr file is passed.
     """
 
     def __init__(self, exe: Path, rompaths: Optional[list[str]] = None,
-                 work_parent: Optional[Path] = None, timeout: float = 60.0, keep: bool = False):
+                 work_parent: Optional[Path] = None, timeout: float = 60.0, keep: bool = False,
+                 params: str = ""):
         self.exe = Path(exe).resolve()
         self.folder = self.exe.parent
         self.extra_rompaths = list(rompaths or [])
@@ -579,7 +584,7 @@ class MameRunner:
         self.timeout = timeout
         self.keep = keep
         self.work: Optional[Path] = None
-        ini = _mame_ini_values(self.folder, self.exe.name)
+        ini = _mame_options(self.folder, self.exe.name, params)
         self.cfg_label = ini.get("cfg_directory") or "cfg"
         self.cfg_dir = _mame_path(self.cfg_label, self.folder)
         self.rompath = self._rompath(ini)
@@ -728,6 +733,7 @@ class MameGroup:
     emulators: list[str] = field(default_factory=list)
     games: dict[str, tuple[str, list[str]]] = field(default_factory=dict)  # lower -> (name, wheels)
     rompaths: list[str] = field(default_factory=list)
+    params: str = ""              # the wheels' own cfg folder / ctrlr file ("" = mame.ini's)
 
 
 def wheel_groups(config, wheels: Optional[list[str]] = None) -> list[MameGroup]:
@@ -737,6 +743,8 @@ def wheel_groups(config, wheels: Optional[list[str]] = None) -> list[MameGroup]:
     ``doctor``'s MAME checks do; MESS console wheels are skipped.  Each
     group's ROM folders are its wheels' ``Rom_Path`` (and the systems their
     ``Games.ini`` sends games to), as RocketLauncher's MAME module passes them.
+    Wheels the module gives their own ``-cfg_directory`` or ``-ctrlr`` get a
+    group of their own.
     """
     from .health import _mame_wheel_games
     from .rl_rom_paths import _RomLookup, _resolve_rom_path
@@ -744,13 +752,14 @@ def wheel_groups(config, wheels: Optional[list[str]] = None) -> list[MameGroup]:
     wanted = {w.lower() for w in wheels} if wheels else None
     rl = _RomLookup(Path(config.rocketlauncher_dir))
     out = []
-    for (folder, _exe), g in _mame_wheel_games(config).items():
+    for (folder, _exe, own), g in _mame_wheel_games(config).items():
         games = {k: (name, [w for w in on if wanted is None or w.lower() in wanted])
                  for k, (name, on) in g["games"].items()}
         games = {k: v for k, v in games.items() if v[1]}
         if not games:
             continue
-        group = MameGroup(exe=folder / g["exe"], emulators=list(g["emulators"]), games=games)
+        group = MameGroup(exe=folder / g["exe"], emulators=list(g["emulators"]), games=games,
+                          params=own)
         systems: list[str] = []
         for _, on in games.values():
             for wheel in on:
