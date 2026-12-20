@@ -69,6 +69,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - **GUI buttons no longer jump long pages to the bottom on first use after switching sidebar sections.** Focus events for a button's parent frames were mistakenly scrolling the whole page into view. Only the control that actually has focus is now revealed, preserving keyboard navigation without the jumps on Intro Video's Refresh, Custom Wheels' Sync, and other page controls.
+### Fixed
+
+- **Opening a second SpinDoctor window in the same program no longer multiplies the UI scale again.** Tk keeps one `tk scaling` for each display, shared by every window on the thread, and SpinDoctor read it back and multiplied it by the saved UI scale each time it opened. With a UI scale of 2 it doubled with every window: in the GUI tests, after about seven windows it reached 180 times the normal size, and drawing a 44,000-pixel window made Windows stop the tests with a "Tk_GetPixmap: Error from CreateDIBSection" box and a crash. The unscaled value is now remembered from the first window. Covered by `tests/test_gui.py`.
 
 ## [3.10.0] - 2026-12-17
 
