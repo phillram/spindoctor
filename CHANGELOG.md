@@ -72,6 +72,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - **Opening a second SpinDoctor window in the same program no longer multiplies the UI scale again.** Tk keeps one `tk scaling` for each display, shared by every window on the thread, and SpinDoctor read it back and multiplied it by the saved UI scale each time it opened. With a UI scale of 2 it doubled with every window: in the GUI tests, after about seven windows it reached 180 times the normal size, and drawing a 44,000-pixel window made Windows stop the tests with a "Tk_GetPixmap: Error from CreateDIBSection" box and a crash. The unscaled value is now remembered from the first window. Covered by `tests/test_gui.py`.
+### Fixed
+
+- **The Diagnostics page's "Preview HyperSpin XML" button now works.** It ran `spindoctor preview` without the `--output-dir` the command requires, so it always stopped at once with "Missing option '--output-dir'". It now asks for a folder (starting in the Setup page's output folder), renders every system's wheel preview there with `preview --all --output-dir <folder> --open` and opens the result; cancelling the folder box runs nothing. Covered by `tests/test_gui.py`.
 
 ## [3.10.0] - 2026-12-17
 
