@@ -3353,8 +3353,15 @@ def introvideo_group():
 
 @introvideo_group.command("list")
 def introvideo_list():
-    """List every intro video — enabled (in rotation) or disabled."""
-    from .introvideo import IntroVideoError, list_videos
+    """List every intro video — enabled (in rotation) or disabled — and whether HyperSpin can play it.
+
+    \b
+    HyperSpin plays an MP4 with H.264 video and AAC sound (or none), or an
+    FLV, told by the file's bytes, not its name: 'swap' never picks any
+    other. Also flags the intro in intro_video_target when HyperSpin can't
+    play it.
+    """
+    from .introvideo import CONVERT_COMMAND, PLAYABLE, IntroVideoError, list_videos, target_problem
 
     config = _cfg()
     try:
@@ -3365,19 +3372,36 @@ def introvideo_list():
 
     if not videos:
         console.print(f"[dim]No intro videos found in {config.intro_randomizer_dir}[/dim]")
-        return
+    else:
+        tbl = Table(title=f"Intro videos — {config.intro_randomizer_dir}", box=box.ROUNDED)
+        tbl.add_column("File", style="cyan")
+        tbl.add_column("Status")
+        tbl.add_column("Size", justify="right")
+        tbl.add_column("Plays in HyperSpin")
+        for v in videos:
+            status = "[green]enabled[/green]" if v.enabled else "[dim]disabled[/dim]"
+            size = f"{v.size_bytes / 1_048_576:.1f} MB" if v.size_bytes else "-"
+            plays = "[green]yes[/green]" if v.problem is None else f"[red]no[/red]: {escape(v.problem)}"
+            tbl.add_row(v.filename, status, size, plays)
+        console.print(tbl)
+        enabled_n = sum(1 for v in videos if v.enabled)
+        console.print(f"\n[dim]{len(videos)} video(s) — {enabled_n} enabled (in rotation)[/dim]")
+        bad = [v for v in videos if v.enabled and v.problem]
+        if bad:
+            console.print(
+                f"[yellow]{len(bad)} enabled video(s) HyperSpin can't play: swap never picks "
+                f"{'it' if len(bad) == 1 else 'them'}.[/yellow] It plays {PLAYABLE}. Convert one "
+                f"with\n  {CONVERT_COMMAND}\nor take it out of rotation: "
+                f'spindoctor introvideo remove "{escape(bad[0].filename)}" --apply'
+            )
 
-    tbl = Table(title=f"Intro videos — {config.intro_randomizer_dir}", box=box.ROUNDED)
-    tbl.add_column("File", style="cyan")
-    tbl.add_column("Status")
-    tbl.add_column("Size", justify="right")
-    for v in videos:
-        status = "[green]enabled[/green]" if v.enabled else "[dim]disabled[/dim]"
-        size = f"{v.size_bytes / 1_048_576:.1f} MB" if v.size_bytes else "-"
-        tbl.add_row(v.filename, status, size)
-    console.print(tbl)
-    enabled_n = sum(1 for v in videos if v.enabled)
-    console.print(f"\n[dim]{len(videos)} video(s) — {enabled_n} enabled (in rotation)[/dim]")
+    problem = target_problem(config) if config.intro_video_target else None
+    if problem:
+        console.print(
+            f"[red]The intro HyperSpin plays now, {escape(config.intro_video_target)}, is {escape(problem)}: "
+            f"HyperSpin can't play it, and may sit on a black screen until a key is pressed.[/red] "
+            f"Put one it can play there: spindoctor introvideo swap --apply"
+        )
 
 
 @introvideo_group.command("add")
@@ -3405,7 +3429,14 @@ def introvideo_add(sources, apply_changes):
             console.print(f"Would copy to [cyan]{result.dest}[/cyan]")
         else:
             console.print(f"[green]+[/green] {result.dest.name}")
+        if result.problem:
+            console.print(f"  [yellow]HyperSpin can't play it ({escape(result.problem)}): "
+                          "swap won't pick it.[/yellow]")
 
+    if any(r.problem and not r.already_present for r in results):
+        from .introvideo import CONVERT_COMMAND, PLAYABLE
+
+        console.print(f"[dim]HyperSpin plays {PLAYABLE}. Convert with: {CONVERT_COMMAND}[/dim]")
     if not apply_changes:
         console.print("[dim]Re-run with --apply to commit.[/dim]")
 
@@ -3489,12 +3520,14 @@ def introvideo_restore(filenames, apply_changes):
               help="Copy the picked video over intro_video_target. Without "
                    "this flag, only a preview pick is printed.")
 def introvideo_swap(apply_changes):
-    """Pick a random enabled video and copy it over intro_video_target.
+    """Pick a random enabled video HyperSpin can play and copy it over intro_video_target.
 
     \b
     A live scan + a fresh random pick every run — the same thing the
     Windows logon task (see 'install-autorun') runs automatically. Handy
-    for testing the swap by hand without waiting for a reboot.
+    for testing the swap by hand without waiting for a reboot. Videos
+    HyperSpin can't play (anything but an MP4 with H.264 video and AAC
+    sound, or an FLV, told by the file's bytes) are skipped and named.
     """
     from .introvideo import IntroVideoError, swap_video
 
@@ -3505,8 +3538,15 @@ def introvideo_swap(apply_changes):
         err_console.print(f"[red]{exc}[/red]")
         sys.exit(1)
 
+    for name, problem in result.skipped:
+        console.print(f"[yellow]Skipped[/yellow] {escape(name)}: HyperSpin can't play it ({escape(problem)})")
     if result.picked is None:
-        console.print("[yellow]No videos in the pool — nothing to swap.[/yellow]")
+        if result.skipped:
+            console.print(f"[yellow]No video in the pool that HyperSpin can play — nothing "
+                          f"swapped; {escape(result.target.name)} is left as it is.[/yellow] "
+                          "Run 'spindoctor introvideo list' for the fix.")
+        else:
+            console.print("[yellow]No videos in the pool — nothing to swap.[/yellow]")
         return
 
     verb = "Would copy" if not apply_changes else "[green]✓[/green] Copied"

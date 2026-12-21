@@ -309,7 +309,10 @@ spindoctor introvideo install-autorun
 ```
 
 Repeat modifying commands with `--apply`. Remove/restore retires/re-enables
-pool files without permanent deletion. Swap overwrites the configured target.
+pool files without permanent deletion. Swap overwrites the configured target
+with a copy, and picks only videos HyperSpin can play: an FLV, or an MP4 with
+H.264 video and AAC sound, judged by the file's contents, not its name. `list`
+shows why it skips any other, such as an MKV renamed `.mp4`.
 Logon autorun and wheel refresh are separate scheduled tasks; re-register both
 after moving/upgrading the EXE. Do not swap while HyperSpin is reading the intro.
 

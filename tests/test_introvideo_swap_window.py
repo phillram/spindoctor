@@ -18,6 +18,7 @@ import pytest
 from spindoctor import health
 from spindoctor import introvideo as iv
 from spindoctor.config import Config
+from tests.test_videoflags import MAIN, _trak, _video_entry, flv
 
 
 def _box(kind: bytes, payload: bytes, large: bool = False) -> bytes:
@@ -36,10 +37,11 @@ def _mvhd(seconds: float, version: int = 0, timescale: int = 600, duration=None)
 
 
 def _mp4(path, seconds, *, version=0, moov_first=False, large_mdat=False, timescale=600, duration=None):
-    """A minimal MP4: ftyp, mdat and a moov holding only the movie header."""
+    """A minimal MP4 HyperSpin plays: ftyp, mdat and a moov holding the
+    movie header and an H.264 video track."""
     ftyp = _box(b"ftyp", b"isom\0\0\x02\0isomiso2mp41")
     mdat = _box(b"mdat", b"\0" * 4096, large=large_mdat)
-    moov = _box(b"moov", _mvhd(seconds, version, timescale, duration) + _box(b"trak", b"\0" * 32))
+    moov = _box(b"moov", _mvhd(seconds, version, timescale, duration) + _trak(_video_entry(MAIN), b"vide"))
     path.write_bytes(ftyp + (moov + mdat if moov_first else mdat + moov))
     return path
 
@@ -181,7 +183,10 @@ def test_doctor_warns_about_a_clip_too_long_to_wait_out(pool):
 def test_doctor_notes_clips_whose_length_it_cant_read(pool):
     cfg, pool_dir, _target = pool
     _mp4(pool_dir / "a.mp4", 35.0)
-    (pool_dir / "old.avi").write_bytes(b"RIFF....AVI ")
+    (pool_dir / "old.flv").write_bytes(flv(MAIN))
+    # The swap never picks an AVI, so it never has to wait one out.
+    (pool_dir / "older.avi").write_bytes(b"RIFF....AVI ")
     child = _child(health.check_intro_video(cfg), "clip length (unread)")
     assert child.status == health.Status.INFO
-    assert "old.avi" in child.detail and "--delay-minutes" in child.fix
+    assert "old.flv" in child.detail and "--delay-minutes" in child.fix
+    assert "older.avi" not in child.detail

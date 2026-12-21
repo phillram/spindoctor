@@ -8951,7 +8951,10 @@ def check_intro_video(config: Config) -> Check:
     boot video stopped changing: an empty pool (``introvideo swap`` is a silent
     no-op by design), a target whose folder no longer exists, and a logon
     auto-run task that's registered but stale (points at an old install after a
-    portable upgrade — re-running ``install-autorun`` fixes it in place).
+    portable upgrade — re-running ``install-autorun`` fixes it in place). Also
+    videos in rotation HyperSpin can't play (the swap skips them), and a target
+    it can't play, which leaves HyperSpin on a black screen at start-up until a
+    key is pressed (``introvideo.intro_problem``; headers only).
     """
     if not config.intro_randomizer_dir and not config.intro_video_target:
         return Check(name="Intro video", status=Status.INFO,
@@ -8968,29 +8971,58 @@ def check_intro_video(config: Config) -> Check:
                 fix="spindoctor config set intro_randomizer_dir <path>",
             ))
         else:
-            from .introvideo import list_videos
+            from .introvideo import CONVERT_COMMAND, list_videos
             enabled = [v for v in list_videos(config) if v.enabled]
+            playable = [v for v in enabled if v.problem is None]
+            bad = [v for v in enabled if v.problem]
+            convert = f"convert to MP4 (H.264 video, AAC sound): {CONVERT_COMMAND}"
             if not enabled:
                 parent.children.append(Check(
                     name="pool", status=Status.WARN,
                     detail="pool is empty — introvideo swap is a silent no-op",
                     fix="spindoctor introvideo add <video-file>",
                 ))
+            elif not playable:
+                parent.children.append(Check(
+                    name="pool", status=Status.WARN,
+                    detail=(f"none of the {len(enabled)} video(s) in rotation can play in HyperSpin — "
+                            "introvideo swap picks nothing and leaves the target as it is"),
+                    fix=convert,
+                ))
             else:
                 parent.children.append(Check(
                     name="pool", status=Status.OK,
-                    detail=f"{len(enabled)} video(s) in rotation",
+                    detail=f"{len(playable)} video(s) in rotation",
                 ))
                 parent.children.extend(_intro_clip_length_checks(config))
+            if bad:
+                shown = "; ".join(f"{v.filename} ({v.problem})" for v in bad[:3])
+                more = f"; and {len(bad) - 3} more" if len(bad) > 3 else ""
+                parent.children.append(Check(
+                    name="can't play", status=Status.WARN,
+                    detail=(f"{len(bad)} video(s) in rotation HyperSpin can't play, so the swap "
+                            f"skips {'it' if len(bad) == 1 else 'them'}: {shown}{more}"),
+                    fix=f'{convert}, or take it out of rotation: spindoctor introvideo remove "{bad[0].filename}" --apply',
+                ))
 
     if config.intro_video_target:
-        target_parent = Path(config.intro_video_target).parent
-        if not target_parent.exists():
+        target = Path(config.intro_video_target)
+        if not target.parent.exists():
             parent.children.append(Check(
                 name="target", status=Status.WARN,
-                detail=f"target folder does not exist: {target_parent}",
+                detail=f"target folder does not exist: {target.parent}",
                 fix="spindoctor config set intro_video_target <path>",
             ))
+        else:
+            from .introvideo import target_problem
+            problem = target_problem(config)
+            if problem:
+                parent.children.append(Check(
+                    name="target", status=Status.WARN,
+                    detail=(f"{target.name} is {problem}: HyperSpin can't play it, and may sit on a "
+                            "black screen until a key is pressed"),
+                    fix="spindoctor introvideo swap --apply",
+                ))
 
     # Logon auto-run task staleness (Windows-only; skip elsewhere silently).
     try:
