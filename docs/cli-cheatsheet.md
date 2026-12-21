@@ -110,6 +110,7 @@ spindoctor toolkit hyperspin-4gb --apply
 spindoctor install-tools --tool hyperspin-watchdog --apply
 spindoctor toolkit hyperspin-watchdog --self-test
 spindoctor introvideo list
+spindoctor introvideo convert
 spindoctor introvideo swap
 ```
 

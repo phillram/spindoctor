@@ -1128,6 +1128,8 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "introvideo restore <FILENAME> --apply",
     "introvideo swap",
     "introvideo swap --apply",
+    "introvideo convert",
+    "introvideo convert --apply",
     "introvideo install-autorun",
     "introvideo install-autorun --apply",
     "introvideo uninstall-autorun",
@@ -15165,7 +15167,7 @@ class _SpinDoctorGUI:
         tree_frame.columnconfigure(0, weight=1)
         tree_frame.rowconfigure(0, weight=1)
 
-        columns = ("status", "size")
+        columns = ("status", "size", "plays")
         tree = self.ttk.Treeview(
             tree_frame, columns=columns, show="tree headings", height=12,
             selectmode="extended",
@@ -15173,9 +15175,11 @@ class _SpinDoctorGUI:
         tree.heading("#0", text="File")
         tree.heading("status", text="Status")
         tree.heading("size", text="Size")
+        tree.heading("plays", text="Plays in HyperSpin")
         tree.column("#0", width=self._px(380))
         tree.column("status", width=self._px(100), anchor="center")
         tree.column("size", width=self._px(90), anchor="e")
+        tree.column("plays", width=self._px(320))
         tscroll = self._vertical_scrollbar(tree_frame, tree)
         tree.grid(row=0, column=0, sticky="nsew")
         tscroll.grid(row=0, column=1, sticky="ns")
@@ -15202,6 +15206,10 @@ class _SpinDoctorGUI:
         self.ttk.Button(
             btn_row, text="Swap now",
             command=self._introvideo_swap,
+        ).pack(side="left", padx=(6, 0))
+        self.ttk.Button(
+            btn_row, text="Convert unplayable",
+            command=self._introvideo_convert,
         ).pack(side="left", padx=(6, 0))
 
         # ── Auto-run on Windows login ─────────────────────────────────────
@@ -15363,7 +15371,8 @@ class _SpinDoctorGUI:
         for v in videos:
             status = "enabled" if v.enabled else "disabled"
             size = f"{v.size_bytes / 1_048_576:.1f} MB" if v.size_bytes else "-"
-            tree.insert("", "end", text=v.filename, values=(status, size))
+            plays = "yes" if v.problem is None else f"no: {v.problem}"
+            tree.insert("", "end", text=v.filename, values=(status, size, plays))
 
     def _refresh_introvideo_autorun_status(self, *, op_failed: bool = False) -> None:
         # op_failed=True is passed after a failed Enable auto-run (e.g. access
@@ -15478,6 +15487,18 @@ class _SpinDoctorGUI:
         if self._global_apply_var.get():
             args.append("--apply")
         self._run_cli("spindoctor", args)
+
+    def _introvideo_convert(self) -> None:
+        """Convert the enabled videos HyperSpin can't play (the list's
+        "Plays in HyperSpin" column) into MP4s it plays; with Apply off,
+        only print what would be done."""
+        args = ["introvideo", "convert"]
+        if self._global_apply_var.get():
+            args.append("--apply")
+        self._run_cli(
+            "spindoctor", args,
+            on_complete=lambda _rc: self._refresh_introvideo_list(),
+        )
 
     def _parse_introvideo_delay_minutes(self) -> Optional[int]:
         return self._parse_autorun_delay(self._introvideo_autorun_delay_var)
