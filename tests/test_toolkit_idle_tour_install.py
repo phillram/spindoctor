@@ -621,7 +621,7 @@ def test_gui_passes_apply_for_the_idle_tour_when_apply_is_ticked(monkeypatch):
         assert ran[-1] == ["install-tools", "--tool", "refresh-all", "--add-to-system", "Toolkit"]
         app._tools_pick_vars["refresh-all"].set(False)
         app._run_install_tools_into_wheel()
-        assert len(ran) == 4 and "starts with HyperSpin" in prompts[-1]
+        assert len(ran) == 4 and "start with HyperSpin, not from a wheel" in prompts[-1]
     finally:
         app.root.destroy()
 
