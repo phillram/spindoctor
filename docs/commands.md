@@ -310,10 +310,10 @@ Options: `--help`.
 
 - `introvideo add SOURCES`: Add one or more videos to the intro pool. Options: `--apply`, `--help`.
 - `introvideo install-autorun`: Register a Windows logon task that runs 'swap --apply' automatically. Options: `--delay-minutes`, `--apply`, `--help`.
-- `introvideo list`: List every intro video — enabled (in rotation) or disabled. Options: `--help`.
+- `introvideo list`: List every intro video — enabled (in rotation) or disabled — and whether HyperSpin can play it. Options: `--help`.
 - `introvideo remove FILENAMES`: Take one or more videos out of rotation (moved to Disabled\, never deleted). Options: `--apply`, `--help`.
 - `introvideo restore FILENAMES`: Put one or more disabled videos back into rotation. Options: `--apply`, `--help`.
-- `introvideo swap`: Pick a random enabled video and copy it over intro_video_target. Options: `--apply`, `--help`.
+- `introvideo swap`: Pick a random enabled video HyperSpin can play and copy it over intro_video_target. Options: `--apply`, `--help`.
 - `introvideo uninstall-autorun`: Remove the Windows logon task registered by 'install-autorun'. Options: `--apply`, `--help`.
 
 ## `launchbox-db`

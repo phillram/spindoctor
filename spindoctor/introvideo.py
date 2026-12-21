@@ -13,6 +13,17 @@ root, a uniform random pick, and a copy over ``config.intro_video_target``
 (the file HyperSpin itself reads, e.g. ``Intro.mp4``). It's re-randomized
 on every call — no persisted order to shuffle or go stale.
 
+The copy is byte for byte, so the swap picks only videos HyperSpin 1.5's
+Flash player can play: an MP4 (MP4 / M4V / MOV) with H.264 video and AAC
+sound or none, or an FLV, judged by the file's bytes, not its name
+(:func:`intro_problem`). On a real cabinet ``Intro.mp4`` was a copy of an
+``.mkv`` from the pool, and HyperSpin sat on a black screen, logging
+"Playing intro video", until a key was pressed. ``list`` and ``doctor``
+say why a video is skipped, and flag a target HyperSpin can't play.
+Converting is left to the cabinet's owner, once: the swap runs unattended
+at every logon, needs no ffmpeg, and a re-encode there would take minutes
+while HyperSpin starts.
+
 ``install_autorun``/``uninstall_autorun`` register (or remove) a Windows
 Task Scheduler logon task that runs ``spindoctor introvideo swap --apply``
 automatically, via :mod:`spindoctor.autostart` — the same ``schtasks.exe``
@@ -39,7 +50,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from . import autostart
+from . import autostart, videoflags
 from .config import Config
 
 DISABLED_SUBFOLDER = "Disabled"
@@ -88,6 +99,9 @@ class VideoStatus:
     filename: str
     enabled: bool  # True = pool root ("in rotation"), False = Disabled\
     size_bytes: int
+    #: Why HyperSpin can't play it (:func:`intro_problem`); None when it can.
+    #: The swap never picks a video with a problem.
+    problem: Optional[str] = None
 
 
 @dataclass
@@ -95,6 +109,7 @@ class AddResult:
     dest: Path
     copied: bool
     already_present: bool
+    problem: Optional[str] = None  # why HyperSpin can't play the source, if it can't
 
 
 @dataclass
@@ -113,9 +128,11 @@ class RestoreResult:
 
 @dataclass
 class SwapResult:
-    picked: Optional[str]  # None iff the pool is empty
+    picked: Optional[str]  # None iff no enabled video HyperSpin can play
     target: Path
-    pool_size: int
+    pool_size: int         # the enabled videos HyperSpin can play, picked from
+    #: Enabled videos left out because HyperSpin can't play them: (name, why).
+    skipped: "list[tuple[str, str]]" = field(default_factory=list)
 
 
 @dataclass
@@ -450,6 +467,101 @@ def _flv_frame_size(path: Path) -> "Optional[tuple[int, int]]":
     return size[0], size[1]
 
 
+# ── what HyperSpin can play ───────────────────────────────────────────────────
+
+#: What HyperSpin 1.5's Flash player plays, for messages.
+PLAYABLE = "an MP4 with H.264 video and AAC sound (or none), or an FLV"
+
+#: An ffmpeg command line that makes such an MP4 from any video.
+CONVERT_COMMAND = ('ffmpeg -i "<video>" -c:v libx264 -pix_fmt yuv420p -c:a aac -b:a 128k '
+                   '-movflags +faststart "<name>.mp4"')
+
+#: Other containers, told by their first bytes: (test, what to call one).
+_OTHER_CONTAINERS = (
+    (lambda h: h[:4] == b"\x1aE\xdf\xa3" and b"webm" in h[:64], "a WebM file"),
+    (lambda h: h[:4] == b"\x1aE\xdf\xa3", "an MKV (Matroska) file"),
+    (lambda h: h[:4] == b"RIFF" and h[8:12] == b"AVI ", "an AVI file"),
+    (lambda h: h[:16] == bytes.fromhex("3026b2758e66cf11a6d900aa0062ce6c"), "a WMV (ASF) file"),
+    (lambda h: h[:4] == b"\x00\x00\x01\xba", "an MPEG program stream (MPG)"),
+    (lambda h: h[:1] == b"G" and h[188:189] == b"G", "an MPEG transport stream (TS)"),
+    (lambda h: h[:4] == b"OggS", "an Ogg file"),
+)
+#: First boxes of an MP4 / M4V / MOV (QuickTime may start with any of these).
+_ISO_FIRST_BOXES = frozenset({b"ftyp", b"moov", b"mdat", b"free", b"skip", b"wide", b"pnot", b"uuid"})
+
+
+def intro_problem(path: Path) -> Optional[str]:
+    """Why HyperSpin can't play *path* as its intro, or None when it can.
+
+    HyperSpin 1.5 plays its intro with its built-in Flash player, which
+    plays an FLV, or an MP4 / M4V / MOV with H.264 video and AAC sound (or
+    none). The swap copies the file over the target byte for byte, so what
+    counts is what the file is, not its name: an MKV named ``.mp4`` is
+    found by its first bytes. An H.264 header that sets ``constraint_set5``
+    is a problem too: HyperSpin shows that picture black
+    (:mod:`spindoctor.videoflags`). Reads a few header bytes; no ffprobe.
+    Raises OSError when the file can't be read.
+    """
+    with open(path, "rb") as fh:
+        end = os.fstat(fh.fileno()).st_size
+        head = fh.read(256)
+        if not head:
+            return "an empty file"
+        if head[:3] == b"FLV":
+            if (videoflags.compat_in(fh, end, flv=True) or 0) & videoflags.SET5:
+                return "an FLV whose H.264 header sets constraint_set5 (shown black)"
+            return None
+        if head[4:8] in _ISO_FIRST_BOXES:
+            return _mp4_problem(fh, end)
+    # A name that says MP4 or FLV is said to lie: "an MKV (Matroska) file named .mp4".
+    suffix = Path(path).suffix
+    named = f" named {suffix}" if suffix.lower() in videoflags.EXTENSIONS else ""
+    for test, what in _OTHER_CONTAINERS:
+        if test(head):
+            return what + named
+    return f"neither an MP4 nor an FLV{named}"
+
+
+def _mp4_problem(fh, end: int) -> Optional[str]:
+    codecs = videoflags.mp4_codecs(fh, end)
+    if codecs is None:
+        return "an MP4 with no movie header (moov box): cut short?"
+    picture, sound = codecs
+    if picture is None:
+        return "an MP4 with no video track"
+    if picture != videoflags.H264:
+        return f"an MP4 with {picture} video, not H.264" if picture else "an MP4 whose video codec can't be read"
+    if sound == "":
+        return "an MP4 whose sound codec can't be read"
+    if sound is not None and sound != videoflags.AAC:
+        return f"an MP4 with {sound} sound, not AAC"
+    if (videoflags.compat_in(fh, end, flv=False) or 0) & videoflags.SET5:
+        return "an MP4 whose H.264 header sets constraint_set5 (shown black)"
+    return None
+
+
+def _pool_problem(path: Path) -> Optional[str]:
+    """:func:`intro_problem` for a pool video; one that can't be read can't
+    be copied either."""
+    try:
+        return intro_problem(path)
+    except OSError as exc:
+        return f"can't be read ({exc.strerror or exc})"
+
+
+def target_problem(config: Config) -> Optional[str]:
+    """Why HyperSpin can't play the intro in ``intro_video_target`` now, or
+    None: it can, the target isn't there, or it can't be read (HyperSpin
+    holds it open while it plays)."""
+    target = _target_file(config)
+    if not target.is_file():
+        return None
+    try:
+        return intro_problem(target)
+    except OSError:
+        return None
+
+
 def swap_retry_attempts(target: Path, pool: Optional[Path] = None) -> int:
     """How many times :func:`swap_video` tries the copy before giving up.
 
@@ -485,10 +597,13 @@ class ClipLengths:
 
 
 def pool_clip_lengths(config: Config) -> ClipLengths:
-    """Read the length of every enabled pool video (headers only)."""
+    """Read the length of every enabled pool video the swap can pick
+    (headers only): one HyperSpin can't play is never the one playing."""
     pool = _pool_dir(config)
     out = ClipLengths()
     for name in sorted(_list_dir_videos(pool), key=str.lower):
+        if _pool_problem(pool / name) is not None:
+            continue
         seconds = video_duration_seconds(pool / name)
         if seconds is None:
             out.unreadable.append(name)
@@ -503,12 +618,14 @@ def pool_clip_lengths(config: Config) -> ClipLengths:
 # ── pool management ──────────────────────────────────────────────────────────
 
 def list_videos(config: Config) -> "list[VideoStatus]":
-    """Every enabled (pool root) and disabled (``Disabled\\``) video, sorted by name."""
+    """Every enabled (pool root) and disabled (``Disabled\\``) video, sorted
+    by name, each with why HyperSpin can't play it, if it can't."""
     pool = _pool_dir(config)
-    enabled = _list_dir_videos(pool)
-    disabled = _list_dir_videos(_disabled_dir(pool))
-    out = [VideoStatus(filename=n, enabled=True, size_bytes=s) for n, s in enabled.items()]
-    out += [VideoStatus(filename=n, enabled=False, size_bytes=s) for n, s in disabled.items()]
+    out = []
+    for folder, enabled in ((pool, True), (_disabled_dir(pool), False)):
+        for name, size in _list_dir_videos(folder).items():
+            out.append(VideoStatus(filename=name, enabled=enabled, size_bytes=size,
+                                   problem=_pool_problem(folder / name)))
     out.sort(key=lambda v: v.filename.lower())
     return out
 
@@ -541,7 +658,8 @@ def add_videos(
                 copied = True
         else:
             copied = not already_present
-        results.append(AddResult(dest=dest, copied=copied, already_present=already_present))
+        results.append(AddResult(dest=dest, copied=copied, already_present=already_present,
+                                 problem=_pool_problem(source)))
     return results
 
 
@@ -611,13 +729,17 @@ def restore_video(config: Config, filename: str, *, apply: bool = False) -> Rest
 def swap_video(
     config: Config, *, apply: bool = False, rng: "Optional[random.Random]" = None,
 ) -> SwapResult:
-    """Pick a random enabled video and copy it over ``intro_video_target``.
+    """Pick a random enabled video HyperSpin can play and copy it over
+    ``intro_video_target``.
 
     A live directory scan every call — no persisted order, nothing to go
-    stale. An empty pool is a clean no-op (never raises): this is the
-    function the unattended logon task calls, and it must run reliably
-    unattended. *rng* lets callers (tests) pass a seeded ``random.Random``
-    instead of the module-level RNG.
+    stale. Videos HyperSpin can't play (:func:`intro_problem`: an MKV,
+    whatever its name, HEVC video, MP3 sound …) are never picked; they
+    come back in :attr:`SwapResult.skipped`. An empty pool, or one with
+    nothing HyperSpin can play, is a clean no-op (never raises), leaving
+    the target as it is: this is the function the unattended logon task
+    calls, and it must run reliably unattended. *rng* lets callers (tests)
+    pass a seeded ``random.Random`` instead of the module-level RNG.
 
     The copy is retried, :data:`SWAP_RETRY_DELAY_SECONDS` apart, while the
     target file is locked — expected at boot, since HyperSpin itself may
@@ -632,9 +754,16 @@ def swap_video(
     """
     pool = _pool_dir(config)
     target = _target_file(config)
-    candidates = sorted(_list_dir_videos(pool).keys())
+    candidates: "list[str]" = []
+    skipped: "list[tuple[str, str]]" = []
+    for name in sorted(_list_dir_videos(pool).keys()):
+        problem = _pool_problem(pool / name)
+        if problem is None:
+            candidates.append(name)
+        else:
+            skipped.append((name, problem))
     if not candidates:
-        return SwapResult(picked=None, target=target, pool_size=0)
+        return SwapResult(picked=None, target=target, pool_size=0, skipped=skipped)
     picker = rng if rng is not None else random
     picked = picker.choice(candidates)
     if apply:
@@ -655,7 +784,7 @@ def swap_video(
                 f"{attempts} attempts, {SWAP_RETRY_DELAY_SECONDS}s "
                 f"apart — still in use? ({last_exc})"
             ) from last_exc
-    return SwapResult(picked=picked, target=target, pool_size=len(candidates))
+    return SwapResult(picked=picked, target=target, pool_size=len(candidates), skipped=skipped)
 
 
 # ── Windows logon auto-run ───────────────────────────────────────────────────

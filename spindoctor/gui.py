@@ -15145,7 +15145,7 @@ class _SpinDoctorGUI:
         tree_frame.columnconfigure(0, weight=1)
         tree_frame.rowconfigure(0, weight=1)
 
-        columns = ("status", "size")
+        columns = ("status", "size", "plays")
         tree = self.ttk.Treeview(
             tree_frame, columns=columns, show="tree headings", height=12,
             selectmode="extended",
@@ -15153,9 +15153,11 @@ class _SpinDoctorGUI:
         tree.heading("#0", text="File")
         tree.heading("status", text="Status")
         tree.heading("size", text="Size")
+        tree.heading("plays", text="Plays in HyperSpin")
         tree.column("#0", width=self._px(380))
         tree.column("status", width=self._px(100), anchor="center")
         tree.column("size", width=self._px(90), anchor="e")
+        tree.column("plays", width=self._px(320))
         tscroll = self._vertical_scrollbar(tree_frame, tree)
         tree.grid(row=0, column=0, sticky="nsew")
         tscroll.grid(row=0, column=1, sticky="ns")
@@ -15343,7 +15345,8 @@ class _SpinDoctorGUI:
         for v in videos:
             status = "enabled" if v.enabled else "disabled"
             size = f"{v.size_bytes / 1_048_576:.1f} MB" if v.size_bytes else "-"
-            tree.insert("", "end", text=v.filename, values=(status, size))
+            plays = "yes" if v.problem is None else f"no: {v.problem}"
+            tree.insert("", "end", text=v.filename, values=(status, size, plays))
 
     def _refresh_introvideo_autorun_status(self, *, op_failed: bool = False) -> None:
         # op_failed=True is passed after a failed Enable auto-run (e.g. access

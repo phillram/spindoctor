@@ -451,6 +451,16 @@ If logon swap fails, test `introvideo swap` manually (preview, then Apply),
 check the task's stored EXE path and regenerate autorun after moves/upgrades.
 Task registration is Windows-only and separate from startup wheel refresh.
 
+- **Black screen at start-up until a key is pressed:** HyperSpin is stuck on an
+  intro it can't play; its log ends at "Playing intro video". HyperSpin plays an
+  FLV, or an MP4 with H.264 video and AAC sound. The swap copies the file as it
+  is, so an MKV renamed `.mp4` is still an MKV. `introvideo list` (or `doctor`)
+  names each video HyperSpin can't play and why, and says when `Intro.mp4` is
+  one. The swap skips those videos; `introvideo swap --apply` puts one it can
+  play in place now. Convert a skipped one with
+  `ffmpeg -i "<video>" -c:v libx264 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart "<name>.mp4"`,
+  or take it out of rotation with `introvideo remove`.
+
 A console's own start-up logo (Game Boy, PlayStation, GameCube) is the emulator's
 setting, not HyperSpin's. `boot-intros list` shows it for each emulator. If it is
 on but no logo plays, the boot ROM or BIOS isn't where the emulator looks (the
