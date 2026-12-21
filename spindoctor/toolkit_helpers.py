@@ -3,8 +3,8 @@
 A helper is a ``.bat`` file that runs one SpinDoctor command through the
 install that wrote it.  `install-tools --tool <name>` writes the ones picked,
 for HyperSpin's Tools menu or, with ``--add-to-system``, as entries on a
-maintenance wheel such as Toolkit (the Idle Tour instead starts with
-HyperSpin, from its Startup Script); `uninstall-tools --tool <name>` removes
+maintenance wheel such as Toolkit (the Idle Tour and the HyperSpin Watchdog
+instead start with HyperSpin, from its Startup Script); `uninstall-tools --tool <name>` removes
 them; the GUI shows the same list as a checklist and `doctor` checks the
 files.  Nothing here touches the disk.
 """
@@ -104,6 +104,20 @@ def _idle_tour() -> str:
     )
 
 
+def _hyperspin_watchdog() -> str:
+    """Runs ``spindoctor toolkit hyperspin-watchdog`` until HyperSpin closes;
+    straight from the hidden console, like :func:`_idle_tour`."""
+    return (
+        "@echo off\r\n"
+        "REM HyperSpin Watchdog: started with HyperSpin by its Startup Script; restarts\r\n"
+        "REM HyperSpin at a quiet moment before its memory runs out (white screen, grey \"!\").\r\n"
+        "REM Settings: HyperSpin Watchdog settings.ini in this folder.\r\n"
+        f'{tool_command_text("spindoctor")} toolkit hyperspin-watchdog '
+        '--settings "%~dp0HyperSpin Watchdog settings.ini"\r\n'
+        "exit\r\n"
+    )
+
+
 #: Every helper, in the order lists show them.
 HELPERS: tuple = (
     Helper("Refresh Favorites", "rebuild the Favorites wheel",
@@ -134,6 +148,9 @@ HELPERS: tuple = (
     Helper("Idle Tour", "while HyperSpin's idle mode runs, open random consoles and go back to the "
                         "main menu (starts with HyperSpin)",
            _idle_tour, startup=True),
+    Helper("HyperSpin Watchdog", "restart HyperSpin at a quiet moment before its memory runs out "
+                                 "(starts with HyperSpin)",
+           _hyperspin_watchdog, startup=True),
 )
 
 #: The helpers that can be wheel entries (and have wheel art), and the ones

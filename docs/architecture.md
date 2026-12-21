@@ -21,7 +21,7 @@ Pip console scripts and source wrappers call the same implementations.
 | Backup/move/recovery | `backup`, `migrate`, `cleanup`, `_undo` |
 | Game-launch tests | `gametest`, related `gametest_*` modules, Win32 capture/process helpers |
 | Hardware/frontend | `ledblinky*`, `lightgun`, `rl_user_functions`, `introvideo`, `autostart` |
-| Cabinet helpers | `toolkit_helpers`, `cabinet_power`, `toolkit_screen`, `display_mode`, `button_lights`, `idle_tour`, `startup_script` |
+| Cabinet helpers | `toolkit_helpers`, `cabinet_power`, `toolkit_screen`, `display_mode`, `button_lights`, `idle_tour`, `hyperspin_watchdog`, `startup_script` |
 | Themes/animations | `themes`, `preview`, `lwax`, `lwax_patterns`, `lwax_cute`, `lwax_flash` |
 
 `_utils` supplies filesystem primitives; `_text` handles legacy editable text;

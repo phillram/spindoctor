@@ -924,7 +924,9 @@ shared SpinDoctor EXE when other workers may still be active.
 The common Startup Script is 32-bit; a batch needing 64-bit PowerShell may need
 `%SystemRoot%/Sysnative/WindowsPowerShell/v1.0/powershell.exe` when called by it.
 DS4Windows should normally start once at Windows login and survive frontend
-exit. Idle tour instead starts with HyperSpin and stops itself.
+exit. Idle tour and the HyperSpin watchdog instead start with HyperSpin and
+stop themselves.
 
-See [helpers](standalone-tools.md), [idle tour](idle-tour.md) and
+See [helpers](standalone-tools.md), [idle tour](idle-tour.md),
+[HyperSpin watchdog](hyperspin-watchdog.md) and
 [troubleshooting](troubleshooting.md).
