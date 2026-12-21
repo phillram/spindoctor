@@ -76,6 +76,7 @@ SpinDoctor's bytes.
 | `reset-button-lights` | Clear PAC-LED64 onboard flash speeds |
 | `set-windows-resolution` | Restore primary display to HyperSpin's configured resolution |
 | `idle-tour` | Start alongside HyperSpin, not from a wheel/menu |
+| `hyperspin-watchdog` | Start alongside HyperSpin; restart it before its memory runs out ([details](hyperspin-watchdog.md)) |
 
 Toolkit power/display/LED actions run **immediately**, not behind `--apply`.
 Shutdown/restart force-close Windows applications after the countdown; save work.
@@ -97,8 +98,9 @@ quietly instead of showing "Windows cannot find". To move them to another copy
 that still exists, re-enable them. `doctor` flags missing helper executables.
 Installing the app alone schedules nothing.
 
-The [idle tour](idle-tour.md) instead joins HyperSpin's Startup Script list;
-it exits when HyperSpin closes and must not have a broad EXE-kill Exit entry.
+The [idle tour](idle-tour.md) and the [HyperSpin watchdog](hyperspin-watchdog.md)
+instead join HyperSpin's Startup Script list; they exit when HyperSpin closes
+and must not have a broad EXE-kill Exit entry.
 
 ## Tools audit
 

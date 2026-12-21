@@ -416,6 +416,15 @@ not an always-running SpinDoctor service.
   inspect its log before repeating. This affects open Explorer windows.
 - **Wrong resolution after a game:** the resolution helper reads HyperSpin's
   configured dimensions and makes a live persistent primary-display change.
+- **White screen with a grey circle and a white "!" after hours of idle mode:**
+  HyperSpin's Flash player ran out of memory. HyperSpin is 32-bit, so it gets
+  2 GB. Only restarting HyperSpin frees that memory. `toolkit hyperspin-4gb --apply`
+  raises the limit to 4 GB, and the
+  [HyperSpin watchdog](hyperspin-watchdog.md) restarts HyperSpin at a quiet
+  moment before the limit is reached.
+- **Black screen at start-up until a key is pressed:** HyperSpin is stuck on an
+  intro video it can't play. It plays `.mp4` and `.flv`. The watchdog logs
+  "hasn't reached a wheel" when this happens.
 - **Tour never changes consoles:** run `doctor` and
   `toolkit idle-tour --self-test`; confirm multi mode, idle mode, LEDBlinky log
   calls, contiguous startup entries, focus and skip/pause rules.

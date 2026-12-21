@@ -9,8 +9,9 @@ shown as ``Program_To_Run_MaxMinHide_N``) for N = 1, 2, … up to the first
 number that is missing; anything after a gap never starts.  Its ``[Exit]``
 section has its own numbered keys, which nothing here touches.
 
-`install-tools --tool idle-tour --apply` adds the idle tour to that list and
-`uninstall-tools` takes it out again; `doctor` reads it.  Edits keep every
+`install-tools --tool idle-tour --apply` adds the idle tour to that list (and
+``--tool hyperspin-watchdog`` the memory watchdog) and `uninstall-tools`
+takes it out again; `doctor` reads it.  Edits keep every
 other byte of the file (encoding, BOM, line ends, comments, key order).
 """
 from __future__ import annotations
@@ -18,7 +19,7 @@ from __future__ import annotations
 import re
 import shutil
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import NamedTuple, Optional
 
 from ._text import read_editable_text, write_windows_text
@@ -223,3 +224,32 @@ def backup(path: Path, config) -> Optional[Path]:
 def write(path: Path, text: str) -> None:
     """Write *text* over *path*, keeping its encoding and BOM."""
     write_windows_text(path, text)
+
+
+def helper_settings_path(config, bat_name: str, settings_file: str) -> Optional[Path]:
+    """The settings file a startup helper reads: *settings_file* beside the
+    *bat_name* this cabinet's Startup Script starts (install-tools may have
+    written it to any ``--output-dir``), else in install-tools' default
+    folder, ``<rocketlauncher_dir>\\Modules\\HyperLaunch\\Tools\\spindoctor``;
+    ``None`` with neither.  The file itself may not exist yet."""
+    script = find(getattr(config, "hyperspin_dir", "") or "")
+    if script.path is not None:
+        try:
+            items = entries(read_editable_text(script.path))
+        except OSError:
+            items = []
+        for entry in items:
+            target = entry.target.strip().strip('"')
+            if PureWindowsPath(target).name.lower() != bat_name.lower():
+                continue
+            # The Startup Script runs each entry from its folder, its own when relative;
+            # the .bat reads the settings beside itself (%~dp0).
+            folder = Path(entry.working_dir.strip().strip('"') or ".")
+            if not folder.is_absolute():
+                folder = script.path.parent / folder
+            bat = Path(target) if Path(target).is_absolute() else folder / target
+            return bat.parent / settings_file
+    rl = getattr(config, "rocketlauncher_dir", "") or ""
+    if rl:
+        return Path(rl) / "Modules" / "HyperLaunch" / "Tools" / "spindoctor" / settings_file
+    return None
