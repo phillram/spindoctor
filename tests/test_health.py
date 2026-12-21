@@ -13,6 +13,7 @@ import pytest
 
 from spindoctor import health
 from spindoctor.config import Config
+from tests.test_videoflags import MAIN, mp4
 
 
 def _mk_cabinet(tmp_path):
@@ -787,7 +788,7 @@ def test_intro_video_ok_with_videos(tmp_path):
     cfg = _mk_cabinet(tmp_path)
     pool = tmp_path / "pool"
     pool.mkdir()
-    (pool / "intro1.mp4").write_bytes(b"x")
+    (pool / "intro1.mp4").write_bytes(mp4(MAIN))     # H.264 video, AAC sound
     cfg.intro_randomizer_dir = str(pool)
     assert _sub(health.check_intro_video(cfg), "pool").status == health.Status.OK
 

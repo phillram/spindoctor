@@ -69,6 +69,9 @@ SOUND_EXTENSIONS = frozenset({".mp4", ".m4v", ".mov"})
 #: The one sound HyperSpin plays in an MP4.
 AAC = "AAC"
 
+#: The one picture HyperSpin plays in an MP4.
+H264 = "H.264"
+
 #: The bitstream filter that zeroes ``constraint_set4`` and ``constraint_set5``.
 CLEAR_FLAGS = "h264_metadata=zero_new_constraint_set_flags=1"
 
@@ -92,6 +95,14 @@ _SOUND_ENTRIES = {
     b"dtsc": "DTS", b"dtsh": "DTS", b"dtsl": "DTS", b"dtse": "DTS", b"ima4": "ADPCM",
     b"sowt": "PCM", b"twos": "PCM", b"lpcm": "PCM", b"in24": "PCM", b"in32": "PCM",
     b"fl32": "PCM", b"fl64": "PCM", b"raw ": "PCM", b"NONE": "PCM", b"ulaw": "PCM", b"alaw": "PCM",
+}
+#: Video sample entries other than H.264's, by the codec they hold.
+_VIDEO_ENTRIES = {
+    b"hvc1": "HEVC (H.265)", b"hev1": "HEVC (H.265)", b"av01": "AV1", b"vp08": "VP8", b"vp09": "VP9",
+    b"mp4v": "MPEG-4 Part 2", b"s263": "H.263", b"h263": "H.263", b"mp2v": "MPEG-2", b"m2v1": "MPEG-2",
+    b"jpeg": "Motion JPEG", b"mjpa": "Motion JPEG", b"mjpb": "Motion JPEG", b"apcn": "ProRes",
+    b"apch": "ProRes", b"apcs": "ProRes", b"apco": "ProRes", b"ap4h": "ProRes", b"SVQ1": "Sorenson",
+    b"SVQ3": "Sorenson", b"cvid": "Cinepak", b"dvc ": "DV", b"dvcp": "DV",
 }
 #: ``mp4a`` sound by its ``esds`` objectTypeIndication.
 _OBJECT_TYPES = {0x40: AAC, 0x66: AAC, 0x67: AAC, 0x68: AAC, 0x69: "MP3", 0x6B: "MP3",
@@ -252,6 +263,49 @@ def _mp4_sound(fh, end: int) -> Optional[str]:
         if handler == b"soun":
             return _sound_entry(fh, stsd, stsd_end) or None
     return None
+
+
+def _video_entry(fh, stsd: int, stsd_end: int) -> str:
+    """The codec of a video track's first sample entry, or "" when it can't
+    be told."""
+    for entry, _payload, _entry_end in _boxes(fh, stsd + 8, stsd_end):
+        if entry in _AVC_ENTRIES:
+            return H264
+        name = entry.decode("latin-1").strip()
+        return _VIDEO_ENTRIES.get(entry) or (name if name.isprintable() else "")
+    return ""
+
+
+def mp4_codecs(fh, end: int) -> Optional[tuple[Optional[str], Optional[str]]]:
+    """``(picture, sound)``: the codecs of the first video track and the
+    first sound track of the MP4 / M4V / MOV open in *fh*, whatever its
+    file's name (``"H.264"``, ``"HEVC (H.265)"`` …; ``"AAC"``, ``"MP3"``
+    …).  None for a track that isn't there, "" for one whose codec can't be
+    told; None when the file has no ``moov`` box.  Reads box headers; no
+    ffmpeg.  Raises OSError when the file can't be read."""
+    try:
+        if _child(fh, 0, end, b"moov") is None:
+            return None
+        picture: Optional[str] = None
+        sound: Optional[str] = None
+        for handler, stsd, stsd_end in _tracks(fh, end):
+            if handler == b"vide" and picture is None:
+                picture = _video_entry(fh, stsd, stsd_end)
+            elif handler == b"soun" and sound is None:
+                sound = _sound_entry(fh, stsd, stsd_end)
+    except struct.error:
+        return None
+    return picture, sound
+
+
+def compat_in(fh, end: int, *, flv: bool) -> Optional[int]:
+    """:func:`compat_byte` of the MP4 (an FLV when *flv*) open in *fh*,
+    whatever its file's name.  Raises OSError when the file can't be read."""
+    fh.seek(0)
+    try:
+        return _flv_compat(fh, end) if flv else _mp4_compat(fh, end)
+    except struct.error:
+        return None
 
 
 def _flv_compat(fh, end: int) -> Optional[int]:
