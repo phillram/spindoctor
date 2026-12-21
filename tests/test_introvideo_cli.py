@@ -9,6 +9,7 @@ from click.testing import CliRunner
 import spindoctor.autostart as autostart_mod
 import spindoctor.config as config_mod
 from spindoctor.cli import cli
+from tests.test_videoflags import MAIN, mp4
 
 
 @pytest.fixture
@@ -21,7 +22,7 @@ def cabinet(tmp_path, monkeypatch):
 
     pool_dir = tmp_path / "Intro Video Randomizer"
     pool_dir.mkdir(parents=True)
-    (pool_dir / "Existing.mp4").write_bytes(b"x" * 10)
+    (pool_dir / "Existing.mp4").write_bytes(mp4(MAIN))
     intro_mp4 = tmp_path / "Intro.mp4"
     cfg = config_mod.Config(
         intro_randomizer_dir=str(pool_dir),

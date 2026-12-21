@@ -28,14 +28,19 @@ from spindoctor.introvideo import (
     swap_video,
     uninstall_autorun,
 )
+from tests.test_videoflags import MAIN, _box, mp4
+
+# Real MP4s (H.264 video, AAC sound): the swap only picks what HyperSpin plays.
+CAPCOM = mp4(MAIN) + _box(b"free", bytes(100))
+FF16 = mp4(MAIN) + _box(b"free", bytes(200))
 
 
 @pytest.fixture
 def layout(tmp_path):
     pool_dir = tmp_path / "Intro Video Randomizer"
     pool_dir.mkdir(parents=True)
-    (pool_dir / "Capcom Intro.mp4").write_bytes(b"a" * 100)
-    (pool_dir / "FF16 Victory Theme.mp4").write_bytes(b"b" * 200)
+    (pool_dir / "Capcom Intro.mp4").write_bytes(CAPCOM)
+    (pool_dir / "FF16 Victory Theme.mp4").write_bytes(FF16)
     target = tmp_path / "Intro.mp4"
     cfg = Config()
     cfg.intro_randomizer_dir = str(pool_dir)
@@ -90,7 +95,7 @@ def test_add_video_never_overwrites_existing(layout, tmp_path):
     result = add_video(cfg, source, apply=True)
     assert result.already_present is True
     assert result.copied is False
-    assert (pool_dir / "Capcom Intro.mp4").read_bytes() == b"a" * 100
+    assert (pool_dir / "Capcom Intro.mp4").read_bytes() == CAPCOM
 
 
 def test_add_video_missing_source_raises(layout, tmp_path):
@@ -121,7 +126,7 @@ def test_remove_video_apply_moves_to_disabled(layout):
     result = remove_video(cfg, "Capcom Intro.mp4", apply=True)
     assert result.moved is True
     assert not (pool_dir / "Capcom Intro.mp4").exists()
-    assert (pool_dir / "Disabled" / "Capcom Intro.mp4").read_bytes() == b"a" * 100
+    assert (pool_dir / "Disabled" / "Capcom Intro.mp4").read_bytes() == CAPCOM
 
 
 def test_remove_video_not_found(layout):
@@ -173,7 +178,7 @@ def test_restore_conflict_when_pool_already_has_same_name(layout):
     assert result.reason == "conflict"
     # Neither copy was touched.
     assert (pool_dir / "Capcom Intro.mp4").read_bytes() == b"conflict"
-    assert (pool_dir / "Disabled" / "Capcom Intro.mp4").read_bytes() == b"a" * 100
+    assert (pool_dir / "Disabled" / "Capcom Intro.mp4").read_bytes() == CAPCOM
 
 
 # ── swap ──────────────────────────────────────────────────────────────────────
