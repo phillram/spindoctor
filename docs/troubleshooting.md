@@ -457,9 +457,12 @@ Task registration is Windows-only and separate from startup wheel refresh.
   is, so an MKV renamed `.mp4` is still an MKV. `introvideo list` (or `doctor`)
   names each video HyperSpin can't play and why, and says when `Intro.mp4` is
   one. The swap skips those videos; `introvideo swap --apply` puts one it can
-  play in place now. Convert a skipped one with
-  `ffmpeg -i "<video>" -c:v libx264 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart "<name>.mp4"`,
-  or take it out of rotation with `introvideo remove`.
+  play in place now. `introvideo convert --apply` (**Convert unplayable** on
+  the GUI's Intro Video page) turns the skipped ones into MP4s HyperSpin
+  plays: an H.264 picture is copied as it is, and any other (AV1, VP9, HEVC) is
+  re-encoded at a quality that looks the same, fitted to HyperSpin's screen.
+  Each original moves to `Disabled\`. See
+  [managing intro videos](workflows.md#managing-intro-videos).
 
 A console's own start-up logo (Game Boy, PlayStation, GameCube) is the emulator's
 setting, not HyperSpin's. `boot-intros list` shows it for each emulator. If it is

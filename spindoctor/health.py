@@ -8975,7 +8975,6 @@ def check_intro_video(config: Config) -> Check:
             enabled = [v for v in list_videos(config) if v.enabled]
             playable = [v for v in enabled if v.problem is None]
             bad = [v for v in enabled if v.problem]
-            convert = f"convert to MP4 (H.264 video, AAC sound): {CONVERT_COMMAND}"
             if not enabled:
                 parent.children.append(Check(
                     name="pool", status=Status.WARN,
@@ -8987,7 +8986,7 @@ def check_intro_video(config: Config) -> Check:
                     name="pool", status=Status.WARN,
                     detail=(f"none of the {len(enabled)} video(s) in rotation can play in HyperSpin — "
                             "introvideo swap picks nothing and leaves the target as it is"),
-                    fix=convert,
+                    fix=CONVERT_COMMAND,
                 ))
             else:
                 parent.children.append(Check(
@@ -9002,7 +9001,7 @@ def check_intro_video(config: Config) -> Check:
                     name="can't play", status=Status.WARN,
                     detail=(f"{len(bad)} video(s) in rotation HyperSpin can't play, so the swap "
                             f"skips {'it' if len(bad) == 1 else 'them'}: {shown}{more}"),
-                    fix=f'{convert}, or take it out of rotation: spindoctor introvideo remove "{bad[0].filename}" --apply',
+                    fix=CONVERT_COMMAND,
                 ))
 
     if config.intro_video_target:

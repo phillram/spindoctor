@@ -247,8 +247,8 @@ def test_cli_list_flags_videos_and_the_target(cabinet):
     assert "Plays in HyperSpin" in out
     assert "no: an MKV (Matroska) file named .mp4" in out
     assert "1 enabled video(s) HyperSpin can't play: swap never picks it." in out
-    assert 'spindoctor introvideo remove "Was An MKV.mp4" --apply' in out
-    assert "libx264" in out and "-c:a aac" in out
+    assert "Convert it into MP4s it plays (an H.264 picture is kept as it is, nothing lost): " \
+        "spindoctor introvideo convert --apply" in out
     assert f"The intro HyperSpin plays now, {target}, is an MKV (Matroska) file named .mp4" in out
     assert "spindoctor introvideo swap --apply" in out
 
@@ -283,7 +283,7 @@ def test_cli_add_warns(cabinet, tmp_path):
     bad = _write(tmp_path / "in" / "Dragon.mkv", MKV)
     out = _run("add", str(bad))
     assert "HyperSpin can't play it (an MKV (Matroska) file): swap won't pick it." in out
-    assert "libx264" in out
+    assert "Convert it into one: spindoctor introvideo convert --apply" in out
 
 
 # ── doctor ────────────────────────────────────────────────────────────────────
@@ -303,7 +303,7 @@ def test_doctor_flags_videos_hyperspin_cant_play(pool):
     assert child.status == health.Status.WARN
     assert child.detail == ("1 video(s) in rotation HyperSpin can't play, so the swap skips it: "
                             "Was An MKV.mp4 (an MKV (Matroska) file named .mp4)")
-    assert child.fix.endswith('spindoctor introvideo remove "Was An MKV.mp4" --apply')
+    assert child.fix == "spindoctor introvideo convert --apply"
     assert _child(result, "target") is None
     assert result.status == health.Status.WARN
 
@@ -328,7 +328,7 @@ def test_doctor_warns_when_nothing_in_rotation_plays(pool):
     child = _child(result, "pool")
     assert child.status == health.Status.WARN
     assert child.detail.startswith("none of the 1 video(s) in rotation can play in HyperSpin")
-    assert "libx264" in child.fix
+    assert child.fix == "spindoctor introvideo convert --apply"
     assert _child(result, "clip length") is None
 
 
