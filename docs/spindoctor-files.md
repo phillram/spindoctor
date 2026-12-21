@@ -12,7 +12,7 @@ GUI access. The EXE's folder is not the configuration directory.
 | `config.corrupt-*.json` | Rescue copies of invalid configuration; can contain old secrets |
 | `favorites.json` | Cross-system favorites; deleting loses the saved list |
 | `scraper.log[.1/.2]` | Provider diagnostics, 512 KB rotation with two backups |
-| `toolkit.log[.1]` | Cabinet actions and idle tour, 256 KB rotation with one backup |
+| `toolkit.log[.1]` | Cabinet actions, idle tour and HyperSpin watchdog, 256 KB rotation with one backup |
 | `metadata_cache/` | Provider responses, default TTL 30 days; safe to rebuild |
 | `match_cache/` | Saved match decisions; deleting re-prompts, does not undo XML edits |
 | `media_pick_cache/`, `pc_titles_cache/` | Media/title choices; deleting re-prompts |

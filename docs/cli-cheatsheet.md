@@ -106,13 +106,17 @@ spindoctor scrub --stats --system MAME --game "sf2*"
 spindoctor install-tools --tool refresh-all --add-to-system Toolkit
 spindoctor install-tools --tool idle-tour
 spindoctor toolkit idle-tour --self-test
+spindoctor toolkit hyperspin-4gb --apply
+spindoctor install-tools --tool hyperspin-watchdog --apply
+spindoctor toolkit hyperspin-watchdog --self-test
 spindoctor introvideo list
 spindoctor introvideo swap
 ```
 
 `fav add/sync` save immediately. `install-tools` writes helpers even in preview;
 `--apply` gates registration. Power, display and LED-reset Toolkit actions are
-live. See [helpers](standalone-tools.md) and [idle tour](idle-tour.md).
+live. See [helpers](standalone-tools.md), [idle tour](idle-tour.md) and
+[HyperSpin watchdog](hyperspin-watchdog.md).
 
 ## Lighting and guns
 

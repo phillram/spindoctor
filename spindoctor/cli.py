@@ -4624,34 +4624,38 @@ def _install_tools_pclauncher_ini(bat_path: Path) -> str:
     return pclauncher_settings_text(bat_path)
 
 
-def _install_startup_helpers(config, out: Path, helpers, apply_changes: bool) -> None:
-    """Start each of *helpers* (already written to *out*) with HyperSpin.
-
-    Writes the idle tour's settings file when there is none, warns about the
-    HyperSpin settings the tour needs, and adds the ``.bat`` to the
-    ``[Startup]`` list of HyperSpin's Startup Script (only with --apply,
-    after a backup).  Exits 1 when --apply can't add it, or the list can't
-    be changed safely.
-    """
-    from . import startup_script as ss
-    from ._text import read_windows_text_with_encoding
-    from ._utils import atomic_write_bytes
-    from .idle_tour import (DEFAULT_SETTINGS_TEXT, SETTINGS_FILE, hyperspin_setting,
-                            other_tours, single_mode)
-
-    # The Startup Script runs it from this folder, so never a relative one.
-    out = out.resolve()
-    settings = out / SETTINGS_FILE
-    if settings.is_file():
-        console.print(f"[dim]kept the settings already there: {escape(str(settings))}[/dim]")
+def _startup_settings_file(helper) -> "tuple[str, str]":
+    """A startup *helper*'s settings file name and the text install-tools
+    writes when there is none."""
+    if helper.key == "hyperspin-watchdog":
+        from .hyperspin_watchdog import DEFAULT_SETTINGS_TEXT, SETTINGS_FILE
     else:
-        atomic_write_bytes(settings, DEFAULT_SETTINGS_TEXT.encode("utf-8"))
-        console.print(f"[green]+[/green] wrote [cyan]{escape(str(settings))}[/cyan]")
-    for section, why in (
+        from .idle_tour import DEFAULT_SETTINGS_TEXT, SETTINGS_FILE
+    return SETTINGS_FILE, DEFAULT_SETTINGS_TEXT
+
+
+#: Why each startup helper needs ``[AttractMode]`` and ``[LEDBlinky]``
+#: ``Active=true`` in HyperSpin's Settings.ini.
+_STARTUP_NEEDS = {
+    "idle-tour": (
         ("AttractMode", "the tour only changes wheels while HyperSpin's own idle mode runs"),
         ("LEDBlinky", "the tour reads every selection and idle spin from HyperSpin's "
                       "LEDBlinky calls in its log.txt"),
-    ):
+    ),
+    "hyperspin-watchdog": (
+        ("AttractMode", "the watchdog restarts HyperSpin right after one of its idle spins, and "
+                        "takes a quiet log for a dead screen only while idle mode runs (without "
+                        "it, only ForceAtPercent restarts HyperSpin)"),
+        ("LEDBlinky", "the watchdog sees HyperSpin's idle spins as LEDBlinky calls in its log.txt"),
+    ),
+}
+
+
+def _warn_startup_needs(config, helper) -> None:
+    """Warn about the HyperSpin settings *helper* needs that are off."""
+    from .idle_tour import hyperspin_setting, single_mode
+
+    for section, why in _STARTUP_NEEDS.get(helper.key, ()):
         value = hyperspin_setting(config.hyperspin_dir, section, "Active")
         if value.strip().lower() != "true":
             err_console.print(
@@ -4660,11 +4664,49 @@ def _install_startup_helpers(config, out: Path, helpers, apply_changes: bool) ->
                 "with HyperSpin closed (HyperSpin rewrites the file when it exits).",
                 highlight=False,
             )
-    single = single_mode(config.hyperspin_dir)
-    if single:
-        err_console.print(f"[yellow]warning:[/yellow] {escape(single)}, so the tour presses "
-                          "nothing.", highlight=False)
+    if helper.key == "idle-tour":
+        single = single_mode(config.hyperspin_dir)
+        if single:
+            err_console.print(f"[yellow]warning:[/yellow] {escape(single)}, so the tour presses "
+                              "nothing.", highlight=False)
+    if helper.key == "hyperspin-watchdog" and config.hyperspin_dir:
+        from .hyperspin_watchdog import read_exe_header
+
+        header = read_exe_header(Path(config.hyperspin_dir) / "HyperSpin.exe")
+        if header is not None and header.is_32bit and not header.large_address_aware:
+            console.print("[dim]HyperSpin.exe can use 2 GB of memory: "
+                          "spindoctor toolkit hyperspin-4gb --apply lets it use 4 GB, so it lasts "
+                          "about twice as long between restarts.[/dim]", highlight=False)
+
+
+def _install_startup_helpers(config, out: Path, helpers, apply_changes: bool) -> None:
+    """Start each of *helpers* (already written to *out*) with HyperSpin.
+
+    Writes each helper's settings file when there is none, warns about the
+    HyperSpin settings it needs, and adds the ``.bat`` to the ``[Startup]``
+    list of HyperSpin's Startup Script (only with --apply, after a backup).
+    Exits 1 when --apply can't add it, or the list can't be changed safely.
+    """
+    from . import startup_script as ss
+    from ._text import read_windows_text_with_encoding
+    from ._utils import atomic_write_bytes
+    from .idle_tour import other_tours
+
+    # The Startup Script runs it from this folder, so never a relative one.
+    out = out.resolve()
+    for helper in helpers:
+        name, default_text = _startup_settings_file(helper)
+        settings = out / name
+        if settings.is_file():
+            console.print(f"[dim]kept the settings already there: {escape(str(settings))}[/dim]")
+        else:
+            atomic_write_bytes(settings, default_text.encode("utf-8"))
+            console.print(f"[green]+[/green] wrote [cyan]{escape(str(settings))}[/cyan]")
+        _warn_startup_needs(config, helper)
     script = ss.find(config.hyperspin_dir)
+    # A dry run carries each helper's preview into the next one's, so two
+    # helpers show the two entry numbers they would get.
+    previewed: Optional[str] = None
     for helper in helpers:
         bat = out / f"{helper.name}.bat"
         if script.path is None:
@@ -4685,8 +4727,10 @@ def _install_startup_helpers(config, out: Path, helpers, apply_changes: bool) ->
                 "the Startup Script would read wrongly. Use --output-dir with a folder whose "
                 "path is plain ASCII.", highlight=False)
             sys.exit(1)
+        if previewed is not None:
+            current = previewed
         items = ss.entries(current.lstrip("﻿"))
-        for other in other_tours(items, bat.name):
+        for other in (other_tours(items, bat.name) if helper.key == "idle-tour" else ()):
             err_console.print(
                 f"[yellow]warning:[/yellow] {where} also starts {escape(other)}, another idle "
                 "tour: two tours press keys over each other. Take one of them out.",
@@ -4710,6 +4754,7 @@ def _install_startup_helpers(config, out: Path, helpers, apply_changes: bool) ->
                 f"{number} in {where}: {keys}. Re-run with [cyan]--apply[/cyan] to change it.",
                 highlight=False,
             )
+            previewed = text
             continue
         saved = ss.backup(script.path, config)
         ss.write(script.path, text)
@@ -5445,9 +5490,9 @@ def _resolve_tools_output_dir(add_to_system: str, rl_dir: "Path") -> "Path":
                    "system's database XML must already exist; existing "
                    "entries with the same name are overwritten.")
 @click.option("--apply", "apply_changes", is_flag=True,
-              help="Commit database changes, and for idle-tour the Startup "
-                   "Script entry (default: dry-run preview). Required when "
-                   "--add-to-system is set.")
+              help="Commit database changes, and for idle-tour and "
+                   "hyperspin-watchdog the Startup Script entry (default: "
+                   "dry-run preview). Required when --add-to-system is set.")
 def install_tools(tools, output_dir, add_to_system, apply_changes):
     """Install the HyperSpin helpers you pick with --tool, one by one.
 
@@ -5465,12 +5510,14 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
       • reset-button-lights     → spindoctor toolkit reset-button-lights
       • set-windows-resolution  → spindoctor toolkit set-resolution
       • idle-tour               → spindoctor toolkit idle-tour (starts with HyperSpin)
+      • hyperspin-watchdog      → spindoctor toolkit hyperspin-watchdog (starts with HyperSpin)
 
     \b
-    idle-tour isn't for a menu or a wheel: it runs beside HyperSpin. With
-    --apply it is added to the [Startup] list of HyperSpin's Startup Script
-    (the Startup Program HyperSpin's Settings.ini names), after a backup,
-    and its settings file is written next to it if there is none.
+    idle-tour and hyperspin-watchdog aren't for a menu or a wheel: they run
+    beside HyperSpin. With --apply each is added to the [Startup] list of
+    HyperSpin's Startup Script (the Startup Program HyperSpin's Settings.ini
+    names), after a backup, and its settings file is written next to it if
+    there is none.
 
     Drop them into HyperSpin's Tools folder (or point HyperSpin at the
     output directory) so users can refresh the wheels from the cabinet
@@ -5491,6 +5538,7 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
       spindoctor install-tools --tool refresh-favorites,refresh-recently-played
       spindoctor install-tools --tool refresh-all --add-to-system Toolkit --apply
       spindoctor install-tools --tool idle-tour --apply
+      spindoctor install-tools --tool hyperspin-watchdog --apply
     """
     from . import toolkit_helpers as th
     from ._utils import atomic_write_bytes
@@ -5761,8 +5809,9 @@ def uninstall_tools(tools, add_to_system, apply_changes):
       Shows (or removes with --apply) every SpinDoctor-written .bat from
       the default output directory
       (<rocketlauncher_dir>/Modules/HyperLaunch/Tools/spindoctor). For
-      idle-tour, also its settings file and its [Startup] entry in
-      HyperSpin's Startup Script (later entries are numbered down).
+      idle-tour and hyperspin-watchdog, also the settings file and the
+      [Startup] entry in HyperSpin's Startup Script (later entries are
+      numbered down).
 
     \b
     With --add-to-system <SYSTEM>:
@@ -5956,12 +6005,10 @@ def uninstall_tools(tools, add_to_system, apply_changes):
                 f"[cyan]{out}[/cyan] — nothing to delete."
             )
 
-        # The idle tour also has a settings file and a Startup Script entry.
+        # The startup helpers also have a settings file and a Startup Script entry.
         startup = [h for h in th.STARTUP_HELPERS if h.name in stems]
-        if startup:
-            from .idle_tour import SETTINGS_FILE
-
-            settings = out / SETTINGS_FILE
+        for helper in startup:
+            settings = out / _startup_settings_file(helper)[0]
             if settings.is_file():
                 console.print(
                     f"[{'green' if apply_changes else 'yellow'}]"
@@ -5970,6 +6017,7 @@ def uninstall_tools(tools, add_to_system, apply_changes):
                 )
                 if apply_changes:
                     settings.unlink()
+        if startup:
             _uninstall_startup_helpers(config, startup, apply_changes)
 
     if not apply_changes:
@@ -5990,8 +6038,8 @@ def toolkit_group():
       spindoctor install-tools --tool shut-down-cabinet --add-to-system Toolkit --apply
     puts Shut Down Cabinet on a Toolkit wheel, and
       spindoctor install-tools --tool idle-tour --apply
-    starts the idle tour with HyperSpin. Windows only. Each run is logged to
-    ~/.spindoctor/toolkit.log.
+    starts the idle tour with HyperSpin (hyperspin-watchdog the same way).
+    Windows only. Each run is logged to ~/.spindoctor/toolkit.log.
     """
 
 
@@ -6192,6 +6240,145 @@ def toolkit_idle_tour(settings_path, self_test):
         _cfg(), Path(settings_path) if settings_path else None, self_test=self_test,
         echo=lambda line: console.print(line, markup=False, highlight=False),
     ))
+
+
+@toolkit_group.command("hyperspin-watchdog")
+@click.option("--settings", "settings_path", type=click.Path(dir_okay=False), default=None,
+              help="The watchdog's settings file (install-tools writes \"HyperSpin Watchdog "
+                   "settings.ini\" beside HyperSpin Watchdog.bat). Default: the installed one, "
+                   "else the built-in settings.")
+@click.option("--self-test", is_flag=True,
+              help="Show what the watchdog sees now (HyperSpin's memory and its limit, its log, "
+                   "what it would do) and restart nothing.")
+def toolkit_hyperspin_watchdog(settings_path, self_test):
+    """Restart HyperSpin at a quiet moment before its memory runs out.
+
+    \b
+    HyperSpin is a 32-bit program: it can use 2 GB of memory, or 4 GB once
+    HyperSpin.exe is large-address-aware (toolkit hyperspin-4gb). Each
+    wheel, theme and video leaves some behind, so after hours of idle mode
+    its Flash player runs out, and the screen turns white with a grey "!"
+    that no control gets past. Only starting HyperSpin again gives the
+    memory back. Runs beside HyperSpin until it closes; HyperSpin's Startup
+    Script starts it (spindoctor install-tools --tool hyperspin-watchdog
+    --apply). With the default settings:
+      • it looks at HyperSpin's memory every 30 minutes, and from the growth
+        it has seen looks again at half the time left before 75% of the
+        limit, so the looks come closer as that nears (at most every minute);
+      • past 75% it restarts HyperSpin right after one of its idle spins
+        lands, when nobody is using the controls; past 85% at once;
+      • HyperSpin in front, no game, and its log.txt quiet for 15 minutes
+        after it reached a wheel: its screen has died, and it is restarted.
+    Never while a game runs, while HyperSpin isn't the front window, or in
+    HyperSpin's first 30 minutes. The restart closes HyperSpin the polite
+    way (its exit programs run; its Exit_Action, such as shutdown, doesn't),
+    waits for LEDBlinky, and starts it again behind a black cover.
+    Restart=0 in the settings only watches. Each look, with the memory, its
+    growth per hour and the games since the last look, is logged to
+    ~/.spindoctor/toolkit.log.
+    """
+    if sys.platform != "win32":
+        err_console.print("[red]spindoctor toolkit hyperspin-watchdog runs on Windows only.[/red]")
+        sys.exit(1)
+    from . import hyperspin_watchdog as hw
+
+    config = _cfg()
+    path = Path(settings_path) if settings_path else None
+    if path is None:
+        installed = hw.settings_location(config)
+        path = installed if installed is not None and installed.is_file() else None
+    sys.exit(hw.run(
+        config, path, self_test=self_test,
+        echo=lambda line: console.print(line, markup=False, highlight=False),
+    ))
+
+
+@toolkit_group.command("hyperspin-4gb")
+@click.option("--exe", "exe_path", type=click.Path(dir_okay=False), default=None,
+              help="The HyperSpin.exe to change. Default: the one in hyperspin_dir.")
+@click.option("--off", is_flag=True, help="Clear the mark again: back to 2 GB.")
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="Change the file, after a backup (default: show what would change).")
+def toolkit_hyperspin_4gb(exe_path, off, apply_changes):
+    """Let HyperSpin use 4 GB of memory instead of 2 GB.
+
+    \b
+    HyperSpin 1.5 is a 32-bit program, so 64-bit Windows gives it 2 GB of
+    address space unless its EXE says it can take more: one bit in its
+    header, "large address aware". With that bit set it gets 4 GB, and the
+    white screen with the grey "!" that hours of idle mode end in comes
+    about twice as late. Only those two bytes of the header change; the
+    file is backed up first (beside it as HyperSpin.<date>.bak, or in
+    backup_dir\\HyperSpin), and --off clears the bit again. HyperSpin must
+    be closed. It takes effect the next time HyperSpin starts. It delays
+    running out rather than preventing it: toolkit hyperspin-watchdog
+    restarts HyperSpin before it does.
+    """
+    import os
+
+    from . import hyperspin_watchdog as hw
+    from .startup_script import backup
+
+    config = _cfg()
+    if exe_path:
+        exe = Path(exe_path)
+    elif config.hyperspin_dir:
+        exe = Path(config.hyperspin_dir) / "HyperSpin.exe"
+    else:
+        err_console.print("[red]hyperspin_dir is not set.[/red] Set it, or pass --exe.")
+        sys.exit(1)
+    if not exe.is_file():
+        err_console.print(f"[red]Not found:[/red] {escape(str(exe))}", highlight=False)
+        sys.exit(1)
+    header = hw.read_exe_header(exe)
+    if header is None:
+        err_console.print(f"[red]Not a Windows program:[/red] {escape(str(exe))}", highlight=False)
+        sys.exit(1)
+    if not header.is_32bit:
+        console.print(f"{escape(exe.name)} is not a 32-bit program (machine 0x{header.machine:04X}): "
+                      "the 2 GB limit doesn't apply to it.", highlight=False)
+        return
+    want = not off
+    now = "4 GB (large-address-aware)" if header.large_address_aware else "2 GB"
+    if header.large_address_aware == want:
+        console.print(f"{escape(str(exe))} can already use {now}: nothing to change.", highlight=False)
+        return
+    flag = header.characteristics ^ hw.IMAGE_FILE_LARGE_ADDRESS_AWARE
+    change = (f"{'set' if want else 'clear'} the large-address-aware bit (characteristics at offset "
+              f"0x{header.offset:X}: 0x{header.characteristics:04X} → 0x{flag:04X}), "
+              f"so HyperSpin can use {'4 GB' if want else '2 GB'} instead of {now}")
+    if not apply_changes:
+        console.print(f"[yellow bold][DRY RUN][/yellow bold] Would {change} in {escape(str(exe))}. "
+                      "Re-run with [cyan]--apply[/cyan] to change it.", highlight=False)
+        return
+    if sys.platform == "win32":
+        from . import _win32
+
+        target = os.path.normcase(os.path.abspath(str(exe)))
+        for proc in _win32.list_processes():
+            if proc.name.lower() == "hyperspin.exe" and os.path.normcase(
+                    _win32.process_image_path(proc.pid) or "") == target:
+                err_console.print("[red]HyperSpin is running from that file:[/red] close it first.")
+                sys.exit(1)
+    saved = backup(exe, config)
+    try:
+        hw.set_large_address_aware(exe, want)
+    except (OSError, ValueError) as exc:
+        err_console.print(f"[red]Not changed:[/red] {escape(str(exc))}", highlight=False)
+        sys.exit(1)
+    console.print(f"[green]+[/green] {change[0].upper()}{change[1:]} in {escape(str(exe))}"
+                  + (f" (backup: {escape(saved.name)})" if saved else "")
+                  + ". It takes effect the next time HyperSpin starts.", highlight=False)
+    if want and sys.platform == "win32" and not _windows_is_64bit():
+        err_console.print("[yellow]warning:[/yellow] this Windows is 32-bit: there the bit gives "
+                          "HyperSpin no more memory.", highlight=False)
+
+
+def _windows_is_64bit() -> bool:
+    import os
+    import platform
+
+    return platform.machine().endswith("64") or "PROCESSOR_ARCHITEW6432" in os.environ
 
 
 def _idle_tour_repeat_seconds(ctx, param, value):

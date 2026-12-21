@@ -105,7 +105,7 @@ import random
 import re
 import struct
 import time
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import Callable, NamedTuple, Optional
 
 HYPERSPIN = "HyperSpin.exe"
@@ -477,30 +477,8 @@ def settings_location(config) -> Optional[Path]:
     """
     from . import startup_script as ss
     from . import toolkit_helpers as th
-    from ._text import read_editable_text
 
-    bat_name = f"{th.find('idle-tour').name}.bat"
-    script = ss.find(getattr(config, "hyperspin_dir", "") or "")
-    if script.path is not None:
-        try:
-            items = ss.entries(read_editable_text(script.path))
-        except OSError:
-            items = []
-        for entry in items:
-            target = entry.target.strip().strip('"')
-            if PureWindowsPath(target).name.lower() != bat_name.lower():
-                continue
-            # The Startup Script runs each entry from its folder, its own when relative;
-            # the .bat reads the settings beside itself (%~dp0).
-            folder = Path(entry.working_dir.strip().strip('"') or ".")
-            if not folder.is_absolute():
-                folder = script.path.parent / folder
-            bat = Path(target) if Path(target).is_absolute() else folder / target
-            return bat.parent / SETTINGS_FILE
-    rl = getattr(config, "rocketlauncher_dir", "") or ""
-    if rl:
-        return Path(rl) / "Modules" / "HyperLaunch" / "Tools" / "spindoctor" / SETTINGS_FILE
-    return None
+    return ss.helper_settings_path(config, f"{th.find('idle-tour').name}.bat", SETTINGS_FILE)
 
 
 class Keys(NamedTuple):
