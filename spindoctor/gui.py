@@ -1128,6 +1128,8 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "introvideo restore <FILENAME> --apply",
     "introvideo swap",
     "introvideo swap --apply",
+    "introvideo convert",
+    "introvideo convert --apply",
     "introvideo install-autorun",
     "introvideo install-autorun --apply",
     "introvideo uninstall-autorun",
@@ -15185,6 +15187,10 @@ class _SpinDoctorGUI:
             btn_row, text="Swap now",
             command=self._introvideo_swap,
         ).pack(side="left", padx=(6, 0))
+        self.ttk.Button(
+            btn_row, text="Convert unplayable",
+            command=self._introvideo_convert,
+        ).pack(side="left", padx=(6, 0))
 
         # ── Auto-run on Windows login ─────────────────────────────────────
         autorun_lf = self.ttk.LabelFrame(frame, text="Auto-run on Windows login")
@@ -15461,6 +15467,18 @@ class _SpinDoctorGUI:
         if self._global_apply_var.get():
             args.append("--apply")
         self._run_cli("spindoctor", args)
+
+    def _introvideo_convert(self) -> None:
+        """Convert the enabled videos HyperSpin can't play (the list's
+        "Plays in HyperSpin" column) into MP4s it plays; with Apply off,
+        only print what would be done."""
+        args = ["introvideo", "convert"]
+        if self._global_apply_var.get():
+            args.append("--apply")
+        self._run_cli(
+            "spindoctor", args,
+            on_complete=lambda _rc: self._refresh_introvideo_list(),
+        )
 
     def _parse_introvideo_delay_minutes(self) -> Optional[int]:
         return self._parse_autorun_delay(self._introvideo_autorun_delay_var)

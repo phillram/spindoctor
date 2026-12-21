@@ -3388,11 +3388,11 @@ def introvideo_list():
         console.print(f"\n[dim]{len(videos)} video(s) — {enabled_n} enabled (in rotation)[/dim]")
         bad = [v for v in videos if v.enabled and v.problem]
         if bad:
+            them = "it" if len(bad) == 1 else "them"
             console.print(
                 f"[yellow]{len(bad)} enabled video(s) HyperSpin can't play: swap never picks "
-                f"{'it' if len(bad) == 1 else 'them'}.[/yellow] It plays {PLAYABLE}. Convert one "
-                f"with\n  {CONVERT_COMMAND}\nor take it out of rotation: "
-                f'spindoctor introvideo remove "{escape(bad[0].filename)}" --apply'
+                f"{them}.[/yellow] It plays {PLAYABLE}. Convert {them} into MP4s it plays (an H.264 "
+                f"picture is kept as it is, nothing lost): [cyan]{CONVERT_COMMAND}[/cyan]"
             )
 
     problem = target_problem(config) if config.intro_video_target else None
@@ -3436,7 +3436,7 @@ def introvideo_add(sources, apply_changes):
     if any(r.problem and not r.already_present for r in results):
         from .introvideo import CONVERT_COMMAND, PLAYABLE
 
-        console.print(f"[dim]HyperSpin plays {PLAYABLE}. Convert with: {CONVERT_COMMAND}[/dim]")
+        console.print(f"[dim]HyperSpin plays {PLAYABLE}. Convert it into one: {CONVERT_COMMAND}[/dim]")
     if not apply_changes:
         console.print("[dim]Re-run with --apply to commit.[/dim]")
 
@@ -3544,7 +3544,7 @@ def introvideo_swap(apply_changes):
         if result.skipped:
             console.print(f"[yellow]No video in the pool that HyperSpin can play — nothing "
                           f"swapped; {escape(result.target.name)} is left as it is.[/yellow] "
-                          "Run 'spindoctor introvideo list' for the fix.")
+                          "Convert them into MP4s it plays: spindoctor introvideo convert --apply")
         else:
             console.print("[yellow]No videos in the pool — nothing to swap.[/yellow]")
         return
@@ -3553,6 +3553,139 @@ def introvideo_swap(apply_changes):
     console.print(f"{verb} [cyan]{result.picked}[/cyan] → {result.target}")
     if not apply_changes:
         console.print("[dim]Re-run with --apply to commit.[/dim]")
+
+
+def _parse_max_size(value: Optional[str]) -> "Optional[tuple[int, int]]":
+    """``--max-size`` WIDTHxHEIGHT, or None for 'keep'; exits on a bad value."""
+    if value is None or value.strip().lower() == "keep":
+        return None
+    try:
+        width, height = (int(n) for n in value.lower().replace(" ", "").split("x"))
+    except ValueError:
+        width = height = 0
+    if width <= 0 or height <= 0:
+        err_console.print(f"[red]--max-size takes WIDTHxHEIGHT (1920x1080) or keep, not {escape(value)}[/red]")
+        sys.exit(2)
+    return width, height
+
+
+@introvideo_group.command("convert")
+@click.argument("filenames", nargs=-1)
+@click.option("--max-size", metavar="WIDTHxHEIGHT",
+              help="Fit a re-encoded picture into this size, or 'keep' its size. Default: HyperSpin's "
+                   "[Resolution] Width x Height, else 1920x1080. A picture is never enlarged.")
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="Convert. Without this flag, only what would be done is printed.")
+def introvideo_convert(filenames, max_size, apply_changes):
+    """Convert intro videos HyperSpin can't play into MP4s it plays.
+
+    \b
+    HyperSpin plays an MP4 with H.264 video and AAC sound, or an FLV.
+    Every enabled video it can't play (or each one named) becomes
+    <name>.mp4 in the pool, with ffmpeg:
+    - an H.264 picture (8-bit 4:2:0) is copied as it is, nothing lost;
+    - any other (AV1, VP9, HEVC ...) is re-encoded to H.264 at a quality
+      that looks the same (x264 CRF 16, preset slow), fitted into
+      HyperSpin's screen (--max-size);
+    - AAC sound is copied; any other becomes AAC at 256 kb/s.
+    Cover art, subtitles and chapters are left out. The MP4 must read as
+    one HyperSpin plays and be as long as the original, or nothing
+    changes. The original moves to Disabled\\, never deleted: 'restore'
+    puts it back.
+
+    \b
+    Examples:
+      spindoctor introvideo convert
+      spindoctor introvideo convert --apply
+      spindoctor introvideo convert "Bad Apple.mkv" --max-size keep --apply
+    """
+    import time
+
+    from .display_mode import hyperspin_resolution
+    from .introvideo import (
+        CONVERT_CRF,
+        CONVERT_SOUND_KBPS,
+        DEFAULT_MAX_SIZE,
+        IntroVideoError,
+        convert_video,
+        plan_conversions,
+        target_problem,
+    )
+    from .media import _find_ffmpeg
+
+    config = _cfg()
+    if max_size is None:
+        box = hyperspin_resolution(config)
+        where = "HyperSpin's screen" if box else "the default"
+        box = box or DEFAULT_MAX_SIZE
+    else:
+        box = _parse_max_size(max_size)
+        where = "--max-size"
+    ffmpeg, ffprobe = _find_ffmpeg(getattr(config, "ffmpeg_path", "") or "")
+    if not (ffmpeg and ffprobe):
+        err_console.print("[red]ffmpeg not found.[/red] Put ffmpeg.exe and ffprobe.exe next to spindoctor.exe, "
+                          "or set ffmpeg_path (spindoctor config set ffmpeg_path <path to ffmpeg.exe>).")
+        sys.exit(1)
+    try:
+        plans = plan_conversions(config, ffprobe, list(filenames) or None, max_size=box)
+    except IntroVideoError as exc:
+        err_console.print(f"[red]{exc}[/red]")
+        sys.exit(1)
+
+    todo = [p for p in plans if not p.blocked]
+    if not plans:
+        console.print("Every enabled intro video plays in HyperSpin: nothing to convert.")
+        return
+    for plan in plans:
+        name = escape(plan.filename)
+        if plan.blocked:
+            console.print(f"[yellow]skipped:[/yellow] {name}: {escape(plan.blocked)}")
+            continue
+        if plan.copy_picture:
+            picture = f"picture {plan.picture} copied as it is"
+        elif plan.size:
+            picture = f"picture {plan.picture} re-encoded as H.264 {plan.size[0]}x{plan.size[1]}"
+        else:
+            picture = f"picture {plan.picture} re-encoded as H.264, same size"
+        sound = ("no sound" if not plan.sound
+                 else f"sound {plan.sound} copied" if plan.copy_sound
+                 else f"sound {plan.sound} converted to AAC {CONVERT_SOUND_KBPS} kb/s"
+                 + (" stereo" if plan.downmix else ""))
+        console.print(f"{name} → [cyan]{escape(plan.output)}[/cyan]: {picture}; {escape(sound)}")
+    if not todo:
+        sys.exit(1)
+    copied = sum(1 for p in todo if p.copy_picture)
+    minutes = sum(p.seconds for p in todo) / 60
+    fitted = f"fitted into {box[0]}x{box[1]} ({where})" if box else "at their own size"
+    console.print(
+        f"\n{len(todo)} video(s), {minutes:.0f} min in all: {copied} keep their picture as it is (nothing lost); "
+        f"{len(todo) - copied} have it re-encoded to H.264 at a quality that looks the same "
+        f"(CRF {CONVERT_CRF}), {fitted}. Each original moves to Disabled\\, never deleted."
+    )
+    if not apply_changes:
+        console.print("[dim]Re-run with --apply to convert. Re-encoding takes a while: "
+                      "ffmpeg runs at below-normal priority.[/dim]")
+        return
+
+    failed = 0
+    for n, plan in enumerate(todo, 1):
+        console.print(f"({n}/{len(todo)}) Converting {escape(plan.filename)} …")
+        started = time.monotonic()
+        why = convert_video(config, plan, ffmpeg, ffprobe)
+        took = time.monotonic() - started
+        if why:
+            failed += 1
+            console.print(f"  [red]✗[/red] {escape(why)}")
+        else:
+            console.print(f"  [green]✓[/green] {escape(plan.output)} ({int(took // 60)}:{int(took % 60):02d}); "
+                          f"the original is in Disabled\\")
+    console.print(f"\nConverted {len(todo) - failed} of {len(todo)}. "
+                  "'spindoctor introvideo restore <name>' puts an original back.")
+    if failed < len(todo) and target_problem(config):
+        console.print("The intro HyperSpin plays now is still one it can't play: put one it plays in its "
+                      "place with [cyan]spindoctor introvideo swap --apply[/cyan]")
+    if failed or len(todo) < len(plans):
+        sys.exit(1)
 
 
 @introvideo_group.command("install-autorun")

@@ -20,9 +20,12 @@ sound or none, or an FLV, judged by the file's bytes, not its name
 ``.mkv`` from the pool, and HyperSpin sat on a black screen, logging
 "Playing intro video", until a key was pressed. ``list`` and ``doctor``
 say why a video is skipped, and flag a target HyperSpin can't play.
-Converting is left to the cabinet's owner, once: the swap runs unattended
-at every logon, needs no ffmpeg, and a re-encode there would take minutes
-while HyperSpin starts.
+``convert`` (:func:`plan_conversions`, :func:`convert_video`) turns them,
+once, into MP4s it plays, with ffmpeg: an H.264 picture is copied as it
+is, any other is re-encoded at a quality that looks the same, fitted to
+HyperSpin's screen, and the original goes to ``Disabled\\``. The swap
+itself never converts: it runs unattended at every logon, needs no
+ffmpeg, and a re-encode there would take minutes while HyperSpin starts.
 
 ``install_autorun``/``uninstall_autorun`` register (or remove) a Windows
 Task Scheduler logon task that runs ``spindoctor introvideo swap --apply``
@@ -39,11 +42,13 @@ writes ``Random.ini`` at all.
 """
 from __future__ import annotations
 
+import json
 import math
 import os
 import random
 import shutil
 import struct
+import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
@@ -472,9 +477,8 @@ def _flv_frame_size(path: Path) -> "Optional[tuple[int, int]]":
 #: What HyperSpin 1.5's Flash player plays, for messages.
 PLAYABLE = "an MP4 with H.264 video and AAC sound (or none), or an FLV"
 
-#: An ffmpeg command line that makes such an MP4 from any video.
-CONVERT_COMMAND = ('ffmpeg -i "<video>" -c:v libx264 -pix_fmt yuv420p -c:a aac -b:a 128k '
-                   '-movflags +faststart "<name>.mp4"')
+#: The command that converts the pool's videos HyperSpin can't play.
+CONVERT_COMMAND = "spindoctor introvideo convert --apply"
 
 #: Other containers, told by their first bytes: (test, what to call one).
 _OTHER_CONTAINERS = (
@@ -560,6 +564,253 @@ def target_problem(config: Config) -> Optional[str]:
         return intro_problem(target)
     except OSError:
         return None
+
+
+# ── converting what HyperSpin can't play ──────────────────────────────────────
+
+#: x264 settings for a picture that has to be re-encoded (AV1, VP9, HEVC …):
+#: High profile, 8-bit 4:2:0 like every intro a real cabinet's HyperSpin
+#: played, at a quality that looks the same as the source (CRF 16).
+CONVERT_VIDEO = ("-c:v", "libx264", "-preset", "slow", "-crf", "16", "-profile:v", "high",
+                 "-pix_fmt", "yuv420p")
+#: The CRF in :data:`CONVERT_VIDEO`, for messages.
+CONVERT_CRF = 16
+#: Sound that isn't AAC becomes AAC at this rate (the intros a real cabinet
+#: played had AAC at about 280 kb/s).
+CONVERT_SOUND_KBPS = 256
+#: The box a re-encoded picture is fitted into when HyperSpin's own
+#: ``[Resolution]`` isn't known.
+DEFAULT_MAX_SIZE = (1920, 1080)
+#: Pictures an H.264 stream can carry and HyperSpin still play: copied as they are.
+_COPY_PIX_FMTS = frozenset({"yuv420p", "yuvj420p"})
+#: The file ffmpeg writes, beside the pool's videos: not a video extension,
+#: so a swap that runs meanwhile never picks it.
+_PART_SUFFIX = ".part"
+_CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+_BELOW_NORMAL_PRIORITY = 0x00004000 if sys.platform == "win32" else 0
+#: Codecs by ffprobe's name, for messages.
+_CODEC_NAMES = {
+    "h264": "H.264", "hevc": "HEVC", "av1": "AV1", "vp9": "VP9", "vp8": "VP8", "mpeg4": "MPEG-4 Part 2",
+    "mpeg2video": "MPEG-2", "mpeg1video": "MPEG-1", "wmv1": "WMV", "wmv2": "WMV", "wmv3": "WMV",
+    "vc1": "VC-1", "msmpeg4v3": "DivX 3", "theora": "Theora", "prores": "ProRes", "mjpeg": "Motion JPEG",
+    "flv1": "Sorenson", "vp6f": "VP6", "aac": "AAC", "opus": "Opus", "vorbis": "Vorbis", "mp3": "MP3",
+    "mp2": "MP2", "ac3": "AC-3", "eac3": "E-AC-3", "dts": "DTS", "flac": "FLAC", "alac": "ALAC",
+    "wmav2": "WMA", "wmapro": "WMA Pro",
+}
+
+
+@dataclass
+class ConvertPlan:
+    """How :func:`convert_video` would turn one pool video into an MP4."""
+    filename: str                       # the pool video HyperSpin can't play
+    problem: str                        # why it can't (intro_problem)
+    output: str = ""                    # the MP4 it becomes, in the pool
+    picture: str = ""                   # e.g. "AV1 3840x2160"
+    copy_picture: bool = False          # H.264 already: copied as it is, nothing lost
+    size: "Optional[tuple[int, int]]" = None    # re-encoded to this size; None keeps the size
+    sound: str = ""                     # e.g. "Opus"; "" for no sound
+    copy_sound: bool = False            # AAC already, or no sound: copied as it is
+    downmix: bool = False               # more than two channels: converted to stereo
+    seconds: float = 0.0
+    blocked: Optional[str] = None       # why it can't be converted
+
+
+def _codec(stream: Optional[dict]) -> str:
+    name = (stream or {}).get("codec_name") or ""
+    return _CODEC_NAMES.get(name, name.upper())
+
+
+def _probe(ffprobe: str, path: Path) -> Optional[dict]:
+    """``{"video", "audio", "seconds"}`` of *path* by ffprobe: its first
+    picture that isn't cover art, its first sound (None for none), and its
+    length; None when ffprobe can't read it."""
+    try:
+        done = subprocess.run(
+            [ffprobe, "-v", "error", "-print_format", "json", "-show_entries",
+             "stream=codec_type,codec_name,pix_fmt,width,height,channels:stream_disposition=attached_pic"
+             ":format=duration", str(path)],
+            capture_output=True, timeout=120, creationflags=_CREATE_NO_WINDOW)
+        data = json.loads(done.stdout or b"{}")
+        seconds = float((data.get("format") or {}).get("duration") or 0)
+    except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError):
+        return None
+    if done.returncode != 0:
+        return None
+    streams = data.get("streams") or []
+    video = next((s for s in streams if s.get("codec_type") == "video"
+                  and not (s.get("disposition") or {}).get("attached_pic")), None)
+    audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    return {"video": video, "audio": audio, "seconds": seconds}
+
+
+def _fit(width: int, height: int, box: "Optional[tuple[int, int]]") -> "Optional[tuple[int, int]]":
+    """The even size *width* x *height* shrinks to inside *box*, keeping its
+    shape; None when it already fits (a picture is never enlarged)."""
+    if not box or not width or not height or (width <= box[0] and height <= box[1]):
+        return None
+    scale = min(box[0] / width, box[1] / height)
+    return max(2, int(round(width * scale / 2)) * 2), max(2, int(round(height * scale / 2)) * 2)
+
+
+def plan_conversions(
+    config: Config, ffprobe: str, filenames: "Optional[list[str]]" = None, *,
+    max_size: "Optional[tuple[int, int]]" = DEFAULT_MAX_SIZE,
+) -> "list[ConvertPlan]":
+    """How each enabled video HyperSpin can't play (or each of *filenames*)
+    would be converted into an MP4 it plays.
+
+    The picture is copied as it is when it's H.264 already (8-bit 4:2:0),
+    so nothing is lost; any other picture is re-encoded to H.264 at a
+    quality that looks the same (:data:`CONVERT_VIDEO`), fitted into
+    *max_size* (HyperSpin's screen; None keeps the size). The sound is
+    copied when it's AAC and converted to AAC otherwise. The MP4 is
+    ``<name>.mp4`` in the pool; the original goes to ``Disabled\\``. A
+    video is left out (:attr:`ConvertPlan.blocked`) when ffprobe can't
+    read it or either name is taken.
+    """
+    pool = _pool_dir(config)
+    disabled = _disabled_dir(pool)
+    enabled = sorted(_list_dir_videos(pool), key=str.lower)
+    if filenames is None:
+        names = enabled
+    else:
+        by_lower = {n.lower(): n for n in enabled}
+        names = [by_lower.get(n.lower(), n) for n in filenames]
+    plans = []
+    for name in names:
+        if name not in enabled:
+            plans.append(ConvertPlan(name, "", blocked="not in the pool (enabled videos only)"))
+            continue
+        problem = _pool_problem(pool / name)
+        if problem is None:
+            if filenames is not None:
+                plans.append(ConvertPlan(name, "", blocked="HyperSpin plays it already"))
+            continue
+        plan = ConvertPlan(name, problem, output=Path(name).stem + ".mp4")
+        plans.append(plan)
+        if problem.startswith("can't be read"):
+            plan.blocked = problem
+            continue
+        found = _probe(ffprobe, pool / name)
+        if found is None:
+            plan.blocked = "ffprobe can't read it"
+            continue
+        video, audio = found["video"], found["audio"]
+        if video is None:
+            plan.blocked = "it has no picture"
+            continue
+        plan.seconds = found["seconds"]
+        width, height = int(video.get("width") or 0), int(video.get("height") or 0)
+        plan.picture = f"{_codec(video)} {width}x{height}"
+        plan.copy_picture = video.get("codec_name") == "h264" and video.get("pix_fmt") in _COPY_PIX_FMTS
+        if not plan.copy_picture:
+            plan.size = _fit(width, height, max_size)
+        plan.sound = _codec(audio) if audio else ""
+        plan.copy_sound = audio is None or audio.get("codec_name") == "aac"
+        plan.downmix = not plan.copy_sound and int(audio.get("channels") or 0) > 2
+        taken = _find_case_insensitive(pool, plan.output)
+        if taken is not None and taken.name.lower() != name.lower():
+            plan.blocked = f"{taken.name} is in the pool already"
+        elif _find_case_insensitive(disabled, name) is not None:
+            plan.blocked = f"Disabled\\ has a {name} already"
+    return plans
+
+
+def convert_command(ffmpeg: str, source: Path, out: Path, plan: ConvertPlan, *,
+                    clear_flags: bool = False) -> "list[str]":
+    """The ffmpeg command for *plan*: the first picture that isn't cover
+    art and the first sound, no subtitles, chapters or data, into an MP4
+    with its index at the front. *clear_flags* zeroes a copied H.264
+    picture's ``constraint_set4`` / ``set5`` (:mod:`spindoctor.videoflags`)."""
+    cmd = [ffmpeg, "-y", "-hide_banner", "-nostdin", "-loglevel", "error", "-i", str(source),
+           "-map", "0:V:0", "-map", "0:a:0?", "-map_chapters", "-1", "-sn", "-dn"]
+    if plan.copy_picture:
+        cmd += ["-c:v", "copy"] + (["-bsf:v", videoflags.CLEAR_FLAGS] if clear_flags else [])
+    else:
+        if plan.size:
+            cmd += ["-vf", f"scale={plan.size[0]}:{plan.size[1]}:flags=lanczos"]
+        cmd += list(CONVERT_VIDEO)
+    if plan.copy_sound:
+        cmd += ["-c:a", "copy"]
+    else:
+        cmd += ["-c:a", "aac", "-b:a", f"{CONVERT_SOUND_KBPS}k"] + (["-ac", "2"] if plan.downmix else [])
+    return cmd + ["-movflags", "+faststart", "-f", "mp4", str(out)]
+
+
+def _run_ffmpeg(cmd: "list[str]", timeout: float) -> Optional[str]:
+    """None when ffmpeg finished, else why not. Runs below normal priority,
+    so the cabinet stays usable."""
+    try:
+        done = subprocess.run(cmd, capture_output=True, timeout=timeout,
+                              creationflags=_CREATE_NO_WINDOW | _BELOW_NORMAL_PRIORITY)
+    except subprocess.TimeoutExpired:
+        return f"ffmpeg took longer than {int(timeout)} seconds"
+    except OSError as exc:
+        return f"couldn't run ffmpeg: {exc}"
+    if done.returncode != 0:
+        lines = [ln.strip() for ln in (done.stderr or b"").decode("utf-8", "replace").splitlines() if ln.strip()]
+        return f"ffmpeg failed: {lines[-1][:200] if lines else 'no reason given'}"
+    return None
+
+
+_LEFT = "not converted, left as it is: "
+
+
+def convert_video(config: Config, plan: ConvertPlan, ffmpeg: str, ffprobe: str) -> Optional[str]:
+    """Convert one pool video as *plan* says: None when done, else why not.
+
+    ffmpeg writes ``<output>.part`` beside it. Only when that file is one
+    HyperSpin plays (:func:`intro_problem`) and as long as the original
+    (by ffprobe, within half a second or 1%) does it become ``<output>``, and
+    the original moves to ``Disabled\\``: never deleted, ``restore`` puts
+    it back. On any failure the original stays where it was, and the
+    answer starts "not converted, left as it is"; the two rare failures
+    between the moves say where each file is.
+    """
+    if plan.blocked:
+        return plan.blocked
+    pool = _pool_dir(config)
+    source, final = pool / plan.filename, pool / plan.output
+    part = pool / (plan.output + _PART_SUFFIX)
+    timeout = max(600.0, plan.seconds * 30)
+    try:
+        for clear in (False, True):
+            why = _run_ffmpeg(convert_command(ffmpeg, source, part, plan, clear_flags=clear), timeout)
+            if why:
+                return _LEFT + why
+            problem = _pool_problem(part)
+            if problem and "constraint_set5" in problem and plan.copy_picture and not clear:
+                continue                    # copied with the flag that shows it black: clear it
+            break
+        if problem:
+            return f"{_LEFT}the MP4 ffmpeg made is {problem}"
+        after = _probe(ffprobe, part)
+        off = abs(after["seconds"] - plan.seconds) if after else 0.0
+        if after is None or (plan.seconds and off > max(0.5, plan.seconds * 0.01)):
+            return f"{_LEFT}the MP4 ffmpeg made isn't as long as the original"
+        disabled = _disabled_dir(pool)
+        disabled.mkdir(parents=True, exist_ok=True)
+        if plan.output.lower() == plan.filename.lower():
+            shutil.move(str(source), str(disabled / plan.filename))     # frees the name first
+            try:
+                os.replace(part, final)
+            except OSError as exc:
+                return (f"the original is in Disabled\\ ('restore' puts it back), but the MP4 couldn't "
+                        f"take its place: {exc}")
+        else:
+            os.replace(part, final)
+            try:
+                shutil.move(str(source), str(disabled / plan.filename))
+            except OSError as exc:
+                return f"{plan.output} is in the pool, but the original couldn't move to Disabled\\: {exc}"
+        return None
+    except OSError as exc:
+        return f"{_LEFT}{exc}"
+    finally:
+        try:
+            part.unlink()
+        except OSError:
+            pass
 
 
 def swap_retry_attempts(target: Path, pool: Optional[Path] = None) -> int:
