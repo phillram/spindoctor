@@ -107,6 +107,7 @@ spindoctor install-tools --tool refresh-all --add-to-system Toolkit
 spindoctor install-tools --tool idle-tour
 spindoctor toolkit idle-tour --self-test
 spindoctor introvideo list
+spindoctor introvideo convert
 spindoctor introvideo swap
 ```
 
