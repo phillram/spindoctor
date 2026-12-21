@@ -4984,6 +4984,82 @@ def test_streaming_output_does_not_interrupt_reading_earlier_lines(monkeypatch):
         app.root.destroy()
 
 
+def _last_output_line_on_screen(app):
+    return app._output.dlineinfo("end-1c") is not None
+
+
+def test_output_keeps_following_while_the_stop_button_shows(monkeypatch):
+    # Starting a run grids the progress bar and Stop button into the status
+    # bar, which grows and shrinks the Output panel by a few pixels. That
+    # used to leave the last line partly hidden, and every later line of
+    # every later run scrolled off the bottom of the panel.
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app.root.geometry("1280x800")
+        app.root.update()
+        app._clear_output()
+        for run in range(3):
+            app._append_output("\n$ spindoctor doctor\n")
+            app._set_busy(True)
+            app.root.update()
+            for line in range(12):
+                app._append_output("run {} line {}\n".format(run, line))
+                app.root.update()
+            assert _last_output_line_on_screen(app), "run {}".format(run)
+            app._set_busy(False)
+            app.root.update()
+            assert _last_output_line_on_screen(app), "run {}".format(run)
+    finally:
+        app.root.destroy()
+
+
+def test_output_stays_on_the_newest_lines_when_the_panel_shrinks(monkeypatch):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app.root.geometry("1280x800")
+        app.root.update()
+        app._clear_output()
+        app._append_output("".join("line {}\n".format(i) for i in range(300)))
+        app.root.update()
+        paned = app._main_paned
+        paned.sashpos(0, paned.sashpos(0) + app._px(80))
+        app.root.update()
+        assert _last_output_line_on_screen(app)
+        # Someone reading earlier lines keeps their place through a resize.
+        app._output.yview_moveto(0)
+        app.root.update()
+        paned.sashpos(0, paned.sashpos(0) - app._px(40))
+        app.root.update()
+        assert app._output.yview()[0] == 0
+    finally:
+        app.root.destroy()
+
+
+def test_new_command_output_jumps_to_the_end(monkeypatch):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app.root.update()
+        app._clear_output()
+        app._append_output("".join("line {}\n".format(i) for i in range(300)))
+        app.root.update()
+        app._output.yview_moveto(0)
+        app.root.update()
+        app._append_output("\n$ spindoctor doctor\n", follow=True)
+        app.root.update()
+        assert _last_output_line_on_screen(app)
+    finally:
+        app.root.destroy()
+
+
+def test_run_cli_banner_follows_the_output(monkeypatch):
+    app = _process_gui(monkeypatch)
+    monkeypatch.setattr(gui.subprocess, "Popen", lambda *_a, **_k: _FakeProc())
+    app._run_cli("spindoctor", ["doctor"])
+    banner = app._append_output.call_args_list[0]
+    assert "$ " in banner.args[0]
+    assert banner.kwargs == {"follow": True}
+
+
 def test_optional_system_pickers_can_return_to_blank_scope(monkeypatch):
     app, _tk = _build_gui_for_test(monkeypatch)
     try:

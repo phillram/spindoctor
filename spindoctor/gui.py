@@ -2503,6 +2503,9 @@ class _SpinDoctorGUI:
         # variable they already hold. Tk's pack/grid on the Text widget
         # would only fill the inner cell, so we proxy those calls.
         text._spindoctor_outer_frame = container  # type: ignore[attr-defined]
+        # The Output panel wraps the scrollbar's callback to track whether
+        # the reader is following the newest lines.
+        text._spindoctor_scrollbar = vsb  # type: ignore[attr-defined]
         # Override pack / grid / place / pack_forget / grid_forget on
         # the text widget to operate on the *outer frame* instead, so
         # the four call sites that previously used a single ScrolledText
@@ -2781,6 +2784,23 @@ class _SpinDoctorGUI:
         )
         self._output.configure(state="disabled")
         self._output.pack(fill="both", expand=True, padx=4, pady=4)
+        # A Text keeps its top line when its height changes, so any shrink
+        # (Stop button and progress bar appearing in the status bar, the
+        # Find bar, a sash drag, a window resize) pushes the newest lines
+        # out of view. Track whether the reader is following the end and
+        # put it back on screen after each resize.
+        self._output_follow = True
+        self._output_height: Optional[int] = None
+        output_scrollbar = self._output._spindoctor_scrollbar
+
+        def _on_output_yscroll(first, last):
+            output_scrollbar.set(first, last)
+            if self._output.winfo_height() == self._output_height:
+                # Same size, so the reader or new text moved the view.
+                self._output_follow = self._output_tail_visible()
+
+        self._output.configure(yscrollcommand=_on_output_yscroll)
+        self._output.bind("<Configure>", self._on_output_resized, add="+")
 
         # Wrap each tab in a Canvas + always-visible Scrollbar so
         # cabinet owners on smaller screens (1024×768, 1280×720) can
@@ -15705,7 +15725,9 @@ class _SpinDoctorGUI:
         self._current_run = record
 
         banner = "\n=== DRY RUN ===\n" if is_dry_run else ""
-        self._append_output(f"{banner}\n$ {argv_str}\n")
+        # A new command always shows its own output, even if the reader
+        # had scrolled up through an earlier run.
+        self._append_output(f"{banner}\n$ {argv_str}\n", follow=True)
         record.append(f"$ {argv_str}\n")
         # Monotonic clock so we can report "OK in 3s" / "FAILED in 12s"
         # when the run finishes, without being skewed by wall-clock
@@ -16295,10 +16317,31 @@ class _SpinDoctorGUI:
 
     # ── output panel helpers ──────────────────────────────────────────────────
 
-    def _append_output(self, text: str) -> None:
-        # Follow a live log only while the reader is already at its end.
+    def _output_tail_visible(self) -> bool:
+        """Whether the Output panel's last line is at least partly on screen.
+
+        Tested in pixels, not as a ``yview()`` fraction: shrinking the
+        panel by a few pixels leaves the last line only partly hidden,
+        and a fraction cut-off took that for "the reader scrolled away"
+        and stopped following for the rest of the session.
+        """
+        return self._output.dlineinfo("end-1c") is not None
+
+    def _on_output_resized(self, event) -> None:
+        """Keep the newest lines on screen when a followed panel resizes."""
+        self._output_height = event.height
+        if self._output_follow:
+            self._output.see("end")
+
+    def _append_output(self, text: str, *, follow: bool = False) -> None:
+        # Follow a live log only while the reader is already at its end,
+        # or when *follow* asks to (a command the user just started).
         # Hidden output should still open on the newest results.
-        follow_tail = not self._output.winfo_ismapped() or self._output.yview()[1] >= 0.999
+        follow_tail = (
+            follow
+            or not self._output.winfo_ismapped()
+            or self._output_tail_visible()
+        )
         self._output.configure(state="normal")
         truncated = len(text) > _WIDGET_OUTPUT_CHARS
         self._output.insert("end", text[-_WIDGET_OUTPUT_CHARS:])
