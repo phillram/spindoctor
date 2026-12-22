@@ -16973,6 +16973,8 @@ def backup_restore(backup_path, include, use_current_paths, overwrite, apply_cha
             sys.exit(1)
 
     console.print(f"\n[green]✓[/green] Restored {restored} component(s).")
+    for note in plan.notes:
+        console.print(f"[yellow]{escape(note)}[/yellow]")
 
 
 # ─── per-modify sidecar backups (.YYYYMMDD_HHMMSS.bak files) ─────────────────
