@@ -522,6 +522,50 @@ def test_custom_command_presets_match_actual_cli_syntax():
     assert "--source" not in media_add  # the old, wrong flag name
 
 
+def test_presets_give_everything_their_command_needs():
+    """23 presets couldn't work as offered: a required value was missing, or the
+    command stopped at a question the GUI can't answer."""
+    import click
+
+    from spindoctor.cli import cli
+
+    problems = []
+    for preset in gui._CUSTOM_COMMAND_PRESETS:
+        if preset.startswith((gui._PRESET_SECTION_HEADER_PREFIX, "--")):
+            continue
+        tokens, command, path = preset.replace('"', "").split(), cli, []
+        while isinstance(command, click.Group) and tokens and tokens[0] in command.commands:
+            path.append(tokens[0])
+            command = command.commands[tokens.pop(0)]
+        if isinstance(command, click.Group):
+            continue
+        name = " ".join(path)
+        given, _, _ = command.make_parser(click.Context(command)).parse_args(list(tokens))
+        options = {opt for param in command.params for opt in param.opts}
+
+        # What the command needs; the second half it only checks once it runs.
+        incomplete = any(p.required and not given.get(p.name) for p in command.params) or {
+            "media-scan": not given.get("source_dir"),
+            "report": given.get("fmt") == "csv" and not given.get("output"),
+            "install-tools": not given.get("tools"),
+            "batch-edit": len(tokens) < 3,
+        }.get(name, False)
+        if incomplete:
+            problems.append(f"{preset}: incomplete")
+
+        writes = "--apply" in tokens or "--apply" not in options
+        asks = (
+            name in ("config init", "mainmenu edit")
+            or (name == "find-orphan-media" and writes)
+            or ("--no-interactive" in options and "--no-interactive" not in tokens)
+            or ("--yes" in options and "--yes" not in tokens and writes
+                and (name != "curate" or given.get("action") == "delete"))
+        )
+        if asks:
+            problems.append(f"{preset}: asks a question")
+    assert problems == []
+
+
 # ─── _is_read_only_invocation ─────────────────────────────────────────────────
 
 
