@@ -32,6 +32,7 @@ command-specific; do not delete manifests to silence errors.
 | A wheel shows one game once per disc, disk or side ("Disc 1", "Disc 2", "Side B") | `check-discs` lists those games per wheel and says how to show each once, with an `.m3u` playlist or the boot disc's entry: [one entry per game](workflows.md#one-entry-per-game). |
 | Main Menu XML parse error | Back up the file, fix malformed XML or restore a known-good version. Do not save an empty replacement over it. |
 | The `add-pc-system` dry run says "would write N INI(s)" for every game, though the PCLauncher INIs are there | Older versions counted every game. `--apply` keeps an existing INI unless `--overwrite-pclauncher` is given, and says "kept N existing INI(s)"; a current release's dry run says the same. |
+| A ROM wheel finds no games, or starts them with PCLauncher, after **Scan and add new games** or `add-pc-system` | Older versions saved PC settings for any system; a current release refuses one that RocketLauncher starts with another emulator. `config system list` shows them (`emulator` is `PCLauncher`). `config system clear "<System>"` removes all of that system's overrides, so note your own first and set them again. |
 | No ROMs found | Check extensions, system overrides and effective RocketLauncher `Rom_Path`, including shared/relative/multiple folders. |
 | Games added by `update-db` (or `add-pc-system`, `pc-rename`) show as "Pokemon Xd", "Warioware" or "Persona 3 Fes" | Older versions lowered every letter but the first of each word. A current release keeps the file name's own capitals. Entries made before stay as they are: correct their `<description>` in the wheel's XML, or remove them with `game remove` and run `update-db` again. |
 | `update-db --apply` brings back games hidden by commenting out their entry (`<!-- <game name="…"> … </game> -->`, as older builds, HyperList and hand edits do) | Older versions didn't count a commented-out entry, so its file looked missing from the list and got a new entry. A current release leaves such a game out and says how many on their own line (with `--game`, by name); `add-system` and `add-pc-system` do the same. `audit` counts them as "Hidden by a commented-out entry", not as ROMs not in the database, and `audit --detailed` lists them. Entries added before stay: remove them with `game remove`. To list a hidden game again, remove its comment marks. |
@@ -804,6 +805,10 @@ Check internal emulator paths, not only `Rom_Path`.
   `Mupen_*`) does nothing, or one an older copy had didn't move with the wheel:** a
   current RetroArch reads each core's own `.opt`, not `retroarch-core-options.cfg`:
   [module core options](cabinet-architecture-reference.md#rocketlaunchers-retroarch-module).
+- **A migration stopped after moving HyperSpin, because it couldn't find Emulators,
+  RocketLauncher or LEDBlinky any more:** older versions couldn't move folders that are inside the
+  HyperSpin folder. Run `migrate --undo latest`, check the folders in Setup, and migrate
+  again with a current release.
 - **Restoring to new drive letters:** preview `backup restore --use-current-paths`.
 
 SpinDoctor cannot universally rewrite third-party emulator internals.
