@@ -2634,6 +2634,37 @@ def test_persist_meta_pref_swallows_save_errors(monkeypatch):
     assert cfg.gui_meta_auto_best is False
 
 
+def test_restore_from_backup_window_shows_its_buttons(monkeypatch):
+    """The list took the whole window, so Restore and Cancel were cut off below it."""
+    app, tk_mod = _build_gui_for_test(monkeypatch)
+    try:
+        seen = {}
+
+        def inspect_window(win):
+            win.update()
+            stack = [win]
+            while stack:
+                widget = stack.pop()
+                stack.extend(widget.winfo_children())
+                if widget.winfo_class() == "TButton":
+                    bottom = widget.winfo_rooty() - win.winfo_rooty() + widget.winfo_height()
+                    seen[widget.cget("text")] = (
+                        widget.winfo_viewable() and 1 < bottom <= win.winfo_height()
+                    )
+            win.destroy()
+        monkeypatch.setattr(app.root, "wait_window", inspect_window)
+        backups = [
+            {"path": f"b{i}.bak", "name": f"Main Menu.{i}.bak", "size": 336, "mtime": 0}
+            for i in range(30)
+        ]
+
+        app._ask_pick_sidecar("Main Menu.xml", backups)
+
+        assert seen == {"Restore": True, "Cancel": True}
+    finally:
+        app.root.destroy()
+
+
 # ─── Save Log checkbox (_maybe_save_run_log) ──────────────────────────────────
 
 
