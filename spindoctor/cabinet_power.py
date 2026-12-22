@@ -328,8 +328,7 @@ class WindowsOps:
         u.GetWindowThreadProcessId.argtypes = [w.HWND, ctypes.POINTER(w.DWORD)]
         u.GetWindowThreadProcessId.restype = w.DWORD
         u.IsWindowVisible.argtypes = [w.HWND]
-        u.GetWindow.argtypes = [w.HWND, w.UINT]
-        u.GetWindow.restype = w.HWND
+        u.GetWindowRect.argtypes = [w.HWND, ctypes.POINTER(w.RECT)]
         u.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
 
     def pids(self, name: str) -> "list[int]":
@@ -344,24 +343,38 @@ class WindowsOps:
 
         return _win32.process_image_path(pid) or None
 
-    def _top_windows(self, pids, owned: bool = False) -> list:
-        """Visible top-level windows of *pids*, in z-order; owned ones too if *owned*."""
+    def _top_windows(self, pids) -> list:
+        """Visible top-level windows of *pids*, in z-order, owned ones too."""
         wanted, found = set(pids), []
 
         def each(hwnd, _lparam):
             owner = self._w.DWORD()
             self._u.GetWindowThreadProcessId(hwnd, self._c.byref(owner))
-            if (owner.value in wanted and self._u.IsWindowVisible(hwnd)
-                    and (owned or not self._u.GetWindow(hwnd, 4))):  # GW_OWNER
+            if owner.value in wanted and self._u.IsWindowVisible(hwnd):
                 found.append(hwnd)
             return True
 
         self._u.EnumWindows(self._enum_proc(each), 0)
         return found
 
+    def _area(self, hwnd) -> int:
+        r = self._w.RECT()
+        self._u.GetWindowRect(hwnd, self._c.byref(r))
+        return (r.right - r.left) * (r.bottom - r.top)
+
+    def _main_window(self, pids):
+        """The biggest visible window of *pids*, or None.
+
+        Not the one without an owner: HyperSpin is a VB6 program, and VB6 gives
+        it a visible 0x0 window (``ThunderRT6Main``) that owns the one on
+        screen (``ThunderRT6FormDC``).  With the 0x0 one in front, HyperSpin
+        counts as the front window but its Flash player gets no keys.
+        """
+        return max(self._top_windows(pids), key=self._area, default=None)
+
     def post_close(self, pids) -> int:
         """Ask every visible window of *pids* to close (``WM_CLOSE``); how many."""
-        windows = self._top_windows(pids, owned=True)
+        windows = self._top_windows(pids)
         for hwnd in windows:
             self._u.PostMessageW(hwnd, 0x0010, 0, 0)
         return len(windows)
@@ -405,9 +418,9 @@ class WindowsOps:
 
     def activate(self, name: str) -> bool:
         """Bring *name*'s main window to the front, if it is running."""
-        windows = self._top_windows(self.pids(name))
-        if not windows:
+        hwnd = self._main_window(self.pids(name))
+        if not hwnd:
             return False
         from .toolkit_screen import bring_to_front
 
-        return bring_to_front(windows[0])
+        return bring_to_front(hwnd)
