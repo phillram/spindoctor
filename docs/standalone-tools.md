@@ -65,6 +65,15 @@ adds database/module routing and missing bundled wheel art with `--apply`.
 Existing custom art is preserved; uninstall only removes art still matching
 SpinDoctor's bytes.
 
+Helpers run through the EXE that wrote them. The cabinet helpers below
+(`shut-down-cabinet` to `set-windows-resolution`) start their command and
+return, and from `spindoctor-cli.exe` that start would open a console window
+in front of HyperSpin. So when `spindoctor-cli.exe` writes them and
+`spindoctor.exe` is in the same folder, they run `spindoctor.exe`, which has
+no window. RocketLauncher still shows the `.bat`'s own console while it
+starts the command: PCLauncher keeps track of a `.bat` by that window, and
+with `HideConsole=true` and no `AppWaitExe` it stops with an error instead.
+
 ## Available helpers
 
 | `--tool` | Runs |
@@ -74,6 +83,7 @@ SpinDoctor's bytes.
 | `shut-down-cabinet`, `restart-cabinet` | Cancelable countdown, close frontend, shut down/restart Windows |
 | `exit-to-windows` | Close frontend and restore desktop/taskbar |
 | `reset-button-lights` | Clear PAC-LED64 onboard flash speeds |
+| `restart-button-lights` | End and restart LEDBlinky, for buttons frozen on one colour after a USB drop-out |
 | `set-windows-resolution` | Restore primary display to HyperSpin's configured resolution |
 | `idle-tour` | Start alongside HyperSpin, not from a wheel/menu |
 | `hyperspin-watchdog` | Start alongside HyperSpin; restart it before its memory runs out ([details](hyperspin-watchdog.md)) |
