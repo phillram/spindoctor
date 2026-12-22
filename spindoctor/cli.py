@@ -15203,6 +15203,22 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
     # a Settings\<system>.ini, so sharing the top would mix them up.
     rl_out = out_base / "RocketLauncher" if out_base else None
 
+    from .rocketlauncher import _read_system_default_emulator
+
+    # The PC settings saved below replace the system's own: a ROM system would
+    # from then on look for .exe files and launch through PCLauncher.
+    emulator = (
+        _read_system_default_emulator(system_name, Path(config.rocketlauncher_dir))
+        if config.rocketlauncher_dir else None
+    )
+    if emulator and emulator.lower() != "pclauncher":
+        err_console.print(
+            f"[red]{escape(system_name)} isn't a PC system:[/red] RocketLauncher starts its "
+            f"games with {escape(emulator)}. To add new ROMs to its wheel, use "
+            f"[cyan]update-db[/cyan] (GUI: Metadata & Media > Sync DB to ROMs)."
+        )
+        sys.exit(1)
+
     # 1. Stamp PC overrides ───────────────────────────────────────────────────
     if not apply_changes:
         console.print(
