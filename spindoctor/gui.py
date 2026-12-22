@@ -8062,6 +8062,11 @@ class _SpinDoctorGUI:
             wraplength=self._px(680), justify="left", padding=(10, 8),
         ).pack(fill="x")
 
+        # Packed before the list: the list asks for more height than the
+        # window has, and whatever is packed last is what gets cut off.
+        btn_row = self.ttk.Frame(win, padding=(10, 8))
+        btn_row.pack(side="bottom", fill="x")
+
         list_frame = self.ttk.Frame(win, padding=(10, 4))
         list_frame.pack(fill="both", expand=True)
         tree = self.ttk.Treeview(
@@ -8104,8 +8109,6 @@ class _SpinDoctorGUI:
         def _cancel() -> None:
             win.destroy()
 
-        btn_row = self.ttk.Frame(win, padding=(10, 8))
-        btn_row.pack(fill="x")
         self.ttk.Button(btn_row, text="Restore", command=_ok).pack(side="right")
         self.ttk.Button(btn_row, text="Cancel", command=_cancel).pack(
             side="right", padx=(0, 6),
