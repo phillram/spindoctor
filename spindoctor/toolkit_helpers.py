@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from typing import Callable, Iterable, NamedTuple, Optional, Sequence
 
-from ._runtime import tool_command_text
+from ._runtime import tool_command_text, windowless_tool_command_text
 
 
 class Helper(NamedTuple):
@@ -75,13 +75,15 @@ def _toolkit(command: str, comment: str) -> Callable[[], str]:
     """A helper that starts ``spindoctor toolkit <command>`` and returns at once.
 
     Not waited for: RocketLauncher ends and HyperSpin comes back while the
-    command's own window takes the front.
+    command's own window takes the front.  Run by ``spindoctor.exe`` when it
+    is there, even from ``spindoctor-cli.exe``: ``start`` would open a console
+    window for the console EXE, in front of HyperSpin.
     """
     def body() -> str:
         return (
             "@echo off\r\n"
             f"REM {comment}\r\n"
-            f'start "" {tool_command_text("spindoctor")} toolkit {command}\r\n'
+            f'start "" {windowless_tool_command_text("spindoctor")} toolkit {command}\r\n'
             "exit\r\n"
         )
     return body
