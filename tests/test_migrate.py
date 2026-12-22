@@ -179,6 +179,59 @@ def test_apply_moves_and_updates_config(isolated_config, tmp_path):
     assert manifest in list_manifests()
 
 
+def test_undo_after_an_interrupted_move_restores_the_reverted_paths(
+    isolated_config, tmp_path, monkeypatch,
+):
+    """ROMs and HyperSpin moved, then Emulators stopped halfway with files in both
+    places. Undo leaves Emulators for the owner to sort out, but the settings must
+    follow the two folders it did put back."""
+    cfg = _seed_library(tmp_path)
+    before = (cfg.roms_dir, cfg.hyperspin_dir, cfg.emulators_dir)
+    target = tmp_path / "new"
+    plan = plan_migration(cfg, target, ["roms", "hyperspin", "emulators"])
+    real_move = migrate_mod.shutil.move
+
+    def move(src, dest):
+        if src == cfg.emulators_dir:
+            _touch(Path(dest) / "MAME" / "half-copied.exe")
+            raise OSError("drive unplugged")
+        return real_move(src, dest)
+    monkeypatch.setattr(migrate_mod.shutil, "move", move)
+    with pytest.raises(OSError, match="drive unplugged"):
+        apply_migration(plan)
+    assert load_config().roms_dir == str(target / "Games")
+
+    summary = undo_migration(find_latest_manifest())
+
+    assert summary["moves_reverted"] == 2
+    assert any("requires investigation" in e for e in summary["errors"])
+    assert summary["config_restored"] is True
+    after = load_config()
+    assert (after.roms_dir, after.hyperspin_dir, after.emulators_dir) == before
+    assert (Path(after.roms_dir) / "MAME" / "pacman.zip").is_file()
+
+
+def test_undo_keeps_the_path_of_a_folder_it_could_not_put_back(isolated_config, tmp_path):
+    """The old HyperSpin path is taken again, so that move can't be reversed:
+    its setting must stay on the folder's current place."""
+    cfg = _seed_library(tmp_path)
+    cfg.backup_dir = str(Path(cfg.roms_dir) / "backups")
+    save_config(cfg)
+    target = tmp_path / "new"
+    manifest = apply_migration(plan_migration(cfg, target, ["roms", "hyperspin"]))
+    _touch(Path(cfg.hyperspin_dir) / "new-file.txt")
+    moved = load_config()
+    moved.backup_dir = str(Path(moved.roms_dir) / "backups")
+    save_config(moved)
+
+    summary = undo_migration(manifest)
+
+    assert summary["errors"]
+    after = load_config()
+    assert (after.roms_dir, after.backup_dir) == (cfg.roms_dir, cfg.backup_dir)
+    assert after.hyperspin_dir == str(target / "HyperSpin")
+
+
 def test_apply_then_undo_round_trip(isolated_config, tmp_path):
     cfg = _seed_library(tmp_path)
     original_roms = cfg.roms_dir
