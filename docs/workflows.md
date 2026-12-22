@@ -350,19 +350,21 @@ command-specific, not universal guarantees.
 | Operation | Recovery |
 |---|---|
 | XML/INI edits with a `.bak` | Inspect `backup sidecar --help`, or restore a reviewed backup |
-| Migration | `migrate --undo latest` or a manifest path, with `--apply` to commit |
-| Curation archive | `curate --undo --apply` (latest supported archive run) |
+| Migration | `migrate --undo latest` or a manifest path |
+| Curation archive | `curate --undo` (latest supported archive run) |
 | Black or silent video fix | `check-videos --undo --apply` (the originals of the last fix) |
-| Media import | `media-scan --undo --apply` |
+| Media import | `media-scan --undo` |
 | Generated media | `generate-media undo --apply` (the last batch put in); `undo --system WHEEL --game GAME --apply` (only those games' files, from any put-in) |
-| Batch edit / rename / clone | Owning command's `--undo <manifest>` and Apply gate |
+| Batch edit / rename / clone | Owning command's `--undo <manifest>` |
 | Misplaced / restructure | Owning command's undo; manifests live in the ROM tree |
 | Theme swap | `theme-apply --undo latest` |
 | Scrub | `scrub-restore` using its backup |
 | Backup snapshot | `backup restore`, inspect first |
 | Permanent delete / discarded recovery data | Independent backup only |
 
-Use `--help` before undo: argument forms and gates differ. The GUI's
+Use `--help` before undo: argument forms and gates differ. Undo restores
+files right away, without `--apply`; only `check-videos` and
+`generate-media undo` show a preview first. The GUI's
 **File → View logs & manifests → Undo this run** dispatches supported recovery;
 some categories undo only the newest run, not the selected older record.
 

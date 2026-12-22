@@ -7305,9 +7305,15 @@ class _SpinDoctorGUI:
                 "Select a manifest or type 'latest' before running Undo."
             )
             return
+        if not self.messagebox.askyesno(
+            "Undo migration?",
+            "Move the folders of this migration back and restore the settings "
+            f"from before it?\n\nMigration: {manifest}\n\n"
+            "This happens right away, even with Apply changes off: undo has "
+            "no preview.",
+        ):
+            return
         args = ["migrate", "--undo", manifest]
-        if self._global_apply_var.get():
-            args.append("--apply")
         if self._global_verbose_var.get():
             args.append("--verbose")
         self._run_cli("spindoctor", args)
@@ -10223,6 +10229,14 @@ class _SpinDoctorGUI:
         self._run_cli("spindoctor", args)
 
     def _run_curate_undo(self) -> None:
+        if not self.messagebox.askyesno(
+            "Undo most recent curate?",
+            "Move the ROMs archived by the most recent curate run back to "
+            "their system folders?\n\n"
+            "This happens right away, even with Apply changes off: undo has "
+            "no preview.",
+        ):
+            return
         self._run_cli("spindoctor", ["curate", "--undo"])
 
     # ── Curate preview (interactive diff) ─────────────────────────────────────
