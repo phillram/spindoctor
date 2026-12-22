@@ -6115,13 +6115,13 @@ class _SpinDoctorGUI:
 
         rows_scan: list[tuple[str, object]] = [
             ("Find duplicate ROMs",        ["find-dupes", "--all"]),
-            ("Find cross-system dupes",    ["find-dupes", "--cross-systems"]),
+            ("Find cross-system dupes",    ["find-dupes", "--all", "--cross-systems"]),
             ("Find misplaced ROMs",        ["find-misplaced", "--all"]),
             ("Find orphan media",          ["find-orphan-media", "--all"]),
             ("Check disc-set consistency", ["check-discs", "--all"]),
             ("Check archive extensions",   ["check-archive-ext", "--all"]),
             ("Lint config + databases",    ["lint"]),
-            ("Generate report",            ["report"]),
+            ("Generate report",            ["report", "--all"]),
             ("Preview HyperSpin XML",      lambda: self._run_preview(_scan_done)),
             ("Stats — playtime overview",  ["stats"]),
         ]
