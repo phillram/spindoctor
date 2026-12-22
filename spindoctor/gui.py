@@ -2332,7 +2332,7 @@ class _SpinDoctorGUI:
             doctor,
             text=("Running spindoctor doctor — checks every dependency "
                   "and reports anything missing. Read the results below; "
-                  "you can re-run this any time from the Audit tab."),
+                  "you can re-run this any time from the Diagnostics tab."),
             wraplength=self._px(560), justify="left", foreground=_FG_DIM,
         ).pack(anchor="w", pady=(0, 6))
         doctor_txt = self._make_scrolled_text(
@@ -5758,7 +5758,7 @@ class _SpinDoctorGUI:
         self._append_output(f"Saved {CONFIG_FILE}\n")
         if ok:
             record.append("Config validates OK.\n")
-            self._append_output("Config validates. Try the Wheels or Audit tabs next.\n")
+            self._append_output("Config validates. Try the Diagnostics tab next.\n")
             self._flash_status("Configuration saved.")
         else:
             for err in errors:
@@ -7286,7 +7286,7 @@ class _SpinDoctorGUI:
                     "location, and config paths will be updated to "
                     "point at the new drive.\n\n"
                     "Reversible only via the matching undo manifest "
-                    "(Logs → Browse manifests / undo → Undo, or "
+                    "(History tab → Browse manifests / undo → Undo this run, or "
                     "`spindoctor migrate --undo`).\n\n"
                     "Continue?"
                 )
@@ -9239,7 +9239,7 @@ class _SpinDoctorGUI:
                 "steam scan",
                 "Steam scan error",
                 f"An unexpected error occurred while processing Steam results "
-                f"for App {app_id}:\n\n{exc}\n\nSee the Logs tab for the full "
+                f"for App {app_id}:\n\n{exc}\n\nSee the History tab for the full "
                 f"traceback.",
             )
             import logging as _logging
@@ -9845,7 +9845,7 @@ class _SpinDoctorGUI:
         )
         self._responsive_label(
             cur_frame,
-            text="Archive moves duplicates into a restorable zip. Delete permanently removes ROMs.",
+            text="Archive moves duplicates into the system's _retired folder, where Undo can bring them back. Delete permanently removes ROMs.",
         ).pack(fill="x", padx=6, pady=(0, 2))
 
         cur_btns = self.ttk.Frame(cur_frame)
