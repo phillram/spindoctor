@@ -2348,6 +2348,23 @@ def test_run_pc_rename_validates_system_picked(monkeypatch):
     assert flashed and "system" in flashed[0].lower()
 
 
+@pytest.mark.parametrize("rom,tail", [("Ace of Aces (USA)", ["--game", "Ace of Aces (USA)"]), ("", ["--all"])])
+def test_inspect_button_runs_a_command_the_cli_accepts(rom, tail):
+    """The picked game was passed without --game, so Inspect always failed."""
+    from spindoctor.cli import cli
+
+    app = object.__new__(gui._SpinDoctorGUI)
+    app._inspect_system_var = _Value("Atari 7800")
+    app._inspect_rom_var = _Value(rom)
+    app._run_cli = Mock()
+
+    app._run_inspect()
+
+    args = app._run_cli.call_args.args[1]
+    assert args == ["inspect", "--system", "Atari 7800", *tail]
+    cli.commands["inspect"].make_context("inspect", args[1:])
+
+
 # ─── Per-game overrides (Metadata & Media, advanced) ──────────────────────────
 
 def test_save_game_override_requires_system_and_game(monkeypatch):
