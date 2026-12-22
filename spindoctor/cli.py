@@ -5681,6 +5681,7 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
       • restart-cabinet         → spindoctor toolkit restart
       • exit-to-windows         → spindoctor toolkit exit-to-windows
       • reset-button-lights     → spindoctor toolkit reset-button-lights
+      • restart-button-lights   → spindoctor toolkit restart-button-lights
       • set-windows-resolution  → spindoctor toolkit set-resolution
       • idle-tour               → spindoctor toolkit idle-tour (starts with HyperSpin)
       • hyperspin-watchdog      → spindoctor toolkit hyperspin-watchdog (starts with HyperSpin)
@@ -6313,6 +6314,58 @@ def toolkit_reset_button_lights(dll_path, no_note):
 
         note(result.note)
     sys.exit(1 if result.error else 0)
+
+
+@toolkit_group.command("restart-button-lights")
+@click.option("--no-note", is_flag=True,
+              help="Don't show the notes at the top of the screen.")
+def toolkit_restart_button_lights(no_note):
+    """Restart LEDBlinky, for buttons frozen on one colour.
+
+    \b
+    LEDBlinky looks for the PAC-LED64 boards once, when it starts. After a
+    USB drop-out a board that came back can stay on its last colours while
+    the rest of the panel animates, until LEDBlinky starts again. This ends
+    LEDBlinky straight away (its quit would play a 20-30 s animation first),
+    resets the flash speeds like reset-button-lights, and starts it the way
+    HyperSpin does (LEDBlinky.exe 1); the panel lights again from HyperSpin's
+    next move. Takes about 5-10 s, with a note at the top of the screen the
+    whole time that doesn't take the focus from HyperSpin. The helper runs it
+    with spindoctor.exe, which has no window; a console window opened just
+    for this command (a helper written by spindoctor-cli.exe with no
+    spindoctor.exe beside it) is hidden.
+    """
+    if sys.platform != "win32":
+        err_console.print("[red]spindoctor toolkit restart-button-lights runs on Windows only.[/red]")
+        sys.exit(1)
+    import threading
+
+    from . import cabinet_power, toolkit_screen
+
+    def out(line: str) -> None:
+        cabinet_power.log_to_file(line)
+        console.print(line, markup=False, highlight=False)
+
+    # From a helper written by the console EXE, a console window opened in
+    # front of HyperSpin for this command: hide it and give HyperSpin the front.
+    if cabinet_power.hide_own_console():
+        out("restart-button-lights: hid this command's console, HyperSpin brought back: "
+            + ("done" if cabinet_power.WindowsOps().activate(cabinet_power.HYPERSPIN) else "not running"))
+    config = _cfg()
+    done, shown = threading.Event(), None
+    if not no_note:
+        # Up until LEDBlinky is back; 120 s is past the flash reset's own 60 s limit.
+        shown = threading.Thread(target=toolkit_screen.note, args=("Restarting button lights",),
+                                 kwargs={"seconds": 120.0, "stop": done}, daemon=True)
+        shown.start()
+    try:
+        ok = cabinet_power.restart_ledblinky(config, log=out)
+    finally:
+        done.set()
+    if shown is not None:
+        shown.join()
+        toolkit_screen.note("Button lights restarted" if ok else "Button lights did not restart")
+    sys.exit(0 if ok else 1)
 
 
 @toolkit_group.command("set-resolution")
