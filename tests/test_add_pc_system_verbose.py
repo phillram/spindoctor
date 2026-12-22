@@ -119,3 +119,29 @@ def test_add_system_still_refuses_verbose(cabinet):
     result = CliRunner().invoke(cli, ["add-system", "PC Games", "--verbose"])
     assert result.exit_code == 2
     assert "No such option" in result.output
+
+
+def _set_default_emulator(cabinet, system, emulator):
+    ini = cabinet["rl"] / "Settings" / system / "Emulators.ini"
+    ini.parent.mkdir(parents=True)
+    ini.write_text(f"[ROMS]\nDefault_Emulator={emulator}\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("apply", [[], ["--apply"]])
+def test_a_rom_system_is_not_turned_into_a_pc_system(cabinet, apply):
+    """Scan and add new games on Atari 7800 saved .exe and PCLauncher as its settings."""
+    _set_default_emulator(cabinet, "Atari 7800", "RetroArch")
+    (cabinet["roms"] / "Atari 7800").mkdir()
+
+    result = CliRunner().invoke(cli, ["add-pc-system", "Atari 7800", "--no-interactive", *apply])
+
+    assert result.exit_code == 1
+    assert "Atari 7800 isn't a PC system" in result.output and "RetroArch" in result.output
+    assert "Atari 7800" not in config_mod.load_config().system_overrides
+    assert not (cabinet["hs"] / "Databases" / "Atari 7800").exists()
+
+
+def test_an_existing_pc_system_can_still_be_scanned(cabinet):
+    _set_default_emulator(cabinet, "PC Games", "PCLauncher")
+    result = _run("--no-interactive")
+    assert result.exit_code == 0, result.output
