@@ -16,6 +16,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **`introvideo swap` only picks intro videos HyperSpin can play, and `introvideo list` and `doctor` flag the ones it can't.** The swap copies a random video from the pool over HyperSpin's `Intro.mp4` byte for byte, and HyperSpin 1.5's Flash player plays only an FLV, or an MP4 with H.264 video and AAC sound. On a real cabinet `Intro.mp4` was a copy of an `.mkv` from the pool (it started with Matroska's `1A 45 DF A3`), and HyperSpin sat on a black screen, logging "Playing intro video", until a key was pressed; the logon task could pick such a file at every log on. The swap now reads each pool video's first bytes and track headers, with no ffmpeg, and skips any that isn't an FLV or an MP4 / M4V / MOV with H.264 video and AAC sound (or none), whatever its name says: an MKV named `.mp4`, WebM, AVI, WMV, MPEG, HEVC or MPEG-4 Part 2 video, MP3 or AC-3 sound, or an H.264 header that sets `constraint_set5` (shown black). With nothing playable it leaves the target as it is. The swap itself never converts: it runs unattended at every log on, while HyperSpin starts, and re-encoding a clip there would take minutes; the new `introvideo convert` does it once (see Added). `introvideo list` (and the GUI's Intro Video page) gains a "Plays in HyperSpin" column with the reason, and says when the current target is one HyperSpin can't play; `swap` names what it skipped; `add` warns; and `doctor` "Intro video" warns about videos in rotation HyperSpin can't play, with `introvideo convert --apply` as the fix, and about such a target. [docs/troubleshooting.md](docs/troubleshooting.md#intro-videos) has the "Black screen at start-up until a key is pressed" entry. Covered by new `tests/test_introvideo_playable.py`.
 
+Found by using every button of the GUI on a copy of a real cabinet:
+
+- **`migrate` works when Emulators, RocketLauncher or LEDBlinky are inside the HyperSpin folder.** It moved HyperSpin first, then looked for the others at paths that had just gone, and stopped halfway. A folder inside another one being moved now moves with it, and the plan lists each one.
+- **`migrate` updates every setting that points into a moved folder.** The MAME program, the intro videos and the startup video moved along, but their settings kept the old paths.
+- **`migrate --undo` restores the settings of the folders it put back, even when one folder couldn't go back.** It restored none before, so SpinDoctor kept looking on the new drive.
+- **An undo that couldn't put everything back ends with an error.** `find-misplaced`, `curate`, `media-scan`, `theme-apply`, `organize`, `migrate`, `rename` and `clone` listed the files but exited with 0, so the GUI showed OK.
+- **The undo buttons for migrations and curate runs ask first.** Undo has no preview, so they moved files as soon as they were pressed, even with **Apply changes** off.
+- **`backup restore --overwrite` keeps the current folder until the backup is in place.** It deleted the folder first, so a file in use or a drive that dropped out left it half deleted. If the copy fails, the folder is put back. When the drive has no room for both, it is still deleted first.
+- **The LEDBlinky page's Restore backup works.** It always stopped with "destinations already exist".
+- **The Restore from backup window shows its Restore and Cancel buttons.** They were cut off below the window's edge.
+- **`add-pc-system` (Scan and add new games) refuses a system that RocketLauncher starts with another emulator.** It saved PC settings for a ROM system, which then looked for `.exe` files and PCLauncher. [Troubleshooting](docs/troubleshooting.md#library-and-launch-routing) says how to put such a system right.
+- **`rename` and `clone` refuse ROM names Windows can't use.** A name with `/` or `:` was reported as done but left an empty file; one with `?` passed the dry run and then failed. PC games, which have no ROM file, can still use them.
+- **`add-system` and `add-pc-system` refuse a system name Windows can't use for a folder.** Such a name passed the dry run and crashed with `--apply`.
+- **`media-add` refuses a file type HyperSpin can't show in that slot.** An `.xml` could become a wheel image.
+- **Inspect works for a single game.** The Diagnostics page left out `--game`, so only whole systems worked.
+- **Find cross-system dupes and Generate report work.** The Diagnostics page ran both without `--all`, so they always stopped.
+- **The Console's ready-made commands run.** 23 of them left out a value the command needs, or asked a question the GUI can't answer.
+- **Commands that save directly no longer say "nothing was written".** Save override and Clear override, among others, were shown as a dry run.
+- **`verify` explains a file that isn't an XML DAT.** A ClrMamePro text DAT or an empty file ended in a traceback, and an XML file without ROMs marked every ROM as unknown.
+- **`mainmenu reorder` says when a system isn't in the menu.** It printed only the name.
+- **Messages name pages and buttons that exist.** Some still named the old Audit, Logs, Diagnose and Backup tabs, and the curate section promised a zip where ROMs go to the system's `_retired` folder.
+- **The Output panel keeps showing the newest lines during a run.** Scroll up to read, and back to the bottom to follow again.
+
 ## [3.11.0] - 2026-12-20
 
 Cabinet launch checks release. Adds `doctor` checks for RocketLauncher Pause menu items that do the wrong thing, `Games.ini` sections RocketLauncher never reads, missing RetroArch cores and factory hotkeys, unpacked games its clean-up can delete and ServoStiks switched twice, finds videos HyperSpin plays silent, and stops the GUI dropping unsaved game and Main Menu orders without asking.
