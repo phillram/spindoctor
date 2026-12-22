@@ -2175,6 +2175,40 @@ def test_main_menu_parse_error_surfaces_error_dialog(monkeypatch, tmp_path):
         app.root.destroy()
 
 
+def test_library_wide_scan_buttons_run_without_a_system(monkeypatch):
+    """Find cross-system dupes and Generate report left out --all, so they stopped
+    with "Specify --system NAME or --all." on every press."""
+    from spindoctor.cli import cli
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._select_page("Diagnostics")
+        calls = {}
+        monkeypatch.setattr(app, "_run_cli", lambda _bin, args, **_k: calls.setdefault("args", args))
+        monkeypatch.setattr(app, "_run_preview", lambda *_a: None)
+
+        def buttons(widget):
+            for child in widget.winfo_children():
+                if child.winfo_class() == "TLabelframe" and child.cget("text") == "Library-wide scans":
+                    yield from (b for grid in child.winfo_children() for b in grid.winfo_children())
+                else:
+                    yield from buttons(child)
+
+        ran = {}
+        for button in buttons(app.root):
+            calls.clear()
+            button.invoke()
+            if calls:
+                ran[button.cget("text")] = list(calls["args"])
+        assert "Find cross-system dupes" in ran and "Generate report" in ran
+        for label, args in ran.items():
+            command = cli.commands[args[0]]
+            takes_all = any("--all" in p.opts for p in command.params)
+            assert not takes_all or args[0] == "stats" or "--all" in args, label
+    finally:
+        app.root.destroy()
+
+
 # ─── status-bar flash helpers (replaces routine showinfo popups) ─────────────
 
 
