@@ -286,6 +286,27 @@ def test_migrate_components_match_cli_components():
     assert gui_keys == migrate_mod.ALL_COMPONENTS
 
 
+@pytest.mark.parametrize("answer", [True, False])
+@pytest.mark.parametrize("method,command", [
+    ("_run_migrate_undo", ["migrate", "--undo", "latest"]),
+    ("_run_curate_undo", ["curate", "--undo"]),
+])
+def test_undo_buttons_ask_before_moving_files(method, command, answer):
+    """Undo has no dry run, so with Apply changes off these moved files unasked."""
+    app = object.__new__(gui._SpinDoctorGUI)
+    app._migrate_undo_var = _Value("latest")
+    app._global_apply_var = _Value(False)
+    app._global_verbose_var = _Value(False)
+    app.messagebox = SimpleNamespace(askyesno=Mock(return_value=answer))
+    app._run_cli = Mock()
+
+    getattr(app, method)()
+
+    app.messagebox.askyesno.assert_called_once()
+    ran = [run.args for run in app._run_cli.call_args_list]
+    assert ran == ([("spindoctor", command)] if answer else [])
+
+
 # ─── custom-command presets ───────────────────────────────────────────────────
 
 def test_custom_command_presets_first_is_help():
