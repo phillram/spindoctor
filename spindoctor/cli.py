@@ -10803,10 +10803,10 @@ def _run_menu_mutation(mutation, system, label, apply, output_dir, *args,
     try:
         mutation(menu, system, *args)
     except (KeyError, ValueError) as exc:
-        if detailed_error:
+        if isinstance(exc, KeyError):
+            err_console.print(f"[red]not in Main Menu:[/red] {escape(system)}")
+        elif detailed_error:
             err_console.print(f"[red]{exc}[/red]")
-        elif isinstance(exc, KeyError):
-            err_console.print(f"[red]not in Main Menu:[/red] {system}")
         else:
             raise
         sys.exit(1)
