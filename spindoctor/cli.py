@@ -1862,6 +1862,8 @@ def find_misplaced(system, all_systems, apply_moves_flag, undo, verbose):
         )
         for err in summary["errors"]:
             err_console.print(f"  [red]✗[/red] {err}")
+        if summary["errors"]:
+            sys.exit(1)
         return
 
     systems = _resolve_systems(config, system, all_systems)
@@ -2012,6 +2014,8 @@ def curate(system, all_systems, regions, include_proto, prefer_revision,
         )
         for err in summary["errors"]:
             err_console.print(f"  [red]✗[/red] {err}")
+        if summary["errors"]:
+            sys.exit(1)
         return
 
     # ── plan path ─────────────────────────────────────────────────────────────
@@ -5183,6 +5187,8 @@ def theme_apply(source_dir, target, systems, apply_changes, undo_path,
             )
         for err in undo_result.get("errors", []):
             console.print(f"[red]WARNING:[/red] {err}")
+        if undo_result.get("errors"):
+            sys.exit(1)
         return
 
     if not source_dir:
@@ -8466,6 +8472,8 @@ def media_scan_cmd(
         )
         for err in summary["errors"]:
             err_console.print(f"  [red]✗[/red] {err}")
+        if summary["errors"]:
+            sys.exit(1)
         return
 
     if not source_dir:
@@ -16495,6 +16503,8 @@ def organize(system_name, no_sort, axes, overwrite_sort, restructure,
         )
         for err in summary["errors"]:
             console.print(f"  [red]✗[/red] {err}")
+        if summary["errors"]:
+            sys.exit(1)
         return
 
     # 3. Restructure ROM layout ────────────────────────────────────────────────
@@ -17316,6 +17326,8 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
             console.print("  [green]+[/green] config restored from snapshot")
         for err in summary["errors"]:
             console.print(f"  [red]✗[/red] {err}")
+        if summary["errors"]:
+            sys.exit(1)
         return
 
     # ── plan / apply path ─────────────────────────────────────────────────────
@@ -17794,6 +17806,8 @@ def _do_rename_or_clone(*, clone: bool, system, game, to, display_name,
         for c in reversed_changes:
             if "fail" in c.note or "missing" in c.note:
                 err_console.print(f"  [yellow]·[/yellow] {c.kind}: {c.note}")
+        if ok < len(reversed_changes):
+            sys.exit(1)
         return
 
     if not system or not game or not to:
