@@ -169,6 +169,11 @@ def plan_migration(
     (e.g. ``D:\\MyArcade\\HS`` lands at ``<target>/HS``). Default behaviour
     standardizes the subfolder names (``Games``, ``HyperSpin``, ``Emulators``,
     ``RocketLauncher``, ``LEDBlinky``).
+
+    A component whose folder sits inside another one being moved (Emulators,
+    RocketLauncher and LEDBlinky inside the HyperSpin folder is a common
+    layout) travels with that folder: it gets no move of its own, only a new
+    config path.
     """
     plan = MigrationPlan(target_root=str(target_root))
 
@@ -182,7 +187,7 @@ def plan_migration(
 
     chosen_subfolders: dict[str, str] = {}  # tracks collisions in preserve mode
 
-    for component in components:
+    for component in _outer_folders_first(config, components, bool(systems_filter)):
         config_key = COMPONENT_TO_CONFIG_KEY[component]
         src_str = getattr(config, config_key, "") or ""
         if not src_str:
@@ -193,6 +198,10 @@ def plan_migration(
         if not src.exists():
             plan.skipped.append(f"{component}: source does not exist ({src})")
             continue
+
+        filtered_roms = component == "roms" and bool(systems_filter)
+        if not filtered_roms and _enclosing_move(plan, src):
+            continue  # moves with the folder it is in; see _follow_enclosing_moves
 
         sub = _resolve_subfolder(component, src, preserve_names)
         # Two components landing at the same target subfolder is a hard error
@@ -212,7 +221,7 @@ def plan_migration(
             plan.skipped.append(f"{component}: destination is inside its source ({src})")
             continue
 
-        if component == "roms" and systems_filter:
+        if filtered_roms:
             _plan_roms_per_system(plan, src, component_target, systems_filter)
             continue
 
@@ -238,7 +247,66 @@ def plan_migration(
         )
         plan.config_updates[config_key] = str(component_target)
 
+    _follow_enclosing_moves(plan, config)
     return plan
+
+
+def _outer_folders_first(
+    config: Config, components: list[str], roms_filtered: bool,
+) -> list[str]:
+    """Order *components* so a folder is planned before the ones inside it.
+
+    Components that aren't nested keep the order given. A ROMs move limited to
+    some systems goes first: those folders have to leave before a folder that
+    contains ``roms_dir`` moves.
+    """
+    sources = {
+        c: Path(getattr(config, COMPONENT_TO_CONFIG_KEY[c], "") or "")
+        for c in components
+        if getattr(config, COMPONENT_TO_CONFIG_KEY[c], "")
+    }
+
+    def rank(component: str) -> int:
+        if component == "roms" and roms_filtered:
+            return -1
+        src = sources.get(component)
+        if src is None:
+            return 0
+        return sum(
+            1 for other, other_src in sources.items()
+            if other != component and other_src != src and is_within(src, other_src)
+        )
+
+    return sorted(components, key=rank)
+
+
+def _enclosing_move(plan: MigrationPlan, path: Path) -> Optional[MigrateMove]:
+    """The planned whole-component move whose folder is, or contains, *path*."""
+    return next(
+        (m for m in plan.moves if m.config_key and is_within(path, Path(m.src))), None,
+    )
+
+
+def _follow_enclosing_moves(plan: MigrationPlan, config: Config) -> None:
+    """Repoint every component folder that travels inside another one's move.
+
+    Covers components that weren't selected too: moving HyperSpin takes the
+    Emulators folder inside it along either way.
+    """
+    for component, config_key in COMPONENT_TO_CONFIG_KEY.items():
+        value = getattr(config, config_key, "") or ""
+        if not value or config_key in plan.config_updates:
+            continue
+        move = _enclosing_move(plan, Path(value))
+        if move is None:
+            continue
+        relative = Path(value).resolve().relative_to(Path(move.src).resolve())
+        new_path = Path(move.dest) / relative
+        plan.config_updates[config_key] = str(new_path)
+        plan.notes.append(
+            f"{component}: inside the {move.component} folder, so it moves with "
+            f"it to {new_path}"
+        )
 
 
 def _plan_roms_per_system(
@@ -426,10 +494,10 @@ def apply_migration(
                     and not keep_source
                     and plan.config_updates
                 ):
-                    applied_dests = {m.dest for m in applied}
+                    applied_dests = [Path(m.dest) for m in applied]
                     cfg = load_config()
                     for key, new_path in plan.config_updates.items():
-                        if new_path in applied_dests:
+                        if any(is_within(Path(new_path), dest) for dest in applied_dests):
                             setattr(cfg, key, new_path)
                     save_config(cfg)
             except OSError as exc:
