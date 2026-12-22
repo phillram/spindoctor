@@ -583,3 +583,20 @@ def test_legacy_clone_undo_never_deletes_original(tmp_path, directory):
     }))
     edit.undo_rename(manifest, cfg)
     assert (path / "data" if directory else path).read_bytes() == b"original"
+
+
+@pytest.mark.parametrize("clone", [False, True])
+@pytest.mark.parametrize("name", ["Mario/2", "Mario: 2", "Mario?", "a\\b"])
+def test_rename_refuses_a_name_windows_cannot_use_for_the_rom(isolated_config, tmp_path, name, clone):
+    """"Ace/of:Aces?" was reported as done, but left an empty file in a new folder."""
+    cfg = build_nes_library(tmp_path)
+    with pytest.raises(ValueError, match="file name on Windows"):
+        plan_rename(cfg, "nes", "mario", name, clone=clone)
+
+
+def test_rename_allows_those_characters_when_there_is_no_rom_file(isolated_config, tmp_path):
+    cfg = build_nes_library(tmp_path)
+    (Path(cfg.roms_dir) / "nes" / "mario.nes").unlink()
+    plan = plan_rename(cfg, "nes", "mario", "Mario: 2")
+    assert plan.op.new_rom_name == "Mario: 2"
+    assert {ch.dest.stem for ch in plan.file_changes if ch.kind == "media"} == {"Mario 2"}
