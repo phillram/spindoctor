@@ -25,7 +25,54 @@ def test_source_tool_command_text_is_bare_name(monkeypatch):
     assert _runtime.tool_command_text("spindoctor-recent") == "spindoctor-recent"
 
 
-@pytest.mark.parametrize("func", [_runtime.frozen_tool_command, _runtime.tool_command_text])
+def _frozen_at(monkeypatch, folder, exe, *, beside=()):
+    folder.mkdir(exist_ok=True)
+    for name in (exe,) + tuple(beside):
+        (folder / name).write_bytes(b"MZ")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(folder / exe))
+
+
+def test_windowless_command_moves_from_the_console_exe_to_the_one_beside_it(monkeypatch, tmp_path):
+    _frozen_at(monkeypatch, tmp_path / "SpinDoctor", "spindoctor-cli.exe", beside=["spindoctor.exe"])
+    gui = tmp_path / "SpinDoctor" / "spindoctor.exe"
+    assert _runtime.windowless_tool_command_text("spindoctor") == f'"{gui}" --run-tool spindoctor'
+    # tool_command_text itself still names the EXE that is running.
+    assert _runtime.tool_command_text("spindoctor") == f'"{gui.parent / "spindoctor-cli.exe"}" --run-tool spindoctor'
+
+
+def test_windowless_command_keeps_the_console_exe_when_it_is_alone(monkeypatch, tmp_path):
+    _frozen_at(monkeypatch, tmp_path / "Only CLI", "spindoctor-cli.exe")
+    assert _runtime.windowless_tool_command_text("spindoctor") == _runtime.tool_command_text("spindoctor")
+
+
+def test_windowless_command_from_the_windowless_exe_or_a_source_install(monkeypatch, tmp_path):
+    _frozen_at(monkeypatch, tmp_path / "SpinDoctor", "spindoctor.exe", beside=["spindoctor-cli.exe"])
+    assert _runtime.windowless_tool_command_text("spindoctor") == (
+        f'"{tmp_path / "SpinDoctor" / "spindoctor.exe"}" --run-tool spindoctor')
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    assert _runtime.windowless_tool_command_text("spindoctor") == "spindoctor"
+
+
+def test_wheel_helpers_from_the_console_exe_start_the_windowless_one(monkeypatch, tmp_path):
+    from spindoctor import toolkit_helpers as th
+
+    folder = tmp_path / "SpinDoctor"
+    _frozen_at(monkeypatch, folder, "spindoctor-cli.exe", beside=["spindoctor.exe"])
+    started = [h for h in th.WHEEL_HELPERS if 'start "" "' in h.body() and "/B" not in h.body()]
+    assert {"restart-button-lights", "reset-button-lights", "shut-down-cabinet"} <= {h.key for h in started}
+    for helper in started:
+        assert f'start "" "{folder / "spindoctor.exe"}" --run-tool spindoctor toolkit ' in helper.body(), helper.name
+    # The Refresh helpers run in the .bat's own console (start /B /WAIT), and the
+    # startup helpers in the Startup Script's hidden one: those keep the EXE that ran.
+    cli_exe = f'"{folder / "spindoctor-cli.exe"}" --run-tool'
+    for helper in th.HELPERS:
+        if helper not in started:
+            assert cli_exe in helper.body(), helper.name
+
+
+@pytest.mark.parametrize("func", [_runtime.frozen_tool_command, _runtime.tool_command_text,
+                                  _runtime.windowless_tool_command_text])
 def test_unknown_tool_rejected(func):
     with pytest.raises(ValueError):
         func("calc.exe")

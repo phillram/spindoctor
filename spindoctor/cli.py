@@ -6330,9 +6330,10 @@ def toolkit_restart_button_lights(no_note):
     resets the flash speeds like reset-button-lights, and starts it the way
     HyperSpin does (LEDBlinky.exe 1); the panel lights again from HyperSpin's
     next move. Takes about 5-10 s, with a note at the top of the screen the
-    whole time that doesn't take the focus from HyperSpin. A console window
-    opened just for this command (a helper written by the console EXE) is
-    hidden.
+    whole time that doesn't take the focus from HyperSpin. The helper runs it
+    with spindoctor.exe, which has no window; a console window opened just
+    for this command (a helper written by spindoctor-cli.exe with no
+    spindoctor.exe beside it) is hidden.
     """
     if sys.platform != "win32":
         err_console.print("[red]spindoctor toolkit restart-button-lights runs on Windows only.[/red]")

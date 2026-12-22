@@ -368,9 +368,10 @@ def console_is_ours(attached, exe_name: str) -> bool:
 def hide_own_console() -> bool:
     """Hide the console window Windows opened for this command alone; True if it did.
 
-    A helper ``.bat`` written by the console EXE (``spindoctor-cli.exe``)
-    starts the command with ``start``, which opens a console in front of
-    HyperSpin, and it would hold the panel's keys while LEDBlinky restarts.
+    A helper ``.bat`` written by the console EXE (``spindoctor-cli.exe``) with
+    no ``spindoctor.exe`` beside it starts the command with ``start``, which
+    opens a console in front of HyperSpin, and it would hold the panel's keys
+    while LEDBlinky restarts.
     The log has everything printed there.  A console shared with anything
     else, such as the shell the command was typed in, is left alone.
     """
