@@ -842,14 +842,15 @@ _READ_ONLY_COMMANDS: frozenset[str] = frozenset({
     "fav list", "recent list", "boot-intros list",
     "mainmenu show", "mainmenu edit",
     "test --list-runs",
-    "generate-media list", "generate-media stages",
+    "game list", "generate-media fonts", "generate-media list", "generate-media stages",
+    "introvideo list", "launchbox-db status", "mame-inputs",
     "ledblinky audit", "ledblinky check", "ledblinky inspect-rom",
-    "ledblinky colors list", "ledblinky lwax flash-check",
+    "ledblinky admin-leds show", "ledblinky colors list", "ledblinky lwax flash-check",
     "lightgun audit", "lightgun detect",
     "doctor",
     "toolkit",  # cabinet actions (shutdown, …): no --apply, a countdown instead
     "config show", "config init", "config set", "config system",
-    "config verify-credentials",
+    "config verify-credentials", "config game-override list",
     "backup list", "backup info", "backup sidecar list",
     "migrate --list-manifests", "theme-apply --list-manifests",
     # `curate --list-manifests` is a separate flag-only invocation, not
@@ -863,6 +864,7 @@ _READ_ONLY_COMMANDS: frozenset[str] = frozenset({
     "ignore add", "ignore remove", "ignore clear",
     "match clear",
     "emulator-title list", "emulator-title set", "emulator-title remove",
+    "config game-override set", "config game-override clear",
 })
 
 # Two-token subcommand pairs that ARE dry-run-capable (they support --apply)

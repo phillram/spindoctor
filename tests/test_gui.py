@@ -584,6 +584,27 @@ def test_dry_run_capable_invocations_are_not_read_only(args):
     assert gui._is_read_only_invocation(args) is False
 
 
+def test_only_commands_with_a_dry_run_get_the_dry_run_banner():
+    """Save override wrote the setting and then said "nothing was written"."""
+    import click
+
+    from spindoctor.cli import cli
+
+    def leaves(command, path=()):
+        if isinstance(command, click.Group):
+            for name, sub in command.commands.items():
+                yield from leaves(sub, (*path, name))
+        else:
+            yield path, command
+
+    mislabelled = [
+        " ".join(path) for path, command in leaves(cli)
+        if not any("--apply" in p.opts for p in command.params)
+        and not gui._is_read_only_invocation(path)
+    ]
+    assert mislabelled == []
+
+
 # ─── Custom Command Console: Windows quote handling ────────────────────────────
 #
 # _run_custom uses shlex.split(raw, posix=False) on Windows so that a quoted
