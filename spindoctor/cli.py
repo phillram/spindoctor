@@ -5681,6 +5681,7 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
       • restart-cabinet         → spindoctor toolkit restart
       • exit-to-windows         → spindoctor toolkit exit-to-windows
       • reset-button-lights     → spindoctor toolkit reset-button-lights
+      • restart-button-lights   → spindoctor toolkit restart-button-lights
       • set-windows-resolution  → spindoctor toolkit set-resolution
       • idle-tour               → spindoctor toolkit idle-tour (starts with HyperSpin)
       • hyperspin-watchdog      → spindoctor toolkit hyperspin-watchdog (starts with HyperSpin)
@@ -6313,6 +6314,48 @@ def toolkit_reset_button_lights(dll_path, no_note):
 
         note(result.note)
     sys.exit(1 if result.error else 0)
+
+
+@toolkit_group.command("restart-button-lights")
+@click.option("--no-note", is_flag=True,
+              help="Don't show the notes at the top of the screen.")
+def toolkit_restart_button_lights(no_note):
+    """Restart LEDBlinky, for buttons frozen on one colour.
+
+    \b
+    LEDBlinky looks for the PAC-LED64 boards once, when it starts. After a
+    USB drop-out a board that came back can stay on its last colours while
+    the rest of the panel animates, until LEDBlinky starts again. This sends
+    LEDBlinky its quit (LEDBlinky.exe 2), ends it if it's still running after
+    30 s (its quit animation), resets the flash speeds like
+    reset-button-lights, and starts it the way HyperSpin does
+    (LEDBlinky.exe 1); the panel lights again from HyperSpin's next move.
+    Takes 10-40 s. Shows a note at the top of the screen without taking the
+    focus from HyperSpin.
+    """
+    if sys.platform != "win32":
+        err_console.print("[red]spindoctor toolkit restart-button-lights runs on Windows only.[/red]")
+        sys.exit(1)
+    import threading
+
+    from . import cabinet_power, toolkit_screen
+
+    config = _cfg()
+    shown = None
+    if not no_note:
+        # On screen while LEDBlinky quits, which can take half a minute.
+        shown = threading.Thread(target=toolkit_screen.note, args=("Restarting button lights",), daemon=True)
+        shown.start()
+
+    def out(line: str) -> None:
+        cabinet_power.log_to_file(line)
+        console.print(line, markup=False, highlight=False)
+
+    ok = cabinet_power.restart_ledblinky(config, log=out)
+    if shown is not None:
+        shown.join()
+        toolkit_screen.note("Button lights restarted" if ok else "Button lights did not restart")
+    sys.exit(0 if ok else 1)
 
 
 @toolkit_group.command("set-resolution")
