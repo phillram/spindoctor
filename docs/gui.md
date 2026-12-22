@@ -17,7 +17,8 @@ without being pulled back down, then return to the bottom to resume following.
 
 **Apply changes** starts off on every launch. It adds `--apply` to supported
 actions, not a universal write lock: configuration, lists and helper-file
-generation can save without it. Console commands use their own arguments.
+generation can save without it. Undo on most pages asks first and then acts,
+even with it off. Console commands use their own arguments.
 Read warnings before scheduling or invoking live cabinet actions.
 See [command safety](commands.md#safety).
 
@@ -51,7 +52,8 @@ start the wizard. Folder drag-and-drop requires the optional GUI dependency.
 
 Read-only cabinet inspection: preflight (`doctor`, tools inventory, full audit),
 system audits, duplicates, misplaced/orphan files, disc/archive checks, search,
-DAT verification, coverage and previews. Reports and caches may be created.
+DAT verification (XML DATs, not ClrMamePro text files), coverage and previews.
+Reports and caches may be created.
 
 ![Diagnostics](screenshots/02-diagnostics.png)
 
@@ -66,7 +68,7 @@ game for selected/all wheels. Close HyperSpin before writing those settings.
 ### Games
 
 Reorder/remove database entries, batch-edit metadata, rename/clone games, scan
-new PC installations and fix a PCLauncher's executable.
+new PC installations (PC systems only) and fix a PCLauncher's executable.
 
 ![Games](screenshots/04-games.png)
 
@@ -156,7 +158,8 @@ restore. Changed drive letters require the current-paths option and careful revi
 ### Migration
 
 Move or copy selected components, optionally verify, update configuration and
-inspect/undo prior runs. Emulator-internal paths still need manual checking.
+inspect/undo prior runs. Folders inside HyperSpin move with it.
+Emulator-internal paths still need manual checking.
 
 ![Migration](screenshots/14-migration.png)
 

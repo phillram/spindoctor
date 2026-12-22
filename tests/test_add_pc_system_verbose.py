@@ -69,6 +69,22 @@ def test_dry_run_with_verbose_runs_every_step(cabinet):
     assert not (cabinet["rl"] / "Modules" / "PCLauncher" / "PC Games").exists()
 
 
+@pytest.mark.parametrize("apply", [[], ["--apply"]])
+@pytest.mark.parametrize("command", ["add-system", "add-pc-system"])
+@pytest.mark.parametrize("name,why", [("Bad:Name?", ": ?"), ("Trailing.", "folder name"), ("NUL", "folder name")])
+def test_a_name_windows_cannot_use_is_refused_before_anything_is_written(cabinet, command, name, why, apply):
+    """The dry run accepted "Bad:Name?" and --apply then ended in a traceback."""
+    config = config_mod.CONFIG_FILE.read_bytes()
+
+    result = CliRunner().invoke(cli, [command, name, *apply])
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert "can't be used as a system name" in result.output and why in result.output
+    assert config_mod.CONFIG_FILE.read_bytes() == config
+    assert [p.name for p in cabinet["roms"].iterdir()] == ["PC Games"]
+
+
 def test_verbose_is_not_passed_on_to_add_system(cabinet):
     result = _run("--no-interactive", "--verbose")
     assert result.exit_code == 0, result.output
@@ -103,3 +119,29 @@ def test_add_system_still_refuses_verbose(cabinet):
     result = CliRunner().invoke(cli, ["add-system", "PC Games", "--verbose"])
     assert result.exit_code == 2
     assert "No such option" in result.output
+
+
+def _set_default_emulator(cabinet, system, emulator):
+    ini = cabinet["rl"] / "Settings" / system / "Emulators.ini"
+    ini.parent.mkdir(parents=True)
+    ini.write_text(f"[ROMS]\nDefault_Emulator={emulator}\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("apply", [[], ["--apply"]])
+def test_a_rom_system_is_not_turned_into_a_pc_system(cabinet, apply):
+    """Scan and add new games on Atari 7800 saved .exe and PCLauncher as its settings."""
+    _set_default_emulator(cabinet, "Atari 7800", "RetroArch")
+    (cabinet["roms"] / "Atari 7800").mkdir()
+
+    result = CliRunner().invoke(cli, ["add-pc-system", "Atari 7800", "--no-interactive", *apply])
+
+    assert result.exit_code == 1
+    assert "Atari 7800 isn't a PC system" in result.output and "RetroArch" in result.output
+    assert "Atari 7800" not in config_mod.load_config().system_overrides
+    assert not (cabinet["hs"] / "Databases" / "Atari 7800").exists()
+
+
+def test_an_existing_pc_system_can_still_be_scanned(cabinet):
+    _set_default_emulator(cabinet, "PC Games", "PCLauncher")
+    result = _run("--no-interactive")
+    assert result.exit_code == 0, result.output

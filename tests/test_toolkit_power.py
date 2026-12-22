@@ -286,6 +286,42 @@ def test_countdown_longer_than_a_minute_is_refused():
     assert result.exit_code == 2
 
 
+# ── which window counts as HyperSpin's ───────────────────────────────────────
+
+VB6_OWNER, FLASH_FORM, SMALL_DIALOG = 11, 22, 33   # ThunderRT6Main, ThunderRT6FormDC, a dialog
+AREAS = {VB6_OWNER: 0, FLASH_FORM: 1920 * 1080, SMALL_DIALOG: 400 * 200}
+
+
+def _ops_with_windows(monkeypatch, windows):
+    """A WindowsOps whose windows are *windows*, and what it brought to the front."""
+    from spindoctor import toolkit_screen
+
+    ops, front = object.__new__(cp.WindowsOps), []
+    monkeypatch.setattr(ops, "pids", lambda name: [100], raising=False)
+    monkeypatch.setattr(ops, "_top_windows", lambda pids: list(windows), raising=False)
+    monkeypatch.setattr(ops, "_area", AREAS.__getitem__, raising=False)
+    monkeypatch.setattr(toolkit_screen, "bring_to_front", lambda hwnd: front.append(hwnd) or True)
+    return ops, front
+
+
+@pytest.mark.parametrize("windows", [
+    (FLASH_FORM, VB6_OWNER),
+    (VB6_OWNER, FLASH_FORM),
+    (SMALL_DIALOG, VB6_OWNER, FLASH_FORM),
+])
+def test_activate_brings_the_biggest_window_not_vb6s_empty_one(monkeypatch, windows):
+    # With the 0x0 one in front, HyperSpin gets no keys until someone alt-tabs.
+    ops, front = _ops_with_windows(monkeypatch, windows)
+    assert ops.activate("HyperSpin.exe") is True
+    assert front == [FLASH_FORM]
+
+
+def test_activate_without_a_window_brings_nothing(monkeypatch):
+    ops, front = _ops_with_windows(monkeypatch, ())
+    assert ops.activate("HyperSpin.exe") is False
+    assert front == []
+
+
 # ── Windows only: real calls that change nothing ─────────────────────────────
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows API")
@@ -309,3 +345,36 @@ def test_windows_ops_read_the_process_list():
 
     assert Path(ops.image_path(os.getpid()) or "x").suffix.lower() == ".exe"
     assert ops.wait_exit([], 0.01) is True
+
+
+@windows_only
+def test_main_window_is_the_one_on_screen_when_an_empty_window_owns_it():
+    # HyperSpin's layout in real windows: a visible 0x0 window owning the big
+    # one.  Far off screen and never activated, so nothing shows or loses the front.
+    import ctypes
+    import os
+    from ctypes import wintypes as w
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    create = user32.CreateWindowExW
+    create.argtypes = [w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, ctypes.c_int, ctypes.c_int,
+                       ctypes.c_int, ctypes.c_int, w.HWND, w.HMENU, w.HINSTANCE, w.LPVOID]
+    create.restype = w.HWND
+    user32.DestroyWindow.argtypes = [w.HWND]
+    ex_style = 0x08000000 | 0x00000080   # WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+    style = 0x80000000 | 0x10000000      # WS_POPUP | WS_VISIBLE
+    owner = create(ex_style, "Static", "owner", style, -20000, -20000, 0, 0, None, None, None, None)
+    form = None
+    try:
+        assert owner, ctypes.get_last_error()
+        form = create(ex_style, "Static", "form", style, -20000, -20000, 4000, 3000,
+                      owner, None, None, None)
+        assert form, ctypes.get_last_error()
+        ops = cp.WindowsOps()
+        assert {owner, form} <= set(ops._top_windows([os.getpid()]))
+        assert (ops._area(owner), ops._area(form)) == (0, 4000 * 3000)
+        assert ops._main_window([os.getpid()]) == form
+    finally:
+        for hwnd in (form, owner):
+            if hwnd:
+                user32.DestroyWindow(hwnd)

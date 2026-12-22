@@ -34,6 +34,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Callable, NamedTuple, Optional
@@ -51,6 +52,8 @@ HOLD_AFTER = 30.0    # the black screen stays up while Windows closes everything
 EXPLORER_WAIT = 1.5  # Windows usually starts a new Explorer by itself within this
 HELPER_WAIT = 5.0    # HyperSpin's startup script, once on the desktop
 LEDBLINKY_WAIT = 30.0  # LEDBlinky's random quit animation (8-25 s seen on a real cabinet)
+START_CHECK = 2.0        # a restarted LEDBlinky must still be running this long after
+END_ROUNDS = 3           # rounds of ending LEDBlinky.exe, for copies HyperSpin starts meanwhile
 LOG_NAME = "toolkit.log"
 LOG_LIMIT = 256 * 1024
 
@@ -290,6 +293,157 @@ def lights_off(ctx: _Context) -> None:
                 + f" ({result.devices} Ultimarc device(s))")
 
 
+def restart_ledblinky(config, *, ops=None, log: Optional[Callable[[str], None]] = None) -> bool:
+    """End LEDBlinky, reset the PAC-LED64 flash speeds, and start it again.
+
+    LEDBlinky looks for its PAC-LED64 boards once, when it starts.  After a USB
+    drop-out it goes on with what it found then, and a board that came back
+    can stay on its last colours while the rest of the panel animates, until
+    LEDBlinky is started again.  This is ``toolkit restart-button-lights``:
+
+    1. Every LEDBlinky.exe is ended at once, a copy HyperSpin started to pass
+       an event on included.  Its quit (``LEDBlinky.exe 2``) isn't sent:
+       LEDBlinky would first play its quit animation, a random one of 20-30 s
+       or more on a real cabinet, and the new LEDBlinky sets the boards up from
+       the start anyway.
+    2. The flash speeds are reset (:func:`button_lights.reset`) while nothing
+       drives the boards, when ``PacDrive32.dll`` is in ``ledblinky_dir``.
+    3. A LEDBlinky.exe HyperSpin started meanwhile is ended too, so a new
+       LEDBlinky never starts beside one.  Then ``LEDBlinky.exe 1``, the way
+       HyperSpin starts it; it lights the panel again from HyperSpin's next
+       event.  If it takes the front, HyperSpin is brought back, and it must
+       still be running :data:`START_CHECK` later.
+
+    Returns True when a new LEDBlinky is running.  *ops* and *log* default to
+    Windows and the log file.
+    """
+    log = log or log_to_file
+    ops = ops or WindowsOps()
+    old = ops.pids(LEDBLINKY)
+    exe = ops.image_path(old[0]) if old else None
+    if not exe and getattr(config, "ledblinky_dir", ""):
+        candidate = Path(config.ledblinky_dir) / LEDBLINKY
+        exe = str(candidate) if candidate.is_file() else None
+    if not exe:
+        log("restart-button-lights: LEDBlinky.exe not found (not running, and none in ledblinky_dir)")
+        return False
+    log(f"restart-button-lights: {exe}")
+    if not old:
+        log("  LEDBlinky was not running")
+    elif not _end_ledblinky(ops, log, "LEDBlinky"):
+        return False
+    _reset_flash(config, log)
+    if not _end_ledblinky(ops, log, "LEDBlinky that HyperSpin started meanwhile"):
+        return False
+    try:
+        ops.start(exe, ["1"])
+    except OSError as exc:
+        log(f"  could not run {exe} 1: {exc}")
+        return False
+    log("  started LEDBlinky (LEDBlinky.exe 1)")
+    end, gave_back = time.monotonic() + START_CHECK, False
+    while True:
+        # LEDBlinky in front would take the panel's keys from HyperSpin.
+        if not gave_back and ops.foreground_pid() in ops.pids(LEDBLINKY):
+            gave_back = True
+            log("  LEDBlinky took the front, HyperSpin brought back: "
+                + ("done" if ops.activate(HYPERSPIN) else "HyperSpin not found"))
+        if time.monotonic() >= end:
+            break
+        time.sleep(0.25)
+    if not ops.pids(LEDBLINKY):
+        log(f"  LEDBlinky was gone {START_CHECK:g} s after it started")
+        return False
+    log("  LEDBlinky is running again")
+    return True
+
+
+def console_is_ours(attached, exe_name: str) -> bool:
+    """True when every process on the console runs *exe_name*: Windows opened
+    it for this command (a onefile EXE is two such processes), not for a shell."""
+    want = exe_name.lower()
+    return bool(attached) and all(name.lower() == want for name in attached)
+
+
+def hide_own_console() -> bool:
+    """Hide the console window Windows opened for this command alone; True if it did.
+
+    A helper ``.bat`` written by the console EXE (``spindoctor-cli.exe``) with
+    no ``spindoctor.exe`` beside it starts the command with ``start``, which
+    opens a console in front of HyperSpin, and it would hold the panel's keys
+    while LEDBlinky restarts.
+    The log has everything printed there.  A console shared with anything
+    else, such as the shell the command was typed in, is left alone.
+    """
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes as w
+
+    from . import _win32
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.GetConsoleWindow.argtypes = []
+    k.GetConsoleWindow.restype = w.HWND
+    k.GetConsoleProcessList.argtypes = [ctypes.POINTER(w.DWORD), w.DWORD]
+    k.GetConsoleProcessList.restype = w.DWORD
+    hwnd = k.GetConsoleWindow()
+    if not hwnd:
+        return False  # the GUI EXE, or no console at all
+    ids = (w.DWORD * 16)()
+    count = k.GetConsoleProcessList(ids, 16)
+    if not 0 < count <= 16:
+        return False
+    names = {p.pid: p.name for p in _win32.list_processes()}
+    if not console_is_ours([names.get(ids[i], "") for i in range(count)], os.path.basename(sys.executable)):
+        return False
+    u = ctypes.WinDLL("user32", use_last_error=True)
+    u.ShowWindow.argtypes = [w.HWND, ctypes.c_int]
+    u.ShowWindow(hwnd, 0)  # SW_HIDE
+    return True
+
+
+def _end(ops, pids) -> bool:
+    """End *pids*; True once they are gone."""
+    for pid in pids:
+        ops.terminate(pid)
+    return ops.wait_exit(pids, FORCE_WAIT)
+
+
+def _end_ledblinky(ops, log: Callable[[str], None], what: str) -> bool:
+    """End every LEDBlinky.exe, and any HyperSpin starts while they go (up to
+    :data:`END_ROUNDS` rounds); True once none is running."""
+    started = time.monotonic()
+    ended = 0
+    for _round in range(END_ROUNDS):
+        pids = ops.pids(LEDBLINKY)
+        if not pids:
+            break
+        if not _end(ops, pids):
+            log(f"  {what} could not be ended ({len(pids)} LEDBlinky.exe): not started again")
+            return False
+        ended += len(pids)
+    else:
+        if ops.pids(LEDBLINKY):
+            log(f"  LEDBlinky.exe kept starting again after {END_ROUNDS} rounds of ending it: not started again")
+            return False
+    if ended:
+        log(f"  ended {what} ({ended} LEDBlinky.exe, {time.monotonic() - started:.1f} s)")
+    return True
+
+
+def _reset_flash(config, log: Callable[[str], None]) -> None:
+    """Zero the PAC-LED64 flash speeds, as ``toolkit reset-button-lights`` does."""
+    from . import button_lights
+
+    dll = button_lights.find_dll(config)
+    if dll is None:
+        log(f"  no {button_lights.DLL_NAME} in ledblinky_dir: flash speeds not reset")
+        return
+    for line in button_lights.reset(dll).lines():
+        log("  " + line.strip())
+
+
 def restart_hyperspin(ctx: _Context) -> None:
     """Start the HyperSpin that was closed (or the configured one) again."""
     exe = ctx.hyperspin
@@ -328,9 +482,10 @@ class WindowsOps:
         u.GetWindowThreadProcessId.argtypes = [w.HWND, ctypes.POINTER(w.DWORD)]
         u.GetWindowThreadProcessId.restype = w.DWORD
         u.IsWindowVisible.argtypes = [w.HWND]
-        u.GetWindow.argtypes = [w.HWND, w.UINT]
-        u.GetWindow.restype = w.HWND
+        u.GetWindowRect.argtypes = [w.HWND, ctypes.POINTER(w.RECT)]
         u.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
+        u.GetForegroundWindow.argtypes = []
+        u.GetForegroundWindow.restype = w.HWND
 
     def pids(self, name: str) -> "list[int]":
         """Process IDs whose EXE file name is *name*, ignoring case."""
@@ -344,24 +499,38 @@ class WindowsOps:
 
         return _win32.process_image_path(pid) or None
 
-    def _top_windows(self, pids, owned: bool = False) -> list:
-        """Visible top-level windows of *pids*, in z-order; owned ones too if *owned*."""
+    def _top_windows(self, pids) -> list:
+        """Visible top-level windows of *pids*, in z-order, owned ones too."""
         wanted, found = set(pids), []
 
         def each(hwnd, _lparam):
             owner = self._w.DWORD()
             self._u.GetWindowThreadProcessId(hwnd, self._c.byref(owner))
-            if (owner.value in wanted and self._u.IsWindowVisible(hwnd)
-                    and (owned or not self._u.GetWindow(hwnd, 4))):  # GW_OWNER
+            if owner.value in wanted and self._u.IsWindowVisible(hwnd):
                 found.append(hwnd)
             return True
 
         self._u.EnumWindows(self._enum_proc(each), 0)
         return found
 
+    def _area(self, hwnd) -> int:
+        r = self._w.RECT()
+        self._u.GetWindowRect(hwnd, self._c.byref(r))
+        return (r.right - r.left) * (r.bottom - r.top)
+
+    def _main_window(self, pids):
+        """The biggest visible window of *pids*, or None.
+
+        Not the one without an owner: HyperSpin is a VB6 program, and VB6 gives
+        it a visible 0x0 window (``ThunderRT6Main``) that owns the one on
+        screen (``ThunderRT6FormDC``).  With the 0x0 one in front, HyperSpin
+        counts as the front window but its Flash player gets no keys.
+        """
+        return max(self._top_windows(pids), key=self._area, default=None)
+
     def post_close(self, pids) -> int:
         """Ask every visible window of *pids* to close (``WM_CLOSE``); how many."""
-        windows = self._top_windows(pids, owned=True)
+        windows = self._top_windows(pids)
         for hwnd in windows:
             self._u.PostMessageW(hwnd, 0x0010, 0, 0)
         return len(windows)
@@ -403,11 +572,20 @@ class WindowsOps:
             creationflags=0x00000008 | 0x00000200,  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
         )
 
+    def foreground_pid(self) -> int:
+        """The process whose window is in front; 0 when there is none."""
+        hwnd = self._u.GetForegroundWindow()
+        if not hwnd:
+            return 0
+        owner = self._w.DWORD()
+        self._u.GetWindowThreadProcessId(hwnd, self._c.byref(owner))
+        return owner.value
+
     def activate(self, name: str) -> bool:
         """Bring *name*'s main window to the front, if it is running."""
-        windows = self._top_windows(self.pids(name))
-        if not windows:
+        hwnd = self._main_window(self.pids(name))
+        if not hwnd:
             return False
         from .toolkit_screen import bring_to_front
 
-        return bring_to_front(windows[0])
+        return bring_to_front(hwnd)

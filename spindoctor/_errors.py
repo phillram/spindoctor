@@ -87,8 +87,8 @@ def humanize_oserror(exc: OSError, *, action: str = "") -> str:
         drive_clause = f" on {drive}" if drive else ""
         return (
             f"{prefix}no space left on disk{drive_clause}. Free up some "
-            "space (the Diagnose tab's 'Find duplicate ROMs' or the "
-            "Backup tab's 'Show backup info' are common starting points) "
+            "space (the Diagnostics tab's 'Find duplicate ROMs' or the "
+            "Backup & Restore tab's 'Show backup info' are common starting points) "
             "and try again."
         )
 

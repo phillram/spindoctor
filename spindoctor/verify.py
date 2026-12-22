@@ -67,9 +67,16 @@ def parse_dat(dat_path: Path) -> list[DatEntry]:
 
     Tolerant of missing hashes — a real-world DAT may carry only CRC for
     older systems or only SHA1 for Redump CD images.
+
+    Raises ValueError, worded for the user, when the file isn't an XML DAT.
     """
-    tree = ET.parse(dat_path)
-    root = tree.getroot()
+    try:
+        root = ET.parse(dat_path).getroot()
+    except ET.ParseError as e:
+        raise ValueError(
+            f"{dat_path.name} isn't an XML DAT file ({e}). Text DATs "
+            f"(ClrMamePro format) aren't supported; download the XML version."
+        ) from e
     entries: list[DatEntry] = []
     for game in root.iter("game"):
         game_name = game.get("name", "")
@@ -85,6 +92,8 @@ def parse_dat(dat_path: Path) -> list[DatEntry]:
                 crc=(rom.get("crc") or "").lower() or None,
                 sha1=(rom.get("sha1") or "").lower() or None,
             ))
+    if not entries and root.tag != "datafile":
+        raise ValueError(f"{dat_path.name} doesn't list any ROMs, so it isn't a DAT file.")
     return entries
 
 

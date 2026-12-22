@@ -32,7 +32,13 @@ from .database import GameEntry, load_database
 from .media import MEDIA_DIR_MAP, MEDIA_EXTENSIONS
 from .rocketlauncher import _win_safe_stem
 from .rocketlauncher import _read_windows_text_with_encoding
-from ._utils import atomic_write_bytes, move_no_replace, numbered_path_key, unique_path
+from ._utils import (
+    _WIN_FILENAME_FORBIDDEN,
+    atomic_write_bytes,
+    move_no_replace,
+    numbered_path_key,
+    unique_path,
+)
 from ._undo import begin_step, checkpoint, complete_step, finish_undo, undo_entries
 
 
@@ -793,6 +799,17 @@ def plan_rename(
             dest=target,
             note="copytree" if clone else "move",
         ))
+
+    # RocketLauncher finds a ROM by the database name, so the file can't take a
+    # cleaned-up name the way media does. Windows would read "/" as a folder and
+    # ":" as a hidden stream of another file. PC games have no ROM file to
+    # rename, so their names may keep these characters.
+    bad = [ch for ch in _WIN_FILENAME_FORBIDDEN if ch in new_name]
+    if changes and bad:
+        raise ValueError(
+            f"{new_name!r} can't be used as a file name on Windows; "
+            f"remove {' '.join(bad)}"
+        )
 
     # 2) DB entry.
     changes.append(FileChange(

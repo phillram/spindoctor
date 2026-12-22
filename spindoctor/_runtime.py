@@ -9,6 +9,8 @@ from typing import Optional, Sequence
 
 
 WORKER_FLAG = "--run-tool"
+GUI_EXE = "spindoctor.exe"      # windowed: no console window of its own
+CLI_EXE = "spindoctor-cli.exe"  # console program: ``start`` opens a console for it
 TOOL_MODULES = {
     "spindoctor": "spindoctor.cli",
     "spindoctor-fav": "spindoctor.favorites",
@@ -31,6 +33,24 @@ def tool_command_text(name: str) -> str:
     if getattr(sys, "frozen", False):
         return f'"{sys.executable}" {WORKER_FLAG} {name}'
     return name
+
+
+def windowless_tool_command_text(name: str) -> str:
+    """:func:`tool_command_text`, run by the windowless EXE when there is one.
+
+    For a ``.bat`` that ``start``s a command in a process of its own: from
+    the console EXE, ``start`` opens a console window for it, in front of
+    HyperSpin.  When ``spindoctor-cli.exe`` wrote the ``.bat`` and
+    ``spindoctor.exe`` is beside it, the command runs in that instead: the
+    same commands, with no window.
+    """
+    text = tool_command_text(name)
+    exe = sys.executable
+    if getattr(sys, "frozen", False) and os.path.basename(exe).lower() == CLI_EXE:
+        gui = os.path.join(os.path.dirname(exe), GUI_EXE)
+        if os.path.isfile(gui):
+            return f'"{gui}" {WORKER_FLAG} {name}'
+    return text
 
 
 def missing_exe_guard() -> str:
