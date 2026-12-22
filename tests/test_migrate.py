@@ -258,3 +258,133 @@ def test_latest_manifest_uses_numeric_same_second_counter(isolated_config, tmp_p
     manifests = [migrate.apply_migration(plan) for _ in range(12)]
     assert migrate.list_manifests() == manifests
     assert migrate.find_latest_manifest() == manifests[-1]
+
+
+# ─── folders inside other folders ─────────────────────────────────────────────
+
+
+def _seed_nested_library(tmp_path: Path) -> Config:
+    """The layout of a cabinet whose HyperSpin folder holds everything but the ROMs."""
+    arcade = tmp_path / "old" / "Arcade"
+    roms = tmp_path / "old" / "Games"
+    _touch(roms / "MAME" / "pacman.zip")
+    _touch(arcade / "HyperSpin.exe")
+    _touch(arcade / "Emulators" / "MAME" / "mame.exe")
+    _touch(arcade / "RocketLauncher" / "RocketLauncher.exe")
+    _touch(arcade / "LEDBlinky" / "LEDBlinky.exe")
+    cfg = Config()
+    cfg.roms_dir = str(roms)
+    cfg.hyperspin_dir = str(arcade)
+    cfg.emulators_dir = str(arcade / "Emulators")
+    cfg.rocketlauncher_dir = str(arcade / "RocketLauncher")
+    cfg.ledblinky_dir = str(arcade / "LEDBlinky")
+    save_config(cfg)
+    return cfg
+
+
+_PATH_KEYS = ("roms_dir", "hyperspin_dir", "emulators_dir", "rocketlauncher_dir", "ledblinky_dir")
+
+
+@pytest.mark.parametrize("include", [
+    ["all"],
+    ["ledblinky", "emulators", "rocketlauncher", "hyperspin", "roms"],
+    ["roms", "hyperspin"],
+])
+def test_folders_inside_hyperspin_move_with_it(isolated_config, tmp_path, include):
+    """Emulators, RocketLauncher and LEDBlinky inside HyperSpin used to be moved
+    after it, from paths that had just gone, so the migration stopped halfway."""
+    cfg = _seed_nested_library(tmp_path)
+    target = tmp_path / "new"
+    plan = plan_migration(cfg, target, normalize_components(include))
+
+    assert {m.component for m in plan.moves} == {"roms", "hyperspin"}
+    assert not plan.skipped
+    apply_migration(plan)
+
+    moved = load_config()
+    assert moved.hyperspin_dir == str(target / "HyperSpin")
+    assert Path(moved.emulators_dir) == target / "HyperSpin" / "Emulators"
+    assert (Path(moved.emulators_dir) / "MAME" / "mame.exe").is_file()
+    assert (Path(moved.rocketlauncher_dir) / "RocketLauncher.exe").is_file()
+    assert (Path(moved.ledblinky_dir) / "LEDBlinky.exe").is_file()
+    assert not Path(cfg.hyperspin_dir).exists()
+
+
+def test_nested_migration_undo_round_trip(isolated_config, tmp_path):
+    cfg = _seed_nested_library(tmp_path)
+    before = {k: getattr(cfg, k) for k in _PATH_KEYS}
+    manifest = apply_migration(plan_migration(cfg, tmp_path / "new", normalize_components(["all"])))
+
+    summary = undo_migration(manifest)
+
+    assert summary["errors"] == []
+    assert {k: getattr(load_config(), k) for k in _PATH_KEYS} == before
+    assert (Path(cfg.emulators_dir) / "MAME" / "mame.exe").is_file()
+
+
+def test_nested_component_moves_alone_when_its_parent_stays(isolated_config, tmp_path):
+    cfg = _seed_nested_library(tmp_path)
+    plan = plan_migration(cfg, tmp_path / "new", ["emulators"])
+    apply_migration(plan)
+
+    assert load_config().emulators_dir == str(tmp_path / "new" / "Emulators")
+    assert load_config().hyperspin_dir == cfg.hyperspin_dir
+
+
+def test_nested_component_is_planned_when_its_parent_is_skipped(isolated_config, tmp_path):
+    cfg = _seed_nested_library(tmp_path)
+    target = tmp_path / "new"
+    _touch(target / "HyperSpin" / "already-here.txt")
+    plan = plan_migration(cfg, target, normalize_components(["all"]))
+
+    assert any(s.startswith("hyperspin:") for s in plan.skipped)
+    assert {m.component for m in plan.moves} == {"roms", "emulators", "rocketlauncher", "ledblinky"}
+
+
+def test_two_components_sharing_a_folder_move_once(isolated_config, tmp_path):
+    cfg = _seed_nested_library(tmp_path)
+    cfg.rocketlauncher_dir = cfg.hyperspin_dir
+    save_config(cfg)
+    plan = plan_migration(cfg, tmp_path / "new", ["hyperspin", "rocketlauncher"])
+    apply_migration(plan)
+
+    assert [m.component for m in plan.moves] == ["hyperspin"]
+    assert load_config().rocketlauncher_dir == load_config().hyperspin_dir
+
+
+def test_chosen_systems_leave_before_the_folder_around_the_roms(isolated_config, tmp_path):
+    cfg = _seed_nested_library(tmp_path)
+    roms = Path(cfg.hyperspin_dir) / "Games"
+    _touch(roms / "MAME" / "pacman.zip")
+    _touch(roms / "SNES" / "Chrono Trigger.sfc")
+    cfg.roms_dir = str(roms)
+    save_config(cfg)
+    target = tmp_path / "new"
+    apply_migration(plan_migration(cfg, target, ["hyperspin", "roms"], systems_filter=["MAME"]))
+
+    assert (target / "Games" / "MAME" / "pacman.zip").is_file()
+    assert Path(load_config().roms_dir) == target / "HyperSpin" / "Games"
+    assert (Path(load_config().roms_dir) / "SNES" / "Chrono Trigger.sfc").is_file()
+
+
+def test_interrupted_migration_repoints_folders_that_moved_with_hyperspin(
+    isolated_config, tmp_path, monkeypatch,
+):
+    """HyperSpin moved, then the ROMs move failed: the settings must follow HyperSpin
+    and everything inside it, and leave roms_dir where the ROMs still are."""
+    cfg = _seed_nested_library(tmp_path)
+    plan = plan_migration(cfg, tmp_path / "new", ["hyperspin", "roms"])
+    real_move = migrate_mod.shutil.move
+
+    def move(src, dest):
+        if src == cfg.roms_dir:
+            raise OSError("disk full")
+        return real_move(src, dest)
+    monkeypatch.setattr(migrate_mod.shutil, "move", move)
+
+    with pytest.raises(OSError, match="disk full"):
+        apply_migration(plan)
+
+    after = load_config()
+    assert Path(after.emulators_dir) == tmp_path / "new" / "HyperSpin" / "Emulators"
+    assert after.roms_dir == cfg.roms_dir
