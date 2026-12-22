@@ -925,6 +925,8 @@ def _dequote_windows_shlex_tokens(tokens: list[str]) -> list[str]:
 # Selecting a header auto-advances to the first real command beneath it
 # (handled in _SpinDoctorGUI._on_custom_preset_selected). Running a
 # header is a no-op (guarded in _run_custom).
+# The GUI can't answer a question, so a command that asks one needs its
+# --yes / --no-interactive here, or no entry at all (config init, mainmenu edit).
 _PRESET_SECTION_HEADER_PREFIX = "───"
 _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "--help",
@@ -941,12 +943,12 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "tools-audit --show-unknown",
     # ── Reports & Stats ───────────────────────────────────────────────────────
     "─── Reports & Stats ───",
-    "preview --all",
-    "preview --system <SYSTEM>",
-    "preview --system <SYSTEM> --format png",
-    "preview --system <SYSTEM> --open",
+    "preview --all --output-dir <PATH>",
+    "preview --system <SYSTEM> --output-dir <PATH>",
+    "preview --system <SYSTEM> --output-dir <PATH> --format png",
+    "preview --system <SYSTEM> --output-dir <PATH> --open",
     "report --all",
-    "report --all --format csv",
+    "report --all --format csv --output <PATH>",
     "report --all --no-media",
     "report --system <SYSTEM>",
     "stats",
@@ -980,7 +982,6 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "find-misplaced --all --verbose --apply",
     "find-misplaced --system <SYSTEM>",
     "find-orphan-media --all",
-    "find-orphan-media --all --apply",
     "find-orphan-media --system <SYSTEM>",
     "inspect --system <SYSTEM>",
     "inspect --system <SYSTEM> --all",
@@ -993,7 +994,8 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "─── Curate & Cleanup ───",
     "cleanup audit",
     "cleanup categories",
-    "cleanup run --apply",
+    "cleanup run",
+    "cleanup run --include <CATEGORY> --apply --yes",
     "curate --all",
     "curate --all --action delete --apply --yes",
     "curate --all --apply",
@@ -1006,7 +1008,7 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "ignore clear --yes",
     "ignore list",
     "ignore remove <ROM> --system <SYSTEM>",
-    "match clear",
+    "match clear --yes",
     "match list",
     # ── Metadata & Media ──────────────────────────────────────────────────────
     "─── Metadata & Media ───",
@@ -1041,15 +1043,14 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "generate-media wheel-pictures --system <SYSTEM> --apply",
     "media-add --system <SYSTEM> --game <ROM> --type video --file <PATH> --apply",
     "media-add --system <SYSTEM> --game <ROM> --type wheel --file <PATH> --apply",
-    "media-scan --all",
-    "media-scan --all --action move --apply",
-    "media-scan --all --apply",
-    "media-scan --all --detail",
-    "media-scan --all --overwrite --apply",
-    "media-scan --system <SYSTEM> --apply",
+    "media-scan <SOURCE_DIR> --all",
+    "media-scan <SOURCE_DIR> --all --action move --apply",
+    "media-scan <SOURCE_DIR> --all --apply",
+    "media-scan <SOURCE_DIR> --all --detail",
+    "media-scan <SOURCE_DIR> --all --overwrite --apply",
+    "media-scan <SOURCE_DIR> --system <SYSTEM> --apply",
     # ── Database ──────────────────────────────────────────────────────────────
     "─── Database ───",
-    "batch-edit --system <SYSTEM>",
     "batch-edit --system <SYSTEM> --filter \"name=*<QUERY>*\" --set genre=<GENRE> --apply",
     "batch-edit --system <SYSTEM> --list-manifests",
     "batch-edit --system <SYSTEM> --set genre=<GENRE> --apply",
@@ -1077,7 +1078,6 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     # ── Main Menu ─────────────────────────────────────────────────────────────
     "─── Main Menu ───",
     "mainmenu add <SYSTEM> --apply",
-    "mainmenu edit",
     "mainmenu hide <SYSTEM> --apply",
     "mainmenu remove <SYSTEM> --apply",
     "mainmenu reorder <SYSTEM> <POSITION> --apply",
@@ -1099,13 +1099,12 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "organize <SYSTEM> --restructure --undo",
     # ── Add & Bootstrap ───────────────────────────────────────────────────────
     "─── Add & Bootstrap ───",
-    "add-pc-system <SYSTEM>",
-    "add-pc-system <SYSTEM> --apply",
-    "add-pc-system <SYSTEM> --no-game-media --apply",
+    "add-pc-system <SYSTEM> --no-interactive",
+    "add-pc-system <SYSTEM> --no-interactive --apply",
+    "add-pc-system <SYSTEM> --no-interactive --no-game-media --apply",
     "add-system <SYSTEM>",
     "add-system <SYSTEM> --apply",
     "add-system <SYSTEM> --no-game-media --apply",
-    "pc-rename <SYSTEM>",
     "pc-rename <SYSTEM> --no-interactive",
     "pc-rename <SYSTEM> --no-interactive --apply",
     # ── Rename & Clone ────────────────────────────────────────────────────────
@@ -1214,7 +1213,7 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     # ── Lightgun ──────────────────────────────────────────────────────────────
     "─── Lightgun ───",
     "lightgun audit",
-    "lightgun configure",
+    "lightgun configure --system <SYSTEM>",
     "lightgun configure --system <SYSTEM> --apply",
     "lightgun detect",
     # ── Emulator Titles ───────────────────────────────────────────────────────
@@ -1270,14 +1269,12 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "theme-fill --all --apply",
     # ── Tools ─────────────────────────────────────────────────────────────────
     "─── Tools ───",
-    "install-tools",
     "install-tools --tool <NAME>",
     "install-tools --tool <NAME> --add-to-system <SYSTEM>",
     "uninstall-tools --apply",
     "uninstall-tools --tool <NAME> --apply",
     # ── Config ────────────────────────────────────────────────────────────────
     "─── Config ───",
-    "config init",
     "config set <KEY> <VALUE>",
     "config set hyperspin_dir <PATH>",
     "config set ledblinky_dir <PATH>",
