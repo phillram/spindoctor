@@ -441,3 +441,27 @@ def test_interrupted_migration_repoints_folders_that_moved_with_hyperspin(
     after = load_config()
     assert Path(after.emulators_dir) == tmp_path / "new" / "HyperSpin" / "Emulators"
     assert after.roms_dir == cfg.roms_dir
+
+
+def test_settings_that_point_into_a_moved_folder_follow_it(isolated_config, tmp_path):
+    """The MAME program and the intro videos kept their old, now missing, paths."""
+    cfg = _seed_nested_library(tmp_path)
+    hyperspin = Path(cfg.hyperspin_dir)
+    cfg.mame_executable = str(hyperspin / "Emulators" / "MAME" / "mame64.exe")
+    cfg.intro_video_target = str(hyperspin / "Media" / "Frontend" / "Video" / "Intro.mp4")
+    cfg.backup_dir = str(tmp_path / "elsewhere" / "backups")
+    cfg.ffmpeg_path = "ffmpeg"
+    save_config(cfg)
+    before = load_config()
+    target = tmp_path / "new"
+
+    manifest = apply_migration(plan_migration(cfg, target, ["hyperspin"]))
+
+    moved = load_config()
+    new_hyperspin = Path(moved.hyperspin_dir)
+    assert Path(moved.mame_executable) == new_hyperspin / "Emulators" / "MAME" / "mame64.exe"
+    assert Path(moved.intro_video_target) == new_hyperspin / "Media" / "Frontend" / "Video" / "Intro.mp4"
+    assert (moved.backup_dir, moved.ffmpeg_path) == (before.backup_dir, "ffmpeg")
+
+    undo_migration(manifest)
+    assert load_config() == before
