@@ -659,3 +659,21 @@ def test_generate_config_apply_keeps_backups_only_for_changed_files(tmp_path, is
 
     assert len(list(moved.parent.glob("*.bak"))) == 1
     assert list(current.parent.glob("*.bak")) == []
+
+
+@pytest.mark.parametrize("apply", [[], ["--apply"]])
+@pytest.mark.parametrize("name,media_type", [("mario.xml", "wheel"), ("mario.png", "video"), ("mario", "theme")])
+def test_media_add_refuses_a_file_hyperspin_cannot_show(tmp_path, isolated_config, name, media_type, apply):
+    """An .xml was copied into Images/Wheel, and a picture into Video, as a success."""
+    cfg, _video = _media_add_fixture(tmp_path)
+    before = _snapshot(Path(cfg.hyperspin_dir))
+    src = tmp_path / "incoming" / name
+    src.write_bytes(b"x")
+
+    res = CliRunner().invoke(cli, [
+        "media-add", "--system", "nes", "--game", "mario",
+        "--type", media_type, "--file", str(src), *apply])
+
+    assert res.exit_code == 1
+    assert "can't be used as" in " ".join(res.output.split())
+    assert _snapshot(Path(cfg.hyperspin_dir)) == before
