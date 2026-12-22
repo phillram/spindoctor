@@ -69,6 +69,22 @@ def test_dry_run_with_verbose_runs_every_step(cabinet):
     assert not (cabinet["rl"] / "Modules" / "PCLauncher" / "PC Games").exists()
 
 
+@pytest.mark.parametrize("apply", [[], ["--apply"]])
+@pytest.mark.parametrize("command", ["add-system", "add-pc-system"])
+@pytest.mark.parametrize("name,why", [("Bad:Name?", ": ?"), ("Trailing.", "folder name"), ("NUL", "folder name")])
+def test_a_name_windows_cannot_use_is_refused_before_anything_is_written(cabinet, command, name, why, apply):
+    """The dry run accepted "Bad:Name?" and --apply then ended in a traceback."""
+    config = config_mod.CONFIG_FILE.read_bytes()
+
+    result = CliRunner().invoke(cli, [command, name, *apply])
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert "can't be used as a system name" in result.output and why in result.output
+    assert config_mod.CONFIG_FILE.read_bytes() == config
+    assert [p.name for p in cabinet["roms"].iterdir()] == ["PC Games"]
+
+
 def test_verbose_is_not_passed_on_to_add_system(cabinet):
     result = _run("--no-interactive", "--verbose")
     assert result.exit_code == 0, result.output
