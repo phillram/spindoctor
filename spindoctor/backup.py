@@ -554,6 +554,13 @@ def plan_restore(
     return plan
 
 
+def _remove(path: Path) -> None:
+    if path.is_dir():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
 def apply_restore(
     plan: RestorePlan,
     *,
@@ -563,7 +570,9 @@ def apply_restore(
     """Execute *plan*. Returns the number of components restored.
 
     By default refuses to clobber an existing destination that is non-empty;
-    pass ``overwrite=True`` to remove and replace it. Settings are merged
+    pass ``overwrite=True`` to replace it. The current folder is moved aside
+    first and comes back if the restore fails; it is deleted once the backup is
+    in place (listed in ``plan.notes`` if that fails). Settings are merged
     instead, preserving the running application's directory and live locks.
     """
     for item in plan.items:
@@ -589,6 +598,7 @@ def apply_restore(
                 progress_cb(item, "done")
             continue
 
+        aside: Optional[Path] = None
         if dest.exists():
             is_empty_dir = dest.is_dir() and not any(dest.iterdir())
             if not is_empty_dir:
@@ -597,21 +607,39 @@ def apply_restore(
                         f"Destination already exists (pass --overwrite to "
                         f"replace it): {dest}"
                     )
-                if dest.is_dir():
-                    shutil.rmtree(dest)
-                else:
-                    dest.unlink()
+                # Windows refuses this while a program has a file in it open, so
+                # that stops the restore before anything is lost.
+                aside = unique_path(dest.with_name(f"{dest.name}.before-restore"))
+                dest.rename(aside)
+                if free_bytes(dest.parent) < item.size_bytes:
+                    # No room for both: the space has to be freed first.
+                    _remove(aside)
+                    aside = None
             else:
                 # Empty directory — copytree refuses to write into an existing
                 # directory, so remove it and let copytree recreate it.
                 dest.rmdir()
 
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        if src.is_dir():
-            shutil.copytree(str(src), str(dest),
-                            ignore=shutil.ignore_patterns("*.lock") if item.component == "settings" else None)
-        else:
-            shutil.copy2(str(src), str(dest))
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if src.is_dir():
+                shutil.copytree(str(src), str(dest),
+                                ignore=shutil.ignore_patterns("*.lock") if item.component == "settings" else None)
+            else:
+                shutil.copy2(str(src), str(dest))
+        except BaseException:
+            if aside is not None:
+                _remove(dest)
+                aside.rename(dest)
+            raise
+        if aside is not None:
+            try:
+                _remove(aside)
+            except OSError:
+                plan.notes.append(
+                    f"The previous {item.component} files couldn't all be deleted; "
+                    f"delete this folder yourself: {aside}"
+                )
 
         restored += 1
         if progress_cb:

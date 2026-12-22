@@ -340,8 +340,9 @@ class Screen:
             api.EndPaint(hwnd, ctypes.byref(ps))
 
 
-def note(text: str, seconds: float = 3.0) -> None:
-    """Show *text* in a small box at the top of the screen for *seconds*.
+def note(text: str, seconds: float = 3.0, stop: "threading.Event | None" = None) -> None:
+    """Show *text* in a small box at the top of the screen for *seconds*, or
+    until *stop* is set, whichever comes first.
 
     The box never takes the focus and lets clicks through, so HyperSpin keeps
     the keyboard and its music; it just stays on top while it's shown.
@@ -409,11 +410,11 @@ def note(text: str, seconds: float = 3.0) -> None:
         api.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE
         msg = w.MSG()
         end = time.monotonic() + seconds
-        while time.monotonic() < end:
+        while time.monotonic() < end and not (stop is not None and stop.is_set()):
             # HWND_TOPMOST, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
             api.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x2 | 0x1 | 0x10)
-            stop = min(end, time.monotonic() + 0.25)
-            while time.monotonic() < stop:
+            tick = min(end, time.monotonic() + 0.25)
+            while time.monotonic() < tick:
                 while api.PeekMessageW(ctypes.byref(msg), None, 0, 0, _PM_REMOVE):
                     api.TranslateMessage(ctypes.byref(msg))
                     api.DispatchMessageW(ctypes.byref(msg))

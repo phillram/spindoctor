@@ -29,7 +29,7 @@ from .config import (
     Config, MEDIA_TYPES, get_game_override, get_systems, load_config, save_config,
 )
 from .database import GameEntry, HyperspinDatabase, load_database
-from ._utils import unique_path, atomic_write_bytes
+from ._utils import _WIN_FILENAME_FORBIDDEN, atomic_write_bytes, unique_path, win_safe_stem
 from ._text import read_editable_text, write_windows_text
 from .backup import find_sidecars as _find_sidecars, sidecar_pattern as _sidecar_pattern
 from .wheel_start import MODES as WHEEL_START_MODES
@@ -1862,6 +1862,8 @@ def find_misplaced(system, all_systems, apply_moves_flag, undo, verbose):
         )
         for err in summary["errors"]:
             err_console.print(f"  [red]✗[/red] {err}")
+        if summary["errors"]:
+            sys.exit(1)
         return
 
     systems = _resolve_systems(config, system, all_systems)
@@ -2012,6 +2014,8 @@ def curate(system, all_systems, regions, include_proto, prefer_revision,
         )
         for err in summary["errors"]:
             err_console.print(f"  [red]✗[/red] {err}")
+        if summary["errors"]:
+            sys.exit(1)
         return
 
     # ── plan path ─────────────────────────────────────────────────────────────
@@ -2726,9 +2730,13 @@ def verify_cmd(system, dat_path, show_good, match_mode):
 
     config = _checked_cfg()
 
-    report = verify_system(
-        system, Path(dat_path), Path(config.roms_dir), match_mode=match_mode,
-    )
+    try:
+        report = verify_system(
+            system, Path(dat_path), Path(config.roms_dir), match_mode=match_mode,
+        )
+    except ValueError as e:
+        err_console.print(f"[red]Can't verify:[/red] {escape(str(e))}")
+        sys.exit(1)
 
     console.print(Panel(f" verify: {system} ", style="bold blue"))
     if not report.entries:
@@ -5183,6 +5191,8 @@ def theme_apply(source_dir, target, systems, apply_changes, undo_path,
             )
         for err in undo_result.get("errors", []):
             console.print(f"[red]WARNING:[/red] {err}")
+        if undo_result.get("errors"):
+            sys.exit(1)
         return
 
     if not source_dir:
@@ -5681,6 +5691,7 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
       • restart-cabinet         → spindoctor toolkit restart
       • exit-to-windows         → spindoctor toolkit exit-to-windows
       • reset-button-lights     → spindoctor toolkit reset-button-lights
+      • restart-button-lights   → spindoctor toolkit restart-button-lights
       • set-windows-resolution  → spindoctor toolkit set-resolution
       • idle-tour               → spindoctor toolkit idle-tour (starts with HyperSpin)
       • hyperspin-watchdog      → spindoctor toolkit hyperspin-watchdog (starts with HyperSpin)
@@ -6313,6 +6324,58 @@ def toolkit_reset_button_lights(dll_path, no_note):
 
         note(result.note)
     sys.exit(1 if result.error else 0)
+
+
+@toolkit_group.command("restart-button-lights")
+@click.option("--no-note", is_flag=True,
+              help="Don't show the notes at the top of the screen.")
+def toolkit_restart_button_lights(no_note):
+    """Restart LEDBlinky, for buttons frozen on one colour.
+
+    \b
+    LEDBlinky looks for the PAC-LED64 boards once, when it starts. After a
+    USB drop-out a board that came back can stay on its last colours while
+    the rest of the panel animates, until LEDBlinky starts again. This ends
+    LEDBlinky straight away (its quit would play a 20-30 s animation first),
+    resets the flash speeds like reset-button-lights, and starts it the way
+    HyperSpin does (LEDBlinky.exe 1); the panel lights again from HyperSpin's
+    next move. Takes about 5-10 s, with a note at the top of the screen the
+    whole time that doesn't take the focus from HyperSpin. The helper runs it
+    with spindoctor.exe, which has no window; a console window opened just
+    for this command (a helper written by spindoctor-cli.exe with no
+    spindoctor.exe beside it) is hidden.
+    """
+    if sys.platform != "win32":
+        err_console.print("[red]spindoctor toolkit restart-button-lights runs on Windows only.[/red]")
+        sys.exit(1)
+    import threading
+
+    from . import cabinet_power, toolkit_screen
+
+    def out(line: str) -> None:
+        cabinet_power.log_to_file(line)
+        console.print(line, markup=False, highlight=False)
+
+    # From a helper written by the console EXE, a console window opened in
+    # front of HyperSpin for this command: hide it and give HyperSpin the front.
+    if cabinet_power.hide_own_console():
+        out("restart-button-lights: hid this command's console, HyperSpin brought back: "
+            + ("done" if cabinet_power.WindowsOps().activate(cabinet_power.HYPERSPIN) else "not running"))
+    config = _cfg()
+    done, shown = threading.Event(), None
+    if not no_note:
+        # Up until LEDBlinky is back; 120 s is past the flash reset's own 60 s limit.
+        shown = threading.Thread(target=toolkit_screen.note, args=("Restarting button lights",),
+                                 kwargs={"seconds": 120.0, "stop": done}, daemon=True)
+        shown.start()
+    try:
+        ok = cabinet_power.restart_ledblinky(config, log=out)
+    finally:
+        done.set()
+    if shown is not None:
+        shown.join()
+        toolkit_screen.note("Button lights restarted" if ok else "Button lights did not restart")
+    sys.exit(0 if ok else 1)
 
 
 @toolkit_group.command("set-resolution")
@@ -8326,8 +8389,17 @@ def media_add(system, game, media_type, source_file, move, overwrite,
     """
     config = _checked_cfg()
 
-    from .media import MediaDownloader
+    from .media import MEDIA_SEARCH_EXTENSIONS, MediaDownloader
     from .placeholders import taken
+
+    formats = MEDIA_SEARCH_EXTENSIONS[media_type]
+    if Path(source_file).suffix.lower() not in formats:
+        err_console.print(
+            f"[red]{escape(Path(source_file).name)} can't be used as {media_type}:[/red] "
+            f"pick a {', '.join(formats)} file."
+        )
+        sys.exit(1)
+
     out_path = Path(output_dir) if output_dir else None
     downloader = MediaDownloader(config, output_dir_override=out_path)
 
@@ -8466,6 +8538,8 @@ def media_scan_cmd(
         )
         for err in summary["errors"]:
             err_console.print(f"  [red]✗[/red] {err}")
+        if summary["errors"]:
+            sys.exit(1)
         return
 
     if not source_dir:
@@ -10803,10 +10877,10 @@ def _run_menu_mutation(mutation, system, label, apply, output_dir, *args,
     try:
         mutation(menu, system, *args)
     except (KeyError, ValueError) as exc:
-        if detailed_error:
+        if isinstance(exc, KeyError):
+            err_console.print(f"[red]not in Main Menu:[/red] {escape(system)}")
+        elif detailed_error:
             err_console.print(f"[red]{exc}[/red]")
-        elif isinstance(exc, KeyError):
-            err_console.print(f"[red]not in Main Menu:[/red] {system}")
         else:
             raise
         sys.exit(1)
@@ -14827,6 +14901,19 @@ def ledblinky_lwax_calibrate(labels, name, output_path, apply_changes):
 SYSTEM_MEDIA_SLOTS = ("wheel", "background", "video")
 
 
+def _check_system_name(name: str) -> None:
+    """Exit with a message when *name* can't be the name of a folder."""
+    if name and win_safe_stem(name) == name:
+        return
+    bad = " ".join(ch for ch in _WIN_FILENAME_FORBIDDEN if ch in name)
+    err_console.print(
+        f"[red]{escape(repr(name))} can't be used as a system name:[/red] "
+        "ROMs, database and media go in folders with this name, and Windows doesn't allow "
+        + (f"{bad} in one." if bad else "it as a folder name.")
+    )
+    sys.exit(1)
+
+
 @cli.command("add-system")
 @click.argument("system_name")
 @click.option("--no-menu", is_flag=True, help="Skip the Main Menu upsert step.")
@@ -14871,6 +14958,7 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
     )
     from .scraper import MetadataError, build_client
 
+    _check_system_name(system_name)
     config = _checked_cfg()
 
     out_base = Path(output_dir) if output_dir else None
@@ -15196,12 +15284,29 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
     """
     from .config import reset_override_cache
 
+    _check_system_name(system_name)
     config = _checked_cfg()
 
     out_base = Path(output_dir) if output_dir else None
     # Staged RocketLauncher files get a folder of their own: both trees have
     # a Settings\<system>.ini, so sharing the top would mix them up.
     rl_out = out_base / "RocketLauncher" if out_base else None
+
+    from .rocketlauncher import _read_system_default_emulator
+
+    # The PC settings saved below replace the system's own: a ROM system would
+    # from then on look for .exe files and launch through PCLauncher.
+    emulator = (
+        _read_system_default_emulator(system_name, Path(config.rocketlauncher_dir))
+        if config.rocketlauncher_dir else None
+    )
+    if emulator and emulator.lower() != "pclauncher":
+        err_console.print(
+            f"[red]{escape(system_name)} isn't a PC system:[/red] RocketLauncher starts its "
+            f"games with {escape(emulator)}. To add new ROMs to its wheel, use "
+            f"[cyan]update-db[/cyan] (GUI: Metadata & Media > Sync DB to ROMs)."
+        )
+        sys.exit(1)
 
     # 1. Stamp PC overrides ───────────────────────────────────────────────────
     if not apply_changes:
@@ -16495,6 +16600,8 @@ def organize(system_name, no_sort, axes, overwrite_sort, restructure,
         )
         for err in summary["errors"]:
             console.print(f"  [red]✗[/red] {err}")
+        if summary["errors"]:
+            sys.exit(1)
         return
 
     # 3. Restructure ROM layout ────────────────────────────────────────────────
@@ -16703,7 +16810,7 @@ def backup_create(target, include, label, apply_changes, verbose):
                    "`backup create --target`). Defaults to backup_dir from config.")
 @click.option("--json", "as_json", is_flag=True,
               help="Emit JSON instead of a human-readable table — used by "
-                   "the GUI's Backup tab restore picker.")
+                   "the GUI's Backup & Restore tab.")
 def backup_list(target, as_json):
     """List backups under a target folder."""
     from .backup import format_bytes, list_backups, read_manifest
@@ -16920,6 +17027,8 @@ def backup_restore(backup_path, include, use_current_paths, overwrite, apply_cha
             sys.exit(1)
 
     console.print(f"\n[green]✓[/green] Restored {restored} component(s).")
+    for note in plan.notes:
+        console.print(f"[yellow]{escape(note)}[/yellow]")
 
 
 # ─── per-modify sidecar backups (.YYYYMMDD_HHMMSS.bak files) ─────────────────
@@ -17316,6 +17425,8 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
             console.print("  [green]+[/green] config restored from snapshot")
         for err in summary["errors"]:
             console.print(f"  [red]✗[/red] {err}")
+        if summary["errors"]:
+            sys.exit(1)
         return
 
     # ── plan / apply path ─────────────────────────────────────────────────────
@@ -17432,7 +17543,7 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
             "\n[yellow]Next step:[/yellow] RocketLauncher's per-system INIs still "
             "contain the old Rom_Path. Regenerate them now:\n"
             "  [cyan]spindoctor generate-config --apply[/cyan]\n"
-            "GUI: Metadata & Media tab → Run generate-config (with Apply ticked)."
+            "GUI: Metadata & Media tab → Update RocketLauncher INIs (with Apply changes on)."
         )
 
 
@@ -17794,6 +17905,8 @@ def _do_rename_or_clone(*, clone: bool, system, game, to, display_name,
         for c in reversed_changes:
             if "fail" in c.note or "missing" in c.note:
                 err_console.print(f"  [yellow]·[/yellow] {c.kind}: {c.note}")
+        if ok < len(reversed_changes):
+            sys.exit(1)
         return
 
     if not system or not game or not to:

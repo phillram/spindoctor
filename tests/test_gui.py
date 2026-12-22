@@ -286,6 +286,27 @@ def test_migrate_components_match_cli_components():
     assert gui_keys == migrate_mod.ALL_COMPONENTS
 
 
+@pytest.mark.parametrize("answer", [True, False])
+@pytest.mark.parametrize("method,command", [
+    ("_run_migrate_undo", ["migrate", "--undo", "latest"]),
+    ("_run_curate_undo", ["curate", "--undo"]),
+])
+def test_undo_buttons_ask_before_moving_files(method, command, answer):
+    """Undo has no dry run, so with Apply changes off these moved files unasked."""
+    app = object.__new__(gui._SpinDoctorGUI)
+    app._migrate_undo_var = _Value("latest")
+    app._global_apply_var = _Value(False)
+    app._global_verbose_var = _Value(False)
+    app.messagebox = SimpleNamespace(askyesno=Mock(return_value=answer))
+    app._run_cli = Mock()
+
+    getattr(app, method)()
+
+    app.messagebox.askyesno.assert_called_once()
+    ran = [run.args for run in app._run_cli.call_args_list]
+    assert ran == ([("spindoctor", command)] if answer else [])
+
+
 # ─── custom-command presets ───────────────────────────────────────────────────
 
 def test_custom_command_presets_first_is_help():
@@ -501,6 +522,50 @@ def test_custom_command_presets_match_actual_cli_syntax():
     assert "--source" not in media_add  # the old, wrong flag name
 
 
+def test_presets_give_everything_their_command_needs():
+    """23 presets couldn't work as offered: a required value was missing, or the
+    command stopped at a question the GUI can't answer."""
+    import click
+
+    from spindoctor.cli import cli
+
+    problems = []
+    for preset in gui._CUSTOM_COMMAND_PRESETS:
+        if preset.startswith((gui._PRESET_SECTION_HEADER_PREFIX, "--")):
+            continue
+        tokens, command, path = preset.replace('"', "").split(), cli, []
+        while isinstance(command, click.Group) and tokens and tokens[0] in command.commands:
+            path.append(tokens[0])
+            command = command.commands[tokens.pop(0)]
+        if isinstance(command, click.Group):
+            continue
+        name = " ".join(path)
+        given, _, _ = command.make_parser(click.Context(command)).parse_args(list(tokens))
+        options = {opt for param in command.params for opt in param.opts}
+
+        # What the command needs; the second half it only checks once it runs.
+        incomplete = any(p.required and not given.get(p.name) for p in command.params) or {
+            "media-scan": not given.get("source_dir"),
+            "report": given.get("fmt") == "csv" and not given.get("output"),
+            "install-tools": not given.get("tools"),
+            "batch-edit": len(tokens) < 3,
+        }.get(name, False)
+        if incomplete:
+            problems.append(f"{preset}: incomplete")
+
+        writes = "--apply" in tokens or "--apply" not in options
+        asks = (
+            name in ("config init", "mainmenu edit")
+            or (name == "find-orphan-media" and writes)
+            or ("--no-interactive" in options and "--no-interactive" not in tokens)
+            or ("--yes" in options and "--yes" not in tokens and writes
+                and (name != "curate" or given.get("action") == "delete"))
+        )
+        if asks:
+            problems.append(f"{preset}: asks a question")
+    assert problems == []
+
+
 # ─── _is_read_only_invocation ─────────────────────────────────────────────────
 
 
@@ -584,6 +649,27 @@ def test_dry_run_capable_invocations_are_not_read_only(args):
     assert gui._is_read_only_invocation(args) is False
 
 
+def test_only_commands_with_a_dry_run_get_the_dry_run_banner():
+    """Save override wrote the setting and then said "nothing was written"."""
+    import click
+
+    from spindoctor.cli import cli
+
+    def leaves(command, path=()):
+        if isinstance(command, click.Group):
+            for name, sub in command.commands.items():
+                yield from leaves(sub, (*path, name))
+        else:
+            yield path, command
+
+    mislabelled = [
+        " ".join(path) for path, command in leaves(cli)
+        if not any("--apply" in p.opts for p in command.params)
+        and not gui._is_read_only_invocation(path)
+    ]
+    assert mislabelled == []
+
+
 # ─── Custom Command Console: Windows quote handling ────────────────────────────
 #
 # _run_custom uses shlex.split(raw, posix=False) on Windows so that a quoted
@@ -635,6 +721,30 @@ def test_run_custom_dequotes_emulator_title_command(monkeypatch):
     gui._SpinDoctorGUI._run_custom(_FakeGui())
     assert captured["binary"] == "spindoctor"
     assert captured["args"] == ["emulator-title", "set", "Daphne", "SDL_app"]
+
+
+def test_messages_name_pages_that_exist():
+    """Messages sent people to the Audit, Logs, Diagnose and Backup tabs, which are gone."""
+    import ast
+    import re
+
+    pages = {*gui._PAGES_BEFORE_TEST_GAMES, "Test games", "Generate Media"}
+    named = re.compile(r"\b(?:the|or|GUI's|GUI:) ([A-Z][A-Za-z]+(?: (?:& )?[A-Z][A-Za-z]+)*)(?:'s)? tabs?\b")
+    wrong = []
+    for source in Path(gui.__file__).parent.glob("*.py"):
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        docstrings = {
+            id(node.body[0].value) for node in ast.walk(tree)
+            if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.body and isinstance(node.body[0], ast.Expr)
+        }
+        wrong += [
+            f"{source.name}:{node.lineno}: {page}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings
+            for page in named.findall(node.value) if page not in pages
+        ]
+    assert wrong == []
 
 
 # ─── Folder-open helpers ──────────────────────────────────────────────────────
@@ -2175,6 +2285,40 @@ def test_main_menu_parse_error_surfaces_error_dialog(monkeypatch, tmp_path):
         app.root.destroy()
 
 
+def test_library_wide_scan_buttons_run_without_a_system(monkeypatch):
+    """Find cross-system dupes and Generate report left out --all, so they stopped
+    with "Specify --system NAME or --all." on every press."""
+    from spindoctor.cli import cli
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._select_page("Diagnostics")
+        calls = {}
+        monkeypatch.setattr(app, "_run_cli", lambda _bin, args, **_k: calls.setdefault("args", args))
+        monkeypatch.setattr(app, "_run_preview", lambda *_a: None)
+
+        def buttons(widget):
+            for child in widget.winfo_children():
+                if child.winfo_class() == "TLabelframe" and child.cget("text") == "Library-wide scans":
+                    yield from (b for grid in child.winfo_children() for b in grid.winfo_children())
+                else:
+                    yield from buttons(child)
+
+        ran = {}
+        for button in buttons(app.root):
+            calls.clear()
+            button.invoke()
+            if calls:
+                ran[button.cget("text")] = list(calls["args"])
+        assert "Find cross-system dupes" in ran and "Generate report" in ran
+        for label, args in ran.items():
+            command = cli.commands[args[0]]
+            takes_all = any("--all" in p.opts for p in command.params)
+            assert not takes_all or args[0] == "stats" or "--all" in args, label
+    finally:
+        app.root.destroy()
+
+
 # ─── status-bar flash helpers (replaces routine showinfo popups) ─────────────
 
 
@@ -2346,6 +2490,23 @@ def test_run_pc_rename_validates_system_picked(monkeypatch):
 
     assert ran == []
     assert flashed and "system" in flashed[0].lower()
+
+
+@pytest.mark.parametrize("rom,tail", [("Ace of Aces (USA)", ["--game", "Ace of Aces (USA)"]), ("", ["--all"])])
+def test_inspect_button_runs_a_command_the_cli_accepts(rom, tail):
+    """The picked game was passed without --game, so Inspect always failed."""
+    from spindoctor.cli import cli
+
+    app = object.__new__(gui._SpinDoctorGUI)
+    app._inspect_system_var = _Value("Atari 7800")
+    app._inspect_rom_var = _Value(rom)
+    app._run_cli = Mock()
+
+    app._run_inspect()
+
+    args = app._run_cli.call_args.args[1]
+    assert args == ["inspect", "--system", "Atari 7800", *tail]
+    cli.commands["inspect"].make_context("inspect", args[1:])
 
 
 # ─── Per-game overrides (Metadata & Media, advanced) ──────────────────────────
@@ -2581,6 +2742,37 @@ def test_persist_meta_pref_swallows_save_errors(monkeypatch):
     app._persist_meta_pref("gui_meta_auto_best", False)
     save.assert_called_once_with(cfg)
     assert cfg.gui_meta_auto_best is False
+
+
+def test_restore_from_backup_window_shows_its_buttons(monkeypatch):
+    """The list took the whole window, so Restore and Cancel were cut off below it."""
+    app, tk_mod = _build_gui_for_test(monkeypatch)
+    try:
+        seen = {}
+
+        def inspect_window(win):
+            win.update()
+            stack = [win]
+            while stack:
+                widget = stack.pop()
+                stack.extend(widget.winfo_children())
+                if widget.winfo_class() == "TButton":
+                    bottom = widget.winfo_rooty() - win.winfo_rooty() + widget.winfo_height()
+                    seen[widget.cget("text")] = (
+                        widget.winfo_viewable() and 1 < bottom <= win.winfo_height()
+                    )
+            win.destroy()
+        monkeypatch.setattr(app.root, "wait_window", inspect_window)
+        backups = [
+            {"path": f"b{i}.bak", "name": f"Main Menu.{i}.bak", "size": 336, "mtime": 0}
+            for i in range(30)
+        ]
+
+        app._ask_pick_sidecar("Main Menu.xml", backups)
+
+        assert seen == {"Restore": True, "Cancel": True}
+    finally:
+        app.root.destroy()
 
 
 # ─── Save Log checkbox (_maybe_save_run_log) ──────────────────────────────────
@@ -3629,6 +3821,37 @@ def test_on_steam_scan_done_error_guard_resets_ui(monkeypatch):
         )
     # User must see the routed error.
     assert errors, "expected _report_action_error after callback exception"
+
+
+def test_led_restore_button_can_replace_the_ledblinky_folder(monkeypatch, tmp_path):
+    """It asked to replace the files, then stopped because the folder exists."""
+    from click.testing import CliRunner
+
+    from spindoctor import cli as cli_mod
+    from spindoctor import config as cfg_mod
+    from spindoctor.backup import apply_backup, plan_backup
+
+    live = tmp_path / "LEDBlinky"
+    live.mkdir()
+    (live / "Settings.ini").write_text("saved", encoding="utf-8")
+    cfg = cfg_mod.Config(ledblinky_dir=str(live))
+    plan = plan_backup(cfg, tmp_path / "backups", components=["ledblinky"])
+    apply_backup(plan, cfg)
+    (live / "Settings.ini").write_text("changed", encoding="utf-8")
+
+    app = object.__new__(gui._SpinDoctorGUI)
+    app._led_restore_path_var = _Value(str(plan.backup_root))
+    app._global_apply_var = _Value(True)
+    app._global_verbose_var = _Value(False)
+    app.messagebox = SimpleNamespace(askyesno=Mock(return_value=True))
+    app._run_cli = Mock()
+
+    app._run_led_restore()
+
+    app.messagebox.askyesno.assert_called_once()
+    result = CliRunner().invoke(cli_mod.cli, app._run_cli.call_args.args[1])
+    assert result.exit_code == 0, result.output
+    assert (live / "Settings.ini").read_text(encoding="utf-8") == "saved"
 
 
 # ─── game remove --remove-pclauncher GUI wiring ───────────────────────────────

@@ -842,14 +842,15 @@ _READ_ONLY_COMMANDS: frozenset[str] = frozenset({
     "fav list", "recent list", "boot-intros list",
     "mainmenu show", "mainmenu edit",
     "test --list-runs",
-    "generate-media list", "generate-media stages",
+    "game list", "generate-media fonts", "generate-media list", "generate-media stages",
+    "introvideo list", "launchbox-db status", "mame-inputs",
     "ledblinky audit", "ledblinky check", "ledblinky inspect-rom",
-    "ledblinky colors list", "ledblinky lwax flash-check",
+    "ledblinky admin-leds show", "ledblinky colors list", "ledblinky lwax flash-check",
     "lightgun audit", "lightgun detect",
     "doctor",
     "toolkit",  # cabinet actions (shutdown, …): no --apply, a countdown instead
     "config show", "config init", "config set", "config system",
-    "config verify-credentials",
+    "config verify-credentials", "config game-override list",
     "backup list", "backup info", "backup sidecar list",
     "migrate --list-manifests", "theme-apply --list-manifests",
     # `curate --list-manifests` is a separate flag-only invocation, not
@@ -863,6 +864,7 @@ _READ_ONLY_COMMANDS: frozenset[str] = frozenset({
     "ignore add", "ignore remove", "ignore clear",
     "match clear",
     "emulator-title list", "emulator-title set", "emulator-title remove",
+    "config game-override set", "config game-override clear",
 })
 
 # Two-token subcommand pairs that ARE dry-run-capable (they support --apply)
@@ -923,6 +925,8 @@ def _dequote_windows_shlex_tokens(tokens: list[str]) -> list[str]:
 # Selecting a header auto-advances to the first real command beneath it
 # (handled in _SpinDoctorGUI._on_custom_preset_selected). Running a
 # header is a no-op (guarded in _run_custom).
+# The GUI can't answer a question, so a command that asks one needs its
+# --yes / --no-interactive here, or no entry at all (config init, mainmenu edit).
 _PRESET_SECTION_HEADER_PREFIX = "───"
 _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "--help",
@@ -939,12 +943,12 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "tools-audit --show-unknown",
     # ── Reports & Stats ───────────────────────────────────────────────────────
     "─── Reports & Stats ───",
-    "preview --all",
-    "preview --system <SYSTEM>",
-    "preview --system <SYSTEM> --format png",
-    "preview --system <SYSTEM> --open",
+    "preview --all --output-dir <PATH>",
+    "preview --system <SYSTEM> --output-dir <PATH>",
+    "preview --system <SYSTEM> --output-dir <PATH> --format png",
+    "preview --system <SYSTEM> --output-dir <PATH> --open",
     "report --all",
-    "report --all --format csv",
+    "report --all --format csv --output <PATH>",
     "report --all --no-media",
     "report --system <SYSTEM>",
     "stats",
@@ -978,7 +982,6 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "find-misplaced --all --verbose --apply",
     "find-misplaced --system <SYSTEM>",
     "find-orphan-media --all",
-    "find-orphan-media --all --apply",
     "find-orphan-media --system <SYSTEM>",
     "inspect --system <SYSTEM>",
     "inspect --system <SYSTEM> --all",
@@ -991,7 +994,8 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "─── Curate & Cleanup ───",
     "cleanup audit",
     "cleanup categories",
-    "cleanup run --apply",
+    "cleanup run",
+    "cleanup run --include <CATEGORY> --apply --yes",
     "curate --all",
     "curate --all --action delete --apply --yes",
     "curate --all --apply",
@@ -1004,7 +1008,7 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "ignore clear --yes",
     "ignore list",
     "ignore remove <ROM> --system <SYSTEM>",
-    "match clear",
+    "match clear --yes",
     "match list",
     # ── Metadata & Media ──────────────────────────────────────────────────────
     "─── Metadata & Media ───",
@@ -1039,15 +1043,14 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "generate-media wheel-pictures --system <SYSTEM> --apply",
     "media-add --system <SYSTEM> --game <ROM> --type video --file <PATH> --apply",
     "media-add --system <SYSTEM> --game <ROM> --type wheel --file <PATH> --apply",
-    "media-scan --all",
-    "media-scan --all --action move --apply",
-    "media-scan --all --apply",
-    "media-scan --all --detail",
-    "media-scan --all --overwrite --apply",
-    "media-scan --system <SYSTEM> --apply",
+    "media-scan <SOURCE_DIR> --all",
+    "media-scan <SOURCE_DIR> --all --action move --apply",
+    "media-scan <SOURCE_DIR> --all --apply",
+    "media-scan <SOURCE_DIR> --all --detail",
+    "media-scan <SOURCE_DIR> --all --overwrite --apply",
+    "media-scan <SOURCE_DIR> --system <SYSTEM> --apply",
     # ── Database ──────────────────────────────────────────────────────────────
     "─── Database ───",
-    "batch-edit --system <SYSTEM>",
     "batch-edit --system <SYSTEM> --filter \"name=*<QUERY>*\" --set genre=<GENRE> --apply",
     "batch-edit --system <SYSTEM> --list-manifests",
     "batch-edit --system <SYSTEM> --set genre=<GENRE> --apply",
@@ -1075,7 +1078,6 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     # ── Main Menu ─────────────────────────────────────────────────────────────
     "─── Main Menu ───",
     "mainmenu add <SYSTEM> --apply",
-    "mainmenu edit",
     "mainmenu hide <SYSTEM> --apply",
     "mainmenu remove <SYSTEM> --apply",
     "mainmenu reorder <SYSTEM> <POSITION> --apply",
@@ -1097,13 +1099,12 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "organize <SYSTEM> --restructure --undo",
     # ── Add & Bootstrap ───────────────────────────────────────────────────────
     "─── Add & Bootstrap ───",
-    "add-pc-system <SYSTEM>",
-    "add-pc-system <SYSTEM> --apply",
-    "add-pc-system <SYSTEM> --no-game-media --apply",
+    "add-pc-system <SYSTEM> --no-interactive",
+    "add-pc-system <SYSTEM> --no-interactive --apply",
+    "add-pc-system <SYSTEM> --no-interactive --no-game-media --apply",
     "add-system <SYSTEM>",
     "add-system <SYSTEM> --apply",
     "add-system <SYSTEM> --no-game-media --apply",
-    "pc-rename <SYSTEM>",
     "pc-rename <SYSTEM> --no-interactive",
     "pc-rename <SYSTEM> --no-interactive --apply",
     # ── Rename & Clone ────────────────────────────────────────────────────────
@@ -1212,7 +1213,7 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     # ── Lightgun ──────────────────────────────────────────────────────────────
     "─── Lightgun ───",
     "lightgun audit",
-    "lightgun configure",
+    "lightgun configure --system <SYSTEM>",
     "lightgun configure --system <SYSTEM> --apply",
     "lightgun detect",
     # ── Emulator Titles ───────────────────────────────────────────────────────
@@ -1268,14 +1269,12 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "theme-fill --all --apply",
     # ── Tools ─────────────────────────────────────────────────────────────────
     "─── Tools ───",
-    "install-tools",
     "install-tools --tool <NAME>",
     "install-tools --tool <NAME> --add-to-system <SYSTEM>",
     "uninstall-tools --apply",
     "uninstall-tools --tool <NAME> --apply",
     # ── Config ────────────────────────────────────────────────────────────────
     "─── Config ───",
-    "config init",
     "config set <KEY> <VALUE>",
     "config set hyperspin_dir <PATH>",
     "config set ledblinky_dir <PATH>",
@@ -2333,7 +2332,7 @@ class _SpinDoctorGUI:
             doctor,
             text=("Running spindoctor doctor — checks every dependency "
                   "and reports anything missing. Read the results below; "
-                  "you can re-run this any time from the Audit tab."),
+                  "you can re-run this any time from the Diagnostics tab."),
             wraplength=self._px(560), justify="left", foreground=_FG_DIM,
         ).pack(anchor="w", pady=(0, 6))
         doctor_txt = self._make_scrolled_text(
@@ -5759,7 +5758,7 @@ class _SpinDoctorGUI:
         self._append_output(f"Saved {CONFIG_FILE}\n")
         if ok:
             record.append("Config validates OK.\n")
-            self._append_output("Config validates. Try the Wheels or Audit tabs next.\n")
+            self._append_output("Config validates. Try the Diagnostics tab next.\n")
             self._flash_status("Configuration saved.")
         else:
             for err in errors:
@@ -6115,13 +6114,13 @@ class _SpinDoctorGUI:
 
         rows_scan: list[tuple[str, object]] = [
             ("Find duplicate ROMs",        ["find-dupes", "--all"]),
-            ("Find cross-system dupes",    ["find-dupes", "--cross-systems"]),
+            ("Find cross-system dupes",    ["find-dupes", "--all", "--cross-systems"]),
             ("Find misplaced ROMs",        ["find-misplaced", "--all"]),
             ("Find orphan media",          ["find-orphan-media", "--all"]),
             ("Check disc-set consistency", ["check-discs", "--all"]),
             ("Check archive extensions",   ["check-archive-ext", "--all"]),
             ("Lint config + databases",    ["lint"]),
-            ("Generate report",            ["report"]),
+            ("Generate report",            ["report", "--all"]),
             ("Preview HyperSpin XML",      lambda: self._run_preview(_scan_done)),
             ("Stats — playtime overview",  ["stats"]),
         ]
@@ -7287,7 +7286,7 @@ class _SpinDoctorGUI:
                     "location, and config paths will be updated to "
                     "point at the new drive.\n\n"
                     "Reversible only via the matching undo manifest "
-                    "(Logs → Browse manifests / undo → Undo, or "
+                    "(History tab → Browse manifests / undo → Undo this run, or "
                     "`spindoctor migrate --undo`).\n\n"
                     "Continue?"
                 )
@@ -7305,9 +7304,15 @@ class _SpinDoctorGUI:
                 "Select a manifest or type 'latest' before running Undo."
             )
             return
+        if not self.messagebox.askyesno(
+            "Undo migration?",
+            "Move the folders of this migration back and restore the settings "
+            f"from before it?\n\nMigration: {manifest}\n\n"
+            "This happens right away, even with Apply changes off: undo has "
+            "no preview.",
+        ):
+            return
         args = ["migrate", "--undo", manifest]
-        if self._global_apply_var.get():
-            args.append("--apply")
         if self._global_verbose_var.get():
             args.append("--verbose")
         self._run_cli("spindoctor", args)
@@ -8062,6 +8067,11 @@ class _SpinDoctorGUI:
             wraplength=self._px(680), justify="left", padding=(10, 8),
         ).pack(fill="x")
 
+        # Packed before the list: the list asks for more height than the
+        # window has, and whatever is packed last is what gets cut off.
+        btn_row = self.ttk.Frame(win, padding=(10, 8))
+        btn_row.pack(side="bottom", fill="x")
+
         list_frame = self.ttk.Frame(win, padding=(10, 4))
         list_frame.pack(fill="both", expand=True)
         tree = self.ttk.Treeview(
@@ -8104,8 +8114,6 @@ class _SpinDoctorGUI:
         def _cancel() -> None:
             win.destroy()
 
-        btn_row = self.ttk.Frame(win, padding=(10, 8))
-        btn_row.pack(fill="x")
         self.ttk.Button(btn_row, text="Restore", command=_ok).pack(side="right")
         self.ttk.Button(btn_row, text="Cancel", command=_cancel).pack(
             side="right", padx=(0, 6),
@@ -8152,10 +8160,7 @@ class _SpinDoctorGUI:
             self._flash_validation("Pick a system in the sidebar first.")
             return
         args = ["inspect", "--system", system]
-        if rom:
-            args.append(rom)
-        else:
-            args.append("--all")
+        args += ["--game", rom] if rom else ["--all"]
         self._run_cli("spindoctor", args)
 
     def _browse_verify_dat(self) -> None:
@@ -9234,7 +9239,7 @@ class _SpinDoctorGUI:
                 "steam scan",
                 "Steam scan error",
                 f"An unexpected error occurred while processing Steam results "
-                f"for App {app_id}:\n\n{exc}\n\nSee the Logs tab for the full "
+                f"for App {app_id}:\n\n{exc}\n\nSee the History tab for the full "
                 f"traceback.",
             )
             import logging as _logging
@@ -9840,7 +9845,7 @@ class _SpinDoctorGUI:
         )
         self._responsive_label(
             cur_frame,
-            text="Archive moves duplicates into a restorable zip. Delete permanently removes ROMs.",
+            text="Archive moves duplicates into the system's _retired folder, where Undo can bring them back. Delete permanently removes ROMs.",
         ).pack(fill="x", padx=6, pady=(0, 2))
 
         cur_btns = self.ttk.Frame(cur_frame)
@@ -10223,6 +10228,14 @@ class _SpinDoctorGUI:
         self._run_cli("spindoctor", args)
 
     def _run_curate_undo(self) -> None:
+        if not self.messagebox.askyesno(
+            "Undo most recent curate?",
+            "Move the ROMs archived by the most recent curate run back to "
+            "their system folders?\n\n"
+            "This happens right away, even with Apply changes off: undo has "
+            "no preview.",
+        ):
+            return
         self._run_cli("spindoctor", ["curate", "--undo"])
 
     # ── Curate preview (interactive diff) ─────────────────────────────────────
@@ -12525,11 +12538,14 @@ class _SpinDoctorGUI:
             if not self.messagebox.askyesno(
                 "Restore LEDBlinky backup?",
                 f"This will restore LEDBlinky files from:\n{backup_path}\n\n"
-                "Existing files on disk may be overwritten. "
+                "The current LEDBlinky folder is replaced, including anything "
+                "changed since that backup. "
                 "This cannot be undone.\n\nContinue?",
             ):
                 return
-        args = ["backup", "restore", "--backup", backup_path, "--include", "ledblinky"]
+        # LEDBlinky's folder always exists here, and without --overwrite the
+        # restore stops at any folder that does.
+        args = ["backup", "restore", "--backup", backup_path, "--include", "ledblinky", "--overwrite"]
         if self._global_apply_var.get():
             args.append("--apply")
         if self._global_verbose_var.get():

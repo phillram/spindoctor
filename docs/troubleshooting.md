@@ -32,6 +32,7 @@ command-specific; do not delete manifests to silence errors.
 | A wheel shows one game once per disc, disk or side ("Disc 1", "Disc 2", "Side B") | `check-discs` lists those games per wheel and says how to show each once, with an `.m3u` playlist or the boot disc's entry: [one entry per game](workflows.md#one-entry-per-game). |
 | Main Menu XML parse error | Back up the file, fix malformed XML or restore a known-good version. Do not save an empty replacement over it. |
 | The `add-pc-system` dry run says "would write N INI(s)" for every game, though the PCLauncher INIs are there | Older versions counted every game. `--apply` keeps an existing INI unless `--overwrite-pclauncher` is given, and says "kept N existing INI(s)"; a current release's dry run says the same. |
+| A ROM wheel finds no games, or starts them with PCLauncher, after **Scan and add new games** or `add-pc-system` | Older versions saved PC settings for any system; a current release refuses one that RocketLauncher starts with another emulator. `config system list` shows them (`emulator` is `PCLauncher`). `config system clear "<System>"` removes all of that system's overrides, so note your own first and set them again. |
 | No ROMs found | Check extensions, system overrides and effective RocketLauncher `Rom_Path`, including shared/relative/multiple folders. |
 | Games added by `update-db` (or `add-pc-system`, `pc-rename`) show as "Pokemon Xd", "Warioware" or "Persona 3 Fes" | Older versions lowered every letter but the first of each word. A current release keeps the file name's own capitals. Entries made before stay as they are: correct their `<description>` in the wheel's XML, or remove them with `game remove` and run `update-db` again. |
 | `update-db --apply` brings back games hidden by commenting out their entry (`<!-- <game name="…"> … </game> -->`, as older builds, HyperList and hand edits do) | Older versions didn't count a commented-out entry, so its file looked missing from the list and got a new entry. A current release leaves such a game out and says how many on their own line (with `--game`, by name); `add-system` and `add-pc-system` do the same. `audit` counts them as "Hidden by a commented-out entry", not as ROMs not in the database, and `audit --detailed` lists them. Entries added before stay: remove them with `game remove`. To list a hidden game again, remove its comment marks. |
@@ -705,6 +706,7 @@ set it up.
 | Generated LWAX has invalid signature | Open in Animation Editor, then Animation → Save As. |
 | Some animation buttons stay white | `LightFEControls=1` can override active frontend controls. |
 | One board blinks constantly | Possible onboard flash speeds; reset-button-lights is a live PAC-LED64 operation. |
+| Some buttons stay on one colour while the rest of the panel animates | LEDBlinky looks for its boards only when it starts, so after a USB drop-out it can leave a board that came back on its last colours. Windows' System log shows the drop-out as the board's USB device arriving again (Kernel-PnP) while LEDBlinky ran. `toolkit restart-button-lights` (the Restart Button Lights helper) ends LEDBlinky, resets the flash speeds and starts it again, in about 5-10 s; restarting HyperSpin does the same. If it keeps happening, check the USB hub the boards hang off and its power supply. |
 | Controls/colors wrong | Check emulator/ROM names, file schema and the physical input map; run audit/profiles/calibration as appropriate. |
 | Games started from Favorites, Recently Played or Most Played light nothing | LEDBlinky looks a game up under the wheel it was started from, so these wheels need profiles of their own. Each `--apply` rebuild copies every game's profile from its own wheel when `ledblinky_dir` is set: `fav rebuild`, `recent rebuild`, `stats-report build-wheel`, the `spindoctor-fav` / `-recent` / `-stats` tools, the Refresh helpers and the GUI's auto-run task. SpinDoctor 3.10.0 and older did it from the main `spindoctor` commands only; rebuild the three wheels once after upgrading. |
 | A wheel's buttons light in many different colors | Preview `ledblinky colors unify --color <name> --system "<wheel>"` (add `--game "<game>"` for one game), then `--apply`; GUI: LEDBlinky page → One color for a wheel or game. Only colors change: no button is lit or darkened, and Black or `0,0,0` buttons stay dark. `--keep-admin` leaves Exit / Pause / Select. |
@@ -803,6 +805,10 @@ Check internal emulator paths, not only `Rom_Path`.
   `Mupen_*`) does nothing, or one an older copy had didn't move with the wheel:** a
   current RetroArch reads each core's own `.opt`, not `retroarch-core-options.cfg`:
   [module core options](cabinet-architecture-reference.md#rocketlaunchers-retroarch-module).
+- **A migration stopped after moving HyperSpin, because it couldn't find Emulators,
+  RocketLauncher or LEDBlinky any more:** older versions couldn't move folders that are inside the
+  HyperSpin folder. Run `migrate --undo latest`, check the folders in Setup, and migrate
+  again with a current release.
 - **Restoring to new drive letters:** preview `backup restore --use-current-paths`.
 
 SpinDoctor cannot universally rewrite third-party emulator internals.

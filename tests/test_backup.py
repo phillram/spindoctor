@@ -452,3 +452,55 @@ def test_restore_overlap_reports_a_cli_error(tmp_path, monkeypatch):
     assert result.exit_code == 1
     assert "overlap" in result.output
     assert "Aborted" in result.output
+
+
+def _restore_over_live(tmp_path):
+    """A backup of one new file, and a live folder it should replace."""
+    saved, live = tmp_path / "backup" / "LEDBlinky", tmp_path / "live" / "LEDBlinky"
+    _write_bytes(saved / "Settings.ini", b"saved")
+    _write_bytes(live / "Settings.ini", b"current")
+    _write_bytes(live / "mine.lwax", b"not in the backup")
+    return live, backup.RestorePlan(str(tmp_path / "backup"), [
+        backup.RestoreItem("ledblinky", str(saved), str(live)),
+    ])
+
+
+def test_failed_restore_puts_the_current_folder_back(isolated_config, tmp_path, monkeypatch):
+    """It was deleted before the copy, so a copy that failed left nothing."""
+    live, plan = _restore_over_live(tmp_path)
+
+    def broken_copy(_src, dest, **_kwargs):
+        _write_bytes(Path(dest) / "Settings.ini", b"half")
+        raise OSError("the backup drive was unplugged")
+    monkeypatch.setattr(shutil, "copytree", broken_copy)
+
+    with pytest.raises(OSError, match="unplugged"):
+        backup.apply_restore(plan, overwrite=True)
+
+    assert (live / "Settings.ini").read_bytes() == b"current"
+    assert (live / "mine.lwax").read_bytes() == b"not in the backup"
+    assert [p.name for p in live.parent.iterdir()] == ["LEDBlinky"]
+
+
+@pytest.mark.parametrize("room", [True, False])
+def test_overwriting_restore_replaces_the_folder_and_leaves_nothing_behind(
+        isolated_config, tmp_path, monkeypatch, room):
+    live, plan = _restore_over_live(tmp_path)
+    plan.items[0].size_bytes = 5
+    monkeypatch.setattr(backup, "free_bytes", lambda _p: 10**9 if room else 0)
+    assert backup.apply_restore(plan, overwrite=True) == 1
+    assert [p.name for p in live.iterdir()] == ["Settings.ini"]
+    assert (live / "Settings.ini").read_bytes() == b"saved"
+    assert [p.name for p in live.parent.iterdir()] == ["LEDBlinky"]
+    assert plan.notes == []
+
+
+def test_restore_says_when_the_previous_folder_stays_behind(isolated_config, tmp_path, monkeypatch):
+    live, plan = _restore_over_live(tmp_path)
+
+    def locked(_path):
+        raise PermissionError("read-only file")
+    monkeypatch.setattr(shutil, "rmtree", locked)
+    assert backup.apply_restore(plan, overwrite=True) == 1
+    assert (live / "Settings.ini").read_bytes() == b"saved"
+    assert "LEDBlinky.before-restore" in plan.notes[0]

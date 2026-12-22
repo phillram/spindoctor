@@ -596,6 +596,59 @@ def test_hyperspin_4gb_leaves_other_programs_alone(cabinet, tmp_path):
     assert result.exit_code == 1 and "Not a Windows program" in result.output
 
 
+class _RestartProcs:
+    """The processes of a real restart: HyperSpin closes when asked, and
+    LEDBlinky plays its quit animation for *animation* seconds."""
+
+    def __init__(self, exe, animation):
+        self.exe, self.animation = str(exe), animation
+        self.running = {"HyperSpin.exe": [100], "LEDBlinky.exe": [101]}
+        self.calls = []
+
+    def pids(self, name):
+        return list(self.running.get(name, []))
+
+    def image_path(self, pid):
+        return self.exe if pid == 100 else r"Z:\NoSuchCabinet\LEDBlinky\LEDBlinky.exe"
+
+    def post_close(self, pids):
+        self.running.pop("HyperSpin.exe")
+
+    def wait_exit(self, pids, timeout):
+        if pids == self.running.get("LEDBlinky.exe"):
+            self.calls.append(("wait for LEDBlinky", timeout))
+            if self.animation <= timeout:
+                self.running.pop("LEDBlinky.exe")
+        return not any(pids == p for p in self.running.values())
+
+    def terminate(self, pid):
+        self.calls.append(("end", pid))
+        self.running = {n: p for n, p in self.running.items() if p != [pid]}
+
+    def start(self, exe, args=()):
+        self.calls.append(("start", exe.replace("\\", "/").rsplit("/", 1)[-1], *args))
+        if not args:
+            assert "LEDBlinky.exe" not in self.running   # never beside the old one
+            self.running["HyperSpin.exe"] = [200]
+
+
+@pytest.mark.parametrize("animation, ended", [(2.0, False), (25.0, True)])
+def test_a_restart_does_not_sit_through_ledblinkys_quit_animation(tmp_path, monkeypatch, animation, ended):
+    exe = tmp_path / "HyperSpin.exe"
+    exe.write_bytes(b"MZ")
+    ops, lines = object.__new__(hw.WindowsWatchdogOps), []
+    ops._procs, ops._config = _RestartProcs(exe, animation), None
+    monkeypatch.setattr(ops, "hyperspin", lambda: hw.Proc(200, str(exe), 0.0), raising=False)
+    monkeypatch.setattr(hw, "went_full_screen", lambda log_txt, since: True)
+    assert ops._restart(str(exe), lines.append).pid == 200
+    calls = ops._procs.calls
+    assert calls[:2] == [("start", "LEDBlinky.exe", "2"), ("wait for LEDBlinky", hw.LEDBLINKY_QUIT_WAIT)]
+    assert (("end", 101) in calls) is ended
+    assert calls[-1] == ("start", "HyperSpin.exe")
+    assert hw.LEDBLINKY_QUIT_WAIT <= 5
+    assert any("ended LEDBlinky" in line for line in lines) is ended
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="the watchdog runs on Windows only")
 def test_toolkit_hyperspin_watchdog_self_test_without_hyperspin(cabinet, monkeypatch):
     monkeypatch.setattr(hw.WindowsWatchdogOps, "hyperspin", lambda self: None)

@@ -168,7 +168,11 @@ file or Windows dependency. Back those up separately.
 
 Backups are ordinary directories with manifests. Inspect incomplete/failed
 snapshots before trusting them. `settings` contains credentials.
-Restore previews first; `--overwrite` replaces existing files.
+Restore previews first; `--overwrite` replaces the current folders, including
+anything changed since the backup. Each one is kept until its copy is complete
+and put back if the copy fails. When the drive has no room for both, it is
+deleted first, so free some space or keep another copy. SpinDoctor's own
+settings are copied over the current ones instead.
 `--use-current-paths` uses the paths configured on the destination PC.
 Keep the backup outside the source tree.
 
@@ -187,8 +191,11 @@ spindoctor doctor
 
 Copy mode keeps the source while verifying the copy. Without `--keep-source`,
 migration moves files. Components include ROMs, HyperSpin, emulators,
-RocketLauncher and LEDBlinky; inspect the plan for nested/shared paths.
-Do not remove originals until launch checks pass.
+RocketLauncher and LEDBlinky. A folder inside another one being moved, such as
+Emulators, RocketLauncher or LEDBlinky inside the HyperSpin folder, moves with
+it and keeps its place there. Settings that point into a moved folder, such as
+the MAME program and the startup video, follow too; the plan lists each one. Do not remove originals
+until launch checks pass.
 
 **New PC:** create a backup, configure destination paths there, then preview
 `backup restore --use-current-paths`. Include settings deliberately, since they
@@ -350,21 +357,26 @@ command-specific, not universal guarantees.
 | Operation | Recovery |
 |---|---|
 | XML/INI edits with a `.bak` | Inspect `backup sidecar --help`, or restore a reviewed backup |
-| Migration | `migrate --undo latest` or a manifest path, with `--apply` to commit |
-| Curation archive | `curate --undo --apply` (latest supported archive run) |
+| Migration | `migrate --undo latest` or a manifest path |
+| Curation archive | `curate --undo` (latest supported archive run) |
 | Black or silent video fix | `check-videos --undo --apply` (the originals of the last fix) |
-| Media import | `media-scan --undo --apply` |
+| Media import | `media-scan --undo` |
 | Generated media | `generate-media undo --apply` (the last batch put in); `undo --system WHEEL --game GAME --apply` (only those games' files, from any put-in) |
-| Batch edit / rename / clone | Owning command's `--undo <manifest>` and Apply gate |
+| Batch edit / rename / clone | Owning command's `--undo <manifest>` |
 | Misplaced / restructure | Owning command's undo; manifests live in the ROM tree |
 | Theme swap | `theme-apply --undo latest` |
 | Scrub | `scrub-restore` using its backup |
 | Backup snapshot | `backup restore`, inspect first |
 | Permanent delete / discarded recovery data | Independent backup only |
 
-Use `--help` before undo: argument forms and gates differ. The GUI's
+Use `--help` before undo: argument forms and gates differ. Undo restores
+files right away, without `--apply`; only `check-videos` and
+`generate-media undo` show a preview first. The GUI's
 **File → View logs & manifests → Undo this run** dispatches supported recovery;
 some categories undo only the newest run, not the selected older record.
+An undo that can't put everything back lists what is left and ends with an
+error. After a migration, the settings then follow only the folders that did
+go back.
 
 Handled Ctrl+C can preserve partial progress; GUI termination, crashes and
 power loss may bypass cleanup. Atomic replacement protects individual files,
