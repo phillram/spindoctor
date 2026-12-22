@@ -29,7 +29,7 @@ from .config import (
     Config, MEDIA_TYPES, get_game_override, get_systems, load_config, save_config,
 )
 from .database import GameEntry, HyperspinDatabase, load_database
-from ._utils import unique_path, atomic_write_bytes
+from ._utils import _WIN_FILENAME_FORBIDDEN, atomic_write_bytes, unique_path, win_safe_stem
 from ._text import read_editable_text, write_windows_text
 from .backup import find_sidecars as _find_sidecars, sidecar_pattern as _sidecar_pattern
 from .wheel_start import MODES as WHEEL_START_MODES
@@ -14892,6 +14892,19 @@ def ledblinky_lwax_calibrate(labels, name, output_path, apply_changes):
 SYSTEM_MEDIA_SLOTS = ("wheel", "background", "video")
 
 
+def _check_system_name(name: str) -> None:
+    """Exit with a message when *name* can't be the name of a folder."""
+    if name and win_safe_stem(name) == name:
+        return
+    bad = " ".join(ch for ch in _WIN_FILENAME_FORBIDDEN if ch in name)
+    err_console.print(
+        f"[red]{escape(repr(name))} can't be used as a system name:[/red] "
+        "ROMs, database and media go in folders with this name, and Windows doesn't allow "
+        + (f"{bad} in one." if bad else "it as a folder name.")
+    )
+    sys.exit(1)
+
+
 @cli.command("add-system")
 @click.argument("system_name")
 @click.option("--no-menu", is_flag=True, help="Skip the Main Menu upsert step.")
@@ -14936,6 +14949,7 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
     )
     from .scraper import MetadataError, build_client
 
+    _check_system_name(system_name)
     config = _checked_cfg()
 
     out_base = Path(output_dir) if output_dir else None
@@ -15261,6 +15275,7 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
     """
     from .config import reset_override_cache
 
+    _check_system_name(system_name)
     config = _checked_cfg()
 
     out_base = Path(output_dir) if output_dir else None
