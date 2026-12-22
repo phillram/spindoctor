@@ -189,7 +189,8 @@ Copy mode keeps the source while verifying the copy. Without `--keep-source`,
 migration moves files. Components include ROMs, HyperSpin, emulators,
 RocketLauncher and LEDBlinky. A folder inside another one being moved, such as
 Emulators, RocketLauncher or LEDBlinky inside the HyperSpin folder, moves with
-it and keeps its place there; the plan lists each one. Do not remove originals
+it and keeps its place there. Settings that point into a moved folder, such as
+the MAME program and the startup video, follow too; the plan lists each one. Do not remove originals
 until launch checks pass.
 
 **New PC:** create a backup, configure destination paths there, then preview
