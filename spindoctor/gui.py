@@ -8152,10 +8152,7 @@ class _SpinDoctorGUI:
             self._flash_validation("Pick a system in the sidebar first.")
             return
         args = ["inspect", "--system", system]
-        if rom:
-            args.append(rom)
-        else:
-            args.append("--all")
+        args += ["--game", rom] if rom else ["--all"]
         self._run_cli("spindoctor", args)
 
     def _browse_verify_dat(self) -> None:
