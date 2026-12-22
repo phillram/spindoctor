@@ -462,6 +462,10 @@ def undo_migration(manifest_path: Path) -> dict:
     For move-mode migrations: moves each dest back to src and restores the
     pre-migration config snapshot. For keep-source migrations: deletes each
     destination tree (the source was never touched).
+
+    When something can't be put back, only the paths of the folders that did go
+    back are restored: the rest still points at files that are where the
+    migration put them.
     """
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
     keep_source = bool(data.get("keep_source", False))
@@ -511,10 +515,39 @@ def undo_migration(manifest_path: Path) -> dict:
                 summary["config_restored"] = True
             except (OSError, TypeError, ValueError) as e:
                 summary["errors"].append(f"Could not restore config: {e}")
+        elif cfg_before and completed:
+            try:
+                summary["config_restored"] = _restore_reverted_paths(
+                    cfg_before, [Path(dest) for dest in completed],
+                )
+            except OSError as e:
+                summary["errors"].append(f"Could not restore config: {e}")
 
     finish_undo(manifest_path, data, "moves", completed, summary["errors"])
 
     return summary
+
+
+def _restore_reverted_paths(cfg_before: dict, reverted: list[Path]) -> bool:
+    """Put back the folder and program settings that point into *reverted* destinations.
+
+    Those folders are at their old paths again, so a setting still naming the
+    destination would leave SpinDoctor without them. Returns whether any changed.
+    """
+    cfg = load_config()
+    changed = False
+    for key, before in cfg_before.items():
+        current = getattr(cfg, key, None)
+        if (
+            isinstance(current, str) and isinstance(before, str)
+            and before and current != before and Path(current).is_absolute()
+            and any(is_within(Path(current), dest) for dest in reverted)
+        ):
+            setattr(cfg, key, before)
+            changed = True
+    if changed:
+        save_config(cfg)
+    return changed
 
 
 # ─── manifest helpers ─────────────────────────────────────────────────────────
