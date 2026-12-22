@@ -6330,8 +6330,9 @@ def toolkit_restart_button_lights(no_note):
     30 s (its quit animation), resets the flash speeds like
     reset-button-lights, and starts it the way HyperSpin does
     (LEDBlinky.exe 1); the panel lights again from HyperSpin's next move.
-    Takes 10-40 s. Shows a note at the top of the screen without taking the
-    focus from HyperSpin.
+    Takes 10-40 s, with a note at the top of the screen the whole time that
+    doesn't take the focus from HyperSpin. A console window opened just for
+    this command (a helper written by the console EXE) is hidden.
     """
     if sys.platform != "win32":
         err_console.print("[red]spindoctor toolkit restart-button-lights runs on Windows only.[/red]")
@@ -6340,18 +6341,26 @@ def toolkit_restart_button_lights(no_note):
 
     from . import cabinet_power, toolkit_screen
 
-    config = _cfg()
-    shown = None
-    if not no_note:
-        # On screen while LEDBlinky quits, which can take half a minute.
-        shown = threading.Thread(target=toolkit_screen.note, args=("Restarting button lights",), daemon=True)
-        shown.start()
-
     def out(line: str) -> None:
         cabinet_power.log_to_file(line)
         console.print(line, markup=False, highlight=False)
 
-    ok = cabinet_power.restart_ledblinky(config, log=out)
+    # From a helper written by the console EXE, a console window opened in
+    # front of HyperSpin for this command: hide it and give HyperSpin the front.
+    if cabinet_power.hide_own_console():
+        out("restart-button-lights: hid this command's console, HyperSpin brought back: "
+            + ("done" if cabinet_power.WindowsOps().activate(cabinet_power.HYPERSPIN) else "not running"))
+    config = _cfg()
+    done, shown = threading.Event(), None
+    if not no_note:
+        # Up until LEDBlinky is back: its quit animation alone took 22 s on a real cabinet.
+        shown = threading.Thread(target=toolkit_screen.note, args=("Restarting button lights",),
+                                 kwargs={"seconds": 120.0, "stop": done}, daemon=True)
+        shown.start()
+    try:
+        ok = cabinet_power.restart_ledblinky(config, log=out)
+    finally:
+        done.set()
     if shown is not None:
         shown.join()
         toolkit_screen.note("Button lights restarted" if ok else "Button lights did not restart")

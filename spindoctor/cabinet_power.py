@@ -34,6 +34,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Callable, NamedTuple, Optional
@@ -369,6 +370,50 @@ def restart_ledblinky(config, *, ops=None, log: Optional[Callable[[str], None]] 
         log(f"  LEDBlinky was gone {START_CHECK:g} s after it started")
         return False
     log("  LEDBlinky is running again")
+    return True
+
+
+def console_is_ours(attached, exe_name: str) -> bool:
+    """True when every process on the console runs *exe_name*: Windows opened
+    it for this command (a onefile EXE is two such processes), not for a shell."""
+    want = exe_name.lower()
+    return bool(attached) and all(name.lower() == want for name in attached)
+
+
+def hide_own_console() -> bool:
+    """Hide the console window Windows opened for this command alone; True if it did.
+
+    A helper ``.bat`` written by the console EXE (``spindoctor-cli.exe``)
+    starts the command with ``start``, which opens a console in front of
+    HyperSpin, and it would hold the panel's keys while LEDBlinky restarts.
+    The log has everything printed there.  A console shared with anything
+    else, such as the shell the command was typed in, is left alone.
+    """
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes as w
+
+    from . import _win32
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.GetConsoleWindow.argtypes = []
+    k.GetConsoleWindow.restype = w.HWND
+    k.GetConsoleProcessList.argtypes = [ctypes.POINTER(w.DWORD), w.DWORD]
+    k.GetConsoleProcessList.restype = w.DWORD
+    hwnd = k.GetConsoleWindow()
+    if not hwnd:
+        return False  # the GUI EXE, or no console at all
+    ids = (w.DWORD * 16)()
+    count = k.GetConsoleProcessList(ids, 16)
+    if not 0 < count <= 16:
+        return False
+    names = {p.pid: p.name for p in _win32.list_processes()}
+    if not console_is_ours([names.get(ids[i], "") for i in range(count)], os.path.basename(sys.executable)):
+        return False
+    u = ctypes.WinDLL("user32", use_last_error=True)
+    u.ShowWindow.argtypes = [w.HWND, ctypes.c_int]
+    u.ShowWindow(hwnd, 0)  # SW_HIDE
     return True
 
 

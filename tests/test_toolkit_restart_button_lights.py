@@ -19,6 +19,7 @@ from spindoctor import toolkit_helpers as th
 from spindoctor import toolkit_screen
 from spindoctor.cli import cli
 from spindoctor.config import Config
+from tests.test_install_tools_pick import _games, _run, cabinet  # noqa: F401 (cabinet is a fixture)
 from tests.test_toolkit_power import LEDBLINKY_EXE, FakeOps
 
 QUIT = ("start", LEDBLINKY_EXE, ("2",))
@@ -206,7 +207,8 @@ def toolkit_cli(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(config_mod, "CONFIG_DIR", tmp_path / ".spindoctor")
     notes = []
-    monkeypatch.setattr(toolkit_screen, "note", lambda text, seconds=3.0: notes.append(text))
+    monkeypatch.setattr(toolkit_screen, "note", lambda text, seconds=3.0, stop=None: notes.append(text))
+    monkeypatch.setattr(cp, "hide_own_console", lambda: False)
     return SimpleNamespace(notes=notes, monkeypatch=monkeypatch, tmp=tmp_path)
 
 
@@ -227,6 +229,60 @@ def test_command_shows_both_notes_and_logs(toolkit_cli):
     assert toolkit_cli.notes == ["Restarting button lights", "Button lights restarted"]
     log = (toolkit_cli.tmp / ".spindoctor" / "toolkit.log").read_text(encoding="utf-8")
     assert "restart-button-lights: " in log and "LEDBlinky is running again" in log
+
+
+def test_the_first_note_stays_up_until_the_restart_is_done(toolkit_cli):
+    seen, restarted = [], []
+
+    def note(text, seconds=3.0, stop=None):
+        if stop is not None:
+            assert seconds >= cp.LEDBLINKY_WAIT + cp.HELPER_COPY_WAIT  # not gone after 3 s
+            stop.wait(5)
+        seen.append((text, bool(restarted), stop is not None and stop.is_set()))
+
+    def restart(config, *, ops=None, log=None):
+        restarted.append(True)
+        return True
+
+    toolkit_cli.monkeypatch.setattr(toolkit_screen, "note", note)
+    toolkit_cli.monkeypatch.setattr(cp, "restart_ledblinky", restart)
+    result = CliRunner().invoke(cli, ["toolkit", "restart-button-lights"])
+    assert result.exit_code == 0, result.output
+    # The first note ends only once the restart has returned, then the result shows.
+    assert seen == [("Restarting button lights", True, True), ("Button lights restarted", True, False)]
+
+
+def test_a_console_opened_for_the_command_is_hidden_and_hyperspin_brought_back(toolkit_cli):
+    activated = []
+
+    class Ops:
+        def activate(self, name):
+            activated.append(name)
+            return True
+
+    _fake_restart(toolkit_cli, True)
+    toolkit_cli.monkeypatch.setattr(cp, "hide_own_console", lambda: True)
+    toolkit_cli.monkeypatch.setattr(cp, "WindowsOps", Ops)
+    result = CliRunner().invoke(cli, ["toolkit", "restart-button-lights", "--no-note"])
+    assert result.exit_code == 0, result.output
+    assert activated == ["HyperSpin.exe"]
+    assert "hid this command's console, HyperSpin brought back: done" in result.output
+
+
+@pytest.mark.parametrize("attached, ours", [
+    (["spindoctor-cli.exe"], True),
+    (["SpinDoctor-CLI.exe", "spindoctor-cli.exe"], True),   # a onefile EXE is two processes
+    (["cmd.exe", "spindoctor-cli.exe"], False),             # typed in a shell: leave it
+    (["powershell.exe", "spindoctor-cli.exe", "spindoctor-cli.exe"], False),
+    ([], False),
+])
+def test_a_console_is_ours_only_when_nothing_else_shares_it(attached, ours):
+    assert cp.console_is_ours(attached, "spindoctor-cli.exe") is ours
+
+
+def test_hide_own_console_does_nothing_off_windows(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert cp.hide_own_console() is False
 
 
 def test_command_that_fails_says_so_and_exits_1(toolkit_cli):
@@ -255,6 +311,61 @@ def test_helper_starts_the_command_without_waiting(monkeypatch):
     assert helper.name == "Restart Button Lights" and helper in th.WHEEL_HELPERS
     assert ('start "" "C:\\Apps\\spindoctor.exe" --run-tool spindoctor toolkit restart-button-lights\r\n'
             in helper.body())
+
+
+# ── install, status, uninstall: like every other helper ─────────────────────
+
+def test_install_status_and_uninstall_on_a_toolkit_wheel(cabinet, monkeypatch, tmp_path):  # noqa: F811 (the fixture)
+    from pathlib import Path
+
+    from spindoctor import health
+
+    exe = tmp_path / "SpinDoctor" / "spindoctor.exe"
+    exe.parent.mkdir()
+    exe.write_bytes(b"MZ")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(exe))
+
+    # Install: the .bat, the wheel entry, the PCLauncher section and the wheel art.
+    result = _run("install-tools", "--tool", "restart-button-lights", "--add-to-system", "Toolkit", "--apply")
+    assert result.exit_code == 0, result.output
+    bat = cabinet["pcl"] / "Restart Button Lights.bat"
+    assert (f'start "" "{exe}" --run-tool spindoctor toolkit restart-button-lights\r\n'
+            in bat.read_bytes().decode("utf-8"))
+    assert _games(cabinet) == {"Restart Button Lights"}
+    assert cabinet["module"].read_text(encoding="utf-8").count("[Restart Button Lights]") == 1
+    art = cabinet["hs"] / "Media" / "Toolkit" / "Images" / "Wheel" / "Restart Button Lights.png"
+    bundled = Path(th.__file__).parent / "assets" / "toolkit_restart-button-lights.png"
+    assert art.read_bytes() == bundled.read_bytes()
+
+    # Status: doctor's "SpinDoctor helpers" row, then the fix once the EXE it runs is gone.
+    def toolkit_row():
+        chk = health.check_refresh_helpers(config_mod.load_config())
+        return next(c for c in chk.children if c.name == "Toolkit")
+
+    assert toolkit_row().status == health.Status.OK and "1 helper(s)" in toolkit_row().detail
+    exe.unlink()
+    row = toolkit_row()
+    assert row.status == health.Status.WARN
+    assert row.fix == 'spindoctor install-tools --tool restart-button-lights --add-to-system "Toolkit" --apply'
+
+    # Uninstall: all four go (the module INI with them, since nothing else was in it).
+    result = _run("uninstall-tools", "--tool", "restart-button-lights", "--add-to-system", "Toolkit", "--apply")
+    assert result.exit_code == 0, result.output
+    assert not bat.exists() and not bat.with_suffix(".ini").exists()
+    assert _games(cabinet) == set()
+    module = cabinet["module"]
+    assert not module.exists() or "[Restart Button Lights]" not in module.read_text(encoding="utf-8")
+    assert not art.exists()
+
+
+def test_the_gui_checklist_and_install_list_offer_it():
+    # The GUI's checklist is HELPERS (tests/test_install_tools_pick.py checks that);
+    # a wheel helper, not one the Startup Script starts.
+    assert "restart-button-lights" in [h.key for h in th.HELPERS]
+    assert "restart-button-lights" in [h.key for h in th.WHEEL_HELPERS]
+    result = CliRunner().invoke(cli, ["install-tools", "--help"])
+    assert "restart-button-lights   → spindoctor toolkit restart-button-lights" in result.output
 
 
 # ── Windows only: the real calls, reading only ──────────────────────────────
