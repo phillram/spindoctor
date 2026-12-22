@@ -12525,11 +12525,14 @@ class _SpinDoctorGUI:
             if not self.messagebox.askyesno(
                 "Restore LEDBlinky backup?",
                 f"This will restore LEDBlinky files from:\n{backup_path}\n\n"
-                "Existing files on disk may be overwritten. "
+                "The current LEDBlinky folder is replaced, including anything "
+                "changed since that backup. "
                 "This cannot be undone.\n\nContinue?",
             ):
                 return
-        args = ["backup", "restore", "--backup", backup_path, "--include", "ledblinky"]
+        # LEDBlinky's folder always exists here, and without --overwrite the
+        # restore stops at any folder that does.
+        args = ["backup", "restore", "--backup", backup_path, "--include", "ledblinky", "--overwrite"]
         if self._global_apply_var.get():
             args.append("--apply")
         if self._global_verbose_var.get():
