@@ -3713,6 +3713,37 @@ def test_on_steam_scan_done_error_guard_resets_ui(monkeypatch):
     assert errors, "expected _report_action_error after callback exception"
 
 
+def test_led_restore_button_can_replace_the_ledblinky_folder(monkeypatch, tmp_path):
+    """It asked to replace the files, then stopped because the folder exists."""
+    from click.testing import CliRunner
+
+    from spindoctor import cli as cli_mod
+    from spindoctor import config as cfg_mod
+    from spindoctor.backup import apply_backup, plan_backup
+
+    live = tmp_path / "LEDBlinky"
+    live.mkdir()
+    (live / "Settings.ini").write_text("saved", encoding="utf-8")
+    cfg = cfg_mod.Config(ledblinky_dir=str(live))
+    plan = plan_backup(cfg, tmp_path / "backups", components=["ledblinky"])
+    apply_backup(plan, cfg)
+    (live / "Settings.ini").write_text("changed", encoding="utf-8")
+
+    app = object.__new__(gui._SpinDoctorGUI)
+    app._led_restore_path_var = _Value(str(plan.backup_root))
+    app._global_apply_var = _Value(True)
+    app._global_verbose_var = _Value(False)
+    app.messagebox = SimpleNamespace(askyesno=Mock(return_value=True))
+    app._run_cli = Mock()
+
+    app._run_led_restore()
+
+    app.messagebox.askyesno.assert_called_once()
+    result = CliRunner().invoke(cli_mod.cli, app._run_cli.call_args.args[1])
+    assert result.exit_code == 0, result.output
+    assert (live / "Settings.ini").read_text(encoding="utf-8") == "saved"
+
+
 # ─── game remove --remove-pclauncher GUI wiring ───────────────────────────────
 
 
