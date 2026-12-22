@@ -8326,8 +8326,17 @@ def media_add(system, game, media_type, source_file, move, overwrite,
     """
     config = _checked_cfg()
 
-    from .media import MediaDownloader
+    from .media import MEDIA_SEARCH_EXTENSIONS, MediaDownloader
     from .placeholders import taken
+
+    formats = MEDIA_SEARCH_EXTENSIONS[media_type]
+    if Path(source_file).suffix.lower() not in formats:
+        err_console.print(
+            f"[red]{escape(Path(source_file).name)} can't be used as {media_type}:[/red] "
+            f"pick a {', '.join(formats)} file."
+        )
+        sys.exit(1)
+
     out_path = Path(output_dir) if output_dir else None
     downloader = MediaDownloader(config, output_dir_override=out_path)
 
