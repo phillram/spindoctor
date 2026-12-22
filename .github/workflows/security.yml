@@ -55,5 +55,11 @@ jobs:
       # on PyPI to look up). We deliberately omit --strict because that
       # promotes the editable-skip *warning* to a fatal error; pip-audit
       # already exits non-zero on real CVE findings without it.
+      #
+      # GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940: Pillow < 13.1.0 crashes on
+      # an ImageMath integer divide or modulo of INT32_MIN by -1. SpinDoctor
+      # never uses ImageMath, and no fixed Pillow is on PyPI yet (13.0.0 is
+      # the latest). Drop this ignore and raise the pillow floor once
+      # Pillow 13.1.0 is published.
       - name: Run pip-audit
-        run: pip-audit --skip-editable
+        run: pip-audit --skip-editable --ignore-vuln GHSA-rr9w-vmjp-9cg9 --ignore-vuln CVE-2026-137940
