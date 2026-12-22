@@ -637,6 +637,30 @@ def test_run_custom_dequotes_emulator_title_command(monkeypatch):
     assert captured["args"] == ["emulator-title", "set", "Daphne", "SDL_app"]
 
 
+def test_messages_name_pages_that_exist():
+    """Messages sent people to the Audit, Logs, Diagnose and Backup tabs, which are gone."""
+    import ast
+    import re
+
+    pages = {*gui._PAGES_BEFORE_TEST_GAMES, "Test games", "Generate Media"}
+    named = re.compile(r"\b(?:the|or|GUI's|GUI:) ([A-Z][A-Za-z]+(?: (?:& )?[A-Z][A-Za-z]+)*)(?:'s)? tabs?\b")
+    wrong = []
+    for source in Path(gui.__file__).parent.glob("*.py"):
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        docstrings = {
+            id(node.body[0].value) for node in ast.walk(tree)
+            if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.body and isinstance(node.body[0], ast.Expr)
+        }
+        wrong += [
+            f"{source.name}:{node.lineno}: {page}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings
+            for page in named.findall(node.value) if page not in pages
+        ]
+    assert wrong == []
+
+
 # ─── Folder-open helpers ──────────────────────────────────────────────────────
 
 def test_open_path_uses_platform_specific_command(monkeypatch, tmp_path):

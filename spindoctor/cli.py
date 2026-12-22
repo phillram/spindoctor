@@ -16703,7 +16703,7 @@ def backup_create(target, include, label, apply_changes, verbose):
                    "`backup create --target`). Defaults to backup_dir from config.")
 @click.option("--json", "as_json", is_flag=True,
               help="Emit JSON instead of a human-readable table — used by "
-                   "the GUI's Backup tab restore picker.")
+                   "the GUI's Backup & Restore tab.")
 def backup_list(target, as_json):
     """List backups under a target folder."""
     from .backup import format_bytes, list_backups, read_manifest
@@ -17432,7 +17432,7 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
             "\n[yellow]Next step:[/yellow] RocketLauncher's per-system INIs still "
             "contain the old Rom_Path. Regenerate them now:\n"
             "  [cyan]spindoctor generate-config --apply[/cyan]\n"
-            "GUI: Metadata & Media tab → Run generate-config (with Apply ticked)."
+            "GUI: Metadata & Media tab → Update RocketLauncher INIs (with Apply changes on)."
         )
 
 
