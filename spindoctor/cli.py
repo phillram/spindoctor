@@ -2730,9 +2730,13 @@ def verify_cmd(system, dat_path, show_good, match_mode):
 
     config = _checked_cfg()
 
-    report = verify_system(
-        system, Path(dat_path), Path(config.roms_dir), match_mode=match_mode,
-    )
+    try:
+        report = verify_system(
+            system, Path(dat_path), Path(config.roms_dir), match_mode=match_mode,
+        )
+    except ValueError as e:
+        err_console.print(f"[red]Can't verify:[/red] {escape(str(e))}")
+        sys.exit(1)
 
     console.print(Panel(f" verify: {system} ", style="bold blue"))
     if not report.entries:

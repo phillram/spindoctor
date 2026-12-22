@@ -293,3 +293,27 @@ def test_hashless_peer_does_not_hide_named_hash_mismatch(tmp_path):
         ("Mario", "Mario.nes", 3, None, hashlib.sha1(b"rom").hexdigest()),
     ])
     assert verify_system("nes", dat, tmp_path / "roms").entries[0].status == "bad"
+
+
+@pytest.mark.parametrize("content,expected", [
+    ('clrmamepro (\n\tname "Atari - 7800"\n)\n', "Text DATs"),
+    ("", "isn't an XML DAT file"),
+    ('<menu><game name="Ace"/></menu>', "doesn't list any ROMs"),
+])
+def test_a_file_that_is_no_dat_gets_a_message_not_a_traceback(tmp_path, monkeypatch, content, expected):
+    from click.testing import CliRunner
+
+    from spindoctor import cli as cli_mod
+    from spindoctor.config import Config
+
+    (tmp_path / "roms" / "nes").mkdir(parents=True)
+    (tmp_path / "roms" / "nes" / "a.nes").write_bytes(b"x")
+    dat = tmp_path / "picked.dat"
+    dat.write_text(content, encoding="utf-8")
+    monkeypatch.setattr(cli_mod, "_checked_cfg", lambda: Config(roms_dir=str(tmp_path / "roms")))
+
+    result = CliRunner().invoke(cli_mod.cli, ["verify", "--system", "nes", "--dat", str(dat)])
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert expected in " ".join(result.output.split())
