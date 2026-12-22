@@ -6325,14 +6325,14 @@ def toolkit_restart_button_lights(no_note):
     \b
     LEDBlinky looks for the PAC-LED64 boards once, when it starts. After a
     USB drop-out a board that came back can stay on its last colours while
-    the rest of the panel animates, until LEDBlinky starts again. This sends
-    LEDBlinky its quit (LEDBlinky.exe 2), ends it if it's still running after
-    30 s (its quit animation), resets the flash speeds like
-    reset-button-lights, and starts it the way HyperSpin does
-    (LEDBlinky.exe 1); the panel lights again from HyperSpin's next move.
-    Takes 10-40 s, with a note at the top of the screen the whole time that
-    doesn't take the focus from HyperSpin. A console window opened just for
-    this command (a helper written by the console EXE) is hidden.
+    the rest of the panel animates, until LEDBlinky starts again. This ends
+    LEDBlinky straight away (its quit would play a 20-30 s animation first),
+    resets the flash speeds like reset-button-lights, and starts it the way
+    HyperSpin does (LEDBlinky.exe 1); the panel lights again from HyperSpin's
+    next move. Takes about 5-10 s, with a note at the top of the screen the
+    whole time that doesn't take the focus from HyperSpin. A console window
+    opened just for this command (a helper written by the console EXE) is
+    hidden.
     """
     if sys.platform != "win32":
         err_console.print("[red]spindoctor toolkit restart-button-lights runs on Windows only.[/red]")
@@ -6353,7 +6353,7 @@ def toolkit_restart_button_lights(no_note):
     config = _cfg()
     done, shown = threading.Event(), None
     if not no_note:
-        # Up until LEDBlinky is back: its quit animation alone took 22 s on a real cabinet.
+        # Up until LEDBlinky is back; 120 s is past the flash reset's own 60 s limit.
         shown = threading.Thread(target=toolkit_screen.note, args=("Restarting button lights",),
                                  kwargs={"seconds": 120.0, "stop": done}, daemon=True)
         shown.start()
