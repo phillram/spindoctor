@@ -189,3 +189,16 @@ def test_cli_set_order_empty_file(cabinet):
     )
     assert result.exit_code == 1
     assert "no system names" in result.output
+
+
+@pytest.mark.parametrize("args,expected", [
+    (["Atari 7800", "1"], "not in Main Menu: Atari 7800"),
+    (["MAME", "0"], "position must be >= 1"),
+])
+def test_reorder_says_what_is_wrong(tmp_path, monkeypatch, args, expected):
+    """An unknown system printed only its own name in quotes."""
+    _seed(tmp_path)
+    monkeypatch.setattr("spindoctor.cli._checked_cfg", lambda: _config(tmp_path))
+    result = CliRunner().invoke(cli, ["mainmenu", "reorder", *args])
+    assert result.exit_code == 1
+    assert expected in result.output
