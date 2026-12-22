@@ -1,0 +1,264 @@
+"""`spindoctor toolkit restart-button-lights`: quit LEDBlinky and start it again.
+
+`cabinet_power.restart_ledblinky` is driven with the fake Windows calls of
+`test_toolkit_power`, so no LEDBlinky is quit or started here; the flash reset
+and the on-screen notes are replaced by recorders.
+"""
+from __future__ import annotations
+
+import sys
+from types import SimpleNamespace
+
+import pytest
+from click.testing import CliRunner
+
+import spindoctor.config as config_mod
+from spindoctor import button_lights as bl
+from spindoctor import cabinet_power as cp
+from spindoctor import toolkit_helpers as th
+from spindoctor import toolkit_screen
+from spindoctor.cli import cli
+from spindoctor.config import Config
+from tests.test_toolkit_power import LEDBLINKY_EXE, FakeOps
+
+QUIT = ("start", LEDBLINKY_EXE, ("2",))
+START = ("start", LEDBLINKY_EXE, ("1",))
+FLASH_OK = "BOARD 1 True 0\nBOARD 2 True 0\nDONE 3 2\n"
+
+
+class BlinkyOps(FakeOps):
+    """LEDBlinky alone (pid 100).  ``LEDBlinky.exe 1`` starts one with the next pid;
+    *copy* is a helper copy that appears while it quits and waits *copy_waits*;
+    *front* is the process in front once the new one starts."""
+
+    def __init__(self, running=("LEDBlinky.exe",), copy=False, copy_waits=False,
+                 dies=False, front=0, **kw):
+        super().__init__(running=running, **kw)
+        self.copy, self.copy_waits, self.dies, self.front = copy, copy_waits, dies, front
+        self.next_pid = 200
+
+    def start(self, exe, args=()):
+        super().start(exe, args)
+        if list(args) == ["2"] and self.copy:
+            self.running["copy"] = [150]
+        if list(args) == ["1"] and not self.dies:
+            self.running["LEDBlinky.exe"] = [self.next_pid]
+            self.next_pid += 1
+
+    def pids(self, name):
+        if name == "LEDBlinky.exe":
+            return list(self.running.get("LEDBlinky.exe", [])) + list(self.running.get("copy", []))
+        return super().pids(name)
+
+    def image_path(self, pid):
+        return LEDBLINKY_EXE if pid in self.pids("LEDBlinky.exe") else super().image_path(pid)
+
+    def wait_exit(self, pids, timeout):
+        self.calls.append(("wait_exit", tuple(pids), timeout))
+        if tuple(pids) == (150,) and not self.copy_waits:
+            self.running.pop("copy", None)  # passed its event on and went
+        alive = {p for name, ps in self.running.items() for p in ps}
+        return not alive.intersection(pids)
+
+    def terminate(self, pid):
+        self.calls.append(("terminate", pid))
+        for name in list(self.running):
+            self.running[name] = [p for p in self.running[name] if p != pid]
+            if not self.running[name]:
+                del self.running[name]
+
+    def foreground_pid(self):
+        return self.front
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    """No real waiting, and a flash reset that records instead of touching boards."""
+    monkeypatch.setattr(cp, "START_CHECK", 0)
+    flashed = []
+    monkeypatch.setattr(bl, "reset", lambda dll: flashed.append(dll) or bl.parse(FLASH_OK))
+    return flashed
+
+
+def _restart(ops, config=None):
+    lines = []
+    ok = cp.restart_ledblinky(config or Config(), ops=ops, log=lines.append)
+    return ok, lines
+
+
+def test_quits_ledblinky_then_starts_it_again(quick):
+    ops = BlinkyOps()
+    ok, lines = _restart(ops)
+    assert ok
+    order = [ops.calls.index(c) for c in (QUIT, ("wait_exit", (100,), cp.LEDBLINKY_WAIT), START)]
+    assert order == sorted(order)
+    assert "terminate" not in [c[0] for c in ops.calls]
+    assert ops.pids("LEDBlinky.exe") == [200]
+    assert lines[0] == f"restart-button-lights: {LEDBLINKY_EXE}"
+    assert lines[-1] == "  LEDBlinky is running again"
+
+
+def test_a_ledblinky_that_will_not_quit_is_ended_after_its_animation(quick):
+    ops = BlinkyOps(stubborn=("LEDBlinky.exe",))
+    ok, lines = _restart(ops)
+    assert ok
+    assert ops.calls.index(("terminate", 100)) < ops.calls.index(START)
+    assert "  LEDBlinky still running after 30 s, ended it" in lines
+
+
+def test_one_that_cannot_be_ended_is_not_started_again(quick):
+    class Immortal(BlinkyOps):
+        def terminate(self, pid):
+            self.calls.append(("terminate", pid))
+
+    ops = Immortal(stubborn=("LEDBlinky.exe",))
+    ok, lines = _restart(ops)
+    assert not ok
+    assert START not in ops.calls and quick == []
+    assert lines[-1] == "  LEDBlinky could not be ended: not started again"
+
+
+def test_a_helper_copy_that_passes_its_event_on_is_left_to_go(quick):
+    ops = BlinkyOps(copy=True)
+    ok, _lines = _restart(ops)
+    assert ok
+    assert ("wait_exit", (150,), cp.HELPER_COPY_WAIT) in ops.calls
+    assert ("terminate", 150) not in ops.calls
+
+
+def test_a_helper_copy_still_waiting_is_ended_before_the_new_start(quick):
+    ops = BlinkyOps(copy=True, copy_waits=True)
+    ok, lines = _restart(ops)
+    assert ok
+    assert ops.calls.index(("terminate", 150)) < ops.calls.index(START)
+    assert "  ended 1 LEDBlinky.exe still waiting to pass an event on" in lines
+
+
+def test_not_running_starts_the_one_in_ledblinky_dir(quick, tmp_path):
+    exe = tmp_path / "LEDBlinky.exe"
+    exe.write_bytes(b"MZ")
+    ops = BlinkyOps(running=())
+    ok, lines = _restart(ops, Config(ledblinky_dir=str(tmp_path)))
+    assert ok
+    assert [c for c in ops.calls if c[0] == "start"] == [("start", str(exe), ("1",))]
+    assert "  LEDBlinky was not running" in lines
+
+
+def test_nothing_to_start_without_a_running_ledblinky_or_ledblinky_dir(quick, tmp_path):
+    ops = BlinkyOps(running=())
+    ok, lines = _restart(ops, Config(ledblinky_dir=str(tmp_path)))  # no LEDBlinky.exe there
+    assert not ok and ops.calls == []
+    assert "LEDBlinky.exe not found" in lines[0]
+
+
+def test_flash_speeds_are_reset_while_nothing_drives_the_boards(quick, tmp_path):
+    (tmp_path / "PacDrive32.dll").write_bytes(b"MZ")
+
+    class Watched(BlinkyOps):
+        def start(self, exe, args=()):
+            if list(args) == ["1"]:
+                assert quick and not self.pids("LEDBlinky.exe"), "reset first, with no LEDBlinky"
+            super().start(exe, args)
+
+    ok, lines = _restart(Watched(), Config(ledblinky_dir=str(tmp_path)))
+    assert ok and quick == [tmp_path / "PacDrive32.dll"]
+    assert "  button lights: 3 Ultimarc device(s), 2 LED board(s) reset" in lines
+
+
+def test_no_dll_skips_the_flash_reset(quick, tmp_path):
+    ok, lines = _restart(BlinkyOps(), Config(ledblinky_dir=str(tmp_path)))
+    assert ok and quick == []
+    assert "  no PacDrive32.dll in ledblinky_dir: flash speeds not reset" in lines
+
+
+def test_hyperspin_is_brought_back_if_ledblinky_takes_the_front(quick):
+    ops = BlinkyOps(front=200)
+    ok, lines = _restart(ops)
+    assert ok and ("activate", "HyperSpin.exe") in ops.calls
+    assert "  LEDBlinky took the front, HyperSpin brought back: done" in lines
+    behind = BlinkyOps(front=0)
+    assert _restart(behind)[0] and ("activate", "HyperSpin.exe") not in behind.calls
+
+
+def test_a_ledblinky_that_is_gone_after_its_start_fails(quick):
+    ops = BlinkyOps(dies=True)
+    ok, lines = _restart(ops)
+    assert not ok and START in ops.calls
+    assert lines[-1] == "  LEDBlinky was gone 0 s after it started"
+
+
+def test_a_start_windows_refuses_fails(quick):
+    class Refused(BlinkyOps):
+        def start(self, exe, args=()):
+            if list(args) == ["1"]:
+                raise OSError("access denied")
+            super().start(exe, args)
+
+    ok, lines = _restart(Refused())
+    assert not ok
+    assert lines[-1] == f"  could not run {LEDBLINKY_EXE} 1: access denied"
+
+
+# ── the command and its helper ───────────────────────────────────────────────
+
+@pytest.fixture
+def toolkit_cli(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(config_mod, "CONFIG_DIR", tmp_path / ".spindoctor")
+    notes = []
+    monkeypatch.setattr(toolkit_screen, "note", lambda text, seconds=3.0: notes.append(text))
+    return SimpleNamespace(notes=notes, monkeypatch=monkeypatch, tmp=tmp_path)
+
+
+def _fake_restart(toolkit_cli, ok):
+    def restart(config, *, ops=None, log=None):
+        log("restart-button-lights: Z:\\NoSuchCabinet\\LEDBlinky\\LEDBlinky.exe")
+        log("  LEDBlinky is running again" if ok else "  LEDBlinky was gone 5 s after it started")
+        return ok
+
+    toolkit_cli.monkeypatch.setattr(cp, "restart_ledblinky", restart)
+
+
+def test_command_shows_both_notes_and_logs(toolkit_cli):
+    _fake_restart(toolkit_cli, True)
+    result = CliRunner().invoke(cli, ["toolkit", "restart-button-lights"])
+    assert result.exit_code == 0, result.output
+    assert "LEDBlinky is running again" in result.output
+    assert toolkit_cli.notes == ["Restarting button lights", "Button lights restarted"]
+    log = (toolkit_cli.tmp / ".spindoctor" / "toolkit.log").read_text(encoding="utf-8")
+    assert "restart-button-lights: " in log and "LEDBlinky is running again" in log
+
+
+def test_command_that_fails_says_so_and_exits_1(toolkit_cli):
+    _fake_restart(toolkit_cli, False)
+    result = CliRunner().invoke(cli, ["toolkit", "restart-button-lights"])
+    assert result.exit_code == 1
+    assert toolkit_cli.notes[-1] == "Button lights did not restart"
+
+
+def test_no_note_shows_nothing(toolkit_cli):
+    _fake_restart(toolkit_cli, True)
+    result = CliRunner().invoke(cli, ["toolkit", "restart-button-lights", "--no-note"])
+    assert result.exit_code == 0 and toolkit_cli.notes == []
+
+
+def test_command_is_windows_only(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    result = CliRunner().invoke(cli, ["toolkit", "restart-button-lights"])
+    assert result.exit_code == 1 and "Windows only" in result.output
+
+
+def test_helper_starts_the_command_without_waiting(monkeypatch):
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", r"C:\Apps\spindoctor.exe")
+    helper = th.find("restart-button-lights")
+    assert helper.name == "Restart Button Lights" and helper in th.WHEEL_HELPERS
+    assert ('start "" "C:\\Apps\\spindoctor.exe" --run-tool spindoctor toolkit restart-button-lights\r\n'
+            in helper.body())
+
+
+# ── Windows only: the real calls, reading only ──────────────────────────────
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows API")
+def test_foreground_pid_reads_a_process_id():
+    assert isinstance(cp.WindowsOps().foreground_pid(), int)

@@ -51,6 +51,7 @@ LINES = {
     "restart-cabinet": ["RESTART", "CABINET"],
     "exit-to-windows": ["EXIT TO", "WINDOWS"],
     "reset-button-lights": ["RESET BUTTON", "LIGHTS"],
+    "restart-button-lights": ["RESTART BUTTON", "LIGHTS"],
     "set-windows-resolution": ["SET WINDOWS", "RESOLUTION"],
 }
 

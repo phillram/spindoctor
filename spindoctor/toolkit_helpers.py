@@ -142,6 +142,9 @@ HELPERS: tuple = (
     Helper("Reset Button Lights", "stop PAC-LED64 boards flashing on their own (LEDBlinky keeps running)",
            _toolkit("reset-button-lights", "Reset Button Lights: zero the PAC-LED64 flash speeds; "
                                            "colours stay with LEDBlinky.")),
+    Helper("Restart Button Lights", "restart LEDBlinky, for buttons frozen on one colour after a USB drop-out",
+           _toolkit("restart-button-lights", "Restart Button Lights: LEDBlinky quits, the flash speeds "
+                                             "are reset, and LEDBlinky starts again.")),
     Helper("Set Windows Resolution", "put Windows back to HyperSpin's resolution (Settings.ini [Resolution])",
            _toolkit("set-resolution", "Set Windows Resolution: back to HyperSpin's "
                                       "Settings.ini [Resolution] Width x Height.")),

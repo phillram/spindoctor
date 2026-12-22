@@ -827,6 +827,12 @@ Persistent blinking on one PAC-LED64 can be onboard flash mode, not an animation
 `toolkit reset-button-lights` clears board flash speeds through the compatible
 32-bit DLL; it is a live hardware operation.
 
+LEDBlinky looks for its boards once, at start. After a USB drop-out it keeps
+writing to what it found then, so a board that came back can stay frozen on
+its last colours until LEDBlinky restarts. `toolkit restart-button-lights`
+sends `LEDBlinky.exe 2`, ends it after 30 s, resets the flash speeds and starts
+`LEDBlinky.exe 1`.
+
 ## LEDBlinky animation files (.lwax)
 
 LWAX is XML: frames have millisecond durations and controller-addressed intensity
