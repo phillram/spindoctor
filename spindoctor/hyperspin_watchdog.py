@@ -93,6 +93,9 @@ WAIT_LOG_MINUTES = 15    # while waiting for an idle spin, log the memory this o
 GONE_SECONDS = 15        # HyperSpin gone this long (not by a restart): the watchdog quits
 START_WAIT = 30.0        # seconds for the new HyperSpin to show up
 STARTUP_SCRIPT_WAIT = 30.0  # … for the old Startup Script to finish its exit programs
+# … for LEDBlinky before it is ended.  Its random quit animation takes from 2 s
+# to over 30 s, all of it behind the cover, and the new one relights the panel.
+LEDBLINKY_QUIT_WAIT = 3.0
 COVER_WAIT = 15.0        # the cover stays until the new HyperSpin goes full screen, at most this
 
 IMAGE_FILE_LARGE_ADDRESS_AWARE = 0x0020
@@ -857,8 +860,8 @@ class WindowsWatchdogOps:
             self._procs.activate(HYPERSPIN)
 
     def _restart(self, exe: str, log: Callable[[str], None]) -> Optional[Proc]:
-        from .cabinet_power import (FORCE_WAIT, LEDBLINKY, LEDBLINKY_WAIT, STARTUP_SCRIPT,
-                                    close_hyperspin, quit_ledblinky)
+        from .cabinet_power import (FORCE_WAIT, LEDBLINKY, STARTUP_SCRIPT, close_hyperspin,
+                                    quit_ledblinky)
 
         closed = close_hyperspin(self._procs, log) or exe
         quit_ledblinky(self._procs, self._config, closed, log)
@@ -866,11 +869,11 @@ class WindowsWatchdogOps:
         if script and not self._procs.wait_exit(script, STARTUP_SCRIPT_WAIT):
             log(f"  {STARTUP_SCRIPT} still running after {STARTUP_SCRIPT_WAIT:g} s")
         ledblinky = self._procs.pids(LEDBLINKY)
-        if ledblinky and not self._procs.wait_exit(ledblinky, LEDBLINKY_WAIT):
+        if ledblinky and not self._procs.wait_exit(ledblinky, LEDBLINKY_QUIT_WAIT):
             for pid in ledblinky:
                 self._procs.terminate(pid)
             self._procs.wait_exit(ledblinky, FORCE_WAIT)
-            log(f"  LEDBlinky still running after {LEDBLINKY_WAIT:g} s, ended it")
+            log(f"  ended LEDBlinky, still in its quit animation after {LEDBLINKY_QUIT_WAIT:g} s")
         if not closed or not os.path.isfile(closed):
             log(f"  no HyperSpin.exe to start ({closed or 'path unknown'})")
             return None

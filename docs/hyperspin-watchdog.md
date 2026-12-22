@@ -69,9 +69,11 @@ How it decides when to check and when to restart:
 - **The restart itself.** A black "Restarting HyperSpin" screen covers the
   desktop. HyperSpin is closed the way `toolkit exit-to-windows` closes it,
   which means its Startup Script's exit programs run but its own
-  `Exit_Action` (such as `shutdown`) doesn't. LEDBlinky is told to quit. Then
-  the same `HyperSpin.exe` starts again. The copy of the watchdog that the new
-  Startup Script starts sees this one running and quits.
+  `Exit_Action` (such as `shutdown`) doesn't. LEDBlinky is told to quit, and
+  is ended if its quit animation is still playing after 3 seconds. Then the
+  same `HyperSpin.exe` starts again, with its intro video if it has one. The
+  copy of the watchdog that the new Startup Script starts sees this one
+  running and quits.
 
 Every check goes to `.spindoctor/toolkit.log`: memory in use, the largest free
 block, growth per hour, time left to the restart line, and games since the
