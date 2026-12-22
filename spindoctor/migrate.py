@@ -43,6 +43,20 @@ COMPONENT_TO_CONFIG_KEY: dict[str, str] = {
     "ledblinky": "ledblinky_dir",
 }
 
+# Other settings that often point into a component's folder.
+OTHER_PATH_SETTINGS: dict[str, str] = {
+    "MAME program": "mame_executable",
+    "DemulShooter program": "demulshooter_path",
+    "ffmpeg program": "ffmpeg_path",
+    "intro videos": "intro_randomizer_dir",
+    "startup video": "intro_video_target",
+    "output folder": "output_dir",
+    "audit exports": "auto_audit_export_dir",
+    "backups": "backup_dir",
+    "temporary files": "atomic_tmp_dir",
+    "test results": "test_results_dir",
+}
+
 # User-facing aliases. Map straight to a canonical component name.
 COMPONENT_ALIASES: dict[str, str] = {
     "games": "roms",
@@ -288,12 +302,12 @@ def _enclosing_move(plan: MigrationPlan, path: Path) -> Optional[MigrateMove]:
 
 
 def _follow_enclosing_moves(plan: MigrationPlan, config: Config) -> None:
-    """Repoint every component folder that travels inside another one's move.
+    """Repoint every setting whose folder or file travels inside a move.
 
     Covers components that weren't selected too: moving HyperSpin takes the
     Emulators folder inside it along either way.
     """
-    for component, config_key in COMPONENT_TO_CONFIG_KEY.items():
+    for name, config_key in {**COMPONENT_TO_CONFIG_KEY, **OTHER_PATH_SETTINGS}.items():
         value = getattr(config, config_key, "") or ""
         if not value or config_key in plan.config_updates:
             continue
@@ -304,7 +318,7 @@ def _follow_enclosing_moves(plan: MigrationPlan, config: Config) -> None:
         new_path = Path(move.dest) / relative
         plan.config_updates[config_key] = str(new_path)
         plan.notes.append(
-            f"{component}: inside the {move.component} folder, so it moves with "
+            f"{name}: inside the {move.component} folder, so it moves with "
             f"it to {new_path}"
         )
 
