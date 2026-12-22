@@ -168,7 +168,11 @@ file or Windows dependency. Back those up separately.
 
 Backups are ordinary directories with manifests. Inspect incomplete/failed
 snapshots before trusting them. `settings` contains credentials.
-Restore previews first; `--overwrite` replaces existing files.
+Restore previews first; `--overwrite` replaces the current folders, including
+anything changed since the backup. Each one is kept until its copy is complete
+and put back if the copy fails. When the drive has no room for both, it is
+deleted first, so free some space or keep another copy. SpinDoctor's own
+settings are copied over the current ones instead.
 `--use-current-paths` uses the paths configured on the destination PC.
 Keep the backup outside the source tree.
 
@@ -365,6 +369,9 @@ command-specific, not universal guarantees.
 Use `--help` before undo: argument forms and gates differ. The GUI's
 **File → View logs & manifests → Undo this run** dispatches supported recovery;
 some categories undo only the newest run, not the selected older record.
+An undo that can't put everything back lists what is left and ends with an
+error. After a migration, the settings then follow only the folders that did
+go back.
 
 Handled Ctrl+C can preserve partial progress; GUI termination, crashes and
 power loss may bypass cleanup. Atomic replacement protects individual files,
