@@ -52,8 +52,8 @@ HOLD_AFTER = 30.0    # the black screen stays up while Windows closes everything
 EXPLORER_WAIT = 1.5  # Windows usually starts a new Explorer by itself within this
 HELPER_WAIT = 5.0    # HyperSpin's startup script, once on the desktop
 LEDBLINKY_WAIT = 30.0  # LEDBlinky's random quit animation (8-25 s seen on a real cabinet)
-HELPER_COPY_WAIT = 10.0  # a LEDBlinky.exe passing an event on to the one that quit
-START_CHECK = 5.0        # a restarted LEDBlinky must still be running this long after
+START_CHECK = 2.0        # a restarted LEDBlinky must still be running this long after
+END_ROUNDS = 3           # rounds of ending LEDBlinky.exe, for copies HyperSpin starts meanwhile
 LOG_NAME = "toolkit.log"
 LOG_LIMIT = 256 * 1024
 
@@ -294,24 +294,25 @@ def lights_off(ctx: _Context) -> None:
 
 
 def restart_ledblinky(config, *, ops=None, log: Optional[Callable[[str], None]] = None) -> bool:
-    """Quit LEDBlinky, reset the PAC-LED64 flash speeds, and start it again.
+    """End LEDBlinky, reset the PAC-LED64 flash speeds, and start it again.
 
     LEDBlinky looks for its PAC-LED64 boards once, when it starts.  After a USB
     drop-out it goes on with what it found then, and a board that came back
     can stay on its last colours while the rest of the panel animates, until
     LEDBlinky is started again.  This is ``toolkit restart-button-lights``:
 
-    1. ``LEDBlinky.exe 2``, the quit HyperSpin sends on exit, then up to
-       :data:`LEDBLINKY_WAIT` for the quit animation; still running, it is ended.
-    2. A LEDBlinky.exe still there is a copy HyperSpin started to pass an event
-       on (the wheel comes back while LEDBlinky quits), waiting for the one that
-       quit.  It gets :data:`HELPER_COPY_WAIT`, then is ended: a new LEDBlinky
-       never starts beside one.
-    3. The flash speeds are reset (:func:`button_lights.reset`) while nothing
+    1. Every LEDBlinky.exe is ended at once, a copy HyperSpin started to pass
+       an event on included.  Its quit (``LEDBlinky.exe 2``) isn't sent:
+       LEDBlinky would first play its quit animation, a random one of 20-30 s
+       or more on a real cabinet, and the new LEDBlinky sets the boards up from
+       the start anyway.
+    2. The flash speeds are reset (:func:`button_lights.reset`) while nothing
        drives the boards, when ``PacDrive32.dll`` is in ``ledblinky_dir``.
-    4. ``LEDBlinky.exe 1``, the way HyperSpin starts it; it lights the panel
-       again from HyperSpin's next event.  If it takes the front, HyperSpin is
-       brought back, and it must still be running :data:`START_CHECK` later.
+    3. A LEDBlinky.exe HyperSpin started meanwhile is ended too, so a new
+       LEDBlinky never starts beside one.  Then ``LEDBlinky.exe 1``, the way
+       HyperSpin starts it; it lights the panel again from HyperSpin's next
+       event.  If it takes the front, HyperSpin is brought back, and it must
+       still be running :data:`START_CHECK` later.
 
     Returns True when a new LEDBlinky is running.  *ops* and *log* default to
     Windows and the log file.
@@ -327,29 +328,13 @@ def restart_ledblinky(config, *, ops=None, log: Optional[Callable[[str], None]] 
         log("restart-button-lights: LEDBlinky.exe not found (not running, and none in ledblinky_dir)")
         return False
     log(f"restart-button-lights: {exe}")
-    if old:
-        started = time.monotonic()
-        try:
-            ops.start(exe, ["2"])
-            log("  sent LEDBlinky its quit (LEDBlinky.exe 2)")
-        except OSError as exc:
-            log(f"  could not run {exe} 2: {exc}")
-        if ops.wait_exit(old, LEDBLINKY_WAIT):
-            log(f"  LEDBlinky quit (waited {time.monotonic() - started:.1f} s)")
-        elif _end(ops, old):
-            log(f"  LEDBlinky still running after {LEDBLINKY_WAIT:g} s, ended it")
-        else:
-            log("  LEDBlinky could not be ended: not started again")
-            return False
-    else:
+    if not old:
         log("  LEDBlinky was not running")
-    copies = ops.pids(LEDBLINKY)
-    if copies and not ops.wait_exit(copies, HELPER_COPY_WAIT):
-        if not _end(ops, copies):
-            log(f"  {len(copies)} LEDBlinky.exe could not be ended: not started again")
-            return False
-        log(f"  ended {len(copies)} LEDBlinky.exe still waiting to pass an event on")
+    elif not _end_ledblinky(ops, log, "LEDBlinky"):
+        return False
     _reset_flash(config, log)
+    if not _end_ledblinky(ops, log, "LEDBlinky that HyperSpin started meanwhile"):
+        return False
     try:
         ops.start(exe, ["1"])
     except OSError as exc:
@@ -422,6 +407,28 @@ def _end(ops, pids) -> bool:
     for pid in pids:
         ops.terminate(pid)
     return ops.wait_exit(pids, FORCE_WAIT)
+
+
+def _end_ledblinky(ops, log: Callable[[str], None], what: str) -> bool:
+    """End every LEDBlinky.exe, and any HyperSpin starts while they go (up to
+    :data:`END_ROUNDS` rounds); True once none is running."""
+    started = time.monotonic()
+    ended = 0
+    for _round in range(END_ROUNDS):
+        pids = ops.pids(LEDBLINKY)
+        if not pids:
+            break
+        if not _end(ops, pids):
+            log(f"  {what} could not be ended ({len(pids)} LEDBlinky.exe): not started again")
+            return False
+        ended += len(pids)
+    else:
+        if ops.pids(LEDBLINKY):
+            log(f"  LEDBlinky.exe kept starting again after {END_ROUNDS} rounds of ending it: not started again")
+            return False
+    if ended:
+        log(f"  ended {what} ({ended} LEDBlinky.exe, {time.monotonic() - started:.1f} s)")
+    return True
 
 
 def _reset_flash(config, log: Callable[[str], None]) -> None:

@@ -74,7 +74,7 @@ SpinDoctor's bytes.
 | `shut-down-cabinet`, `restart-cabinet` | Cancelable countdown, close frontend, shut down/restart Windows |
 | `exit-to-windows` | Close frontend and restore desktop/taskbar |
 | `reset-button-lights` | Clear PAC-LED64 onboard flash speeds |
-| `restart-button-lights` | Quit and restart LEDBlinky, for buttons frozen on one colour after a USB drop-out |
+| `restart-button-lights` | End and restart LEDBlinky, for buttons frozen on one colour after a USB drop-out |
 | `set-windows-resolution` | Restore primary display to HyperSpin's configured resolution |
 | `idle-tour` | Start alongside HyperSpin, not from a wheel/menu |
 | `hyperspin-watchdog` | Start alongside HyperSpin; restart it before its memory runs out ([details](hyperspin-watchdog.md)) |

@@ -1,7 +1,7 @@
-"""`spindoctor toolkit restart-button-lights`: quit LEDBlinky and start it again.
+"""`spindoctor toolkit restart-button-lights`: end LEDBlinky and start it again.
 
 `cabinet_power.restart_ledblinky` is driven with the fake Windows calls of
-`test_toolkit_power`, so no LEDBlinky is quit or started here; the flash reset
+`test_toolkit_power`, so no LEDBlinky is ended or started here; the flash reset
 and the on-screen notes are replaced by recorders.
 """
 from __future__ import annotations
@@ -29,19 +29,18 @@ FLASH_OK = "BOARD 1 True 0\nBOARD 2 True 0\nDONE 3 2\n"
 
 class BlinkyOps(FakeOps):
     """LEDBlinky alone (pid 100).  ``LEDBlinky.exe 1`` starts one with the next pid;
-    *copy* is a helper copy that appears while it quits and waits *copy_waits*;
-    *front* is the process in front once the new one starts."""
+    *copy* is a helper copy (pid 150) passing an event on beside it; *front* is
+    the process in front once the new one starts."""
 
-    def __init__(self, running=("LEDBlinky.exe",), copy=False, copy_waits=False,
-                 dies=False, front=0, **kw):
+    def __init__(self, running=("LEDBlinky.exe",), copy=False, dies=False, front=0, **kw):
         super().__init__(running=running, **kw)
-        self.copy, self.copy_waits, self.dies, self.front = copy, copy_waits, dies, front
+        if copy:
+            self.running["copy"] = [150]
+        self.dies, self.front = dies, front
         self.next_pid = 200
 
     def start(self, exe, args=()):
         super().start(exe, args)
-        if list(args) == ["2"] and self.copy:
-            self.running["copy"] = [150]
         if list(args) == ["1"] and not self.dies:
             self.running["LEDBlinky.exe"] = [self.next_pid]
             self.next_pid += 1
@@ -56,8 +55,6 @@ class BlinkyOps(FakeOps):
 
     def wait_exit(self, pids, timeout):
         self.calls.append(("wait_exit", tuple(pids), timeout))
-        if tuple(pids) == (150,) and not self.copy_waits:
-            self.running.pop("copy", None)  # passed its event on and went
         alive = {p for name, ps in self.running.items() for p in ps}
         return not alive.intersection(pids)
 
@@ -87,24 +84,24 @@ def _restart(ops, config=None):
     return ok, lines
 
 
-def test_quits_ledblinky_then_starts_it_again(quick):
+def test_ends_ledblinky_at_once_then_starts_it_again(quick):
     ops = BlinkyOps()
     ok, lines = _restart(ops)
     assert ok
-    order = [ops.calls.index(c) for c in (QUIT, ("wait_exit", (100,), cp.LEDBLINKY_WAIT), START)]
+    order = [ops.calls.index(c) for c in (("terminate", 100), ("wait_exit", (100,), cp.FORCE_WAIT), START)]
     assert order == sorted(order)
-    assert "terminate" not in [c[0] for c in ops.calls]
     assert ops.pids("LEDBlinky.exe") == [200]
     assert lines[0] == f"restart-button-lights: {LEDBLINKY_EXE}"
+    assert lines[1].startswith("  ended LEDBlinky (1 LEDBlinky.exe, ")
     assert lines[-1] == "  LEDBlinky is running again"
 
 
-def test_a_ledblinky_that_will_not_quit_is_ended_after_its_animation(quick):
-    ops = BlinkyOps(stubborn=("LEDBlinky.exe",))
-    ok, lines = _restart(ops)
-    assert ok
-    assert ops.calls.index(("terminate", 100)) < ops.calls.index(START)
-    assert "  LEDBlinky still running after 30 s, ended it" in lines
+def test_no_quit_and_no_wait_for_the_quit_animation(quick):
+    ops = BlinkyOps()
+    assert _restart(ops)[0]
+    assert QUIT not in ops.calls
+    assert all(c[2] != cp.LEDBLINKY_WAIT for c in ops.calls if c[0] == "wait_exit")
+    assert [c for c in ops.calls if c[0] == "start"] == [START]
 
 
 def test_one_that_cannot_be_ended_is_not_started_again(quick):
@@ -112,27 +109,42 @@ def test_one_that_cannot_be_ended_is_not_started_again(quick):
         def terminate(self, pid):
             self.calls.append(("terminate", pid))
 
-    ops = Immortal(stubborn=("LEDBlinky.exe",))
+    ops = Immortal()
     ok, lines = _restart(ops)
     assert not ok
     assert START not in ops.calls and quick == []
-    assert lines[-1] == "  LEDBlinky could not be ended: not started again"
+    assert lines[-1] == "  LEDBlinky could not be ended (1 LEDBlinky.exe): not started again"
 
 
-def test_a_helper_copy_that_passes_its_event_on_is_left_to_go(quick):
+def test_a_helper_copy_is_ended_with_it(quick):
     ops = BlinkyOps(copy=True)
-    ok, _lines = _restart(ops)
-    assert ok
-    assert ("wait_exit", (150,), cp.HELPER_COPY_WAIT) in ops.calls
-    assert ("terminate", 150) not in ops.calls
-
-
-def test_a_helper_copy_still_waiting_is_ended_before_the_new_start(quick):
-    ops = BlinkyOps(copy=True, copy_waits=True)
     ok, lines = _restart(ops)
     assert ok
     assert ops.calls.index(("terminate", 150)) < ops.calls.index(START)
-    assert "  ended 1 LEDBlinky.exe still waiting to pass an event on" in lines
+    assert lines[1].startswith("  ended LEDBlinky (2 LEDBlinky.exe, ")
+
+
+def test_one_hyperspin_starts_during_the_flash_reset_is_ended_before_the_new_start(quick, monkeypatch):
+    ops = BlinkyOps()
+    monkeypatch.setattr(cp, "_reset_flash", lambda config, log: ops.running.update(copy=[160]))
+    ok, lines = _restart(ops)
+    assert ok
+    assert ops.calls.index(("terminate", 160)) < ops.calls.index(START)
+    assert any(line.startswith("  ended LEDBlinky that HyperSpin started meanwhile (1 LEDBlinky.exe, ")
+               for line in lines)
+
+
+def test_one_that_keeps_starting_again_is_not_started_beside(quick):
+    class Respawning(BlinkyOps):
+        def terminate(self, pid):
+            super().terminate(pid)
+            self.running["LEDBlinky.exe"] = [pid + 1]  # something starts it again at once
+
+    ops = Respawning()
+    ok, lines = _restart(ops)
+    assert not ok and START not in ops.calls
+    assert [c[0] for c in ops.calls].count("terminate") == cp.END_ROUNDS
+    assert lines[-1] == "  LEDBlinky.exe kept starting again after 3 rounds of ending it: not started again"
 
 
 def test_not_running_starts_the_one_in_ledblinky_dir(quick, tmp_path):
@@ -215,7 +227,7 @@ def toolkit_cli(tmp_path, monkeypatch):
 def _fake_restart(toolkit_cli, ok):
     def restart(config, *, ops=None, log=None):
         log("restart-button-lights: Z:\\NoSuchCabinet\\LEDBlinky\\LEDBlinky.exe")
-        log("  LEDBlinky is running again" if ok else "  LEDBlinky was gone 5 s after it started")
+        log("  LEDBlinky is running again" if ok else "  LEDBlinky was gone 2 s after it started")
         return ok
 
     toolkit_cli.monkeypatch.setattr(cp, "restart_ledblinky", restart)
@@ -236,7 +248,7 @@ def test_the_first_note_stays_up_until_the_restart_is_done(toolkit_cli):
 
     def note(text, seconds=3.0, stop=None):
         if stop is not None:
-            assert seconds >= cp.LEDBLINKY_WAIT + cp.HELPER_COPY_WAIT  # not gone after 3 s
+            assert seconds > 60  # not gone after 3 s, and past the flash reset's own 60 s limit
             stop.wait(5)
         seen.append((text, bool(restarted), stop is not None and stop.is_set()))
 
