@@ -9,8 +9,7 @@ from spindoctor.config import Config, save_config
 
 
 @pytest.mark.parametrize("verb", ["rename", "clone"])
-def test_the_database_row_shows_a_dash_and_the_whole_name(isolated_config, tmp_path, monkeypatch, verb):
-    monkeypatch.setenv("COLUMNS", "300")
+def test_the_database_row_shows_a_dash_and_the_whole_name(isolated_config, tmp_path, verb):
     old, new = "Mario [b1]", "Mario [red]"
     database = tmp_path / "hs" / "Databases" / "NES" / "NES.xml"
     database.parent.mkdir(parents=True)
@@ -22,4 +21,5 @@ def test_the_database_row_shows_a_dash_and_the_whole_name(isolated_config, tmp_p
     assert result.exit_code == 0, result.output
     row, = [line for line in result.output.splitlines() if line.split()[:1] == ["db"]]
     assert "[dim]" not in row and row.count("—") == 2
-    assert old in row and new in row
+    # A narrow console wraps the note, so compare without the blanks.
+    assert f"{verb} {old!r} -> {new!r}".replace(" ", "") in "".join(result.output.split())
