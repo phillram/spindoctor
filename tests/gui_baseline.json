@@ -1770,7 +1770,7 @@
    "apply": {
     "commands": [
      {
-      "exit": 1,
+      "exit": 0,
       "run": "spindoctor ledblinky audit"
      }
     ],
@@ -1779,7 +1779,7 @@
    "dry": {
     "commands": [
      {
-      "exit": 1,
+      "exit": 0,
       "run": "spindoctor ledblinky audit"
      }
     ],
@@ -1790,7 +1790,7 @@
    "apply": {
     "commands": [
      {
-      "exit": 1,
+      "exit": 0,
       "run": "spindoctor ledblinky generate --apply"
      }
     ],
@@ -1799,7 +1799,7 @@
    "dry": {
     "commands": [
      {
-      "exit": 1,
+      "exit": 0,
       "run": "spindoctor ledblinky generate"
      }
     ],
@@ -3713,28 +3713,7 @@
  },
  "crashes": {
   "spindoctor audit --all --report \"<CAB>/Staging\"": "    _write_audit_csv(all_results, Path(report))\n    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Coding\\Python\\spindoctor\\spindoctor\\cli.py\", line 1272, in _write_audit_csv\n    with open(path, \"w\", newline=\"\", encoding=\"utf-8\") as f:\n         ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nPermissionError: [Errno 13] Permission denied: '<SANDBOX>/run0206/Arcade Cabinet\\\\Staging'",
-  "spindoctor introvideo install-autorun --apply": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: schtasks.exe /Create /TN SpinDoctor Intro Swap /TR wscript.exe //B \"<HOME>/.spindoctor/spindoctor-intro-swap.vbs\" /SC ONLOGON /RL LIMITED /F",
-  "spindoctor introvideo install-autorun --delay-minutes 1 --apply": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: schtasks.exe /Create /TN SpinDoctor Intro Swap /TR wscript.exe //B \"<HOME>/.spindoctor/spindoctor-intro-swap.vbs\" /SC ONLOGON /RL LIMITED /F /DELAY 0001:00",
-  "spindoctor introvideo uninstall-autorun": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: schtasks.exe /Query /TN SpinDoctor Intro Swap",
-  "spindoctor introvideo uninstall-autorun --apply": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: schtasks.exe /Query /TN SpinDoctor Intro Swap",
-  "spindoctor ledblinky audit": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
-  "spindoctor ledblinky audit --all-roms": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
-  "spindoctor ledblinky audit --report \"<CAB>/Staging\"": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
-  "spindoctor ledblinky audit --system MAME": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
-  "spindoctor ledblinky generate": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
-  "spindoctor ledblinky generate --all-roms --apply": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
-  "spindoctor ledblinky generate --apply": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
-  "spindoctor ledblinky generate --overwrite --apply": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
-  "spindoctor ledblinky generate --system MAME --apply": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
-  "spindoctor ledblinky inspect-rom \"Orbit Runner (USA)\"": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
-  "spindoctor ledblinky prune": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
-  "spindoctor ledblinky prune --apply": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
-  "spindoctor ledblinky prune --verbose": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
-  "spindoctor ledblinky setup": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
-  "spindoctor ledblinky setup --all-roms --apply": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
-  "spindoctor ledblinky setup --apply": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
-  "spindoctor ledblinky setup --apply --verbose": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
-  "spindoctor ledblinky setup --overwrite --apply": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
+  "spindoctor ledblinky audit --report \"<CAB>/Staging\"": "    _write_dict_csv(path, fields, csv_rows())\n    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Coding\\Python\\spindoctor\\spindoctor\\cli.py\", line 155, in _write_dict_csv\n    with open(path, \"w\", newline=\"\", encoding=\"utf-8\") as f:\n         ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nPermissionError: [Errno 13] Permission denied: '<SANDBOX>/run0332/Arcade Cabinet\\\\Staging'",
   "spindoctor report --all --format csv --output \"<CAB>/Staging\"": "    _write_audit_csv(all_results, Path(output))\n    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Coding\\Python\\spindoctor\\spindoctor\\cli.py\", line 1272, in _write_audit_csv\n    with open(path, \"w\", newline=\"\", encoding=\"utf-8\") as f:\n         ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nPermissionError: [Errno 13] Permission denied: '<SANDBOX>/run0190/Arcade Cabinet\\\\Staging'",
   "spindoctor theme-scan --output \"<CAB>/Staging\"": "    with out_path.open(\"w\", newline=\"\", encoding=\"utf-8\") as fh:\n         ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\pathlib\\__init__.py\", line 776, in open\n    return io.open(self, mode, buffering, encoding, errors, newline)\n           ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nPermissionError: [Errno 13] Permission denied: '<SANDBOX>/run0402/Arcade Cabinet\\\\Staging'"
  },
@@ -4325,11 +4304,11 @@
    "run": "spindoctor ledblinky admin-buttons set --player 3 --colors <C1,C2,C3,C4,C5,C6> --apply"
   },
   "ledblinky audit": {
-   "exit": 1,
+   "exit": 0,
    "run": "spindoctor ledblinky audit"
   },
   "ledblinky audit --all-roms": {
-   "exit": 1,
+   "exit": 0,
    "run": "spindoctor ledblinky audit --all-roms"
   },
   "ledblinky audit --report <PATH>": {
@@ -4337,7 +4316,7 @@
    "run": "spindoctor ledblinky audit --report \"<CAB>/Staging\""
   },
   "ledblinky audit --system MAME": {
-   "exit": 1,
+   "exit": 0,
    "run": "spindoctor ledblinky audit --system MAME"
   },
   "ledblinky check": {
@@ -4461,27 +4440,27 @@
    "run": "spindoctor ledblinky fix --apply"
   },
   "ledblinky generate": {
-   "exit": 1,
+   "exit": 0,
    "run": "spindoctor ledblinky generate"
   },
   "ledblinky generate --all-roms --apply": {
-   "exit": 1,
+   "exit": 0,
    "run": "spindoctor ledblinky generate --all-roms --apply"
   },
   "ledblinky generate --apply": {
-   "exit": 1,
+   "exit": 0,
    "run": "spindoctor ledblinky generate --apply"
   },
   "ledblinky generate --overwrite --apply": {
-   "exit": 1,
+   "exit": 0,
    "run": "spindoctor ledblinky generate --overwrite --apply"
   },
   "ledblinky generate --system MAME --apply": {
-   "exit": 1,
+   "exit": 0,
    "run": "spindoctor ledblinky generate --system MAME --apply"
   },
   "ledblinky inspect-rom <ROM>": {
-   "exit": 1,
+   "exit": 0,
    "run": "spindoctor ledblinky inspect-rom \"Orbit Runner (USA)\""
   },
   "ledblinky lwax batch": {

@@ -15172,6 +15172,8 @@ class _SpinDoctorGUI:
                 registered = autostart.task_exists()
             except autostart.NotSupportedError:
                 return dict(text="Status: not available (Windows only)", style="TLabel")
+            except RuntimeError as exc:
+                return dict(text=f"Status: unknown ({exc})", style="Warn.TLabel")
             if not registered:
                 return dict(text="Status: disabled", style="TLabel")
             if op_failed:
@@ -15582,6 +15584,8 @@ class _SpinDoctorGUI:
                 status = autorun_status()
             except autostart.NotSupportedError:
                 return dict(text="Status: not available (Windows only)", style="TLabel")
+            except RuntimeError as exc:
+                return dict(text=f"Status: unknown ({exc})", style="Warn.TLabel")
             if not status.registered:
                 return dict(text="Status: disabled", style="TLabel")
             elif op_failed:

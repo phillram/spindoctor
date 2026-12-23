@@ -2493,6 +2493,28 @@ def test_introvideo_autorun_status_never_reads_enabled_on_failed_enable(monkeypa
     assert "enabled" not in label.text.lower()
 
 
+@pytest.mark.parametrize("kind", ["autorefresh", "introvideo"])
+def test_autorun_status_reports_scheduler_launch_failure(monkeypatch, kind):
+    from spindoctor import introvideo
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("Could not run schtasks.exe: blocked")
+
+    monkeypatch.setattr(autostart_mod, "task_exists", fail)
+    monkeypatch.setattr(introvideo, "autorun_status", fail)
+    app = object.__new__(gui._SpinDoctorGUI)
+    label = _StubStatusLabel()
+    app._run_background = _run_now
+    if kind == "autorefresh":
+        app._autorefresh_status_label = label
+        app._refresh_autorefresh_status()
+    else:
+        app._introvideo_autorun_status_label = label
+        app._refresh_introvideo_autorun_status()
+    assert label.text == "Status: unknown (Could not run schtasks.exe: blocked)"
+    assert label.style == "Warn.TLabel"
+
+
 # ─── PR E: pc-rename arity fix + friendly schtasks errors ────────────────────
 
 

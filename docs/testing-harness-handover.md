@@ -21,19 +21,30 @@ without a GUI path. Tests must prove this automatically on every PR instead of f
 | `tests/test_gui_cli_contract.py` | Fails on new crashes, fixed-but-listed crashes, button exceptions, cut-off dialog buttons, and (on Windows) any difference from the baseline, naming the button and showing the command's output. |
 | `tests/test_cli_gui_sync.py` | Every CLI command has a GUI button (`GUI_GAPS` lists 72 today); GUI runs only `spindoctor`, not `spindoctor-fav/-recent/-stats` (`STANDALONE_GAPS`); `gui.py` imports no backend work (`IMPORT_GAPS`). All lists can only shrink. |
 
-The baseline was checked to be identical over three consecutive collections. The full suite passed apart from
+The original baseline was identical over three consecutive collections. The initial contract/sync tests passed
+(6 tests). The full suite passed apart from
 `tests/test_gui.py::test_sidebar_scrolls_to_keyboard_focus_at_different_scales[2.0]`, which already fails on
-`origin/main`. The last edit (quoting cabinet paths in four `known_bugs.py` entries) was not re-run before this
-commit: run `python -m pytest -q tests/test_gui_cli_contract.py tests/test_cli_gui_sync.py` first.
+`origin/main`.
+
+### Launch-failure fixes
+
+MAME launch failures now become the existing warning instead of escaping as `OSError`; Task Scheduler launch
+failures become the existing user-facing `RuntimeError`. Both GUI auto-run status labels show an unknown status
+with the error when the scheduler cannot be queried. Added missing/blocked/invalid executable regression tests.
+Targeted validation: 562 passed, 3 skipped (the known sidebar scale tests excluded).
+Regenerated baseline: 286 buttons, 316 presets, 4 remaining CLI crashes, all folder-as-file failures.
+The LEDBlinky audit report-path failure was previously hidden by its MAME launch failure.
+
+Baseline collection still prints uncaught worker-thread errors from Main Menu save and curate preview calling
+Tk's `root.after` from worker threads. These are not caught by the current contract test and still need fixing.
 
 Not wired into CI yet (see step 1 below).
 
 ## Bugs found so far (to fix)
 
-1. A program that can't start crashes the command with a traceback: `ledblinky setup/generate/audit/prune/inspect-rom`
-   when `mame.exe -listxml` fails, `introvideo install-autorun/uninstall-autorun` when `schtasks.exe` fails.
+1. **Fixed:** a program that can't start no longer crashes the command with a traceback.
 2. A folder given where a file is expected crashes with `PermissionError`: `audit --report`, `report --output`,
-   `theme-scan --output`.
+   `theme-scan --output`, `ledblinky audit --report`.
 3. Intro Video **Remove selected** / **Restore selected** send the list's placeholder row ("No videos found in ...")
    as a file name.
 4. Games **Scan and add new games** offers `add-pc-system` for an arcade (non-PC) system.
