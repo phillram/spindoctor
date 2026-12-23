@@ -9190,12 +9190,20 @@ def check_refresh_helpers(config: Config) -> Check:
             # Re-run install-tools the way it was run: same helpers (a renamed
             # one as its new name), same folder, same wheel.
             names = {th.RENAMED.get(b.stem, b.stem) for b in bats}
-            fix = "spindoctor install-tools " + th.tool_option(
-                [h for h in th.HELPERS if h.name in names])
+            tools = th.tool_option([h for h in th.HELPERS if h.name in names])
+            fix = "spindoctor install-tools " + tools
             if hf.system is not None:
                 if not hf.system_default:
                     fix += f' --output-dir "{hf.folder}"'
-                fix += f' --add-to-system "{hf.system}"' + (" --apply" if hf.wired else "")
+                fix += f' --add-to-system "{hf.system}" --apply'
+                if not hf.wired:
+                    # Left by a wheel install run without --apply (older
+                    # versions wrote the .bat files then): no wheel entry
+                    # runs them, so they can go instead.  An unwired folder
+                    # is the Rom_Path one or Modules\PCLauncher\<System>,
+                    # and uninstall-tools looks in both.
+                    fix = (f"{fix} to put them on the wheel, or remove them: "
+                           f'spindoctor uninstall-tools {tools} --add-to-system "{hf.system}" --apply')
             if len(missing) == 1:
                 detail = f"{broken} of {where} run {missing[0]}, which no longer exists"
             else:
