@@ -4,6 +4,10 @@ Where ``find-dupes`` only reports collisions, ``curate`` actively chooses a
 preferred variant per normalized title and groups the losers as candidates for
 archiving or deletion.
 
+Files are versions of one game when their names match without their tags. The
+disks, sides and tracks of a game are not: "(Disk 2)" is only compared with the
+"(Disk 2)" of another region or revision.
+
 Selection rules (priority order):
 
   1. Exclude prototypes/demos/betas (unless ``prefer_no_proto=False``).
@@ -33,7 +37,7 @@ from typing import Iterable, Optional
 
 from .audit import scan_roms
 from .config import CONFIG_DIR, Config
-from .romutils import normalize, parse_variant
+from .romutils import normalize, parse_variant, piece_of_game
 
 
 CURATION_DIR = CONFIG_DIR / "curation"
@@ -163,16 +167,16 @@ def curate_system(
         return []
 
     # Bucket ROM paths by normalized title, alongside parsed variant info.
-    groups: dict[str, list[tuple[Path, dict]]] = defaultdict(list)
+    groups: dict[tuple[str, str], list[tuple[Path, dict]]] = defaultdict(list)
     for info in roms.values():
         parsed = parse_variant(info.path.stem)
         title = normalize(info.path.stem)
         if not title:
             continue
-        groups[title].append((info.path, parsed))
+        groups[title, piece_of_game(info.path.stem)].append((info.path, parsed))
 
     out: list[CurationGroup] = []
-    for title, members in groups.items():
+    for (title, piece), members in groups.items():
         if len(members) < 2:
             continue
 
@@ -207,7 +211,7 @@ def curate_system(
             reasons[path.name] = f"retire — {note}"
 
         out.append(CurationGroup(
-            title=title,
+            title=f"{title} ({piece})" if piece else title,
             keep=keep_path,
             retire=sorted(retire, key=lambda p: p.name.lower()),
             reasons=reasons,
