@@ -26,6 +26,8 @@ Found by testing v3.12.0 again on a copy of a real cabinet, and by running its r
 - **`curate` leaves PC games alone.** Different editions and mods in a PC wheel are separate installed games, not versions of a ROM.
 - **`curate` with "latest" keeps the highest version number.** Tags such as `v1.5` and `v1.6` weren't compared, so the older one could stay.
 - **Find misplaced ROMs judges files by what each wheel really takes.** On a real cabinet all 1,489 files it reported were in the right place. A system without a list of its own now goes by its RocketLauncher emulator's `Rom_Extension`. Games in the wheel's database, programs, settings files and PC wheels are never reported, and `--apply` moves a file only when exactly one wheel takes it.
+- **`find-orphan-media` no longer lists files that are still in use.** `--apply` deletes what it lists for good. On a real cabinet, 1,999 of 8,987 listed files belonged to games that are only hidden (commented out of the wheel), to games whose ROM is where RocketLauncher looks rather than in `roms_dir`, or to the parent of a listed clone. Videos that another wheel plays from the folder are kept too.
+- **Games whose name ends in a dot, such as "M.U.L.E.", keep the dot in their media and launch files.** HyperSpin looks for `M.U.L.E..png`. SpinDoctor called such files missing and orphaned, and saved new ones without the dot, where nothing finds them. Rebuild Favorites, Recently Played and Most Played once after updating if they hold such a game.
 - **Check archive extensions reports only archives RocketLauncher can't use.** It reported 59,138 extensions on a real cabinet, none of them a problem. It now follows RocketLauncher's own rules and skips wheels whose emulators open archives themselves, which also makes it much faster.
 - **Emulators set up in a wheel's own `Emulators.ini` are found.** Favorites, Recently Played and Most Played got no `AppWaitExe` for such games, and the health check said the emulator was missing. Rebuild the three wheels once after updating.
 - **The health check finds PC games in a wheel's shared PCLauncher INI.** It failed working wheels, SpinDoctor's own Toolkit wheel included, because they have no launch file per game.
@@ -35,6 +37,7 @@ Found by testing v3.12.0 again on a copy of a real cabinet, and by running its r
 - **The `add-system` preview says when a wheel is already on the Main Menu.** It always announced that it would add it.
 - **The `rename` and `clone` plan shows a dash instead of `[dim]—[/dim]`.**
 - **The message after the setup wizard names a page and button that exist.**
+- **The LEDBlinky page's Randomize colors and Fill default colors refuse a number they can't use.** They ignored it and changed every game with another one.
 
 ## [3.12.0] - 2026-12-22
 
