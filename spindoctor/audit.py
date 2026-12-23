@@ -132,6 +132,9 @@ class GameAuditEntry:
     # A ROM file whose <game> entry is commented out (<!-- -->) in the
     # database: hidden on purpose, so neither listed nor missing.
     commented_out: bool = False
+    # False when the media weren't looked at (--no-media): *media* is then
+    # empty, which doesn't mean the files are missing.
+    media_checked: bool = True
 
     @property
     def needs_attention(self) -> bool:
@@ -142,7 +145,7 @@ class GameAuditEntry:
                 not self.in_database
                 or not self.rom_exists
                 or bool(self.missing_metadata)
-                or not self.media.has_all()
+                or (self.media_checked and not self.media.has_all())
             )
         )
 
@@ -169,6 +172,7 @@ class SystemAuditResult:
     # Their other ROMs aren't this wheel's, so they're left out of entries,
     # total_roms and "ROMs not in DB".  See find_system_roms().
     shared_rom_folders: dict[str, list[str]] = field(default_factory=dict)
+    media_checked: bool = True   # as in GameAuditEntry, for the whole system
 
     @property
     def roms_only(self) -> list[GameAuditEntry]:
@@ -190,6 +194,8 @@ class SystemAuditResult:
 
     @property
     def missing_media_entries(self) -> list[GameAuditEntry]:
+        if not self.media_checked:
+            return []
         return [e for e in self.entries if e.in_database and e.media.missing() and not e.ignored]
 
     @property
@@ -564,7 +570,7 @@ def audit_system(
     (:func:`find_system_roms`).  Multi-system callers pass one shared
     *rom_index* so each ROM folder is listed once per run.
     """
-    result = SystemAuditResult(system_name=system_name)
+    result = SystemAuditResult(system_name=system_name, media_checked=check_media_flag)
 
     db = load_database(system_name, config.databases_dir)
     db_games = db.games()
@@ -651,6 +657,7 @@ def audit_system(
             has_mame_input=controls_state,
             rom_path=roms[rom_key].path if rom_key is not None else None,
             commented_out=rom_exists and not in_database and low in commented_out,
+            media_checked=check_media_flag,
         )
         result.entries.append(entry)
 
