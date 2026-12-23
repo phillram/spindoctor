@@ -2151,12 +2151,23 @@ def lint_cmd(source, category):
 
     Reports unused imports, bare except clauses, TODO/FIXME markers, and
     near-duplicate function bodies. Useful as a pre-commit sanity check.
+    Needs the source code: the Windows programs don't include it.
+    `spindoctor doctor` checks your settings and databases.
     """
     from . import __file__ as pkg_init
     from .lint import lint_tree
 
     root = Path(source).resolve() if source else Path(pkg_init).resolve().parent
     report = lint_tree(root)
+    if not report.files_scanned:
+        # The Windows programs carry no .py files, so there is nothing to scan.
+        err_console.print(
+            f"[red]No Python files under[/red] {escape(str(root))}\n"
+            "lint checks SpinDoctor's own source code. Run it from a source checkout, or "
+            "point --source at one. To check your settings and databases, run "
+            "[cyan]spindoctor doctor[/cyan]."
+        )
+        sys.exit(1)
 
     wanted = set(category) if category else None
     grouped = report.by_category()
