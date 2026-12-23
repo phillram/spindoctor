@@ -1535,7 +1535,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor introvideo restore \"Intro One.mp4\" --apply"
+      "run": "spindoctor introvideo restore \"Intro Two.mp4\" --apply"
      }
     ],
     "outcome": "command"
@@ -1544,7 +1544,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor introvideo restore \"Intro One.mp4\""
+      "run": "spindoctor introvideo restore \"Intro Two.mp4\""
      }
     ],
     "outcome": "command"

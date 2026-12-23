@@ -177,6 +177,7 @@ def build_cabinet(root: Path) -> Cabinet:
     _write(cab.root / "Lists" / "record keys.txt", "5\n1\n")
     (cab.root / "Intros").mkdir(parents=True, exist_ok=True)
     _write(cab.root / "Intros" / "Intro One.mp4", "")
+    _write(cab.root / "Intros" / "Disabled" / "Intro Two.mp4", "")
     for folder in ("Output", "Backups", "AuditExports", "Temp", "Staging"):
         (cab.root / folder).mkdir(parents=True, exist_ok=True)
     return cab

@@ -46,14 +46,22 @@ actionable CLI errors (permission denied, full disk, etc.). Added 24 regression 
 Targeted report/smoke/theme validation: 83 passed; Ruff passed.
 Regenerated baseline: 286 buttons, 316 presets, **zero CLI crashes**. `KNOWN_CRASHES` is now empty.
 
+### Intro Video selection fixes
+
+The list keeps an identity map for real videos, cleared on every refresh. Remove selects only enabled videos;
+Restore selects only disabled videos. Empty/error placeholder rows never become CLI arguments.
+Thirteen new real-Treeview regression tests cover placeholders, errors, empty and mixed selection, Apply
+off/on, completion refresh and stale identities. All passed. The cabinet fixture now includes a disabled
+intro and the driver selects videos of the right state for each action, so Restore remains exercised
+rather than weakening `GUI_GAPS`. Baseline regenerated with zero CLI crashes.
+
 Not wired into CI yet (see step 1 below).
 
 ## Bugs found so far (to fix)
 
 1. **Fixed:** a program that can't start no longer crashes the command with a traceback.
 2. **Fixed:** report commands reject folders where a file is expected and handle report write failures.
-3. Intro Video **Remove selected** / **Restore selected** send the list's placeholder row ("No videos found in ...")
-   as a file name.
+3. **Fixed:** Intro Video Remove/Restore ignores placeholder rows and wrong-state videos.
 4. Games **Scan and add new games** offers `add-pc-system` for an arcade (non-PC) system.
 5. `cleanup run` Console preset is a usage error (exit 2); several other presets fail (see `presets` with exit 2 in
    the baseline).

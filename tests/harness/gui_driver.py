@@ -368,6 +368,12 @@ class GuiDriver:
         if system:
             self.select_system(system)
         self._pick_rows(self.root)
+        if page == "Intro Video" and press.label in ("Remove selected", "Restore selected"):
+            # Pick the state the action operates on, not an arbitrary first row.
+            tree = self.app._introvideo_tree
+            enabled = press.label == "Remove selected"
+            tree.selection_set([iid for iid, video in self.app._introvideo_videos.items()
+                                if video.enabled == enabled])
         before = set(map(str, self._toplevels()))
         self.current = press
         try:

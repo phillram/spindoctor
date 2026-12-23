@@ -15541,6 +15541,7 @@ class _SpinDoctorGUI:
         if tree is None:
             return
         tree.delete(*tree.get_children())
+        self._introvideo_videos = {}
         from .introvideo import IntroVideoError, list_videos
 
         config = load_config()
@@ -15560,7 +15561,8 @@ class _SpinDoctorGUI:
             status = "enabled" if v.enabled else "disabled"
             size = f"{v.size_bytes / 1_048_576:.1f} MB" if v.size_bytes else "-"
             plays = "yes" if v.problem is None else f"no: {v.problem}"
-            tree.insert("", "end", text=v.filename, values=(status, size, plays))
+            iid = tree.insert("", "end", text=v.filename, values=(status, size, plays))
+            self._introvideo_videos[iid] = v
 
     def _refresh_introvideo_autorun_status(self, *, op_failed: bool = False) -> None:
         # op_failed=True is passed after a failed Enable auto-run (e.g. access
@@ -15632,8 +15634,10 @@ class _SpinDoctorGUI:
         tree = getattr(self, "_introvideo_tree", None)
         if tree is None:
             return
-        sel = tree.selection()
-        if not sel:
+        videos = getattr(self, "_introvideo_videos", {})
+        filenames = [videos[iid].filename for iid in tree.selection()
+                     if iid in videos and videos[iid].enabled]
+        if not filenames:
             self._flash_validation("Pick one or more enabled videos in the list first.")
             return
         # No confirmation dialog: the global Apply checkbox is the gate —
@@ -15641,7 +15645,6 @@ class _SpinDoctorGUI:
         # as every other command this tab shells out to. Removing only
         # moves the file into Disabled\ — it's never deleted, and
         # 'Restore selected' reverses it.
-        filenames = [tree.item(iid, "text") for iid in sel]
         args = ["introvideo", "remove"] + filenames
         if self._global_apply_var.get():
             args.append("--apply")
@@ -15654,11 +15657,12 @@ class _SpinDoctorGUI:
         tree = getattr(self, "_introvideo_tree", None)
         if tree is None:
             return
-        sel = tree.selection()
-        if not sel:
+        videos = getattr(self, "_introvideo_videos", {})
+        filenames = [videos[iid].filename for iid in tree.selection()
+                     if iid in videos and not videos[iid].enabled]
+        if not filenames:
             self._flash_validation("Pick one or more disabled videos in the list first.")
             return
-        filenames = [tree.item(iid, "text") for iid in sel]
         args = ["introvideo", "restore"] + filenames
         if self._global_apply_var.get():
             args.append("--apply")
