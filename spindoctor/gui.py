@@ -12798,28 +12798,35 @@ class _SpinDoctorGUI:
             args.append("--verbose")
         self._run_cli("spindoctor", args)
 
+    def _led_whole_number(self, var, label: str, blank: int, low: int, high: int):
+        """The number typed in *var* (*blank* when empty), or None after telling
+        the user it can't be used: running with another number would change
+        thousands of entries in a way they didn't ask for."""
+        raw = var.get().strip()
+        try:
+            value = int(raw) if raw else blank
+        except ValueError:
+            value = low - 1
+        if low <= value <= high:
+            return value
+        self._flash_validation(f"{label} must be a whole number from {low} to {high}; got {raw!r}.")
+        return None
+
     def _run_fill_defaults(self) -> None:
         """Run ``ledblinky fill-defaults`` to add default entries for unmapped ROMs."""
         args = ["ledblinky", "fill-defaults"]
         color = self._fd_color_var.get().strip()
         if color and color != "White":
             args += ["--color", color]
-        try:
-            n = int(self._fd_buttons_var.get())
-        except ValueError:
-            n = 6
+        n = self._led_whole_number(self._fd_buttons_var, "Buttons per player", 6, 1, 8)
+        players = self._led_whole_number(self._fd_players_var, "Players", 1, 1, 4)
+        admin_n = self._led_whole_number(self._fd_admin_buttons_var, "Admin buttons", 0, 0, 12)
+        if n is None or players is None or admin_n is None:
+            return
         if n != 6:
             args += ["--buttons", str(n)]
-        try:
-            players = int(self._fd_players_var.get())
-        except ValueError:
-            players = 1
         if players != 1:
             args += ["--players", str(players)]
-        try:
-            admin_n = int(self._fd_admin_buttons_var.get())
-        except ValueError:
-            admin_n = 0
         if admin_n > 0:
             args += ["--admin-buttons", str(admin_n)]
             admin_color = self._fd_admin_color_var.get().strip()
@@ -12858,9 +12865,12 @@ class _SpinDoctorGUI:
         if seed_raw:
             try:
                 int(seed_raw)
-                args += ["--seed", seed_raw]
             except ValueError:
-                pass  # ignore non-integer seed input
+                self._flash_validation(
+                    f"Seed must be a whole number, or blank for a new shuffle; got {seed_raw!r}."
+                )
+                return
+            args += ["--seed", seed_raw]
         if self._global_apply_var.get():
             args.append("--apply")
         if self._global_verbose_var.get():
