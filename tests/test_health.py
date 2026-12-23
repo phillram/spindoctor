@@ -580,6 +580,34 @@ def test_wheel_wiring_warns_when_emulator_exe_missing_on_disk(tmp_path):
 # ─── check_pc_launchability ──────────────────────────────────────────────────
 
 
+def _shared_ini(tmp_path, *games, text):
+    """A PC wheel whose games are sections of one PCLauncher\\PC Games.ini."""
+    cfg, rl = _pc_cabinet(tmp_path, *games)
+    ini = rl / "Modules" / "PCLauncher" / "PC Games.ini"
+    ini.parent.mkdir(parents=True)
+    ini.write_text(text, encoding="utf-8")
+    return _wheel_node(health.check_pc_launchability(cfg), "PC Games")
+
+
+def test_pc_launch_reads_the_wheels_shared_ini(tmp_path):
+    (tmp_path / "Utilities").mkdir()
+    (tmp_path / "Utilities" / "power.exe").write_bytes(b"MZ")
+    node = _shared_ini(tmp_path, "exit", "Steam Game", "Link", text=(
+        "[Exit]\nApplication=..\\Utilities\\power.exe\n"   # relative to the RocketLauncher folder
+        "[Steam Game]\nSteamID=570\n[Link]\nApplication=steam://rungameid/570\n"))
+    assert node.status == health.Status.OK
+    assert "3 game(s) OK" in node.detail
+
+
+def test_pc_launch_flags_what_is_wrong_in_the_shared_ini(tmp_path):
+    node = _shared_ini(tmp_path, "exit", "Doom", text="[exit]\nApplication=..\\Utilities\\gone.exe\n")
+    missing, stale = _sub(node, "per-game INIs"), _sub(node, "Application paths")
+    assert "1/2" in missing.detail and "Doom" in missing.detail
+    assert "1/2" in stale.detail and "exit" in stale.detail
+    for check in (missing, stale):   # never suggests rewriting the wheel's settings
+        assert "PC Games.ini" in check.fix and "spindoctor" not in check.fix
+
+
 def _pc_cabinet(tmp_path, *games, emulator="PCLauncher"):
     """Cabinet with a 'PC Games' PCLauncher system + a DB listing *games*."""
     cfg = _mk_cabinet(tmp_path)
