@@ -2319,6 +2319,25 @@ def test_library_wide_scan_buttons_run_without_a_system(monkeypatch):
         app.root.destroy()
 
 
+def test_lint_is_not_offered_as_a_library_check(monkeypatch):
+    """"Lint config + databases" ran `lint`, which only reads SpinDoctor's own source code."""
+    assert not any(p.split()[0] == "lint" for p in gui._CUSTOM_COMMAND_PRESETS)
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._select_page("Diagnostics")
+
+        def labels(widget):
+            for child in widget.winfo_children():
+                if child.winfo_class() == "TButton":
+                    yield child.cget("text")
+                yield from labels(child)
+
+        assert not [text for text in labels(app.root) if "Lint" in text]
+    finally:
+        app.root.destroy()
+
+
 # ─── status-bar flash helpers (replaces routine showinfo popups) ─────────────
 
 
