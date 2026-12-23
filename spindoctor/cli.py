@@ -11479,12 +11479,13 @@ def doctor(apply_changes):
     tree = Tree("[bold]SpinDoctor health[/bold]")
 
     def render(check, parent):
-        label = f"{icon_for[check.status]} [bold]{check.name}[/bold]"
+        # Names, INI sections and folders go in as text: "[mame]" is no markup.
+        label = f"{icon_for[check.status]} [bold]{escape(check.name)}[/bold]"
         if check.detail:
-            label += f"  [dim]·[/dim] {check.detail}"
+            label += f"  [dim]·[/dim] {escape(check.detail)}"
         node = parent.add(label)
         if check.fix and not apply_changes:
-            node.add(f"[dim]fix:[/dim] {check.fix}")
+            node.add(f"[dim]fix:[/dim] {escape(check.fix)}")
         for ch in check.children:
             render(ch, node)
 
@@ -11496,7 +11497,7 @@ def doctor(apply_changes):
     if report.fixes_applied:
         console.print("\n[green bold]Fixes applied:[/green bold]")
         for f in report.fixes_applied:
-            console.print(f"  [green]+[/green] {f}")
+            console.print(f"  [green]+[/green] {escape(f)}")
 
     overall = report.overall()
     console.print(
