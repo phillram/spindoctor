@@ -11929,7 +11929,7 @@ class _SpinDoctorGUI:
         self._fd_admin_color_combo.grid(row=0, column=2, sticky="w", padx=(4, 0))
         self.ttk.Label(
             _fd_admin_inner,
-            text="  (0 = disabled, uses next player slot P{players+1})",
+            text="  (0 = none; they go on the player after the last one)",
             foreground=_FG_DIM,
         ).grid(row=0, column=3, sticky="w", padx=(4, 0))
 
