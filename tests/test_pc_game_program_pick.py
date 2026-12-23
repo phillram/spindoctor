@@ -13,7 +13,7 @@ from spindoctor.rocketlauncher import _pick_best_exe, is_helper_program
 
 
 @pytest.mark.parametrize("folder, helpers, game", [
-    ("OUTRUN2006", ["Config.exe"], "OR2006C2C.EXE"),
+    ("OUTRUN2006", ["Config.exe"], "OR2006C2C.exe"),
     ("Rocket Knight", ["Rocket Knight-Uninstall.exe"], "RocketKnight.exe"),
     ("Shank", ["activation.exe"], "Shank.exe"),
     ("Street Fighter X Tekken", ["GDFInstall.exe"], "SFTK.exe"),
