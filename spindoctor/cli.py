@@ -14994,10 +14994,15 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
     else:
         console.print("\n[blue bold]2. Main Menu upsert[/blue bold]")
         if not apply_changes:
+            from .rocketlauncher import _read_main_menu_entries
             menu_path = db_base / "Main Menu" / "Main Menu.xml"
-            copy_note = (" [dim](a copy of the live Main Menu)[/dim]"
-                         if out_base and not menu_path.exists() else "")
-            console.print(f"  [yellow]would add[/yellow] '{system_name}' to {menu_path}{copy_note}")
+            copied = bool(out_base) and not menu_path.exists()
+            listed_in = config.databases_dir / "Main Menu" / "Main Menu.xml" if copied else menu_path
+            if any(name == system_name for name, _attrs in _read_main_menu_entries(listed_in)):
+                console.print(f"  [dim]already present in {listed_in}[/dim]")
+            else:
+                copy_note = " [dim](a copy of the live Main Menu)[/dim]" if copied else ""
+                console.print(f"  [yellow]would add[/yellow] '{system_name}' to {menu_path}{copy_note}")
         else:
             path, added = upsert_main_menu_system(system_name, config, out_base)
             if added:
