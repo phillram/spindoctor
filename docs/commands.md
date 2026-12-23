@@ -227,6 +227,12 @@ Options: `--limit`, `--exact`, `--help`.
 
 Scan for ROMs whose extension doesn't match the folder's system.
 
+A wheel SpinDoctor has no extension list for is judged by its RocketLauncher
+emulator's `Rom_Extension`. Games in the wheel's own database, programs and
+settings files, and PC game folders are never reported. `--apply` moves a file
+only when exactly one wheel on the cabinet takes it, and never makes a new folder
+for a system you don't have.
+
 Options: `--system/-s`, `--all`, `--apply`, `--undo`, `--verbose`, `--help`.
 
 
