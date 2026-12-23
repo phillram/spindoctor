@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 import sys
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
@@ -150,9 +151,24 @@ def _print_dry_run(apply_changes, message="No files will be written."):
         )
 
 
+@contextmanager
+def _open_report(path):
+    """Create report parents and turn write failures into a CLI error."""
+    from ._errors import humanize_oserror
+
+    path = Path(path)
+    if path.is_dir():
+        raise click.ClickException(f"Report path is a directory: {path}. Choose a file name.")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", newline="", encoding="utf-8") as stream:
+            yield stream
+    except OSError as exc:
+        raise click.ClickException(humanize_oserror(exc, action=f"write report to {path}")) from exc
+
+
 def _write_dict_csv(path, fields, rows, *, extrasaction="raise"):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", newline="", encoding="utf-8") as f:
+    with _open_report(path) as f:
         writer = csv.DictWriter(f, fieldnames=fields, extrasaction=extrasaction)
         writer.writeheader()
         writer.writerows(rows)
@@ -1099,7 +1115,7 @@ def list_systems():
               help="Show per-file details (size, dimensions, video length) "
                    "for every game that needs attention, and list the games "
                    "hidden by a commented-out entry.")
-@click.option("--report", "-r", type=click.Path(), default=None,
+@click.option("--report", "-r", type=click.Path(dir_okay=False), default=None,
               help="Write CSV report to this path.")
 @click.option("--show-matched", is_flag=True,
               help="Also print the count of fully-matched games "
@@ -1274,8 +1290,7 @@ def _write_audit_csv(
     (``(system, game_name) → platform``) appends ``wheel_borrowed_from``: the
     LaunchBox platform whose version of the game lent its wheel logo.
     """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", newline="", encoding="utf-8") as f:
+    with _open_report(path) as f:
         writer = csv.writer(f)
         headers = [
             "system", "rom_name", "in_database", "rom_exists", "ignored",
@@ -5012,7 +5027,7 @@ def _uninstall_startup_helpers(config, helpers, apply_changes: bool) -> None:
 @click.option("--keyword", "-k", default=None,
               help="Case-insensitive filename substring. Pass 'xbox' to "
                    "find every file that mentions xbox, etc.")
-@click.option("--output", "-o", type=click.Path(), default=None,
+@click.option("--output", "-o", type=click.Path(dir_okay=False), default=None,
               help="Write the asset list as CSV. Without this, prints a "
                    "rich table to stdout.")
 def theme_scan(system, keyword, output):
@@ -5052,8 +5067,7 @@ def theme_scan(system, keyword, output):
 
     if output:
         out_path = Path(output)
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        with out_path.open("w", newline="", encoding="utf-8") as fh:
+        with _open_report(out_path) as fh:
             w = csv.writer(fh)
             w.writerow(("path", "scope", "bucket", "kind", "size_bytes",
                         "modified"))
@@ -12357,7 +12371,7 @@ def ledblinky_inspect_rom(rom_name):
 @click.option("--all-roms", is_flag=True,
               help="Audit every ROM file in <roms_dir>\\<system> (and every entry in SpinDoctor's "
                    "library) instead of the wheel games.")
-@click.option("--report", "report_csv", type=click.Path(), default=None,
+@click.option("--report", "report_csv", type=click.Path(dir_okay=False), default=None,
               help="Write a CSV report to this path.")
 def ledblinky_audit(system, all_roms, report_csv):
     """Show LEDBlinky coverage of the wheel games: covered / can be added / no data.
@@ -12525,7 +12539,7 @@ def ledblinky_prune(apply_changes, no_backup, verbose):
 @_system_options
 @click.option("--format", "fmt", default="summary",
               type=click.Choice(["table", "csv", "summary"]))
-@click.option("--output", "-o", type=click.Path(), default=None,
+@click.option("--output", "-o", type=click.Path(dir_okay=False), default=None,
               help="Write the report to this path instead of stdout.")
 @click.option("--no-media", is_flag=True,
               help="Skip media checks (faster on large libraries).")
@@ -12583,7 +12597,7 @@ def report(system, all_systems, fmt, output, no_media, no_fuzzy):
             )
         console.print(tbl)
         if output:
-            with open(output, "w", encoding="utf-8") as f:
+            with _open_report(output) as f:
                 from rich.console import Console as RC
                 RC(file=f, no_color=True, soft_wrap=True).print(tbl)
             console.print(f"[green]Report written:[/green] {output}")

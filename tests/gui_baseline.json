@@ -3711,12 +3711,7 @@
    }
   }
  },
- "crashes": {
-  "spindoctor audit --all --report \"<CAB>/Staging\"": "    _write_audit_csv(all_results, Path(report))\n    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Coding\\Python\\spindoctor\\spindoctor\\cli.py\", line 1272, in _write_audit_csv\n    with open(path, \"w\", newline=\"\", encoding=\"utf-8\") as f:\n         ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nPermissionError: [Errno 13] Permission denied: '<SANDBOX>/run0206/Arcade Cabinet\\\\Staging'",
-  "spindoctor ledblinky audit --report \"<CAB>/Staging\"": "    _write_dict_csv(path, fields, csv_rows())\n    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Coding\\Python\\spindoctor\\spindoctor\\cli.py\", line 155, in _write_dict_csv\n    with open(path, \"w\", newline=\"\", encoding=\"utf-8\") as f:\n         ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nPermissionError: [Errno 13] Permission denied: '<SANDBOX>/run0332/Arcade Cabinet\\\\Staging'",
-  "spindoctor report --all --format csv --output \"<CAB>/Staging\"": "    _write_audit_csv(all_results, Path(output))\n    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Coding\\Python\\spindoctor\\spindoctor\\cli.py\", line 1272, in _write_audit_csv\n    with open(path, \"w\", newline=\"\", encoding=\"utf-8\") as f:\n         ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nPermissionError: [Errno 13] Permission denied: '<SANDBOX>/run0190/Arcade Cabinet\\\\Staging'",
-  "spindoctor theme-scan --output \"<CAB>/Staging\"": "    with out_path.open(\"w\", newline=\"\", encoding=\"utf-8\") as fh:\n         ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\pathlib\\__init__.py\", line 776, in open\n    return io.open(self, mode, buffering, encoding, errors, newline)\n           ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nPermissionError: [Errno 13] Permission denied: '<SANDBOX>/run0402/Arcade Cabinet\\\\Staging'"
- },
+ "crashes": {},
  "environment": "ffmpeg=no",
  "presets": {
   "--help": {
@@ -3764,7 +3759,7 @@
    "run": "spindoctor audit --all --no-media"
   },
   "audit --all --report <PATH>": {
-   "exit": 1,
+   "exit": 2,
    "run": "spindoctor audit --all --report \"<CAB>/Staging\""
   },
   "audit --system <SYSTEM>": {
@@ -4312,7 +4307,7 @@
    "run": "spindoctor ledblinky audit --all-roms"
   },
   "ledblinky audit --report <PATH>": {
-   "exit": 1,
+   "exit": 2,
    "run": "spindoctor ledblinky audit --report \"<CAB>/Staging\""
   },
   "ledblinky audit --system MAME": {
@@ -4752,7 +4747,7 @@
    "run": "spindoctor report --all"
   },
   "report --all --format csv --output <PATH>": {
-   "exit": 1,
+   "exit": 2,
    "run": "spindoctor report --all --format csv --output \"<CAB>/Staging\""
   },
   "report --all --no-media": {
@@ -4920,7 +4915,7 @@
    "run": "spindoctor theme-scan --keyword xbox"
   },
   "theme-scan --output <PATH>": {
-   "exit": 1,
+   "exit": 2,
    "run": "spindoctor theme-scan --output \"<CAB>/Staging\""
   },
   "theme-scan --system <SYSTEM>": {

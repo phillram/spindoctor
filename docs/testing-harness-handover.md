@@ -38,13 +38,20 @@ The LEDBlinky audit report-path failure was previously hidden by its MAME launch
 Baseline collection still prints uncaught worker-thread errors from Main Menu save and curate preview calling
 Tk's `root.after` from worker threads. These are not caught by the current contract test and still need fixing.
 
+### Report destination fixes
+
+Audit, LEDBlinky audit, theme scan and all report formats reject directory destinations during argument
+validation. Shared report writing creates missing parent folders and converts open/write/close failures to
+actionable CLI errors (permission denied, full disk, etc.). Added 24 regression cases covering these paths.
+Targeted report/smoke/theme validation: 83 passed; Ruff passed.
+Regenerated baseline: 286 buttons, 316 presets, **zero CLI crashes**. `KNOWN_CRASHES` is now empty.
+
 Not wired into CI yet (see step 1 below).
 
 ## Bugs found so far (to fix)
 
 1. **Fixed:** a program that can't start no longer crashes the command with a traceback.
-2. A folder given where a file is expected crashes with `PermissionError`: `audit --report`, `report --output`,
-   `theme-scan --output`, `ledblinky audit --report`.
+2. **Fixed:** report commands reject folders where a file is expected and handle report write failures.
 3. Intro Video **Remove selected** / **Restore selected** send the list's placeholder row ("No videos found in ...")
    as a file name.
 4. Games **Scan and add new games** offers `add-pc-system` for an arcade (non-PC) system.
