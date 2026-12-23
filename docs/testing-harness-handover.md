@@ -1,6 +1,21 @@
 # GUI ⇄ CLI test harness: handover
 
-Status as of 2026-12-22, branch `test/cabinet-harness` (from `origin/main` at v3.12.0).
+Status as of 2026-12-22, branch `test/cabinet-harness` (from `origin/main` at v3.12.0), last commit pushed.
+
+## Resume here
+
+* Bugs 1, 2, 3 and 7 below are fixed (commits `2fd9638a`, `127276f0`, `41be4fd1`, `83a2df51`). The baseline
+  has **zero crashes** and `KNOWN_CRASHES` is empty; the contract test also fails on unhandled worker-thread
+  exceptions now.
+* Next: bug 4. `Games / Add new PC games / Scan and add new games` (`_run_pc_rename`, `gui.py` ~11737) sends
+  `add-pc-system <system>` for whatever `_systems_old_var` holds, which the global system picker sets to an
+  arcade/console wheel (baseline: `add-pc-system "Nintendo Entertainment System" ...`, exit 0, so it is
+  pinned as passing). Fix: only offer/accept systems whose RocketLauncher default emulator is PCLauncher
+  (check how the PC dropdown is filled), flash a validation otherwise, and add a test; then regenerate the
+  baseline. Ideally the CLI `add-pc-system` itself refuses a non-PC existing wheel too.
+* Then bugs 5 and 6, then the "Next steps" list.
+* Check each fix with: `python -m tests.harness.baseline --write`, review `git diff tests/gui_baseline.json`,
+  then `python -m pytest -q tests/test_gui_cli_contract.py tests/test_cli_gui_sync.py` (about 1 min each).
 
 ## Goal
 
