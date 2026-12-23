@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **The GUI's "Install .bat helpers" box is now "Cabinet tools for HyperSpin", and says what each tool does, where it goes and whether it's installed.** It named the file type rather than what the tools are, showed what each one does only while the pointer rested on its tick box, put the wheel they go into in a "Target wheel system" list further down, and mixed Idle Tour and HyperSpin Watchdog in with the wheel tools though they start with HyperSpin and are never wheel entries. Custom Wheels → **Cabinet tools for HyperSpin** now has two lists, each tool with its description and status in columns beside it. **Wheel entries** starts with the wheel (Toolkit by default) and ends with **Install into Toolkit wheel**, **Uninstall from Toolkit wheel** (the buttons name the wheel picked) and **Check status**, with **Or for HyperHQ's Tools menu** below. **Start with HyperSpin** has **Add to HyperSpin's startup** and **Remove from HyperSpin's startup**. The status column reads the wheel's database, its folder, the Tools-menu folder and HyperSpin's Startup Script, and says "on the Toolkit wheel", "starts with HyperSpin", "in the Tools menu folder", "not installed", or which part is missing; it is refreshed after each install or uninstall. Uninstall asks for confirmation only when Apply changes is on, since a preview removes nothing. Covered by new tests in `tests/test_install_tools_pick.py` and new `tests/test_toolkit_status.py`.
+
+### Fixed
+
+- **The GUI's Install into wheel button installs again when Apply changes is on.** It never passed `--apply`, so it could only preview: the wheel entry, the PCLauncher section and the wheel art were never added. It now follows Apply changes like the uninstall button.
+- **A wheel install previewed without `--apply` writes nothing.** `install-tools --add-to-system <wheel>` without `--apply` wrote the `.bat` files into the wheel's folder and only then said it was a dry run, so each preview (and each press of the GUI button above) left `.bat` files there with no wheel entry to run them. It now checks the wheel's database, lists what it would write and add, and stops. `doctor`'s "SpinDoctor helpers" fix for such leftover files now offers to install them with `--apply` or remove them with `uninstall-tools`, since running the same command again without `--apply` would no longer change them. Covered by new tests in `tests/test_install_tools.py` and `tests/test_doctor_refresh_helpers.py`.
+
 ## [3.12.0] - 2026-12-22
 
 Cabinet recovery and GUI reliability release. Adds Restart Button Lights, restores HyperSpin's keyboard focus and shortens watchdog restarts, with safer migrations, backup restores and undo, validated names and media, and fixes across the GUI's commands, dialogs and messages.
