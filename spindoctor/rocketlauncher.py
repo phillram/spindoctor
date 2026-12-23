@@ -1681,12 +1681,43 @@ def _write_main_menu(
     return out_path
 
 
+def plan_hs_main_menu(
+    systems: list[str],
+    config: Config,
+    output_base: Optional[Path] = None,
+) -> tuple[list[str], list[str], dict[str, dict]]:
+    """``(wheels, dropped, attributes)`` that :func:`generate_hs_main_menu` would write.
+
+    *dropped* are the wheels the menu lists now and won't any more.  A staging
+    folder with no Main Menu of its own starts from the live one.
+    """
+    source = _main_menu_path(config, output_base)
+    if output_base is not None and not source.exists():
+        source = _main_menu_path(config)
+    existing = _read_main_menu_entries(source)
+    systems_set = set(systems)
+
+    # Synthetic wheels are excluded from generate-config's systems list
+    # (SKIP_GENERATE_CONFIG) but must not be dropped from Main Menu.xml.
+    # "Main Menu" is in SKIP_GENERATE_CONFIG but is never an entry in its
+    # own XML, so we exclude it from the preserve set.
+    _preserve = SKIP_GENERATE_CONFIG - {"Main Menu"}
+
+    ordered = [s for s, _attrs in existing if s in systems_set or s in _preserve]
+    dropped = [s for s, _attrs in existing if s not in systems_set and s not in _preserve]
+    already_listed = set(ordered)
+    ordered += [s for s in systems if s not in already_listed]
+    return ordered, dropped, dict(existing)
+
+
 def generate_hs_main_menu(
     systems: list[str],
     config: Config,
     output_base: Optional[Path] = None,
 ) -> Path:
-    """Sync Databases/Main Menu/Main Menu.xml to match *systems*.
+    """Sync Databases/Main Menu/Main Menu.xml to match *systems*, the whole cabinet's.
+
+    For one system use :func:`upsert_main_menu_system`: this drops the others.
 
     Preserves the existing wheel order when the file already exists:
     - entries still present in *systems* keep their current positions
@@ -1702,27 +1733,10 @@ def generate_hs_main_menu(
 
     When the file doesn't exist yet the order of *systems* is used as-is.
     """
-    target = _main_menu_path(config, output_base)
-    systems_set = set(systems)
-
-    # Synthetic wheels are excluded from generate-config's systems list
-    # (SKIP_GENERATE_CONFIG) but must not be dropped from Main Menu.xml.
-    # "Main Menu" is in SKIP_GENERATE_CONFIG but is never an entry in its
-    # own XML, so we exclude it from the preserve set.
-    _preserve = SKIP_GENERATE_CONFIG - {"Main Menu"}
-
-    existing = _read_main_menu_entries(target)
-    ordered: list[str] = [
-        s for s, _attrs in existing if s in systems_set or s in _preserve
-    ]
-    already_listed = set(ordered)
-    for s in systems:
-        if s not in already_listed:
-            ordered.append(s)
-
+    ordered, _dropped, attributes = plan_hs_main_menu(systems, config, output_base)
     # Kept entries keep their attributes: a wheel hidden with
     # enabled="False" must stay hidden after generate-config.
-    return _write_main_menu(ordered, target, dict(existing))
+    return _write_main_menu(ordered, _main_menu_path(config, output_base), attributes)
 
 
 def upsert_main_menu_system(
