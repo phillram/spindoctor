@@ -69,7 +69,7 @@ def test_mods_started_by_one_program_stay_on_the_wheel(wheel):
     port, mods = wheel.dirs["port"] / "doom.exe", wheel.dirs["roms"] / wheel.system / "Mods"
     own = {name: f'Application={port}\nParameters=-file "{mods / name / "m.wad"}"' for name in ("Sigil", "Eviternity")}
     own["Uninstalled"] = f"Application={wheel.dirs['roms'] / wheel.system / 'Uninstalled' / 'game.exe'}"
-    wheel(["Mods/Sigil/AV.EXE", "New Game/New Game.exe"], [*own, "Steam Game"], own | {"Steam Game": "SteamID=1234"})
+    wheel(["Mods/Sigil/AV.EXE", "New Game/New Game.exe"], [*own, "Steam Game"], {**own, "Steam Game": "SteamID=1234"})
 
     preview = wheel.run("add-pc-system")
     assert "would add: New Game" in preview and "would add: Mods" not in preview
