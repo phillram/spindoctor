@@ -13,11 +13,12 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import threading
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from .config import Config, get_systems
 from .database import find_database, load_database
@@ -9458,7 +9459,14 @@ def check_orphan_media(config: Config) -> Check:
 # ─── orchestration ────────────────────────────────────────────────────────────
 
 
-def run_health_checks(config: Config, fix: bool = False) -> HealthReport:
+SLOW_CHECK_SECONDS = 5.0
+
+
+def run_health_checks(config: Config, fix: bool = False,
+                      on_slow: Optional[Callable[[str], None]] = None) -> HealthReport:
+    """Run every check. *on_slow* gets the name of each check that is still
+    running after :data:`SLOW_CHECK_SECONDS`, from another thread: the ones that
+    open every video take minutes on a full cabinet."""
     report = HealthReport()
 
     def _safe(name: str, fn) -> None:
@@ -9469,6 +9477,11 @@ def run_health_checks(config: Config, fix: bool = False) -> HealthReport:
         permission error, a malformed INI it didn't anticipate) must not take
         down the whole report.
         """
+        timer = None
+        if on_slow is not None:
+            timer = threading.Timer(SLOW_CHECK_SECONDS, on_slow, args=(name,))
+            timer.daemon = True
+            timer.start()
         try:
             report.add(fn())
         except Exception as e:  # noqa: BLE001
@@ -9476,6 +9489,9 @@ def run_health_checks(config: Config, fix: bool = False) -> HealthReport:
                 name=name, status=Status.FAIL,
                 detail=f"check crashed: {type(e).__name__}: {e}",
             ))
+        finally:
+            if timer is not None:
+                timer.cancel()
 
     _safe("Paths", lambda: check_paths(config))
     _safe("External binaries", lambda: check_binaries(config))

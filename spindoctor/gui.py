@@ -2339,7 +2339,7 @@ class _SpinDoctorGUI:
             doctor, height=14, wrap="word", font="TkFixedFont",
         )
         doctor_txt.pack(fill="both", expand=True, pady=(0, 4))
-        doctor_txt.insert("end", "Running doctor\n")
+        doctor_txt.insert("end", "Checking. A large library can take several minutes.\n")
         doctor_txt.configure(state="disabled")
 
         # ── nav-button factory (rebuilt on each step transition) ─────────────
@@ -2384,7 +2384,10 @@ class _SpinDoctorGUI:
             from . import health
             try:
                 cfg2 = load_config()
-                report = health.run_health_checks(cfg2, fix=False)
+                report = health.run_health_checks(
+                    cfg2, fix=False,
+                    on_slow=lambda name: self.root.after(0, _doctor_slow, name),
+                )
             except Exception as exc:  # noqa: BLE001
                 self.root.after(
                     0, _doctor_done,
@@ -2410,6 +2413,15 @@ class _SpinDoctorGUI:
                     )
             text = "\n".join(lines) + "\n"
             self.root.after(0, _doctor_done, text, report.overall())
+
+        def _doctor_slow(name: str) -> None:
+            try:
+                doctor_txt.configure(state="normal")
+                doctor_txt.insert("end", f"  still checking: {name}\n")
+                doctor_txt.see("end")
+                doctor_txt.configure(state="disabled")
+            except Exception:  # noqa: BLE001 — the wizard was closed meanwhile
+                pass
 
         def _doctor_done(text: str, _overall) -> None:
             # The wizard may have been closed while the check ran.
