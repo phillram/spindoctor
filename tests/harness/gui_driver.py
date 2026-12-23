@@ -1,0 +1,400 @@
+"""Press every button in the real GUI and record what each one does.
+
+The GUI does its work by running CLI commands through ``_run_cli``. This
+driver builds the real window (every page, real Tk), presses each button
+with a cabinet system selected and the first row of every list picked, and
+records per button: the CLI commands it asked for, validation prompts,
+error reports, message boxes, windows it opened (with their layout) and any
+exception. Nothing is executed: commands are only recorded, so tests decide
+how to run them.
+"""
+from __future__ import annotations
+
+import os
+import sys
+import traceback
+import webbrowser
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, List, Optional, Tuple
+from unittest import mock
+
+from .cabinet import Cabinet
+
+BUTTON_CLASSES = ("TButton", "Button")
+# Buttons that end the app or the run rather than doing work.
+_SKIP_LABELS = {"Quit", "Exit"}
+
+
+@dataclass
+class Window:
+    title: str
+    width: int
+    height: int
+    buttons: List[str]
+    clipped: List[str]  # buttons not fully inside the window
+
+
+@dataclass
+class Press:
+    page: str
+    label: str
+    widget: str
+    section: str = ""
+    commands: List[Tuple[str, List[str]]] = field(default_factory=list)
+    validations: List[str] = field(default_factory=list)
+    errors: List[str] = field(default_factory=list)
+    dialogs: List[Tuple[str, str, str]] = field(default_factory=list)
+    windows: List[Window] = field(default_factory=list)
+    opened: List[str] = field(default_factory=list)  # URLs / files handed to the OS
+    exception: Optional[str] = None
+
+    @property
+    def key(self) -> str:
+        parts = [self.page, self.section, self.label]
+        return " / ".join(p for p in parts if p)
+
+    def outcome(self) -> str:
+        if self.exception:
+            return "exception"
+        if self.commands:
+            return "command"
+        if self.errors:
+            return "error"
+        if self.windows:
+            return "window"
+        if self.validations:
+            return "validation"
+        if self.dialogs:
+            return "dialog"
+        if self.opened:
+            return "opened"
+        return "ui"
+
+
+class _Messagebox:
+    """Stands in for tkinter.messagebox: answers yes, records everything."""
+
+    def __init__(self, sink: Callable[[str, str, str], None]):
+        self._sink = sink
+
+    def _record(self, kind, answer):
+        def call(title="", message="", **_kw):
+            self._sink(kind, str(title), str(message))
+            return answer
+        return call
+
+    def __getattr__(self, name):
+        if name.startswith("ask"):
+            return self._record(name, "yes" if name == "askquestion" else True)
+        return self._record(name, "ok")
+
+
+class _Filedialog:
+    """Stands in for tkinter.filedialog, returning real cabinet paths."""
+
+    def __init__(self, cab: Cabinet, sink: Callable[[str, str, str], None]):
+        self._cab = cab
+        self._sink = sink
+
+    def _pick(self, kw) -> Path:
+        types = " ".join(str(t) for t in kw.get("filetypes", ())).lower()
+        title = str(kw.get("title", "")).lower()
+        for key, words in (("keys", ("keys", ".txt")), ("video", ("mp4", "video")), ("dat", (".dat", " dat")),
+                           ("csv", ("csv",)),
+                           ("exe", (".exe", "program")), ("xml", ("xml",)), ("zip", ("zip",)),
+                           ("png", ("png", "image", "picture"))):
+            if any(w in types or w in title for w in words):
+                return self._cab.sample_file(key)
+        return self._cab.sample_file("png")
+
+    def askopenfilename(self, **kw):
+        self._sink("askopenfilename", str(kw.get("title", "")), "")
+        return str(self._pick(kw))
+
+    def askopenfilenames(self, **kw):
+        self._sink("askopenfilenames", str(kw.get("title", "")), "")
+        return (str(self._pick(kw)),)
+
+    def asksaveasfilename(self, **kw):
+        self._sink("asksaveasfilename", str(kw.get("title", "")), "")
+        ext = kw.get("defaultextension") or ".txt"
+        return str(self._cab.root / "Output" / ("saved" + ext))
+
+    def askdirectory(self, **kw):
+        self._sink("askdirectory", str(kw.get("title", "")), "")
+        # Browsing to the folder a field already holds, as a person checking
+        # a path does; a fresh pick lands in a scratch folder.
+        initial = str(kw.get("initialdir") or "")
+        if initial and Path(initial).is_dir() and self._cab.root in Path(initial).parents:
+            return initial
+        return str(self._cab.root / "Staging")
+
+
+def _walk(widget):
+    yield widget
+    for child in widget.winfo_children():
+        yield from _walk(child)
+
+
+def _label(widget) -> str:
+    try:
+        text = str(widget.cget("text")).strip()
+    except Exception:
+        text = ""
+    return " ".join(text.split()) or "<{}>".format(str(widget).rsplit(".", 1)[-1])
+
+
+def _section(widget) -> str:
+    """Text of the nearest labelled frame around *widget*, to tell apart
+    buttons that share a label on one page (several Browse / Refresh)."""
+    w = widget.master
+    while w is not None:
+        try:
+            if w.winfo_class() in ("TLabelframe", "Labelframe"):
+                text = " ".join(str(w.cget("text")).split())
+                if text:
+                    return text
+        except Exception:
+            pass
+        w = w.master
+    return ""
+
+
+def window_layout(win) -> Window:
+    """Which of a window's buttons are not fully visible inside it."""
+    win.update_idletasks()
+    win.update()
+    wx, wy = win.winfo_rootx(), win.winfo_rooty()
+    ww, wh = win.winfo_width(), win.winfo_height()
+    buttons, clipped = [], []
+    for w in _walk(win):
+        if w.winfo_class() not in BUTTON_CLASSES or not w.winfo_ismapped():
+            continue
+        label = _label(w)
+        buttons.append(label)
+        x, y = w.winfo_rootx() - wx, w.winfo_rooty() - wy
+        if x < 0 or y < 0 or x + w.winfo_width() > ww or y + w.winfo_height() > wh:
+            clipped.append(label)
+    try:
+        title = win.title()
+    except Exception:
+        title = ""
+    return Window(title=title, width=ww, height=wh, buttons=buttons, clipped=clipped)
+
+
+class GuiDriver:
+    def __init__(self, cab: Cabinet, size: str = "1600x1000", scale: Optional[float] = None):
+        import tkinter as tk
+        from tkinter import scrolledtext, ttk
+
+        from spindoctor import gui
+
+        self.cab = cab
+        self.captured = cab.root.parent / "captured"
+        self.tk = tk
+        self.current: Optional[Press] = None
+        self._depth = 0
+        driver = self
+
+        class RecordingGUI(gui._SpinDoctorGUI):
+            def _run_cli(self, binary, args, on_complete=None):
+                press = driver.current
+                if press is not None:
+                    press.commands.append((binary, [driver._capture(str(a)) for a in args]))
+                if on_complete is not None and driver._depth < 5:
+                    driver._depth += 1
+                    try:
+                        on_complete(0)
+                    finally:
+                        driver._depth -= 1
+                return True
+
+            def _flash_validation(self, text):
+                if driver.current is not None:
+                    driver.current.validations.append(str(text))
+
+            def _report_action_error(self, argv_str, summary, detail=""):
+                if driver.current is not None:
+                    driver.current.errors.append("{}: {}".format(summary, detail).strip())
+
+            def _run_background(self, work, on_done, on_error):
+                try:
+                    result = work()
+                except Exception as exc:  # noqa: BLE001
+                    on_error(exc)
+                else:
+                    on_done(result)
+
+            def _start_update_check(self):
+                return None
+
+            def _on_close(self, *a, **k):
+                if driver.current is not None:
+                    driver.current.dialogs.append(("close", "", ""))
+
+        self._patches = [
+            mock.patch("spindoctor.autostart.task_exists", return_value=False),
+            mock.patch.object(webbrowser, "open", side_effect=self._opened),
+            mock.patch.object(tk.Misc, "wait_window", self._wait_window),
+            mock.patch.object(tk.Misc, "grab_set", lambda *a, **k: None),
+        ]
+        if sys.platform == "win32":
+            self._patches.append(mock.patch.object(os, "startfile", side_effect=self._opened, create=True))
+        for p in self._patches:
+            p.start()
+        self.app = RecordingGUI(tk, ttk, _Filedialog(cab, self._dialog), _Messagebox(self._dialog), scrolledtext)
+        self.root = self.app.root
+        self._stub_native_dialogs()
+        self.root.geometry(size)
+        if scale is not None and hasattr(self.app, "_apply_ui_scale"):
+            self.app._apply_ui_scale(scale)
+        self.app._build_all_pages()
+        self.root.update()
+
+    def close(self):
+        try:
+            self.root.destroy()
+        finally:
+            for p in reversed(self._patches):
+                p.stop()
+
+    def _stub_native_dialogs(self):
+        """Replace Tk's native dialogs, which block until a person answers.
+
+        Code that bypasses the injected messagebox / filedialog (a module-level
+        ``filedialog`` import, ``tk_chooseColor`` through ``tk.call``) still lands
+        here, so no press can hang the run.
+        """
+        answers = {
+            "tk_chooseColor": lambda: "#ff8800",
+            "tk_getOpenFile": lambda: str(self.cab.sample_file("png")),
+            "tk_getSaveFile": lambda: str(self.cab.root / "Output" / "saved.txt"),
+            "tk_chooseDirectory": lambda: str(self.cab.root / "Staging"),
+            "tk_messageBox": lambda: "yes",
+        }
+
+        def make(name):
+            def native(*args):
+                self._dialog(name, " ".join(map(str, args)), "")
+                return answers[name]()
+            return native
+
+        tcl = self.root.tk
+        for name in answers:
+            tcl.createcommand("sd_" + name, make(name))
+            tcl.eval("rename ::{0} ::sd_orig_{0}".format(name) if tcl.eval("info commands ::{}".format(name)) else "")
+            tcl.eval("proc ::{0} args {{ return [sd_{0} {{*}}$args] }}".format(name))
+
+    # -- recorders ---------------------------------------------------------
+    def _capture(self, arg: str) -> str:
+        """Keep a temporary file the GUI hands a command (an order file),
+        which the GUI deletes once the run ends: the recorder ends runs at
+        once, so the file must outlive the press for the command to run."""
+        try:
+            path = Path(arg)
+            if (len(arg) < 260 and path.is_absolute() and path.is_file()
+                    and self.cab.root not in path.parents):
+                import shutil
+                self.captured.mkdir(parents=True, exist_ok=True)
+                dest = self.captured / path.name
+                shutil.copyfile(str(path), str(dest))
+                return str(dest)
+        except (OSError, ValueError):
+            pass
+        return arg
+
+    def _dialog(self, kind, title, message):
+        if self.current is not None:
+            self.current.dialogs.append((kind, title, message))
+
+    def _opened(self, target, *a, **k):
+        if self.current is not None:
+            self.current.opened.append(str(target))
+        return True
+
+    def _wait_window(self, widget=None, *a, **k):
+        win = widget if widget is not None else None
+        if win is None:
+            return
+        try:
+            win = win.winfo_toplevel()
+            if self.current is not None:
+                self.current.windows.append(window_layout(win))
+            win.destroy()
+        except self.tk.TclError:
+            pass
+
+    # -- state -------------------------------------------------------------
+    def select_system(self, system: str):
+        self.app._current_system_var.set(system)
+        self.app._push_current_system()
+        self.root.update()
+
+    def _pick_rows(self, container):
+        for w in _walk(container):
+            if w.winfo_class() == "Treeview":
+                rows = w.get_children()
+                if rows and not w.selection():
+                    w.selection_set(rows[0])
+
+    def _toplevels(self):
+        return [w for w in self.root.winfo_children() if isinstance(w, self.tk.Toplevel)]
+
+    def buttons(self) -> List[Tuple[str, object]]:
+        """(page, widget) for every button; pages first, then the window chrome."""
+        found, seen = [], set()
+        for name in self.app._tab_base_names:
+            self.app._select_page(name)
+            self.root.update()
+            page = self.root.nametowidget(self.app._nb.select())
+            for w in _walk(page):
+                if w.winfo_class() in BUTTON_CLASSES:
+                    found.append((name, w))
+                    seen.add(str(w))
+        for w in _walk(self.root):
+            if w.winfo_class() in BUTTON_CLASSES and str(w) not in seen and not isinstance(
+                    w.winfo_toplevel(), self.tk.Toplevel):
+                found.append(("Window", w))
+        return found
+
+    def press(self, page: str, widget, system: Optional[str] = None) -> Press:
+        press = Press(page=page, label=_label(widget), widget=str(widget), section=_section(widget))
+        if press.label in _SKIP_LABELS:
+            press.dialogs.append(("skipped", "", "ends the app"))
+            return press
+        if page != "Window":
+            self.app._select_page(page)
+        if system:
+            self.select_system(system)
+        self._pick_rows(self.root)
+        before = set(map(str, self._toplevels()))
+        self.current = press
+        try:
+            widget.invoke()
+            self.root.update()
+        except Exception:  # noqa: BLE001
+            press.exception = traceback.format_exc(limit=6)
+        finally:
+            for win in self._toplevels():
+                if str(win) not in before:
+                    try:
+                        press.windows.append(window_layout(win))
+                        win.destroy()
+                    except self.tk.TclError:
+                        pass
+            self.current = None
+        return press
+
+    def press_all(self, system: Optional[str] = None, progress=None) -> List[Press]:
+        results = []
+        for page, widget in self.buttons():
+            if progress is not None:
+                progress("{} / {}".format(page, _label(widget)))
+            try:
+                exists = bool(widget.winfo_exists())
+            except self.tk.TclError:
+                exists = False
+            if exists:
+                results.append(self.press(page, widget, system))
+        return results

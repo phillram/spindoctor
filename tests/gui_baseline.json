@@ -1,0 +1,5008 @@
+{
+ "buttons": {
+  "Backup & Restore / Backup folder and components / Browse": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Backup & Restore / Backup folder and components / Config snapshot": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Backup & Restore / Backup folder and components / Everything": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Backup & Restore / Create a backup / Create backup": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor backup create --target \"<CAB>/Backups\" --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor backup create --target \"<CAB>/Backups\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Backup & Restore / Create a backup / List backups under target": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor backup list --target \"<CAB>/Backups\""
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor backup list --target \"<CAB>/Backups\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Backup & Restore / Restore from a backup / Browse": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Backup & Restore / Restore from a backup / Compare to live": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor diff \"<CAB>/Staging\""
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor diff \"<CAB>/Staging\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Backup & Restore / Restore from a backup / Restore backup": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor backup restore --backup \"<CAB>/Staging\" --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor backup restore --backup \"<CAB>/Staging\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Backup & Restore / Restore from a backup / Scan": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "No SpinDoctor backups in <CAB>/Backups."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "No SpinDoctor backups in <CAB>/Backups."
+   }
+  },
+  "Backup & Restore / Restore from a backup / Show backup info": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor backup info --backup \"<CAB>/Staging\""
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor backup info --backup \"<CAB>/Staging\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Console / Run": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor --help"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor --help"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Custom Wheels / Add to the HyperSpin main menu / Add wheels to Main Menu": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor mainmenu add Favorites --apply"
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor mainmenu add \"Recently Played\" --apply"
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor mainmenu add \"Most Played\" --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor mainmenu add Favorites"
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor mainmenu add \"Recently Played\""
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor mainmenu add \"Most Played\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Custom Wheels / Auto-refresh on cabinet startup / Disable auto-run": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Custom Wheels / Auto-refresh on cabinet startup / Enable auto-run": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Custom Wheels / Idle Tour settings / Load current settings": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Custom Wheels / Idle Tour settings / Save settings": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Install Idle Tour first (tick it, then Install Tools-menu helpers): that writes its settings file."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Install Idle Tour first (tick it, then Install Tools-menu helpers): that writes its settings file."
+   }
+  },
+  "Custom Wheels / Import HyperSpin favorites (optional) / Sync favorites from HyperSpin": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor fav sync"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor fav sync"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Custom Wheels / Install for HyperHQ → Tools menu / Browse": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Custom Wheels / Install for HyperHQ → Tools menu / Install Tools-menu helpers": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Tick at least one helper before clicking Install Tools-menu helpers."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Tick at least one helper before clicking Install Tools-menu helpers."
+   }
+  },
+  "Custom Wheels / Install into an existing wheel system / Install into wheel": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Tick at least one helper before clicking Install into wheel."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Tick at least one helper before clicking Install into wheel."
+   }
+  },
+  "Custom Wheels / Install into an existing wheel system / Uninstall from wheel": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Tick at least one helper before clicking Uninstall from wheel."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Tick at least one helper before clicking Uninstall from wheel."
+   }
+  },
+  "Custom Wheels / Manage favorites / Add": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor fav add \"Nintendo Entertainment System\" \"Orbit Runner (USA)\" --wheel own"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor fav add \"Nintendo Entertainment System\" \"Orbit Runner (USA)\" --wheel own"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Custom Wheels / Manage favorites / List": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor fav list"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor fav list"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Custom Wheels / Manage favorites / Remove": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor fav remove \"Nintendo Entertainment System\" \"Orbit Runner (USA)\" --wheel both"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor fav remove \"Nintendo Entertainment System\" \"Orbit Runner (USA)\" --wheel both"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Custom Wheels / Manage favorites / ↻": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Custom Wheels / Refresh custom wheels / Refresh selected": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor-fav rebuild --apply"
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor-recent rebuild --apply"
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor-stats build-wheel --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor-fav rebuild"
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor-recent rebuild"
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor-stats build-wheel"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Custom Wheels / Reset wheel data (scrub) / Browse": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Custom Wheels / Reset wheel data (scrub) / Scrub": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor scrub --backup-dir \"<CAB>/Backups\" --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor scrub --backup-dir \"<CAB>/Backups\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Custom Wheels / Restore from scrub backup / Browse": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Custom Wheels / Restore from scrub backup / Restore": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor scrub-restore \"<CAB>/Backups\" --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor scrub-restore \"<CAB>/Backups\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / Audit a system / Audit all systems": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor audit --all --report \"<CAB>/Output/saved.csv\""
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor audit --all"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / Audit a system / Audit selected system": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor audit --system \"Nintendo Entertainment System\" --report \"<CAB>/Output/saved.csv\""
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor audit --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / Audit a system / Browse": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Diagnostics / Audit a system / Open Media folder": {
+   "apply": {
+    "outcome": "opened"
+   },
+   "dry": {
+    "outcome": "opened"
+   }
+  },
+  "Diagnostics / Audit a system / Open ROMs folder": {
+   "apply": {
+    "outcome": "opened"
+   },
+   "dry": {
+    "outcome": "opened"
+   }
+  },
+  "Diagnostics / Cabinet health check / Check installed tools": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor tools-audit"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor tools-audit"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / Cabinet health check / Preflight check": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor doctor"
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor tools-audit"
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor audit --all"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor doctor"
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor tools-audit"
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor audit --all"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / Cabinet health check / Run health check": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor doctor"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor doctor"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / Library-wide scans / Check archive extensions": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor check-archive-ext --all"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor check-archive-ext --all"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / Library-wide scans / Check disc-set consistency": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor check-discs --all"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor check-discs --all"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / Library-wide scans / Find cross-system dupes": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor find-dupes --all --cross-systems"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor find-dupes --all --cross-systems"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / Library-wide scans / Find duplicate ROMs": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor find-dupes --all"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor find-dupes --all"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / Library-wide scans / Find misplaced ROMs": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor find-misplaced --all"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor find-misplaced --all"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / Library-wide scans / Find orphan media": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor find-orphan-media --all"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor find-orphan-media --all"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / Library-wide scans / Generate report": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor report --all"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor report --all"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / Library-wide scans / Lint config + databases": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor lint"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor lint"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / Library-wide scans / Preview HyperSpin XML": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor preview --all --output-dir \"<CAB>/Output\" --open"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor preview --all --output-dir \"<CAB>/Output\" --open"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / Library-wide scans / Stats — playtime overview": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor stats"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor stats"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / Search and verify / Browse": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Diagnostics / Search and verify / Inspect": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor inspect --system \"Nintendo Entertainment System\" --all"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor inspect --system \"Nintendo Entertainment System\" --all"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / Search and verify / Search": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Type something to search for first."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Type something to search for first."
+   }
+  },
+  "Diagnostics / Search and verify / Verify": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor verify --system \"Nintendo Entertainment System\" --dat \"<CAB>/DATs/MAME.dat\""
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor verify --system \"Nintendo Entertainment System\" --dat \"<CAB>/DATs/MAME.dat\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / Search and verify / ↻": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Games / Add new PC games / Scan and add new games": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor add-pc-system \"Nintendo Entertainment System\" --no-menu --no-system-media --no-game-media --no-interactive --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor add-pc-system \"Nintendo Entertainment System\" --no-menu --no-system-media --no-game-media --no-interactive"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Games / Fix a game that launches the wrong program / Apply fix": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Select a system and game first."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Select a system and game first."
+   }
+  },
+  "Games / Fix a game that launches the wrong program / Browse": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Games / Fix a game that launches the wrong program / ↻": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Games / Manage the game wheel / Go": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Games / Manage the game wheel / Move down": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Games / Manage the game wheel / Move up": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Games / Manage the game wheel / Remove game": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor game remove --system \"Nintendo Entertainment System\" \"Orbit Runner (USA)\" --apply --verbose"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Games / Manage the game wheel / Save order": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor game save-order --system \"Nintendo Entertainment System\" --order-file <CAPTURE>/<TMP>.txt --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Games / Manage the game wheel / Sort A→Z (by ROM name)": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Games / Manage the game wheel / Sort A→Z (by title)": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Games / Manage the game wheel / ↻": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Games / Rename or clone a game / Clone game": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Pick a system, select a game, and fill in New name."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick a system, select a game, and fill in New name."
+   }
+  },
+  "Games / Rename or clone a game / Rename game": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Pick a system, select a game, and fill in New name."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick a system, select a game, and fill in New name."
+   }
+  },
+  "Games / Rename or clone a game / ↻": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Generate Media / 1. What is missing / Show what's missing": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media list --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media list --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 2. Wheel pictures / Bottom": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Generate Media / 2. Wheel pictures / Glow color": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Generate Media / 2. Wheel pictures / Make wheel pictures": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media wheel-pictures --system \"Nintendo Entertainment System\" --style chrome --colors #ff8800,#ff8800,#ff8800 --apply"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 2. Wheel pictures / Middle": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Generate Media / 2. Wheel pictures / Show wheel pictures": {
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media wheel-pictures --system \"Nintendo Entertainment System\" --style chrome --colors #ff8800,#ff8800,#ff8800"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 2. Wheel pictures / Top": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Generate Media / 3. Videos and screenshots, recorded from the games / Browse…": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Generate Media / 3. Videos and screenshots, recorded from the games / Carry on last recording": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media record --resume --yes --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media record --resume"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 3. Videos and screenshots, recorded from the games / Make Main Menu video": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media menu-video --system \"Nintendo Entertainment System\" --apply"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 3. Videos and screenshots, recorded from the games / Record games": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media record --system \"Nintendo Entertainment System\" --count 5 --seconds 35 --wait 20 --settle 40 --minutes 30 --keys-file \"<CAB>/Lists/record keys.txt\" --crop auto --yes --apply"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 3. Videos and screenshots, recorded from the games / Show Main Menu video clips": {
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media menu-video --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 3. Videos and screenshots, recorded from the games / Show games to record": {
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media record --system \"Nintendo Entertainment System\" --count 5 --seconds 35 --wait 20 --settle 40 --minutes 30 --keys-file \"<CAB>/Lists/record keys.txt\" --crop auto"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 3. Videos and screenshots, recorded from the games / Stop after this game": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Nothing is launching games: no test run or recording is going."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Nothing is launching games: no test run or recording is going."
+   }
+  },
+  "Generate Media / 4. Placeholders for games with no video and no picture / Make placeholders": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor generate-media placeholders --system \"Nintendo Entertainment System\" --kind clip --background blue --apply"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 4. Placeholders for games with no video and no picture / New \"No Video\" clip for every wheel": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor generate-media placeholders --no-video-clip --background blue --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media placeholders --no-video-clip --background blue"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 4. Placeholders for games with no video and no picture / Remove placeholders": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media remove --system \"Nintendo Entertainment System\" --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media remove --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 4. Placeholders for games with no video and no picture / Show placeholders": {
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media placeholders --system \"Nintendo Entertainment System\" --kind clip --background blue"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 5. Launch screens (RocketLauncher) / Folder…": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Generate Media / 5. Launch screens (RocketLauncher) / Make launch screens": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media launch-screens --system \"Nintendo Entertainment System\" --picture \"<CAB>/Staging\" --apply"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 5. Launch screens (RocketLauncher) / Picture…": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Generate Media / 5. Launch screens (RocketLauncher) / Show launch screens": {
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media launch-screens --system \"Nintendo Entertainment System\" --picture \"<CAB>/Staging\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 6. Put it in / Look at it": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "No batch is waiting: make something first."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "No batch is waiting: make something first."
+   }
+  },
+  "Generate Media / 6. Put it in / Put in": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "No batch is waiting: make something first."
+   }
+  },
+  "Generate Media / 6. Put it in / Put in all waiting": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media put-in --all --apply"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 6. Put it in / Refresh": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Generate Media / 6. Put it in / Show all waiting": {
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media put-in --all"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 6. Put it in / Show what goes in": {
+   "dry": {
+    "outcome": "validation",
+    "validation": "No batch is waiting: make something first."
+   }
+  },
+  "Generate Media / 6. Put it in / Undo last": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media undo --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media undo"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 6. Put it in / Undo these games": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Pick one system in the sidebar and type the games to take out in Game names."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick one system in the sidebar and type the games to take out in Game names."
+   }
+  },
+  "History / Browse manifests / undo": {
+   "apply": {
+    "outcome": "window",
+    "windows": [
+     "SpinDoctor — Logs & Manifests"
+    ]
+   },
+   "dry": {
+    "outcome": "window",
+    "windows": [
+     "SpinDoctor — Logs & Manifests"
+    ]
+   }
+  },
+  "History / Clear in-memory log": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "History / Copy selected": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "History / Save selected": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Intro Video / Auto-run on Windows login / Disable auto-run": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor introvideo uninstall-autorun --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor introvideo uninstall-autorun"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Intro Video / Auto-run on Windows login / Enable auto-run": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor introvideo install-autorun --delay-minutes 1 --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor introvideo install-autorun --delay-minutes 1"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Intro Video / Console start-up logos / All off": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "No emulator here can turn its start-up logo on and off."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "No emulator here can turn its start-up logo on and off."
+   }
+  },
+  "Intro Video / Console start-up logos / All on": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "No emulator here can turn its start-up logo on and off."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "No emulator here can turn its start-up logo on and off."
+   }
+  },
+  "Intro Video / Console start-up logos / Turn off selected": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Pick one or more emulators in the list first."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick one or more emulators in the list first."
+   }
+  },
+  "Intro Video / Console start-up logos / Turn on selected": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Pick one or more emulators in the list first."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick one or more emulators in the list first."
+   }
+  },
+  "Intro Video / Console start-up logos / ↻ Refresh": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Intro Video / Videos / Add video(s)": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor introvideo add \"<CAB>/Intros/Intro One.mp4\" --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor introvideo add \"<CAB>/Intros/Intro One.mp4\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Intro Video / Videos / Convert unplayable": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor introvideo convert --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor introvideo convert"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Intro Video / Videos / Remove selected": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor introvideo remove \"Intro One.mp4\" --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor introvideo remove \"Intro One.mp4\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Intro Video / Videos / Restore selected": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor introvideo restore \"Intro One.mp4\" --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor introvideo restore \"Intro One.mp4\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Intro Video / Videos / Swap now": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor introvideo swap --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor introvideo swap"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Intro Video / Videos / ↻ Refresh": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "LEDBlinky / Back up and restore LEDBlinky files / Browse": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "LEDBlinky / Back up and restore LEDBlinky files / Browse #2": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "LEDBlinky / Back up and restore LEDBlinky files / Create backup": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor backup create --target \"<CAB>/Backups\" --include ledblinky --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor backup create --target \"<CAB>/Backups\" --include ledblinky"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "LEDBlinky / Back up and restore LEDBlinky files / Restore backup": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor backup restore --backup \"<CAB>/Backups\" --include ledblinky --overwrite --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor backup restore --backup \"<CAB>/Backups\" --include ledblinky --overwrite"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "LEDBlinky / Brightness / Scale brightness": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky colors brightness --scale 100 --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky colors brightness --scale 100"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "LEDBlinky / Color definitions (Color-RGB.ini) / Add new color": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "LEDBlinky / Color definitions (Color-RGB.ini) / Refresh list": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "LEDBlinky / Color definitions (Color-RGB.ini) / Update and rename": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Click a color row in the list, then edit its name or value."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Click a color row in the list, then edit its name or value."
+   }
+  },
+  "LEDBlinky / Fill default colors (any console) / Fill default colors": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky fill-defaults --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky fill-defaults"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "LEDBlinky / Fill default colors (any console) / Refresh colors": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "LEDBlinky / In-game admin buttons (Exit / Pause / Select) / Apply in-game admin buttons": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Pick a color/off for a button, or tick one of the optional 'turn off' boxes."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick a color/off for a button, or tick one of the optional 'turn off' boxes."
+   }
+  },
+  "LEDBlinky / In-game admin buttons (Exit / Pause / Select) / Refresh consoles / colors": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "LEDBlinky / LED animations (.lwax) / Generate fade": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor ledblinky lwax fade --color FF0000 --color 00FF00 --color 0000FF --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor ledblinky lwax fade --color FF0000 --color 00FF00 --color 0000FF"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "LEDBlinky / LED animations (.lwax) / Generate pattern library": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky lwax batch --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor ledblinky lwax batch"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "LEDBlinky / MAME controls and colors / Audit wheel coverage": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky audit"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky audit"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "LEDBlinky / MAME controls and colors / Generate controls and colors": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky generate --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky generate"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "LEDBlinky / MAME controls and colors / Inspect": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Enter a ROM name to inspect."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Enter a ROM name to inspect."
+   }
+  },
+  "LEDBlinky / MAME controls and colors / Normalize Colors.ini": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky colors normalize --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky colors normalize"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "LEDBlinky / MAME controls and colors / Prune unused entries": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky prune --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky prune"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "LEDBlinky / MAME controls and colors / Run full MAME setup": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky setup --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky setup"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "LEDBlinky / MAME controls and colors / Sync player colors": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky colors sync-players --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky colors sync-players"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "LEDBlinky / One color for a wheel or game / Make them one color": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky colors unify --color White --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky colors unify --color White"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "LEDBlinky / Overlay hook fix (one-time setup) / Check overlay hooks": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor ledblinky check"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor ledblinky check"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "LEDBlinky / Overlay hook fix (one-time setup) / Fix overlay hooks": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor ledblinky fix --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor ledblinky fix"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "LEDBlinky / Randomize colors / Randomize colors": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky colors randomize --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky colors randomize"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "LEDBlinky / Settings.ini (one-time setup) / Patch Settings.ini": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor ledblinky patch-settings --game-lwa \"\" --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor ledblinky patch-settings --game-lwa \"\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "LEDBlinky / Settings.ini (one-time setup) / Refresh list": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Lightgun / Configure one system / Configure system": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor lightgun configure --system \"Nintendo Entertainment System\" --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor lightgun configure --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Lightgun / Detect and audit / Audit wiring": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor lightgun audit"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor lightgun audit"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Lightgun / Detect and audit / Detect installed gear": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor lightgun detect --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor lightgun detect"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Maintenance / Cache cleanup / Check cache status": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor cleanup audit"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor cleanup audit"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Maintenance / Cache cleanup / Clean up caches": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor cleanup run --include metadata-cache,match-cache,media-pick-cache,pc-titles-cache,listxml-cache,preview-temp,partial-downloads,audit-exports --older-than 30 --apply --yes"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor cleanup run --include metadata-cache,match-cache,media-pick-cache,pc-titles-cache,listxml-cache,preview-temp,partial-downloads,audit-exports --older-than 30"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Maintenance / Cache cleanup / Reset to defaults": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Maintenance / Ignore list / Add to ignore": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor ignore add \"Orbit Runner (USA)\" --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor ignore add \"Orbit Runner (USA)\" --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Maintenance / Ignore list / List entries": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor ignore list --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor ignore list --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Maintenance / Ignore list / Remove from ignore": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor ignore remove \"Orbit Runner (USA)\" --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor ignore remove \"Orbit Runner (USA)\" --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Maintenance / Ignore list / View / un-ignore": {
+   "apply": {
+    "outcome": "window",
+    "windows": [
+     "SpinDoctor — Ignore list viewer"
+    ]
+   },
+   "dry": {
+    "outcome": "window",
+    "windows": [
+     "SpinDoctor — Ignore list viewer"
+    ]
+   }
+  },
+  "Maintenance / Ignore list / ↻": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Maintenance / Metadata-match cache / Clear cache": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor match clear --yes --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor match clear --yes --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Maintenance / Metadata-match cache / List cached matches": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor match list --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor match list --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Maintenance / Remove duplicate region and revision variants / Archive or delete duplicates": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor curate --system \"Nintendo Entertainment System\" --prefer-revision latest --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor curate --system \"Nintendo Entertainment System\" --prefer-revision latest"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Maintenance / Remove duplicate region and revision variants / List manifests": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor curate --list-manifests"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor curate --list-manifests"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Maintenance / Remove duplicate region and revision variants / Preview (interactive)": {
+   "apply": {
+    "outcome": "window",
+    "windows": [
+     "Curate preview — Nintendo Entertainment System"
+    ]
+   },
+   "dry": {
+    "outcome": "window",
+    "windows": [
+     "Curate preview — Nintendo Entertainment System"
+    ]
+   }
+  },
+  "Maintenance / Remove duplicate region and revision variants / Undo most recent curate": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor curate --undo"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor curate --undo"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Metadata & Media / Add one local media file / Add media file": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor media-add --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --type wheel --file \"<CAB>/HyperSpin/Media/MAME/Images/Wheel/pacman.png\" --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor media-add --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --type wheel --file \"<CAB>/HyperSpin/Media/MAME/Images/Wheel/pacman.png\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Metadata & Media / Add one local media file / Browse": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Metadata & Media / Add one local media file / ↻": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Metadata & Media / Batch edit metadata / Run bulk edit": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Provide at least one of: filter clause, set clause, or report path."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Provide at least one of: filter clause, set clause, or report path."
+   }
+  },
+  "Metadata & Media / Fetch media / Download media files": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor fetch-media --system \"Nintendo Entertainment System\" --types wheel,background --source both --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor fetch-media --system \"Nintendo Entertainment System\" --types wheel,background --source both"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Metadata & Media / Fetch metadata / Download for selected systems": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "No subset picked — click 'Pick subset' first, then try again."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "No subset picked — click 'Pick subset' first, then try again."
+   }
+  },
+  "Metadata & Media / Fetch metadata / Download game info": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor fetch-meta --system \"Nintendo Entertainment System\" --auto-best --source both --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor fetch-meta --system \"Nintendo Entertainment System\" --auto-best --source both"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Metadata & Media / Fill theme zips / Fill console default theme": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor theme-fill --default --system \"Nintendo Entertainment System\" --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor theme-fill --default --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Metadata & Media / Fill theme zips / Fill missing game themes": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor theme-fill --system \"Nintendo Entertainment System\" --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor theme-fill --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Metadata & Media / Full metadata refresh / Run full metadata refresh": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor fetch-meta --system \"Nintendo Entertainment System\" --auto-best --source both --apply"
+     },
+     {
+      "exit": 1,
+      "run": "spindoctor fetch-media --system \"Nintendo Entertainment System\" --types wheel,background --source both --apply"
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor update-db --system \"Nintendo Entertainment System\" --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor fetch-meta --system \"Nintendo Entertainment System\" --auto-best --source both"
+     },
+     {
+      "exit": 1,
+      "run": "spindoctor fetch-media --system \"Nintendo Entertainment System\" --types wheel,background --source both"
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor update-db --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Metadata & Media / Per-game & override (Optional) / Apply selected": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Pick a System above and select a Game in the optional override box — a per-game override needs to know exactly which game."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick a System above and select a Game in the optional override box — a per-game override needs to know exactly which game."
+   }
+  },
+  "Metadata & Media / Per-game & override (Optional) / Clear override": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Pick a System above and select a Game in the optional override box — a per-game override needs to know exactly which game."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick a System above and select a Game in the optional override box — a per-game override needs to know exactly which game."
+   }
+  },
+  "Metadata & Media / Per-game & override (Optional) / Find": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Pick a System above and select a Game in the optional override box — a per-game override needs to know exactly which game."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick a System above and select a Game in the optional override box — a per-game override needs to know exactly which game."
+   }
+  },
+  "Metadata & Media / Per-game & override (Optional) / Load current override": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Pick a System above and select a Game in the optional override box — a per-game override needs to know exactly which game."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick a System above and select a Game in the optional override box — a per-game override needs to know exactly which game."
+   }
+  },
+  "Metadata & Media / Per-game & override (Optional) / Save override": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Pick a System above and select a Game in the optional override box — a per-game override needs to know exactly which game."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick a System above and select a Game in the optional override box — a per-game override needs to know exactly which game."
+   }
+  },
+  "Metadata & Media / Per-game & override (Optional) / Scan": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Pick a System above and select a Game in the optional override box — a per-game override needs to know exactly which game."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick a System above and select a Game in the optional override box — a per-game override needs to know exactly which game."
+   }
+  },
+  "Metadata & Media / Per-game & override (Optional) / Store page": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Metadata & Media / Per-game & override (Optional) / View": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Metadata & Media / Per-game & override (Optional) / View #2": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Metadata & Media / Per-game & override (Optional) / View #3": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Metadata & Media / Per-game & override (Optional) / View #4": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Metadata & Media / Per-game & override (Optional) / View #5": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Metadata & Media / Per-game & override (Optional) / ✕": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Metadata & Media / Pick subset": {
+   "apply": {
+    "outcome": "window",
+    "windows": [
+     "Pick systems for fetch-meta"
+    ]
+   },
+   "dry": {
+    "outcome": "window",
+    "windows": [
+     "Pick systems for fetch-meta"
+    ]
+   }
+  },
+  "Metadata & Media / Scan a local media folder / Browse": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Metadata & Media / Scan a local media folder / Import local media": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor media-scan \"<CAB>/Staging\" --system \"Nintendo Entertainment System\" --apply --action copy"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor media-scan \"<CAB>/Staging\" --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Metadata & Media / Sync database to ROMs / Restore DB backup": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Metadata & Media / Sync database to ROMs / Restore RL INI backup": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Metadata & Media / Sync database to ROMs / Sync database to ROMs": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor update-db --system \"Nintendo Entertainment System\" --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor update-db --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Metadata & Media / Sync database to ROMs / Update RocketLauncher INIs": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-config --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-config"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Migration / Step 1 — Current configuration / Show current paths": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor config show"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor config show"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Migration / Step 2 — Backup before migrating / Open Backup & Restore": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Migration / Step 3 — Migration settings / Browse": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Migration / Step 3 — Migration settings / Clear": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Migration / Step 3 — Migration settings / Select all": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Migration / Step 3 — Migration settings / Start migration": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor migrate --target \"<CAB>/Staging\" --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor migrate --target \"<CAB>/Staging\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Migration / Step 4 — Undo a previous migration / List manifests": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor migrate --list-manifests"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor migrate --list-manifests"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Migration / Step 4 — Undo a previous migration / Refresh": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Migration / Step 4 — Undo a previous migration / Undo": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor migrate --undo latest"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor migrate --undo latest"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Migration / Step 5 — Update RocketLauncher after migration / Update RocketLauncher INIs": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-config --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-config"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Migration / Step 6 — Re-prefix game paths after a drive change / Apply": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor repath-system \"Nintendo Entertainment System\" --rom-path \"<CAB>/Staging\" --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor repath-system \"Nintendo Entertainment System\" --rom-path \"<CAB>/Staging\" --apply"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Migration / Step 6 — Re-prefix game paths after a drive change / Browse": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Migration / Step 6 — Re-prefix game paths after a drive change / Preview": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor repath-system \"Nintendo Entertainment System\" --rom-path \"<CAB>/Staging\""
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor repath-system \"Nintendo Entertainment System\" --rom-path \"<CAB>/Staging\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Setup / Browse": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Setup / Browse #10": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Setup / Browse #11": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Setup / Browse #12": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Setup / Browse #2": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Setup / Browse #3": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Setup / Browse #4": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Setup / Browse #5": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Setup / Browse #6": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Setup / Browse #7": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Setup / Browse #8": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Setup / Browse #9": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Setup / Clear": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Setup / Clear #2": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Setup / Clear #3": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Setup / Clear #4": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Setup / Clear #5": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Setup / Hide": {
+   "apply": {
+    "outcome": "ui"
+   }
+  },
+  "Setup / Hide #2": {
+   "apply": {
+    "outcome": "ui"
+   }
+  },
+  "Setup / Hide #3": {
+   "apply": {
+    "outcome": "ui"
+   }
+  },
+  "Setup / Open": {
+   "apply": {
+    "outcome": "opened"
+   },
+   "dry": {
+    "outcome": "opened"
+   }
+  },
+  "Setup / Open #10": {
+   "apply": {
+    "outcome": "opened"
+   },
+   "dry": {
+    "outcome": "opened"
+   }
+  },
+  "Setup / Open #11": {
+   "apply": {
+    "outcome": "opened"
+   },
+   "dry": {
+    "outcome": "opened"
+   }
+  },
+  "Setup / Open #12": {
+   "apply": {
+    "outcome": "opened"
+   },
+   "dry": {
+    "outcome": "opened"
+   }
+  },
+  "Setup / Open #2": {
+   "apply": {
+    "outcome": "opened"
+   },
+   "dry": {
+    "outcome": "opened"
+   }
+  },
+  "Setup / Open #3": {
+   "apply": {
+    "outcome": "opened"
+   },
+   "dry": {
+    "outcome": "opened"
+   }
+  },
+  "Setup / Open #4": {
+   "apply": {
+    "outcome": "opened"
+   },
+   "dry": {
+    "outcome": "opened"
+   }
+  },
+  "Setup / Open #5": {
+   "apply": {
+    "outcome": "opened"
+   },
+   "dry": {
+    "outcome": "opened"
+   }
+  },
+  "Setup / Open #6": {
+   "apply": {
+    "outcome": "opened"
+   },
+   "dry": {
+    "outcome": "opened"
+   }
+  },
+  "Setup / Open #7": {
+   "apply": {
+    "outcome": "opened"
+   },
+   "dry": {
+    "outcome": "opened"
+   }
+  },
+  "Setup / Open #8": {
+   "apply": {
+    "outcome": "opened"
+   },
+   "dry": {
+    "outcome": "opened"
+   }
+  },
+  "Setup / Open #9": {
+   "apply": {
+    "outcome": "opened"
+   },
+   "dry": {
+    "outcome": "opened"
+   }
+  },
+  "Setup / Open config.json": {
+   "apply": {
+    "outcome": "opened"
+   },
+   "dry": {
+    "outcome": "opened"
+   }
+  },
+  "Setup / Open ~/.spindoctor": {
+   "apply": {
+    "outcome": "opened"
+   },
+   "dry": {
+    "outcome": "opened"
+   }
+  },
+  "Setup / Run first-run wizard": {
+   "apply": {
+    "outcome": "window",
+    "windows": [
+     "Welcome to SpinDoctor"
+    ]
+   },
+   "dry": {
+    "outcome": "window",
+    "windows": [
+     "Welcome to SpinDoctor"
+    ]
+   }
+  },
+  "Setup / Save configuration *": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Setup / Show": {
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Setup / Show #2": {
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Setup / Show #3": {
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Setup / Test credentials": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor config verify-credentials"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor config verify-credentials"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Systems / Add a new system / Add PC system": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Type a system name (e.g. 'Nintendo Entertainment System' or 'PC Games') first."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Type a system name (e.g. 'Nintendo Entertainment System' or 'PC Games') first."
+   }
+  },
+  "Systems / Add a new system / Add arcade system": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Type a system name (e.g. 'Nintendo Entertainment System' or 'PC Games') first."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Type a system name (e.g. 'Nintendo Entertainment System' or 'PC Games') first."
+   }
+  },
+  "Systems / Add or remove on main menu / Add to main menu": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor mainmenu add MAME --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor mainmenu add MAME"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Systems / Add or remove on main menu / Remove from main menu": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor mainmenu remove MAME --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor mainmenu remove MAME"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Systems / Inspect / List systems": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor systems"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor systems"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Systems / Inspect / Show config — system list": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor config system list"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor config system list"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Systems / Main menu order / Go": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Systems / Main menu order / Move down": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Systems / Main menu order / Move up": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Systems / Main menu order / Refresh": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Systems / Main menu order / Restore from backup": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Systems / Main menu order / Save order": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Systems / Main menu order / Toggle visible": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Systems / Organize a system / Build sort wheels": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor organize \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor organize \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Systems / Organize a system / Undo latest restructure": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor organize \"Nintendo Entertainment System\" --undo"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor organize \"Nintendo Entertainment System\" --undo"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Systems / Per-system overrides / Clear form": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Systems / Per-system overrides / Load current values": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Systems / Per-system overrides / Save override": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Nothing to save — fill in at least one field first (only the keys you provide get written)."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Nothing to save — fill in at least one field first (only the keys you provide get written)."
+   }
+  },
+  "Systems / Sort all systems / Sort": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor mainmenu sort alpha --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor mainmenu sort alpha"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Systems / Where wheels start / Refresh": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Systems / Where wheels start / Set all wheels": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor wheel-start --all --set first --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor wheel-start --all --set first"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Systems / Where wheels start / Set selected wheels": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor wheel-start -s MAME --set first --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor wheel-start -s MAME --set first"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Test games / Last run / Open report": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "No test runs yet."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "No test runs yet."
+   }
+  },
+  "Test games / Last run / Open run folder": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "No test runs yet."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "No test runs yet."
+   }
+  },
+  "Test games / Launch games": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor test --system \"Nintendo Entertainment System\" --per-system 3 --seconds 20 --cleanup report --apply"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Test games / Re-test failed": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor test --only-failed --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor test --only-failed"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Test games / Recover now": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor test --recover"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor test --recover"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Test games / Resume last run": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor test --resume --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor test --resume"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Test games / Show games": {
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor test --system \"Nintendo Entertainment System\" --per-system 3 --seconds 20 --cleanup report"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Test games / Stop after this game": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Nothing is launching games: no test run or recording is going."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Nothing is launching games: no test run or recording is going."
+   }
+  },
+  "Window / Apply changes: OFF": {
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Window / Apply changes: ON": {
+   "apply": {
+    "outcome": "ui"
+   }
+  },
+  "Window / Clear": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Window / Clear #2": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Window / Close": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Window / Copy": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Window / Find": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Window / Hide": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Window / Next": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Window / Prev": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Window / Show output": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Window / Stop": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Window / ↻": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Window / ✕": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  }
+ },
+ "crashes": {
+  "spindoctor audit --all --report \"<CAB>/Staging\"": "    _write_audit_csv(all_results, Path(report))\n    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Coding\\Python\\spindoctor\\spindoctor\\cli.py\", line 1272, in _write_audit_csv\n    with open(path, \"w\", newline=\"\", encoding=\"utf-8\") as f:\n         ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nPermissionError: [Errno 13] Permission denied: '<SANDBOX>/run0206/Arcade Cabinet\\\\Staging'",
+  "spindoctor introvideo install-autorun --apply": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: schtasks.exe /Create /TN SpinDoctor Intro Swap /TR wscript.exe //B \"<HOME>/.spindoctor/spindoctor-intro-swap.vbs\" /SC ONLOGON /RL LIMITED /F",
+  "spindoctor introvideo install-autorun --delay-minutes 1 --apply": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: schtasks.exe /Create /TN SpinDoctor Intro Swap /TR wscript.exe //B \"<HOME>/.spindoctor/spindoctor-intro-swap.vbs\" /SC ONLOGON /RL LIMITED /F /DELAY 0001:00",
+  "spindoctor introvideo uninstall-autorun": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: schtasks.exe /Query /TN SpinDoctor Intro Swap",
+  "spindoctor introvideo uninstall-autorun --apply": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: schtasks.exe /Query /TN SpinDoctor Intro Swap",
+  "spindoctor ledblinky audit": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
+  "spindoctor ledblinky audit --all-roms": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
+  "spindoctor ledblinky audit --report \"<CAB>/Staging\"": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
+  "spindoctor ledblinky audit --system MAME": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
+  "spindoctor ledblinky generate": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
+  "spindoctor ledblinky generate --all-roms --apply": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
+  "spindoctor ledblinky generate --apply": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
+  "spindoctor ledblinky generate --overwrite --apply": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
+  "spindoctor ledblinky generate --system MAME --apply": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
+  "spindoctor ledblinky inspect-rom \"Orbit Runner (USA)\"": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
+  "spindoctor ledblinky prune": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
+  "spindoctor ledblinky prune --apply": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
+  "spindoctor ledblinky prune --verbose": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
+  "spindoctor ledblinky setup": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
+  "spindoctor ledblinky setup --all-roms --apply": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
+  "spindoctor ledblinky setup --apply": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
+  "spindoctor ledblinky setup --apply --verbose": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
+  "spindoctor ledblinky setup --overwrite --apply": "  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\subprocess.py\", line 554, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SANDBOX>/_guard/sitecustomize.py\", line 18, in _init\n    raise PermissionError(\"[harness] program blocked: %s\" % (args if isinstance(args, str) else \" \".join(map(str, args)),))\nPermissionError: [harness] program blocked: <CAB>/Emulators/MAME/mame.exe -listxml",
+  "spindoctor report --all --format csv --output \"<CAB>/Staging\"": "    _write_audit_csv(all_results, Path(output))\n    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Coding\\Python\\spindoctor\\spindoctor\\cli.py\", line 1272, in _write_audit_csv\n    with open(path, \"w\", newline=\"\", encoding=\"utf-8\") as f:\n         ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nPermissionError: [Errno 13] Permission denied: '<SANDBOX>/run0190/Arcade Cabinet\\\\Staging'",
+  "spindoctor theme-scan --output \"<CAB>/Staging\"": "    with out_path.open(\"w\", newline=\"\", encoding=\"utf-8\") as fh:\n         ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\<USER>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\pathlib\\__init__.py\", line 776, in open\n    return io.open(self, mode, buffering, encoding, errors, newline)\n           ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nPermissionError: [Errno 13] Permission denied: '<SANDBOX>/run0402/Arcade Cabinet\\\\Staging'"
+ },
+ "environment": "ffmpeg=no",
+ "presets": {
+  "--help": {
+   "exit": 0,
+   "run": "spindoctor --help"
+  },
+  "--version": {
+   "exit": 0,
+   "run": "spindoctor --version"
+  },
+  "add-pc-system <SYSTEM> --no-interactive": {
+   "exit": 0,
+   "run": "spindoctor add-pc-system \"Nintendo Entertainment System\" --no-interactive"
+  },
+  "add-pc-system <SYSTEM> --no-interactive --apply": {
+   "exit": 0,
+   "run": "spindoctor add-pc-system \"Nintendo Entertainment System\" --no-interactive --apply"
+  },
+  "add-pc-system <SYSTEM> --no-interactive --no-game-media --apply": {
+   "exit": 0,
+   "run": "spindoctor add-pc-system \"Nintendo Entertainment System\" --no-interactive --no-game-media --apply"
+  },
+  "add-system <SYSTEM>": {
+   "exit": 1,
+   "run": "spindoctor add-system \"Nintendo Entertainment System\""
+  },
+  "add-system <SYSTEM> --apply": {
+   "exit": 1,
+   "run": "spindoctor add-system \"Nintendo Entertainment System\" --apply"
+  },
+  "add-system <SYSTEM> --no-game-media --apply": {
+   "exit": 0,
+   "run": "spindoctor add-system \"Nintendo Entertainment System\" --no-game-media --apply"
+  },
+  "audit --all": {
+   "exit": 0,
+   "run": "spindoctor audit --all"
+  },
+  "audit --all --detailed": {
+   "exit": 0,
+   "run": "spindoctor audit --all --detailed"
+  },
+  "audit --all --no-media": {
+   "exit": 0,
+   "run": "spindoctor audit --all --no-media"
+  },
+  "audit --all --report <PATH>": {
+   "exit": 1,
+   "run": "spindoctor audit --all --report \"<CAB>/Staging\""
+  },
+  "audit --system <SYSTEM>": {
+   "exit": 0,
+   "run": "spindoctor audit --system \"Nintendo Entertainment System\""
+  },
+  "audit --system <SYSTEM> --detailed": {
+   "exit": 0,
+   "run": "spindoctor audit --system \"Nintendo Entertainment System\" --detailed"
+  },
+  "backup create --target <PATH>": {
+   "exit": 0,
+   "run": "spindoctor backup create --target \"<CAB>/Staging\""
+  },
+  "backup create --target <PATH> --apply": {
+   "exit": 0,
+   "run": "spindoctor backup create --target \"<CAB>/Staging\" --apply"
+  },
+  "backup info --backup <PATH>": {
+   "exit": 1,
+   "run": "spindoctor backup info --backup \"<CAB>/Staging\""
+  },
+  "backup list --target <PATH>": {
+   "exit": 0,
+   "run": "spindoctor backup list --target \"<CAB>/Staging\""
+  },
+  "backup restore --backup <PATH> --apply": {
+   "exit": 1,
+   "run": "spindoctor backup restore --backup \"<CAB>/Staging\" --apply"
+  },
+  "batch-edit --system <SYSTEM> --filter \"name=*<QUERY>*\" --set genre=<GENRE> --apply": {
+   "exit": 0,
+   "run": "spindoctor batch-edit --system \"Nintendo Entertainment System\" --filter name=*Orbit* --set genre=Action --apply"
+  },
+  "batch-edit --system <SYSTEM> --list-manifests": {
+   "exit": 0,
+   "run": "spindoctor batch-edit --system \"Nintendo Entertainment System\" --list-manifests"
+  },
+  "batch-edit --system <SYSTEM> --set genre=<GENRE> --apply": {
+   "exit": 0,
+   "run": "spindoctor batch-edit --system \"Nintendo Entertainment System\" --set genre=Action --apply"
+  },
+  "batch-edit --system <SYSTEM> --undo <MANIFEST>": {
+   "exit": 2,
+   "run": "spindoctor batch-edit --system \"Nintendo Entertainment System\" --undo latest"
+  },
+  "boot-intros list": {
+   "exit": 0,
+   "run": "spindoctor boot-intros list"
+  },
+  "boot-intros off": {
+   "exit": 0,
+   "run": "spindoctor boot-intros off"
+  },
+  "boot-intros off --apply": {
+   "exit": 0,
+   "run": "spindoctor boot-intros off --apply"
+  },
+  "boot-intros off <NAME> --apply": {
+   "exit": 1,
+   "run": "spindoctor boot-intros off Example --apply"
+  },
+  "boot-intros on": {
+   "exit": 0,
+   "run": "spindoctor boot-intros on"
+  },
+  "boot-intros on --apply": {
+   "exit": 0,
+   "run": "spindoctor boot-intros on --apply"
+  },
+  "boot-intros on <NAME> --apply": {
+   "exit": 1,
+   "run": "spindoctor boot-intros on Example --apply"
+  },
+  "check-discs --all": {
+   "exit": 0,
+   "run": "spindoctor check-discs --all"
+  },
+  "check-discs --system <SYSTEM>": {
+   "exit": 0,
+   "run": "spindoctor check-discs --system \"Nintendo Entertainment System\""
+  },
+  "cleanup audit": {
+   "exit": 0,
+   "run": "spindoctor cleanup audit"
+  },
+  "cleanup categories": {
+   "exit": 0,
+   "run": "spindoctor cleanup categories"
+  },
+  "cleanup run": {
+   "exit": 2,
+   "run": "spindoctor cleanup run"
+  },
+  "cleanup run --include <CATEGORY> --apply --yes": {
+   "exit": 0,
+   "run": "spindoctor cleanup run --include metadata-cache --apply --yes"
+  },
+  "clone --list-manifests": {
+   "exit": 0,
+   "run": "spindoctor clone --list-manifests"
+  },
+  "clone --system <SYSTEM> --game <ROM> --to <NEW_ROM>": {
+   "exit": 0,
+   "run": "spindoctor clone --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --to \"Orbit Runner II (USA)\""
+  },
+  "clone --system <SYSTEM> --game <ROM> --to <NEW_ROM> --apply": {
+   "exit": 0,
+   "run": "spindoctor clone --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --to \"Orbit Runner II (USA)\" --apply"
+  },
+  "config set <KEY> <VALUE>": {
+   "exit": 0,
+   "run": "spindoctor config set output_dir \"<CAB>/Staging\""
+  },
+  "config set hyperspin_dir <PATH>": {
+   "exit": 0,
+   "run": "spindoctor config set hyperspin_dir \"<CAB>/Staging\""
+  },
+  "config set ledblinky_dir <PATH>": {
+   "exit": 0,
+   "run": "spindoctor config set ledblinky_dir \"<CAB>/Staging\""
+  },
+  "config set rocketlauncher_dir <PATH>": {
+   "exit": 0,
+   "run": "spindoctor config set rocketlauncher_dir \"<CAB>/Staging\""
+  },
+  "config set screenscraper_devid <VALUE>": {
+   "exit": 0,
+   "run": "spindoctor config set screenscraper_devid \"<CAB>/Staging\""
+  },
+  "config set screenscraper_devpassword <VALUE>": {
+   "exit": 0,
+   "run": "spindoctor config set screenscraper_devpassword \"<CAB>/Staging\""
+  },
+  "config show": {
+   "exit": 0,
+   "run": "spindoctor config show"
+  },
+  "config system list": {
+   "exit": 0,
+   "run": "spindoctor config system list"
+  },
+  "config system set <SYSTEM> --layout flat": {
+   "exit": 0,
+   "run": "spindoctor config system set \"Nintendo Entertainment System\" --layout flat"
+  },
+  "config verify-credentials": {
+   "exit": 0,
+   "run": "spindoctor config verify-credentials"
+  },
+  "curate --all": {
+   "exit": 0,
+   "run": "spindoctor curate --all"
+  },
+  "curate --all --action delete --apply --yes": {
+   "exit": 0,
+   "run": "spindoctor curate --all --action delete --apply --yes"
+  },
+  "curate --all --apply": {
+   "exit": 0,
+   "run": "spindoctor curate --all --apply"
+  },
+  "curate --all --apply --yes": {
+   "exit": 0,
+   "run": "spindoctor curate --all --apply --yes"
+  },
+  "curate --all --regions \"USA,EUR,JPN\" --apply": {
+   "exit": 0,
+   "run": "spindoctor curate --all --regions USA,EUR,JPN --apply"
+  },
+  "curate --system <SYSTEM>": {
+   "exit": 0,
+   "run": "spindoctor curate --system \"Nintendo Entertainment System\""
+  },
+  "diff <BACKUP_FOLDER>": {
+   "exit": 1,
+   "run": "spindoctor diff \"<CAB>/Backups\""
+  },
+  "diff <BACKUP_FOLDER> --component databases": {
+   "exit": 1,
+   "run": "spindoctor diff \"<CAB>/Backups\" --component databases"
+  },
+  "diff <BACKUP_FOLDER> --component media": {
+   "exit": 1,
+   "run": "spindoctor diff \"<CAB>/Backups\" --component media"
+  },
+  "diff <BACKUP_FOLDER> --component roms": {
+   "exit": 1,
+   "run": "spindoctor diff \"<CAB>/Backups\" --component roms"
+  },
+  "doctor": {
+   "exit": 0,
+   "run": "spindoctor doctor"
+  },
+  "doctor --apply": {
+   "exit": 0,
+   "run": "spindoctor doctor --apply"
+  },
+  "emulator-title list": {
+   "exit": 0,
+   "run": "spindoctor emulator-title list"
+  },
+  "emulator-title remove <EMULATOR>": {
+   "exit": 0,
+   "run": "spindoctor emulator-title remove Nestopia"
+  },
+  "emulator-title set <EMULATOR> <WINDOW_TITLE>": {
+   "exit": 0,
+   "run": "spindoctor emulator-title set Nestopia Nestopia"
+  },
+  "fav add <SYSTEM> <ROM>": {
+   "exit": 0,
+   "run": "spindoctor fav add \"Nintendo Entertainment System\" \"Orbit Runner (USA)\""
+  },
+  "fav clear": {
+   "exit": 0,
+   "run": "spindoctor fav clear"
+  },
+  "fav clear --apply": {
+   "exit": 0,
+   "run": "spindoctor fav clear --apply"
+  },
+  "fav list": {
+   "exit": 0,
+   "run": "spindoctor fav list"
+  },
+  "fav rebuild --apply": {
+   "exit": 0,
+   "run": "spindoctor fav rebuild --apply"
+  },
+  "fav remove <SYSTEM> <ROM>": {
+   "exit": 0,
+   "run": "spindoctor fav remove \"Nintendo Entertainment System\" \"Orbit Runner (USA)\""
+  },
+  "fav sync": {
+   "exit": 0,
+   "run": "spindoctor fav sync"
+  },
+  "fetch-media --all": {
+   "exit": 1,
+   "run": "spindoctor fetch-media --all"
+  },
+  "fetch-media --all --apply": {
+   "exit": 1,
+   "run": "spindoctor fetch-media --all --apply"
+  },
+  "fetch-media --all --source screenscraper --apply": {
+   "exit": 1,
+   "run": "spindoctor fetch-media --all --source screenscraper --apply"
+  },
+  "fetch-media --all --source thegamesdb --apply": {
+   "exit": 1,
+   "run": "spindoctor fetch-media --all --source thegamesdb --apply"
+  },
+  "fetch-media --system <SYSTEM> --apply": {
+   "exit": 1,
+   "run": "spindoctor fetch-media --system \"Nintendo Entertainment System\" --apply"
+  },
+  "fetch-media --system <SYSTEM> --overwrite --apply": {
+   "exit": 1,
+   "run": "spindoctor fetch-media --system \"Nintendo Entertainment System\" --overwrite --apply"
+  },
+  "fetch-media --system <SYSTEM> --types video --apply": {
+   "exit": 1,
+   "run": "spindoctor fetch-media --system \"Nintendo Entertainment System\" --types video --apply"
+  },
+  "fetch-media --system <SYSTEM> --types wheel,background --apply": {
+   "exit": 1,
+   "run": "spindoctor fetch-media --system \"Nintendo Entertainment System\" --types wheel,background --apply"
+  },
+  "fetch-meta --all": {
+   "exit": 1,
+   "run": "spindoctor fetch-meta --all"
+  },
+  "fetch-meta --all --all-games --apply": {
+   "exit": 1,
+   "run": "spindoctor fetch-meta --all --all-games --apply"
+  },
+  "fetch-meta --all --apply": {
+   "exit": 1,
+   "run": "spindoctor fetch-meta --all --apply"
+  },
+  "fetch-meta --all --source screenscraper --apply": {
+   "exit": 1,
+   "run": "spindoctor fetch-meta --all --source screenscraper --apply"
+  },
+  "fetch-meta --all --source thegamesdb --apply": {
+   "exit": 1,
+   "run": "spindoctor fetch-meta --all --source thegamesdb --apply"
+  },
+  "fetch-meta --system <SYSTEM> --apply": {
+   "exit": 1,
+   "run": "spindoctor fetch-meta --system \"Nintendo Entertainment System\" --apply"
+  },
+  "fetch-meta --system <SYSTEM> --no-cache --apply": {
+   "exit": 1,
+   "run": "spindoctor fetch-meta --system \"Nintendo Entertainment System\" --no-cache --apply"
+  },
+  "find-dupes --all": {
+   "exit": 0,
+   "run": "spindoctor find-dupes --all"
+  },
+  "find-dupes --all --by-content": {
+   "exit": 0,
+   "run": "spindoctor find-dupes --all --by-content"
+  },
+  "find-dupes --all --cross-systems": {
+   "exit": 0,
+   "run": "spindoctor find-dupes --all --cross-systems"
+  },
+  "find-dupes --system <SYSTEM>": {
+   "exit": 0,
+   "run": "spindoctor find-dupes --system \"Nintendo Entertainment System\""
+  },
+  "find-global <QUERY>": {
+   "exit": 0,
+   "run": "spindoctor find-global Orbit"
+  },
+  "find-global <QUERY> --exact": {
+   "exit": 0,
+   "run": "spindoctor find-global Orbit --exact"
+  },
+  "find-misplaced --all": {
+   "exit": 0,
+   "run": "spindoctor find-misplaced --all"
+  },
+  "find-misplaced --all --apply": {
+   "exit": 0,
+   "run": "spindoctor find-misplaced --all --apply"
+  },
+  "find-misplaced --all --verbose --apply": {
+   "exit": 0,
+   "run": "spindoctor find-misplaced --all --verbose --apply"
+  },
+  "find-misplaced --system <SYSTEM>": {
+   "exit": 0,
+   "run": "spindoctor find-misplaced --system \"Nintendo Entertainment System\""
+  },
+  "find-orphan-media --all": {
+   "exit": 0,
+   "run": "spindoctor find-orphan-media --all"
+  },
+  "find-orphan-media --system <SYSTEM>": {
+   "exit": 0,
+   "run": "spindoctor find-orphan-media --system \"Nintendo Entertainment System\""
+  },
+  "generate-config": {
+   "exit": 0,
+   "run": "spindoctor generate-config"
+  },
+  "generate-config --all --apply": {
+   "exit": 0,
+   "run": "spindoctor generate-config --all --apply"
+  },
+  "generate-config --all --no-main-menu --apply": {
+   "exit": 0,
+   "run": "spindoctor generate-config --all --no-main-menu --apply"
+  },
+  "generate-config --all --no-rl --apply": {
+   "exit": 0,
+   "run": "spindoctor generate-config --all --no-rl --apply"
+  },
+  "generate-config --system <SYSTEM> --apply": {
+   "exit": 0,
+   "run": "spindoctor generate-config --system \"Nintendo Entertainment System\" --apply"
+  },
+  "generate-media launch-screens --system <SYSTEM> --apply": {
+   "exit": 0,
+   "run": "spindoctor generate-media launch-screens --system \"Nintendo Entertainment System\" --apply"
+  },
+  "generate-media list --all": {
+   "exit": 0,
+   "run": "spindoctor generate-media list --all"
+  },
+  "generate-media list --system <SYSTEM> --details": {
+   "exit": 0,
+   "run": "spindoctor generate-media list --system \"Nintendo Entertainment System\" --details"
+  },
+  "generate-media menu-video --system <SYSTEM> --apply": {
+   "exit": 0,
+   "run": "spindoctor generate-media menu-video --system \"Nintendo Entertainment System\" --apply"
+  },
+  "generate-media placeholders --no-video-clip --apply": {
+   "exit": 1,
+   "run": "spindoctor generate-media placeholders --no-video-clip --apply"
+  },
+  "generate-media placeholders --system <SYSTEM> --apply": {
+   "exit": 1,
+   "run": "spindoctor generate-media placeholders --system \"Nintendo Entertainment System\" --apply"
+  },
+  "generate-media put-in": {
+   "exit": 1,
+   "run": "spindoctor generate-media put-in"
+  },
+  "generate-media put-in --all --apply": {
+   "exit": 0,
+   "run": "spindoctor generate-media put-in --all --apply"
+  },
+  "generate-media put-in --apply": {
+   "exit": 1,
+   "run": "spindoctor generate-media put-in --apply"
+  },
+  "generate-media record --system <SYSTEM> --count 5": {
+   "exit": 0,
+   "run": "spindoctor generate-media record --system \"Nintendo Entertainment System\" --count 5"
+  },
+  "generate-media remove --system <SYSTEM> --apply": {
+   "exit": 0,
+   "run": "spindoctor generate-media remove --system \"Nintendo Entertainment System\" --apply"
+  },
+  "generate-media stages": {
+   "exit": 0,
+   "run": "spindoctor generate-media stages"
+  },
+  "generate-media undo --apply": {
+   "exit": 0,
+   "run": "spindoctor generate-media undo --apply"
+  },
+  "generate-media wheel-pictures --system <SYSTEM> --apply": {
+   "exit": 0,
+   "run": "spindoctor generate-media wheel-pictures --system \"Nintendo Entertainment System\" --apply"
+  },
+  "ignore add <ROM>": {
+   "exit": 0,
+   "run": "spindoctor ignore add \"Orbit Runner (USA)\""
+  },
+  "ignore add <ROM> --system <SYSTEM>": {
+   "exit": 0,
+   "run": "spindoctor ignore add \"Orbit Runner (USA)\" --system \"Nintendo Entertainment System\""
+  },
+  "ignore clear --system <SYSTEM> --yes": {
+   "exit": 0,
+   "run": "spindoctor ignore clear --system \"Nintendo Entertainment System\" --yes"
+  },
+  "ignore clear --yes": {
+   "exit": 0,
+   "run": "spindoctor ignore clear --yes"
+  },
+  "ignore list": {
+   "exit": 0,
+   "run": "spindoctor ignore list"
+  },
+  "ignore remove <ROM> --system <SYSTEM>": {
+   "exit": 0,
+   "run": "spindoctor ignore remove \"Orbit Runner (USA)\" --system \"Nintendo Entertainment System\""
+  },
+  "inspect --system <SYSTEM>": {
+   "exit": 0,
+   "run": "spindoctor inspect --system \"Nintendo Entertainment System\""
+  },
+  "inspect --system <SYSTEM> --all": {
+   "exit": 0,
+   "run": "spindoctor inspect --system \"Nintendo Entertainment System\" --all"
+  },
+  "inspect --system <SYSTEM> --all --format csv": {
+   "exit": 0,
+   "run": "spindoctor inspect --system \"Nintendo Entertainment System\" --all --format csv"
+  },
+  "inspect --system <SYSTEM> --game <ROM>": {
+   "exit": 0,
+   "run": "spindoctor inspect --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\""
+  },
+  "install-tools --tool <NAME>": {
+   "exit": 2,
+   "run": "spindoctor install-tools --tool Example"
+  },
+  "install-tools --tool <NAME> --add-to-system <SYSTEM>": {
+   "exit": 2,
+   "run": "spindoctor install-tools --tool Example --add-to-system \"Nintendo Entertainment System\""
+  },
+  "introvideo add <PATH>": {
+   "exit": 2,
+   "run": "spindoctor introvideo add \"<CAB>/Staging\""
+  },
+  "introvideo add <PATH> --apply": {
+   "exit": 2,
+   "run": "spindoctor introvideo add \"<CAB>/Staging\" --apply"
+  },
+  "introvideo add <PATH> <PATH> --apply": {
+   "exit": 2,
+   "run": "spindoctor introvideo add \"<CAB>/Staging\" \"<CAB>/Staging\" --apply"
+  },
+  "introvideo convert": {
+   "exit": 1,
+   "run": "spindoctor introvideo convert"
+  },
+  "introvideo convert --apply": {
+   "exit": 1,
+   "run": "spindoctor introvideo convert --apply"
+  },
+  "introvideo install-autorun": {
+   "exit": 0,
+   "run": "spindoctor introvideo install-autorun"
+  },
+  "introvideo install-autorun --apply": {
+   "exit": 1,
+   "run": "spindoctor introvideo install-autorun --apply"
+  },
+  "introvideo list": {
+   "exit": 0,
+   "run": "spindoctor introvideo list"
+  },
+  "introvideo remove <FILENAME>": {
+   "exit": 0,
+   "run": "spindoctor introvideo remove \"Intro One.mp4\""
+  },
+  "introvideo remove <FILENAME> --apply": {
+   "exit": 0,
+   "run": "spindoctor introvideo remove \"Intro One.mp4\" --apply"
+  },
+  "introvideo restore <FILENAME>": {
+   "exit": 0,
+   "run": "spindoctor introvideo restore \"Intro One.mp4\""
+  },
+  "introvideo restore <FILENAME> --apply": {
+   "exit": 0,
+   "run": "spindoctor introvideo restore \"Intro One.mp4\" --apply"
+  },
+  "introvideo swap": {
+   "exit": 0,
+   "run": "spindoctor introvideo swap"
+  },
+  "introvideo swap --apply": {
+   "exit": 0,
+   "run": "spindoctor introvideo swap --apply"
+  },
+  "introvideo uninstall-autorun": {
+   "exit": 1,
+   "run": "spindoctor introvideo uninstall-autorun"
+  },
+  "introvideo uninstall-autorun --apply": {
+   "exit": 1,
+   "run": "spindoctor introvideo uninstall-autorun --apply"
+  },
+  "ledblinky admin-buttons set --player 3 --colors \"<C1,C2,C3,C4,C5,C6>\" --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky admin-buttons set --player 3 --colors <C1,C2,C3,C4,C5,C6> --apply"
+  },
+  "ledblinky audit": {
+   "exit": 1,
+   "run": "spindoctor ledblinky audit"
+  },
+  "ledblinky audit --all-roms": {
+   "exit": 1,
+   "run": "spindoctor ledblinky audit --all-roms"
+  },
+  "ledblinky audit --report <PATH>": {
+   "exit": 1,
+   "run": "spindoctor ledblinky audit --report \"<CAB>/Staging\""
+  },
+  "ledblinky audit --system MAME": {
+   "exit": 1,
+   "run": "spindoctor ledblinky audit --system MAME"
+  },
+  "ledblinky check": {
+   "exit": 0,
+   "run": "spindoctor ledblinky check"
+  },
+  "ledblinky colors brightness --scale 100": {
+   "exit": 1,
+   "run": "spindoctor ledblinky colors brightness --scale 100"
+  },
+  "ledblinky colors brightness --scale 100 --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky colors brightness --scale 100 --apply"
+  },
+  "ledblinky colors brightness --scale <PCT> --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky colors brightness --scale 50 --apply"
+  },
+  "ledblinky colors edit <NAME> --hex <RRGGBB> --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky colors edit Example --hex FF0000 --apply"
+  },
+  "ledblinky colors edit <NAME> --name <NEW_NAME> --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky colors edit Example --name \"Orbit Runner II (USA)\" --apply"
+  },
+  "ledblinky colors list": {
+   "exit": 1,
+   "run": "spindoctor ledblinky colors list"
+  },
+  "ledblinky colors normalize": {
+   "exit": 1,
+   "run": "spindoctor ledblinky colors normalize"
+  },
+  "ledblinky colors normalize --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky colors normalize --apply"
+  },
+  "ledblinky colors normalize --apply --verbose": {
+   "exit": 1,
+   "run": "spindoctor ledblinky colors normalize --apply --verbose"
+  },
+  "ledblinky colors randomize": {
+   "exit": 1,
+   "run": "spindoctor ledblinky colors randomize"
+  },
+  "ledblinky colors randomize --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky colors randomize --apply"
+  },
+  "ledblinky colors randomize --seed <N> --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky colors randomize --seed 3 --apply"
+  },
+  "ledblinky colors sync-players": {
+   "exit": 1,
+   "run": "spindoctor ledblinky colors sync-players"
+  },
+  "ledblinky colors sync-players --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky colors sync-players --apply"
+  },
+  "ledblinky colors sync-players --apply --override": {
+   "exit": 1,
+   "run": "spindoctor ledblinky colors sync-players --apply --override"
+  },
+  "ledblinky colors sync-players --apply --override --verbose": {
+   "exit": 1,
+   "run": "spindoctor ledblinky colors sync-players --apply --override --verbose"
+  },
+  "ledblinky colors sync-players --apply --verbose": {
+   "exit": 1,
+   "run": "spindoctor ledblinky colors sync-players --apply --verbose"
+  },
+  "ledblinky colors unify --color <COLOR> --system <SYSTEM>": {
+   "exit": 1,
+   "run": "spindoctor ledblinky colors unify --color Red --system \"Nintendo Entertainment System\""
+  },
+  "ledblinky colors unify --color <COLOR> --system <SYSTEM> --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky colors unify --color Red --system \"Nintendo Entertainment System\" --apply"
+  },
+  "ledblinky colors unify --color <COLOR> --system <SYSTEM> --game <ROM> --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky colors unify --color Red --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --apply"
+  },
+  "ledblinky fill-defaults": {
+   "exit": 1,
+   "run": "spindoctor ledblinky fill-defaults"
+  },
+  "ledblinky fill-defaults --admin-buttons 6 --admin-color <COLOR> --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky fill-defaults --admin-buttons 6 --admin-color Red --apply"
+  },
+  "ledblinky fill-defaults --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky fill-defaults --apply"
+  },
+  "ledblinky fill-defaults --color <COLOR> --buttons 6 --players 2 --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky fill-defaults --color Red --buttons 6 --players 2 --apply"
+  },
+  "ledblinky fill-defaults --override-uniform --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky fill-defaults --override-uniform --apply"
+  },
+  "ledblinky fill-defaults --override-uniform --no-add-keys --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky fill-defaults --override-uniform --no-add-keys --apply"
+  },
+  "ledblinky fill-defaults --system <SYSTEM> --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky fill-defaults --system \"Nintendo Entertainment System\" --apply"
+  },
+  "ledblinky fix": {
+   "exit": 0,
+   "run": "spindoctor ledblinky fix"
+  },
+  "ledblinky fix --apply": {
+   "exit": 0,
+   "run": "spindoctor ledblinky fix --apply"
+  },
+  "ledblinky generate": {
+   "exit": 1,
+   "run": "spindoctor ledblinky generate"
+  },
+  "ledblinky generate --all-roms --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky generate --all-roms --apply"
+  },
+  "ledblinky generate --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky generate --apply"
+  },
+  "ledblinky generate --overwrite --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky generate --overwrite --apply"
+  },
+  "ledblinky generate --system MAME --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky generate --system MAME --apply"
+  },
+  "ledblinky inspect-rom <ROM>": {
+   "exit": 1,
+   "run": "spindoctor ledblinky inspect-rom \"Orbit Runner (USA)\""
+  },
+  "ledblinky lwax batch": {
+   "exit": 0,
+   "run": "spindoctor ledblinky lwax batch"
+  },
+  "ledblinky lwax batch --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky lwax batch --apply"
+  },
+  "ledblinky lwax cute --list": {
+   "exit": 0,
+   "run": "spindoctor ledblinky lwax cute --list"
+  },
+  "ledblinky lwax cute --theme <THEME>": {
+   "exit": 1,
+   "run": "spindoctor ledblinky lwax cute --theme Default"
+  },
+  "ledblinky lwax cute --theme <THEME> --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky lwax cute --theme Default --apply"
+  },
+  "ledblinky lwax fade --color FF0000 --color 0000FF --apply": {
+   "exit": 0,
+   "run": "spindoctor ledblinky lwax fade --color FF0000 --color 0000FF --apply"
+  },
+  "ledblinky lwax fade --color FF0000 --color 00FF00 --color 0000FF": {
+   "exit": 0,
+   "run": "spindoctor ledblinky lwax fade --color FF0000 --color 00FF00 --color 0000FF"
+  },
+  "ledblinky lwax flash-check <PATH>": {
+   "exit": 1,
+   "run": "spindoctor ledblinky lwax flash-check \"<CAB>/Staging\""
+  },
+  "ledblinky patch-settings": {
+   "exit": 0,
+   "run": "spindoctor ledblinky patch-settings"
+  },
+  "ledblinky patch-settings --apply": {
+   "exit": 0,
+   "run": "spindoctor ledblinky patch-settings --apply"
+  },
+  "ledblinky patch-settings --fe-lwa \"\" --apply": {
+   "exit": 0,
+   "run": "spindoctor ledblinky patch-settings --fe-lwa \"\" --apply"
+  },
+  "ledblinky patch-settings --fe-lwa \"<FILE>\" --apply": {
+   "exit": 2,
+   "run": "spindoctor ledblinky patch-settings --fe-lwa <CAB>/HyperSpin/Media/MAME/Images/Wheel/pacman.png --apply"
+  },
+  "ledblinky patch-settings --game-lwa \"<FILE>\" --apply": {
+   "exit": 2,
+   "run": "spindoctor ledblinky patch-settings --game-lwa <CAB>/HyperSpin/Media/MAME/Images/Wheel/pacman.png --apply"
+  },
+  "ledblinky patch-settings --ss-lwa \"<FILE>\" --apply": {
+   "exit": 2,
+   "run": "spindoctor ledblinky patch-settings --ss-lwa <CAB>/HyperSpin/Media/MAME/Images/Wheel/pacman.png --apply"
+  },
+  "ledblinky profiles": {
+   "exit": 1,
+   "run": "spindoctor ledblinky profiles"
+  },
+  "ledblinky profiles --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky profiles --apply"
+  },
+  "ledblinky profiles --verbose": {
+   "exit": 1,
+   "run": "spindoctor ledblinky profiles --verbose"
+  },
+  "ledblinky prune": {
+   "exit": 1,
+   "run": "spindoctor ledblinky prune"
+  },
+  "ledblinky prune --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky prune --apply"
+  },
+  "ledblinky prune --verbose": {
+   "exit": 1,
+   "run": "spindoctor ledblinky prune --verbose"
+  },
+  "ledblinky setup": {
+   "exit": 1,
+   "run": "spindoctor ledblinky setup"
+  },
+  "ledblinky setup --all-roms --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky setup --all-roms --apply"
+  },
+  "ledblinky setup --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky setup --apply"
+  },
+  "ledblinky setup --apply --verbose": {
+   "exit": 1,
+   "run": "spindoctor ledblinky setup --apply --verbose"
+  },
+  "ledblinky setup --overwrite --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky setup --overwrite --apply"
+  },
+  "lightgun audit": {
+   "exit": 0,
+   "run": "spindoctor lightgun audit"
+  },
+  "lightgun configure --system <SYSTEM>": {
+   "exit": 1,
+   "run": "spindoctor lightgun configure --system \"Nintendo Entertainment System\""
+  },
+  "lightgun configure --system <SYSTEM> --apply": {
+   "exit": 1,
+   "run": "spindoctor lightgun configure --system \"Nintendo Entertainment System\" --apply"
+  },
+  "lightgun detect": {
+   "exit": 0,
+   "run": "spindoctor lightgun detect"
+  },
+  "lint": {
+   "exit": 0,
+   "run": "spindoctor lint"
+  },
+  "mainmenu add <SYSTEM> --apply": {
+   "exit": 0,
+   "run": "spindoctor mainmenu add \"Nintendo Entertainment System\" --apply"
+  },
+  "mainmenu hide <SYSTEM> --apply": {
+   "exit": 0,
+   "run": "spindoctor mainmenu hide \"Nintendo Entertainment System\" --apply"
+  },
+  "mainmenu remove <SYSTEM> --apply": {
+   "exit": 0,
+   "run": "spindoctor mainmenu remove \"Nintendo Entertainment System\" --apply"
+  },
+  "mainmenu reorder <SYSTEM> <POSITION> --apply": {
+   "exit": 0,
+   "run": "spindoctor mainmenu reorder \"Nintendo Entertainment System\" 1 --apply"
+  },
+  "mainmenu show": {
+   "exit": 0,
+   "run": "spindoctor mainmenu show"
+  },
+  "mainmenu sort alpha --apply": {
+   "exit": 0,
+   "run": "spindoctor mainmenu sort alpha --apply"
+  },
+  "mainmenu sort manufacturer --apply": {
+   "exit": 1,
+   "run": "spindoctor mainmenu sort manufacturer --apply"
+  },
+  "mainmenu sort year --apply": {
+   "exit": 1,
+   "run": "spindoctor mainmenu sort year --apply"
+  },
+  "match clear --yes": {
+   "exit": 0,
+   "run": "spindoctor match clear --yes"
+  },
+  "match list": {
+   "exit": 0,
+   "run": "spindoctor match list"
+  },
+  "media-add --system <SYSTEM> --game <ROM> --type video --file <PATH> --apply": {
+   "exit": 1,
+   "run": "spindoctor media-add --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --type video --file \"<CAB>/Staging\" --apply"
+  },
+  "media-add --system <SYSTEM> --game <ROM> --type wheel --file <PATH> --apply": {
+   "exit": 1,
+   "run": "spindoctor media-add --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --type wheel --file \"<CAB>/Staging\" --apply"
+  },
+  "media-scan <SOURCE_DIR> --all": {
+   "exit": 0,
+   "run": "spindoctor media-scan \"<CAB>/Staging\" --all"
+  },
+  "media-scan <SOURCE_DIR> --all --action move --apply": {
+   "exit": 0,
+   "run": "spindoctor media-scan \"<CAB>/Staging\" --all --action move --apply"
+  },
+  "media-scan <SOURCE_DIR> --all --apply": {
+   "exit": 0,
+   "run": "spindoctor media-scan \"<CAB>/Staging\" --all --apply"
+  },
+  "media-scan <SOURCE_DIR> --all --detail": {
+   "exit": 0,
+   "run": "spindoctor media-scan \"<CAB>/Staging\" --all --detail"
+  },
+  "media-scan <SOURCE_DIR> --all --overwrite --apply": {
+   "exit": 0,
+   "run": "spindoctor media-scan \"<CAB>/Staging\" --all --overwrite --apply"
+  },
+  "media-scan <SOURCE_DIR> --system <SYSTEM> --apply": {
+   "exit": 0,
+   "run": "spindoctor media-scan \"<CAB>/Staging\" --system \"Nintendo Entertainment System\" --apply"
+  },
+  "migrate --list-manifests": {
+   "exit": 0,
+   "run": "spindoctor migrate --list-manifests"
+  },
+  "migrate --target <PATH>": {
+   "exit": 0,
+   "run": "spindoctor migrate --target \"<CAB>/Staging\""
+  },
+  "migrate --target <PATH> --apply": {
+   "exit": 0,
+   "run": "spindoctor migrate --target \"<CAB>/Staging\" --apply"
+  },
+  "migrate --target <PATH> --apply --keep-source": {
+   "exit": 0,
+   "run": "spindoctor migrate --target \"<CAB>/Staging\" --apply --keep-source"
+  },
+  "migrate --undo latest --apply": {
+   "exit": 1,
+   "run": "spindoctor migrate --undo latest --apply"
+  },
+  "organize <SYSTEM>": {
+   "exit": 0,
+   "run": "spindoctor organize \"Nintendo Entertainment System\""
+  },
+  "organize <SYSTEM> --apply": {
+   "exit": 0,
+   "run": "spindoctor organize \"Nintendo Entertainment System\" --apply"
+  },
+  "organize <SYSTEM> --overwrite-sort --apply": {
+   "exit": 0,
+   "run": "spindoctor organize \"Nintendo Entertainment System\" --overwrite-sort --apply"
+  },
+  "organize <SYSTEM> --restructure --apply": {
+   "exit": 0,
+   "run": "spindoctor organize \"Nintendo Entertainment System\" --restructure --apply"
+  },
+  "organize <SYSTEM> --restructure --undo": {
+   "exit": 0,
+   "run": "spindoctor organize \"Nintendo Entertainment System\" --restructure --undo"
+  },
+  "pc-rename <SYSTEM> --no-interactive": {
+   "exit": 0,
+   "run": "spindoctor pc-rename \"Nintendo Entertainment System\" --no-interactive"
+  },
+  "pc-rename <SYSTEM> --no-interactive --apply": {
+   "exit": 0,
+   "run": "spindoctor pc-rename \"Nintendo Entertainment System\" --no-interactive --apply"
+  },
+  "preview --all --output-dir <PATH>": {
+   "exit": 0,
+   "run": "spindoctor preview --all --output-dir \"<CAB>/Staging\""
+  },
+  "preview --system <SYSTEM> --output-dir <PATH>": {
+   "exit": 0,
+   "run": "spindoctor preview --system \"Nintendo Entertainment System\" --output-dir \"<CAB>/Staging\""
+  },
+  "preview --system <SYSTEM> --output-dir <PATH> --format png": {
+   "exit": 0,
+   "run": "spindoctor preview --system \"Nintendo Entertainment System\" --output-dir \"<CAB>/Staging\" --format png"
+  },
+  "preview --system <SYSTEM> --output-dir <PATH> --open": {
+   "exit": 0,
+   "run": "spindoctor preview --system \"Nintendo Entertainment System\" --output-dir \"<CAB>/Staging\" --open"
+  },
+  "recent clear": {
+   "exit": 0,
+   "run": "spindoctor recent clear"
+  },
+  "recent clear --apply": {
+   "exit": 0,
+   "run": "spindoctor recent clear --apply"
+  },
+  "recent list": {
+   "exit": 0,
+   "run": "spindoctor recent list"
+  },
+  "recent rebuild --apply": {
+   "exit": 0,
+   "run": "spindoctor recent rebuild --apply"
+  },
+  "rename --list-manifests": {
+   "exit": 0,
+   "run": "spindoctor rename --list-manifests"
+  },
+  "rename --system <SYSTEM> --game <ROM> --to <NEW_ROM>": {
+   "exit": 0,
+   "run": "spindoctor rename --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --to \"Orbit Runner II (USA)\""
+  },
+  "rename --system <SYSTEM> --game <ROM> --to <NEW_ROM> --apply": {
+   "exit": 0,
+   "run": "spindoctor rename --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --to \"Orbit Runner II (USA)\" --apply"
+  },
+  "report --all": {
+   "exit": 0,
+   "run": "spindoctor report --all"
+  },
+  "report --all --format csv --output <PATH>": {
+   "exit": 1,
+   "run": "spindoctor report --all --format csv --output \"<CAB>/Staging\""
+  },
+  "report --all --no-media": {
+   "exit": 0,
+   "run": "spindoctor report --all --no-media"
+  },
+  "report --system <SYSTEM>": {
+   "exit": 0,
+   "run": "spindoctor report --system \"Nintendo Entertainment System\""
+  },
+  "scrub --favorites": {
+   "exit": 0,
+   "run": "spindoctor scrub --favorites"
+  },
+  "scrub --favorites --apply": {
+   "exit": 0,
+   "run": "spindoctor scrub --favorites --apply"
+  },
+  "scrub --hs-favorites --apply": {
+   "exit": 0,
+   "run": "spindoctor scrub --hs-favorites --apply"
+  },
+  "scrub --stats": {
+   "exit": 0,
+   "run": "spindoctor scrub --stats"
+  },
+  "scrub --stats --apply": {
+   "exit": 0,
+   "run": "spindoctor scrub --stats --apply"
+  },
+  "scrub --stats --keep-game <GAME>": {
+   "exit": 0,
+   "run": "spindoctor scrub --stats --keep-game \"Orbit Runner (USA)\""
+  },
+  "scrub --stats --system <SYSTEM> --game <GAME>": {
+   "exit": 0,
+   "run": "spindoctor scrub --stats --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\""
+  },
+  "scrub-restore <BACKUP_PATH>": {
+   "exit": 1,
+   "run": "spindoctor scrub-restore \"<CAB>/Backups\""
+  },
+  "scrub-restore <BACKUP_PATH> --apply": {
+   "exit": 1,
+   "run": "spindoctor scrub-restore \"<CAB>/Backups\" --apply"
+  },
+  "self-doctor": {
+   "exit": 0,
+   "run": "spindoctor self-doctor"
+  },
+  "self-doctor --fix": {
+   "exit": 0,
+   "run": "spindoctor self-doctor --fix"
+  },
+  "stats": {
+   "exit": 0,
+   "run": "spindoctor stats"
+  },
+  "stats --all": {
+   "exit": 0,
+   "run": "spindoctor stats --all"
+  },
+  "stats --system <SYSTEM>": {
+   "exit": 0,
+   "run": "spindoctor stats --system \"Nintendo Entertainment System\""
+  },
+  "stats-report": {
+   "exit": 0,
+   "run": "spindoctor stats-report"
+  },
+  "stats-report --by-system": {
+   "exit": 0,
+   "run": "spindoctor stats-report --by-system"
+  },
+  "stats-report --export <PATH>": {
+   "exit": 0,
+   "run": "spindoctor stats-report --export \"<CAB>/Staging\""
+  },
+  "stats-report --recent": {
+   "exit": 0,
+   "run": "spindoctor stats-report --recent"
+  },
+  "stats-report --top 20": {
+   "exit": 0,
+   "run": "spindoctor stats-report --top 20"
+  },
+  "stats-report build-wheel --apply": {
+   "exit": 0,
+   "run": "spindoctor stats-report build-wheel --apply"
+  },
+  "stats-report build-wheel --limit 30 --apply": {
+   "exit": 0,
+   "run": "spindoctor stats-report build-wheel --limit 30 --apply"
+  },
+  "stats-report clear-wheel": {
+   "exit": 0,
+   "run": "spindoctor stats-report clear-wheel"
+  },
+  "stats-report clear-wheel --apply": {
+   "exit": 0,
+   "run": "spindoctor stats-report clear-wheel --apply"
+  },
+  "systems": {
+   "exit": 0,
+   "run": "spindoctor systems"
+  },
+  "theme-apply --list-manifests": {
+   "exit": 0,
+   "run": "spindoctor theme-apply --list-manifests"
+  },
+  "theme-apply --undo latest": {
+   "exit": 1,
+   "run": "spindoctor theme-apply --undo latest"
+  },
+  "theme-apply --undo latest --revert-system <SYSTEM>": {
+   "exit": 1,
+   "run": "spindoctor theme-apply --undo latest --revert-system \"Nintendo Entertainment System\""
+  },
+  "theme-apply <SOURCE_DIR>": {
+   "exit": 0,
+   "run": "spindoctor theme-apply \"<CAB>/Staging\""
+  },
+  "theme-apply <SOURCE_DIR> --apply": {
+   "exit": 0,
+   "run": "spindoctor theme-apply \"<CAB>/Staging\" --apply"
+  },
+  "theme-apply <SOURCE_DIR> --systems \"<SYSTEM1,SYSTEM2>\" --apply": {
+   "exit": 0,
+   "run": "spindoctor theme-apply \"<CAB>/Staging\" --systems <SYSTEM1,SYSTEM2> --apply"
+  },
+  "theme-apply <SOURCE_DIR> --target frontend --apply": {
+   "exit": 0,
+   "run": "spindoctor theme-apply \"<CAB>/Staging\" --target frontend --apply"
+  },
+  "theme-fill --all": {
+   "exit": 0,
+   "run": "spindoctor theme-fill --all"
+  },
+  "theme-fill --all --apply": {
+   "exit": 0,
+   "run": "spindoctor theme-fill --all --apply"
+  },
+  "theme-fill --system <SYSTEM>": {
+   "exit": 0,
+   "run": "spindoctor theme-fill --system \"Nintendo Entertainment System\""
+  },
+  "theme-fill --system <SYSTEM> --apply": {
+   "exit": 0,
+   "run": "spindoctor theme-fill --system \"Nintendo Entertainment System\" --apply"
+  },
+  "theme-pack-create <OUTPUT_DIR>": {
+   "exit": 0,
+   "run": "spindoctor theme-pack-create \"<CAB>/Staging\""
+  },
+  "theme-pack-create <OUTPUT_DIR> --target frontend": {
+   "exit": 0,
+   "run": "spindoctor theme-pack-create \"<CAB>/Staging\" --target frontend"
+  },
+  "theme-scan": {
+   "exit": 0,
+   "run": "spindoctor theme-scan"
+  },
+  "theme-scan --keyword xbox": {
+   "exit": 0,
+   "run": "spindoctor theme-scan --keyword xbox"
+  },
+  "theme-scan --output <PATH>": {
+   "exit": 1,
+   "run": "spindoctor theme-scan --output \"<CAB>/Staging\""
+  },
+  "theme-scan --system <SYSTEM>": {
+   "exit": 0,
+   "run": "spindoctor theme-scan --system \"Nintendo Entertainment System\""
+  },
+  "tools-audit": {
+   "exit": 0,
+   "run": "spindoctor tools-audit"
+  },
+  "tools-audit --extra-path <PATH>": {
+   "exit": 0,
+   "run": "spindoctor tools-audit --extra-path \"<CAB>/Staging\""
+  },
+  "tools-audit --show-unknown": {
+   "exit": 0,
+   "run": "spindoctor tools-audit --show-unknown"
+  },
+  "uninstall-tools --apply": {
+   "exit": 0,
+   "run": "spindoctor uninstall-tools --apply"
+  },
+  "uninstall-tools --tool <NAME> --apply": {
+   "exit": 2,
+   "run": "spindoctor uninstall-tools --tool Example --apply"
+  },
+  "update-db --all": {
+   "exit": 0,
+   "run": "spindoctor update-db --all"
+  },
+  "update-db --all --add-missing --remove-orphans --apply": {
+   "exit": 0,
+   "run": "spindoctor update-db --all --add-missing --remove-orphans --apply"
+  },
+  "update-db --all --apply": {
+   "exit": 0,
+   "run": "spindoctor update-db --all --apply"
+  },
+  "update-db --system <SYSTEM>": {
+   "exit": 0,
+   "run": "spindoctor update-db --system \"Nintendo Entertainment System\""
+  },
+  "update-db --system <SYSTEM> --add-missing --apply": {
+   "exit": 0,
+   "run": "spindoctor update-db --system \"Nintendo Entertainment System\" --add-missing --apply"
+  },
+  "update-db --system <SYSTEM> --apply": {
+   "exit": 0,
+   "run": "spindoctor update-db --system \"Nintendo Entertainment System\" --apply"
+  },
+  "update-db --system <SYSTEM> --remove-orphans --apply": {
+   "exit": 0,
+   "run": "spindoctor update-db --system \"Nintendo Entertainment System\" --remove-orphans --apply"
+  },
+  "verify --system <SYSTEM> --dat <DAT_PATH>": {
+   "exit": 0,
+   "run": "spindoctor verify --system \"Nintendo Entertainment System\" --dat \"<CAB>/DATs/MAME.dat\""
+  },
+  "verify --system <SYSTEM> --dat <DAT_PATH> --show-good": {
+   "exit": 0,
+   "run": "spindoctor verify --system \"Nintendo Entertainment System\" --dat \"<CAB>/DATs/MAME.dat\" --show-good"
+  }
+ }
+}
