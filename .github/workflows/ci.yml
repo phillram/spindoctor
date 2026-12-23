@@ -147,11 +147,11 @@ jobs:
       # parallel so the windowstation is always available for Tk.
       - name: Run non-GUI tests (Windows, parallel)
         if: runner.os == 'Windows'
-        run: pytest -q -n auto --ignore=tests/test_gui.py --durations=15
+        run: pytest -q -n auto --ignore=tests/test_gui.py --ignore=tests/test_gui_cli_contract.py --ignore=tests/test_gui_introvideo_selection.py --durations=15
 
       - name: Run GUI tests (Windows, serial)
         if: runner.os == 'Windows'
-        run: pytest -q tests/test_gui.py --durations=15
+        run: pytest -q tests/test_gui.py tests/test_gui_cli_contract.py tests/test_gui_introvideo_selection.py --durations=15
 
   build-smoke:
     name: PyInstaller build smoke test

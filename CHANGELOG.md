@@ -16,6 +16,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **The GUI's Install into wheel button installs again when Apply changes is on.** It never passed `--apply`, so it could only preview: the wheel entry, the PCLauncher section and the wheel art were never added. It now follows Apply changes like the uninstall button.
 - **A wheel install previewed without `--apply` writes nothing.** `install-tools --add-to-system <wheel>` without `--apply` wrote the `.bat` files into the wheel's folder and only then said it was a dry run, so each preview (and each press of the GUI button above) left `.bat` files there with no wheel entry to run them. It now checks the wheel's database, lists what it would write and add, and stops. `doctor`'s "SpinDoctor helpers" fix for such leftover files now offers to install them with `--apply` or remove them with `uninstall-tools`, since running the same command again without `--apply` would no longer change them. Covered by new tests in `tests/test_install_tools.py` and `tests/test_doctor_refresh_helpers.py`.
+- Games > Scan and add new games checks the selected system through the CLI and rejects wheels not configured for PCLauncher before scanning. The CLI's systems list now supports `--pc-only` and `--json`.
+
 - Main Menu save and curate preview deliver background results through the GUI's queue instead of calling Tk from worker threads. Closing a curate preview while its scan runs no longer leaves a callback targeting destroyed widgets.
 
 - Intro Video Remove/Restore ignores placeholder rows and videos already in the wrong state instead of sending them to the CLI as file names.
