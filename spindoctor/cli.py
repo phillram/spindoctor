@@ -17852,10 +17852,10 @@ def _print_rename_table(plan, title: str) -> None:
     tbl.add_column("To", overflow="fold")
     tbl.add_column("Note", style="dim", overflow="fold")
     for ch in plan.file_changes:
-        src = str(ch.src) if ch.src else "[dim]—[/dim]"
-        dest = str(ch.dest) if ch.dest else "[dim]—[/dim]"
+        src = escape(str(ch.src)) if ch.src else "[dim]—[/dim]"
+        dest = escape(str(ch.dest)) if ch.dest else "[dim]—[/dim]"
         kind = ch.kind if not ch.media_type else f"{ch.kind} ({ch.media_type})"
-        tbl.add_row(kind, escape(src), escape(dest), ch.note)
+        tbl.add_row(kind, src, dest, escape(ch.note))
     console.print(tbl)
 
 
