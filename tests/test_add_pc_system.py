@@ -213,3 +213,70 @@ def test_add_pc_system_removes_stale_games(cabinet, monkeypatch):
 
     assert not (pcl_dir / "Cyberpunk 2077.ini").exists(), "stale INI not deleted"
     assert (pcl_dir / "Hades.ini").exists(), "Hades INI should still be present"
+
+
+@pytest.mark.parametrize("layout", ["flat", "folder"])
+@pytest.mark.parametrize("emulator", ["PCLauncher", "pclauncher", "RetroArch", ""])
+def test_systems_pc_only_json_uses_configured_emulator(cabinet, layout, emulator):
+    import json
+
+    settings = cabinet["rl"] / "Settings"
+    if layout == "flat":
+        ini = settings / "PC Games.ini"
+        section = "Settings"
+    else:
+        ini = settings / "PC Games" / "Emulators.ini"
+        ini.parent.mkdir()
+        section = "ROMS"
+    ini.write_text(f"[{section}]\nDefault_Emulator={emulator}\n", encoding="utf-8")
+    before = {p: p.read_bytes() for p in cabinet["roms"].parent.rglob("*") if p.is_file()}
+    result = CliRunner().invoke(cli, ["systems", "--pc-only", "--json"], catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == (["PC Games"] if emulator.lower() == "pclauncher" else [])
+    assert before == {p: p.read_bytes() for p in cabinet["roms"].parent.rglob("*") if p.is_file()}
+
+
+def test_systems_json_includes_unconfigured_wheels(cabinet):
+    import json
+
+    result = CliRunner().invoke(cli, ["systems", "--json"], catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == ["PC Games"]
+    result = CliRunner().invoke(cli, ["systems", "--pc-only"], catch_exceptions=False)
+    assert result.exit_code == 0
+    assert "No systems found" in result.output
+
+
+def test_systems_pc_only_without_rocketlauncher_does_not_scan_working_directory(cabinet, monkeypatch):
+    cfg = config_mod.load_config()
+    cfg.rocketlauncher_dir = ""
+    config_mod.save_config(cfg)
+    monkeypatch.chdir(cabinet["rl"])
+    (cabinet["rl"] / "Settings" / "PC Games.ini").write_text(
+        "[Settings]\nDefault_Emulator=PCLauncher\n", encoding="utf-8",
+    )
+    result = CliRunner().invoke(cli, ["systems", "--pc-only", "--json"], catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    assert result.output.strip() == "[]"
+
+
+@pytest.mark.parametrize("layout", ["flat", "folder"])
+@pytest.mark.parametrize("apply", [False, True])
+def test_add_pc_system_rejects_existing_rom_wheel_without_writes(cabinet, layout, apply):
+    settings = cabinet["rl"] / "Settings"
+    if layout == "flat":
+        ini = settings / "PC Games.ini"
+        section = "Settings"
+    else:
+        ini = settings / "PC Games" / "Emulators.ini"
+        ini.parent.mkdir()
+        section = "ROMS"
+    ini.write_text(f"[{section}]\nDefault_Emulator=RetroArch\n", encoding="utf-8")
+    root = cabinet["roms"].parent
+    before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    args = ["add-pc-system", "PC Games", "--no-system-media", "--no-game-media", "--no-interactive"]
+    result = CliRunner().invoke(cli, args + (["--apply"] if apply else []), catch_exceptions=False)
+    assert result.exit_code == 1, result.output
+    assert "isn't a PC system" in result.output
+    assert "update-db" in result.output
+    assert before == {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}

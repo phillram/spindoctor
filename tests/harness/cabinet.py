@@ -138,7 +138,7 @@ def build_cabinet(root: Path) -> Cabinet:
 
         emu, module, exts = EMULATORS[system]
         _write(rl / "Settings" / system / "Emulators.ini",
-               "[ROM_Paths]\r\nRom_Path={}\r\nDefault_Emulator={}\r\n".format(rom_dir, emu))
+               "[ROMS]\r\nRom_Path={}\r\nDefault_Emulator={}\r\n".format(rom_dir, emu))
         _write(rl / "Settings" / system / "Games.ini", "")
         _write(rl / "Settings" / system / "RocketLauncher.ini", "[Settings]\r\nuse_global=true\r\n")
         _write(rl / "Modules" / module / (module + ".ahk"),

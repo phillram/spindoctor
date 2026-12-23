@@ -1082,10 +1082,23 @@ def emulator_title_list():
 # ─── systems ──────────────────────────────────────────────────────────────────
 
 @cli.command("systems")
-def list_systems():
+@click.option("--pc-only", is_flag=True, help="Only systems configured to use PCLauncher in RocketLauncher.")
+@click.option("--json", "as_json", is_flag=True, help="Print system names as JSON.")
+def list_systems(pc_only, as_json):
     """List all detected systems."""
     config = _checked_cfg()
     systems = get_systems(config)
+    if pc_only:
+        from .rocketlauncher import _read_system_default_emulator
+
+        rl_dir = Path(config.rocketlauncher_dir) if config.rocketlauncher_dir else None
+        systems = [
+            name for name in systems
+            if rl_dir and _read_system_default_emulator(name, rl_dir).lower() == "pclauncher"
+        ]
+    if as_json:
+        click.echo(json.dumps(systems))
+        return
     if not systems:
         console.print("[yellow]No systems found.[/yellow]")
         return

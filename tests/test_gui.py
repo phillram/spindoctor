@@ -2509,9 +2509,12 @@ def test_run_pc_rename_passes_single_positional_arg(monkeypatch):
     app._global_apply_var.set(False)   # global apply replaced per-tab _systems_apply_var
     ran: list[list[str]] = []
     monkeypatch.setattr(app, "_run_cli", lambda binary, args: ran.append(args))
+    monkeypatch.setattr(app, "_cli_json", Mock(return_value=["PC Games"]))
+    monkeypatch.setattr(app, "_run_background", lambda work, done, error: done(work()))
 
     app._run_pc_rename()
 
+    app._cli_json.assert_called_once_with(["systems", "--pc-only", "--json"])
     assert len(ran) == 1
     argv = ran[0]
     # Command must be add-pc-system (not pc-rename) so the XML database
@@ -2547,6 +2550,52 @@ def test_run_pc_rename_validates_system_picked(monkeypatch):
 
     assert ran == []
     assert flashed and "system" in flashed[0].lower()
+
+
+@pytest.mark.parametrize("apply", [False, True])
+@pytest.mark.parametrize("failure", [None, RuntimeError("settings unavailable")])
+def test_pc_scan_rejects_non_pc_or_unreadable_systems(monkeypatch, apply, failure):
+    app = object.__new__(gui._SpinDoctorGUI)
+    app._systems_old_var = _Value("Nintendo Entertainment System")
+    app._global_apply_var = _Value(apply)
+    app._run_cli = Mock()
+    app._flash_validation = Mock()
+    app._cli_json = Mock(return_value=["PC Games"], side_effect=failure)
+
+    def background(work, done, error):
+        try:
+            result = work()
+        except Exception as exc:
+            error(exc)
+        else:
+            done(result)
+
+    monkeypatch.setattr(app, "_run_background", background)
+    app._run_pc_rename()
+    app._run_cli.assert_not_called()
+    app._flash_validation.assert_called_once()
+    message = app._flash_validation.call_args[0][0]
+    assert ("settings unavailable" if failure else "Sync DB to ROMs") in message
+
+
+@pytest.mark.parametrize("apply", [False, True])
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_pc_scan_captures_selection_and_flags_before_background_check(apply, overwrite):
+    app = object.__new__(gui._SpinDoctorGUI)
+    app._systems_old_var = _Value("PC Games")
+    app._global_apply_var = _Value(apply)
+    app._pc_overwrite_var = _Value(overwrite)
+    app._run_cli = Mock()
+    app._run_background = Mock()
+    app._run_pc_rename()
+    app._systems_old_var.set("Nintendo Entertainment System")
+    app._global_apply_var.set(not apply)
+    app._pc_overwrite_var.set(not overwrite)
+    app._run_background.call_args[0][1](["PC Games"])
+    args = app._run_cli.call_args[0][1]
+    assert args[1] == "PC Games"
+    assert ("--apply" in args) == apply
+    assert ("--overwrite-pclauncher" in args) == overwrite
 
 
 @pytest.mark.parametrize("rom,tail", [("Ace of Aces (USA)", ["--game", "Ace of Aces (USA)"]), ("", ["--all"])])

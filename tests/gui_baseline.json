@@ -538,7 +538,7 @@
    "apply": {
     "commands": [
      {
-      "exit": 0,
+      "exit": 2,
       "run": "spindoctor doctor"
      },
      {
@@ -555,7 +555,7 @@
    "dry": {
     "commands": [
      {
-      "exit": 0,
+      "exit": 2,
       "run": "spindoctor doctor"
      },
      {
@@ -574,7 +574,7 @@
    "apply": {
     "commands": [
      {
-      "exit": 0,
+      "exit": 2,
       "run": "spindoctor doctor"
      }
     ],
@@ -583,7 +583,7 @@
    "dry": {
     "commands": [
      {
-      "exit": 0,
+      "exit": 2,
       "run": "spindoctor doctor"
      }
     ],
@@ -861,7 +861,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor add-pc-system \"Nintendo Entertainment System\" --no-menu --no-system-media --no-game-media --no-interactive --apply"
+      "run": "spindoctor add-pc-system \"PC Games\" --no-menu --no-system-media --no-game-media --no-interactive --apply"
      }
     ],
     "outcome": "command"
@@ -870,7 +870,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor add-pc-system \"Nintendo Entertainment System\" --no-menu --no-system-media --no-game-media --no-interactive"
+      "run": "spindoctor add-pc-system \"PC Games\" --no-menu --no-system-media --no-game-media --no-interactive"
      }
     ],
     "outcome": "command"
@@ -1123,7 +1123,7 @@
    "apply": {
     "commands": [
      {
-      "exit": 0,
+      "exit": 1,
       "run": "spindoctor generate-media record --system \"Nintendo Entertainment System\" --count 5 --seconds 35 --wait 20 --settle 40 --minutes 30 --keys-file \"<CAB>/Lists/record keys.txt\" --crop auto --yes --apply"
      }
     ],
@@ -3336,10 +3336,16 @@
   },
   "Systems / Main menu order / Restore from backup": {
    "apply": {
-    "outcome": "ui"
+    "outcome": "window",
+    "windows": [
+     "Restore Main Menu.xml from backup"
+    ]
    },
    "dry": {
-    "outcome": "ui"
+    "outcome": "window",
+    "windows": [
+     "Restore Main Menu.xml from backup"
+    ]
    }
   },
   "Systems / Main menu order / Save order": {
@@ -3516,7 +3522,7 @@
    "apply": {
     "commands": [
      {
-      "exit": 0,
+      "exit": 2,
       "run": "spindoctor test --system \"Nintendo Entertainment System\" --per-system 3 --seconds 20 --cleanup report --apply"
      }
     ],
@@ -3723,15 +3729,15 @@
    "run": "spindoctor --version"
   },
   "add-pc-system <SYSTEM> --no-interactive": {
-   "exit": 0,
+   "exit": 1,
    "run": "spindoctor add-pc-system \"Nintendo Entertainment System\" --no-interactive"
   },
   "add-pc-system <SYSTEM> --no-interactive --apply": {
-   "exit": 0,
+   "exit": 1,
    "run": "spindoctor add-pc-system \"Nintendo Entertainment System\" --no-interactive --apply"
   },
   "add-pc-system <SYSTEM> --no-interactive --no-game-media --apply": {
-   "exit": 0,
+   "exit": 1,
    "run": "spindoctor add-pc-system \"Nintendo Entertainment System\" --no-interactive --no-game-media --apply"
   },
   "add-system <SYSTEM>": {
@@ -3951,11 +3957,11 @@
    "run": "spindoctor diff \"<CAB>/Backups\" --component roms"
   },
   "doctor": {
-   "exit": 0,
+   "exit": 2,
    "run": "spindoctor doctor"
   },
   "doctor --apply": {
-   "exit": 0,
+   "exit": 2,
    "run": "spindoctor doctor --apply"
   },
   "emulator-title list": {

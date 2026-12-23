@@ -234,6 +234,11 @@ class GuiDriver:
                     driver.current.dialogs.append(("close", "", ""))
 
         self._patches = [
+            # CLI reads launched by the GUI must see the synthetic config too.
+            mock.patch.dict(os.environ, {
+                "HOME": str(gui.CONFIG_DIR.parent),
+                "USERPROFILE": str(gui.CONFIG_DIR.parent),
+            }),
             mock.patch("spindoctor.autostart.task_exists", return_value=False),
             mock.patch.object(webbrowser, "open", side_effect=self._opened),
             mock.patch.object(tk.Misc, "wait_window", self._wait_window),
@@ -367,6 +372,8 @@ class GuiDriver:
             self.app._select_page(page)
         if system:
             self.select_system(system)
+        if page == "Games" and press.label == "Scan and add new games":
+            self.select_system("PC Games")
         self._pick_rows(self.root)
         if page == "Intro Video" and press.label in ("Remove selected", "Restore selected"):
             # Pick the state the action operates on, not an arbitrary first row.

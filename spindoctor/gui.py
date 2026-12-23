@@ -11746,7 +11746,7 @@ class _SpinDoctorGUI:
         system = self._systems_old_var.get().strip()
         if not system:
             self._flash_validation(
-                "Pick a PC system first (the dropdown shows your existing PC systems)."
+                "Pick a PC system in the sidebar first."
             )
             return
         # Use add-pc-system with --no-menu/--no-system-media/--no-game-media so
@@ -11762,7 +11762,22 @@ class _SpinDoctorGUI:
             args.append("--apply")
         if getattr(self, "_pc_overwrite_var", None) and self._pc_overwrite_var.get():
             args.append("--overwrite-pclauncher")
-        self._run_cli("spindoctor", args)
+
+        def checked(pc_systems):
+            if system not in pc_systems:
+                self._flash_validation(
+                    f"{system} is not configured to use PCLauncher. "
+                    "Pick a PC system in the sidebar. For ROM-based systems, "
+                    "use Metadata & Media > Sync DB to ROMs."
+                )
+                return
+            self._run_cli("spindoctor", args)
+
+        self._run_background(
+            lambda: self._cli_json(["systems", "--pc-only", "--json"]),
+            checked,
+            lambda exc: self._flash_validation(f"Could not check PC systems: {exc}"),
+        )
 
     # ── LEDBlinky tab ─────────────────────────────────────────────────────────
 
