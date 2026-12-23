@@ -6,6 +6,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **`organize` needs `--apply` to write sort wheels.** It wrote them straight away, and **Build sort wheels** did so even with **Apply changes** off, while the Output panel said "nothing was written". The preview now says how many existing files would be replaced, and `--undo` only undoes the restructuring. Scripts that call `organize` have to add `--apply`.
+- **Diagnostics has separate buttons for coverage and playtime, and no longer offers "Lint config + databases".** "Stats — playtime overview" showed the coverage table; there are now **Coverage by system** (`stats`) and **Playtime overview** (`stats-report`). The lint button read SpinDoctor's own source code, never the settings or databases, so it always looked fine; **Run health check** checks those.
+
+### Fixed
+
+Found by testing v3.12.0 again on a copy of a real cabinet, and by running its read-only checks on the cabinet itself:
+
+- **`add-pc-system` (Scan and add new games) never removes or replaces a game that works.** It went only by game folders. On a real cabinet it would have taken all 725 games off a Doom wheel, since mods that start one program have no folders of their own, deleted their launch files, and written launch files over the settings that Taito Type X games have in the wheel's shared INI. A game now stays when its program is there, when it is a Steam game or a web address, or when its drive isn't connected. A deleted launch file is backed up first. `pc-rename` calls a launch file stale only when its program is gone, and `--overwrite-pclauncher` rewrites only those.
+- **New PC games start the game, not its configuration tool or uninstaller.** Helpers were skipped only when their name began with a known word, so `Config.exe`, `Rocket Knight-Uninstall.exe` or `activation.exe` could be picked. Such words now count anywhere in the name, and a program named like its folder comes first.
+- **`generate-config --system` leaves the other wheels on the Main Menu.** It rewrote the menu to list only that system and SpinDoctor's own wheels. It now only adds the system. With `--output-dir`, the staged menu starts from the live one, and the output names the wheels that are added or dropped.
+- **`curate` and `find-dupes` keep every disk of a game.** Disks, sides, tapes and other parts of one game counted as copies of each other, so `curate` would have retired disk 2 of games it keeps.
+- **`curate` leaves PC games alone.** Different editions and mods in a PC wheel are separate installed games, not versions of a ROM.
+- **`curate` with "latest" keeps the highest version number.** Tags such as `v1.5` and `v1.6` weren't compared, so the older one could stay.
+- **Find misplaced ROMs judges files by what each wheel really takes.** On a real cabinet all 1,489 files it reported were in the right place. A system without a list of its own now goes by its RocketLauncher emulator's `Rom_Extension`. Games in the wheel's database, programs, settings files and PC wheels are never reported, and `--apply` moves a file only when exactly one wheel takes it.
+- **Check archive extensions reports only archives RocketLauncher can't use.** It reported 59,138 extensions on a real cabinet, none of them a problem. It now follows RocketLauncher's own rules and skips wheels whose emulators open archives themselves, which also makes it much faster.
+- **Emulators set up in a wheel's own `Emulators.ini` are found.** Favorites, Recently Played and Most Played got no `AppWaitExe` for such games, and the health check said the emulator was missing. Rebuild the three wheels once after updating.
+- **The health check finds PC games in a wheel's shared PCLauncher INI.** It failed working wheels, SpinDoctor's own Toolkit wheel included, because they have no launch file per game.
+- **The health check prints names and paths as they are.** A name ending in a backslash showed `[/bold]`, and words in square brackets could vanish.
+- **The health check says what it is doing.** A large library can take several minutes, and nothing appeared until the end.
+- **`audit --no-media` and `report --no-media` no longer count every game as missing media.** They say "not checked", and `audit` no longer goes through every system a second time for its automatic CSV. That CSV has no media details after `--no-media`.
+- **The `add-system` preview says when a wheel is already on the Main Menu.** It always announced that it would add it.
+- **The `rename` and `clone` plan shows a dash instead of `[dim]—[/dim]`.**
+- **The message after the setup wizard names a page and button that exist.**
+
 ## [3.12.0] - 2026-12-22
 
 Cabinet recovery and GUI reliability release. Adds Restart Button Lights, restores HyperSpin's keyboard focus and shortens watchdog restarts, with safer migrations, backup restores and undo, validated names and media, and fixes across the GUI's commands, dialogs and messages.
