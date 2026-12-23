@@ -220,8 +220,11 @@ def test_helpers_left_by_a_run_without_apply_are_found_through_rom_path(tmp_path
     _helpers(folder, lambda t: _v3_bat(tmp_path / "old" / "spindoctor-gui.exe", t))
     row = _row(health.check_refresh_helpers(_cfg(rl)), "Toolkit")
     assert row.status == WARN
-    # Re-run it the same way: no --apply, so the wheel isn't changed.
-    assert row.fix == f'spindoctor install-tools {PICK} --add-to-system "Toolkit"'
+    # Without --apply install-tools now writes nothing, so the same run would
+    # leave them as they are: put them on the wheel, or take them away.
+    assert row.fix == (f'spindoctor install-tools {PICK} --add-to-system "Toolkit" --apply '
+                       "to put them on the wheel, or remove them: "
+                       f'spindoctor uninstall-tools {PICK} --add-to-system "Toolkit" --apply')
 
 
 def test_helpers_written_with_output_dir_get_it_in_the_fix(tmp_path):
