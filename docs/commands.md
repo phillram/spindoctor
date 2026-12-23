@@ -87,11 +87,6 @@ Options: `--help`.
 
 Find ROM archives that RocketLauncher unpacks but can't find a game in.
 
-An archive is reported when RocketLauncher unpacks it (7z is on and the emulator's
-module unpacks) and no file inside has an extension from the emulator's
-`Rom_Extension`. Archives the emulator opens itself, such as MAME sets, are left
-alone.
-
 Options: `--system/-s`, `--all`, `--help`.
 
 
