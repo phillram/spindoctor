@@ -15218,11 +15218,11 @@ def _propose_pc_titles(
     )
 
 
-def _note_live_stale_inis(live_dir: Path, expected_stems: set) -> None:
+def _note_live_stale_inis(live_dir: Path, expected_stems: set, setup) -> None:
     """While staging, say which live PCLauncher INIs are for games no longer
     found: only the staged folder is cleaned, so these stay where they are."""
     stale = sorted(p.name for p in live_dir.glob("*.ini")
-                   if p.stem not in expected_stems) if live_dir.is_dir() else []
+                   if p.stem not in expected_stems and not setup.keeps_ini(p)) if live_dir.is_dir() else []
     if stale:
         console.print(f"  [dim]· {len(stale)} INI(s) in {live_dir} are for games no longer "
                       f"found; staging leaves them there:[/dim]")
@@ -15274,6 +15274,9 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
       • smart title extraction (parent folder for nested .exe; stem for .lnk/.url)
       • PCLauncher emulator wired through RocketLauncher
       • per-game PCLauncher INIs generated mapping each title → executable
+
+    Run it again to add new games. A game already on the wheel is removed only
+    when its program is gone; one RocketLauncher can start stays as it is.
 
     \b
     Examples:
@@ -15422,7 +15425,24 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
         console.print("  [yellow]No titles accepted — nothing to write.[/yellow]")
         return
 
+    # A game on the wheel that isn't among the folders found is gone only when its
+    # program is: see PcSetup.
+    from .pc_setup import PcSetup
+    setup = PcSetup(system_name, config)
+    try:
+        wheel_games = set(load_database(system_name, config.databases_dir).games())
+    except Exception:  # noqa: BLE001 — no database yet
+        wheel_games = set()
+    for title, game in sorted(setup.in_use(by_title, wheel_games).items()):
+        console.print(f"  [dim]· {escape(title)}: not a new game, {escape(game)} uses its folder[/dim]")
+        del by_title[title]
+    kept_games = {g for g in wheel_games - set(by_title) if setup.keeps(g)}
+    stale_titles = sorted(wheel_games - set(by_title) - kept_games)
+
     console.print(f"  [green]+[/green] {len(by_title)} title(s) accepted")
+    if kept_games:
+        console.print(f"  [dim]· kept {len(kept_games)} game(s) with no folder of their own: "
+                      f"RocketLauncher can start them[/dim]")
     _warn_zero_names(system_name, by_title)
     # A title whose <game> entry is commented out stays hidden, as in update-db.
     hidden_titles = set(_commented_out_in(config, system_name, by_title))
@@ -15433,54 +15453,39 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
         _vb_resolved: dict[str, Path] = {
             t: _vb_resolve(by_title[t], t) for t in by_title
         }
-        try:
-            _vb_db = load_database(system_name, config.databases_dir)
-            _vb_existing = set(_vb_db.games().keys())
-        except Exception:  # noqa: BLE001
-            _vb_existing = set()
-        _vb_removed = sorted(_vb_existing - set(by_title))
         for title in sorted(by_title):
-            if title in _vb_existing:
+            if title in wheel_games:
                 console.print(f"  [dim]existing[/dim]  [bold]{title}[/bold]")
             elif title in hidden_titles:
                 console.print(f"  [dim]hidden[/dim]    [bold]{title}[/bold]")
             else:
                 console.print(f"  [green]new[/green]      [bold]{title}[/bold]")
             console.print(f"           {_vb_resolved[title]}")
-        if _vb_removed:
+        if stale_titles:
             console.print(
-                f"\n  [yellow]! {len(_vb_removed)} stale title(s) in DB not found in ROM scan "
+                f"\n  [yellow]! {len(stale_titles)} stale title(s) in DB not found in ROM scan "
                 f"(will be removed):[/yellow]"
             )
-            for t in _vb_removed:
+            for t in stale_titles:
                 console.print(f"    [dim]{t}[/dim]")
         console.print()
 
     if not apply_changes:
         if not verbose:
-            # Load the existing DB so we can show what would be added vs removed.
-            try:
-                _dry_db = load_database(system_name, config.databases_dir)
-                _dry_existing = set(_dry_db.games().keys())
-            except Exception:  # noqa: BLE001
-                _dry_existing = set()
-            _dry_new = sorted(set(by_title) - _dry_existing - hidden_titles)
-            _dry_stale = sorted(_dry_existing - set(by_title))
+            _dry_new = sorted(set(by_title) - wheel_games - hidden_titles)
             for t in _dry_new:
                 console.print(f"  [yellow]would add:[/yellow] {t}")
-            for t in _dry_stale:
+            for t in stale_titles:
                 console.print(f"  [yellow]would remove (stale):[/yellow] {t}")
-            if not _dry_new and not _dry_stale:
+            if not _dry_new and not stale_titles:
                 console.print("  [yellow]database already in sync with titles[/yellow]")
     else:
         from .audit import build_stub_entry
 
         db = load_database(system_name, config.databases_dir)
-        existing = set(db.games().keys())
-        stale_titles = sorted(existing - set(by_title))
         new_titles: list[str] = []
         for title in sorted(by_title):
-            if title in existing or title in hidden_titles:
+            if title in wheel_games or title in hidden_titles:
                 continue
             stub = build_stub_entry(
                 title,
@@ -15506,10 +15511,15 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
     _note_commented_out(hidden_titles)
 
     # 4. PCLauncher per-game INIs ─────────────────────────────────────────────
+    settings_fit = setup.settings_fit(wheel_games | set(by_title))   # before any INI is written
     if no_pclauncher:
         console.print("[dim]6. PCLauncher INIs — skipped.[/dim]")
     else:
         console.print("\n[blue bold]6. PCLauncher per-game INIs[/blue bold]")
+        shared_titles = {t for t in by_title if setup.only_shared(t)}
+        if shared_titles:
+            console.print(f"  [dim]· {len(shared_titles)} game(s) are set up in the wheel's shared "
+                          f"{escape(system_name)}.ini: no INI of their own needed[/dim]")
         if not apply_changes:
             if config.rocketlauncher_dir:
                 from .rocketlauncher import _win_safe_stem as _ini_safe
@@ -15521,7 +15531,7 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
                 _expected_stems = {_ini_safe(_t) for _t in by_title}
                 _would_write = []
                 _would_skip = []
-                for _t in sorted(by_title):
+                for _t in sorted(set(by_title) - shared_titles):
                     _ini = _ini_dir / f"{_ini_safe(_t)}.ini"
                     # Staged, an INI the live folder has is kept too (as --apply does).
                     if (_ini.exists() or (_live_ini_dir / _ini.name).exists()) \
@@ -15531,7 +15541,7 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
                         _would_write.append((_t, _ini))
                 _would_delete_ini = sorted(
                     _p for _p in _ini_dir.glob("*.ini")
-                    if _p.stem not in _expected_stems
+                    if _p.stem not in _expected_stems and not setup.keeps_ini(_p)
                 ) if _ini_dir.exists() else []
                 # The same counts as --apply's "wrote N" / "kept N existing";
                 # --verbose adds the games.
@@ -15559,7 +15569,7 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
                     for _p in _would_delete_ini:
                         console.print(f"    [red]✕[/red] {_p}")
                 if rl_out:
-                    _note_live_stale_inis(_live_ini_dir, _expected_stems)
+                    _note_live_stale_inis(_live_ini_dir, _expected_stems, setup)
             else:
                 console.print(
                     f"  [yellow]would write {len(by_title)} INI(s)[/yellow]"
@@ -15583,7 +15593,8 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
                     if rl_out and config.rocketlauncher_dir else None
                 )
                 module_dir, written, skipped = generate_pclauncher_inis(
-                    system_name, by_title, config, rl_out,
+                    system_name, {t: p for t, p in by_title.items() if t not in shared_titles},
+                    config, rl_out,
                     overwrite=overwrite_pclauncher,
                     title_to_section=_add_title_to_section or None,
                     keep_dir=_live_module_dir,
@@ -15607,16 +15618,18 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
                 _expected_ini_stems = {_win_safe_stem(t) for t in by_title}
                 _stale_inis = sorted(
                     p for p in module_dir.glob("*.ini")
-                    if p.stem not in _expected_ini_stems
+                    if p.stem not in _expected_ini_stems and not setup.keeps_ini(p)
                 )
                 for _stale_ini in _stale_inis:
                     try:
+                        if rl_out is None:
+                            _generate_config_backup(_stale_ini, config)
                         _stale_ini.unlink()
                         console.print(f"  [red]-[/red] deleted stale INI: {_stale_ini.name}")
                     except OSError as _e:
                         err_console.print(f"  [red]could not delete {_stale_ini}: {_e}[/red]")
                 if _live_module_dir is not None:
-                    _note_live_stale_inis(_live_module_dir, _expected_ini_stems)
+                    _note_live_stale_inis(_live_module_dir, _expected_ini_stems, setup)
 
     # 5. RocketLauncher system settings ─────────────────────────────────────
     if not no_pclauncher:
@@ -15626,7 +15639,9 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
             _folder_ini = _rl_dir / "Settings" / system_name / "Emulators.ini"
             _flat_ini = _rl_dir / "Settings" / f"{system_name}.ini"
             console.print("\n[blue bold]7. RocketLauncher system settings[/blue bold]")
-            if not apply_changes:
+            if settings_fit:
+                console.print("  [dim]· kept: they already start this wheel's games[/dim]")
+            elif not apply_changes:
                 console.print(f"  [yellow]would write[/yellow] {_folder_ini}")
                 console.print(f"  [yellow]would write[/yellow] {_flat_ini}")
                 console.print(
@@ -15673,7 +15688,7 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
 @click.option("--no-pclauncher", is_flag=True,
               help="Skip regenerating PCLauncher INIs after rename.")
 @click.option("--overwrite-pclauncher", is_flag=True,
-              help="Overwrite existing PCLauncher INIs.")
+              help="Also rewrite the PCLauncher INIs whose program is gone.")
 @click.option("--no-interactive", is_flag=True,
               help=("Auto-accept the proposed title for every game without "
                     "prompting. Use from non-TTY contexts (GUI, cron, CI)."))
@@ -15745,9 +15760,13 @@ def pc_rename(system_name, no_pclauncher, overwrite_pclauncher, no_interactive,
         for title in by_title
     }
 
-    # Classify each title: new (no INI), stale (INI exists but points at wrong
-    # path — e.g. after a drive migration or file rename), or current (INI
-    # matches the path SpinDoctor would write).
+    # Classify each title: current (RocketLauncher can start it: the program in
+    # its INI, or in the wheel's shared INI, is there), new (no INI) or stale
+    # (the INI's program is gone — e.g. after a drive migration or file rename).
+    # An INI that names another program than SpinDoctor would pick isn't stale:
+    # someone chose that program, and the pick can be a Config.exe.
+    from .pc_setup import STARTS, PcSetup
+    setup = PcSetup(system_name, config)
     new_titles: list[str] = []
     stale_titles: list[str] = []
     current_titles: list[str] = []
@@ -15755,17 +15774,16 @@ def pc_rename(system_name, no_pclauncher, overwrite_pclauncher, no_interactive,
     for title in sorted(by_title):
         stem = _win_safe_stem(title)
         ini = module_dir / f"{stem}.ini" if module_dir else None
+        section = title_to_section.get(title, title)
         if ini is None or not ini.exists():
-            new_titles.append(title)
+            (current_titles if setup.only_shared(section) else new_titles).append(title)
         else:
-            section = title_to_section.get(title, title)
             on_disk = read_pclauncher_ini_application_path(ini, section_name=section)
             on_disk_paths[title] = on_disk
-            expected = str(resolved_exe[title])
-            if on_disk.lower() != expected.lower():
-                stale_titles.append(title)
-            else:
+            if setup.state(section) == STARTS or on_disk.lower() == str(resolved_exe[title]).lower():
                 current_titles.append(title)
+            else:
+                stale_titles.append(title)
     new_titles_set = set(new_titles)
     stale_titles_set = set(stale_titles)
 
@@ -15784,7 +15802,7 @@ def pc_rename(system_name, no_pclauncher, overwrite_pclauncher, no_interactive,
                 console.print(f"       INI has  : {on_disk}")
             else:
                 console.print(f"  [dim]ok[/dim]     [bold]{title}[/bold]")
-                console.print(f"         {exe}")
+                console.print(f"         {on_disk_paths.get(title) or f'set up in {system_name}.ini'}")
         console.print()
 
     summary_parts = []
@@ -15804,11 +15822,11 @@ def pc_rename(system_name, no_pclauncher, overwrite_pclauncher, no_interactive,
         )
 
     if not no_pclauncher and by_title:
+        # Without --overwrite-pclauncher only new INIs are written;
+        # stale ones are skipped (their existing file is kept as-is).
+        would_write = new_titles if not overwrite_pclauncher else new_titles + stale_titles
+        would_skip = stale_titles if not overwrite_pclauncher else []
         if not apply_changes:
-            # Without --overwrite-pclauncher only new INIs are written;
-            # stale ones are skipped (their existing file is kept as-is).
-            would_write = new_titles if not overwrite_pclauncher else new_titles + stale_titles
-            would_skip = stale_titles if not overwrite_pclauncher else []
             if would_write:
                 parts = []
                 if new_titles:
@@ -15834,8 +15852,8 @@ def pc_rename(system_name, no_pclauncher, overwrite_pclauncher, no_interactive,
             return
         from .rocketlauncher import generate_pclauncher_inis
         try:
-            module_dir, written, skipped = generate_pclauncher_inis(
-                system_name, by_title, config,
+            module_dir, written, _skipped = generate_pclauncher_inis(
+                system_name, {t: by_title[t] for t in would_write}, config,
                 overwrite=overwrite_pclauncher,
                 title_to_section=title_to_section or None,
             )
@@ -15843,9 +15861,11 @@ def pc_rename(system_name, no_pclauncher, overwrite_pclauncher, no_interactive,
             err_console.print(f"[red]{e}[/red]")
         else:
             console.print(f"[green]+[/green] wrote {len(written)} INI(s) → {module_dir}")
-            if skipped:
+            if current_titles:
+                console.print(f"[dim]· {len(current_titles)} game(s) already start: kept as they are[/dim]")
+            if would_skip:
                 console.print(
-                    f"[dim]· kept {len(skipped)} existing INI(s) "
+                    f"[dim]· kept {len(would_skip)} stale INI(s) "
                     f"(pass --overwrite-pclauncher to replace)[/dim]"
                 )
 
