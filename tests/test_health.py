@@ -530,6 +530,24 @@ def test_wheel_wiring_ok_when_emulator_resolves(tmp_path):
     assert "demul.exe" in emu.detail
 
 
+@pytest.mark.parametrize("installed", [True, False])
+def test_wheel_wiring_finds_emulator_in_the_wheels_own_settings(tmp_path, installed):
+    cfg = _mk_cabinet(tmp_path)
+    rl = tmp_path / "RocketLauncher"
+    (rl / "Settings" / "Dreamcast").mkdir(parents=True)
+    (rl / "Settings" / "Dreamcast" / "Emulators.ini").write_text(
+        "[ROMS]\nDefault_Emulator=Flycast\n\n[Flycast]\nEmu_Path=..\\Emulators\\Flycast\\flycast.exe\n",
+        encoding="utf-8")
+    if installed:
+        (tmp_path / "Emulators" / "Flycast").mkdir(parents=True)
+        (tmp_path / "Emulators" / "Flycast" / "flycast.exe").write_bytes(b"MZ")
+    cfg.rocketlauncher_dir = str(rl)
+    _seed_main_menu(cfg, "Dreamcast")
+    emu = _sub(_wheel_node(health.check_wheel_wiring(cfg, fix=False, fixes_applied=[]), "Dreamcast"), "Emulator")
+    assert emu.status == (health.Status.OK if installed else health.Status.WARN)
+    assert "flycast.exe" in emu.detail
+
+
 def test_wheel_wiring_flags_reverse_orphan(tmp_path):
     """A system set up under Databases/ but not on the Main Menu is invisible."""
     cfg = _mk_cabinet(tmp_path)
