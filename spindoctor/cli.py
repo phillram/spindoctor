@@ -2342,88 +2342,95 @@ def check_discs_cmd(system, all_systems):
 @click.option("--all", "all_systems", is_flag=True,
               help="Scan every configured system.")
 def check_archive_ext(system, all_systems):
-    """Scan ROM archives and report inner files whose extensions are not in the RocketLauncher config.
+    """Find ROM archives that RocketLauncher unpacks but can't find a game in.
 
     \b
-    For each .zip / .7z / .rar in the system ROM directory, peeks inside and
-    compares the inner file extensions against the Rom_Extension list configured
-    in Global Emulators.ini (or the built-in defaults when RL config is absent).
+    For each .zip / .7z / .rar in the system ROM directory that RocketLauncher
+    unpacks, peeks inside and looks for a file whose extension is in the
+    emulator's Rom_Extension list. Without one, RocketLauncher stops with
+    "No valid roms found in the archive" or "Could not find ... inside the
+    archive with any defined Rom Extensions".
 
-    A mismatch means RocketLauncher will extract the archive but then fail with
-    "No valid roms found in the archive" because the extracted file's extension
-    is not recognised — the same error produced by .rvz files on an older Dolphin.
+    Archives the emulator opens itself (MAME and others) are left alone: 7z is
+    off for the wheel, or the emulator's module doesn't unpack. So are wheels
+    with Skip Checks on.
 
     \b
     Common causes:
       • RVZ (Dolphin compressed format) — requires Dolphin 5.0-12188+
-      • NKit (.nkit.iso) — rename to .iso or convert
       • CHD — verify the correct emulator module supports CHD for that system
 
     Read-only — never modifies any file.
     """
-    from .archive_scan import scan_system_archive_extensions
-    from .rocketlauncher import read_rl_rom_extensions
+    from .archive_scan import UnpackRules, scan_system_archive_extensions
 
     config = _checked_cfg()
     systems = _resolve_systems(config, system, all_systems)
 
     rl_dir = Path(config.rocketlauncher_dir) if getattr(config, "rocketlauncher_dir", None) else None
+    rules = UnpackRules(rl_dir) if rl_dir and rl_dir.is_dir() else None
 
     total_mismatches = 0
-    total_archives = 0
+    total_opened = 0
+    total_left = 0
 
     for sys_name in systems:
         rom_dir = Path(config.roms_dir) / sys_name
-        configured_exts = read_rl_rom_extensions(sys_name, rl_dir)
-        result = scan_system_archive_extensions(sys_name, rom_dir, configured_exts)
-        total_archives += result.archives_scanned
+        result = scan_system_archive_extensions(
+            sys_name, rom_dir, rules.for_system(sys_name) if rules else None)
+        opened = result.archives_scanned - result.archives_not_unpacked
+        total_opened += opened
+        total_left += result.archives_not_unpacked
 
         if result.archives_scanned == 0:
             continue
 
-        if not result.has_mismatches and not result.scan_errors:
+        if opened == 0:
             console.print(
-                f"[green]✓[/green] {sys_name}: "
-                f"{result.archives_scanned} archive(s) — all inner extensions recognised"
+                f"[dim]– {sys_name}: {result.archives_scanned} archive(s), "
+                f"RocketLauncher doesn't look inside[/dim]"
             )
+            continue
+
+        if not result.has_mismatches and not result.scan_errors:
+            console.print(f"[green]✓[/green] {sys_name}: {opened} archive(s), a game file in each")
             continue
 
         console.print(Panel(f" {sys_name} ", style="bold blue"))
 
-        if configured_exts is not None:
-            console.print(
-                f"  [dim]Configured extensions:[/dim] "
-                f"[cyan]{' | '.join(sorted(configured_exts))}[/cyan]"
-            )
-        else:
+        if rules is None:
             console.print(
                 "  [yellow]RocketLauncher config not found — "
                 "listing all inner extensions for review[/yellow]"
             )
 
         for m in result.mismatches:
-            inner_str = ", ".join(f".{e}" for e in m.inner_extensions)
-            unknown_str = "[red]" + ", ".join(f".{e}" for e in m.unknown_extensions) + "[/red]"
-            console.print(
-                f"  [yellow]·[/yellow] [cyan]{m.archive_name}[/cyan]\n"
-                f"      inner: {inner_str}\n"
-                f"      unrecognised: {unknown_str}"
-            )
-            total_mismatches += len(m.unknown_extensions)
+            inner_str = ", ".join(f".{e}" for e in m.inner_extensions) or "no file with an extension"
+            console.print(f"  [yellow]·[/yellow] [cyan]{escape(m.archive_name)}[/cyan]\n"
+                          f"      inner: {inner_str}")
+            if rules is not None:
+                wanted = ", ".join(f".{e}" for e in m.accepted_extensions) or "nothing but archives"
+                console.print(f"      Rom_Extension has: [cyan]{wanted}[/cyan]")
+        total_mismatches += len(result.mismatches)
 
         for err in result.scan_errors:
-            console.print(f"  [red]![/red] Could not read archive: [dim]{err}[/dim]")
+            console.print(f"  [red]![/red] Could not read archive: [dim]{escape(err)}[/dim]")
 
     console.print()
-    if total_mismatches == 0:
-        console.print(f"[green]Clean — {total_archives} archive(s) checked, no extension mismatches.[/green]")
+    if total_left:
+        console.print(f"[dim]{total_left} archive(s) not opened: RocketLauncher doesn't look inside them.[/dim]")
+    if rules is None:
+        console.print(f"{total_opened} archive(s) listed.")
+    elif total_mismatches == 0:
+        console.print(f"[green]Clean — a game file in each of the {total_opened} archive(s) "
+                      f"RocketLauncher unpacks.[/green]")
     else:
         console.print(
-            f"[yellow]{total_mismatches}[/yellow] unrecognised extension(s) across "
-            f"{total_archives} archive(s).\n"
-            f"Add missing extensions to [cyan]Global Emulators.ini[/cyan] under the "
-            f"relevant emulator's [cyan]Rom_Extension=[/cyan] key, or convert the ROMs "
-            f"to a supported format."
+            f"[yellow]{total_mismatches}[/yellow] of {total_opened} archive(s) RocketLauncher unpacks "
+            f"hold no file it accepts.\n"
+            f"If the emulator can open one of the files inside, add its extension to "
+            f"[cyan]Rom_Extension=[/cyan] in the emulator's section of [cyan]Global Emulators.ini[/cyan] "
+            f"(or the wheel's Emulators.ini). Otherwise convert the ROMs."
         )
 
 
