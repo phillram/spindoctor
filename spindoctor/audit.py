@@ -15,7 +15,7 @@ from .database import GameEntry, load_database
 from .media import MEDIA_DIR_MAP, MEDIA_SEARCH_EXTENSIONS
 from .placeholders import PlaceholderIndex, is_list_name, read as read_placeholders
 from .rl_rom_paths import _raw_game_names, _RomLookup
-from .rocketlauncher import _EXE_EXCLUSION_PREFIXES
+from .rocketlauncher import _EXE_EXCLUSION_PREFIXES, is_helper_program
 from .romutils import clean_display_name, derive_pc_title, _find_best_normalized_match, normalize
 
 # Stems that indicate an installer / helper, not the game itself: every prefix
@@ -52,13 +52,15 @@ def _is_web_url(path: Path) -> bool:
 _EXT_RANK = {".exe": 0, ".lnk": 1, ".bat": 2, ".url": 3}
 
 
-def _pick_best_from_group(candidates: list[Path]) -> Optional[Path]:
+def _pick_best_from_group(candidates: list[Path], folder: str = "") -> Optional[Path]:
     """Return the best game-launch file from a list in the same install folder.
 
     Prefers real .exe files over shortcuts, and deprioritises known installer /
-    helper stems (setup, uninstall, redist, crash-reporter, etc.).  Skips .url
+    helper names (setup, uninstall, config, redist, crash-reporter, etc.).  Then
+    a program named like *folder*, the game's folder, comes first.  Skips .url
     files that point to a website.
     """
+    folder_name = re.sub(r"[^a-z0-9]", "", folder.lower())
     valid = [p for p in candidates
              if not (p.suffix.lower() == ".url" and _is_web_url(p))]
     if not valid:
@@ -67,10 +69,11 @@ def _pick_best_from_group(candidates: list[Path]) -> Optional[Path]:
     def _score(p: Path) -> tuple:
         stem = p.stem.lower()
         ext_rank = _EXT_RANK.get(p.suffix.lower(), 99)
-        is_junk = bool(_JUNK_STEM_RE.match(stem))
+        is_junk = bool(_JUNK_STEM_RE.match(stem)) or is_helper_program(p.stem, folder)
         is_launcher = "launcher" in stem or "launch" in stem
+        other_name = re.sub(r"[^a-z0-9]", "", stem) != folder_name
         depth = len(p.parts)
-        return (is_junk, ext_rank, is_launcher, depth)
+        return (is_junk, ext_rank, is_launcher, other_name, depth)
 
     return min(valid, key=_score)
 
@@ -272,7 +275,7 @@ def _scan_recursive(
                 continue
             best = slot
         else:
-            best = _pick_best_from_group(candidates)
+            best = _pick_best_from_group(candidates, slot.name)
             if best is None:
                 continue
 
