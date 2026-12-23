@@ -38,6 +38,7 @@ from ._utils import (
     move_no_replace,
     numbered_path_key,
     unique_path,
+    win_safe_folder,
 )
 from ._undo import begin_step, checkpoint, complete_step, finish_undo, undo_entries
 
@@ -684,7 +685,7 @@ def _scan_media_for_game(
     sys_dir = media_base / system
     if not sys_dir.exists():
         return []
-    game_name = _win_safe_stem(game_name)
+    folder_name, game_name = win_safe_folder(game_name), _win_safe_stem(game_name)
     found: list[tuple[str, Path]] = []
     for media_type, segments in MEDIA_DIR_MAP.items():
         slot_dir = sys_dir / Path(*segments)
@@ -696,7 +697,7 @@ def _scan_media_for_game(
                 found.append((media_type, candidate))
         # Themes can be folders too
         if media_type == "theme":
-            theme_folder = slot_dir / game_name
+            theme_folder = slot_dir / folder_name
             if theme_folder.is_dir():
                 found.append(("theme", theme_folder))
     return found
@@ -825,7 +826,8 @@ def plan_rename(
         for media_type, src in _scan_media_for_game(
             config.media_dir, system, old_name
         ):
-            dest = src.parent / (_win_safe_stem(new_name) + ("" if src.is_dir() else src.suffix))
+            dest = src.parent / (win_safe_folder(new_name) if src.is_dir()
+                                 else _win_safe_stem(new_name) + src.suffix)
             changes.append(FileChange(
                 kind="media",
                 src=src,

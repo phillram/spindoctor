@@ -140,9 +140,9 @@ def test_generate_pclauncher_inis_requires_rocketlauncher_dir(tmp_path):
     pytest.param('A\\B/C:D*E?F"G<H>I|J', "ABCDEFGHIJ", id="strips-all-forbidden-chars"),
     pytest.param("Hades", "Hades", id="passthrough-safe-title"),
     pytest.param("Mega Man X", "Mega Man X", id="passthrough-title-with-space"),
-    pytest.param("Game...", "Game", id="strips-trailing-dots"),
-    pytest.param("Game.", "Game", id="strips-single-trailing-dot"),
-    # Interior dots are kept — only trailing ones are removed.
+    # RocketLauncher opens "<game>.ini" with the name as written: "Game..ini".
+    pytest.param("Game...", "Game...", id="keeps-trailing-dots"),
+    pytest.param("Game.", "Game.", id="keeps-single-trailing-dot"),
     pytest.param("Mega Man.exe", "Mega Man.exe", id="keeps-interior-dots"),
     pytest.param("  Hades  ", "Hades", id="strips-surrounding-spaces"),
     pytest.param("\tGame\t", "Game", id="strips-surrounding-tabs"),

@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 from typing import Optional, Tuple
 
-from ._utils import win_safe_stem
+from ._utils import win_safe_folder
 
 
 DEFAULT_SYNTHETIC_NAMES = frozenset({"Favorites", "Recently Played", "Most Played"})
@@ -12,7 +12,7 @@ DEFAULT_SYNTHETIC_NAMES = frozenset({"Favorites", "Recently Played", "Most Playe
 
 def validate_target(config, name, sources=()):
     """Never interpret a wheel name as a path or overwrite a source system."""
-    if not name or name != name.strip() or win_safe_stem(name) != name or name in (".", ".."):
+    if not name or name != name.strip() or win_safe_folder(name) != name or name in (".", ".."):
         raise ValueError("Target system must be a non-empty, Windows-safe folder name.")
     if name.casefold() in {s.casefold() for s in sources}:
         raise ValueError(f"Target system is also a source system: {name}")

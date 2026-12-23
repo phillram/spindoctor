@@ -29,7 +29,7 @@ from .config import (
     Config, MEDIA_TYPES, get_game_override, get_systems, load_config, save_config,
 )
 from .database import GameEntry, HyperspinDatabase, load_database
-from ._utils import _WIN_FILENAME_FORBIDDEN, atomic_write_bytes, unique_path, win_safe_stem
+from ._utils import _WIN_FILENAME_FORBIDDEN, atomic_write_bytes, unique_path, win_safe_folder
 from ._text import read_editable_text, write_windows_text
 from .backup import find_sidecars as _find_sidecars, sidecar_pattern as _sidecar_pattern
 from .wheel_start import MODES as WHEEL_START_MODES
@@ -14903,7 +14903,7 @@ SYSTEM_MEDIA_SLOTS = ("wheel", "background", "video")
 
 def _check_system_name(name: str) -> None:
     """Exit with a message when *name* can't be the name of a folder."""
-    if name and win_safe_stem(name) == name:
+    if name and win_safe_folder(name) == name:
         return
     bad = " ".join(ch for ch in _WIN_FILENAME_FORBIDDEN if ch in name)
     err_console.print(
