@@ -6122,7 +6122,8 @@ class _SpinDoctorGUI:
             ("Lint config + databases",    ["lint"]),
             ("Generate report",            ["report", "--all"]),
             ("Preview HyperSpin XML",      lambda: self._run_preview(_scan_done)),
-            ("Stats — playtime overview",  ["stats"]),
+            ("Coverage by system",         ["stats"]),
+            ("Playtime overview",          ["stats-report"]),
         ]
         scan_grid = self.ttk.Frame(scans_lf)
         scan_grid.pack(anchor="w", padx=6, pady=(0, 6))
