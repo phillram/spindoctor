@@ -35,8 +35,13 @@ Targeted validation: 562 passed, 3 skipped (the known sidebar scale tests exclud
 Regenerated baseline: 286 buttons, 316 presets, 4 remaining CLI crashes, all folder-as-file failures.
 The LEDBlinky audit report-path failure was previously hidden by its MAME launch failure.
 
-Baseline collection still prints uncaught worker-thread errors from Main Menu save and curate preview calling
-Tk's `root.after` from worker threads. These are not caught by the current contract test and still need fixing.
+### Worker-thread fixes
+
+Main Menu save and curate preview now hand results back through `_run_background` (queue polled on the Tk
+thread) instead of calling `root.after` from a worker. The curate preview keeps its status variable alive and
+ignores results once its window is closed. `tests/test_gui_cli_contract.py` now turns any unhandled
+worker-thread exception into a failure. New tests run the work on a real thread and cover success, locked file,
+invalid data, failed scan and closing the window early.
 
 ### Report destination fixes
 
@@ -66,8 +71,7 @@ Not wired into CI yet (see step 1 below).
 5. `cleanup run` Console preset is a usage error (exit 2); several other presets fail (see `presets` with exit 2 in
    the baseline).
 6. `migrate --target <folder inside the cabinet>` succeeds, copying the cabinet into itself.
-7. GUI worker threads call `root.after` from a thread (curate preview `worker`, `gui.py` ~10346): fails with
-   "main thread is not in main loop" once the window is gone.
+7. **Fixed:** Main Menu save and curate preview no longer call Tk from worker threads.
 
 ## GUI work that bypasses the CLI (from a code audit)
 

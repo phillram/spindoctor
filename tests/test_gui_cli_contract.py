@@ -26,6 +26,8 @@ tk = pytest.importorskip("tkinter")
 from tests.harness import baseline  # noqa: E402
 from tests.harness.known_bugs import KNOWN_CRASHES  # noqa: E402
 
+pytestmark = pytest.mark.filterwarnings("error::pytest.PytestUnhandledThreadExceptionWarning")
+
 
 @pytest.fixture(scope="module")
 def observed():

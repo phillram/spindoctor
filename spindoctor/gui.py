@@ -7868,44 +7868,37 @@ class _SpinDoctorGUI:
         self._refresh_logs_tab()
 
         def _worker():
-            try:
-                from . import mainmenu as _mm_mod
-                cfg = load_config()
-                # Load fresh inside the worker so we get the full
-                # metadata (description / manufacturer / year / genre)
-                # for every entry — not just the {system, enabled} the
-                # GUI table tracks. Without this round-trip the saved
-                # file would drop those fields.
-                menu = _mm_mod.load_main_menu(cfg)
-                by_name = {e.system: e for e in menu.entries}
-                new_entries = []
-                for row in data_snapshot:
-                    name = row["system"]
-                    entry = by_name.get(name)
-                    if entry is None:
-                        continue
-                    entry.enabled = (row.get("enabled") or "Yes").strip() or "Yes"
-                    new_entries.append(entry)
-                menu.entries = new_entries
-                saved_path = _mm_mod.save_main_menu(menu, cfg)
-            except OSError as exc:
-                # OSError (file in use, disk full, etc.) — humanize for
-                # the user rather than dumping the bare repr. Most
-                # frequent cause is HyperSpin holding Main Menu.xml open.
+            from . import mainmenu as _mm_mod
+            cfg = load_config()
+            # Load fresh so the saved order preserves each entry's metadata.
+            menu = _mm_mod.load_main_menu(cfg)
+            by_name = {e.system: e for e in menu.entries}
+            new_entries = []
+            for row in data_snapshot:
+                name = row["system"]
+                entry = by_name.get(name)
+                if entry is None:
+                    continue
+                entry.enabled = (row.get("enabled") or "Yes").strip() or "Yes"
+                new_entries.append(entry)
+            menu.entries = new_entries
+            return _mm_mod.save_main_menu(menu, cfg)
+
+        def failed(exc):
+            if isinstance(exc, OSError):
                 from ._errors import humanize_oserror
-                self.root.after(
-                    0, self._mm_save_failed, record,
-                    humanize_oserror(exc, action="save Main Menu.xml"),
-                )
-                return
-            except Exception as exc:  # noqa: BLE001 - report to UI thread
-                self.root.after(0, self._mm_save_failed, record, str(exc))
-                return
-            self.root.after(0, self._mm_save_succeeded, record, saved_path, data_snapshot)
+                message = humanize_oserror(exc, action="save Main Menu.xml")
+            else:
+                message = str(exc)
+            self._mm_save_failed(record, message)
 
         self._mm_save_running = True
         try:
-            threading.Thread(target=_worker, daemon=True).start()
+            self._run_background(
+                _worker,
+                lambda saved: self._mm_save_succeeded(record, saved, data_snapshot),
+                failed,
+            )
         except Exception:
             self._mm_save_running = False
             raise
@@ -10297,6 +10290,9 @@ class _SpinDoctorGUI:
         status_var = self.tk.StringVar(
             value=f"Scanning {system} — this can take a while on large libraries",
         )
+        # The label only names the Tcl variable; without a Python reference
+        # the StringVar is collected (and its text cleared) once the scan ends.
+        win._status_var = status_var
         self.ttk.Label(
             win, textvariable=status_var, padding=(10, 6),
             wraplength=self._px(1080), justify="left",
@@ -10332,31 +10328,26 @@ class _SpinDoctorGUI:
         # group_index → CurationGroup, to round-trip into apply_curation.
         groups_by_idx: dict[int, object] = {}
 
-        # ── Worker: run curate_system on a thread, post result via after() ──
-        def worker() -> None:
+        # Only the queue-based completion callbacks below may touch Tk.
+        def worker():
             from . import curate as curate_mod
-            try:
-                cfg = load_config()
-                prefs = (curate_mod.parse_regions(regions) if regions
-                         else list(cfg.region_preferences))
-                groups = curate_mod.curate_system(
-                    system, cfg,
-                    preferences=prefs,
-                    prefer_revision_latest=prefer_latest,
-                    prefer_no_proto=prefer_no_proto,
-                )
-            except Exception as exc:  # noqa: BLE001 — surface in UI
-                # `exc` is deleted when the except block exits (PEP
-                # 3134), and `root.after(0, ...)` fires asynchronously
-                # — bind `exc` at lambda-creation time so the deferred
-                # callback can still read it.
-                self.root.after(0, lambda _exc=exc: status_var.set(
-                    f"Error scanning {system}: {_exc}",
-                ))
-                return
-            self.root.after(0, populate, groups)
+            cfg = load_config()
+            prefs = (curate_mod.parse_regions(regions) if regions
+                     else list(cfg.region_preferences))
+            return curate_mod.curate_system(
+                system, cfg,
+                preferences=prefs,
+                prefer_revision_latest=prefer_latest,
+                prefer_no_proto=prefer_no_proto,
+            )
+
+        def failed(exc):
+            if win.winfo_exists():
+                status_var.set(f"Error scanning {system}: {exc}")
 
         def populate(groups) -> None:
+            if not win.winfo_exists():
+                return
             if not groups:
                 status_var.set(
                     f"No multi-variant titles found for {system}. "
@@ -10446,7 +10437,7 @@ class _SpinDoctorGUI:
             btn_row, text="Close", command=win.destroy,
         ).pack(side="right")
 
-        threading.Thread(target=worker, daemon=True).start()
+        self._run_background(worker, populate, failed)
 
     def _apply_curate_preview(
         self, win, system: str, retire_iids: dict, groups_by_idx: dict,

@@ -2148,23 +2148,14 @@ def test_main_menu_hide_and_save_writes_enabled_attribute(monkeypatch, tmp_path)
                 break
         app._mm_toggle_visible()
 
-        # Save synchronously: monkeypatch threading.Thread so the worker
-        # runs inline on the main thread for the test.
+        # Save synchronously through the background-work boundary.
         captured: list = []
 
-        class _InlineThread:
-            def __init__(self, target=None, daemon=None, **_kw):
-                self._target = target
+        def inline(work, on_done, on_error):
+            captured.append("started")
+            _run_now(work, on_done, on_error)
 
-            def start(self):
-                captured.append("started")
-                self._target()
-
-        monkeypatch.setattr("spindoctor.gui.threading.Thread", _InlineThread)
-        # No after() — the success callback fires immediately too.
-        monkeypatch.setattr(
-            app.root, "after", lambda _ms, fn, *args: fn(*args),
-        )
+        monkeypatch.setattr(app, "_run_background", inline)
 
         app._mm_save_order()
         assert captured == ["started"]
@@ -2244,17 +2235,6 @@ def test_main_menu_save_migrates_legacy_enabled_child(monkeypatch, tmp_path):
         )
         assert app._mm_data[sony_idx]["enabled"] == "No"
 
-        class _InlineThread:
-            def __init__(self, target=None, **_kw):
-                self._target = target
-
-            def start(self):
-                self._target()
-
-        monkeypatch.setattr("spindoctor.gui.threading.Thread", _InlineThread)
-        monkeypatch.setattr(
-            app.root, "after", lambda _ms, fn, *args: fn(*args),
-        )
         app._mm_save_order()
 
         re_root = ET.parse(xml_path).getroot()
@@ -5731,16 +5711,10 @@ def test_main_menu_save_never_overlaps_another_write(monkeypatch, tmp_path):
         monkeypatch.setattr(app.messagebox, "showinfo", busy)
         app._mm_refresh()
         workers = []
+        def hold(work, on_done, on_error):
+            workers.append(lambda: _run_now(work, on_done, on_error))
 
-        class _HeldThread:
-            def __init__(self, target=None, daemon=None, **_kw):
-                workers.append(target)
-
-            def start(self):
-                pass
-
-        monkeypatch.setattr("spindoctor.gui.threading.Thread", _HeldThread)
-        monkeypatch.setattr(app.root, "after", lambda _ms, fn, *args: fn(*args))
+        monkeypatch.setattr(app, "_run_background", hold)
 
         # Another command is running: nothing starts.
         app._proc = Mock()
@@ -5761,4 +5735,99 @@ def test_main_menu_save_never_overlaps_another_write(monkeypatch, tmp_path):
         assert len(workers) == 2
     finally:
         app._proc = None
+        app.root.destroy()
+
+
+def _capture_background_on_real_thread(monkeypatch, app):
+    """Run work on a real thread; hold completion until the test delivers it."""
+    import threading
+
+    completions = []
+
+    def run(work, on_done, on_error):
+        result = []
+
+        def worker():
+            try:
+                result.append((True, work()))
+            except Exception as exc:
+                result.append((False, exc))
+
+        thread = threading.Thread(target=worker, daemon=True)
+        thread.start()
+        thread.join(timeout=5)
+        assert not thread.is_alive(), "background work touched Tk or failed to finish"
+        ok, value = result[0]
+        completions.append(lambda: (on_done if ok else on_error)(value))
+
+    monkeypatch.setattr(app, "_run_background", run)
+    return completions
+
+
+@pytest.mark.parametrize("failure", [None, "locked", "invalid"])
+def test_main_menu_save_delivers_worker_result_on_tk_thread(monkeypatch, tmp_path, failure):
+    import errno
+    from spindoctor import config, mainmenu
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        hs = tmp_path / "HyperSpin"
+        xml = hs / "Databases" / "Main Menu" / "Main Menu.xml"
+        xml.parent.mkdir(parents=True)
+        xml.write_text('<menu><game name="MAME"/><game name="NES"/></menu>', encoding="utf-8")
+        cfg = config.Config(hyperspin_dir=str(hs), backup_before_modify=False)
+        monkeypatch.setattr(gui, "load_config", lambda: cfg)
+        monkeypatch.setattr(app.messagebox, "askyesno", lambda *a, **k: True)
+        app._mm_refresh()
+        if failure:
+            def fail(*args, **kwargs):
+                if failure == "locked":
+                    raise PermissionError(errno.EACCES, "locked", str(xml))
+                raise ValueError("invalid menu")
+            monkeypatch.setattr(mainmenu, "save_main_menu", fail)
+        completions = _capture_background_on_real_thread(monkeypatch, app)
+        app._mm_save_order()
+        assert app._mm_save_running
+        assert len(completions) == 1
+        record = app._run_history[-1]
+        assert record.exit_code is None
+        completions.pop()()
+        assert not app._mm_save_running
+        assert record.exit_code == (1 if failure else 0)
+        if failure:
+            expected = "permission denied" if failure == "locked" else "invalid menu"
+            assert expected in "".join(record.output).lower()
+    finally:
+        app.root.destroy()
+
+
+@pytest.mark.parametrize("failure", [False, True])
+@pytest.mark.parametrize("close_early", [False, True])
+def test_curate_preview_worker_handles_completion_and_closed_window(monkeypatch, failure, close_early):
+    from spindoctor import curate
+
+    app, tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._curate_all_var.set(False)
+        app._curate_system_var.set("NES")
+
+        def scan(*args, **kwargs):
+            if failure:
+                raise ValueError("scan failed")
+            return []
+
+        monkeypatch.setattr(curate, "curate_system", scan)
+        completions = _capture_background_on_real_thread(monkeypatch, app)
+        app._show_curate_preview()
+        assert len(completions) == 1
+        win = next(w for w in app.root.winfo_children() if hasattr(w, "_status_var"))
+        if close_early:
+            win.destroy()
+        completions.pop()()
+        if not close_early:
+            label = next(w for w in win.winfo_children() if w.winfo_class() == "TLabel")
+            assert str(label.cget("textvariable")) == str(win._status_var)
+            text = win._status_var.get()
+            assert ("Error scanning NES: scan failed" if failure else "No multi-variant titles") in text
+    finally:
         app.root.destroy()
