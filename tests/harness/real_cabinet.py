@@ -423,6 +423,9 @@ class RevertingSandbox(Sandbox):
         if kind == "deleted" or not path.is_file():
             return []
         pristine = self._template(area) / rel
+        in_cabinet = area == "e" or (area == "root" and rel.startswith(("Arcade/", "E/")))
+        if kind == "added" and not in_cabinet:
+            return []  # a copy (backup, migration, report) of whatever the source held
         before = pristine.read_bytes() if kind == "modified" and pristine.is_file() else None
         try:
             return damage(path.name, before, path.read_bytes())
