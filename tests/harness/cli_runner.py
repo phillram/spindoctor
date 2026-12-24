@@ -115,6 +115,15 @@ class Sandbox:
         for cfg in home.rglob("*.json"):
             text = cfg.read_text(encoding="utf-8")
             cfg.write_text(text.replace(json.dumps(old)[1:-1], json.dumps(new)[1:-1]), encoding="utf-8")
+        # The synthetic RocketLauncher/PCLauncher INIs also contain absolute
+        # paths. Leaving those on the template lets one run escape its copy.
+        for pattern in ("*.ini", "*.xml", "*.json"):
+            for path in root.rglob(pattern):
+                text = path.read_text(encoding="utf-8")
+                relocated = _relocate(text, self.template_root, root)
+                relocated = relocated.replace(json.dumps(old)[1:-1], json.dumps(new)[1:-1])
+                if relocated != text:
+                    path.write_text(relocated, encoding="utf-8")
         return work, home
 
     def run(self, binary: str, args: Sequence[str], timeout: int = 180) -> Run:

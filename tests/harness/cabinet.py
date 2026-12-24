@@ -44,10 +44,11 @@ def _png(width: int = 4, height: int = 4) -> bytes:
 class Cabinet:
     root: Path
     systems: Dict[str, List[str]] = field(default_factory=lambda: dict(SYSTEMS))
+    integrated: bool = False
 
     @property
     def hyperspin(self) -> Path:
-        return self.root / "HyperSpin"
+        return self.root if self.integrated else self.root / "HyperSpin"
 
     @property
     def rocketlauncher(self) -> Path:
@@ -96,8 +97,13 @@ def _database(games: List[str]) -> str:
             "\t\t<lastlistupdate>01/01/2026</lastlistupdate>\r\n\t</header>\r\n" + rows + "</menu>\r\n")
 
 
-def build_cabinet(root: Path) -> Cabinet:
-    cab = Cabinet(root=root)
+def build_cabinet(root: Path, *, integrated: bool = False) -> Cabinet:
+    """Build invented data, optionally with HyperSpin at the cabinet root.
+
+    The integrated profile models nested tools, mixed INI layouts, shared
+    ROM routing and two RGB controllers. It never reads a user's cabinet.
+    """
+    cab = Cabinet(root=root, integrated=integrated)
     hs, rl, lb = cab.hyperspin, cab.rocketlauncher, cab.ledblinky
     png = _png()
 
@@ -180,7 +186,70 @@ def build_cabinet(root: Path) -> Cabinet:
     _write(cab.root / "Intros" / "Disabled" / "Intro Two.mp4", "")
     for folder in ("Output", "Backups", "AuditExports", "Temp", "Staging"):
         (cab.root / folder).mkdir(parents=True, exist_ok=True)
+    if integrated:
+        _integrated_settings(cab)
     return cab
+
+
+def _integrated_settings(cab: Cabinet) -> None:
+    """Structural patterns only; no imported paths, identities or licences."""
+    rl, hs, lb = cab.rocketlauncher, cab.hyperspin, cab.ledblinky
+    _write(rl / "Settings" / "RocketLauncher.ini",
+           "[Settings]\nFrontend_Path=..\\HyperSpin.exe\n")
+    # A second wheel shares MAME's folder but must only audit its own games.
+    cab.systems["Arcade Classics"] = ["pacman"]
+    _write(hs / "Databases" / "Arcade Classics" / "Arcade Classics.xml", _database(["pacman"]))
+    for system in ("MAME", "Arcade Classics"):
+        _write(rl / "Settings" / system / "Emulators.ini",
+               "[Roms]\nDefault_Emulator=MAME\nRom_Path=..\\ROMs\\MAME\n")
+    # Versioned emulator aliases are configuration, not hard-coded program names.
+    _write(rl / "Settings" / "Nintendo Entertainment System" / "Emulators.ini",
+           "[ROMS]\nDefault_Emulator=Console Emulator 9.9\nRom_Path=..\\ROMs\\Nintendo Entertainment System\n"
+           "[Console Emulator 9.9]\nRom_Extension=zip|nes\n")
+    _write(cab.emulators / "Console Emulator 9.9" / "console.exe", "MZ stub")
+    global_ini = rl / "Settings" / "Global Emulators.ini"
+    _write(global_ini, global_ini.read_text(encoding="utf-8").replace("Rom_Extension=lnk|exe", "Rom_Extension=ini") +
+           "\n[Console Emulator 9.9]\nEmu_Path=..\\Emulators\\Console Emulator 9.9\\console.exe\n"
+           "Rom_Extension=zip|nes\nModule=Nestopia.ahk\n")
+    # Both forms coexist on installed cabinets; folder routing takes priority.
+    pc_path = "Modules\\PCLauncher\\PC Games"
+    _write(rl / "Settings" / "PC Games" / "Emulators.ini",
+           f"[ROMS]\nDefault_Emulator=PCLauncher\nRom_Path={pc_path}\n"
+           "[PCLauncher]\nRom_Extension=ini\n")
+    _write(rl / "Settings" / "PC Games.ini",
+           f"[Settings]\nDefault_Emulator=PCLauncher\nRom_Path={pc_path}\n"
+           "[PCLauncher]\nRom_Extension=ini\n")
+    _write(hs / "Databases" / "Main Menu" / "Main Menu.xml",
+           "<menu>" + "".join(f'<game name="{escape(s)}" />' for s in cab.systems) + "</menu>")
+    # Real LEDBlinky uses dat/emulator/controlGroup, not an empty invented root.
+    _write(lb / "Color-RGB.ini",
+           "[Colors]\nBlack=0,0,0\nWhite=48,48,48\nRed=48,0,0\nGreen=0,48,0\nBlue=0,0,48\nYellow=48,48,0\n")
+    _write(lb / "Controls.ini",
+           "[pacman]\nnumPlayers=2\nalternating=1\nP1_JOYSTICK=1\nP1_START=1\nP1_COIN=1\n"
+           "[galaga]\nnumPlayers=2\nalternating=1\nP1_BUTTON1=1\nP1_START=1\nP1_COIN=1\n")
+    _write(lb / "Colors.ini",
+           "[pacman]\nP1_JOYSTICK=Yellow\nP1_START=White\nP1_COIN=White\n"
+           "[galaga]\nP1_BUTTON1=Red\nP1_START=White\nP1_COIN=White\n")
+    groups = (
+        '<controlGroup groupName="DEFAULT" numPlayers="2" alternating="0">'
+        '<player number="0"><control name="UI_CANCEL" alwaysActive="1" color="Red" inputCodes="KEYCODE_ESC" />'
+        '<control name="UI_SELECT" alwaysActive="1" color="Green" inputCodes="KEYCODE_ENTER" /></player>'
+        '<player number="1"><control name="P1_BUTTON1" color="White" inputCodes="KEYCODE_A" /></player>'
+        '</controlGroup>'
+    )
+    _write(lb / "LEDBlinkyControls.xml", '<?xml version="1.0"?><dat>' +
+           "".join(f'<emulator emuname="{name}">{groups}</emulator>'
+                   for name in ("MAME", "Nintendo_Entertainment_System", "PC_Games")) +
+           '<controlDefaults><control name="UI_CANCEL" inputCodes="|KEYCODE_ESC" '
+           'allowConfigPlayerNum="0" /></controlDefaults></dat>')
+    controllers = []
+    for number, codes in ((1, ("KEYCODE_ESC", "KEYCODE_ENTER")), (2, ("KEYCODE_A", "KEYCODE_B"))):
+        ports = "".join(
+            f'<port number="{i * 3 + channel + 1}" type="{rgb}" label="Button {i + 1}" inputCodes="{code}" />'
+            for i, code in enumerate(codes) for channel, rgb in enumerate("RGB")
+        )
+        controllers.append(f'<ledController name="RGB controller" type="6" id="{number}">{ports}</ledController>')
+    _write(lb / "LEDBlinkyInputMap.xml", '<?xml version="1.0"?><dat>' + "".join(controllers) + "</dat>")
 
 
 def write_config(cab: Cabinet, **overrides) -> None:
