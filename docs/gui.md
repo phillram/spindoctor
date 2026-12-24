@@ -52,7 +52,7 @@ start the wizard. Folder drag-and-drop requires the optional GUI dependency.
 
 Read-only cabinet inspection: preflight (`doctor`, tools inventory, full audit),
 system audits, duplicates, misplaced/orphan files, disc/archive checks, search,
-DAT verification (XML DATs, not ClrMamePro text files), coverage and previews.
+DAT verification (XML DATs, not ClrMamePro text files), coverage, playtime and previews.
 Reports and caches may be created.
 
 ![Diagnostics](screenshots/02-diagnostics.png)
