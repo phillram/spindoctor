@@ -12751,7 +12751,15 @@ def preview_cmd(system, all_systems, output_dir, fmt, columns,
             primary_index = result["index_html"]
 
     if open_in_browser and primary_index is not None and not opened:
-        webbrowser.open(primary_index.resolve().as_uri())
+        # The preview is written either way; a browser that can't start
+        # (none installed, blocked, broken) is a warning, not a crash.
+        try:
+            shown = webbrowser.open(primary_index.resolve().as_uri())
+        except (OSError, webbrowser.Error) as exc:
+            shown = False
+            err_console.print(f"[yellow]Couldn't open a browser: {escape(str(exc))}[/yellow]")
+        if not shown:
+            err_console.print(f"[yellow]Open the preview yourself: {escape(str(primary_index))}[/yellow]")
 
 
 # ─── ledblinky: HyperSpin Search compatibility (check / fix) ──────────────────

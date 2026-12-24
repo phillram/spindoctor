@@ -27,6 +27,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - MAME and Task Scheduler launch failures (missing, blocked or invalid executables) now produce an error or warning instead of a traceback. GUI auto-run status labels report an unknown status when Task Scheduler cannot be queried.
 - **`migrate` refuses a target inside the cabinet.** With HyperSpin at the cabinet root, a target such as `<cabinet>\Staging` skipped HyperSpin, then moved RocketLauncher, LEDBlinky, the emulators and ROMs into a subfolder of the cabinet they came from. A target inside any chosen component's folder now stops the migration before anything moves.
 - **The Console's `cleanup run` preset works.** It had no `--include` and always stopped with a usage error; it now previews `--include safe`.
+- **`preview --open` no longer crashes when a browser can't start.** The preview is still written; SpinDoctor warns and prints where it is.
 
 Found by testing v3.12.0 again on a copy of a real cabinet, and by running its read-only checks on the cabinet itself:
 
