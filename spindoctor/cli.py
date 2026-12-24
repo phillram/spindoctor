@@ -10430,7 +10430,8 @@ def generate_config(all_systems, system, gen_rl, gen_menu, gen_stubs,
     \b
     What gets generated:
       - RocketLauncher Settings/<SystemName>.ini  (one per system)
-      - Databases/Main Menu/Main Menu.xml         (lists all systems)
+      - Databases/Main Menu/Main Menu.xml         (lists all systems; with
+                                                   --system, only adds that one)
       - Databases/<SystemName>/<SystemName>.xml   (stubs, with --db-stubs)
 
     \b
@@ -10457,6 +10458,8 @@ def generate_config(all_systems, system, gen_rl, gen_menu, gen_stubs,
         generate_rl_system_ini,
         generate_system_db_stubs,
         guess_emulator,
+        plan_hs_main_menu,
+        upsert_main_menu_system,
     )
 
     # Default to all systems when neither --system nor --all is given
@@ -10688,27 +10691,37 @@ def generate_config(all_systems, system, gen_rl, gen_menu, gen_stubs,
 
     if gen_menu:
         console.print("\n[blue bold]HyperSpin Main Menu[/blue bold]")
-        if not apply_changes:
-            db_base = out_base / "Databases" if out_base else config.databases_dir
-            console.print(f"  [dim]Would write:[/dim] {db_base / 'Main Menu' / 'Main Menu.xml'}")
-            console.print(f"  Listing {len(systems)} systems: {', '.join(systems[:8])}"
-                          + (f" …+{len(systems)-8}" if len(systems) > 8 else ""))
+        db_base = out_base / "Databases" if out_base else config.databases_dir
+        menu_target = db_base / "Main Menu" / "Main Menu.xml"
+        wheels, dropped, listed = plan_hs_main_menu(systems, config, out_base)
+        if system:
+            # One system: the other wheels aren't this run's business.
+            wheels, dropped = [*listed, *(s for s in systems if s not in listed)], []
+        if system and len(wheels) == len(listed):
+            console.print("  [dim]No change: the wheel is on the Main Menu already.[/dim]" if systems
+                          else "  [dim]No change.[/dim]")
         else:
-            db_base = out_base / "Databases" if out_base else config.databases_dir
-            menu_target = db_base / "Main Menu" / "Main Menu.xml"
-            bak = _backup_if_exists(menu_target)
-            p = generate_hs_main_menu(systems, config, out_base)
-            console.print(f"  [green]✓[/green] Written: {p}")
-            if bak:
-                console.print(f"  [dim]↳ Backed up previous: {bak}[/dim]")
+            if not apply_changes:
+                console.print(f"  [dim]Would write:[/dim] {menu_target}")
             else:
-                console.print("  [dim]↳ New file (no previous version to back up)[/dim]")
-            console.print(
-                f"  [dim]↳ Lists {len(systems)} system(s): "
-                + ", ".join(systems[:8])
-                + (f" …+{len(systems)-8}" if len(systems) > 8 else "")
-                + "[/dim]"
-            )
+                bak = _backup_if_exists(menu_target)
+                if system:
+                    p, _added = upsert_main_menu_system(systems[0], config, out_base)
+                else:
+                    p = generate_hs_main_menu(systems, config, out_base)
+                console.print(f"  [green]✓[/green] Written: {p}")
+                if bak:
+                    console.print(f"  [dim]↳ Backed up previous: {bak}[/dim]")
+                else:
+                    console.print("  [dim]↳ New file (no previous version to back up)[/dim]")
+            console.print(f"  [dim]↳ Lists {len(wheels)} wheel(s): " + escape(", ".join(wheels[:8]))
+                          + (f" …+{len(wheels)-8}" if len(wheels) > 8 else "") + "[/dim]")
+            new = [s for s in wheels if s not in listed]
+            if listed and new:
+                console.print("  [green]↳ New on the menu:[/green] " + escape(", ".join(new)))
+            if dropped:
+                console.print("  [yellow]↳ No longer on the menu (no database or game folder):[/yellow] "
+                              + escape(", ".join(dropped)))
 
     if gen_global:
         console.print("\n[blue bold]Global Emulators.ini[/blue bold]")
