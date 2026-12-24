@@ -1761,16 +1761,22 @@ def apply_color_rename(
     ]
 
     # ── 2. Pre-compute replacements (safe, no writes yet) ────────────────────
+    # A recolor that keeps the name changes only Color-RGB.ini: the other two
+    # files refer to colors by name, so "renaming" Red to Red would rewrite
+    # (and back up) every reference for nothing.
     colors_ini_path = base / COLORS_INI_NAME
-    new_colors_ini_text, colors_ini_count = _replace_color_in_colors_ini(
-        colors_ini_path, old_name, new_name
-    )
+    controls_xml_path = base / CONTROLS_XML_NAME
+    new_colors_ini_text, colors_ini_count = "", 0
+    new_controls_xml_text, controls_xml_count = "", 0
+    if new_name != old_name:
+        new_colors_ini_text, colors_ini_count = _replace_color_in_colors_ini(
+            colors_ini_path, old_name, new_name
+        )
+        new_controls_xml_text, controls_xml_count = _replace_color_in_controls_xml(
+            controls_xml_path, old_name, new_name
+        )
     result.colors_ini_replacements = colors_ini_count
 
-    controls_xml_path = base / CONTROLS_XML_NAME
-    new_controls_xml_text, controls_xml_count = _replace_color_in_controls_xml(
-        controls_xml_path, old_name, new_name
-    )
     result.controls_xml_replacements = controls_xml_count
 
     if dry_run:
