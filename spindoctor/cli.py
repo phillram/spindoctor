@@ -11984,12 +11984,13 @@ def _ledblinky_targets(config, system, all_roms, warnings=None):
 
     listxml = load_listxml_for_system(config, "MAME", warnings=warnings)
     if all_roms:
-        from .audit import scan_roms
+        from .audit import find_system_roms
         from .ledblinky_library import Library
 
         sysname = system or "MAME"
         rom_dir = Path(config.roms_dir) / sysname
-        roms = scan_roms(sysname, Path(config.roms_dir))
+        # Where RocketLauncher looks, so every format it launches counts.
+        roms = find_system_roms(sysname, config).roms
         names = {name.lower(): name for name in roms}
         lib = Library()
         stored = 0
@@ -15064,7 +15065,7 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
       spindoctor add-system Dreamcast --pick-media --apply
       spindoctor add-system PS3 --no-game-media --apply
     """
-    from .audit import build_stub_entry, scan_roms
+    from .audit import build_stub_entry, find_system_roms
     from .media import MediaDownloader
     from .rocketlauncher import (
         fill_default_theme,
@@ -15226,11 +15227,13 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
         console.print("[dim]4. Games database — skipped.[/dim]")
     else:
         console.print("\n[blue bold]4. Games database[/blue bold]")
-        roms = scan_roms(system_name, Path(config.roms_dir))
+        db = load_database(system_name, config.databases_dir)
+        # Where RocketLauncher looks (its Rom_Path and Rom_Extension), as
+        # update-db does, so a wheel of .rar ROMs isn't "empty".
+        roms = find_system_roms(system_name, config, list(db.games())).roms
         if not roms:
             console.print(f"  [yellow]No ROMs found in {rom_dir} — drop ROMs in and re-run.[/yellow]")
         else:
-            db = load_database(system_name, config.databases_dir)
             existing = set(db.games().keys())
             hidden = {n.lower() for n in db.commented_out_names()}
             left_out = [r for r in roms if r not in existing and r.lower() in hidden]

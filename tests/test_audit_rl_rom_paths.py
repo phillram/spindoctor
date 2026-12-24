@@ -500,3 +500,37 @@ def test_no_extension_to_try_keeps_spindoctor_scan(tmp_path):
 
     result = _audit(cfg, "Nintendo Entertainment System")
     assert _names(result.matched) == ["Contra (USA)"]
+
+
+def test_add_system_builds_the_database_from_rocketlaunchers_extensions(tmp_path):
+    """The cabinet's NES ROMs are .rar files, which only RocketLauncher's
+    Rom_Extension lists; add-system said "No ROMs found" while update-db
+    and audit saw them."""
+    system = "Nintendo Entertainment System"
+    cfg, rl, roms = _cabinet(tmp_path, {system: ["Kept"]})
+    folder = roms / system
+    _touch(folder, "Kept.rar", "Contra (USA).rar", "Zelda (USA).nes")
+    _emulators_ini(rl, system, folder, rom_ext="rar|nes")
+    save_config(cfg)
+
+    result = CliRunner().invoke(cli, [
+        "add-system", system, "--no-menu", "--no-system-media", "--no-game-media",
+    ])
+
+    assert result.exit_code == 0, result.output
+    assert "No ROMs found" not in result.output
+    assert "would add stub: Contra (USA)" in result.output
+    assert "would add stub: Zelda (USA)" in result.output
+    assert "would add stub: Kept" not in result.output
+
+
+def test_ledblinky_all_roms_counts_rocketlaunchers_extensions(tmp_path):
+    from spindoctor.cli import _ledblinky_targets
+
+    cfg, rl, roms = _cabinet(tmp_path, {"MAME": []})
+    _touch(roms / "MAME", "sf2.rar", "mk2.zip")
+    _emulators_ini(rl, "MAME", roms / "MAME", rom_ext="rar|zip")
+    names, scope, _listxml, label, _empty = _ledblinky_targets(cfg, "MAME", all_roms=True)
+    assert {"sf2", "mk2"} <= {n.lower() for n in names}
+    assert scope is None
+    assert label.startswith("2 ROM files")
