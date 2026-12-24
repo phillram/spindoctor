@@ -3863,7 +3863,7 @@ def test_scan_steam_passes_the_clients_notes_on(monkeypatch):
     app._gameovr_selection = lambda: ("PC Games", "Phonopolis")
     app._steam_url_var = _Value("1206070")
     app._set_status = Mock()
-    app.root = SimpleNamespace(after=lambda _ms, fn: fn())
+    app._call_on_tk = lambda fn, *args: fn(*args)
     monkeypatch.setattr(gui.threading, "Thread",
                         lambda target, daemon=None: SimpleNamespace(start=target))
     meta = _make_steam_meta(name="Phonopolis")
@@ -4508,6 +4508,7 @@ def test_gui_output_drain_yields_and_preserves_completion_order():
         _append_output=output.append,
         _on_proc_done=lambda marker: done.append("".join(output)),
         _check_stuck_proc=lambda: stuck_checks.append(True),
+        _run_tk_calls=lambda: None,
         root=SimpleNamespace(after=lambda delay, callback: scheduled.append(delay)),
     )
     app._drain_queue = lambda: gui._SpinDoctorGUI._drain_queue(app)
@@ -5880,3 +5881,30 @@ def test_curate_preview_worker_handles_completion_and_closed_window(monkeypatch,
             assert ("Error scanning NES: scan failed" if failure else "No multi-variant titles") in text
     finally:
         app.root.destroy()
+
+
+def test_worker_callbacks_run_on_the_tk_thread_in_order():
+    """Workers hand results over with _call_on_tk; root.after from a worker
+    thread raises "main thread is not in main loop" or crashes Tcl."""
+    import queue
+    import threading
+    from types import SimpleNamespace
+
+    from spindoctor import gui
+
+    ran, errors = [], []
+    app = SimpleNamespace(_tk_calls=queue.Queue(), _append_output=errors.append)
+    app._call_on_tk = lambda fn, *a: gui._SpinDoctorGUI._call_on_tk(app, fn, *a)
+
+    def worker():
+        app._call_on_tk(ran.append, (threading.current_thread().name, 1))
+        app._call_on_tk(lambda: 1 / 0)
+        app._call_on_tk(ran.append, (threading.current_thread().name, 2))
+
+    t = threading.Thread(target=worker, name="worker")
+    t.start()
+    t.join()
+    assert ran == []
+    gui._SpinDoctorGUI._run_tk_calls(app)
+    assert ran == [("worker", 1), ("worker", 2)]
+    assert errors and "ZeroDivisionError" in errors[0]

@@ -1509,6 +1509,9 @@ class _SpinDoctorGUI:
 
         self._proc: Optional[subprocess.Popen] = None
         self._line_queue = queue.Queue(maxsize=_OUTPUT_QUEUE_ITEMS)
+        # Callbacks that worker threads hand to the Tk thread (_call_on_tk);
+        # _drain_queue runs them. Tk must only be touched from its own thread.
+        self._tk_calls: "queue.Queue" = queue.Queue()
         self._reader_thread: Optional[threading.Thread] = None
         # First monotonic time we saw ``_proc.poll()`` return non-None
         # without a DoneMarker landing in the queue. The stuck detector
@@ -2385,7 +2388,7 @@ class _SpinDoctorGUI:
                 cfg2 = load_config()
                 report = health.run_health_checks(
                     cfg2, fix=False,
-                    on_slow=lambda name: self.root.after(0, _doctor_slow, name),
+                    on_slow=lambda name: self._call_on_tk(_doctor_slow, name),
                 )
             except Exception as exc:  # noqa: BLE001
                 self.root.after(
@@ -2411,7 +2414,7 @@ class _SpinDoctorGUI:
                         f"{child.name}: {child.detail}"
                     )
             text = "\n".join(lines) + "\n"
-            self.root.after(0, _doctor_done, text, report.overall())
+            self._call_on_tk(_doctor_done, text, report.overall())
 
         def _doctor_slow(name: str) -> None:
             try:
@@ -3885,7 +3888,7 @@ class _SpinDoctorGUI:
             if result is not None:
                 try:
                     # Hop back to the Tk main loop before touching widgets.
-                    self.root.after(0, self._on_update_check_done, result)
+                    self._call_on_tk(self._on_update_check_done, result)
                 except Exception:  # noqa: BLE001 — root may be destroyed (test teardown)
                     pass
 
@@ -3961,7 +3964,7 @@ class _SpinDoctorGUI:
                     0, self._on_manual_update_failed, str(exc),
                 )
                 return
-            self.root.after(0, self._on_manual_update_result, result)
+            self._call_on_tk(self._on_manual_update_result, result)
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -4787,7 +4790,7 @@ class _SpinDoctorGUI:
                     0, lambda _exc=exc: count_var.set(f"Error: {_exc}"),
                 )
                 return
-            self.root.after(0, on_scan_done, assets, has_swfs)
+            self._call_on_tk(on_scan_done, assets, has_swfs)
 
         def on_scan_done(assets, has_swfs) -> None:
             all_assets.clear()
@@ -5060,7 +5063,7 @@ class _SpinDoctorGUI:
             # apply_plan does the actual disk copies — on a big theme pack
             # this can take many seconds. Run it on a worker thread so
             # the Tk event loop keeps drawing; marshal results back to
-            # the main thread via root.after(0, …) (Tk widget calls are
+            # the main thread via _call_on_tk(…) (Tk widget calls are
             # only safe from the main thread).
             self._set_status(
                 f"Applying {len(plans_holder)} theme swap(s)"
@@ -5125,7 +5128,7 @@ class _SpinDoctorGUI:
 
             def _run_in_thread():
                 result, exc = _worker()
-                self.root.after(0, _on_done, result, exc)
+                self._call_on_tk(_on_done, result, exc)
 
             threading.Thread(target=_run_in_thread, daemon=True).start()
 
@@ -9083,7 +9086,7 @@ class _SpinDoctorGUI:
                 items = data.get("items") or []
                 games = [i for i in items if i.get("type") == "game"] or items
                 if not games:
-                    self.root.after(0, lambda: (
+                    self._call_on_tk(lambda: (
                         self._set_status(f"Steam: no results for '{game_name}'"),
                         self._flash_status(
                             f"Steam returned no results for '{game_name}'. "
@@ -9097,13 +9100,13 @@ class _SpinDoctorGUI:
                 app_id = str(best["id"])
                 store_url = f"https://store.steampowered.com/app/{app_id}/"
                 label = best["name"]
-                self.root.after(0, lambda u=store_url, n=label, a=app_id: (
+                self._call_on_tk(lambda u=store_url, n=label, a=app_id: (
                     self._steam_url_var.set(u),
                     self._set_status(f"Steam: found '{n}' (App {a}) — scanning"),
                     self._scan_steam(),
                 ))
             except Exception as exc:  # noqa: BLE001
-                self.root.after(0, lambda e=exc: (
+                self._call_on_tk(lambda e=exc: (
                     self._set_status(f"Steam search error: {e}"),
                     self._report_action_error("steam search", "Steam search error", str(e)),
                 ))
@@ -9153,18 +9156,18 @@ class _SpinDoctorGUI:
             try:
                 meta = client.fetch_by_app_id(app_id)
             except MetadataError as exc:
-                self.root.after(0, lambda e=exc: (
+                self._call_on_tk(lambda e=exc: (
                     self._set_status(f"Steam scan failed: {e}"),
                     self._report_action_error("steam scan", "Steam scan failed", str(e)),
                 ))
                 return
             except Exception as exc:  # noqa: BLE001 — surface unexpected errors
-                self.root.after(0, lambda e=exc: (
+                self._call_on_tk(lambda e=exc: (
                     self._set_status(f"Steam scan error: {e}"),
                     self._report_action_error("steam scan", "Steam scan error", str(e)),
                 ))
                 return
-            self.root.after(0, lambda m=meta, n=list(client.notes):
+            self._call_on_tk(lambda m=meta, n=list(client.notes):
                             self._on_steam_scan_done(app_id, m, n))
 
         threading.Thread(target=_worker, daemon=True).start()
@@ -10557,7 +10560,7 @@ class _SpinDoctorGUI:
 
         def _run_in_thread():
             payload, exc = _worker()
-            self.root.after(0, _on_done, payload, exc)
+            self._call_on_tk(_on_done, payload, exc)
 
         threading.Thread(target=_run_in_thread, daemon=True).start()
 
@@ -16030,6 +16033,25 @@ class _SpinDoctorGUI:
             # back to idle and fire the optional completion callback.
             self._line_queue.put(_DoneMarker(rc, on_complete, proc))
 
+    def _call_on_tk(self, fn, *args) -> None:
+        """Run ``fn(*args)`` on the Tk thread. Safe from any thread, unlike
+        ``root.after``, which fails or crashes Tcl when called from a worker."""
+        self._tk_calls.put((fn, args))
+
+    def _run_tk_calls(self) -> None:
+        for _ in range(100):
+            try:
+                fn, args = self._tk_calls.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                fn(*args)
+            except Exception as exc:  # noqa: BLE001 - one bad callback must not stop the loop
+                try:
+                    self._append_output(f"\n[background task error: {exc!r}]\n")
+                except Exception:  # noqa: BLE001
+                    pass
+
     def _drain_queue(self) -> None:
         # CRITICAL: this loop is the only path that transitions the GUI
         # out of the "running" state. If anything inside raises and
@@ -16049,6 +16071,7 @@ class _SpinDoctorGUI:
                 if self._current_run is not None:
                     self._current_run.append(text)
 
+        self._run_tk_calls()
         try:
             # Bound each tick and batch widget inserts so verbose commands
             # cannot starve redraws or the Stop button.

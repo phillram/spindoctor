@@ -29,6 +29,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **The Console's `cleanup run` preset works.** It had no `--include` and always stopped with a usage error; it now previews `--include safe`.
 - **`preview --open` no longer crashes when a browser can't start.** The preview is still written; SpinDoctor warns and prints where it is.
 - **Every option that writes a report file refuses a folder.** `stats-report --export` and `--json`, `inspect --output`, `cleanup audit --report`, `fetch-media --report`, `media-scan --report`, `generate-media list --csv`, `batch-edit --report`, `tools-audit --report` and the LWAX `--output` options crashed with a traceback when given a folder. `stats-report --export` did so on a real cabinet's play statistics.
+- **Background tasks in the GUI hand their results to the window safely.** The first-run health check, both update checks, the theme browser and theme apply, the Steam search and scan, and applying a curate preview updated the window straight from their worker thread. That can stop with "main thread is not in main loop" or crash Tk. They now pass results through the GUI's own queue.
 
 Found by testing v3.12.0 again on a copy of a real cabinet, and by running its read-only checks on the cabinet itself:
 
