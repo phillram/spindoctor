@@ -33,15 +33,15 @@ names another copy.
 ## The watchdog
 
 ```text
-spindoctor install-tools --tool hyperspin-watchdog
 spindoctor install-tools --tool hyperspin-watchdog --apply
 spindoctor toolkit hyperspin-watchdog --self-test
 ```
 
 Installing works as it does for the [idle tour](idle-tour.md). The first
 command writes `HyperSpin Watchdog.bat` and, if missing,
-`HyperSpin Watchdog settings.ini`. Apply adds the .bat to the `[Startup]` list
-of HyperSpin's Startup Script, after a backup. The watchdog then starts with
+`HyperSpin Watchdog settings.ini`, and adds the .bat to the `[Startup]` list
+of HyperSpin's Startup Script, after a backup. Without `--apply` it only shows
+what it would do. The watchdog then starts with
 HyperSpin and quits when HyperSpin closes, so it needs no `[Exit]` entry.
 `--self-test` shows what it sees now: the memory in use and the limit,
 HyperSpin's log, and what it would do. It restarts nothing.

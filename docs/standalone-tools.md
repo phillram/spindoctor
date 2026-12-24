@@ -49,7 +49,7 @@ embedded workers. Prefer generated wrappers for binary installations.
 ## Wiring into HyperSpin Tools menu
 
 ```text
-spindoctor install-tools --tool refresh-all
+spindoctor install-tools --tool refresh-all --apply
 spindoctor install-tools --tool refresh-all --add-to-system Toolkit --apply
 spindoctor uninstall-tools --tool refresh-all --add-to-system Toolkit --apply
 ```

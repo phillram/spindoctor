@@ -836,7 +836,7 @@ _READ_ONLY_COMMANDS: frozenset[str] = frozenset({
     "audit", "inspect", "find-dupes",
     "check-discs", "check-archive-ext", "verify", "lint", "stats",
     "find-global", "theme-scan", "theme-pack-create", "diff",
-    "install-tools", "stats-report", "self-doctor",
+    "stats-report", "self-doctor",
     "cleanup categories", "cleanup audit",
     "ignore list", "match list",
     "fav list", "recent list", "boot-intros list",
@@ -14895,6 +14895,9 @@ class _SpinDoctorGUI:
         outdir = self._tools_outdir_var.get().strip()
         if outdir:
             args += ["--output-dir", outdir]
+        # Without --apply install-tools only shows what it would write.
+        if self._tools_apply():
+            args.append("--apply")
         self._run_cli("spindoctor", args, on_complete=lambda _rc: self._refresh_tool_status())
 
     def _run_install_startup_tools(self) -> None:
@@ -14907,8 +14910,7 @@ class _SpinDoctorGUI:
         outdir = self._tools_outdir_var.get().strip()
         if outdir:
             args += ["--output-dir", outdir]
-        # The .bat and settings files are written either way; the Startup
-        # Script entry waits for --apply.
+        # Without --apply nothing is written, the Startup Script included.
         if self._tools_apply():
             args.append("--apply")
         self._run_cli("spindoctor", args, on_complete=lambda _rc: self._refresh_tool_status())

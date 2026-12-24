@@ -4959,9 +4959,10 @@ def _warn_startup_needs(config, helper) -> None:
 def _install_startup_helpers(config, out: Path, helpers, apply_changes: bool) -> None:
     """Start each of *helpers* (already written to *out*) with HyperSpin.
 
-    Writes each helper's settings file when there is none, warns about the
-    HyperSpin settings it needs, and adds the ``.bat`` to the ``[Startup]``
-    list of HyperSpin's Startup Script (only with --apply, after a backup).
+    Writes each helper's settings file when there is none (with --apply),
+    warns about the HyperSpin settings it needs, and adds the ``.bat`` to the
+    ``[Startup]`` list of HyperSpin's Startup Script (only with --apply,
+    after a backup).
     Exits 1 when --apply can't add it, or the list can't be changed safely.
     """
     from . import startup_script as ss
@@ -4976,6 +4977,8 @@ def _install_startup_helpers(config, out: Path, helpers, apply_changes: bool) ->
         settings = out / name
         if settings.is_file():
             console.print(f"[dim]kept the settings already there: {escape(str(settings))}[/dim]")
+        elif not apply_changes:
+            console.print(f"[yellow]would write[/yellow] [cyan]{escape(str(settings))}[/cyan]")
         else:
             atomic_write_bytes(settings, default_text.encode("utf-8"))
             console.print(f"[green]+[/green] wrote [cyan]{escape(str(settings))}[/cyan]")
@@ -5753,11 +5756,9 @@ def _resolve_tools_output_dir(add_to_system: str, rl_dir: "Path") -> "Path":
                    "system's database XML must already exist; existing "
                    "entries with the same name are overwritten.")
 @click.option("--apply", "apply_changes", is_flag=True,
-              help="Commit database changes, and for idle-tour and "
-                   "hyperspin-watchdog the Startup Script entry (default: "
-                   "dry-run preview). Required when --add-to-system is set: "
-                   "without it a wheel install writes nothing, not even the "
-                   ".bat files.")
+              help="Write the helpers, and for --add-to-system the wheel "
+                   "entries, and for idle-tour and hyperspin-watchdog the "
+                   "Startup Script entry (default: preview, nothing written).")
 def install_tools(tools, output_dir, add_to_system, apply_changes):
     """Install the HyperSpin helpers you pick with --tool, one by one.
 
@@ -5799,9 +5800,12 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
     you can launch like any other.
 
     \b
+    Previews by default; pass --apply to write.
+
+    \b
     Examples:
-      spindoctor install-tools --tool refresh-all
-      spindoctor install-tools --tool refresh-favorites,refresh-recently-played
+      spindoctor install-tools --tool refresh-all --apply
+      spindoctor install-tools --tool refresh-favorites,refresh-recently-played --apply
       spindoctor install-tools --tool refresh-all --add-to-system Toolkit --apply
       spindoctor install-tools --tool idle-tour --apply
       spindoctor install-tools --tool hyperspin-watchdog --apply
@@ -5882,6 +5886,24 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
             "[red]No --output-dir and rocketlauncher_dir is unset.[/red]"
         )
         sys.exit(1)
+
+    if not apply_changes and not add_to_system:
+        # Like every other cabinet writer, a preview writes nothing.
+        bats = list(_make_install_tools_bats(picked))
+        console.print(
+            "[yellow bold][DRY RUN][/yellow bold] Nothing written. "
+            "Re-run with [cyan]--apply[/cyan] to install."
+        )
+        console.print(
+            f"Would write {len(bats)} helper(s) to [cyan]{out}[/cyan]: " + ", ".join(bats)
+        )
+        for _stale_stem in th.LEGACY_NAMES:
+            for _suffix in (".bat", ".ini"):
+                if (out / f"{_stale_stem}{_suffix}").is_file():
+                    console.print(f"[yellow]would remove[/yellow] stale {_stale_stem}{_suffix}")
+        if startup:
+            _install_startup_helpers(config, out, startup, apply_changes)
+        return
     out.mkdir(parents=True, exist_ok=True)
 
     written_bats: list[Path] = []

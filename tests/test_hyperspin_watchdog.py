@@ -519,9 +519,8 @@ def test_install_previews_then_adds_the_entry(cabinet):
     before = cabinet["ini"].read_bytes()
     result = _run("install-tools", "--tool", "hyperspin-watchdog")
     assert result.exit_code == 0, result.output
-    assert sorted(p.name for p in cabinet["menu"].iterdir()) == [
-        "HyperSpin Watchdog settings.ini", "HyperSpin Watchdog.bat"]
-    assert (cabinet["menu"] / hw.SETTINGS_FILE).read_bytes() == hw.DEFAULT_SETTINGS_TEXT.encode("utf-8")
+    # A preview writes nothing: not the helper, its settings or the script.
+    assert not cabinet["menu"].exists() or not any(cabinet["menu"].iterdir())
     assert cabinet["ini"].read_bytes() == before
     output = unstyle(result.output)
     assert "Would add [Startup] entry 3" in output
@@ -532,6 +531,9 @@ def test_install_previews_then_adds_the_entry(cabinet):
     assert [(e.number, e.target) for e in ss.entries(cabinet["ini"].read_text(encoding="utf-8"))] == [
         (1, "HyperSearch.exe"), (2, "Wake ROM Drives.ahk"), (3, "HyperSpin Watchdog.bat")]
     assert "added [Startup] entry 3" in unstyle(result.output)
+    assert sorted(p.name for p in cabinet["menu"].iterdir()) == [
+        "HyperSpin Watchdog settings.ini", "HyperSpin Watchdog.bat"]
+    assert (cabinet["menu"] / hw.SETTINGS_FILE).read_bytes() == hw.DEFAULT_SETTINGS_TEXT.encode("utf-8")
     assert hw.settings_location(config_mod.load_config()) == (
         cabinet["menu"].resolve() / hw.SETTINGS_FILE)
 
@@ -541,10 +543,11 @@ def test_install_both_startup_helpers_previews_two_entries(cabinet):
     assert result.exit_code == 0, result.output
     output = unstyle(result.output)
     assert "Would add [Startup] entry 3" in output and "Would add [Startup] entry 4" in output
-    names = sorted(p.name for p in cabinet["menu"].iterdir())
-    assert "Idle Tour settings.ini" in names and "HyperSpin Watchdog settings.ini" in names
+    assert not cabinet["menu"].exists() or not any(cabinet["menu"].iterdir())
     result = _run("install-tools", "--tool", "idle-tour,hyperspin-watchdog", "--apply")
     assert result.exit_code == 0, result.output
+    names = sorted(p.name for p in cabinet["menu"].iterdir())
+    assert "Idle Tour settings.ini" in names and "HyperSpin Watchdog settings.ini" in names
     targets = [e.target for e in ss.entries(cabinet["ini"].read_text(encoding="utf-8"))]
     assert targets[2:] == ["Idle Tour.bat", "HyperSpin Watchdog.bat"]
 

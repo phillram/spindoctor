@@ -22,11 +22,11 @@ Windows binary users substitute `spindoctor-cli` for `spindoctor`.
 - Cabinet writers generally preview until `--apply`. Preview can still populate
   caches or write explicitly requested reports; it is not a filesystem sandbox.
 - Settings and list commands can save immediately, including `config`, `ignore`,
-  `match`, `fav add/remove/sync` (`fav add/remove` also edit a wheel's own
-  `favorites.txt`) and `emulator-title set`. Check their help.
-- `install-tools` writes helper files even without `--apply`; the flag gates
-  cabinet registration. Undo, restore, scheduling and live Toolkit actions have
-  command-specific gates, not one universal Apply policy.
+  `match`, `fav sync` and `emulator-title set`. Check their help. `fav add`,
+  `fav remove` and `install-tools` preview until `--apply`, like other cabinet
+  writers.
+- Undo, restore, scheduling and live Toolkit actions have command-specific
+  gates, not one universal Apply policy.
 - Toolkit shutdown/restart, exit-to-Windows, resolution and LED-board reset are
   **live actions**, not dry runs. Shutdown/restart force-close Windows apps.
 - `curate --action delete`, orphan-media deletion, scrub and cleanup can remove
