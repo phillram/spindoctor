@@ -35,7 +35,7 @@ from ._utils import move_no_replace, numbered_path_key, unique_path
 from ._undo import begin_step, complete_step, finish_undo, undo_entries
 from typing import Iterable, Optional
 
-from .audit import scan_roms
+from .audit import keeps_title_case, scan_roms
 from .config import CONFIG_DIR, Config
 from .romutils import normalize, parse_variant, piece_of_game
 
@@ -160,7 +160,12 @@ def curate_system(
     at least two variants — single-variant titles are dropped (nothing to
     retire). The ``keep`` field is the chosen ROM; ``retire`` lists every
     other variant; ``reasons`` maps each filename to a short explanation.
+
+    A PC games wheel has none: its files are programs, and a ``Config.exe`` in
+    two games' folders is part of each, not two versions of one game.
     """
+    if keeps_title_case(system_name):
+        return []
     prefs = preferences if preferences is not None else list(DEFAULT_REGION_PREFERENCES)
     roms = scan_roms(system_name, Path(config.roms_dir))
     if not roms:
