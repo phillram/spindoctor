@@ -106,6 +106,8 @@ class MigrationPlan:
     moves: list[MigrateMove] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    # Reasons the whole migration is refused; a refused plan has no moves.
+    refused: list[str] = field(default_factory=list)
     config_updates: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -198,6 +200,21 @@ def plan_migration(
     # NB: do NOT create target_root here — planning must stay side-effect-free
     # so a dry-run (no --apply) never touches disk. apply_migration creates the
     # target tree per move (dest.parent.mkdir) when the plan is committed.
+
+    # A target inside a component's folder splits the cabinet: that folder
+    # can't move into itself, so it stays, while everything else would move
+    # into a subfolder of it. With HyperSpin at the cabinet root (a common
+    # layout), RocketLauncher and the rest would land inside the cabinet they
+    # came from. Refuse the whole migration instead of doing half of it.
+    for component in components:
+        src_str = getattr(config, COMPONENT_TO_CONFIG_KEY[component], "") or ""
+        if src_str and Path(src_str).exists() and is_within(target_root, Path(src_str)):
+            plan.refused.append(
+                f"{component}: the target {target_root} is inside its folder "
+                f"({src_str}). Pick a target outside the cabinet."
+            )
+    if plan.refused:
+        return plan
 
     chosen_subfolders: dict[str, str] = {}  # tracks collisions in preserve mode
 

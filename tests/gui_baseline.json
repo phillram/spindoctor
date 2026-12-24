@@ -3892,13 +3892,13 @@
    "exit": 0,
    "run": "spindoctor cleanup categories"
   },
-  "cleanup run": {
-   "exit": 2,
-   "run": "spindoctor cleanup run"
-  },
   "cleanup run --include <CATEGORY> --apply --yes": {
    "exit": 0,
    "run": "spindoctor cleanup run --include metadata-cache --apply --yes"
+  },
+  "cleanup run --include safe": {
+   "exit": 0,
+   "run": "spindoctor cleanup run --include safe"
   },
   "clone --list-manifests": {
    "exit": 0,

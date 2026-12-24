@@ -465,3 +465,48 @@ def test_settings_that_point_into_a_moved_folder_follow_it(isolated_config, tmp_
 
     undo_migration(manifest)
     assert load_config() == before
+
+
+@pytest.mark.parametrize("include", [["all"], ["roms", "hyperspin"], ["hyperspin"]])
+def test_target_inside_the_cabinet_root_is_refused(isolated_config, tmp_path, include):
+    """With HyperSpin at the cabinet root, a target inside it used to skip only
+    HyperSpin and move everything else into a subfolder of the same cabinet."""
+    cfg = _seed_nested_library(tmp_path)
+    target = Path(cfg.hyperspin_dir) / "Staging"
+    plan = plan_migration(cfg, target, normalize_components(include))
+
+    assert plan.empty
+    assert plan.refused and plan.refused[0].startswith("hyperspin:")
+    assert not target.exists()
+
+
+def test_target_inside_the_roms_folder_is_refused(isolated_config, tmp_path):
+    cfg = _seed_library(tmp_path)
+    plan = plan_migration(cfg, Path(cfg.roms_dir) / "new", normalize_components(["all"]))
+
+    assert plan.empty
+    assert [r.split(":")[0] for r in plan.refused] == ["roms"]
+
+
+def test_target_beside_the_component_folders_is_not_refused(isolated_config, tmp_path):
+    cfg = _seed_library(tmp_path)
+    plan = plan_migration(cfg, tmp_path / "old" / "Staging", normalize_components(["all"]))
+
+    assert not plan.refused
+    assert {m.component for m in plan.moves} == {"roms", "hyperspin", "emulators"}
+
+
+def test_cli_refuses_a_target_inside_the_cabinet(isolated_config, tmp_path):
+    from click.testing import CliRunner
+
+    from spindoctor.cli import cli
+
+    cfg = _seed_nested_library(tmp_path)
+    target = Path(cfg.hyperspin_dir) / "Staging"
+    result = CliRunner().invoke(cli, ["migrate", "--target", str(target), "--apply"])
+
+    assert result.exit_code == 1
+    assert "Refused" in result.output
+    assert load_config().rocketlauncher_dir == cfg.rocketlauncher_dir
+    assert (Path(cfg.rocketlauncher_dir) / "RocketLauncher.exe").is_file()
+    assert not target.exists()

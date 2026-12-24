@@ -89,3 +89,15 @@ def test_gui_matches_baseline(observed):
         "The GUI no longer matches tests/gui_baseline.json. If the change is intended, run\n"
         "  python -m tests.harness.baseline --write\nand review the diff.\n\n" + "\n".join(lines)
     )
+
+
+# Presets with nothing to fill in run exactly as listed, so a usage error
+# (exit 2) means the preset itself can't work. `doctor` exits 2 for a failed
+# health check, which the synthetic cabinet is built to have.
+_EXIT_2_MEANS_A_RESULT = {"doctor", "doctor --apply"}
+
+
+def test_presets_without_placeholders_are_valid_commands(observed):
+    broken = sorted(text for text, result in observed["presets"].items()
+                    if "<" not in text and result.get("exit") == 2 and text not in _EXIT_2_MEANS_A_RESULT)
+    assert not broken, "Console presets that are usage errors:\n" + "\n".join(broken)

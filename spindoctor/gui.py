@@ -993,7 +993,7 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "─── Curate & Cleanup ───",
     "cleanup audit",
     "cleanup categories",
-    "cleanup run",
+    "cleanup run --include safe",
     "cleanup run --include <CATEGORY> --apply --yes",
     "curate --all",
     "curate --all --action delete --apply --yes",

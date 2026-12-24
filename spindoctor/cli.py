@@ -17578,6 +17578,11 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
     for note in plan.notes:
         console.print(f"  [dim]{note}[/dim]")
 
+    if plan.refused:
+        for reason in plan.refused:
+            err_console.print(f"[red]Refused:[/red] {escape(reason)}")
+        sys.exit(1)
+
     if plan.skipped:
         console.print("\n[yellow]Skipped:[/yellow]")
         for s in plan.skipped:
