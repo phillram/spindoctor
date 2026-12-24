@@ -10954,15 +10954,14 @@ class _SpinDoctorGUI:
         # sub-databases under Databases/<sys>/{Genre,Year,...}) so
         # HyperSpin can show "Sort by …", (b) for systems that need
         # per-game folders (PS3, multi-disc PS2/Saturn/Dreamcast) plans
-        # ROM restructuring with an undo manifest. Restructure honours
-        # the tab-level Apply checkbox.
+        # ROM restructuring with an undo manifest. Both wait for Apply changes.
         org_frame = self.ttk.LabelFrame(
             frame, text="Organize a system",
         )
         org_frame.pack(fill="x", pady=(4, 4))
         self._help_text(
             org_frame,
-            text="Sort wheels group games by genre, year, letter or manufacturer without moving ROMs. Optional Restructure moves games into folders and creates an undo manifest; turn on Apply changes to run it.",
+            text="Sort wheels group games by genre, year, letter or manufacturer without moving ROMs. Optional Restructure moves games into folders and creates an undo manifest. With Apply changes off, both only show what they would do.",
         ).pack(fill="x", padx=6, pady=(2, 4))
 
         org_row = self.ttk.Frame(org_frame)
@@ -11374,12 +11373,10 @@ class _SpinDoctorGUI:
             args.append("--overwrite-sort")
         if self._organize_restructure_var.get():
             args.append("--restructure")
-            # Restructure honours the same Apply checkbox as add-system /
-            # rename / clone above so users don't accidentally move ROMs
-            # while learning the tool. Sort-wheel writes are XML-only and
-            # always live (no apply flag exists for them).
-            if self._global_apply_var.get():
-                args.append("--apply")
+        # Sort wheels wait for Apply changes too: they used to be written with
+        # it off, under a banner saying that nothing was written.
+        if self._global_apply_var.get():
+            args.append("--apply")
         self._run_cli("spindoctor", args)
 
     def _run_organize_undo(self) -> None:

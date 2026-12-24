@@ -16538,9 +16538,11 @@ def repath_system(system_name, new_rom_path, apply_changes):
               help="Plan ROM folder restructuring for systems that need it "
                    "(PS3, multi-disc PS2/Saturn/Dreamcast). Dry-run by default.")
 @click.option("--apply", "apply_changes", is_flag=True,
-              help="Required to actually move files when --restructure is set.")
+              help="Write the sort wheels and, with --restructure, move the files. "
+                   "Default: dry-run preview.")
 @click.option("--undo", is_flag=True,
-              help="Reverse the latest restructure manifest for this system.")
+              help="Reverse the latest restructure manifest for this system. "
+                   "Leaves the sort wheels alone.")
 def organize(system_name, no_sort, axes, overwrite_sort, restructure,
              apply_changes, undo):
     """Populate sort wheels and (optionally) restructure ROMs into folders.
@@ -16553,11 +16555,13 @@ def organize(system_name, no_sort, axes, overwrite_sort, restructure,
         Touches only XML; never moves ROM files.
       • --restructure (opt-in) — for systems that need per-game folders
         (PS3, multi-disc PS2/Saturn/Dreamcast) plans the moves and writes a
-        manifest you can undo. Dry-run unless --apply is set.
+        manifest you can undo.
+    Both only show what they would do unless --apply is set.
 
     \b
     Examples:
       spindoctor organize "Sony Playstation"
+      spindoctor organize "Sony Playstation" --apply
       spindoctor organize "Sony Playstation 3" --restructure
       spindoctor organize "Sony Playstation 3" --restructure --apply
       spindoctor organize "Sony Playstation 3" --undo
@@ -16571,34 +16575,9 @@ def organize(system_name, no_sort, axes, overwrite_sort, restructure,
 
     console.print(Panel(f" organize: {system_name} ", style="bold blue"))
 
-    # 1. Sort databases ────────────────────────────────────────────────────────
-    if not no_sort:
-        console.print("[blue bold]Sort databases[/blue bold]")
-        db = load_database(system_name, config.databases_dir)
-        games = list(db.games().values())
-        if not games:
-            console.print(f"  [yellow]No games in database for {system_name}.[/yellow]")
-        else:
-            axis_list = tuple(a.strip().lower() for a in axes.split(",") if a.strip())
-            written = write_sort_databases(
-                system_name, games, config.databases_dir,
-                axes=axis_list, overwrite=overwrite_sort,
-                tmp_dir=config.effective_atomic_tmp_dir,
-            )
-            for axis, paths in written.items():
-                if paths:
-                    console.print(
-                        f"  [green]+[/green] {axis}: {len(paths)} file(s) "
-                        f"under {config.databases_dir / system_name / axis.capitalize()}"
-                    )
-                else:
-                    console.print(f"  [dim]·[/dim] {axis}: no buckets / nothing to write")
-    else:
-        console.print("[dim]Sort databases — skipped.[/dim]")
-
-    # 2. Undo restructure ──────────────────────────────────────────────────────
+    # 1. Undo restructure ──────────────────────────────────────────────────────
     if undo:
-        console.print("\n[blue bold]Undo restructure[/blue bold]")
+        console.print("[blue bold]Undo restructure[/blue bold]")
         manifest = find_latest_manifest(system_name, Path(config.roms_dir))
         if not manifest:
             console.print(f"  [yellow]No restructure manifest found for {system_name}.[/yellow]")
@@ -16614,6 +16593,40 @@ def organize(system_name, no_sort, axes, overwrite_sort, restructure,
         if summary["errors"]:
             sys.exit(1)
         return
+
+    # 2. Sort databases ────────────────────────────────────────────────────────
+    if not no_sort:
+        console.print("[blue bold]Sort databases[/blue bold]")
+        db = load_database(system_name, config.databases_dir)
+        games = list(db.games().values())
+        if not games:
+            console.print(f"  [yellow]No games in database for {system_name}.[/yellow]")
+        else:
+            axis_list = tuple(a.strip().lower() for a in axes.split(",") if a.strip())
+            written = write_sort_databases(
+                system_name, games, config.databases_dir,
+                axes=axis_list, overwrite=overwrite_sort,
+                tmp_dir=config.effective_atomic_tmp_dir,
+                dry_run=not apply_changes,
+            )
+            for axis, paths in written.items():
+                if paths:
+                    replaces = 0 if apply_changes else sum(p.exists() for p in paths)
+                    console.print(
+                        f"  [green]+[/green] {axis}: "
+                        f"{'' if apply_changes else 'would write '}{len(paths)} file(s) "
+                        f"under {config.databases_dir / system_name / axis.capitalize()}"
+                        + (f" ([yellow]replacing {replaces}[/yellow])" if replaces else "")
+                    )
+                else:
+                    console.print(f"  [dim]·[/dim] {axis}: no buckets / nothing to write")
+            if not apply_changes and any(written.values()):
+                console.print(
+                    "[yellow]Dry-run.[/yellow] No sort wheels written. "
+                    "Re-run with [cyan]--apply[/cyan] to write them."
+                )
+    else:
+        console.print("[dim]Sort databases — skipped.[/dim]")
 
     # 3. Restructure ROM layout ────────────────────────────────────────────────
     if not restructure:
