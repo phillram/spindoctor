@@ -11,6 +11,7 @@ how to run them.
 from __future__ import annotations
 
 import os
+import re
 import sys
 import traceback
 import webbrowser
@@ -48,11 +49,13 @@ class Press:
     windows: List[Window] = field(default_factory=list)
     opened: List[str] = field(default_factory=list)  # URLs / files handed to the OS
     exception: Optional[str] = None
+    filled: List[str] = field(default_factory=list)  # "field=value" the driver typed before pressing
 
     @property
     def key(self) -> str:
         parts = [self.page, self.section, self.label]
-        return " / ".join(p for p in parts if p)
+        key = " / ".join(p for p in parts if p)
+        return key + " [filled]" if self.filled else key
 
     def outcome(self) -> str:
         if self.exception:
@@ -143,6 +146,48 @@ def _label(widget) -> str:
     except Exception:
         text = ""
     return " ".join(text.split()) or "<{}>".format(str(widget).rsplit(".", 1)[-1])
+
+
+def _section_frame(widget):
+    w = widget.master
+    while w is not None:
+        try:
+            if w.winfo_class() in ("TLabelframe", "Labelframe"):
+                return w
+        except Exception:
+            pass
+        w = w.master
+    return None
+
+
+def _field_hint(entry) -> str:
+    """The text of the label beside an entry (same grid row, column to the left),
+    else the closest label before it among its siblings."""
+    parent = entry.master
+    try:
+        info = entry.grid_info()
+    except Exception:
+        info = {}
+    siblings = parent.winfo_children()
+    if info:
+        row, col = int(info.get("row", -1)), int(info.get("column", -1))
+        for w in siblings:
+            try:
+                gi = w.grid_info()
+                if gi and int(gi.get("row", -2)) == row and int(gi.get("column", -2)) < col \
+                        and w.winfo_class() in ("TLabel", "Label"):
+                    return str(w.cget("text"))
+            except Exception:
+                continue
+    before = siblings[:siblings.index(entry)] if entry in siblings else []
+    for w in reversed(before):
+        if w.winfo_class() in ("TLabel", "Label"):
+            return str(w.cget("text"))
+    return ""
+
+
+def filled_tick(filled) -> bool:
+    return any(f.startswith("ticked ") for f in filled)
 
 
 def _section(widget) -> str:
@@ -399,6 +444,73 @@ class GuiDriver:
             self.current = None
         return press
 
+    def _value_for(self, hint: str) -> str:
+        game = getattr(self.cab, "sample_game", "") or "Orbit Runner (USA)"
+        h = hint.lower()
+        example = re.search(r"\(e\.g\.\s*([^)]+)\)", hint)
+        if example and "/" not in example.group(1) and "\\" not in example.group(1):
+            return example.group(1).strip().strip("'\"")
+        if any(w in h for w in ("csv", "report", "save as")):
+            return str(self.cab.root / "Staging" / "report.csv")
+        mame_rom = self.cab.sample_file("zip").stem
+        for words, value in (
+                (("new name", "rename", "clone"), game + " II"),
+                (("(int)", " id", "app id"), "3"),
+                (("extension",), "zip"), (("emulator",), "MAME"),
+                (("executable", ".exe", "program"), str(self.cab.sample_file("exe"))),
+                (("dat",), str(self.cab.sample_file("dat"))),
+                (("inspect rom", "mame rom"), mame_rom),
+                (("search", "query", "find", "keyword"), game.split()[0]),
+                (("system name", "new system", "wheel name"), "Harness Test System"),
+                (("rom",), game), (("game",), game),
+                (("folder", "path", "file", "output", "directory"), str(self.cab.root / "Staging")),
+                (("rgb", "hex", "value"), "FF0000"), (("color", "colour"), "Red"),
+                (("seed", "number", "count", "seconds", "minutes", "%", "percent", "size", "position"), "3"),
+                (("filter", "where"), "genre=Action"), (("set",), "genre=Action")):
+            if any(w in h for w in words):
+                return value
+        return game
+
+    def fill_section(self, widget, message: str) -> List[str]:
+        """Fill what a validation message asks for in the button's section:
+        empty entries and comboboxes, and one check box when it asks for a tick."""
+        frame = _section_frame(widget) or widget.master
+        filled = []
+        undo = self._undo = []
+        tick = any(w in message.lower() for w in ("tick", "check "))
+        for w in _walk(frame):
+            cls = w.winfo_class()
+            try:
+                state = str(w.cget("state"))
+            except Exception:
+                state = ""
+            if "disabled" in state:
+                continue
+            if cls in ("TEntry", "Entry") and not str(w.get()).strip() and state != "readonly":
+                hint = " ".join(_field_hint(w).split()).rstrip(":")
+                value = self._value_for(hint)
+                w.insert(0, value)
+                undo.append(lambda w=w: w.delete(0, "end"))
+                filled.append("{}={}".format(hint or "entry", value))
+            elif cls == "TCombobox" and not str(w.get()).strip():
+                values = list(w.cget("values") or ())
+                if values and str(values[0]).strip():
+                    undo.append(lambda w=w: w.set(""))
+                    w.set(values[0])
+                    w.event_generate("<<ComboboxSelected>>")
+                    filled.append("{}={}".format(" ".join(_field_hint(w).split()).rstrip(":") or "choice", values[0]))
+            elif tick and cls in ("TCheckbutton", "Checkbutton") and not filled_tick(filled):
+                try:
+                    var = w.cget("variable")
+                    if var and self.root.getvar(str(var)) not in (1, "1", True):
+                        w.invoke()
+                        undo.append(lambda w=w: w.invoke())
+                        filled.append("ticked {}".format(_label(w)))
+                except Exception:
+                    pass
+        self.root.update()
+        return filled
+
     def press_all(self, system: Optional[str] = None, progress=None) -> List[Press]:
         results = []
         for page, widget in self.buttons():
@@ -408,6 +520,24 @@ class GuiDriver:
                 exists = bool(widget.winfo_exists())
             except self.tk.TclError:
                 exists = False
-            if exists:
-                results.append(self.press(page, widget, system))
+            if not exists:
+                continue
+            press = self.press(page, widget, system)
+            results.append(press)
+            # A button stopped by validation is pressed again with its section
+            # filled in, so its command really runs; both outcomes are kept.
+            if press.outcome() == "validation":
+                filled = self.fill_section(widget, press.validations[0])
+                if filled:
+                    again = self.press(page, widget, system)
+                    again.filled = filled
+                    results.append(again)
+                # Put the fields back, so the next press starts from the page as it was.
+                for step in reversed(getattr(self, "_undo", [])):
+                    try:
+                        step()
+                    except Exception:  # noqa: BLE001 - widget gone after the press
+                        pass
+                self._undo = []
+                self.root.update()
         return results

@@ -33,14 +33,16 @@ BASELINE = Path(__file__).resolve().parents[1] / "gui_baseline.json"
 
 def _placeholders(cab: Cabinet) -> Dict[str, str]:
     staging = str(cab.root / "Staging")
+    system = getattr(cab, "sample_system", SYSTEM)
+    game = getattr(cab, "sample_game", "") or "Orbit Runner (USA)"
     return {
-        "<SYSTEM>": SYSTEM, "<GAME>": "Orbit Runner (USA)", "<ROM>": "Orbit Runner (USA)",
-        "<NEW_ROM>": "Orbit Runner II (USA)", "<NEW_NAME>": "Orbit Runner II (USA)", "<NAME>": "Example",
+        "<SYSTEM>": system, "<GAME>": game, "<ROM>": game,
+        "<NEW_ROM>": game + " II", "<NEW_NAME>": game + " II", "<NAME>": "Example",
         "<PATH>": staging, "<OUTPUT_DIR>": staging, "<SOURCE_DIR>": staging, "<BACKUP_FOLDER>": str(cab.root / "Backups"),
         "<BACKUP_PATH>": str(cab.root / "Backups"), "<MANIFEST>": "latest", "<DAT_PATH>": str(cab.sample_file("dat")),
         "<FILE>": str(cab.sample_file("png")), "<FILENAME>": "Intro One.mp4", "<CATEGORY>": "metadata-cache",
         "<COLOR>": "Red", "<RRGGBB>": "FF0000", "<EMULATOR>": "Nestopia", "<GENRE>": "Action", "<KEY>": "output_dir",
-        "<VALUE>": staging, "<N>": "3", "<PCT>": "50", "<POSITION>": "1", "<QUERY>": "Orbit", "<THEME>": "Default",
+        "<VALUE>": staging, "<N>": "3", "<PCT>": "50", "<POSITION>": "1", "<QUERY>": game.split()[0], "<THEME>": "Default",
         "<WINDOW_TITLE>": "Nestopia",
     }
 
@@ -107,8 +109,17 @@ def _point_config_at(folder: Path):
     return changed
 
 
-def collect(work: Optional[Path] = None, presets: bool = True, progress=None) -> dict:
-    """Press everything, run everything, return the normalised observation."""
+# Where a preview (Apply changes off) may write: its own reports and SpinDoctor's
+# settings folder. Anything else it changes is a preview that isn't one.
+_PREVIEW_MAY_WRITE = ("Output/", "Staging/", "Temp/", "Backups/", "~/")
+
+
+def collect(work: Optional[Path] = None, presets: bool = True, progress=None, real: bool = False) -> dict:
+    """Press everything, run everything, return the normalised observation.
+
+    With *real*, the cabinet is the owner's (``real_cabinet``), each command's
+    file changes are recorded, and previews that change the cabinet are listed
+    under ``preview_writes``."""
     from spindoctor import config as config_mod
 
     from .gui_driver import GuiDriver
@@ -116,20 +127,29 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None) ->
     work = Path(work or tempfile.mkdtemp(prefix="sd-baseline-"))
     tpl_home = work / "template-home"
     gui_home = work / "gui-home"
-    template = build_cabinet(work / "template" / "Arcade Cabinet")
-    gui_cab = build_cabinet(work / "gui" / "Arcade Cabinet")
+    if real:
+        from . import real_cabinet
+
+        template = real_cabinet.materialize(work / "template" / "Cabinet")
+        gui_cab = real_cabinet.materialize(work / "gui" / "Cabinet")
+        configure = real_cabinet.write_config
+    else:
+        template = build_cabinet(work / "template" / "Arcade Cabinet")
+        gui_cab = build_cabinet(work / "gui" / "Arcade Cabinet")
+        configure = write_config
+    system = getattr(template, "sample_system", SYSTEM)
     restore = []
     try:
         for home, cab in ((tpl_home, template), (gui_home, gui_cab)):
             restore += _point_config_at(home / ".spindoctor")
-            write_config(cab)
+            configure(cab)
 
         presses = []
         driver = GuiDriver(gui_cab)
         try:
             for apply_on in (False, True):
                 driver.app._global_apply_var.set(apply_on)
-                for press in driver.press_all(system=SYSTEM, progress=progress):
+                for press in driver.press_all(system=system, progress=progress):
                     presses.append((apply_on, press))
         finally:
             driver.close()
@@ -138,7 +158,12 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None) ->
             setattr(module, name, value)
         config_mod.reset_override_cache()
 
-    box = Sandbox(template.root, tpl_home)
+    if real:
+        from .real_cabinet import RevertingSandbox, normalise_change
+
+        box = RevertingSandbox(template.root, tpl_home, workers=max(2, min(6, (os.cpu_count() or 4) - 1)))
+    else:
+        box = Sandbox(template.root, tpl_home)
     try:
         to_run, index = [], {}
         for _apply, press in presses:
@@ -175,6 +200,10 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None) ->
 
         def describe(run: Run) -> dict:
             line = run_line(run)
+            entry = {"run": line, "exit": run.exit_code}
+            if real:
+                entry["changes"] = [normalise_change(k, r) for k, r in getattr(run, "changes", [])
+                                    if not r.startswith("~/.spindoctor/logs")]
             if run.crashed or run.exit_code != 0:
                 tail = norm(run.output.replace(str(run.workdir / template.root.name), str(template.root))
                             .replace(str(run.workdir / "home"), str(tpl_home)))
@@ -182,16 +211,24 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None) ->
                 outputs[line] = tail
                 if run.crashed:
                     crashes[line] = tail
-            return {"run": line, "exit": run.exit_code}
+            return entry
 
+        preview_writes: Dict[str, List[str]] = {}
         buttons: Dict[str, dict] = {}
         seen: Dict[Tuple[bool, str], int] = {}
         for apply_on, press in presses:
             n = seen[(apply_on, press.key)] = seen.get((apply_on, press.key), 0) + 1
             key = press.key if n == 1 else "{} #{}".format(press.key, n)
             entry = {"outcome": press.outcome()}
+            if press.filled:
+                entry["filled"] = [norm(f) for f in press.filled]
             if press.commands:
                 entry["commands"] = [describe(run_for(b, a)) for b, a in press.commands]
+                if real and not apply_on:
+                    wrote = [c for cmd in entry["commands"] for c in cmd.get("changes", [])
+                             if not c.split(" ", 1)[1].startswith(_PREVIEW_MAY_WRITE)]
+                    if wrote:
+                        preview_writes[key] = wrote
             if press.validations:
                 entry["validation"] = norm(press.validations[0])
             if press.errors:
@@ -210,7 +247,10 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None) ->
             preset_out[text] = describe(run_for("spindoctor", argv))
         # "outputs" (the end of each failing command's output) is for
         # failure messages only; the baseline file doesn't keep it.
-        return {"buttons": buttons, "presets": preset_out, "crashes": crashes, "outputs": outputs}
+        result = {"buttons": buttons, "presets": preset_out, "crashes": crashes, "outputs": outputs}
+        if real:
+            result["preview_writes"] = preview_writes
+        return result
     finally:
         box.cleanup()
         if work.name.startswith("sd-baseline-"):
@@ -228,13 +268,19 @@ def main() -> None:  # python -m tests.harness.baseline [--write]
     import time
 
     t0 = time.monotonic()
-    data = collect(progress=None)
+    real = "--real" in sys.argv
+    data = collect(progress=None, real=real)
     data.pop("outputs", None)
     data["environment"] = environment_note()
     text = json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
     if "--write" in sys.argv:
-        BASELINE.write_text(text, encoding="utf-8")
-        print("wrote", BASELINE)
+        target = BASELINE
+        if real:
+            from .real_cabinet import baseline_path
+
+            target = baseline_path()
+        target.write_text(text, encoding="utf-8")
+        print("wrote", target)
     else:
         sys.stdout.write(text)
     print("{} buttons, {} presets, {} crashes, {:.0f}s".format(
@@ -247,4 +293,7 @@ if __name__ == "__main__":
     home = Path(tempfile.mkdtemp(prefix="sd-baseline-home-"))
     os.environ["HOME"] = os.environ["USERPROFILE"] = str(home)
     os.environ["HOMEDRIVE"], os.environ["HOMEPATH"] = home.drive, str(home)[len(home.drive):] or os.sep
-    main()
+    try:
+        main()
+    finally:
+        shutil.rmtree(home, ignore_errors=True)

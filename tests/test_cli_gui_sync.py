@@ -32,21 +32,19 @@ GUI_SOURCE = Path(__file__).resolve().parents[1] / "spindoctor" / "gui.py"
 # CLI commands no GUI button sends yet.
 GUI_GAPS = {
     "lint",  # GUI button removed in #795: it only checks SpinDoctor's own source. Keep the CLI or drop it?
-    "add-system", "backup sidecar list", "backup sidecar restore", "batch-edit", "boot-intros list",
-    "boot-intros off", "boot-intros on", "check-videos", "cleanup categories", "clone", "config game-override clear",
-    "config game-override list", "config game-override set", "config init", "config set", "config system clear",
-    "config system set", "emulator-title list", "emulator-title remove", "emulator-title set", "fav clear",
-    "fetch-steam-media", "find-global", "game list", "game move", "game move-down", "game move-up", "game sort",
-    "generate-media fonts", "generate-media stages", "generate-media tidy", "ignore clear", "install-tools",
+    "backup sidecar list", "backup sidecar restore", "boot-intros list",
+    "boot-intros off", "boot-intros on", "check-videos", "cleanup categories",
+    "config game-override list", "config init", "config set", "config system clear", "emulator-title list", "emulator-title remove", "emulator-title set", "fav clear",
+    "fetch-steam-media", "game list", "game move", "game move-down", "game move-up", "game sort",
+    "generate-media fonts", "generate-media stages", "generate-media tidy", "ignore clear",
     "introvideo list", "launchbox-db status", "launchbox-db update", "ledblinky admin-buttons set",
     "ledblinky admin-leds add", "ledblinky admin-leds randomize", "ledblinky admin-leds remove",
     "ledblinky admin-leds set", "ledblinky admin-leds show", "ledblinky colors add", "ledblinky colors edit",
-    "ledblinky colors list", "ledblinky inspect-rom", "ledblinky lwax calibrate", "ledblinky lwax cute",
+    "ledblinky colors list", "ledblinky lwax calibrate", "ledblinky lwax cute",
     "ledblinky lwax flash-check", "ledblinky profiles", "mainmenu down", "mainmenu edit", "mainmenu hide",
     "mainmenu reorder", "mainmenu set-order", "mainmenu show", "mainmenu up", "mame-inputs", "pc-fix-exe",
-    "pc-rename", "pc-set", "recent clear", "recent list", "rename", "self-doctor", "stats-report clear-wheel",
+    "pc-rename", "pc-set", "recent clear", "recent list", "self-doctor", "stats-report clear-wheel",
     "theme-apply", "theme-pack-create", "theme-scan", "toolkit hyperspin-4gb", "toolkit idle-tour-settings",
-    "uninstall-tools",
 }
 
 # Standalone programs the GUI still runs instead of the matching CLI command.
