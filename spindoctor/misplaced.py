@@ -1,13 +1,19 @@
 """Detect ROMs that are likely in the wrong system folder.
 
-A ROM is *misplaced* when its file extension does not match any extension
-the containing system claims. e.g. a ``.nes`` file inside the ``snes``
-folder, or an ``.iso`` inside ``GameBoy``. The scanner suggests one or
-more candidate systems whose extension list does include the file's
-extension so the user can decide where to move it.
+A ROM is *misplaced* when the containing system can't use its extension,
+e.g. a ``.nes`` file inside the ``snes`` folder. A file is left alone when
+
+* the extension is in the system's own list, or, for a system without one, in
+  ``Rom_Extension`` of the emulator RocketLauncher starts for that wheel (one
+  RetroArch entry lists every console's, so it can't overrule a real list),
+* the wheel's database lists a game of that name,
+* SpinDoctor doesn't know what the system takes (no list, no emulator), or
+* the system holds PC games, whose folders contain any kind of file.
+
+The scanner suggests the wheels on this cabinet that do take the extension.
 
 When the user passes ``--apply`` to the CLI, ``apply_moves`` relocates
-each misplaced ROM to its suggested system folder and writes a JSON
+each misplaced ROM that has exactly one such wheel and writes a JSON
 manifest so the change can be undone with ``--undo``.
 """
 from __future__ import annotations
@@ -32,6 +38,9 @@ MANIFEST_PREFIX = "_spindoctor-misplaced-"
 # because their presence is never wrong on its own.
 _GENERIC_EXTS = {".zip", ".7z", ".rar", ".bin", ".cue", ".iso", ".img", ".chd"}
 
+# Programs, shortcuts and settings (Sinden_border.exe, desktop.ini) are no ROMs.
+_NOT_ROMS = {".exe", ".bat", ".cmd", ".lnk", ".url", ".ini"}
+
 
 @dataclass
 class MisplacedRom:
@@ -42,32 +51,34 @@ class MisplacedRom:
     reason: str = "extension"
 
 
-def _all_known_systems_with_ext(ext: str, known_systems: Iterable[str]) -> list[str]:
-    """Return every known system whose extension list contains ``ext``.
+def _own_extensions(system_name: str) -> set[str]:
+    """The extensions listed for *system_name* itself, in lower case. Empty when
+    :func:`get_rom_extensions` has only its default list, a guess, to offer."""
+    exts = get_rom_extensions(system_name)
+    return set() if exts is ROM_EXTENSIONS["default"] else {e.lower() for e in exts}
 
-    Looks at both the hardcoded ``ROM_EXTENSIONS`` table and any user
-    ``system_overrides`` so a custom system contributes to suggestions.
+
+def _systems_that_take(ext: str, known_systems: Iterable[str], current: str) -> list[str]:
+    """The systems a file with extension *ext* could belong to.
+
+    With *known_systems*, only those: a move has to end up in a real wheel's
+    folder. Without, every name in the built-in table and the overrides.
     """
-    ext = ext.lower()
-    matches: set[str] = set()
+    known = sorted((s for s in known_systems if s != current), key=str.lower)
+    if known:
+        return [s for s in known if ext in _own_extensions(s) and not _holds_programs(s)]
+    matches = {key for key, exts in ROM_EXTENSIONS.items()
+               if key != "default" and ext in (e.lower() for e in exts)}
+    matches.update(name for name in get_system_overrides() if ext in _own_extensions(name))
+    matches.discard(current)
+    return sorted(matches, key=str.lower)
 
-    for key, exts in ROM_EXTENSIONS.items():
-        if key == "default":
-            continue
-        if ext in (e.lower() for e in exts):
-            matches.add(key)
 
-    overrides = get_system_overrides()
-    for sys_name, ovr in overrides.items():
-        ovr_exts = ovr.get("rom_extensions") or []
-        norm = {(e if e.startswith(".") else f".{e}").lower() for e in ovr_exts}
-        if ext in norm:
-            matches.add(sys_name)
+def _holds_programs(system_name: str, emulator: Optional[str] = None) -> bool:
+    """A wheel of PC games: its folders hold whatever each game installed."""
+    from .audit import keeps_title_case
 
-    # Prefer real configured systems where they exist
-    known = {s for s in known_systems}
-    ranked = sorted(matches, key=lambda s: (s not in known, s.lower()))
-    return ranked
+    return keeps_title_case(system_name) or (emulator or "").strip().lower() == "pclauncher"
 
 
 def find_misplaced_in_system(
@@ -75,22 +86,34 @@ def find_misplaced_in_system(
     config: Config,
     known_systems: Iterable[str] = (),
 ) -> list[MisplacedRom]:
-    """Walk a system's ROM folder and flag every file whose extension is
-    not declared by that system.
+    """Walk a system's ROM folder and flag every file the system can't use
+    (the module docstring says what is left alone).
 
     Generic container extensions (``.zip``, ``.bin``, ``.iso``, …) that
     could legitimately belong to almost any platform are skipped — those
     are ambiguous on inspection alone and would only create false noise.
     """
+    from .database import load_database
+    from .rocketlauncher import _read_system_default_emulator, read_rl_rom_extensions
+
     roms_dir = Path(config.roms_dir) / system_name
     if not roms_dir.exists():
         return []
 
-    expected = {e.lower() for e in get_rom_extensions(system_name)}
-    overrides = get_system_overrides().get(system_name, {})
-    recursive = bool(overrides.get("recursive_scan"))
+    rl_dir = Path(config.rocketlauncher_dir) if config.rocketlauncher_dir else None
+    emulator = _read_system_default_emulator(system_name, rl_dir) if rl_dir else None
+    if _holds_programs(system_name, emulator):
+        return []
+    expected = _own_extensions(system_name)
+    if emulator and not expected:
+        expected = {f".{e.strip().lstrip('.')}"
+                    for e in read_rl_rom_extensions(system_name, rl_dir) or ()}
+    if not expected:
+        return []
+    recursive = bool(get_system_overrides().get(system_name, {}).get("recursive_scan"))
     iterator = roms_dir.rglob("*") if recursive else roms_dir.iterdir()
 
+    games: Optional[set[str]] = None
     suggestions: dict[str, list[str]] = {}
     known_systems = tuple(known_systems)
     misplaced: list[MisplacedRom] = []
@@ -98,23 +121,25 @@ def find_misplaced_in_system(
         if not path.is_file():
             continue
         ext = path.suffix.lower()
-        if not ext or ext in expected:
-            continue
-        if ext in _GENERIC_EXTS:
+        if not ext or ext in expected or ext in _GENERIC_EXTS or ext in _NOT_ROMS:
             continue
         if ext not in suggestions:
-            suggestions[ext] = _all_known_systems_with_ext(ext, known_systems)
-        suggested = suggestions[ext]
+            suggestions[ext] = _systems_that_take(ext, known_systems, system_name)
         # If no other system owns this extension, it's probably noise
         # (a .txt, .nfo, screenshot...) and shouldn't be reported.
-        if not suggested:
+        if not suggestions[ext]:
+            continue
+        if games is None:
+            games = ({name.lower() for name in load_database(system_name, config.databases_dir).games()}
+                     if config.hyperspin_dir else set())
+        if path.stem.lower() in games:
             continue
         misplaced.append(
             MisplacedRom(
                 path=path,
                 current_system=system_name,
                 extension=ext,
-                suggested_systems=list(suggested),
+                suggested_systems=list(suggestions[ext]),
                 reason="extension",
             )
         )
@@ -135,10 +160,10 @@ def apply_moves(
     config: Config,
     manifest_dir: Optional[Path] = None,
 ) -> tuple[MoveResult, Optional[Path]]:
-    """Move each *items* entry into its first suggested system folder.
+    """Move each *items* entry into its suggested system's folder.
 
-    Items with no suggestion or whose target already exists are skipped
-    (with a reason). Returns a ``MoveResult`` and the manifest path so a
+    Items with no suggestion, with more than one, or whose target already
+    exists are skipped (with a reason). Returns a ``MoveResult`` and the manifest path so a
     subsequent ``--undo`` can reverse the change.
     """
     result = MoveResult()
@@ -152,6 +177,10 @@ def apply_moves(
     for item in items:
         if not item.suggested_systems:
             result.skipped.append((item.path, "no suggested system"))
+            continue
+        if len(item.suggested_systems) > 1:
+            result.skipped.append((item.path, "more than one wheel takes it: "
+                                   + ", ".join(item.suggested_systems)))
             continue
         target_system = item.suggested_systems[0]
         target_dir = roms_root / target_system

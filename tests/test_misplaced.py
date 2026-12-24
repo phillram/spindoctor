@@ -143,3 +143,86 @@ def test_undo_retry_does_not_replay_already_completed_moves(isolated_config, tmp
     second_src.unlink()
     assert misplaced.undo_moves(manifest) == {"reverted": 1, "errors": []}
     assert first_src.exists() and second_src.exists() and not manifest.exists()
+
+
+# ─── a cabinet's real wheels: what is no misplaced ROM, and where a real one goes ─────
+
+def _cabinet(tmp_path, wheels):
+    """ROM folders, databases and RocketLauncher settings for *wheels*:
+    ``{name: (emulator, [files], [database games])}``. RetroArch lists every
+    console's extensions, as one shared entry does on a real cabinet."""
+    roms, hs, rl = tmp_path / "roms", tmp_path / "hs", tmp_path / "rl"
+    (rl / "Settings").mkdir(parents=True)
+    (rl / "Settings" / "Global Emulators.ini").write_text(
+        "[RetroArch]\nRom_Extension=zip|7z|nes|sfc|smc|md|gba\n[PCLauncher]\nRom_Extension=ini\n",
+        encoding="utf-8")
+    for name, (emulator, files, games) in wheels.items():
+        (roms / name).mkdir(parents=True)
+        for f in files:
+            (roms / name / f).write_text("x", encoding="utf-8")
+        (hs / "Databases" / name).mkdir(parents=True)
+        (hs / "Databases" / name / f"{name}.xml").write_text(
+            "<menu>" + "".join(f'<game name="{g}"><description>{g}</description></game>' for g in games)
+            + "</menu>", encoding="utf-8")
+        if emulator:
+            (rl / "Settings" / name).mkdir()
+            (rl / "Settings" / name / "Emulators.ini").write_text(
+                f"[ROMS]\nDefault_Emulator={emulator}\n", encoding="utf-8")
+    cfg = Config()
+    cfg.roms_dir, cfg.hyperspin_dir, cfg.rocketlauncher_dir = str(roms), str(hs), str(rl)
+    save_config(cfg)
+    return cfg, list(wheels)
+
+
+def _found(cfg, wheels, name):
+    return [(m.path.name, m.suggested_systems)
+            for m in find_misplaced_in_system(name, cfg, known_systems=wheels)]
+
+
+SNES, NES = "Super Nintendo Entertainment System", "Nintendo Entertainment System"
+
+
+def test_wheel_without_a_built_in_list_is_judged_by_its_emulator(isolated_config, tmp_path):
+    cfg, wheels = _cabinet(tmp_path, {
+        SNES: ("RetroArch", [], []),
+        "Nintendo Super Famicom": ("RetroArch", ["3x3 Eyes (Japan).sfc"], []),
+        "Homebrew Box": (None, ["Game.sfc"], []),   # nothing says what this one takes
+    })
+    assert _found(cfg, wheels, "Nintendo Super Famicom") == []
+    assert _found(cfg, wheels, "Homebrew Box") == []
+
+
+def test_shared_emulator_does_not_hide_a_misplaced_rom(isolated_config, tmp_path):
+    cfg, wheels = _cabinet(tmp_path, {
+        SNES: ("RetroArch", ["Mario.sfc", "Metroid.nes"], []), NES: ("RetroArch", [], [])})
+    assert _found(cfg, wheels, SNES) == [("Metroid.nes", [NES])]
+
+
+def test_game_the_wheel_lists_is_not_misplaced(isolated_config, tmp_path):
+    cfg, wheels = _cabinet(tmp_path, {
+        SNES: ("RetroArch", ["Metroid.nes", "Zelda.nes"], ["Metroid"]), NES: ("RetroArch", [], [])})
+    assert _found(cfg, wheels, SNES) == [("Zelda.nes", [NES])]
+
+
+def test_programs_settings_and_pc_games_are_not_roms(isolated_config, tmp_path):
+    cfg, wheels = _cabinet(tmp_path, {
+        SNES: ("RetroArch", ["desktop.ini", "Sinden_border.exe"], []),
+        "Sega Genesis": ("RetroArch", [], []),
+        "PC Games": ("PCLauncher", ["Crazy Taxi.ini", "README.md"], []),
+    })
+    assert _found(cfg, wheels, SNES) == []
+    assert _found(cfg, wheels, "PC Games") == []
+
+
+def test_apply_moves_only_into_the_one_wheel_that_takes_it(isolated_config, tmp_path):
+    cfg, wheels = _cabinet(tmp_path, {
+        SNES: ("RetroArch", ["Metroid.nes", "Sonic.md"], []),
+        NES: ("RetroArch", [], []), f"{NES} Hacks": ("RetroArch", [], []),
+        "Sega Genesis": ("RetroArch", [], []),
+    })
+    roms = tmp_path / "roms"
+    result, _ = apply_moves(find_misplaced_in_system(SNES, cfg, known_systems=wheels), cfg)
+    assert [dest for _, dest in result.moved] == [roms / "Sega Genesis" / "Sonic.md"]
+    assert [(p.name, NES in why) for p, why in result.skipped] == [("Metroid.nes", True)]
+    assert (roms / SNES / "Metroid.nes").exists()
+    assert {p.name for p in roms.iterdir() if p.is_dir()} == set(wheels)   # no new folders
