@@ -1000,24 +1000,25 @@ def check_wheel_wiring(
                 node.children.append(Check(
                     name="Emulator", status=Status.OK, detail="PCLauncher",
                 ))
-            elif not _read_emulator_exe(emu, rl_dir):
+            elif not _read_emulator_exe(emu, rl_dir, system=system):
                 node.children.append(Check(
                     name="Emulator", status=Status.WARN,
-                    detail=f'"{emu}" not found in Global Emulators.ini — games may not launch',
+                    detail=f'"{emu}" not found in the wheel\'s Emulators.ini or Global Emulators.ini — games may not launch',
                     fix="Add the emulator to Settings/Global Emulators.ini with an Emu_Path=",
                 ))
             else:
                 # Emulator is registered — now confirm its binary exists on disk,
                 # otherwise the wheel opens but nothing launches (stale Emu_Path
                 # after an uninstall / drive-letter change).
-                exe_name = _read_emulator_exe(emu, rl_dir)
-                emu_path = _read_emulator_emu_path(emu, rl_dir)
+                exe_name = _read_emulator_exe(emu, rl_dir, system=system)
+                emu_path = _read_emulator_emu_path(emu, rl_dir, system=system)
                 candidates = _resolve_emu_path(emu_path, rl_dir) if emu_path else []
                 if candidates and not any(c.exists() for c in candidates):
                     node.children.append(Check(
                         name="Emulator", status=Status.WARN,
                         detail=f"{emu} exe not found on disk: {emu_path}",
-                        fix="Fix Emu_Path in Settings/Global Emulators.ini, or reinstall the emulator",
+                        fix=("Fix Emu_Path in the wheel's Emulators.ini or Settings/Global Emulators.ini, "
+                             "or reinstall the emulator"),
                     ))
                 else:
                     node.children.append(Check(

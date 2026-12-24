@@ -388,6 +388,31 @@ def test_get_app_wait_exe_uses_rl_settings_over_guess(tmp_path):
     assert _get_app_wait_exe("Arcade", rl) == "mame.exe"
 
 
+def _own_emulator(rl, system="Nintendo DS"):
+    """A wheel that defines its emulator itself, as RocketLauncher allows."""
+    (rl / "Settings" / system).mkdir(parents=True)
+    (rl / "Settings" / system / "Emulators.ini").write_text(
+        "[ROMS]\nDefault_Emulator=melonDS\n\n"
+        "[melonDS]\nEmu_Path=..\\Emulators\\melonDS\\melonDS.exe\nRom_Extension=nds\n", encoding="utf-8")
+
+
+def test_get_app_wait_exe_reads_the_wheels_own_emulator_section(tmp_path):
+    rl = tmp_path / "rl"
+    _own_emulator(rl)
+    assert _get_app_wait_exe("Nintendo DS", rl) == "melonDS.exe"
+    # The wheel's own section wins over the global one, as in RocketLauncher.
+    (rl / "Settings" / "Global Emulators.ini").write_text(
+        "[melonDS]\nEmu_Path=..\\Emulators\\old\\melonDS-0.9.exe\n", encoding="utf-8")
+    assert _get_app_wait_exe("Nintendo DS", rl) == "melonDS.exe"
+
+
+def test_favorite_of_a_wheel_with_its_own_emulator_gets_app_wait_exe(tmp_path):
+    rl = tmp_path / "rl"
+    _own_emulator(rl)
+    ini = write_pclauncher_system_ini("Favorites", [("Golden Sun", "Nintendo DS", "Golden Sun")], rl)
+    assert "AppWaitExe=melonDS.exe" in ini.read_text(encoding="utf-8")
+
+
 def test_get_app_wait_exe_returns_empty_for_pclauncher_source(tmp_path):
     """PCLauncher-based source systems return empty — can't determine game exe."""
     rl = tmp_path / "rl"
