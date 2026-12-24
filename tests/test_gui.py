@@ -1417,6 +1417,8 @@ def test_manual_update_check_does_not_block_main_thread():
     stub.messagebox = _Messagebox
     stub._set_status = lambda _msg: None
     stub._open_url = lambda _u: None
+    # Run the worker's hand-off to the Tk thread inline.
+    stub._call_on_tk = lambda fn, *args: fn(*args)
     # The worker hits one of these after ``check_for_update`` returns;
     # provide no-op stubs so the worker thread doesn't raise on exit.
     stub._on_manual_update_result = lambda _r: worker_done.set()
