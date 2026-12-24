@@ -232,6 +232,22 @@
     "validation": "Install Idle Tour first (check it, then Install Tools-menu helpers): that writes its settings file."
    }
   },
+  "Custom Wheels / Idle Tour settings / Save settings [filled]": {
+   "apply": {
+    "filled": [
+     "checked refresh-favorites"
+    ],
+    "outcome": "validation",
+    "validation": "Install Idle Tour first (check it, then Install Tools-menu helpers): that writes its settings file."
+   },
+   "dry": {
+    "filled": [
+     "checked refresh-favorites"
+    ],
+    "outcome": "validation",
+    "validation": "Install Idle Tour first (check it, then Install Tools-menu helpers): that writes its settings file."
+   }
+  },
   "Custom Wheels / Import HyperSpin favorites (optional) / Sync favorites from HyperSpin": {
    "apply": {
     "commands": [
@@ -336,6 +352,32 @@
    "dry": {
     "outcome": "validation",
     "validation": "Check at least one tool before clicking Install for the Tools menu."
+   }
+  },
+  "Custom Wheels / Or for HyperHQ's Tools menu / Install for the Tools menu [filled]": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor install-tools --tool refresh-favorites --output-dir \"<CAB>/Staging\" --apply"
+     }
+    ],
+    "filled": [
+     "checked refresh-favorites"
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor install-tools --tool refresh-favorites --output-dir \"<CAB>/Staging\""
+     }
+    ],
+    "filled": [
+     "checked refresh-favorites"
+    ],
+    "outcome": "command"
    }
   },
   "Custom Wheels / Refresh custom wheels / Refresh selected": {
@@ -449,7 +491,7 @@
      }
     ],
     "filled": [
-     "ticked Idle Tour"
+     "checked Idle Tour"
     ],
     "outcome": "command"
    },
@@ -461,7 +503,7 @@
      }
     ],
     "filled": [
-     "ticked Idle Tour"
+     "checked Idle Tour"
     ],
     "outcome": "command"
    }
@@ -493,7 +535,7 @@
      }
     ],
     "filled": [
-     "ticked Idle Tour"
+     "checked Idle Tour"
     ],
     "outcome": "command"
    },
@@ -505,7 +547,7 @@
      }
     ],
     "filled": [
-     "ticked Idle Tour"
+     "checked Idle Tour"
     ],
     "outcome": "command"
    }
@@ -537,7 +579,7 @@
      }
     ],
     "filled": [
-     "ticked Refresh Favorites"
+     "checked Refresh Favorites"
     ],
     "outcome": "command"
    },
@@ -549,7 +591,7 @@
      }
     ],
     "filled": [
-     "ticked Refresh Favorites",
+     "checked Refresh Favorites",
      "Folder=<CAB>/Staging"
     ],
     "outcome": "command"
@@ -574,7 +616,7 @@
      }
     ],
     "filled": [
-     "ticked Refresh Favorites"
+     "checked Refresh Favorites"
     ],
     "outcome": "command"
    },
@@ -586,7 +628,7 @@
      }
     ],
     "filled": [
-     "ticked Refresh Favorites",
+     "checked Refresh Favorites",
      "Folder=<CAB>/Staging"
     ],
     "outcome": "command"
@@ -979,7 +1021,8 @@
      }
     ],
     "filled": [
-     "Query=Orbit"
+     "Query=Orbit",
+     "ROM (optional)=Orbit Runner (USA)"
     ],
     "outcome": "command"
    },
@@ -992,7 +1035,8 @@
     ],
     "filled": [
      "Query=Orbit",
-     "DAT path=<CAB>/DATs/MAME.dat"
+     "DAT path=<CAB>/DATs/MAME.dat",
+     "ROM (optional)=Orbit Runner (USA)"
     ],
     "outcome": "command"
    }
@@ -1051,6 +1095,22 @@
     "validation": "Select a system and game first."
    },
    "dry": {
+    "outcome": "validation",
+    "validation": "Select a system and game first."
+   }
+  },
+  "Games / Fix a game that launches the wrong program / Apply fix [filled]": {
+   "apply": {
+    "filled": [
+     "Executable path=<CAB>/PC/Space Garden\\SpaceGarden.exe"
+    ],
+    "outcome": "validation",
+    "validation": "Select a system and game first."
+   },
+   "dry": {
+    "filled": [
+     "Executable path=<CAB>/PC/Space Garden\\SpaceGarden.exe"
+    ],
     "outcome": "validation",
     "validation": "Select a system and game first."
    }
@@ -1583,6 +1643,32 @@
     "validation": "Pick one system in the sidebar and type the games to take out in Game names."
    }
   },
+  "Generate Media / 6. Put it in / Undo these games [filled]": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media undo --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --apply"
+     }
+    ],
+    "filled": [
+     "Game names=Orbit Runner (USA)"
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media undo --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\""
+     }
+    ],
+    "filled": [
+     "Game names=Orbit Runner (USA)"
+    ],
+    "outcome": "command"
+   }
+  },
   "History / Browse manifests / undo": {
    "apply": {
     "outcome": "window",
@@ -1978,17 +2064,23 @@
   "LEDBlinky / In-game admin buttons (Exit / Pause / Select) / Apply in-game admin buttons [filled]": {
    "apply": {
     "filled": [
+     "Search=off (dark)",
+     "Search=off (dark)",
+     "Search=off (dark)",
      "Game=Orbit Runner (USA)"
     ],
     "outcome": "validation",
-    "validation": "Pick a color/off for a button, or check one of the optional 'turn off' boxes."
+    "validation": "Pick the game's console first, then the game."
    },
    "dry": {
     "filled": [
+     "Search=off (dark)",
+     "Search=off (dark)",
+     "Search=off (dark)",
      "Game=Orbit Runner (USA)"
     ],
     "outcome": "validation",
-    "validation": "Pick a color/off for a button, or check one of the optional 'turn off' boxes."
+    "validation": "Pick the game's console first, then the game."
    }
   },
   "LEDBlinky / In-game admin buttons (Exit / Pause / Select) / Refresh consoles / colors": {
@@ -3254,7 +3346,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor migrate --target \"<CAB>/Staging\" --apply"
+      "run": "spindoctor migrate --target \"<CAB>/Staging\" --systems MAME --apply"
      }
     ],
     "outcome": "command"
@@ -3263,7 +3355,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor migrate --target \"<CAB>/Staging\""
+      "run": "spindoctor migrate --target \"<CAB>/Staging\" --systems MAME"
      }
     ],
     "outcome": "command"
@@ -3990,7 +4082,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor config system set \"Nintendo Entertainment System\" --screenscraper-id 3 --thegamesdb-id 3 --rom-extensions \"<CAB>/Staging/report.csv\" --emulator MAME --rom-path \"Orbit Runner (USA)\""
+      "run": "spindoctor config system set \"Nintendo Entertainment System\" --screenscraper-id 3 --thegamesdb-id 3 --rom-extensions \"<CAB>/Staging/report.csv\" --layout per-game-folder --emulator MAME --rom-path \"Orbit Runner (USA)\""
      }
     ],
     "filled": [
@@ -3998,7 +4090,8 @@
      "TheGamesDB ID (int)=3",
      "ROM extensions (csv)=<CAB>/Staging/report.csv",
      "Emulator=MAME",
-     "ROM folder path=Orbit Runner (USA)"
+     "ROM folder path=Orbit Runner (USA)",
+     "Layout=per-game-folder"
     ],
     "outcome": "command"
    },
@@ -4006,7 +4099,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor config system set \"Nintendo Entertainment System\" --screenscraper-id 3 --thegamesdb-id 3 --rom-extensions \"<CAB>/Staging/report.csv\" --emulator MAME --rom-path \"Orbit Runner (USA)\""
+      "run": "spindoctor config system set \"Nintendo Entertainment System\" --screenscraper-id 3 --thegamesdb-id 3 --rom-extensions \"<CAB>/Staging/report.csv\" --layout per-game-folder --emulator MAME --rom-path \"Orbit Runner (USA)\""
      }
     ],
     "filled": [
@@ -4014,7 +4107,8 @@
      "TheGamesDB ID (int)=3",
      "ROM extensions (csv)=<CAB>/Staging/report.csv",
      "Emulator=MAME",
-     "ROM folder path=Orbit Runner (USA)"
+     "ROM folder path=Orbit Runner (USA)",
+     "Layout=per-game-folder"
     ],
     "outcome": "command"
    }
