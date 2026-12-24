@@ -117,11 +117,24 @@ _WIN_RESERVED_NAMES = frozenset(
 
 
 def win_safe_stem(name: str) -> str:
-    """Match HyperSpin's Windows-safe media and PCLauncher filename convention."""
+    """The name, without extension, of a game's media files and PCLauncher INI.
+
+    HyperSpin and RocketLauncher add the extension to the game's name as
+    written, so a dot at the end stays: "M.U.L.E." has ``M.U.L.E..png`` and
+    ``M.U.L.E..ini``.  Characters no file name can have are left out.
+    """
     for ch in _WIN_FILENAME_FORBIDDEN:
         name = name.replace(ch, "")
-    name = name.strip().rstrip(".")
-    return name + "_" if name.upper() in _WIN_RESERVED_NAMES else name
+    name = name.strip()
+    without_dots = name.rstrip(".")
+    if without_dots.upper() in _WIN_RESERVED_NAMES:
+        return without_dots + "_"
+    return name if without_dots else ""
+
+
+def win_safe_folder(name: str) -> str:
+    """A game's or system's name as a folder, where Windows drops a dot at the end."""
+    return win_safe_stem(name).rstrip(".")
 
 
 def export_safe_stem(name: str) -> str:

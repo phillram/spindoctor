@@ -89,9 +89,10 @@ def find_orphan_media(system_name: str, config: Config) -> OrphanReport:
     # Theme folders: each game gets its own subfolder under Themes/<game>/
     theme_root = media_root / "Themes"
     if theme_root.exists():
+        folders = {name.rstrip(".") for name in known}   # Windows drops a folder's last dot
         for entry in theme_root.iterdir():
             if (entry.is_dir() and entry.name.casefold() != "default"
-                    and entry.name.casefold() not in known):
+                    and entry.name.casefold() not in folders):
                 report.orphans.append(OrphanMedia(
                     path=entry, system=system_name, media_type="Themes",
                 ))

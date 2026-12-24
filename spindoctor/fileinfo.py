@@ -31,7 +31,7 @@ _CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 from .introvideo import video_duration_seconds
 from .media import MEDIA_DIR_MAP, MEDIA_SEARCH_EXTENSIONS
 from .placeholders import PlaceholderIndex
-from ._utils import dir_size as _dir_size, win_safe_stem
+from ._utils import dir_size as _dir_size, win_safe_stem, win_safe_folder
 
 
 def human_size(n: int) -> str:
@@ -197,13 +197,13 @@ def find_media_file(
     ``placeholder`` set).  Callers with many games pass one *standins*, so
     each folder's list is read once.
     """
-    game_name = win_safe_stem(game_name)
+    folder_name, game_name = win_safe_folder(game_name), win_safe_stem(game_name)
     dir_parts = MEDIA_DIR_MAP.get(media_type, (media_type.capitalize(),))
     directory = media_base / system_name / Path(*dir_parts)
 
     # Special case: theme may be a directory
     if media_type == "theme":
-        theme_dir = directory / game_name
+        theme_dir = directory / folder_name
         if theme_dir.is_dir():
             d = FileDetail(path=theme_dir, media_type=media_type,
                            extension="<dir>", exists=True)
