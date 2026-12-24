@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Optional
 
-from ._utils import win_safe_stem
+from ._utils import win_safe_stem, win_safe_folder
 from .config import Config, MEDIA_TYPES, get_rom_extensions, get_system_overrides, get_systems
 from .database import GameEntry, load_database
 from .media import MEDIA_DIR_MAP, MEDIA_SEARCH_EXTENSIONS
@@ -529,19 +529,19 @@ class MediaIndex:
     def check(self, game_name: str) -> MediaStatus:
         stem = win_safe_stem(game_name).casefold()
         status = MediaStatus(**{kind: stem in names for kind, names in self._stems.items()})
-        status.theme = status.theme or stem in self._theme_names
+        status.theme = status.theme or win_safe_folder(game_name).casefold() in self._theme_names
         return status
 
 
 def check_media(game_name: str, system_name: str, media_base: Path) -> MediaStatus:
     """Check a single game without listing entire media folders."""
-    game_name = win_safe_stem(game_name)
+    folder_name, game_name = win_safe_folder(game_name), win_safe_stem(game_name)
     sys_dir = media_base / system_name
     status = MediaStatus()
 
     for kind, (subdir, extensions) in _MEDIA_SLOTS.items():
         setattr(status, kind, _exists(sys_dir / subdir, game_name, extensions))
-    status.theme = status.theme or (sys_dir / "Themes" / game_name).exists()
+    status.theme = status.theme or (sys_dir / "Themes" / folder_name).exists()
     return status
 
 

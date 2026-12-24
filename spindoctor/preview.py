@@ -39,7 +39,7 @@ from typing import Optional
 
 from .config import Config
 from .database import GameEntry, load_database
-from ._utils import win_safe_stem, atomic_write_bytes, export_safe_stem
+from ._utils import atomic_write_bytes, export_safe_stem, win_safe_stem, win_safe_folder
 
 
 _IMG_EXTS = (".png", ".jpg", ".jpeg")
@@ -115,10 +115,10 @@ def _first_existing(directory: Path, stem: str, exts: tuple[str, ...]) -> Option
 
 def _resolve_theme(media_root: Path, stem: str) -> Optional[Path]:
     """Theme is either a folder Themes/<game>/ or Themes/<game>.zip|.swf."""
-    stem = win_safe_stem(stem)
-    if not stem:
+    folder_name = win_safe_folder(stem)
+    if not folder_name:
         return None
-    folder = media_root / "Themes" / stem
+    folder = media_root / "Themes" / folder_name
     if folder.exists() and folder.is_dir():
         return folder
     return _first_existing(media_root / "Themes", stem, _THEME_EXTS)
