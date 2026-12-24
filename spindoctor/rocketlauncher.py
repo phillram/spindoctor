@@ -1812,6 +1812,28 @@ _EXE_EXCLUSION_PREFIXES: tuple[str, ...] = tuple(NOT_GAME_PROGRAMS) + (
 )
 
 
+# Words that mark such a program wherever they stand in its name: "KeyConfig.exe",
+# "Rocket Knight-Uninstall.exe", "activation.exe"; cmdow hides a batch file's window.
+_HELPER_WORDS = frozenset((
+    "activation", "cfg", "cmdow", "config", "configuration", "editor", "install", "installer",
+    "keyconfig", "patcher", "settings", "setup", "uninstall", "uninstaller", "updater",
+))
+
+
+def _name_words(name: str) -> set[str]:
+    """``"KeyConfig_x64"`` → ``{"key", "config", "x"}``."""
+    return {w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", name)}
+
+
+def is_helper_program(stem: str, title: str = "") -> bool:
+    """True for a program in a game's folder that isn't the game, by its name.
+
+    A word that is in the game's *title* too doesn't count ("Level Editor Quest").
+    """
+    return (stem.lower().startswith(_EXE_EXCLUSION_PREFIXES)
+            or bool((_name_words(stem) & _HELPER_WORDS) - _name_words(title)))
+
+
 def _pclauncher_ini_text(game_name: str, executable) -> str:
     """Render the PCLauncher per-game INI body for *game_name* pointing at *executable*.
 
@@ -1842,9 +1864,7 @@ def list_exe_candidates(game_dir: Path, title_hint: str = "") -> list:
 
     def _sort_key(p: Path) -> tuple:
         ext = p.suffix.lower()
-        is_excluded_exe = ext == ".exe" and any(
-            p.stem.lower().startswith(pf) for pf in _EXE_EXCLUSION_PREFIXES
-        )
+        is_excluded_exe = ext == ".exe" and is_helper_program(p.stem, title_hint)
         if ext == ".exe" and not is_excluded_exe:
             type_rank = 0
         elif ext == ".ahk":
@@ -1873,12 +1893,12 @@ def _pick_best_exe(game_dir: Path, title_hint: str = "") -> Optional[Path]:
     """Return the most-likely launcher in *game_dir*, or None.
 
     Delegates to :func:`list_exe_candidates` and returns the first entry
-    that is *not* in the excluded-prefix set.  For PCLauncher systems that
+    that is no helper (:func:`is_helper_program`).  For PCLauncher systems that
     use .ahk or .bat launchers the caller should verify the auto-detected
     path makes sense; use --exe / Browse to override when needed.
     """
     for p in list_exe_candidates(game_dir, title_hint):
-        if not any(p.stem.lower().startswith(pf) for pf in _EXE_EXCLUSION_PREFIXES):
+        if not is_helper_program(p.stem, title_hint):
             return p
     return None
 
@@ -1926,9 +1946,7 @@ def _resolve_pclauncher_exe(rom_path, title: str):
     # Fall back: scan the parent directory non-recursively only.  The parent is
     # usually a system folder; rglob would reach into sibling game directories.
     for p in sorted(parent.glob("*.exe")):
-        if p.is_file() and not any(
-            p.stem.lower().startswith(pf) for pf in _EXE_EXCLUSION_PREFIXES
-        ):
+        if p.is_file() and not is_helper_program(p.stem, title):
             return p
 
     return rom_path
