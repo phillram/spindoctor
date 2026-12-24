@@ -95,7 +95,7 @@ known IDs, or skip ambiguity in unattended work. Zero-byte media is missing.
 ## Wheels and cabinet helpers
 
 ```text
-spindoctor fav add MAME 1942
+spindoctor fav add MAME 1942 --apply
 spindoctor fav sync
 spindoctor fav rebuild
 spindoctor recent rebuild --limit 20
@@ -114,7 +114,7 @@ spindoctor introvideo convert
 spindoctor introvideo swap
 ```
 
-`fav add/sync` save immediately. `install-tools` writes helpers even in preview;
+`fav add` and `fav remove` preview until `--apply`; `fav sync` saves immediately. `install-tools` writes helpers even in preview;
 `--apply` gates registration. Power, display and LED-reset Toolkit actions are
 live. See [helpers](standalone-tools.md), [idle tour](idle-tour.md) and
 [HyperSpin watchdog](hyperspin-watchdog.md).

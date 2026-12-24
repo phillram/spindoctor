@@ -19,7 +19,8 @@ spindoctor-stats build-wheel --limit 25 --apply
 
 Favorites sorts by display title and imports HyperSpin favorites during rebuild.
 `spindoctor-fav add` / `remove` take the same `--wheel own|favorites|both` as
-`spindoctor fav add` / `remove` (add: the game's own wheel by default).
+`spindoctor fav add` / `remove` (add: the game's own wheel by default), and
+preview until `--apply`.
 Recent sorts by last played; Most Played ranks total time with play count as a
 tiebreaker. Recent/Most Played read RocketLauncher statistics. Play counts are
 real plays: RocketLauncher saves them two low (-1 after one play), so 2 is

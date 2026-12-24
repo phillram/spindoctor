@@ -257,7 +257,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor fav add \"Nintendo Entertainment System\" \"Orbit Runner (USA)\" --wheel own"
+      "run": "spindoctor fav add \"Nintendo Entertainment System\" \"Orbit Runner (USA)\" --wheel own --apply"
      }
     ],
     "outcome": "command"
@@ -297,7 +297,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor fav remove \"Nintendo Entertainment System\" \"Orbit Runner (USA)\" --wheel both"
+      "run": "spindoctor fav remove \"Nintendo Entertainment System\" \"Orbit Runner (USA)\" --wheel both --apply"
      }
     ],
     "outcome": "command"
@@ -4569,6 +4569,10 @@
    "exit": 0,
    "run": "spindoctor fav add \"Nintendo Entertainment System\" \"Orbit Runner (USA)\""
   },
+  "fav add <SYSTEM> <ROM> --apply": {
+   "exit": 0,
+   "run": "spindoctor fav add \"Nintendo Entertainment System\" \"Orbit Runner (USA)\" --apply"
+  },
   "fav clear": {
    "exit": 0,
    "run": "spindoctor fav clear"
@@ -4588,6 +4592,10 @@
   "fav remove <SYSTEM> <ROM>": {
    "exit": 0,
    "run": "spindoctor fav remove \"Nintendo Entertainment System\" \"Orbit Runner (USA)\""
+  },
+  "fav remove <SYSTEM> <ROM> --apply": {
+   "exit": 0,
+   "run": "spindoctor fav remove \"Nintendo Entertainment System\" \"Orbit Runner (USA)\" --apply"
   },
   "fav sync": {
    "exit": 0,

@@ -2951,18 +2951,25 @@ def _print_fav_change(change, removing: bool) -> None:
 @click.option("--display-name", default=None,
               help="Override the Favorites wheel display name (default: the "
                    "game's description with --wheel both, else ROM name).")
-def fav_add(system_name, rom_name, wheel, display_name):
-    """Add a favorite to the game's own wheel, the Favorites wheel or both."""
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="Save the favorite (default: preview what would change).")
+def fav_add(system_name, rom_name, wheel, display_name, apply_changes):
+    """Add a favorite to the game's own wheel, the Favorites wheel or both.
+
+    Previews by default; pass --apply to save it.
+    """
     from .favorites import WheelFavoritesError, add_favorite, load_store, save_store
     config = _cfg()
     store = load_store()
+    _print_dry_run(apply_changes, "No favorites will be saved.")
     try:
         change = add_favorite(store, config, system_name, rom_name,
-                              wheel=wheel, display_name=display_name)
+                              wheel=wheel, display_name=display_name,
+                              dry_run=not apply_changes)
     except WheelFavoritesError as exc:
         err_console.print(f"[red]Error:[/red] {escape(str(exc))}")
         sys.exit(1)
-    if change.store_changed:
+    if change.store_changed and apply_changes:
         save_store(store, tmp_dir=config.effective_atomic_tmp_dir)
     _print_fav_change(change, removing=False)
 
@@ -2974,8 +2981,13 @@ def fav_add(system_name, rom_name, wheel, display_name):
               help="own: the game's own wheel's favorites list; favorites: the "
                    "Favorites wheel only (a game still on its wheel's list comes "
                    "back at the next rebuild); both.")
-def fav_remove(system_name, rom_name, wheel):
-    """Remove a favorite from the game's own wheel and the Favorites wheel."""
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="Remove the favorite (default: preview what would change).")
+def fav_remove(system_name, rom_name, wheel, apply_changes):
+    """Remove a favorite from the game's own wheel and the Favorites wheel.
+
+    Previews by default; pass --apply to remove it.
+    """
     from .favorites import (
         FavoriteEntry, WheelFavoritesError, _resolve_target_names, load_store,
         remove_favorite, save_store,
@@ -2983,12 +2995,14 @@ def fav_remove(system_name, rom_name, wheel):
     from .medialink import remove_target
     config = _cfg()
     store = load_store()
+    _print_dry_run(apply_changes, "No favorites will be removed.")
     try:
-        change = remove_favorite(store, config, system_name, rom_name, wheel=wheel)
+        change = remove_favorite(store, config, system_name, rom_name, wheel=wheel,
+                                 dry_run=not apply_changes)
     except WheelFavoritesError as exc:
         err_console.print(f"[red]Error:[/red] {escape(str(exc))}")
         sys.exit(1)
-    if change.store_changed:
+    if change.store_changed and apply_changes:
         save_store(store, tmp_dir=config.effective_atomic_tmp_dir)
         # Drop mirrored media for the removed game so we don't leave orphans
         # behind until the next rebuild — matches the standalone

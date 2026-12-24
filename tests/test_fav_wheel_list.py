@@ -398,7 +398,7 @@ def _entries(path):
 def test_cli_fav_add_writes_the_wheels_list_by_default(config_home, tmp_path, fav_store_file):
     from spindoctor.cli import cli
     _cfg, hs = _config(tmp_path)
-    result = CliRunner().invoke(cli, ["fav", "add", "Doom", "Doom II"])
+    result = CliRunner().invoke(cli, ["fav", "add", "Doom", "Doom II", "--apply"])
     assert result.exit_code == 0, result.output
     assert _wheel_list(hs).read_bytes() == b"Doom II\r\n"
     assert _entries(fav_store_file) == []
@@ -409,11 +409,11 @@ def test_cli_fav_add_writes_the_wheels_list_by_default(config_home, tmp_path, fa
 def test_cli_fav_add_wheel_favorites_and_both(config_home, tmp_path, fav_store_file):
     from spindoctor.cli import cli
     _cfg, hs = _config(tmp_path)
-    result = CliRunner().invoke(cli, ["fav", "add", "MAME", "pacman", "--wheel", "favorites"])
+    result = CliRunner().invoke(cli, ["fav", "add", "MAME", "pacman", "--wheel", "favorites", "--apply"])
     assert result.exit_code == 0, result.output
     assert _entries(fav_store_file) == [("MAME", "pacman")]
     assert not _wheel_list(hs, "MAME").exists()
-    result = CliRunner().invoke(cli, ["fav", "add", "Doom", "Doom II", "--wheel", "both"])
+    result = CliRunner().invoke(cli, ["fav", "add", "Doom", "Doom II", "--wheel", "both", "--apply"])
     assert result.exit_code == 0, result.output
     assert _entries(fav_store_file) == [("MAME", "pacman"), ("Doom", "Doom II")]
     assert _wheel_list(hs).read_bytes() == b"Doom II\r\n"
@@ -423,7 +423,7 @@ def test_cli_fav_add_wheel_favorites_and_both(config_home, tmp_path, fav_store_f
 def test_cli_fav_add_unknown_game_fails(config_home, tmp_path, fav_store_file):
     from spindoctor.cli import cli
     _cfg, hs = _config(tmp_path)
-    result = CliRunner().invoke(cli, ["fav", "add", "Doom", "Quake"])
+    result = CliRunner().invoke(cli, ["fav", "add", "Doom", "Quake", "--apply"])
     assert result.exit_code == 1
     assert not _wheel_list(hs).exists()
     assert _entries(fav_store_file) == []
@@ -433,11 +433,11 @@ def test_cli_fav_remove_defaults_to_both(config_home, tmp_path, fav_store_file):
     from spindoctor.cli import cli
     _cfg, hs = _config(tmp_path)
     runner = CliRunner()
-    assert runner.invoke(cli, ["fav", "add", "Doom", "Doom II", "--wheel", "both"]).exit_code == 0
+    assert runner.invoke(cli, ["fav", "add", "Doom", "Doom II", "--wheel", "both", "--apply"]).exit_code == 0
     media = hs / "Media" / "Favorites" / "Images" / "Wheel"
     media.mkdir(parents=True)
     (media / "Doom II.png").write_bytes(b"png")
-    result = runner.invoke(cli, ["fav", "remove", "Doom", "Doom II"])
+    result = runner.invoke(cli, ["fav", "remove", "Doom", "Doom II", "--apply"])
     assert result.exit_code == 0, result.output
     assert _wheel_list(hs).read_bytes() == b""
     assert _entries(fav_store_file) == []
@@ -448,8 +448,8 @@ def test_cli_fav_remove_favorites_only_warns(config_home, tmp_path, fav_store_fi
     from spindoctor.cli import cli
     _cfg, hs = _config(tmp_path)
     runner = CliRunner()
-    runner.invoke(cli, ["fav", "add", "Doom", "Doom II", "--wheel", "both"])
-    result = runner.invoke(cli, ["fav", "remove", "Doom", "Doom II", "--wheel", "favorites"])
+    runner.invoke(cli, ["fav", "add", "Doom", "Doom II", "--wheel", "both", "--apply"])
+    result = runner.invoke(cli, ["fav", "remove", "Doom", "Doom II", "--wheel", "favorites", "--apply"])
     assert result.exit_code == 0, result.output
     assert _wheel_list(hs).read_bytes() == b"Doom II\r\n"
     assert "--wheel both" in result.output
@@ -458,15 +458,49 @@ def test_cli_fav_remove_favorites_only_warns(config_home, tmp_path, fav_store_fi
 def test_standalone_fav_add_and_remove(config_home, tmp_path, fav_store_file, capsys):
     from spindoctor.favorites import main
     _cfg, hs = _config(tmp_path)
-    assert main(["add", "Doom", "Doom II"]) == 0
+    assert main(["add", "Doom", "Doom II", "--apply"]) == 0
     assert _wheel_list(hs).read_bytes() == b"Doom II\r\n"
     assert _entries(fav_store_file) == []
-    assert main(["add", "Doom", "My House", "--wheel", "both"]) == 0
+    assert main(["add", "Doom", "My House", "--wheel", "both", "--apply"]) == 0
     assert _entries(fav_store_file) == [("Doom", "My House")]
-    assert main(["remove", "Doom", "My House"]) == 0
+    assert main(["remove", "Doom", "My House", "--apply"]) == 0
     assert _wheel_list(hs).read_bytes() == b"Doom II\r\n"
     assert _entries(fav_store_file) == []
-    assert main(["add", "Doom", "Quake"]) == 1
+    assert main(["add", "Doom", "Quake", "--apply"]) == 1
     out = capsys.readouterr()
     assert "+ Doom :: Doom II" in out.out
     assert "isn't a game on the Doom wheel" in out.err
+
+
+def test_cli_fav_add_and_remove_only_preview_without_apply(config_home, tmp_path, fav_store_file):
+    """Like every other cabinet writer, fav add/remove change nothing until --apply."""
+    from spindoctor.cli import cli
+    _cfg, hs = _config(tmp_path)
+    runner = CliRunner()
+    result = runner.invoke(cli, ["fav", "add", "Doom", "Doom II", "--wheel", "both"])
+    assert result.exit_code == 0, result.output
+    assert "DRY RUN" in result.output
+    assert "Doom wheel's favorites" in result.output
+    assert not _wheel_list(hs).exists()
+    assert _entries(fav_store_file) == []
+
+    assert runner.invoke(cli, ["fav", "add", "Doom", "Doom II", "--wheel", "both", "--apply"]).exit_code == 0
+    before = _wheel_list(hs).read_bytes()
+    result = runner.invoke(cli, ["fav", "remove", "Doom", "Doom II"])
+    assert result.exit_code == 0, result.output
+    assert "DRY RUN" in result.output
+    assert _wheel_list(hs).read_bytes() == before
+    assert _entries(fav_store_file) == [("Doom", "Doom II")]
+
+
+def test_standalone_fav_add_and_remove_only_preview_without_apply(config_home, tmp_path, fav_store_file, capsys):
+    from spindoctor.favorites import main
+    _cfg, hs = _config(tmp_path)
+    assert main(["add", "Doom", "Doom II", "--wheel", "both"]) == 0
+    assert "DRY RUN" in capsys.readouterr().out
+    assert not _wheel_list(hs).exists()
+    assert _entries(fav_store_file) == []
+    assert main(["add", "Doom", "Doom II", "--wheel", "both", "--apply"]) == 0
+    assert main(["remove", "Doom", "Doom II"]) == 0
+    assert _wheel_list(hs).read_bytes() == b"Doom II\r\n"
+    assert _entries(fav_store_file) == [("Doom", "Doom II")]

@@ -860,7 +860,7 @@ _READ_ONLY_COMMANDS: frozenset[str] = frozenset({
     # of SpinDoctor's own store / config). Listing them here suppresses
     # the DRY RUN banner, which would otherwise lie: these commands write
     # immediately. The Logs tab shows "# Dry-run: N/A" for them.
-    "fav add", "fav remove", "fav sync",
+    "fav sync",
     "ignore add", "ignore remove", "ignore clear",
     "match clear",
     "emulator-title list", "emulator-title set", "emulator-title remove",
@@ -1064,11 +1064,13 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     # ── Wheels ────────────────────────────────────────────────────────────────
     "─── Wheels ───",
     "fav add <SYSTEM> <ROM>",
+    "fav add <SYSTEM> <ROM> --apply",
     "fav clear",
     "fav clear --apply",
     "fav list",
     "fav rebuild --apply",
     "fav remove <SYSTEM> <ROM>",
+    "fav remove <SYSTEM> <ROM> --apply",
     "fav sync",
     "recent clear",
     "recent clear --apply",
@@ -5798,7 +5800,8 @@ class _SpinDoctorGUI:
             return
         var = getattr(self, "_fav_wheel_var", None)
         wheel = dict(_FAV_WHEEL_LABELS).get(var.get() if var is not None else "", "own")
-        self._run_cli("spindoctor", ["fav", "add", sys_, rom, "--wheel", wheel])
+        apply_flag = ["--apply"] if self._global_apply_var.get() else []
+        self._run_cli("spindoctor", ["fav", "add", sys_, rom, "--wheel", wheel] + apply_flag)
 
     def _fav_remove(self) -> None:
         sys_ = self._fav_system_var.get().strip()
@@ -5822,7 +5825,8 @@ class _SpinDoctorGUI:
             return
         # Both lists: a game left on its wheel's own list comes back to
         # the Favorites wheel at the next rebuild.
-        self._run_cli("spindoctor", ["fav", "remove", sys_, rom, "--wheel", "both"])
+        apply_flag = ["--apply"] if self._global_apply_var.get() else []
+        self._run_cli("spindoctor", ["fav", "remove", sys_, rom, "--wheel", "both"] + apply_flag)
 
     def _fav_list(self) -> None:
         self._run_cli("spindoctor", ["fav", "list"])
