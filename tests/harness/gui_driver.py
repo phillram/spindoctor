@@ -129,7 +129,9 @@ class _Filedialog:
         # Browsing to the folder a field already holds, as a person checking
         # a path does; a fresh pick lands in a scratch folder.
         initial = str(kw.get("initialdir") or "")
-        if initial and Path(initial).is_dir() and self._cab.root in Path(initial).parents:
+        # The cabinet copy, and its E: when that sits on another drive.
+        roots = [self._cab.root] + [r for r in (getattr(self._cab, "e_dir", None),) if r]
+        if initial and Path(initial).is_dir() and any(r in Path(initial).parents for r in roots):
             return initial
         return str(self._cab.root / "Staging")
 
