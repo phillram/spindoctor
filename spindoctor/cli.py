@@ -5643,24 +5643,9 @@ def _resolve_tools_output_dir(add_to_system: str, rl_dir: "Path") -> "Path":
     2. ``<rl_dir>/Modules/PCLauncher/<system>`` — the fallback used when
        SpinDoctor created the system from scratch (no pre-existing INI).
     """
-    emulators_ini = rl_dir / "Settings" / add_to_system / "Emulators.ini"
-    if emulators_ini.exists():
-        try:
-            with emulators_ini.open(encoding="utf-8", errors="replace") as fh:
-                for raw in fh:
-                    stripped = raw.strip()
-                    if stripped.lower().startswith("rom_path="):
-                        val = stripped[len("rom_path="):]
-                        # Rom_Path may be pipe-separated; use the first entry.
-                        first = val.split("|")[0].strip()
-                        if first:
-                            p = Path(first)
-                            if not p.is_absolute():
-                                p = (rl_dir / p).resolve()
-                            return p
-        except OSError:
-            pass
-    return rl_dir / "Modules" / "PCLauncher" / add_to_system
+    from .toolkit_status import wheel_folder
+
+    return wheel_folder(add_to_system, rl_dir)
 
 
 @cli.command("install-tools")
@@ -5686,7 +5671,9 @@ def _resolve_tools_output_dir(add_to_system: str, rl_dir: "Path") -> "Path":
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Commit database changes, and for idle-tour and "
                    "hyperspin-watchdog the Startup Script entry (default: "
-                   "dry-run preview). Required when --add-to-system is set.")
+                   "dry-run preview). Required when --add-to-system is set: "
+                   "without it a wheel install writes nothing, not even the "
+                   ".bat files.")
 def install_tools(tools, output_dir, add_to_system, apply_changes):
     """Install the HyperSpin helpers you pick with --tool, one by one.
 
@@ -5773,6 +5760,34 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
             out = _resolve_tools_output_dir(
                 add_to_system, Path(config.rocketlauncher_dir)
             )
+        db_path = config.databases_dir / add_to_system / f"{add_to_system}.xml"
+        if not db_path.exists():
+            err_console.print(
+                f"[red]Database not found:[/red] {db_path}\n"
+                f"Create the system first (e.g. via [cyan]spindoctor add-system "
+                f"\"{add_to_system}\"[/cyan]) before adding tool entries to it."
+            )
+            sys.exit(1)
+        if not apply_changes:
+            # A preview writes nothing, the .bat files included: older
+            # versions left them in the wheel's folder with no wheel entry
+            # to run them.
+            names = [h.name for h in picked]
+            console.print(
+                "[yellow bold][DRY RUN][/yellow bold] Nothing written. "
+                "Re-run with [cyan]--apply[/cyan] to install."
+            )
+            console.print(
+                f"Would write {len(names)} helper(s) to [cyan]{out}[/cyan]: "
+                + ", ".join(f"{n}.bat" for n in names)
+            )
+            console.print(
+                f"Would add {len(names)} entry(ies) to "
+                f"[cyan]{db_path.name}[/cyan]: "
+                + ", ".join(f"[bold]{n}[/bold]" for n in names)
+                + ", with wheel art where the wheel has none"
+            )
+            return
     elif output_dir:
         out = Path(output_dir)
     elif config.rocketlauncher_dir:
@@ -5835,29 +5850,8 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
             _install_startup_helpers(config, out, startup, apply_changes)
         return
 
-    # ── --add-to-system path: also add wheel entries + per-game INIs ─────────
-    db_path = (config.databases_dir / add_to_system / f"{add_to_system}.xml")
-    if not db_path.exists():
-        err_console.print(
-            f"[red]Database not found:[/red] {db_path}\n"
-            f"Create the system first (e.g. via [cyan]spindoctor add-system "
-            f"\"{add_to_system}\"[/cyan]) before adding tool entries to it."
-        )
-        sys.exit(1)
-
-    if not apply_changes:
-        console.print(
-            "[yellow bold][DRY RUN][/yellow bold] No database changes written. "
-            "Re-run with [cyan]--apply[/cyan] to commit."
-        )
-        console.print(
-            f"Would add {len(written_bats)} entry(ies) to "
-            f"[cyan]{db_path.name}[/cyan]: "
-            + ", ".join(f"[bold]{p.stem}[/bold]" for p in written_bats)
-            + ", with wheel art where the wheel has none"
-        )
-        return
-
+    # ── --add-to-system path (with --apply, checked above): also add wheel
+    # entries + per-game INIs ─────────────────────────────────────────────────
     db = HyperspinDatabase(add_to_system, db_path)
     db.load()
     added_entries: list[str] = []

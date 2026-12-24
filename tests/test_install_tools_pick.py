@@ -279,12 +279,12 @@ def test_gui_checklist_passes_the_ticked_helpers(monkeypatch):
     try:
         assert list(app._tools_pick_vars) == [h.key for h in th.HELPERS]
         ran = []
-        monkeypatch.setattr(app, "_run_cli", lambda _bin, args: ran.append(list(args)))
+        monkeypatch.setattr(app, "_run_cli", lambda _bin, args, **_k: ran.append(list(args)))
         prompts = []
         monkeypatch.setattr(app, "_flash_validation", prompts.append)
 
         app._run_install_tools()  # nothing ticked
-        assert ran == [] and "Tick at least one helper" in prompts[-1]
+        assert ran == [] and "Tick at least one tool" in prompts[-1]
 
         app._tools_pick_vars["refresh-all"].set(True)
         app._tools_pick_vars["refresh-favorites"].set(True)
@@ -296,10 +296,108 @@ def test_gui_checklist_passes_the_ticked_helpers(monkeypatch):
             ["install-tools", "--tool", "refresh-favorites,refresh-all", "--add-to-system", "Toolkit"],
         ]
 
-        monkeypatch.setattr(app.messagebox, "askyesno", lambda *_a, **_k: True)
+        # A preview needs no confirmation; a real uninstall does.
+        asked = []
+        monkeypatch.setattr(app.messagebox, "askyesno", lambda *a, **_k: asked.append(a) or True)
+        app._run_uninstall_tools_from_wheel()
+        assert asked == [] and ran[-1] == ["uninstall-tools", "--tool", "refresh-favorites,refresh-all",
+                                           "--add-to-system", "Toolkit"]
         app._global_apply_var.set(True)
         app._run_uninstall_tools_from_wheel()
-        assert ran[-1] == ["uninstall-tools", "--tool", "refresh-favorites,refresh-all",
-                           "--add-to-system", "Toolkit", "--apply"]
+        assert len(asked) == 1 and ran[-1] == ["uninstall-tools", "--tool", "refresh-favorites,refresh-all",
+                                               "--add-to-system", "Toolkit", "--apply"]
+    finally:
+        app.root.destroy()
+
+
+def test_gui_wheel_install_follows_the_apply_switch(monkeypatch):
+    # v3.12.0's Install into wheel never passed --apply, so it could only preview.
+    from tests.test_gui import _build_gui_for_test
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        ran = []
+        monkeypatch.setattr(app, "_run_cli", lambda _bin, args, **_k: ran.append(list(args)))
+        app._tools_wheel_var.set("Toolkit")
+        app._tools_pick_vars["restart-button-lights"].set(True)
+        app._run_install_tools_into_wheel()
+        app._global_apply_var.set(True)
+        app._run_install_tools_into_wheel()
+        assert ran == [
+            ["install-tools", "--tool", "restart-button-lights", "--add-to-system", "Toolkit"],
+            ["install-tools", "--tool", "restart-button-lights", "--add-to-system", "Toolkit", "--apply"],
+        ]
+    finally:
+        app.root.destroy()
+
+
+def test_gui_names_the_wheel_and_shows_what_each_tool_does(monkeypatch):
+    from tests.test_gui import _build_gui_for_test
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        def descendants(widget):
+            for child in widget.winfo_children():
+                yield child
+                yield from descendants(child)
+
+        texts = []
+        for w in descendants(app._nb):
+            try:
+                texts.append(str(w.cget("text")))
+            except Exception:  # noqa: BLE001 - widgets with no text option
+                pass
+        assert "Cabinet tools for HyperSpin (optional)" in texts
+        assert not any("Install .bat helpers" in t for t in texts)
+        assert {"Wheel entries", "Start with HyperSpin"} <= set(texts)
+        # Every tool's description is on the page, not only in a hover tooltip.
+        for h in th.HELPERS:
+            assert app._tool_description(h) in texts, h.name
+            assert app._tools_status_labels[h.key].cget("text"), h.name
+        assert app._tool_description(th.pick(["idle-tour"])[0]).startswith(
+            "While HyperSpin's idle mode runs, open random consoles")
+        assert "(starts with HyperSpin)" not in app._tool_description(th.pick(["hyperspin-watchdog"])[0])
+
+        app._tools_wheel_var.set("Toolkit")
+        assert app._tools_wheel_install_btn.cget("text") == "Install into Toolkit wheel"
+        assert app._tools_wheel_uninstall_btn.cget("text") == "Uninstall from Toolkit wheel"
+        app._tools_wheel_var.set("Maintenance (Not in wheel)")
+        assert app._tools_wheel_install_btn.cget("text") == "Install into Maintenance wheel"
+    finally:
+        app.root.destroy()
+
+
+def test_gui_startup_tools_have_their_own_buttons(monkeypatch):
+    from tests.test_gui import _build_gui_for_test
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        ran = []
+        monkeypatch.setattr(app, "_run_cli", lambda _bin, args, **_k: ran.append(list(args)))
+        prompts = []
+        monkeypatch.setattr(app, "_flash_validation", prompts.append)
+        app._tools_wheel_var.set("Toolkit")
+
+        app._tools_pick_vars["hyperspin-watchdog"].set(True)
+        app._run_install_tools_into_wheel()      # a wheel button: not for it
+        app._run_install_tools()
+        assert ran == [] and all("Add to HyperSpin's startup" in p for p in prompts[-2:])
+
+        app._run_install_startup_tools()
+        app._global_apply_var.set(True)
+        app._run_install_startup_tools()
+        monkeypatch.setattr(app.messagebox, "askyesno", lambda *_a, **_k: True)
+        app._run_uninstall_startup_tools()
+        assert ran == [
+            ["install-tools", "--tool", "hyperspin-watchdog"],
+            ["install-tools", "--tool", "hyperspin-watchdog", "--apply"],
+            ["uninstall-tools", "--tool", "hyperspin-watchdog", "--apply"],
+        ]
+
+        # A wheel tool ticked alone is not added to the Startup Script.
+        app._tools_pick_vars["hyperspin-watchdog"].set(False)
+        app._tools_pick_vars["refresh-all"].set(True)
+        app._run_install_startup_tools()
+        assert len(ran) == 3 and "Start with HyperSpin" in prompts[-1]
     finally:
         app.root.destroy()
