@@ -2311,6 +2311,9 @@ def test_library_wide_scan_buttons_run_without_a_system(monkeypatch):
             if calls:
                 ran[button.cget("text")] = list(calls["args"])
         assert "Find cross-system dupes" in ran and "Generate report" in ran
+        # "Stats — playtime overview" ran `stats`, which has no playtime in it.
+        assert ran["Playtime overview"] == ["stats-report"]
+        assert ran["Coverage by system"] == ["stats"]
         for label, args in ran.items():
             command = cli.commands[args[0]]
             takes_all = any("--all" in p.opts for p in command.params)
