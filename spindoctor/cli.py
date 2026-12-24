@@ -1822,8 +1822,8 @@ def find_dupes(system, all_systems, cross_systems, by_content):
 @cli.command("find-misplaced")
 @_system_options
 @click.option("--apply", "apply_moves_flag", is_flag=True,
-              help="Move each misplaced ROM into its first suggested system "
-                   "folder. Writes a manifest so the change can be undone.")
+              help="Move each misplaced ROM that only one wheel takes into that "
+                   "wheel's folder. Writes a manifest so the change can be undone.")
 @click.option("--undo", is_flag=True,
               help="Reverse the most recent --apply manifest.")
 @click.option("--verbose", is_flag=True,
@@ -1834,8 +1834,11 @@ def find_misplaced(system, all_systems, apply_moves_flag, undo, verbose):
     \b
     Surfaces files that probably belong to a different platform — e.g. a
     .nes inside the snes folder. Generic containers (.zip, .iso, .bin)
-    are skipped because they're ambiguous on inspection alone. Each
-    finding lists candidate systems that *do* claim the extension.
+    are skipped because they're ambiguous on inspection alone, and so are
+    games the wheel's database lists and files a PC game installed. A
+    system SpinDoctor doesn't know is judged by its RocketLauncher
+    emulator. Each finding lists the wheels on this cabinet that *do*
+    take the extension.
 
     \b
     Examples:
@@ -1901,8 +1904,8 @@ def find_misplaced(system, all_systems, apply_moves_flag, undo, verbose):
 
     if not apply_moves_flag:
         console.print(
-            "[dim]Re-run with[/dim] [cyan]--apply[/cyan] [dim]to move them "
-            "into their suggested folders.[/dim]"
+            "[dim]Re-run with[/dim] [cyan]--apply[/cyan] [dim]to move the ones "
+            "that only one wheel takes into its folder.[/dim]"
         )
         return
 
