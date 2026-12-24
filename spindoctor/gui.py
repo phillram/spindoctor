@@ -987,7 +987,6 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "inspect --system <SYSTEM> --all",
     "inspect --system <SYSTEM> --all --format csv",
     "inspect --system <SYSTEM> --game <ROM>",
-    "lint",
     "verify --system <SYSTEM> --dat <DAT_PATH>",
     "verify --system <SYSTEM> --dat <DAT_PATH> --show-good",
     # ── Curate & Cleanup ──────────────────────────────────────────────────────
@@ -6119,7 +6118,6 @@ class _SpinDoctorGUI:
             ("Find orphan media",          ["find-orphan-media", "--all"]),
             ("Check disc-set consistency", ["check-discs", "--all"]),
             ("Check archive extensions",   ["check-archive-ext", "--all"]),
-            ("Lint config + databases",    ["lint"]),
             ("Generate report",            ["report", "--all"]),
             ("Preview HyperSpin XML",      lambda: self._run_preview(_scan_done)),
             ("Stats — playtime overview",  ["stats"]),
