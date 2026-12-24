@@ -4861,7 +4861,7 @@
    "run": "spindoctor stats-report --by-system"
   },
   "stats-report --export <PATH>": {
-   "exit": 0,
+   "exit": 2,
    "run": "spindoctor stats-report --export \"<CAB>/Staging\""
   },
   "stats-report --recent": {

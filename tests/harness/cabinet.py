@@ -167,7 +167,19 @@ def build_cabinet(root: Path, *, integrated: bool = False) -> Cabinet:
         _write(rl / "Modules" / "PCLauncher" / "PC Games" / (game + ".ini"),
                "[{}]\r\nApplication={}\r\nWorkingFolder={}\r\n".format(
                    game, cab.root / "PC" / game / (game.replace(" ", "") + ".exe"), cab.root / "PC" / game))
-    (rl / "Data" / "Statistics").mkdir(parents=True, exist_ok=True)
+    # Play statistics in the shape RocketLauncher writes them (invented
+    # values): without any, stats-report and its exports never ran past
+    # "no statistics", which hid a crash that a real cabinet hit.
+    _write(rl / "Data" / "Statistics" / "Nintendo Entertainment System.ini",
+           "[General]\r\nSystem_Total_Played_Time=5400\r\n"
+           "[TopTen_Time_Played]\r\n1_Name=Orbit Runner (USA)\r\n1_Description=Orbit Runner (USA)\r\n"
+           "1_Time_Played=5400\r\n"
+           "[TopTen_Times_Played]\r\n1_Name=Orbit Runner (USA)\r\n1_Description=Orbit Runner (USA)\r\n"
+           "1_Times_Played=4\r\n"
+           "[Top_Ten_Average_Time_Played]\r\n1_Name=Orbit Runner (USA)\r\n1_Description=Orbit Runner (USA)\r\n"
+           "1_Average_Time_Played=1350\r\n"
+           "[Orbit Runner (USA)]\r\nNumber_of_Times_Played=3\r\nLast_Time_Played=Friday June 12, 2026 08:18:02 PM\r\n"
+           "Average_Time_Played=1350\r\nTotal_Time_Played=5400\r\n")
 
     _write(lb / "LEDBlinky.exe", "MZ stub")
     _write(lb / "Settings.ini", "[JDR]\r\nUseServoStik=0\r\n")

@@ -1604,7 +1604,7 @@ def _print_detailed_section(
 @click.option("--format", "fmt", default="table",
               type=click.Choice(["table", "csv"]),
               help="Output format.")
-@click.option("--output", "-o", type=click.Path(), default=None,
+@click.option("--output", "-o", type=click.Path(dir_okay=False), default=None,
               help="Write CSV output to this file.")
 @click.option("--no-path", is_flag=True,
               help="Show only filenames rather than full paths (less wide).")
@@ -4030,9 +4030,9 @@ def boot_intros_off(names, game_files, apply_changes):
               help="Show only the per-system breakdown.")
 @click.option("--recent", "recent_only", is_flag=True,
               help="Show only the most-recently-played view.")
-@click.option("--export", "export_csv_path", type=click.Path(), default=None,
+@click.option("--export", "export_csv_path", type=click.Path(dir_okay=False), default=None,
               help="Write the full stats table to PATH as CSV.")
-@click.option("--json", "export_json_path", type=click.Path(), default=None,
+@click.option("--json", "export_json_path", type=click.Path(dir_okay=False), default=None,
               help="Write the full stats table to PATH as JSON.")
 @click.pass_context
 def stats_report_group(ctx, system, top_n, by_system, recent_only,
@@ -6966,7 +6966,7 @@ def cleanup_categories():
 @click.option("--detail", is_flag=True, help="List every individual file under each category.")
 @click.option("--category", "-c", "categories", multiple=True,
               help="Limit audit to one or more category keys (repeatable, comma-separated).")
-@click.option("--report", "report_csv", type=click.Path(), default=None,
+@click.option("--report", "report_csv", type=click.Path(dir_okay=False), default=None,
               help="Write a CSV summary to this path.")
 def cleanup_audit(detail: bool, categories: tuple[str, ...], report_csv: Optional[str]):
     """Show disk usage for each SpinDoctor cache and manifest category.
@@ -7599,7 +7599,7 @@ def _is_network_error(msg: str) -> bool:
               help="Print a line per game as metadata is resolved and per slot as "
                    "downloads complete, instead of only the end-of-run summary.")
 @click.option("--output-dir", type=click.Path(), default=None)
-@click.option("--report", "report_csv", type=click.Path(), default=None,
+@click.option("--report", "report_csv", type=click.Path(dir_okay=False), default=None,
               help="Write a post-fetch audit CSV to this path (includes before/after "
                    "download results per media slot).")
 @click.option("--no-fit", "no_fit", is_flag=True,
@@ -8507,7 +8507,7 @@ def media_add(system, game, media_type, source_file, move, overwrite,
                    "(e.g. 'wheel,snap'). Default: all types.")
 @click.option("--no-recursive", is_flag=True,
               help="Scan only the top level of SOURCE_DIR.")
-@click.option("--report", "report_csv", type=click.Path(), default=None,
+@click.option("--report", "report_csv", type=click.Path(dir_okay=False), default=None,
               help="Write a CSV report to this path.")
 @click.option("--apply", "apply_import", is_flag=True,
               help="Actually import matched files into HyperSpin slots. "
@@ -9030,7 +9030,7 @@ def generate_media_group():
 @_gen_wheel_options
 @click.option("--details", is_flag=True, help="List the games, not only the counts.")
 @click.option("--json", "as_json", is_flag=True, help="Print it as JSON.")
-@click.option("--csv", "csv_path", type=click.Path(), default=None, help="Write one line per game.")
+@click.option("--csv", "csv_path", type=click.Path(dir_okay=False), default=None, help="Write one line per game.")
 def generate_media_list(systems, all_systems, games, details, as_json, csv_path):
     """Show what each wheel is missing, judged the way HyperSpin looks for it.
 
@@ -14532,7 +14532,7 @@ def _parse_lwax_hex_color(value: str) -> "tuple[int, int, int]":
               help="Milliseconds each frame holds.")
 @click.option("--name", default="fade", show_default=True,
               help="Base filename (without extension) when --output is not given.")
-@click.option("--output", "output_path", type=click.Path(), default=None,
+@click.option("--output", "output_path", type=click.Path(dir_okay=False), default=None,
               help="Write to this exact path instead of <output_dir>/LEDBlinky/lwax/<name>.lwax.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Write the file (default: dry-run preview).")
@@ -14737,7 +14737,7 @@ def _print_cute_list() -> None:
               help="Seed for the patterns that place things at random (fireflies, sprinkles, petals, ...).")
 @click.option("--name", default=None,
               help="File name without .lwax. Default: the theme's name, or <theme>_custom once anything is changed.")
-@click.option("--output", "output_path", type=click.Path(), default=None,
+@click.option("--output", "output_path", type=click.Path(dir_okay=False), default=None,
               help="Write to this exact path instead of <output_dir>/LEDBlinky/lwax/<name>.lwax.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Write the file (default: dry-run preview).")
@@ -14922,7 +14922,7 @@ def ledblinky_lwax_flash_check(paths):
                    "(LMOUSE, RMOUSE, SELECT, EXIT, SEARCH, PAUSE).")
 @click.option("--name", default="calibrate_admin", show_default=True,
               help="Base filename (without extension) when --output is not given.")
-@click.option("--output", "output_path", type=click.Path(), default=None,
+@click.option("--output", "output_path", type=click.Path(dir_okay=False), default=None,
               help="Write to this exact path instead of <output_dir>/LEDBlinky/lwax/<name>.lwax.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Write the file (default: dry-run preview).")
@@ -17708,7 +17708,7 @@ def _print_edit_table(plan: dict, title: str) -> None:
                    "manufacturer, rating, players). An empty cell leaves the field alone.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Execute the edit. Without this flag, dry-run only.")
-@click.option("--report", "report_path", default=None, type=click.Path(),
+@click.option("--report", "report_path", default=None, type=click.Path(dir_okay=False),
               help="Write a CSV preview to this path (game,field,before,after).")
 @click.option("--undo", "undo_manifest", default=None, type=click.Path(exists=True),
               help="Reverse the edit recorded in this manifest.")
@@ -18536,7 +18536,7 @@ def game_save_order_cmd(system, order_file, apply_changes, output_dir):
 @click.option("--show-unknown", is_flag=True,
               help="List .exe files we found but don't recognise — useful "
                    "for telling us what to add to the registry.")
-@click.option("--report", "report_csv", type=click.Path(), default=None,
+@click.option("--report", "report_csv", type=click.Path(dir_okay=False), default=None,
               help="Write a CSV report to this path.")
 def tools_audit_cmd(extra_paths, max_depth, show_unknown, report_csv):
     """Audit third-party arcade tools installed on this PC.

@@ -75,3 +75,48 @@ def test_report_humanizes_write_failure(tmp_path, config_home, monkeypatch, comm
     assert ("space" if when == "write" else "permission denied") in result.output
     assert "Traceback" not in result.output
     assert isinstance(result.exception, SystemExit)
+
+
+# Options whose value is a folder although the name doesn't say so.
+_FOLDER_OPTIONS = {("ledblinky lwax batch", "--output")}
+_FILE_WORDS = ("export", "report", "csv", "json", "output", "out", "log", "save", "html", "dest")
+
+
+def _file_output_options():
+    import click
+
+    from spindoctor.cli import cli
+
+    def walk(cmd, path):
+        if isinstance(cmd, click.Group):
+            for name, sub in cmd.commands.items():
+                yield from walk(sub, path + [name])
+        for param in cmd.params:
+            if isinstance(param, click.Option) and isinstance(param.type, click.Path):
+                long = max(param.opts, key=len)
+                if (param.type.file_okay and not param.type.exists and "dir" not in long
+                        and "folder" not in long and any(w in long for w in _FILE_WORDS)
+                        and (" ".join(path), long) not in _FOLDER_OPTIONS):
+                    yield " ".join(path), long, param.type.dir_okay
+
+    return list(walk(cli, []))
+
+
+def test_every_file_output_option_refuses_a_folder():
+    """A folder given for a report file got as far as open() and crashed with
+    a traceback; `stats-report --export` did so on a real cabinet."""
+    options = _file_output_options()
+    assert len(options) >= 15
+    accepting = ["{} {}".format(cmd, opt) for cmd, opt, dir_okay in options if dir_okay]
+    assert not accepting, "file options that accept a folder: " + ", ".join(accepting)
+
+
+def test_stats_report_export_to_a_folder_is_a_usage_error(tmp_path):
+    from click.testing import CliRunner
+
+    from spindoctor.cli import cli
+
+    result = CliRunner().invoke(cli, ["stats-report", "--export", str(tmp_path)])
+
+    assert result.exit_code == 2
+    assert "Traceback" not in result.output
