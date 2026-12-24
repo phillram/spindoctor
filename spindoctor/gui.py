@@ -7344,6 +7344,14 @@ class _SpinDoctorGUI:
             )
             return
         args = ["repath-system", system, "--rom-path", new_path]
+        # The Apply button writes only when Apply changes is on, like every
+        # other button; with it off it previews instead of changing the INIs.
+        if apply and not self._global_apply_var.get():
+            self._flash_status(
+                "Apply changes is off, so this only previews the new game paths. "
+                "Turn on Apply changes and click Apply again to write them."
+            )
+            apply = False
         if apply:
             args.append("--apply")
         self._run_cli("spindoctor", args)

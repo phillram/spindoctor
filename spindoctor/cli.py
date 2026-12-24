@@ -102,7 +102,17 @@ def _resolve_systems(config: Config, system: Optional[str], all_systems: bool) -
                 f"[dim]Skipping synthetic wheel(s): {', '.join(sorted(skipped))} "
                 f"— media is mirrored from source systems.[/dim]"
             )
-        return real
+        # One damaged database used to stop the whole run with a traceback.
+        from .database import unreadable_databases
+
+        broken = unreadable_databases(real, config.databases_dir)
+        for name, reason in broken.items():
+            err_console.print(
+                f"[yellow]Skipping {escape(name)}: its database can't be read. "
+                f"Restore it from a backup or fix it in HyperHQ.[/yellow]\n"
+                f"[dim]  {escape(reason)}[/dim]"
+            )
+        return [s for s in real if s not in broken]
     if system:
         if system in SYNTHETIC_SYSTEM_NAMES:
             err_console.print(
@@ -314,7 +324,21 @@ def _game_move_options(func):
 
 # ─── root command ─────────────────────────────────────────────────────────────
 
-@click.group()
+class _SpinDoctorGroup(click.Group):
+    """Turns a wheel database that can't be read into an error message, not a traceback."""
+
+    def invoke(self, ctx):
+        from .database import DatabaseParseError
+
+        try:
+            return super().invoke(ctx)
+        except DatabaseParseError as exc:
+            raise click.ClickException(
+                f"{exc}\nThis wheel's database can't be read. Restore it from a backup or fix it in HyperHQ."
+            ) from exc
+
+
+@click.group(cls=_SpinDoctorGroup)
 @click.version_option(__version__, prog_name=__app_name__)
 def cli():
     """SpinDoctor — Hyperspin arcade library manager.

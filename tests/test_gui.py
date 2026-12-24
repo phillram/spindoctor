@@ -5908,3 +5908,23 @@ def test_worker_callbacks_run_on_the_tk_thread_in_order():
     gui._SpinDoctorGUI._run_tk_calls(app)
     assert ran == [("worker", 1), ("worker", 2)]
     assert errors and "ZeroDivisionError" in errors[0]
+
+
+@pytest.mark.parametrize("apply_on, expect_apply", [(False, False), (True, True)])
+def test_repath_apply_button_follows_apply_changes(apply_on, expect_apply):
+    """Step 6's Apply button rewrote the INIs even with Apply changes off."""
+    from types import SimpleNamespace
+
+    from spindoctor import gui
+
+    sent, flashed = [], []
+    app = SimpleNamespace(
+        _repath_system_var=SimpleNamespace(get=lambda: "NES"),
+        _repath_path_var=SimpleNamespace(get=lambda: r"E:\Games\NES"),
+        _global_apply_var=SimpleNamespace(get=lambda: apply_on),
+        _flash_validation=flashed.append, _flash_status=flashed.append,
+        _run_cli=lambda binary, args: sent.append(args),
+    )
+    gui._SpinDoctorGUI._run_repath_system(app, apply=True)
+    assert sent == [["repath-system", "NES", "--rom-path", r"E:\Games\NES"] + (["--apply"] if expect_apply else [])]
+    assert bool(flashed) is not expect_apply
