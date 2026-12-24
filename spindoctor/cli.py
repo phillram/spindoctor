@@ -11482,7 +11482,11 @@ def doctor(apply_changes):
     from .health import Status, run_health_checks
 
     config = _cfg()
-    report = run_health_checks(config, fix=apply_changes)
+    console.print("[dim]Checking. A large library can take several minutes.[/dim]")
+    report = run_health_checks(
+        config, fix=apply_changes,
+        on_slow=lambda name: console.print(f"[dim]  still checking: {name}[/dim]"),
+    )
 
     icon_for = {
         Status.OK: "[green]✓[/green]",
