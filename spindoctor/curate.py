@@ -15,7 +15,8 @@ Selection rules (priority order):
      that any candidate matches. ``"World"`` and untagged ROMs are treated
      as wildcards when scoring against the preferences list.
   3. Within the preferred region, prefer the highest revision label
-     (``"Rev 2"`` > ``"Rev 1"`` > no revision). Pass ``prefer_revision_latest=False``
+     (``"Rev 2"`` > ``"Rev 1"`` > no revision), then the highest version
+     (``"v1.10"`` > ``"v1.2"`` > no version). Pass ``prefer_revision_latest=False``
      to invert this.
   4. Tiebreak by lexicographic filename for determinism.
 
@@ -26,6 +27,7 @@ each ``apply_curation`` writes a JSON manifest under
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -115,8 +117,18 @@ def _revision_rank(revision: Optional[str]) -> tuple[int, str]:
         return (0, rev.lower())
 
 
+def _version_rank(version: Optional[str]) -> tuple[int, ...]:
+    """Sortable key for ``(v1.1)`` tags — higher = newer, no version lowest.
+
+    Part by part, so ``1.10`` is newer than ``1.2``. Padded, so that it can be
+    negated for "latest first" and ``1`` equals ``1.0``.
+    """
+    parts = [int(n) for n in re.findall(r"\d+", version or "")]
+    return tuple((parts + [0] * 4)[:4]) if parts else (-1, 0, 0, 0)
+
+
 def _score(info: dict, preferences: list[str], prefer_revision_latest: bool) -> tuple:
-    """Lower score wins. Composite of region rank, revision rank, filename."""
+    """Lower score wins. Composite of region, revision and version rank, filename."""
     region = _region_rank(info.get("regions") or [], preferences)
     rev_rank = _revision_rank(info.get("revision"))
     # Invert revision rank when caller wants oldest first.
@@ -124,7 +136,10 @@ def _score(info: dict, preferences: list[str], prefer_revision_latest: bool) -> 
         rev_key = (-rev_rank[0], rev_rank[1])
     else:
         rev_key = (rev_rank[0], rev_rank[1])
-    return (region, rev_key, (info.get("base") or "").lower())
+    version = _version_rank(info.get("version"))
+    if prefer_revision_latest:
+        version = tuple(-n for n in version)
+    return (region, rev_key, version, (info.get("base") or "").lower())
 
 
 def _explain(info: dict, preferences: list[str]) -> str:
@@ -138,6 +153,8 @@ def _explain(info: dict, preferences: list[str]) -> str:
         parts.append("region=untagged")
     if rev:
         parts.append(f"rev={rev}")
+    if info.get("version"):
+        parts.append(f"v{info['version']}")
     rank = _region_rank(regions, preferences)
     if rank < len(preferences):
         parts.append(f"matches '{preferences[rank]}'")
