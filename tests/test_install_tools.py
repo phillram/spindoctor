@@ -152,6 +152,32 @@ def test_install_tools_add_to_system_errors_when_db_missing(cabinet):
     )
     assert result.exit_code != 0
     assert "not found" in result.output.lower() or "Database" in result.output
+    # ... and before writing anything.
+    assert not (cabinet["rl"] / "Modules" / "PCLauncher" / "Toolkit").exists()
+
+
+def test_install_tools_add_to_system_preview_writes_nothing(cabinet):
+    # Without --apply a wheel install only says what it would do.  Older
+    # versions wrote the .bat files anyway, leaving them in the wheel's folder
+    # with no wheel entry to run them (the GUI's Install into wheel button
+    # never passed --apply, so that was all it could do).
+    toolkit_dir = cabinet["hs"] / "Databases" / "Toolkit"
+    toolkit_dir.mkdir(parents=True)
+    db_path = toolkit_dir / "Toolkit.xml"
+    db_path.write_text('<?xml version="1.0" encoding="UTF-8"?>\n<menu></menu>\n', encoding="utf-8")
+    before = db_path.read_bytes()
+    rl = cabinet["rl"]
+
+    result = CliRunner().invoke(
+        cli, ["install-tools", "--tool", "restart-button-lights", "--add-to-system", "Toolkit"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0, result.output
+    assert "Nothing written" in result.output
+    assert "Restart Button Lights.bat" in result.output and "Toolkit.xml" in result.output
+    assert not (rl / "Modules" / "PCLauncher" / "Toolkit").exists()
+    assert not (rl / "Modules" / "PCLauncher" / "Toolkit.ini").exists()
+    assert db_path.read_bytes() == before
 
 
 def test_install_tools_add_to_system_respects_existing_emulators_ini_rom_path(cabinet):
