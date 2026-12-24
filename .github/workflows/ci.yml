@@ -183,8 +183,10 @@ jobs:
           SPINDOCTOR_BUILD_RUNTIME_HOOK: ${{ github.workspace }}\tests\harness\frozen_guard_hook.py
         run: |
           python -m pip install --upgrade pip setuptools wheel
+          pip install -e .[all]
           pip install -r build/requirements-build.txt
           python build/build_windows.py
+          ./dist/spindoctor-cli.exe --version
 
       - name: Check out the private cabinet
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
