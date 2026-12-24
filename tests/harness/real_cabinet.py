@@ -133,9 +133,15 @@ def materialize(dest: Path) -> RealCabinet:
     dest.mkdir(parents=True, exist_ok=True)
     for part in ("Arcade", "E"):
         shutil.copytree(src / part, dest / part)
-    for path in dest.rglob("*"):
-        if path.is_file():
-            relocate_file(path, dest)
+    listing = src / "RELOCATE.txt"
+    if listing.is_file():  # the files that hold cabinet paths, listed by the fixture builder
+        rels = [r for r in listing.read_text(encoding="utf-8").splitlines() if r.strip()]
+    else:
+        rels = [p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file()]
+    for rel in rels:
+        if (dest / rel).is_file():
+            relocate_file(dest / rel, dest)
+    _relocated_list(dest).write_text("\n".join(rels) + "\n", encoding="utf-8")
     cab = RealCabinet(root=dest)
     db = cab.hyperspin / "Databases" / cab.sample_system / (cab.sample_system + ".xml")
     match = re.search(r'<game name="([^"]+)"', db.read_text(encoding="utf-8", errors="replace")) if db.is_file() else None
@@ -151,6 +157,11 @@ def materialize(dest: Path) -> RealCabinet:
     for sub in ("Output", "Backups", "Staging", "Temp"):
         (dest / sub).mkdir(exist_ok=True)
     return cab
+
+
+def _relocated_list(root: Path) -> Path:
+    """Beside the cabinet copy (never inside it): which files hold its absolute paths."""
+    return root.parent / (root.name + ".relocated.txt")
 
 
 def write_config(cab: RealCabinet) -> None:
@@ -246,7 +257,12 @@ class RevertingSandbox(Sandbox):
         home = work / "home"
         shutil.copytree(self.template_root, root)
         shutil.copytree(self.template_home, home, ignore=shutil.ignore_patterns(self.template_root.name))
-        for path in list(root.rglob("*")) + list(home.rglob("*.json")):
+        listing = _relocated_list(self.template_root)
+        if listing.is_file():
+            paths = [root / r for r in listing.read_text(encoding="utf-8").splitlines() if r.strip()]
+        else:
+            paths = list(root.rglob("*"))
+        for path in paths + list(home.rglob("*.json")):
             if path.is_file():
                 self._relocate_one(path, root)
         return {"work": work, "root": root, "home": home,

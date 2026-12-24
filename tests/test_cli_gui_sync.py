@@ -150,3 +150,20 @@ def test_gui_imports_no_backend_work():
     problems = _shrinking("IMPORT_GAPS", IMPORT_GAPS, unexpected,
                           "gui.py imports backend code (run a CLI command instead):")
     assert not problems, "\n".join(problems)
+
+
+def test_baselines_hold_no_user_names():
+    """Tracebacks once put C:\\Users\\<name>\\... into the public baseline."""
+    import re
+
+    from tests.harness import real_cabinet
+
+    paths = [Path(__file__).resolve().parent / "gui_baseline.json"]
+    private = real_cabinet.baseline_path()
+    if private is not None and private.is_file():
+        paths.append(private)
+    pattern = re.compile(r"[A-Za-z]:(?:\\\\|\\|/)+(?:Users|home)(?:\\\\|\\|/)+(?!<USER>|cabinet\b|Public\b)[^\\/\"'\s<>]+",
+                         re.I)
+    leaks = ["{}: {}".format(p.name, m.group(0)[:40]) for p in paths
+             for m in pattern.finditer(p.read_text(encoding="utf-8"))]
+    assert not leaks, "user profile paths in a baseline:\n" + "\n".join(leaks[:10])

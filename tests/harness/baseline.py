@@ -20,6 +20,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -79,6 +80,12 @@ class _Normaliser:
             for variant in {raw, raw.replace("\\", "/"), raw.replace("\\", "\\\\")}:
                 text = text.replace(variant, token)
         text = re.sub(r"tmp[a-z0-9_]{6,}", "<TMP>", text)
+        # Python's own files (tracebacks) and any user profile: never a user name in a baseline.
+        for prefix in {sys.base_prefix, sys.prefix, sys.exec_prefix}:
+            for variant in {prefix, prefix.replace("\\", "/"), prefix.replace("\\", "\\\\")}:
+                text = text.replace(variant, "<PYTHON>")
+        text = re.sub(r"([A-Za-z]:(?:\\\\|\\|/)+(?:Users|home)(?:\\\\|\\|/)+)[^\\/\"'\s<>]+",
+                      r"\1<USER>", text, flags=re.I)
         # One spelling of a path on every platform: forward slashes after a placeholder.
         text = re.sub(r"(<(?:CAB|HOME|CAPTURE|SANDBOX|TEMP)>)([^\s\"']*)",
                       lambda m: m.group(1) + m.group(2).replace("\\\\", "/").replace("\\", "/"), text)
@@ -112,6 +119,20 @@ def _point_config_at(folder: Path):
 # Where a preview (Apply changes off) may write: its own reports and SpinDoctor's
 # settings folder. Anything else it changes is a preview that isn't one.
 _PREVIEW_MAY_WRITE = ("Output/", "Staging/", "Temp/", "Backups/", "~/")
+
+
+def _summarise_changes(changes: List[str], limit: int = 40) -> List[str]:
+    """Long change lists become per-folder counts, so a command that writes
+    thousands of files keeps the baseline readable (and still pinned)."""
+    if len(changes) <= limit:
+        return changes
+    counts: Dict[str, int] = {}
+    for line in changes:
+        kind, path = line.split(" ", 1)
+        folder = "/".join(path.split("/")[:4])
+        key = "{} {}/".format(kind, folder)
+        counts[key] = counts.get(key, 0) + 1
+    return ["{} ({} files)".format(k, n) for k, n in sorted(counts.items())]
 
 
 def collect(work: Optional[Path] = None, presets: bool = True, progress=None, real: bool = False) -> dict:
@@ -202,8 +223,9 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
             line = run_line(run)
             entry = {"run": line, "exit": run.exit_code}
             if real:
-                entry["changes"] = [normalise_change(k, r) for k, r in getattr(run, "changes", [])
-                                    if not r.startswith("~/.spindoctor/logs")]
+                changes = [normalise_change(k, r) for k, r in getattr(run, "changes", [])
+                           if not r.startswith("~/.spindoctor/logs")]
+                entry["changes"] = _summarise_changes(changes)
             if run.crashed or run.exit_code != 0:
                 tail = norm(run.output.replace(str(run.workdir / template.root.name), str(template.root))
                             .replace(str(run.workdir / "home"), str(tpl_home)))
