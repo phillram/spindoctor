@@ -123,7 +123,11 @@ _PREVIEW_MAY_WRITE = ("Output/", "Staging/", "Temp/", "Backups/", "~/")
 
 def _summarise_changes(changes: List[str], limit: int = 40) -> List[str]:
     """Long change lists become per-folder counts, so a command that writes
-    thousands of files keeps the baseline readable (and still pinned)."""
+    thousands of files keeps the baseline readable (and still pinned).
+
+    Names that differ only by timestamp are already the same line here; count
+    them once, or the total depends on how many seconds the command took."""
+    changes = sorted(set(changes))
     if len(changes) <= limit:
         return changes
     counts: Dict[str, int] = {}
