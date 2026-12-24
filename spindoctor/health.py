@@ -9465,13 +9465,14 @@ def check_orphan_media(config: Config) -> Check:
         return Check(name="Orphan media", status=Status.INFO,
                      detail="hyperspin_dir not configured; skipping")
 
-    from .orphan_media import find_orphan_media
+    from .orphan_media import MediaUse, find_orphan_media
 
+    use = MediaUse(config)
     total = 0
     systems_hit = 0
     for system in get_systems(config):
         try:
-            n = len(find_orphan_media(system, config).orphans)
+            n = len(find_orphan_media(system, config, use).orphans)
         except Exception:  # noqa: BLE001 — a bad DB is check_databases' problem
             continue
         if n:

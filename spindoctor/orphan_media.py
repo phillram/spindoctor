@@ -6,16 +6,23 @@ module checks the *reverse* direction: every file under
 ``Media/<system>/...`` should correspond to a game that's still in the
 database or ROM directory. Anything else is an orphan — a leftover
 wheel, snap, video, or theme from a game that's been removed.
+
+Deleting orphans can't be undone, so a file also counts as used when its game
+is only hidden (its entry commented out), when it belongs to the parent of a
+listed clone (HyperSpin can show the parent's video and theme), or when another
+wheel plays its videos from this folder.
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Optional
 
-from .audit import scan_roms
-from .config import Config
+from .audit import RomPathIndex, find_system_roms, scan_roms
+from .config import Config, get_systems
 from .database import load_database
+from .medialink import _read_hs_video_dir
 from ._utils import win_safe_stem
 
 
@@ -53,30 +60,68 @@ class OrphanReport:
     by_type: dict[str, int] = field(default_factory=dict)
 
 
-def find_orphan_media(system_name: str, config: Config) -> OrphanReport:
+class MediaUse:
+    """What several systems share: ROM folder listings, and which wheels play
+    their videos from another wheel's folder. Build one per run."""
+
+    def __init__(self, config: Config) -> None:
+        self.config = config
+        self.rom_index = RomPathIndex(config)
+        self._video_users: Optional[dict[str, list[str]]] = None
+
+    def video_users(self, folder: Path) -> list[str]:
+        """The wheels whose HyperSpin settings name *folder* for their videos."""
+        if self._video_users is None:
+            self._video_users = {}
+            settings = Path(self.config.hyperspin_dir) / "Settings"
+            for system in get_systems(self.config):
+                videos = _read_hs_video_dir(settings, system)
+                if videos is not None:
+                    self._video_users.setdefault(_folder_key(videos), []).append(system)
+        return self._video_users.get(_folder_key(folder), [])
+
+
+def _folder_key(folder: Path) -> str:
+    return os.path.normcase(os.path.abspath(folder))
+
+
+def _wheel_names(system_name: str, config: Config) -> set[str]:
+    """The games of a wheel's list, the hidden ones and clones' parents included."""
+    db = load_database(system_name, config.databases_dir)
+    games = db.games()
+    parents = {(game.cloneof or "").strip() for game in games.values()}
+    return {*games, *db.commented_out_names(), *(parents - {""})}
+
+
+def find_orphan_media(system_name: str, config: Config, use: Optional[MediaUse] = None) -> OrphanReport:
     """Walk media folders and flag any file whose stem isn't a known game.
 
-    Known games = (DB entries) ∪ (ROM stems). A file is an orphan when
-    its stem matches neither set.
+    Known games = the wheel's list (:func:`_wheel_names`) and its ROMs, in
+    ``roms_dir`` or where RocketLauncher looks for them. Multi-system callers
+    pass one *use*.
     """
     report = OrphanReport(system=system_name)
     media_root = config.media_dir / system_name
     if not media_root.exists():
         return report
 
-    db = load_database(system_name, config.databases_dir)
-    known: set[str] = set(db.games().keys())
-    known.update(scan_roms(system_name, Path(config.roms_dir)).keys())
+    use = use or MediaUse(config)
+    known = _wheel_names(system_name, config)
+    known.update(scan_roms(system_name, Path(config.roms_dir)))
+    known.update(find_system_roms(system_name, config, known, use.rom_index).roms)
     known = {win_safe_stem(name).casefold() for name in known}
 
     for subdir, exts in _MEDIA_SUBDIRS:
         d = media_root / subdir
         if not d.exists() or not d.is_dir():
             continue
+        borrowed: set[str] = set()
+        for wheel in use.video_users(d) if subdir == "Video" else ():
+            borrowed.update(win_safe_stem(name).casefold() for name in _wheel_names(wheel, config))
         for f in d.iterdir():
             if not f.is_file() or f.suffix.lower() not in exts:
                 continue
-            if (f.stem.casefold() in known
+            if (f.stem.casefold() in known or f.stem.casefold() in borrowed
                     or (subdir == "Themes" and f.stem.casefold() == "default")
                     or (subdir == "Sound" and f.stem.casefold() == "wheel click")):
                 continue
