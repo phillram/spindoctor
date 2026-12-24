@@ -1062,6 +1062,8 @@ def check_pc_launchability(config: Config) -> Check:
     layer that actually produces "Cannot find this Application" — and, per PC
     system, checks that every game in the database has an INI whose
     ``Application=`` path still exists on disk (the stale-drive-letter bug).
+    PCLauncher also reads a game's ``[<game>]`` section from the wheel's shared
+    ``PCLauncher/<System>.ini``, which is how the Toolkit wheel is set up.
 
     Diagnosis only: the fixes (`add-pc-system` / `pc-rename`) rewrite RL config
     and per-game INIs, which is too broad to fold into a blanket ``doctor --fix``
@@ -1082,6 +1084,8 @@ def check_pc_launchability(config: Config) -> Check:
     )
 
     rl_dir = Path(config.rocketlauncher_dir)
+    look = _RomLookup(rl_dir)
+    module = look.modules_dir() / "PCLauncher" / "PCLauncher.ahk"
     mm_path = Path(config.hyperspin_dir) / "Databases" / "Main Menu" / "Main Menu.xml"
     pc_systems = [
         w for w in _main_menu_wheels(mm_path)
@@ -1104,24 +1108,42 @@ def check_pc_launchability(config: Config) -> Check:
             parent.children.append(node)
             continue
 
-        ini_dir = rl_dir / "Modules" / "PCLauncher" / system
+        ini_dir = module.parent / system
+        shared_ini = module.parent / f"{system}.ini"
         missing_ini: list[str] = []
         stale_app: list[str] = []
+        stale_shared: list[str] = []
         for name in games:
             ini = ini_dir / f"{_win_safe_stem(name)}.ini"
-            if not ini.exists():
-                missing_ini.append(name)
-                continue
-            app = read_pclauncher_ini_application_path(ini, section_name=name)
-            if _pc_app_exists(app) is False:
+            own = ini.exists()
+            if own and _pc_app_exists(read_pclauncher_ini_application_path(ini, section_name=name)) is False:
                 stale_app.append(name)
+            if own:
+                continue
+            setting = {key: look.module_setting(module, system, name, [name], key)[0]
+                       for key in ("Application", "SteamID", "OriginGame")}
+            app = setting["Application"].strip('"').strip()
+            if not any(setting.values()):
+                missing_ini.append(name)
+            elif app and "://" not in app:
+                program = _resolve_rom_path(app, rl_dir)  # relative to the RocketLauncher folder
+                if program is not None and not program.exists():
+                    stale_shared.append(name)
 
         total = len(games)
         if missing_ini:
             node.children.append(Check(
                 name="per-game INIs", status=Status.FAIL,
                 detail=f"{len(missing_ini)}/{total} games have no PCLauncher INI (e.g. {missing_ini[0]})",
-                fix=f'spindoctor add-pc-system "{system}" --apply',
+                fix=(f"Add a section named after each game, with Application=, to {shared_ini}"
+                     if shared_ini.is_file() else f'spindoctor add-pc-system "{system}" --apply'),
+            ))
+        if stale_shared:
+            node.children.append(Check(
+                name="Application paths", status=Status.FAIL,
+                detail=(f"{len(stale_shared)}/{total} games' Application path is missing on disk "
+                        f"(e.g. {stale_shared[0]})"),
+                fix=f"Correct Application= in each game's section of {shared_ini}",
             ))
         if stale_app:
             node.children.append(Check(
