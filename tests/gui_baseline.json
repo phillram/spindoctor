@@ -4385,6 +4385,10 @@
    "exit": 1,
    "run": "spindoctor backup restore --backup <NEWEST:root:Staging/spindoctor-backup-*> --apply"
   },
+  "backup restore --backup <PATH> --overwrite --apply": {
+   "exit": 0,
+   "run": "spindoctor backup restore --backup <NEWEST:root:Staging/spindoctor-backup-*> --overwrite --apply"
+  },
   "batch-edit --system <SYSTEM> --filter \"name=*<QUERY>*\" --set genre=<GENRE> --apply": {
    "exit": 0,
    "run": "spindoctor batch-edit --system \"Nintendo Entertainment System\" --filter name=*Orbit* --set genre=Action --apply"

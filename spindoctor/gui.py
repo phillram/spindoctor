@@ -1229,6 +1229,7 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "backup info --backup <PATH>",
     "backup list --target <PATH>",
     "backup restore --backup <PATH> --apply",
+    "backup restore --backup <PATH> --overwrite --apply",
     "diff <BACKUP_FOLDER>",
     "diff <BACKUP_FOLDER> --component databases",
     "diff <BACKUP_FOLDER> --component media",
