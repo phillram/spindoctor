@@ -446,7 +446,8 @@ def test_what_the_text_edit_cant_follow_still_saves_through_the_tree(tmp_path, c
     _edit(path, **{"Aliens TC": change}).save(backup=False)
 
     data = path.read_bytes()
-    assert b"\r\n" not in data  # the tree's own layout, as before
+    # The tree rewrites the layout, but keeps the file's CRLF line endings.
+    assert data.count(b"\n") == data.count(b"\r\n")
     game = _games(path)["Aliens TC"]
     for field_name, value in change.items():
         assert getattr(game, field_name) == value

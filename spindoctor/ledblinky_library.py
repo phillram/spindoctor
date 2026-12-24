@@ -36,7 +36,6 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 from .config import CONFIG_DIR, Config
-from ._utils import atomic_write_bytes
 from .backup import find_sidecars
 from ._text import read_windows_text, read_windows_text_with_encoding, write_windows_text
 from .ledblinky import (
@@ -75,12 +74,13 @@ def read_raw(path: Path) -> str:
 
 
 def write_raw(path: Path, text: str) -> None:
-    """Write *text* exactly (no newline translation) through a temp file + rename."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists() and path.read_bytes().startswith((b"\xff\xfe", b"\xfe\xff")):
-        write_windows_text(path, text)
-        return
-    atomic_write_bytes(path, text.encode("utf-8", errors="surrogateescape"))
+    """Write *text* through a temp file + rename, in the existing file's
+    encoding, BOM and (uniform) line endings; a new file is UTF-8.
+
+    It used to write UTF-8 whatever the file was, so an ANSI Colors.ini with
+    accented names came back re-encoded, and inserted sections could leave
+    LF lines in a CRLF file."""
+    write_windows_text(path, text)
 
 
 def _ends_blank(tail: str) -> bool:

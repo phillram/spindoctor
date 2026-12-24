@@ -17,6 +17,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **Rewriting a HyperSpin database keeps its line endings and BOM.** When a change needed the whole file rewritten (`update-db` removing games, `rename`, `clone`), the database came back with Unix (LF) line endings, where the cabinet's are Windows (CRLF), and lost a UTF-8 BOM if it had one.
+- **LEDBlinky's `Colors.ini` and `Controls.ini` keep their line endings and encoding.** `ledblinky setup`, `generate`, `fill-defaults`, `colors sync-players` and `admin-buttons set` added lines with Unix line endings to Windows files, leaving a mix, and `setup` and `generate` saved an ANSI file as UTF-8, which garbles accented names.
 - **Changing a color's value rewrote every button that uses it.** `ledblinky colors edit Red --hex FF0000` (and **Update and rename** in the GUI) treated a recolor as renaming Red to Red, so it backed up and rewrote `Colors.ini` and `LEDBlinkyControls.xml` (thousands of lines on the cabinet) when only `Color-RGB.ini` changes. A recolor now writes `Color-RGB.ini` alone.
 - **`add-system` found no ROMs on a wheel of `.rar` files.** Building the games database (step 4) and `ledblinky generate --all-roms` used SpinDoctor's own extension list for the system instead of RocketLauncher's `Rom_Path` and `Rom_Extension`, so the cabinet's NES wheel (`.rar` ROMs) was "empty" while `audit` and `update-db` listed 935 games. Both now look where RocketLauncher looks.
 - **The GUI's Install into wheel button installs again when Apply changes is on.** It never passed `--apply`, so it could only preview: the wheel entry, the PCLauncher section and the wheel art were never added. It now follows Apply changes like the uninstall button.
