@@ -186,6 +186,7 @@ def _auto_export_audit(
     explicit_path: Optional[Path] = None,
     auto: bool = True,
     borrow_log: Optional[dict] = None,
+    results: Optional[list] = None,
 ) -> None:
     """Write an audit CSV to an explicit path and/or the auto_audit_export_dir.
 
@@ -211,6 +212,9 @@ def _auto_export_audit(
 
     ``auto=False`` skips the auto_audit_export_dir copy (``fetch-media``'s
     dry run, which writes nothing else); ``explicit_path`` is still written.
+
+    ``results`` are the audits of ``systems`` when the caller has just made them;
+    without it they are audited here.
     """
     paths_to_write: list[Path] = []
     if explicit_path is not None:
@@ -224,7 +228,8 @@ def _auto_export_audit(
     from .audit import RomPathIndex, audit_system
 
     rom_index = RomPathIndex(config)
-    results = [audit_system(s, config, check_media_flag=True, rom_index=rom_index) for s in systems]
+    if results is None:
+        results = [audit_system(s, config, check_media_flag=True, rom_index=rom_index) for s in systems]
     if game_filter:
         for result in results:
             result.entries = [
@@ -1137,7 +1142,7 @@ def audit(system, all_systems, no_media, no_fuzzy, detailed, report, show_matche
         _write_audit_csv(all_results, Path(report))
         console.print(f"\n[green]Report saved:[/green] {report}")
     else:
-        _auto_export_audit(config, systems)
+        _auto_export_audit(config, systems, results=all_results)
 
 
 def _print_audit_result(result: SystemAuditResult, show_matched: bool,
@@ -1164,7 +1169,8 @@ def _print_audit_result(result: SystemAuditResult, show_matched: bool,
     grid.add_row("[blue]Fuzzy matches (ROM↔DB variants):[/blue]", str(len(result.fuzzy_matches)))
     grid.add_row("[red]DB entries with no ROM:[/red]", str(result.db_entries_no_rom))
     grid.add_row("[magenta]Incomplete metadata:[/magenta]", str(len(result.missing_metadata_entries)))
-    grid.add_row("[magenta]Missing media:[/magenta]", str(len(result.missing_media_entries)))
+    grid.add_row("[magenta]Missing media:[/magenta]",
+                 str(len(result.missing_media_entries)) if result.media_checked else "not checked")
     grid.add_row("[dim]Ignored:[/dim]", str(result.ignored_count))
 
     # MAME -listxml enrichment, if available
@@ -1254,7 +1260,7 @@ def _write_audit_csv(
     before_log: Optional[dict] = None,
     borrow_log: Optional[dict] = None,
 ) -> None:
-    """Write the audit CSV.
+    """Write the audit CSV. The media columns stay empty when media weren't checked.
 
     When ``download_log`` is provided (``game_name → {slot → status_str}``),
     extra ``{slot}_result`` columns are appended showing what fetch-media did
@@ -1299,8 +1305,8 @@ def _write_audit_csv(
                     fm_info[0],
                     fm_info[1],
                     ";".join(entry.missing_metadata),
-                    ";".join(entry.media.missing()),
-                ] + [str(getattr(entry.media, t, False)) for t in MEDIA_TYPES]
+                    ";".join(entry.media.missing()) if result.media_checked else "",
+                ] + [str(getattr(entry.media, t, False)) if result.media_checked else "" for t in MEDIA_TYPES]
                 if download_log is not None:
                     game_log = download_log.get(entry.rom_name, {})
                     row += [game_log.get(t, "") for t in MEDIA_TYPES]
@@ -12556,7 +12562,7 @@ def report(system, all_systems, fmt, output, no_media, no_fuzzy):
                 str(r.roms_in_db), str(len(r.fuzzy_matches)),
                 str(r.roms_not_in_db), str(r.db_entries_no_rom),
                 str(len(r.missing_metadata_entries)),
-                str(len(r.missing_media_entries)),
+                str(len(r.missing_media_entries)) if r.media_checked else "—",
                 str(r.ignored_count),
             )
         console.print(tbl)
