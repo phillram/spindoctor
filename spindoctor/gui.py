@@ -987,7 +987,6 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "inspect --system <SYSTEM> --all",
     "inspect --system <SYSTEM> --all --format csv",
     "inspect --system <SYSTEM> --game <ROM>",
-    "lint",
     "verify --system <SYSTEM> --dat <DAT_PATH>",
     "verify --system <SYSTEM> --dat <DAT_PATH> --show-good",
     # ── Curate & Cleanup ──────────────────────────────────────────────────────
@@ -2339,7 +2338,7 @@ class _SpinDoctorGUI:
             doctor, height=14, wrap="word", font="TkFixedFont",
         )
         doctor_txt.pack(fill="both", expand=True, pady=(0, 4))
-        doctor_txt.insert("end", "Running doctor\n")
+        doctor_txt.insert("end", "Checking. A large library can take several minutes.\n")
         doctor_txt.configure(state="disabled")
 
         # ── nav-button factory (rebuilt on each step transition) ─────────────
@@ -2377,14 +2376,17 @@ class _SpinDoctorGUI:
             self._startup_health_checks()
             if not skip:
                 self._set_status(
-                    "Setup saved. Try Audit → Run doctor next."
+                    "Setup saved. Try Diagnostics → Run health check next."
                 )
 
         def _run_doctor_async() -> None:
             from . import health
             try:
                 cfg2 = load_config()
-                report = health.run_health_checks(cfg2, fix=False)
+                report = health.run_health_checks(
+                    cfg2, fix=False,
+                    on_slow=lambda name: self.root.after(0, _doctor_slow, name),
+                )
             except Exception as exc:  # noqa: BLE001
                 self.root.after(
                     0, _doctor_done,
@@ -2410,6 +2412,15 @@ class _SpinDoctorGUI:
                     )
             text = "\n".join(lines) + "\n"
             self.root.after(0, _doctor_done, text, report.overall())
+
+        def _doctor_slow(name: str) -> None:
+            try:
+                doctor_txt.configure(state="normal")
+                doctor_txt.insert("end", f"  still checking: {name}\n")
+                doctor_txt.see("end")
+                doctor_txt.configure(state="disabled")
+            except Exception:  # noqa: BLE001 — the wizard was closed meanwhile
+                pass
 
         def _doctor_done(text: str, _overall) -> None:
             # The wizard may have been closed while the check ran.
@@ -6119,10 +6130,10 @@ class _SpinDoctorGUI:
             ("Find orphan media",          ["find-orphan-media", "--all"]),
             ("Check disc-set consistency", ["check-discs", "--all"]),
             ("Check archive extensions",   ["check-archive-ext", "--all"]),
-            ("Lint config + databases",    ["lint"]),
             ("Generate report",            ["report", "--all"]),
             ("Preview HyperSpin XML",      lambda: self._run_preview(_scan_done)),
-            ("Stats — playtime overview",  ["stats"]),
+            ("Coverage by system",         ["stats"]),
+            ("Playtime overview",          ["stats-report"]),
         ]
         scan_grid = self.ttk.Frame(scans_lf)
         scan_grid.pack(anchor="w", padx=6, pady=(0, 6))
@@ -10955,15 +10966,14 @@ class _SpinDoctorGUI:
         # sub-databases under Databases/<sys>/{Genre,Year,...}) so
         # HyperSpin can show "Sort by …", (b) for systems that need
         # per-game folders (PS3, multi-disc PS2/Saturn/Dreamcast) plans
-        # ROM restructuring with an undo manifest. Restructure honours
-        # the tab-level Apply checkbox.
+        # ROM restructuring with an undo manifest. Both wait for Apply changes.
         org_frame = self.ttk.LabelFrame(
             frame, text="Organize a system",
         )
         org_frame.pack(fill="x", pady=(4, 4))
         self._help_text(
             org_frame,
-            text="Sort wheels group games by genre, year, letter or manufacturer without moving ROMs. Optional Restructure moves games into folders and creates an undo manifest; turn on Apply changes to run it.",
+            text="Sort wheels group games by genre, year, letter or manufacturer without moving ROMs. Optional Restructure moves games into folders and creates an undo manifest. With Apply changes off, both only show what they would do.",
         ).pack(fill="x", padx=6, pady=(2, 4))
 
         org_row = self.ttk.Frame(org_frame)
@@ -11375,12 +11385,10 @@ class _SpinDoctorGUI:
             args.append("--overwrite-sort")
         if self._organize_restructure_var.get():
             args.append("--restructure")
-            # Restructure honours the same Apply checkbox as add-system /
-            # rename / clone above so users don't accidentally move ROMs
-            # while learning the tool. Sort-wheel writes are XML-only and
-            # always live (no apply flag exists for them).
-            if self._global_apply_var.get():
-                args.append("--apply")
+        # Sort wheels wait for Apply changes too: they used to be written with
+        # it off, under a banner saying that nothing was written.
+        if self._global_apply_var.get():
+            args.append("--apply")
         self._run_cli("spindoctor", args)
 
     def _run_organize_undo(self) -> None:
@@ -11929,7 +11937,7 @@ class _SpinDoctorGUI:
         self._fd_admin_color_combo.grid(row=0, column=2, sticky="w", padx=(4, 0))
         self.ttk.Label(
             _fd_admin_inner,
-            text="  (0 = disabled, uses next player slot P{players+1})",
+            text="  (0 = none; they go on the player after the last one)",
             foreground=_FG_DIM,
         ).grid(row=0, column=3, sticky="w", padx=(4, 0))
 
@@ -12798,28 +12806,35 @@ class _SpinDoctorGUI:
             args.append("--verbose")
         self._run_cli("spindoctor", args)
 
+    def _led_whole_number(self, var, label: str, blank: int, low: int, high: int):
+        """The number typed in *var* (*blank* when empty), or None after telling
+        the user it can't be used: running with another number would change
+        thousands of entries in a way they didn't ask for."""
+        raw = var.get().strip()
+        try:
+            value = int(raw) if raw else blank
+        except ValueError:
+            value = low - 1
+        if low <= value <= high:
+            return value
+        self._flash_validation(f"{label} must be a whole number from {low} to {high}; got {raw!r}.")
+        return None
+
     def _run_fill_defaults(self) -> None:
         """Run ``ledblinky fill-defaults`` to add default entries for unmapped ROMs."""
         args = ["ledblinky", "fill-defaults"]
         color = self._fd_color_var.get().strip()
         if color and color != "White":
             args += ["--color", color]
-        try:
-            n = int(self._fd_buttons_var.get())
-        except ValueError:
-            n = 6
+        n = self._led_whole_number(self._fd_buttons_var, "Buttons per player", 6, 1, 8)
+        players = self._led_whole_number(self._fd_players_var, "Players", 1, 1, 4)
+        admin_n = self._led_whole_number(self._fd_admin_buttons_var, "Admin buttons", 0, 0, 12)
+        if n is None or players is None or admin_n is None:
+            return
         if n != 6:
             args += ["--buttons", str(n)]
-        try:
-            players = int(self._fd_players_var.get())
-        except ValueError:
-            players = 1
         if players != 1:
             args += ["--players", str(players)]
-        try:
-            admin_n = int(self._fd_admin_buttons_var.get())
-        except ValueError:
-            admin_n = 0
         if admin_n > 0:
             args += ["--admin-buttons", str(admin_n)]
             admin_color = self._fd_admin_color_var.get().strip()
@@ -12858,9 +12873,12 @@ class _SpinDoctorGUI:
         if seed_raw:
             try:
                 int(seed_raw)
-                args += ["--seed", seed_raw]
             except ValueError:
-                pass  # ignore non-integer seed input
+                self._flash_validation(
+                    f"Seed must be a whole number, or blank for a new shuffle; got {seed_raw!r}."
+                )
+                return
+            args += ["--seed", seed_raw]
         if self._global_apply_var.get():
             args.append("--apply")
         if self._global_verbose_var.get():
@@ -14226,39 +14244,71 @@ class _SpinDoctorGUI:
             self.tk,
         )
 
-        # ── Install .bat helpers (optional) ──────────────────────────────────
-        helpers_lf = self.ttk.LabelFrame(frame, text="Install .bat helpers (optional)")
+        # ── Cabinet tools for HyperSpin (optional) ───────────────────────────
+        helpers_lf = self.ttk.LabelFrame(frame, text="Cabinet tools for HyperSpin (optional)")
         helpers_lf.pack(fill="x", pady=(0, 8))
 
         self._help_text(
             helpers_lf,
-            text="Tick the helpers you want, then install them for HyperHQ Tools or into an existing maintenance wheel. Helpers you leave unticked are not touched; Uninstall from wheel removes only the ticked ones.",
+            text="SpinDoctor tools for the cabinet: entries on a wheel such as Toolkit, and helpers that run beside HyperSpin. Tick the ones you want, then use the buttons under that list; tools you leave unticked are never touched. With Apply changes off, the wheel and startup buttons only show what they would change.",
         ).pack(fill="x", padx=6, pady=(4, 6))
 
-        from .toolkit_helpers import HELPERS as _TOOL_HELPERS
+        from .toolkit_helpers import STARTUP_HELPERS, WHEEL_HELPERS
 
-        pick_frame = self.ttk.Frame(helpers_lf)
-        pick_frame.pack(fill="x", padx=6, pady=(0, 6))
         self._tools_pick_vars = {}
-        for i, helper in enumerate(_TOOL_HELPERS):
-            var = self.tk.BooleanVar(value=False)
-            self._tools_pick_vars[helper.key] = var
-            box = self.ttk.Checkbutton(pick_frame, text=helper.name, variable=var)
-            box.grid(row=i // 2, column=i % 2, sticky="w", padx=(0, 24), pady=1)
-            _attach_tooltip(box, helper.summary[:1].upper() + helper.summary[1:] + ".", self.tk)
+        self._tools_status_labels = {}
 
-        # HyperHQ → Tools install (default)
-        hhq_frame = self.ttk.LabelFrame(
-            helpers_lf, text="Install for HyperHQ → Tools menu",
+        # Wheel entries (e.g. the user's 'Toolkit' wheel)
+        wheel_frame = self.ttk.LabelFrame(helpers_lf, text="Wheel entries")
+        wheel_frame.pack(fill="x", padx=6, pady=(2, 8))
+
+        sys_row = self.ttk.Frame(wheel_frame)
+        sys_row.pack(fill="x", padx=6, pady=(4, 2))
+        self.ttk.Label(sys_row, text="Wheel").pack(side="left")
+        self._tools_wheel_var = self.tk.StringVar(value="Toolkit")
+        self._tools_wheel_combo = self.ttk.Combobox(
+            sys_row, textvariable=self._tools_wheel_var,
+            state="readonly", width=30,
         )
+        self._tools_wheel_combo.pack(side="left", padx=6)
+        self._responsive_label(
+            sys_row,
+            text="Each tool you install becomes an entry on this wheel, which RocketLauncher's PCLauncher runs.",
+        ).pack(side="left", fill="x", expand=True, padx=(6, 0))
+        self._help_text(
+            wheel_frame,
+            text="The wheel must already exist and use PCLauncher, as a Toolkit wheel does. Its other entries stay as they are.",
+        ).pack(fill="x", padx=6, pady=(0, 2))
+
+        self._build_tool_checklist(wheel_frame, WHEEL_HELPERS)
+
+        wheel_btns = self.ttk.Frame(wheel_frame)
+        wheel_btns.pack(fill="x", padx=6, pady=(2, 6))
+        self._tools_wheel_install_btn = self.ttk.Button(
+            wheel_btns, text="Install into wheel",
+            command=self._run_install_tools_into_wheel,
+        )
+        self._tools_wheel_install_btn.pack(side="left")
+        self._tools_wheel_uninstall_btn = self.ttk.Button(
+            wheel_btns, text="Uninstall from wheel",
+            command=self._run_uninstall_tools_from_wheel,
+        )
+        self._tools_wheel_uninstall_btn.pack(side="left", padx=6)
+        self.ttk.Button(
+            wheel_btns, text="Check status", command=self._refresh_tool_status,
+        ).pack(side="left")
+
+        # HyperHQ → Tools menu, instead of a wheel
+        hhq_frame = self.ttk.LabelFrame(wheel_frame, text="Or for HyperHQ's Tools menu")
         hhq_frame.pack(fill="x", padx=6, pady=(2, 8))
         self._help_text(
             hhq_frame,
-            text="Blank output directory uses <rocketlauncher_dir>/Modules/HyperLaunch/Tools/spindoctor. To use HyperSpin's Tools menu, register the generated shortcuts in HyperHQ > Tools. Idle Tour and HyperSpin Watchdog start with HyperSpin instead: with Apply ticked they are added to HyperSpin's Startup Script.",
+            text="Writes the tools ticked above as .bat files to this folder straight away, for you to add in HyperHQ > Tools; no wheel is changed. Blank uses <rocketlauncher_dir>/Modules/HyperLaunch/Tools/spindoctor.",
         ).pack(fill="x", padx=6, pady=(2, 4))
 
         out_row = self.ttk.Frame(hhq_frame)
         out_row.pack(fill="x", padx=6, pady=2)
+        self.ttk.Label(out_row, text="Folder").pack(side="left", padx=(0, 6))
         self._tools_outdir_var = self.tk.StringVar()
         self.ttk.Entry(
             out_row, textvariable=self._tools_outdir_var,
@@ -14270,40 +14320,44 @@ class _SpinDoctorGUI:
             ),
         ).pack(side="left")
         self.ttk.Button(
-            hhq_frame, text="Install Tools-menu helpers",
+            hhq_frame, text="Install for the Tools menu",
             command=self._run_install_tools,
         ).pack(anchor="w", padx=6, pady=(4, 6))
+
+        # Helpers HyperSpin's Startup Script starts: never wheel entries.
+        startup_frame = self.ttk.LabelFrame(helpers_lf, text="Start with HyperSpin")
+        startup_frame.pack(fill="x", padx=6, pady=(2, 8))
+        self._responsive_label(
+            startup_frame,
+            text="These run beside HyperSpin while it is open, never from a wheel: installing one adds it to HyperSpin's Startup Script.",
+        ).pack(fill="x", padx=6, pady=(4, 2))
+        self._help_text(
+            startup_frame,
+            text="Their .bat and settings files go to the Tools-menu folder above (blank: the default one).",
+        ).pack(fill="x", padx=6, pady=(0, 2))
+
+        self._build_tool_checklist(startup_frame, STARTUP_HELPERS)
+
+        startup_btns = self.ttk.Frame(startup_frame)
+        startup_btns.pack(fill="x", padx=6, pady=(2, 6))
+        self.ttk.Button(
+            startup_btns, text="Add to HyperSpin's startup",
+            command=self._run_install_startup_tools,
+        ).pack(side="left")
+        self.ttk.Button(
+            startup_btns, text="Remove from HyperSpin's startup",
+            command=self._run_uninstall_startup_tools,
+        ).pack(side="left", padx=6)
+        self.ttk.Button(
+            startup_btns, text="Check status", command=self._refresh_tool_status,
+        ).pack(side="left")
 
         # The Idle Tour's own settings file, as a form.
         self._build_idle_tour_settings(helpers_lf)
 
-        # Wheel-integration mode (e.g. user's 'Toolkit' wheel)
-        wheel_frame = self.ttk.LabelFrame(
-            helpers_lf, text="Install into an existing wheel system",
-        )
-        wheel_frame.pack(fill="x", padx=6, pady=(2, 8))
-        self._help_text(
-            wheel_frame,
-            text="Add the ticked helpers as entries, with PCLauncher INIs, to an existing maintenance wheel, such as Toolkit. The target system must already exist and use PCLauncher.",
-        ).pack(fill="x", padx=6, pady=(2, 4))
-
-        sys_row = self.ttk.Frame(wheel_frame)
-        sys_row.pack(fill="x", padx=6, pady=2)
-        self.ttk.Label(sys_row, text="Target wheel system").pack(side="left")
-        self._tools_wheel_var = self.tk.StringVar(value="Toolkit")
-        self._tools_wheel_combo = self.ttk.Combobox(
-            sys_row, textvariable=self._tools_wheel_var,
-            state="readonly", width=30,
-        )
-        self._tools_wheel_combo.pack(side="left", padx=6)
-        self.ttk.Button(
-            sys_row, text="Install into wheel",
-            command=self._run_install_tools_into_wheel,
-        ).pack(side="left", padx=6)
-        self.ttk.Button(
-            sys_row, text="Uninstall from wheel",
-            command=self._run_uninstall_tools_from_wheel,
-        ).pack(side="left", padx=6)
+        # The buttons name the wheel, and the statuses follow it.
+        self._tools_wheel_var.trace_add("write", lambda *_a: self._on_tools_wheel_changed())
+        self._on_tools_wheel_changed()
 
         # Auto-refresh on cabinet startup
         sched_frame = self.ttk.LabelFrame(
@@ -14708,14 +14762,97 @@ class _SpinDoctorGUI:
             on_complete=lambda _rc: self._load_idle_tour_settings(announce=False),
         )
 
-    def _ticked_tool_helpers(self, button: str):
-        """The helpers ticked in the checklist, or None (after a status-bar
-        prompt) when none are."""
+    def _build_tool_checklist(self, parent, helpers) -> None:
+        """One row per tool: its tick box, what it does and where it is
+        installed, all shown without hovering."""
+        grid = self.ttk.Frame(parent)
+        grid.pack(fill="x", padx=6, pady=(2, 4))
+        grid.columnconfigure(1, weight=3)
+        grid.columnconfigure(2, weight=2)
+        for column, heading in enumerate(("Tool", "What it does", "Status")):
+            self.ttk.Label(grid, text=heading, style="Help.TLabel").grid(
+                row=0, column=column, sticky="w", padx=(0, 12), pady=(0, 2),
+            )
+        for row, helper in enumerate(helpers, start=1):
+            var = self.tk.BooleanVar(value=False)
+            self._tools_pick_vars[helper.key] = var
+            self.ttk.Checkbutton(grid, text=helper.name, variable=var).grid(
+                row=row, column=0, sticky="nw", padx=(0, 12), pady=1,
+            )
+            self._responsive_label(
+                grid, text=self._tool_description(helper),
+            ).grid(row=row, column=1, sticky="new", padx=(0, 12), pady=1)
+            status = self._responsive_label(grid, text="")
+            status.grid(row=row, column=2, sticky="new", pady=1)
+            self._tools_status_labels[helper.key] = status
+
+    @staticmethod
+    def _tool_description(helper) -> str:
+        """The helper's summary as a sentence; the group heading already says
+        a startup tool starts with HyperSpin."""
+        text = helper.summary.replace(" (starts with HyperSpin)", "")
+        return text[:1].upper() + text[1:] + "."
+
+    def _tools_wheel_name(self) -> str:
+        wheel = self._tools_wheel_var.get().strip()
+        if wheel.endswith(_NOT_IN_WHEEL_SUFFIX):
+            wheel = wheel[:-len(_NOT_IN_WHEEL_SUFFIX)].strip()
+        return wheel
+
+    def _on_tools_wheel_changed(self) -> None:
+        wheel = self._tools_wheel_name()
+        target = f"{wheel} wheel" if wheel else "wheel"
+        self._tools_wheel_install_btn.configure(text=f"Install into {target}")
+        self._tools_wheel_uninstall_btn.configure(text=f"Uninstall from {target}")
+        self._refresh_tool_status()
+
+    def _refresh_tool_status(self) -> None:
+        """Show where each tool is installed (read-only)."""
+        labels = getattr(self, "_tools_status_labels", None)
+        if not labels:
+            return
+        from .toolkit_status import NOT_INSTALLED, statuses
+
+        try:
+            outdir = self._tools_outdir_var.get().strip()
+            found = statuses(load_config(), self._tools_wheel_name(),
+                             Path(outdir) if outdir else None)
+        except Exception as exc:  # noqa: BLE001 - no config yet, etc.: say so in the list
+            found = {key: f"couldn't check: {exc}" for key in labels}
+        for key, label in labels.items():
+            text = found.get(key, "")
+            if text == NOT_INSTALLED:
+                style = "Help.TLabel"
+            elif text.startswith(("files only", "couldn't")) or "missing" in text:
+                style = "Warn.TLabel"
+            else:
+                style = "TLabel"
+            try:
+                label.configure(text=text, style=style)
+            except Exception:  # noqa: BLE001 - the page is being torn down
+                return
+
+    def _ticked_tool_helpers(self, button: str, helpers=None):
+        """The tools ticked among *helpers* (default: all), or None (after a
+        status-bar prompt) when none are."""
         from .toolkit_helpers import HELPERS
 
-        picked = [h for h in HELPERS if self._tools_pick_vars[h.key].get()]
+        pool = HELPERS if helpers is None else helpers
+        picked = [h for h in pool if self._tools_pick_vars[h.key].get()]
         if not picked:
-            self._flash_validation(f"Tick at least one helper before clicking {button}.")
+            others = [h for h in HELPERS if h not in pool and self._tools_pick_vars[h.key].get()]
+            if others and all(h.startup for h in others):
+                self._flash_validation(
+                    "Idle Tour and HyperSpin Watchdog start with HyperSpin, not from a "
+                    "wheel: use Add to HyperSpin's startup for them."
+                )
+            elif others:
+                self._flash_validation(
+                    f"{button} is for Idle Tour and HyperSpin Watchdog: tick them under "
+                    "Start with HyperSpin. Wheel tools go in with the buttons under their list."
+                )
+            else:
+                self._flash_validation(f"Tick at least one tool before clicking {button}.")
             return None
         return picked
 
@@ -14723,69 +14860,102 @@ class _SpinDoctorGUI:
     def _tool_args(picked) -> "list[str]":
         return ["--tool", ",".join(h.key for h in picked)]
 
+    def _tools_apply(self) -> bool:
+        apply_var = self._global_apply_var
+        return bool(apply_var is not None and apply_var.get())
+
     def _run_install_tools(self) -> None:
-        picked = self._ticked_tool_helpers("Install Tools-menu helpers")
+        from .toolkit_helpers import WHEEL_HELPERS
+
+        picked = self._ticked_tool_helpers("Install for the Tools menu", WHEEL_HELPERS)
         if picked is None:
             return
         args = ["install-tools"] + self._tool_args(picked)
         outdir = self._tools_outdir_var.get().strip()
         if outdir:
             args += ["--output-dir", outdir]
-        # Only the startup helpers' Startup Script entries wait for --apply here.
-        apply_var = self._global_apply_var
-        if any(h.startup for h in picked) and apply_var is not None and apply_var.get():
+        self._run_cli("spindoctor", args, on_complete=lambda _rc: self._refresh_tool_status())
+
+    def _run_install_startup_tools(self) -> None:
+        from .toolkit_helpers import STARTUP_HELPERS
+
+        picked = self._ticked_tool_helpers("Add to HyperSpin's startup", STARTUP_HELPERS)
+        if picked is None:
+            return
+        args = ["install-tools"] + self._tool_args(picked)
+        outdir = self._tools_outdir_var.get().strip()
+        if outdir:
+            args += ["--output-dir", outdir]
+        # The .bat and settings files are written either way; the Startup
+        # Script entry waits for --apply.
+        if self._tools_apply():
             args.append("--apply")
-        self._run_cli("spindoctor", args)
+        self._run_cli("spindoctor", args, on_complete=lambda _rc: self._refresh_tool_status())
+
+    def _run_uninstall_startup_tools(self) -> None:
+        from .toolkit_helpers import STARTUP_HELPERS
+
+        picked = self._ticked_tool_helpers("Remove from HyperSpin's startup", STARTUP_HELPERS)
+        if picked is None:
+            return
+        if self._tools_apply() and not self.messagebox.askyesno(
+            "Confirm removal",
+            "Stop starting these with HyperSpin?\n\n"
+            + "\n".join(f"  • {h.name}" for h in picked) + "\n\n"
+            "This takes their entries out of HyperSpin's Startup Script (after a "
+            "backup) and deletes their .bat and settings files from the default "
+            "Tools-menu folder.",
+        ):
+            return
+        args = ["uninstall-tools"] + self._tool_args(picked)
+        if self._tools_apply():
+            args.append("--apply")
+        self._run_cli("spindoctor", args, on_complete=lambda _rc: self._refresh_tool_status())
 
     def _run_install_tools_into_wheel(self) -> None:
-        wheel = self._tools_wheel_var.get().strip()
+        from .toolkit_helpers import WHEEL_HELPERS
+
+        wheel = self._tools_wheel_name()
         if not wheel:
             self._flash_validation(
-                "Type the HyperSpin system name to install into "
-                "(e.g. 'Toolkit') before clicking Install into wheel."
+                "Pick the wheel to install into (e.g. 'Toolkit') first."
             )
             return
-        picked = self._ticked_tool_helpers("Install into wheel")
+        picked = self._ticked_tool_helpers(f"Install into {wheel} wheel", WHEEL_HELPERS)
         if picked is None:
             return
-        # Idle Tour and HyperSpin Watchdog start with HyperSpin and are never wheel entries.
-        picked = [h for h in picked if not h.startup]
-        if not picked:
-            self._flash_validation(
-                "Idle Tour and HyperSpin Watchdog start with HyperSpin, not from a "
-                "wheel: use Install Tools-menu helpers for them."
-            )
-            return
-        self._run_cli(
-            "spindoctor",
-            ["install-tools"] + self._tool_args(picked) + ["--add-to-system", wheel],
-        )
+        args = ["install-tools"] + self._tool_args(picked) + ["--add-to-system", wheel]
+        # Without --apply install-tools only shows what it would change.
+        if self._tools_apply():
+            args.append("--apply")
+        self._run_cli("spindoctor", args, on_complete=lambda _rc: self._refresh_tool_status())
 
     def _run_uninstall_tools_from_wheel(self) -> None:
-        wheel = self._tools_wheel_var.get().strip()
+        from .toolkit_helpers import WHEEL_HELPERS
+
+        wheel = self._tools_wheel_name()
         if not wheel:
             self._flash_validation(
-                "Type the HyperSpin system name to uninstall from "
-                "(e.g. 'Toolkit') before clicking Uninstall from wheel."
+                "Pick the wheel to uninstall from (e.g. 'Toolkit') first."
             )
             return
-        picked = self._ticked_tool_helpers("Uninstall from wheel")
+        picked = self._ticked_tool_helpers(f"Uninstall from {wheel} wheel", WHEEL_HELPERS)
         if picked is None:
             return
-        if not self.messagebox.askyesno(
+        if self._tools_apply() and not self.messagebox.askyesno(
             "Confirm uninstall",
-            f"Remove these SpinDoctor helpers from the '{wheel}' wheel?\n\n"
+            f"Remove these SpinDoctor tools from the '{wheel}' wheel?\n\n"
             + "\n".join(f"  • {h.name}" for h in picked) + "\n\n"
             "This deletes their .bat and .ini files from the PCLauncher "
             "folder and removes their <game> entries from "
-            f"{wheel}.xml. This cannot be undone (except by re-running "
-            "'Install into wheel').",
+            f"{wheel}.xml. This cannot be undone (except by installing "
+            "them again).",
         ):
             return
         args = ["uninstall-tools"] + self._tool_args(picked) + ["--add-to-system", wheel]
-        if self._global_apply_var.get():
+        if self._tools_apply():
             args.append("--apply")
-        self._run_cli("spindoctor", args)
+        self._run_cli("spindoctor", args, on_complete=lambda _rc: self._refresh_tool_status())
 
     # ── Auto-refresh on startup (Windows Task Scheduler) ──────────────────────
 

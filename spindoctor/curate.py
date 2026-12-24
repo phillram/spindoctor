@@ -4,6 +4,10 @@ Where ``find-dupes`` only reports collisions, ``curate`` actively chooses a
 preferred variant per normalized title and groups the losers as candidates for
 archiving or deletion.
 
+Files are versions of one game when their names match without their tags. The
+disks, sides and tracks of a game are not: "(Disk 2)" is only compared with the
+"(Disk 2)" of another region or revision.
+
 Selection rules (priority order):
 
   1. Exclude prototypes/demos/betas (unless ``prefer_no_proto=False``).
@@ -11,7 +15,8 @@ Selection rules (priority order):
      that any candidate matches. ``"World"`` and untagged ROMs are treated
      as wildcards when scoring against the preferences list.
   3. Within the preferred region, prefer the highest revision label
-     (``"Rev 2"`` > ``"Rev 1"`` > no revision). Pass ``prefer_revision_latest=False``
+     (``"Rev 2"`` > ``"Rev 1"`` > no revision), then the highest version
+     (``"v1.10"`` > ``"v1.2"`` > no version). Pass ``prefer_revision_latest=False``
      to invert this.
   4. Tiebreak by lexicographic filename for determinism.
 
@@ -22,6 +27,7 @@ each ``apply_curation`` writes a JSON manifest under
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -31,9 +37,9 @@ from ._utils import move_no_replace, numbered_path_key, unique_path
 from ._undo import begin_step, complete_step, finish_undo, undo_entries
 from typing import Iterable, Optional
 
-from .audit import scan_roms
+from .audit import keeps_title_case, scan_roms
 from .config import CONFIG_DIR, Config
-from .romutils import normalize, parse_variant
+from .romutils import normalize, parse_variant, piece_of_game
 
 
 CURATION_DIR = CONFIG_DIR / "curation"
@@ -111,8 +117,18 @@ def _revision_rank(revision: Optional[str]) -> tuple[int, str]:
         return (0, rev.lower())
 
 
+def _version_rank(version: Optional[str]) -> tuple[int, ...]:
+    """Sortable key for ``(v1.1)`` tags — higher = newer, no version lowest.
+
+    Part by part, so ``1.10`` is newer than ``1.2``. Padded, so that it can be
+    negated for "latest first" and ``1`` equals ``1.0``.
+    """
+    parts = [int(n) for n in re.findall(r"\d+", version or "")]
+    return tuple((parts + [0] * 4)[:4]) if parts else (-1, 0, 0, 0)
+
+
 def _score(info: dict, preferences: list[str], prefer_revision_latest: bool) -> tuple:
-    """Lower score wins. Composite of region rank, revision rank, filename."""
+    """Lower score wins. Composite of region, revision and version rank, filename."""
     region = _region_rank(info.get("regions") or [], preferences)
     rev_rank = _revision_rank(info.get("revision"))
     # Invert revision rank when caller wants oldest first.
@@ -120,7 +136,10 @@ def _score(info: dict, preferences: list[str], prefer_revision_latest: bool) -> 
         rev_key = (-rev_rank[0], rev_rank[1])
     else:
         rev_key = (rev_rank[0], rev_rank[1])
-    return (region, rev_key, (info.get("base") or "").lower())
+    version = _version_rank(info.get("version"))
+    if prefer_revision_latest:
+        version = tuple(-n for n in version)
+    return (region, rev_key, version, (info.get("base") or "").lower())
 
 
 def _explain(info: dict, preferences: list[str]) -> str:
@@ -134,6 +153,8 @@ def _explain(info: dict, preferences: list[str]) -> str:
         parts.append("region=untagged")
     if rev:
         parts.append(f"rev={rev}")
+    if info.get("version"):
+        parts.append(f"v{info['version']}")
     rank = _region_rank(regions, preferences)
     if rank < len(preferences):
         parts.append(f"matches '{preferences[rank]}'")
@@ -156,23 +177,28 @@ def curate_system(
     at least two variants — single-variant titles are dropped (nothing to
     retire). The ``keep`` field is the chosen ROM; ``retire`` lists every
     other variant; ``reasons`` maps each filename to a short explanation.
+
+    A PC games wheel has none: its files are programs, and a ``Config.exe`` in
+    two games' folders is part of each, not two versions of one game.
     """
+    if keeps_title_case(system_name):
+        return []
     prefs = preferences if preferences is not None else list(DEFAULT_REGION_PREFERENCES)
     roms = scan_roms(system_name, Path(config.roms_dir))
     if not roms:
         return []
 
     # Bucket ROM paths by normalized title, alongside parsed variant info.
-    groups: dict[str, list[tuple[Path, dict]]] = defaultdict(list)
+    groups: dict[tuple[str, str], list[tuple[Path, dict]]] = defaultdict(list)
     for info in roms.values():
         parsed = parse_variant(info.path.stem)
         title = normalize(info.path.stem)
         if not title:
             continue
-        groups[title].append((info.path, parsed))
+        groups[title, piece_of_game(info.path.stem)].append((info.path, parsed))
 
     out: list[CurationGroup] = []
-    for title, members in groups.items():
+    for (title, piece), members in groups.items():
         if len(members) < 2:
             continue
 
@@ -207,7 +233,7 @@ def curate_system(
             reasons[path.name] = f"retire — {note}"
 
         out.append(CurationGroup(
-            title=title,
+            title=f"{title} ({piece})" if piece else title,
             keep=keep_path,
             retire=sorted(retire, key=lambda p: p.name.lower()),
             reasons=reasons,

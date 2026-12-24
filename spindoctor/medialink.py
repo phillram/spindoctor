@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Optional
-from ._utils import win_safe_stem
+from ._utils import win_safe_stem, win_safe_folder
 
 
 class LinkMode(str, Enum):
@@ -195,13 +195,12 @@ def plan_mirror(
     *target_media_root* (default *media_root*) is where the target system's
     media is written, for a wheel staged outside the HyperSpin folder.
     """
-    # Media files on disk are always written with a Windows-safe stem
-    # (media.py sanitizes game names before writing, and HyperSpin resolves
-    # media the same way), so match source files and name target files by the
-    # sanitized stem — not the raw game name, which may contain ':' etc.  Using
-    # the raw name meant zero media was mirrored for any game with a forbidden
-    # character in its title (e.g. "Metal Gear Solid: VR Missions").
+    # Media files are named by win_safe_stem, not by the raw game name, which may
+    # contain ':' etc.  Using the raw name meant zero media was mirrored for any
+    # game with a forbidden character in its title (e.g. "Metal Gear Solid: VR
+    # Missions").  A folder's name also loses a dot at the end.
     target_stem = target_stem or source_stem
+    source_folder, target_folder = win_safe_folder(source_stem), win_safe_folder(target_stem)
     source_stem = win_safe_stem(source_stem)
     target_stem = win_safe_stem(target_stem)
     plan = LinkPlan()
@@ -252,9 +251,9 @@ def plan_mirror(
                 plan.actions.append(_classify(default_theme, dest, is_dir=False, refresh=refresh))
 
     for sub in MEDIA_DIR_SUBDIRS:
-        src_dir = src_root / sub / source_stem
+        src_dir = src_root / sub / source_folder
         if src_dir.is_dir():
-            dest = dst_root / sub / target_stem
+            dest = dst_root / sub / target_folder
             plan.actions.append(_classify(src_dir, dest, is_dir=True, refresh=refresh))
 
     return plan
@@ -396,7 +395,7 @@ def remove_target(media_root: Path, target_system: str, target_stem: str) -> int
     Returns count removed. Used when un-favoriting a game so we don't
     leave orphan media behind.
     """
-    target_stem = win_safe_stem(target_stem)
+    target_folder, target_stem = win_safe_folder(target_stem), win_safe_stem(target_stem)
     removed = 0
     sys_root = media_root / target_system
     # Names such as ".." normalize to "", which would select the whole
@@ -417,7 +416,7 @@ def remove_target(media_root: Path, target_system: str, target_stem: str) -> int
                     pass
 
     for sub in MEDIA_DIR_SUBDIRS:
-        d = sys_root / sub / target_stem
+        d = sys_root / sub / target_folder
         if d.exists():
             try:
                 if d.is_symlink() or d.is_file():
@@ -433,6 +432,7 @@ def remove_target(media_root: Path, target_system: str, target_stem: str) -> int
 def prune_mirrored_media(target_root: Path, keep: set[str]) -> list[str]:
     """Remove stale game media, without entering themes or deleting system art."""
     errors = []
+    keep_folders = {win_safe_folder(stem).casefold() for stem in keep}
     keep = {win_safe_stem(stem).casefold() for stem in keep}
     for sub in MEDIA_FILE_SUBDIRS:
         # Letters and wheel sounds belong to the system, not individual games.
@@ -457,7 +457,7 @@ def prune_mirrored_media(target_root: Path, keep: set[str]) -> list[str]:
         if not directory.is_dir():
             continue
         for path in directory.iterdir():
-            if not path.is_dir() or path.name.casefold() in keep or path.name.casefold() == "default":
+            if not path.is_dir() or path.name.casefold() in keep_folders or path.name.casefold() == "default":
                 continue
             try:
                 if path.is_symlink():

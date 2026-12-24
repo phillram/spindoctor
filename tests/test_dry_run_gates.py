@@ -103,6 +103,47 @@ def test_batch_edit_dry_run_does_not_touch_disk(tmp_path, isolated_config):
     assert not (manifests_dir.exists() and list(manifests_dir.glob("*.json")))
 
 
+# ─── organize: sort wheels ───────────────────────────────────────────────────
+
+
+def test_organize_sort_wheels_wait_for_apply(tmp_path, isolated_config):
+    """The sort wheels were written without --apply, and --overwrite-sort replaced
+    edited lists, while the GUI said "DRY RUN COMPLETE ... nothing was written"."""
+    cfg = _build_nes_library(tmp_path)
+    hs_dir, roms_dir = Path(cfg.hyperspin_dir), Path(cfg.roms_dir)
+    letter = hs_dir / "Databases" / "nes" / "Letter"
+    runner = CliRunner()
+
+    before = _snapshot(hs_dir, roms_dir, isolated_config)
+    result = runner.invoke(cli, ["organize", "nes"])
+    assert result.exit_code == 0, result.output
+    assert "would write" in result.output and "Dry-run." in result.output
+    assert _snapshot(hs_dir, roms_dir, isolated_config) == before
+
+    result = runner.invoke(cli, ["organize", "nes", "--apply"])
+    assert result.exit_code == 0, result.output
+    assert "would write" not in result.output and "Dry-run." not in result.output
+    files = sorted(letter.glob("*.xml"))
+    assert files
+
+    files[0].write_text("<menu><!-- edited by hand --></menu>", encoding="utf-8")
+    before = _snapshot(hs_dir, roms_dir, isolated_config)
+    result = runner.invoke(cli, ["organize", "nes", "--overwrite-sort"])
+    assert result.exit_code == 0, result.output
+    assert f"replacing {len(files)}" in result.output
+    assert _snapshot(hs_dir, roms_dir, isolated_config) == before
+
+
+def test_organize_undo_leaves_the_sort_wheels_alone(tmp_path, isolated_config):
+    cfg = _build_nes_library(tmp_path)
+    hs_dir, roms_dir = Path(cfg.hyperspin_dir), Path(cfg.roms_dir)
+    before = _snapshot(hs_dir, roms_dir, isolated_config)
+    result = CliRunner().invoke(cli, ["organize", "nes", "--undo"])
+    assert result.exit_code == 0, result.output
+    assert "No restructure manifest found" in result.output
+    assert _snapshot(hs_dir, roms_dir, isolated_config) == before
+
+
 # ─── organize --restructure ──────────────────────────────────────────────────
 
 

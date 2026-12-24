@@ -575,3 +575,46 @@ def test_gui_admin_buttons_game_needs_console(monkeypatch):
     app._led_ingame_off_vars = {}
     app._run_admin_leds()
     assert app.ran == [] and app.flashed
+
+
+# A number the form can't use must stop the run: it used to be dropped, and every
+# game was recolored with another number.
+
+@pytest.mark.parametrize("seed", ["abc", "1.5", "12 34"])
+def test_gui_randomize_refuses_a_bad_seed(monkeypatch, seed):
+    app = _gui_app(monkeypatch, _rz_seed_var=seed)
+    app._global_apply_var.set(True)
+    app._run_randomize_entry_colors()
+    assert app.ran == [] and "Seed" in app.flashed[0]
+
+
+@pytest.mark.parametrize("seed, options", [("", []), (" 42 ", ["--seed", "42"]), ("-7", ["--seed", "-7"])])
+def test_gui_randomize_with_a_good_seed(monkeypatch, seed, options):
+    app = _gui_app(monkeypatch, _rz_seed_var=seed)
+    app._run_randomize_entry_colors()
+    assert app.ran == [["ledblinky", "colors", "randomize", *options]] and not app.flashed
+
+
+def _fill_app(monkeypatch, **values):
+    fields = {"_fd_color_var": "White", "_fd_buttons_var": "6", "_fd_players_var": "1",
+              "_fd_admin_buttons_var": "0", "_fd_admin_color_var": "White", "_fd_system_var": "",
+              "_fd_override_uniform_var": False, "_fd_no_add_keys_var": False}
+    fields.update(values)
+    return _gui_app(monkeypatch, **fields)
+
+
+@pytest.mark.parametrize("field, value, label", [
+    ("_fd_buttons_var", "eight", "Buttons"), ("_fd_buttons_var", "9", "Buttons"),
+    ("_fd_players_var", "2.0", "Players"), ("_fd_players_var", "5", "Players"),
+    ("_fd_admin_buttons_var", "-1", "Admin buttons"), ("_fd_admin_buttons_var", "x", "Admin buttons"),
+])
+def test_gui_fill_defaults_refuses_a_bad_number(monkeypatch, field, value, label):
+    app = _fill_app(monkeypatch, **{field: value})
+    app._run_fill_defaults()
+    assert app.ran == [] and app.flashed[0].startswith(label) and value in app.flashed[0]
+
+
+def test_gui_fill_defaults_with_good_numbers(monkeypatch):
+    app = _fill_app(monkeypatch, _fd_buttons_var="8", _fd_players_var="2", _fd_admin_buttons_var="")
+    app._run_fill_defaults()
+    assert app.ran == [["ledblinky", "fill-defaults", "--buttons", "8", "--players", "2"]] and not app.flashed

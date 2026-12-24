@@ -9,13 +9,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Optional
 
-from ._utils import win_safe_stem
+from ._utils import win_safe_stem, win_safe_folder
 from .config import Config, MEDIA_TYPES, get_rom_extensions, get_system_overrides, get_systems
 from .database import GameEntry, load_database
 from .media import MEDIA_DIR_MAP, MEDIA_SEARCH_EXTENSIONS
 from .placeholders import PlaceholderIndex, is_list_name, read as read_placeholders
 from .rl_rom_paths import _raw_game_names, _RomLookup
-from .rocketlauncher import _EXE_EXCLUSION_PREFIXES
+from .rocketlauncher import _EXE_EXCLUSION_PREFIXES, is_helper_program
 from .romutils import clean_display_name, derive_pc_title, _find_best_normalized_match, normalize
 
 # Stems that indicate an installer / helper, not the game itself: every prefix
@@ -52,13 +52,15 @@ def _is_web_url(path: Path) -> bool:
 _EXT_RANK = {".exe": 0, ".lnk": 1, ".bat": 2, ".url": 3}
 
 
-def _pick_best_from_group(candidates: list[Path]) -> Optional[Path]:
+def _pick_best_from_group(candidates: list[Path], folder: str = "") -> Optional[Path]:
     """Return the best game-launch file from a list in the same install folder.
 
     Prefers real .exe files over shortcuts, and deprioritises known installer /
-    helper stems (setup, uninstall, redist, crash-reporter, etc.).  Skips .url
+    helper names (setup, uninstall, config, redist, crash-reporter, etc.).  Then
+    a program named like *folder*, the game's folder, comes first.  Skips .url
     files that point to a website.
     """
+    folder_name = re.sub(r"[^a-z0-9]", "", folder.lower())
     valid = [p for p in candidates
              if not (p.suffix.lower() == ".url" and _is_web_url(p))]
     if not valid:
@@ -67,10 +69,11 @@ def _pick_best_from_group(candidates: list[Path]) -> Optional[Path]:
     def _score(p: Path) -> tuple:
         stem = p.stem.lower()
         ext_rank = _EXT_RANK.get(p.suffix.lower(), 99)
-        is_junk = bool(_JUNK_STEM_RE.match(stem))
+        is_junk = bool(_JUNK_STEM_RE.match(stem)) or is_helper_program(p.stem, folder)
         is_launcher = "launcher" in stem or "launch" in stem
+        other_name = re.sub(r"[^a-z0-9]", "", stem) != folder_name
         depth = len(p.parts)
-        return (is_junk, ext_rank, is_launcher, depth)
+        return (is_junk, ext_rank, is_launcher, other_name, depth)
 
     return min(valid, key=_score)
 
@@ -132,6 +135,9 @@ class GameAuditEntry:
     # A ROM file whose <game> entry is commented out (<!-- -->) in the
     # database: hidden on purpose, so neither listed nor missing.
     commented_out: bool = False
+    # False when the media weren't looked at (--no-media): *media* is then
+    # empty, which doesn't mean the files are missing.
+    media_checked: bool = True
 
     @property
     def needs_attention(self) -> bool:
@@ -142,7 +148,7 @@ class GameAuditEntry:
                 not self.in_database
                 or not self.rom_exists
                 or bool(self.missing_metadata)
-                or not self.media.has_all()
+                or (self.media_checked and not self.media.has_all())
             )
         )
 
@@ -169,6 +175,7 @@ class SystemAuditResult:
     # Their other ROMs aren't this wheel's, so they're left out of entries,
     # total_roms and "ROMs not in DB".  See find_system_roms().
     shared_rom_folders: dict[str, list[str]] = field(default_factory=dict)
+    media_checked: bool = True   # as in GameAuditEntry, for the whole system
 
     @property
     def roms_only(self) -> list[GameAuditEntry]:
@@ -190,6 +197,8 @@ class SystemAuditResult:
 
     @property
     def missing_media_entries(self) -> list[GameAuditEntry]:
+        if not self.media_checked:
+            return []
         return [e for e in self.entries if e.in_database and e.media.missing() and not e.ignored]
 
     @property
@@ -272,7 +281,7 @@ def _scan_recursive(
                 continue
             best = slot
         else:
-            best = _pick_best_from_group(candidates)
+            best = _pick_best_from_group(candidates, slot.name)
             if best is None:
                 continue
 
@@ -520,19 +529,19 @@ class MediaIndex:
     def check(self, game_name: str) -> MediaStatus:
         stem = win_safe_stem(game_name).casefold()
         status = MediaStatus(**{kind: stem in names for kind, names in self._stems.items()})
-        status.theme = status.theme or stem in self._theme_names
+        status.theme = status.theme or win_safe_folder(game_name).casefold() in self._theme_names
         return status
 
 
 def check_media(game_name: str, system_name: str, media_base: Path) -> MediaStatus:
     """Check a single game without listing entire media folders."""
-    game_name = win_safe_stem(game_name)
+    folder_name, game_name = win_safe_folder(game_name), win_safe_stem(game_name)
     sys_dir = media_base / system_name
     status = MediaStatus()
 
     for kind, (subdir, extensions) in _MEDIA_SLOTS.items():
         setattr(status, kind, _exists(sys_dir / subdir, game_name, extensions))
-    status.theme = status.theme or (sys_dir / "Themes" / game_name).exists()
+    status.theme = status.theme or (sys_dir / "Themes" / folder_name).exists()
     return status
 
 
@@ -564,7 +573,7 @@ def audit_system(
     (:func:`find_system_roms`).  Multi-system callers pass one shared
     *rom_index* so each ROM folder is listed once per run.
     """
-    result = SystemAuditResult(system_name=system_name)
+    result = SystemAuditResult(system_name=system_name, media_checked=check_media_flag)
 
     db = load_database(system_name, config.databases_dir)
     db_games = db.games()
@@ -651,6 +660,7 @@ def audit_system(
             has_mame_input=controls_state,
             rom_path=roms[rom_key].path if rom_key is not None else None,
             commented_out=rom_exists and not in_database and low in commented_out,
+            media_checked=check_media_flag,
         )
         result.entries.append(entry)
 

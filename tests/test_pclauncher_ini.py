@@ -140,9 +140,9 @@ def test_generate_pclauncher_inis_requires_rocketlauncher_dir(tmp_path):
     pytest.param('A\\B/C:D*E?F"G<H>I|J', "ABCDEFGHIJ", id="strips-all-forbidden-chars"),
     pytest.param("Hades", "Hades", id="passthrough-safe-title"),
     pytest.param("Mega Man X", "Mega Man X", id="passthrough-title-with-space"),
-    pytest.param("Game...", "Game", id="strips-trailing-dots"),
-    pytest.param("Game.", "Game", id="strips-single-trailing-dot"),
-    # Interior dots are kept — only trailing ones are removed.
+    # RocketLauncher opens "<game>.ini" with the name as written: "Game..ini".
+    pytest.param("Game...", "Game...", id="keeps-trailing-dots"),
+    pytest.param("Game.", "Game.", id="keeps-single-trailing-dot"),
     pytest.param("Mega Man.exe", "Mega Man.exe", id="keeps-interior-dots"),
     pytest.param("  Hades  ", "Hades", id="strips-surrounding-spaces"),
     pytest.param("\tGame\t", "Game", id="strips-surrounding-tabs"),
@@ -386,6 +386,31 @@ def test_get_app_wait_exe_uses_rl_settings_over_guess(tmp_path):
         "[ROMS]\nDefault_Emulator=MAME\n", encoding="utf-8",
     )
     assert _get_app_wait_exe("Arcade", rl) == "mame.exe"
+
+
+def _own_emulator(rl, system="Nintendo DS"):
+    """A wheel that defines its emulator itself, as RocketLauncher allows."""
+    (rl / "Settings" / system).mkdir(parents=True)
+    (rl / "Settings" / system / "Emulators.ini").write_text(
+        "[ROMS]\nDefault_Emulator=melonDS\n\n"
+        "[melonDS]\nEmu_Path=..\\Emulators\\melonDS\\melonDS.exe\nRom_Extension=nds\n", encoding="utf-8")
+
+
+def test_get_app_wait_exe_reads_the_wheels_own_emulator_section(tmp_path):
+    rl = tmp_path / "rl"
+    _own_emulator(rl)
+    assert _get_app_wait_exe("Nintendo DS", rl) == "melonDS.exe"
+    # The wheel's own section wins over the global one, as in RocketLauncher.
+    (rl / "Settings" / "Global Emulators.ini").write_text(
+        "[melonDS]\nEmu_Path=..\\Emulators\\old\\melonDS-0.9.exe\n", encoding="utf-8")
+    assert _get_app_wait_exe("Nintendo DS", rl) == "melonDS.exe"
+
+
+def test_favorite_of_a_wheel_with_its_own_emulator_gets_app_wait_exe(tmp_path):
+    rl = tmp_path / "rl"
+    _own_emulator(rl)
+    ini = write_pclauncher_system_ini("Favorites", [("Golden Sun", "Nintendo DS", "Golden Sun")], rl)
+    assert "AppWaitExe=melonDS.exe" in ini.read_text(encoding="utf-8")
 
 
 def test_get_app_wait_exe_returns_empty_for_pclauncher_source(tmp_path):

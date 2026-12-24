@@ -599,14 +599,14 @@ def test_gui_passes_apply_for_the_idle_tour_when_apply_is_ticked(monkeypatch):
     app, _tk = _build_gui_for_test(monkeypatch)
     try:
         ran = []
-        monkeypatch.setattr(app, "_run_cli", lambda _bin, args: ran.append(list(args)))
+        monkeypatch.setattr(app, "_run_cli", lambda _bin, args, **_k: ran.append(list(args)))
         app._tools_pick_vars["idle-tour"].set(True)
-        app._run_install_tools()
+        app._run_install_startup_tools()
         app._global_apply_var.set(True)
-        app._run_install_tools()
+        app._run_install_startup_tools()
         app._tools_pick_vars["idle-tour"].set(False)
         app._tools_pick_vars["refresh-all"].set(True)
-        app._run_install_tools()
+        app._run_install_tools()                 # the Tools menu: no --apply needed
         assert ran == [
             ["install-tools", "--tool", "idle-tour"],
             ["install-tools", "--tool", "idle-tour", "--apply"],
@@ -618,7 +618,7 @@ def test_gui_passes_apply_for_the_idle_tour_when_apply_is_ticked(monkeypatch):
         app._tools_wheel_var.set("Toolkit")
         app._tools_pick_vars["idle-tour"].set(True)
         app._run_install_tools_into_wheel()
-        assert ran[-1] == ["install-tools", "--tool", "refresh-all", "--add-to-system", "Toolkit"]
+        assert ran[-1] == ["install-tools", "--tool", "refresh-all", "--add-to-system", "Toolkit", "--apply"]
         app._tools_pick_vars["refresh-all"].set(False)
         app._run_install_tools_into_wheel()
         assert len(ran) == 4 and "start with HyperSpin, not from a wheel" in prompts[-1]

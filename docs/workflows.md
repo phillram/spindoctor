@@ -216,9 +216,13 @@ spindoctor pc-set "PC Games" "Sample Game" --set "ExitMethod=Process Close Appli
 spindoctor game remove --system "PC Games" "Sample Game" --remove-pclauncher
 ```
 
-`add-pc-system` synchronizes new/stale wheel entries and launcher INIs.
-`pc-rename` regenerates launcher INIs only, not wheel XML.
-Use `--overwrite-pclauncher` only when you intend to replace existing launchers.
+`add-pc-system` adds games found in new folders and removes those whose program
+is gone. It keeps every game RocketLauncher can already start: source port mods,
+games set up in the wheel's shared `Modules\PCLauncher\<System>.ini`, Steam games
+and web links. Check the program it picked for each new game in the preview;
+`pc-fix-exe` changes it.
+`pc-rename` regenerates launcher INIs only, not wheel XML. With
+`--overwrite-pclauncher` it also rewrites those whose program is gone.
 Removing a wheel entry does not uninstall/delete the game.
 `pc-set` changes single PCLauncher keys (`Parameters`, `ExitMethod`,
 `AppWaitExe`, `FadeTitle` …) in a game's section and leaves the rest of its

@@ -85,7 +85,7 @@ Options: `--help`.
 
 ## `check-archive-ext`
 
-Scan ROM archives and report inner files whose extensions are not in the RocketLauncher config.
+Find ROM archives that RocketLauncher unpacks but can't find a game in.
 
 Options: `--system/-s`, `--all`, `--help`.
 

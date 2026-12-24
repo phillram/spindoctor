@@ -1681,12 +1681,43 @@ def _write_main_menu(
     return out_path
 
 
+def plan_hs_main_menu(
+    systems: list[str],
+    config: Config,
+    output_base: Optional[Path] = None,
+) -> tuple[list[str], list[str], dict[str, dict]]:
+    """``(wheels, dropped, attributes)`` that :func:`generate_hs_main_menu` would write.
+
+    *dropped* are the wheels the menu lists now and won't any more.  A staging
+    folder with no Main Menu of its own starts from the live one.
+    """
+    source = _main_menu_path(config, output_base)
+    if output_base is not None and not source.exists():
+        source = _main_menu_path(config)
+    existing = _read_main_menu_entries(source)
+    systems_set = set(systems)
+
+    # Synthetic wheels are excluded from generate-config's systems list
+    # (SKIP_GENERATE_CONFIG) but must not be dropped from Main Menu.xml.
+    # "Main Menu" is in SKIP_GENERATE_CONFIG but is never an entry in its
+    # own XML, so we exclude it from the preserve set.
+    _preserve = SKIP_GENERATE_CONFIG - {"Main Menu"}
+
+    ordered = [s for s, _attrs in existing if s in systems_set or s in _preserve]
+    dropped = [s for s, _attrs in existing if s not in systems_set and s not in _preserve]
+    already_listed = set(ordered)
+    ordered += [s for s in systems if s not in already_listed]
+    return ordered, dropped, dict(existing)
+
+
 def generate_hs_main_menu(
     systems: list[str],
     config: Config,
     output_base: Optional[Path] = None,
 ) -> Path:
-    """Sync Databases/Main Menu/Main Menu.xml to match *systems*.
+    """Sync Databases/Main Menu/Main Menu.xml to match *systems*, the whole cabinet's.
+
+    For one system use :func:`upsert_main_menu_system`: this drops the others.
 
     Preserves the existing wheel order when the file already exists:
     - entries still present in *systems* keep their current positions
@@ -1702,27 +1733,10 @@ def generate_hs_main_menu(
 
     When the file doesn't exist yet the order of *systems* is used as-is.
     """
-    target = _main_menu_path(config, output_base)
-    systems_set = set(systems)
-
-    # Synthetic wheels are excluded from generate-config's systems list
-    # (SKIP_GENERATE_CONFIG) but must not be dropped from Main Menu.xml.
-    # "Main Menu" is in SKIP_GENERATE_CONFIG but is never an entry in its
-    # own XML, so we exclude it from the preserve set.
-    _preserve = SKIP_GENERATE_CONFIG - {"Main Menu"}
-
-    existing = _read_main_menu_entries(target)
-    ordered: list[str] = [
-        s for s, _attrs in existing if s in systems_set or s in _preserve
-    ]
-    already_listed = set(ordered)
-    for s in systems:
-        if s not in already_listed:
-            ordered.append(s)
-
+    ordered, _dropped, attributes = plan_hs_main_menu(systems, config, output_base)
     # Kept entries keep their attributes: a wheel hidden with
     # enabled="False" must stay hidden after generate-config.
-    return _write_main_menu(ordered, target, dict(existing))
+    return _write_main_menu(ordered, _main_menu_path(config, output_base), attributes)
 
 
 def upsert_main_menu_system(
@@ -1812,6 +1826,28 @@ _EXE_EXCLUSION_PREFIXES: tuple[str, ...] = tuple(NOT_GAME_PROGRAMS) + (
 )
 
 
+# Words that mark such a program wherever they stand in its name: "KeyConfig.exe",
+# "Rocket Knight-Uninstall.exe", "activation.exe"; cmdow hides a batch file's window.
+_HELPER_WORDS = frozenset((
+    "activation", "cfg", "cmdow", "config", "configuration", "editor", "install", "installer",
+    "keyconfig", "patcher", "settings", "setup", "uninstall", "uninstaller", "updater",
+))
+
+
+def _name_words(name: str) -> set[str]:
+    """``"KeyConfig_x64"`` → ``{"key", "config", "x"}``."""
+    return {w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", name)}
+
+
+def is_helper_program(stem: str, title: str = "") -> bool:
+    """True for a program in a game's folder that isn't the game, by its name.
+
+    A word that is in the game's *title* too doesn't count ("Level Editor Quest").
+    """
+    return (stem.lower().startswith(_EXE_EXCLUSION_PREFIXES)
+            or bool((_name_words(stem) & _HELPER_WORDS) - _name_words(title)))
+
+
 def _pclauncher_ini_text(game_name: str, executable) -> str:
     """Render the PCLauncher per-game INI body for *game_name* pointing at *executable*.
 
@@ -1842,9 +1878,7 @@ def list_exe_candidates(game_dir: Path, title_hint: str = "") -> list:
 
     def _sort_key(p: Path) -> tuple:
         ext = p.suffix.lower()
-        is_excluded_exe = ext == ".exe" and any(
-            p.stem.lower().startswith(pf) for pf in _EXE_EXCLUSION_PREFIXES
-        )
+        is_excluded_exe = ext == ".exe" and is_helper_program(p.stem, title_hint)
         if ext == ".exe" and not is_excluded_exe:
             type_rank = 0
         elif ext == ".ahk":
@@ -1873,12 +1907,12 @@ def _pick_best_exe(game_dir: Path, title_hint: str = "") -> Optional[Path]:
     """Return the most-likely launcher in *game_dir*, or None.
 
     Delegates to :func:`list_exe_candidates` and returns the first entry
-    that is *not* in the excluded-prefix set.  For PCLauncher systems that
+    that is no helper (:func:`is_helper_program`).  For PCLauncher systems that
     use .ahk or .bat launchers the caller should verify the auto-detected
     path makes sense; use --exe / Browse to override when needed.
     """
     for p in list_exe_candidates(game_dir, title_hint):
-        if not any(p.stem.lower().startswith(pf) for pf in _EXE_EXCLUSION_PREFIXES):
+        if not is_helper_program(p.stem, title_hint):
             return p
     return None
 
@@ -1926,9 +1960,7 @@ def _resolve_pclauncher_exe(rom_path, title: str):
     # Fall back: scan the parent directory non-recursively only.  The parent is
     # usually a system folder; rglob would reach into sibling game directories.
     for p in sorted(parent.glob("*.exe")):
-        if p.is_file() and not any(
-            p.stem.lower().startswith(pf) for pf in _EXE_EXCLUSION_PREFIXES
-        ):
+        if p.is_file() and not is_helper_program(p.stem, title):
             return p
 
     return rom_path
@@ -2363,27 +2395,33 @@ def _read_system_default_emulator(source_system: str, rocketlauncher_dir: Path,
 
 
 def _read_emulator_exe(emulator_name: str, rocketlauncher_dir: Path,
-                       ini_cache: Optional[dict] = None) -> str:
-    """Return the bare exe filename for *emulator_name* from ``Global Emulators.ini``.
+                       ini_cache: Optional[dict] = None, system: str = "") -> str:
+    """Return the bare exe filename for *emulator_name*, from the settings of the
+    wheel *system* or ``Global Emulators.ini`` (:func:`_read_emulator_emu_path`).
 
     Tries ``Emu_Path`` and ``Emulator_Application_Path`` keys (cabinet installations
-    vary).  Falls back to the ``EMULATOR_EXECUTABLES`` dict when the global INI
-    is absent or the emulator has no entry.
+    vary).  Falls back to the ``EMULATOR_EXECUTABLES`` dict when neither file has
+    an entry for the emulator.
 
     Returns an empty string if the emulator is completely unknown.
     """
 
     from pathlib import PureWindowsPath
 
-    path_str = _read_emulator_emu_path(emulator_name, rocketlauncher_dir, ini_cache)
+    path_str = _read_emulator_emu_path(emulator_name, rocketlauncher_dir, ini_cache, system)
     if path_str:
         return PureWindowsPath(path_str).name
     return EMULATOR_EXECUTABLES.get(emulator_name, "")
 
 
 def _read_emulator_emu_path(emulator_name: str, rocketlauncher_dir: Path,
-                            ini_cache: Optional[dict] = None) -> str:
-    """Return the raw ``Emu_Path`` string for *emulator_name* from ``Global Emulators.ini``.
+                            ini_cache: Optional[dict] = None, system: str = "") -> str:
+    """Return the raw ``Emu_Path`` string for *emulator_name*.
+
+    As RocketLauncher does, it comes from the first file with an
+    ``[<emulator>]`` section: the settings of the wheel *system*
+    (``Settings/<system>/Emulators.ini``, else ``Settings/<system>.ini``), then
+    ``Global Emulators.ini``.
 
     Unlike :func:`_read_emulator_exe` (which returns only the bare filename), this
     returns the full path exactly as recorded — absolute (``D:\\Emulators\\...``) or
@@ -2391,8 +2429,13 @@ def _read_emulator_emu_path(emulator_name: str, rocketlauncher_dir: Path,
     directory).  Callers that want to verify the emulator binary exists on disk use
     this; returns an empty string if the emulator has no path entry.
     """
-    global_ini = rocketlauncher_dir / "Settings" / "Global Emulators.ini"
-    section = _cached_rl_ini(global_ini, ini_cache).get(emulator_name.lower(), {})
+    settings = rocketlauncher_dir / "Settings"
+    inis = [settings / system / "Emulators.ini", settings / f"{system}.ini"] if system else []
+    section: dict[str, str] = {}
+    for ini in (*inis, settings / "Global Emulators.ini"):
+        section = _cached_rl_ini(ini, ini_cache).get(emulator_name.lower(), {})
+        if section:
+            break
     for key in ("emu_path", "emulator_application_path", "emulator_path"):
         path_str = section.get(key, "")
         if path_str:
@@ -2475,7 +2518,7 @@ def _get_app_wait_exe(
     if emulator == "PCLauncher":
         return _read_pclauncher_game_exe(source_system, source_rom, rocketlauncher_dir)
 
-    return _read_emulator_exe(emulator, rocketlauncher_dir, ini_cache)
+    return _read_emulator_exe(emulator, rocketlauncher_dir, ini_cache, source_system)
 
 
 def _get_fade_title(

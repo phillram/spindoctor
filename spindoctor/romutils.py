@@ -54,6 +54,29 @@ def normalize(name: str) -> str:
     return s.strip().lower()
 
 
+# "(Disc 2)", "(Disk 1 Side B)", "(Side A)", "(Track 01)", "(Tape 2)": one piece of a
+# game. A number or a single letter must follow: "(Disk Writer)" is no piece.
+_PIECE = re.compile(
+    r'\(\s*(?:Dis[ck]|Side|Track|Tape|Cassette|Cartridge|Part)\s*(?:\d+|[A-Z]\b)', re.IGNORECASE)
+_PIECE_OF = re.compile(r'\s+of\s+\d+', re.IGNORECASE)
+
+
+def piece_of_game(name: str) -> str:
+    """Which piece of a multi-disk, multi-side or multi-track game *name* is, or "".
+
+    :func:`normalize` drops every tag, so "Game (USA) (Disk 1)" and "Game (USA)
+    (Disk 2)" look like versions of one game. They are one only when this is equal
+    too. With such a tag, the others count as well, apart from region, version and
+    revision: "(Disk 2) (Case Disk 1)" is not "(Disk 2) (Case Disk 2)".
+    """
+    if not _PIECE.search(name):
+        return ""
+    for tag in (_REGION, _VERSION, _REVISION):
+        name = tag.sub('', name)
+    tags = _ANY_PARENS.findall(name)
+    return " ".join(" ".join(_PIECE_OF.sub('', t).strip(" ()").lower().split()) for t in tags)
+
+
 def parse_variant(name: str) -> dict:
     """Extract structured metadata from a ROM filename stem.
 

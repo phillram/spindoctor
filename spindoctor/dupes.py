@@ -1,8 +1,9 @@
 """Duplicate ROM detection — within a system and across systems.
 
 Finds ROM files that look like duplicates by:
-  * normalized title (region/version/disc tags stripped) — e.g.
-    ``Zelda (USA).nes`` and ``Zelda (Japan).nes`` collapse to the same key
+  * normalized title (region/version tags stripped) — e.g.
+    ``Zelda (USA).nes`` and ``Zelda (Japan).nes`` collapse to the same key;
+    the disks, sides and tracks of one game don't
   * file content (size + SHA1) when ``by_content=True`` — slow but exact;
     a ROM header (SNES copier, iNES, fwNES) is left out, so a headered and
     an unheadered copy of one game match
@@ -22,7 +23,7 @@ from ._utils import hash_stream
 from .audit import scan_roms
 from .config import Config, get_rom_extensions, get_system_overrides
 from .romheaders import file_header_length
-from .romutils import normalize
+from .romutils import normalize, piece_of_game
 
 
 @dataclass
@@ -135,7 +136,7 @@ def find_duplicates_in_system(
     """Return duplicate groups within one system.
 
     By default, two files are duplicates when their stems collapse to the
-    same normalized title. Pass ``by_content=True`` to additionally pair
+    same normalized title and name the same disk, side or track, if any. Pass ``by_content=True`` to additionally pair
     files that share the same SHA1 — useful for catching pure copies that
     were renamed (``mario.zip`` and ``Super Mario.zip`` of identical bytes).
     The SHA1 leaves out a ROM header, so copies that differ only by one
@@ -143,14 +144,14 @@ def find_duplicates_in_system(
     """
     groups: list[DuplicateGroup] = []
 
-    by_title: dict[str, list[Path]] = defaultdict(list)
+    by_title: dict[tuple[str, str], list[Path]] = defaultdict(list)
     for name, path in _title_files(system_name, config):
-        by_title[normalize(name)].append(path)
-    for key, paths in by_title.items():
+        by_title[normalize(name), piece_of_game(name)].append(path)
+    for (title, piece), paths in by_title.items():
         if len(paths) > 1:
             groups.append(
                 DuplicateGroup(
-                    key=key, system=system_name,
+                    key=f"{title} ({piece})" if piece else title, system=system_name,
                     files=sorted(paths), reason="title",
                 )
             )

@@ -859,6 +859,7 @@ def write_sort_databases(
     axes: tuple[str, ...] = SORT_AXES,
     overwrite: bool = False,
     tmp_dir: Optional[Path] = None,
+    dry_run: bool = False,
 ) -> dict[str, list[Path]]:
     """Write per-axis HyperSpin sort databases for *system_name*.
 
@@ -873,7 +874,8 @@ def write_sort_databases(
     ``config.effective_atomic_tmp_dir`` so writes land on the same
     filesystem as the target and ``os.replace`` stays atomic.
 
-    Returns a dict {axis: [written_paths]}.
+    Returns a dict {axis: [written_paths]}. With *dry_run*, those are the files
+    it would write, and nothing is created.
     """
     written: dict[str, list[Path]] = {a: [] for a in axes}
     sys_dir = databases_dir / system_name
@@ -892,12 +894,16 @@ def write_sort_databases(
             continue
 
         axis_dir = sys_dir / axis.capitalize()
-        axis_dir.mkdir(parents=True, exist_ok=True)
+        if not dry_run:
+            axis_dir.mkdir(parents=True, exist_ok=True)
 
         for bucket_name, bucket_games in buckets.items():
             safe = _safe_bucket_filename(bucket_name)
             out_path = axis_dir / f"{safe}.xml"
             if out_path.exists() and not overwrite:
+                continue
+            if dry_run:
+                written[axis].append(out_path)
                 continue
 
             root = ET.Element("menu")

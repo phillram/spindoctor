@@ -530,6 +530,24 @@ def test_wheel_wiring_ok_when_emulator_resolves(tmp_path):
     assert "demul.exe" in emu.detail
 
 
+@pytest.mark.parametrize("installed", [True, False])
+def test_wheel_wiring_finds_emulator_in_the_wheels_own_settings(tmp_path, installed):
+    cfg = _mk_cabinet(tmp_path)
+    rl = tmp_path / "RocketLauncher"
+    (rl / "Settings" / "Dreamcast").mkdir(parents=True)
+    (rl / "Settings" / "Dreamcast" / "Emulators.ini").write_text(
+        "[ROMS]\nDefault_Emulator=Flycast\n\n[Flycast]\nEmu_Path=..\\Emulators\\Flycast\\flycast.exe\n",
+        encoding="utf-8")
+    if installed:
+        (tmp_path / "Emulators" / "Flycast").mkdir(parents=True)
+        (tmp_path / "Emulators" / "Flycast" / "flycast.exe").write_bytes(b"MZ")
+    cfg.rocketlauncher_dir = str(rl)
+    _seed_main_menu(cfg, "Dreamcast")
+    emu = _sub(_wheel_node(health.check_wheel_wiring(cfg, fix=False, fixes_applied=[]), "Dreamcast"), "Emulator")
+    assert emu.status == (health.Status.OK if installed else health.Status.WARN)
+    assert "flycast.exe" in emu.detail
+
+
 def test_wheel_wiring_flags_reverse_orphan(tmp_path):
     """A system set up under Databases/ but not on the Main Menu is invisible."""
     cfg = _mk_cabinet(tmp_path)
@@ -578,6 +596,34 @@ def test_wheel_wiring_warns_when_emulator_exe_missing_on_disk(tmp_path):
 
 
 # ─── check_pc_launchability ──────────────────────────────────────────────────
+
+
+def _shared_ini(tmp_path, *games, text):
+    """A PC wheel whose games are sections of one PCLauncher\\PC Games.ini."""
+    cfg, rl = _pc_cabinet(tmp_path, *games)
+    ini = rl / "Modules" / "PCLauncher" / "PC Games.ini"
+    ini.parent.mkdir(parents=True)
+    ini.write_text(text, encoding="utf-8")
+    return _wheel_node(health.check_pc_launchability(cfg), "PC Games")
+
+
+def test_pc_launch_reads_the_wheels_shared_ini(tmp_path):
+    (tmp_path / "Utilities").mkdir()
+    (tmp_path / "Utilities" / "power.exe").write_bytes(b"MZ")
+    node = _shared_ini(tmp_path, "exit", "Steam Game", "Link", text=(
+        "[Exit]\nApplication=..\\Utilities\\power.exe\n"   # relative to the RocketLauncher folder
+        "[Steam Game]\nSteamID=570\n[Link]\nApplication=steam://rungameid/570\n"))
+    assert node.status == health.Status.OK
+    assert "3 game(s) OK" in node.detail
+
+
+def test_pc_launch_flags_what_is_wrong_in_the_shared_ini(tmp_path):
+    node = _shared_ini(tmp_path, "exit", "Doom", text="[exit]\nApplication=..\\Utilities\\gone.exe\n")
+    missing, stale = _sub(node, "per-game INIs"), _sub(node, "Application paths")
+    assert "1/2" in missing.detail and "Doom" in missing.detail
+    assert "1/2" in stale.detail and "exit" in stale.detail
+    for check in (missing, stale):   # never suggests rewriting the wheel's settings
+        assert "PC Games.ini" in check.fix and "spindoctor" not in check.fix
 
 
 def _pc_cabinet(tmp_path, *games, emulator="PCLauncher"):

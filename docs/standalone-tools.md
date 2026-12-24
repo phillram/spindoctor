@@ -61,9 +61,25 @@ in HyperHQ's Tools menu. `--output-dir` overrides the destination.
 For a wheel, the target database must exist and use PCLauncher. Installation
 uses its first `Rom_Path` when available, otherwise its PCLauncher folder, and
 adds database/module routing and missing bundled wheel art with `--apply`.
-**Helper files are written even without Apply; registration is what previews.**
+**Without `--apply` a wheel install only previews and writes nothing**, the
+`.bat` files included (3.12.0 and older wrote them anyway; `doctor` points out
+any left with no wheel entry). For the Tools menu the helper files are written
+straight away, and for `idle-tour` and `hyperspin-watchdog` only the Startup
+Script entry waits for `--apply`.
 Existing custom art is preserved; uninstall only removes art still matching
 SpinDoctor's bytes.
+
+In the GUI it's **Custom Wheels → Cabinet tools for HyperSpin**. Each tool is
+listed with what it does and where it is installed (refreshed after each
+install or uninstall, or with **Check status**):
+
+- **Wheel entries**: pick the wheel (Toolkit by default), tick the tools and
+  click **Install into Toolkit wheel** or **Uninstall from Toolkit wheel**;
+  the buttons name the wheel picked and follow **Apply changes** (off: a
+  preview). **Or for HyperHQ's Tools menu** writes the same tools as `.bat`
+  files to a folder instead.
+- **Start with HyperSpin**: `idle-tour` and `hyperspin-watchdog`, with
+  **Add to HyperSpin's startup** and **Remove from HyperSpin's startup**.
 
 Helpers run through the EXE that wrote them. The cabinet helpers below
 (`shut-down-cabinet` to `set-windows-resolution`) start their command and

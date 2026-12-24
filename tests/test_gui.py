@@ -607,19 +607,14 @@ def test_read_only_invocations_are_recognised(args):
     # dialog the GUI shows is the only safety gate. The DRY RUN banner
     # would only confuse users since --yes already commits.
     ("match", "list"),
-    ("organize", "MAME"),  # organize without --restructure --apply is XML-only
+    ("organize", "MAME"),  # a preview: sort wheels wait for --apply too
 ])
 def test_extra_read_only_invocations(args):
-    # match list and bare `organize` write sort wheels but don't move
-    # ROMs — close enough to "read-only" that the DRY RUN banner is
-    # noise. Confirms _is_read_only_invocation handles both shapes.
+    # Confirms _is_read_only_invocation handles both shapes.
     if args[0] == "match":
         assert gui._is_read_only_invocation(args) is True
     else:
-        # `organize` without sub-tokens isn't in the read-only set
-        # (it does touch XML); the banner is acceptable for it.
-        # This test pins the negative case so a future "should be
-        # read-only" expansion is intentional.
+        # Bare `organize` previews the sort wheels, so it gets the DRY RUN banner.
         assert gui._is_read_only_invocation(args) is False
 
 
@@ -647,6 +642,22 @@ def test_extra_read_only_invocations(args):
 ])
 def test_dry_run_capable_invocations_are_not_read_only(args):
     assert gui._is_read_only_invocation(args) is False
+
+
+@pytest.mark.parametrize("apply_on", [False, True])
+def test_build_sort_wheels_follows_apply_changes(monkeypatch, apply_on):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._select_page("Systems")
+        calls = []
+        monkeypatch.setattr(app, "_run_cli", lambda _bin, args, **_k: calls.append(list(args)))
+        app._global_apply_var.set(apply_on)
+        app._organize_system_var.set("MAME")
+        app._organize_overwrite_sort_var.set(True)
+        app._run_organize()
+        assert calls == [["organize", "MAME", "--overwrite-sort"] + ["--apply"] * apply_on]
+    finally:
+        app.root.destroy()
 
 
 def test_only_commands_with_a_dry_run_get_the_dry_run_banner():
@@ -745,6 +756,28 @@ def test_messages_name_pages_that_exist():
             for page in named.findall(node.value) if page not in pages
         ]
     assert wrong == []
+
+
+def test_the_message_after_setup_names_a_page_and_button_that_exist(monkeypatch):
+    """It said "Try Audit → Run doctor next": there is no Audit page or Run doctor button."""
+    import re
+
+    source = Path(gui.__file__).read_text(encoding="utf-8")
+    page, button = re.search(r'"Setup saved\. Try (.+?) → (.+?) next\."', source).groups()
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        assert page in app._tab_base_names
+        app._select_page(page)
+
+        def labels(widget):
+            for child in widget.winfo_children():
+                if child.winfo_class() == "TButton":
+                    yield child.cget("text")
+                yield from labels(child)
+
+        assert button in set(labels(app.root.nametowidget(app._nb.select())))
+    finally:
+        app.root.destroy()
 
 
 # ─── Folder-open helpers ──────────────────────────────────────────────────────
@@ -2311,10 +2344,32 @@ def test_library_wide_scan_buttons_run_without_a_system(monkeypatch):
             if calls:
                 ran[button.cget("text")] = list(calls["args"])
         assert "Find cross-system dupes" in ran and "Generate report" in ran
+        # "Stats — playtime overview" ran `stats`, which has no playtime in it.
+        assert ran["Playtime overview"] == ["stats-report"]
+        assert ran["Coverage by system"] == ["stats"]
         for label, args in ran.items():
             command = cli.commands[args[0]]
             takes_all = any("--all" in p.opts for p in command.params)
             assert not takes_all or args[0] == "stats" or "--all" in args, label
+    finally:
+        app.root.destroy()
+
+
+def test_lint_is_not_offered_as_a_library_check(monkeypatch):
+    """"Lint config + databases" ran `lint`, which only reads SpinDoctor's own source code."""
+    assert not any(p.split()[0] == "lint" for p in gui._CUSTOM_COMMAND_PRESETS)
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._select_page("Diagnostics")
+
+        def labels(widget):
+            for child in widget.winfo_children():
+                if child.winfo_class() == "TButton":
+                    yield child.cget("text")
+                yield from labels(child)
+
+        assert not [text for text in labels(app.root) if "Lint" in text]
     finally:
         app.root.destroy()
 

@@ -123,13 +123,23 @@ def test_lint_default_root_is_package(monkeypatch):
 
     def scan(root):
         roots.append(root)
-        return lint_mod.LintReport()
+        return lint_mod.LintReport(files_scanned=1)
 
     monkeypatch.setattr(lint_mod, "lint_tree", scan)
     result = CliRunner().invoke(cli, ["lint"])
     assert result.exit_code == 0, result.output
     assert roots == [Path(spindoctor.__file__).resolve().parent]
-    assert "scanned 0 file(s)" in unstyle(result.output)
+    assert "scanned 1 file(s)" in unstyle(result.output)
+
+
+def test_lint_without_source_code_says_so(tmp_path):
+    """The Windows programs have no .py files: lint said "scanned 0 file(s); 0 finding(s)"
+    and passed, as if everything had been checked."""
+    result = CliRunner().invoke(cli, ["lint", "--source", str(tmp_path)])
+    assert result.exit_code == 1, result.output
+    text = " ".join(unstyle(result.output).split())
+    assert "No Python files under" in text
+    assert "spindoctor doctor" in text
 
 
 # ─── find-orphan-media (dry-run is the default) ──────────────────────────────

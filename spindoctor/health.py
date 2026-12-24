@@ -13,11 +13,12 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import threading
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from .config import Config, get_systems
 from .database import find_database, load_database
@@ -1000,24 +1001,25 @@ def check_wheel_wiring(
                 node.children.append(Check(
                     name="Emulator", status=Status.OK, detail="PCLauncher",
                 ))
-            elif not _read_emulator_exe(emu, rl_dir):
+            elif not _read_emulator_exe(emu, rl_dir, system=system):
                 node.children.append(Check(
                     name="Emulator", status=Status.WARN,
-                    detail=f'"{emu}" not found in Global Emulators.ini — games may not launch',
+                    detail=f'"{emu}" not found in the wheel\'s Emulators.ini or Global Emulators.ini — games may not launch',
                     fix="Add the emulator to Settings/Global Emulators.ini with an Emu_Path=",
                 ))
             else:
                 # Emulator is registered — now confirm its binary exists on disk,
                 # otherwise the wheel opens but nothing launches (stale Emu_Path
                 # after an uninstall / drive-letter change).
-                exe_name = _read_emulator_exe(emu, rl_dir)
-                emu_path = _read_emulator_emu_path(emu, rl_dir)
+                exe_name = _read_emulator_exe(emu, rl_dir, system=system)
+                emu_path = _read_emulator_emu_path(emu, rl_dir, system=system)
                 candidates = _resolve_emu_path(emu_path, rl_dir) if emu_path else []
                 if candidates and not any(c.exists() for c in candidates):
                     node.children.append(Check(
                         name="Emulator", status=Status.WARN,
                         detail=f"{emu} exe not found on disk: {emu_path}",
-                        fix="Fix Emu_Path in Settings/Global Emulators.ini, or reinstall the emulator",
+                        fix=("Fix Emu_Path in the wheel's Emulators.ini or Settings/Global Emulators.ini, "
+                             "or reinstall the emulator"),
                     ))
                 else:
                     node.children.append(Check(
@@ -1061,6 +1063,8 @@ def check_pc_launchability(config: Config) -> Check:
     layer that actually produces "Cannot find this Application" — and, per PC
     system, checks that every game in the database has an INI whose
     ``Application=`` path still exists on disk (the stale-drive-letter bug).
+    PCLauncher also reads a game's ``[<game>]`` section from the wheel's shared
+    ``PCLauncher/<System>.ini``, which is how the Toolkit wheel is set up.
 
     Diagnosis only: the fixes (`add-pc-system` / `pc-rename`) rewrite RL config
     and per-game INIs, which is too broad to fold into a blanket ``doctor --fix``
@@ -1081,6 +1085,8 @@ def check_pc_launchability(config: Config) -> Check:
     )
 
     rl_dir = Path(config.rocketlauncher_dir)
+    look = _RomLookup(rl_dir)
+    module = look.modules_dir() / "PCLauncher" / "PCLauncher.ahk"
     mm_path = Path(config.hyperspin_dir) / "Databases" / "Main Menu" / "Main Menu.xml"
     pc_systems = [
         w for w in _main_menu_wheels(mm_path)
@@ -1103,24 +1109,42 @@ def check_pc_launchability(config: Config) -> Check:
             parent.children.append(node)
             continue
 
-        ini_dir = rl_dir / "Modules" / "PCLauncher" / system
+        ini_dir = module.parent / system
+        shared_ini = module.parent / f"{system}.ini"
         missing_ini: list[str] = []
         stale_app: list[str] = []
+        stale_shared: list[str] = []
         for name in games:
             ini = ini_dir / f"{_win_safe_stem(name)}.ini"
-            if not ini.exists():
-                missing_ini.append(name)
-                continue
-            app = read_pclauncher_ini_application_path(ini, section_name=name)
-            if _pc_app_exists(app) is False:
+            own = ini.exists()
+            if own and _pc_app_exists(read_pclauncher_ini_application_path(ini, section_name=name)) is False:
                 stale_app.append(name)
+            if own:
+                continue
+            setting = {key: look.module_setting(module, system, name, [name], key)[0]
+                       for key in ("Application", "SteamID", "OriginGame")}
+            app = setting["Application"].strip('"').strip()
+            if not any(setting.values()):
+                missing_ini.append(name)
+            elif app and "://" not in app:
+                program = _resolve_rom_path(app, rl_dir)  # relative to the RocketLauncher folder
+                if program is not None and not program.exists():
+                    stale_shared.append(name)
 
         total = len(games)
         if missing_ini:
             node.children.append(Check(
                 name="per-game INIs", status=Status.FAIL,
                 detail=f"{len(missing_ini)}/{total} games have no PCLauncher INI (e.g. {missing_ini[0]})",
-                fix=f'spindoctor add-pc-system "{system}" --apply',
+                fix=(f"Add a section named after each game, with Application=, to {shared_ini}"
+                     if shared_ini.is_file() else f'spindoctor add-pc-system "{system}" --apply'),
+            ))
+        if stale_shared:
+            node.children.append(Check(
+                name="Application paths", status=Status.FAIL,
+                detail=(f"{len(stale_shared)}/{total} games' Application path is missing on disk "
+                        f"(e.g. {stale_shared[0]})"),
+                fix=f"Correct Application= in each game's section of {shared_ini}",
             ))
         if stale_app:
             node.children.append(Check(
@@ -9190,12 +9214,20 @@ def check_refresh_helpers(config: Config) -> Check:
             # Re-run install-tools the way it was run: same helpers (a renamed
             # one as its new name), same folder, same wheel.
             names = {th.RENAMED.get(b.stem, b.stem) for b in bats}
-            fix = "spindoctor install-tools " + th.tool_option(
-                [h for h in th.HELPERS if h.name in names])
+            tools = th.tool_option([h for h in th.HELPERS if h.name in names])
+            fix = "spindoctor install-tools " + tools
             if hf.system is not None:
                 if not hf.system_default:
                     fix += f' --output-dir "{hf.folder}"'
-                fix += f' --add-to-system "{hf.system}"' + (" --apply" if hf.wired else "")
+                fix += f' --add-to-system "{hf.system}" --apply'
+                if not hf.wired:
+                    # Left by a wheel install run without --apply (older
+                    # versions wrote the .bat files then): no wheel entry
+                    # runs them, so they can go instead.  An unwired folder
+                    # is the Rom_Path one or Modules\PCLauncher\<System>,
+                    # and uninstall-tools looks in both.
+                    fix = (f"{fix} to put them on the wheel, or remove them: "
+                           f'spindoctor uninstall-tools {tools} --add-to-system "{hf.system}" --apply')
             if len(missing) == 1:
                 detail = f"{broken} of {where} run {missing[0]}, which no longer exists"
             else:
@@ -9433,13 +9465,14 @@ def check_orphan_media(config: Config) -> Check:
         return Check(name="Orphan media", status=Status.INFO,
                      detail="hyperspin_dir not configured; skipping")
 
-    from .orphan_media import find_orphan_media
+    from .orphan_media import MediaUse, find_orphan_media
 
+    use = MediaUse(config)
     total = 0
     systems_hit = 0
     for system in get_systems(config):
         try:
-            n = len(find_orphan_media(system, config).orphans)
+            n = len(find_orphan_media(system, config, use).orphans)
         except Exception:  # noqa: BLE001 — a bad DB is check_databases' problem
             continue
         if n:
@@ -9458,7 +9491,14 @@ def check_orphan_media(config: Config) -> Check:
 # ─── orchestration ────────────────────────────────────────────────────────────
 
 
-def run_health_checks(config: Config, fix: bool = False) -> HealthReport:
+SLOW_CHECK_SECONDS = 5.0
+
+
+def run_health_checks(config: Config, fix: bool = False,
+                      on_slow: Optional[Callable[[str], None]] = None) -> HealthReport:
+    """Run every check. *on_slow* gets the name of each check that is still
+    running after :data:`SLOW_CHECK_SECONDS`, from another thread: the ones that
+    open every video take minutes on a full cabinet."""
     report = HealthReport()
 
     def _safe(name: str, fn) -> None:
@@ -9469,6 +9509,11 @@ def run_health_checks(config: Config, fix: bool = False) -> HealthReport:
         permission error, a malformed INI it didn't anticipate) must not take
         down the whole report.
         """
+        timer = None
+        if on_slow is not None:
+            timer = threading.Timer(SLOW_CHECK_SECONDS, on_slow, args=(name,))
+            timer.daemon = True
+            timer.start()
         try:
             report.add(fn())
         except Exception as e:  # noqa: BLE001
@@ -9476,6 +9521,9 @@ def run_health_checks(config: Config, fix: bool = False) -> HealthReport:
                 name=name, status=Status.FAIL,
                 detail=f"check crashed: {type(e).__name__}: {e}",
             ))
+        finally:
+            if timer is not None:
+                timer.cancel()
 
     _safe("Paths", lambda: check_paths(config))
     _safe("External binaries", lambda: check_binaries(config))
