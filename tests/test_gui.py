@@ -758,6 +758,28 @@ def test_messages_name_pages_that_exist():
     assert wrong == []
 
 
+def test_the_message_after_setup_names_a_page_and_button_that_exist(monkeypatch):
+    """It said "Try Audit → Run doctor next": there is no Audit page or Run doctor button."""
+    import re
+
+    source = Path(gui.__file__).read_text(encoding="utf-8")
+    page, button = re.search(r'"Setup saved\. Try (.+?) → (.+?) next\."', source).groups()
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        assert page in app._tab_base_names
+        app._select_page(page)
+
+        def labels(widget):
+            for child in widget.winfo_children():
+                if child.winfo_class() == "TButton":
+                    yield child.cget("text")
+                yield from labels(child)
+
+        assert button in set(labels(app.root.nametowidget(app._nb.select())))
+    finally:
+        app.root.destroy()
+
+
 # ─── Folder-open helpers ──────────────────────────────────────────────────────
 
 def test_open_path_uses_platform_specific_command(monkeypatch, tmp_path):
