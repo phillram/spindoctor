@@ -153,6 +153,74 @@ jobs:
         if: runner.os == 'Windows'
         run: pytest -q tests/test_gui.py tests/test_gui_cli_contract.py tests/test_gui_introvideo_selection.py --durations=15
 
+  real-cabinet:
+    # Every button and Console preset, run against a stripped copy of the
+    # owner's real cabinet (private repo phillram/spindoctor-cabinet, read
+    # with a read-only deploy key). Pins what each command changes and fails
+    # on previews that write to the cabinet. Forks get no secrets, so their
+    # PRs skip this job and rely on the synthetic-cabinet tests.
+    name: Real cabinet (Windows)
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Check out the private cabinet
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: phillram/spindoctor-cabinet
+          ssh-key: ${{ secrets.CABINET_DEPLOY_KEY }}
+          path: cabinet
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .[all]
+          pip install pytest
+
+      - name: Set TCL_LIBRARY (Windows)
+        if: runner.os == 'Windows'
+        shell: python
+        run: |
+          import os, pathlib
+          prefix = pathlib.Path(__import__('sys').prefix)
+          candidates = sorted(
+              list(dict.fromkeys([*prefix.glob("tcl/tcl8*"), *prefix.glob("tcl8*")])),
+              key=lambda p: p.name, reverse=True,
+          )
+          found = None
+          for candidate in candidates:
+              for sub in (candidate, candidate / "library"):
+                  init = sub / "init.tcl"
+                  try:
+                      if init.exists() and init.stat().st_size > 0:
+                          found = sub
+                          break
+                  except OSError:
+                      pass
+              if found:
+                  break
+          if found:
+              with open(os.environ["GITHUB_ENV"], "a") as f:
+                  f.write(f"TCL_LIBRARY={found.as_posix()}\n")
+              print(f"TCL_LIBRARY={found.as_posix()}")
+          else:
+              print("WARNING: init.tcl not found — Tk tests may fail")
+
+      - name: Run against the real cabinet
+        env:
+          SPINDOCTOR_CABINET: ${{ github.workspace }}\cabinet
+        run: pytest -q tests/test_real_cabinet.py --durations=15
+
   build-smoke:
     name: PyInstaller build smoke test
     # On every PR, verify the Windows build still produces working binaries.
