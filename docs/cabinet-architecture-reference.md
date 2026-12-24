@@ -132,7 +132,7 @@ Module=MAME.ahk
 System emulator definitions and `Games.ini` overrides can supersede defaults.
 Check the effective selection, not just the global entry. `audit` uses
 RocketLauncher ROM paths where configured; `check-archive-ext` compares archive
-contents with effective allowed extensions.
+contents with effective allowed extensions, for archives RocketLauncher unpacks.
 
 A game on several discs can be one wheel entry. RocketLauncher's Pause menu
 (Change Disc) runs the module's disc step, and some emulators change discs from a
