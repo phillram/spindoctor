@@ -2376,7 +2376,7 @@ class _SpinDoctorGUI:
             self._startup_health_checks()
             if not skip:
                 self._set_status(
-                    "Setup saved. Try Audit → Run doctor next."
+                    "Setup saved. Try Diagnostics → Run health check next."
                 )
 
         def _run_doctor_async() -> None:
