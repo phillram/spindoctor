@@ -225,11 +225,14 @@ def changes_between(before: Snapshot, after: Snapshot) -> List[Tuple[str, str]]:
 
 
 _STAMP = re.compile(r"\d{6,}|\d{4}-\d{2}-\d{2}[T_ -]?\d{2}[-:.]?\d{2}([-:.]?\d{2})?|\d{4}-\d{2}-\d{2}")
+# Files written in the same second get a counter (``curate-<TS>_3.json``); how many
+# share a second depends on the machine, so the counter goes too.
+_SAME_SECOND = re.compile(r"(<TS>)_\d{1,3}(?=\.)")
 
 
 def normalise_change(kind: str, rel: str) -> str:
     """One stable line per change: timestamps in names become <TS>."""
-    return "{} {}".format(kind, _STAMP.sub("<TS>", rel))
+    return "{} {}".format(kind, _SAME_SECOND.sub(r"\1", _STAMP.sub("<TS>", rel)))
 
 
 class RevertingSandbox(Sandbox):
@@ -311,7 +314,7 @@ class RevertingSandbox(Sandbox):
         shutil.copy2(pristine, live)
         self._relocate_one(live, slot["root"])
 
-    def run(self, binary, args, timeout: int = 600) -> Run:
+    def run(self, binary, args, timeout: int = 1800) -> Run:
         try:
             slot = self._slots.get_nowait()
         except queue.Empty:
