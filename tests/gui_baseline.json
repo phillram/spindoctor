@@ -3351,7 +3351,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor repath-system \"Nintendo Entertainment System\" --rom-path \"<CAB>/Staging\" --apply"
+      "run": "spindoctor repath-system \"Nintendo Entertainment System\" --rom-path \"<CAB>/Staging\""
      }
     ],
     "outcome": "command"
