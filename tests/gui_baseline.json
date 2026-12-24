@@ -252,44 +252,6 @@
     "outcome": "command"
    }
   },
-  "Custom Wheels / Install for HyperHQ → Tools menu / Browse": {
-   "apply": {
-    "outcome": "dialog"
-   },
-   "dry": {
-    "outcome": "dialog"
-   }
-  },
-  "Custom Wheels / Install for HyperHQ → Tools menu / Install Tools-menu helpers": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Tick at least one helper before clicking Install Tools-menu helpers."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Tick at least one helper before clicking Install Tools-menu helpers."
-   }
-  },
-  "Custom Wheels / Install into an existing wheel system / Install into wheel": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Tick at least one helper before clicking Install into wheel."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Tick at least one helper before clicking Install into wheel."
-   }
-  },
-  "Custom Wheels / Install into an existing wheel system / Uninstall from wheel": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Tick at least one helper before clicking Uninstall from wheel."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Tick at least one helper before clicking Uninstall from wheel."
-   }
-  },
   "Custom Wheels / Manage favorites / Add": {
    "apply": {
     "commands": [
@@ -356,6 +318,24 @@
    },
    "dry": {
     "outcome": "ui"
+   }
+  },
+  "Custom Wheels / Or for HyperHQ's Tools menu / Browse": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Custom Wheels / Or for HyperHQ's Tools menu / Install for the Tools menu": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Tick at least one tool before clicking Install for the Tools menu."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Tick at least one tool before clicking Install for the Tools menu."
    }
   },
   "Custom Wheels / Refresh custom wheels / Refresh selected": {
@@ -448,6 +428,62 @@
      }
     ],
     "outcome": "command"
+   }
+  },
+  "Custom Wheels / Start with HyperSpin / Add to HyperSpin's startup": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Tick at least one tool before clicking Add to HyperSpin's startup."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Tick at least one tool before clicking Add to HyperSpin's startup."
+   }
+  },
+  "Custom Wheels / Start with HyperSpin / Check status": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Custom Wheels / Start with HyperSpin / Remove from HyperSpin's startup": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Tick at least one tool before clicking Remove from HyperSpin's startup."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Tick at least one tool before clicking Remove from HyperSpin's startup."
+   }
+  },
+  "Custom Wheels / Wheel entries / Check status": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Custom Wheels / Wheel entries / Install into Toolkit wheel": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Tick at least one tool before clicking Install into Toolkit wheel."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Tick at least one tool before clicking Install into Toolkit wheel."
+   }
+  },
+  "Custom Wheels / Wheel entries / Uninstall from Toolkit wheel": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Tick at least one tool before clicking Uninstall from Toolkit wheel."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Tick at least one tool before clicking Uninstall from Toolkit wheel."
    }
   },
   "Diagnostics / Audit a system / Audit all systems": {
@@ -630,6 +666,26 @@
     "outcome": "command"
    }
   },
+  "Diagnostics / Library-wide scans / Coverage by system": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor stats"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor stats"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
   "Diagnostics / Library-wide scans / Find cross-system dupes": {
    "apply": {
     "commands": [
@@ -730,12 +786,12 @@
     "outcome": "command"
    }
   },
-  "Diagnostics / Library-wide scans / Lint config + databases": {
+  "Diagnostics / Library-wide scans / Playtime overview": {
    "apply": {
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor lint"
+      "run": "spindoctor stats-report"
      }
     ],
     "outcome": "command"
@@ -744,7 +800,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor lint"
+      "run": "spindoctor stats-report"
      }
     ],
     "outcome": "command"
@@ -765,26 +821,6 @@
      {
       "exit": 0,
       "run": "spindoctor preview --all --output-dir \"<CAB>/Output\" --open"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Diagnostics / Library-wide scans / Stats — playtime overview": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor stats"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor stats"
      }
     ],
     "outcome": "command"
@@ -3369,7 +3405,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor organize \"Nintendo Entertainment System\""
+      "run": "spindoctor organize \"Nintendo Entertainment System\" --apply"
      }
     ],
     "outcome": "command"
@@ -4579,10 +4615,6 @@
   "lightgun detect": {
    "exit": 0,
    "run": "spindoctor lightgun detect"
-  },
-  "lint": {
-   "exit": 0,
-   "run": "spindoctor lint"
   },
   "mainmenu add <SYSTEM> --apply": {
    "exit": 0,

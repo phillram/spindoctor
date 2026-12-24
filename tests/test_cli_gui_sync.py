@@ -31,6 +31,7 @@ GUI_SOURCE = Path(__file__).resolve().parents[1] / "spindoctor" / "gui.py"
 
 # CLI commands no GUI button sends yet.
 GUI_GAPS = {
+    "lint",  # GUI button removed in #795: it only checks SpinDoctor's own source. Keep the CLI or drop it?
     "add-system", "backup sidecar list", "backup sidecar restore", "batch-edit", "boot-intros list",
     "boot-intros off", "boot-intros on", "check-videos", "cleanup categories", "clone", "config game-override clear",
     "config game-override list", "config game-override set", "config init", "config set", "config system clear",
@@ -73,6 +74,9 @@ IMPORT_GAPS = {
     "config:get_game_override", "config:get_system_overrides", "config:get_systems", "database:find_database",
     "database:load_database", "idle_tour:settings_location", "introvideo:autorun_status", "introvideo:list_videos",
     "rocketlauncher:list_exe_candidates", "romutils:similarity", "scraper:SteamClient",
+    # Cabinet tools box (#799): helper lists and status read in-process; needs an install-tools --json status.
+    "toolkit_helpers:STARTUP_HELPERS", "toolkit_helpers:WHEEL_HELPERS", "toolkit_status:NOT_INSTALLED",
+    "toolkit_status:statuses",
 }
 
 _ALIASES = {"spindoctor-fav": "fav", "spindoctor-recent": "recent", "spindoctor-stats": "stats-report"}
