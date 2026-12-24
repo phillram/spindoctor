@@ -25,8 +25,13 @@ from typing import Dict, List, Optional, Tuple
 
 from .cabinet import _png
 from .cli_runner import Run, Sandbox
+from .file_checks import damage
 
 CABINET_ENV = "SPINDOCTOR_CABINET"
+# A folder on another drive for the ROM stand-ins, as the cabinet keeps Arcade on
+# D: and ROMs on E:. Without it both share one drive, and paths that cross
+# drives (relpath, moves) behave as they never do on the cabinet.
+E_ENV = "SPINDOCTOR_CABINET_E_ROOT"
 TEXT_EXT = {".ini", ".cfg", ".opt", ".json", ".xml", ".conf", ".rmp", ".ahk", ".isd", ".bat", ".vbs",
             ".psd1", ".m3u", ".cue", ".lpl", ".txt"}
 _ARCADE = re.compile(r"[Dd]:(\\\\|\\|/)+Arcade(?![A-Za-z0-9])")
@@ -53,6 +58,11 @@ class RealCabinet:
     sample_system: str = "Nintendo Entertainment System"
     sample_game: str = ""
     integrated: bool = True
+    e_dir: Optional[Path] = None  # the cabinet's E:\ when it is not root/E (another drive)
+
+    @property
+    def edrive(self) -> Path:
+        return self.e_dir or self.root / "E"
 
     @property
     def hyperspin(self) -> Path:
@@ -72,7 +82,7 @@ class RealCabinet:
 
     @property
     def roms(self) -> Path:
-        return self.root / "E" / "Games"
+        return self.edrive / "Games"
 
     @property
     def extras(self) -> Path:
@@ -83,7 +93,7 @@ class RealCabinet:
         if kind == "zip":
             return next(iter(sorted((self.roms / "MAME").glob("*.zip"))), self.extras / "none.zip")
         if kind == "exe":
-            return next(iter(sorted((self.root / "E").rglob("*.exe"))), self.extras / "none.exe")
+            return next(iter(sorted(self.edrive.rglob("*.exe"))), self.extras / "none.exe")
         if kind == "xml":
             return self.hyperspin / "Databases" / "MAME" / "MAME.xml"
         return {
@@ -96,8 +106,8 @@ class RealCabinet:
         }[kind]
 
 
-def _relocate_text(text: str, root: Path) -> str:
-    arcade, edrive = str(root / "Arcade"), str(root / "E")
+def _relocate_text(text: str, root: Path, edrive: Optional[Path] = None) -> str:
+    arcade, edrive = str(root / "Arcade"), str(edrive or root / "E")
 
     def spell(path: str, sep: str) -> str:
         if sep.startswith("/"):
@@ -110,7 +120,7 @@ def _relocate_text(text: str, root: Path) -> str:
     return _EDRIVE.sub(lambda m: spell(edrive, m.group(1)) + m.group(1), text)
 
 
-def relocate_file(path: Path, root: Path) -> None:
+def relocate_file(path: Path, root: Path, edrive: Optional[Path] = None) -> None:
     """Point a copied file's D:\\Arcade and E:\\ paths at *root*, keeping its encoding."""
     if path.suffix.lower() not in TEXT_EXT:
         return
@@ -121,9 +131,30 @@ def relocate_file(path: Path, root: Path) -> None:
         text, enc = raw.decode("utf-8"), "utf-8"
     except UnicodeDecodeError:
         text, enc = raw.decode("cp1252", "replace"), "cp1252"
-    new = _relocate_text(text, root)
+    new = _relocate_text(text, root, edrive)
     if new != text:
         path.write_bytes(new.encode(enc, "replace"))
+
+
+def e_root() -> Optional[Path]:
+    """The other drive's folder for E: copies (``SPINDOCTOR_CABINET_E_ROOT``), or None."""
+    value = os.environ.get(E_ENV, "").strip()
+    if not value:
+        return None
+    path = Path(value)
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _edrive_note(root: Path) -> Path:
+    """Beside the cabinet copy: where its E: is, when not inside it."""
+    return root.parent / (root.name + ".edrive.txt")
+
+
+def edrive_of(root: Path) -> Optional[Path]:
+    """The E: copy that belongs to the cabinet copy at *root*, when it lives elsewhere."""
+    note = _edrive_note(root)
+    return Path(note.read_text(encoding="utf-8").strip()) if note.is_file() else None
 
 
 def materialize(dest: Path) -> RealCabinet:
@@ -132,8 +163,12 @@ def materialize(dest: Path) -> RealCabinet:
     if src is None:
         raise RuntimeError("{} is not set to a cabinet checkout".format(CABINET_ENV))
     dest.mkdir(parents=True, exist_ok=True)
-    for part in ("Arcade", "E"):
-        shutil.copytree(src / part, dest / part)
+    shutil.copytree(src / "Arcade", dest / "Arcade")
+    other = e_root()
+    edrive = Path(tempfile.mkdtemp(prefix="cabinet-e-", dir=other)) / "E" if other else dest / "E"
+    shutil.copytree(src / "E", edrive)
+    if other:
+        _edrive_note(dest).write_text(str(edrive) + "\n", encoding="utf-8")
     listing = src / "RELOCATE.txt"
     if listing.is_file():  # the files that hold cabinet paths, listed by the fixture builder
         rels = [r for r in listing.read_text(encoding="utf-8").splitlines() if r.strip()]
@@ -141,9 +176,9 @@ def materialize(dest: Path) -> RealCabinet:
         rels = [p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file()]
     for rel in rels:
         if (dest / rel).is_file():
-            relocate_file(dest / rel, dest)
+            relocate_file(dest / rel, dest, edrive)
     _relocated_list(dest).write_text("\n".join(rels) + "\n", encoding="utf-8")
-    cab = RealCabinet(root=dest)
+    cab = RealCabinet(root=dest, e_dir=edrive if other else None)
     db = cab.hyperspin / "Databases" / cab.sample_system / (cab.sample_system + ".xml")
     match = re.search(r'<game name="([^"]+)"', db.read_text(encoding="utf-8", errors="replace")) if db.is_file() else None
     cab.sample_game = match.group(1) if match else "Example"
@@ -184,7 +219,7 @@ def config_for(cab: RealCabinet):
         if key.startswith("_"):
             continue
         if isinstance(value, str):
-            value = value.replace("<ARCADE>", str(cab.hyperspin)).replace("<E>", str(cab.root / "E"))
+            value = value.replace("<ARCADE>", str(cab.hyperspin)).replace("<E>", str(cab.edrive))
         values[key] = value
     values.update(
         output_dir=str(cab.root / "Output"), backup_dir=str(cab.root / "Backups"),
@@ -249,6 +284,12 @@ def normalise_change(kind: str, rel: str) -> str:
     return "{} {}".format(kind, _SAME_SECOND.sub(r"\1", _STAMP.sub("<TS>", rel)))
 
 
+def normalise_damage(line: str) -> str:
+    """``normalise_change`` for a ``path: problem`` line."""
+    rel, _, problem = line.partition(": ")
+    return "{}: {}".format(normalise_change("", rel).strip(), problem)
+
+
 class RevertingSandbox(Sandbox):
     """Like ``Sandbox``, but each worker keeps one copy of the cabinet.
 
@@ -259,6 +300,8 @@ class RevertingSandbox(Sandbox):
 
     def __init__(self, template_root: Path, template_home: Path, workers: int = 4):
         super().__init__(template_root, template_home, base_dir=work_root())
+        self.template_e = edrive_of(template_root)  # None: E is inside the cabinet copy
+        self.e_base = Path(tempfile.mkdtemp(prefix="sd-sandbox-e-", dir=e_root())) if self.template_e else None
         self.workers = workers
         self._slots: "queue.Queue[dict]" = queue.Queue()
         self._made = 0
@@ -279,40 +322,86 @@ class RevertingSandbox(Sandbox):
             paths = [root / r for r in listing.read_text(encoding="utf-8").splitlines() if r.strip()]
         else:
             paths = list(root.rglob("*"))
+        edrive = None
+        if self.template_e is not None:
+            edrive = self.e_base / "slot{:02d}".format(n) / "E"
+            shutil.copytree(self.template_e, edrive)
+        slot = {"work": work, "root": root, "home": home, "e": edrive}
         for path in paths + list(home.rglob("*.json")):
             if path.is_file():
-                self._relocate_one(path, root)
-        return {"work": work, "root": root, "home": home,
-                "snap": {"root": snapshot(root), "home": snapshot(home)}}
+                self._relocate_one(path, slot)
+        slot["snap"] = {area: snapshot(slot[area]) for area in self._areas(slot)}
+        return slot
 
-    def _relocate_one(self, path: Path, root: Path) -> None:
+    @staticmethod
+    def _areas(slot: dict) -> List[str]:
+        return ["root", "home"] + (["e"] if slot.get("e") is not None else [])
+
+    def _pairs(self, slot: dict) -> List[Tuple[str, str]]:
+        """(template path, this slot's path) for every area that lives apart."""
+        pairs = [(str(self.template_root), str(slot["root"]))]
+        if slot.get("e") is not None:
+            pairs.append((str(self.template_e), str(slot["e"])))
+        return pairs
+
+    def _relocate_args(self, args, root: Path) -> List[str]:
+        slot = self._local.slot
+        out = []
+        for a in args:
+            a = str(a)
+            for old, new in sorted(self._pairs(slot), key=lambda p: -len(p[0])):
+                a = a.replace(old, new).replace(old.replace("\\", "/"), new.replace("\\", "/"))
+            out.append(a)
+        return out
+
+    def _relocate_one(self, path: Path, slot: dict) -> None:
         if path.suffix.lower() not in TEXT_EXT:
             return
         raw = path.read_bytes()
-        old = str(self.template_root)
-        variants = {old, old.replace("\\", "/"), old.replace("\\", "\\\\")}
+        new = self._relocated(raw, slot)
+        if new != raw:
+            path.write_bytes(new)
+
+    def _relocated(self, raw: bytes, slot: dict) -> bytes:
+        """*raw* (a template file's bytes) with the template's paths pointed at *slot*."""
+        if b":" not in raw:
+            return raw
         try:
             text, enc = raw.decode("utf-8"), "utf-8"
         except UnicodeDecodeError:
             text, enc = raw.decode("cp1252", "replace"), "cp1252"
         new = text
-        for v in sorted(variants, key=len, reverse=True):
-            repl = str(root)
-            if "/" in v and "\\" not in v:
-                repl = repl.replace("\\", "/")
-            elif "\\\\" in v:
-                repl = repl.replace("\\", "\\\\")
-            new = new.replace(v, repl)
-        if new != text:
-            path.write_bytes(new.encode(enc, "replace"))
+        spellings = []
+        for old, slot_path in self._pairs(slot):
+            spellings += [(old, slot_path), (old.replace("\\", "/"), slot_path.replace("\\", "/")),
+                          (old.replace("\\", "\\\\"), slot_path.replace("\\", "\\\\"))]
+        for old, slot_path in sorted(set(spellings), key=lambda p: -len(p[0])):
+            new = new.replace(old, slot_path)
+        return new.encode(enc, "replace") if new != text else raw
+
+    def _same_as_template(self, slot: dict, area: str, rel: str) -> bool:
+        """A "modified" file whose bytes are what the copy started with (rewritten, or put back)."""
+        live, pristine = slot[area] / rel, self._template(area) / rel
+        try:
+            if not (live.is_file() and pristine.is_file()):
+                return False
+            raw = pristine.read_bytes()
+            if live.suffix.lower() in TEXT_EXT:
+                raw = self._relocated(raw, slot)
+            return live.read_bytes() == raw
+        except OSError:
+            return False
 
     def _fresh(self):
         slot = self._local.slot
         return slot["work"], slot["home"]
 
+    def _template(self, area: str) -> Path:
+        return {"root": self.template_root, "home": self.template_home, "e": self.template_e}[area]
+
     def _restore(self, slot: dict, area: str, kind: str, rel: str) -> None:
-        live = (slot["root"] if area == "root" else slot["home"]) / rel
-        pristine = (self.template_root if area == "root" else self.template_home) / rel
+        live = slot[area] / rel
+        pristine = self._template(area) / rel
         if kind == "added":
             if live.is_dir() and not live.is_symlink():
                 shutil.rmtree(live, ignore_errors=True)
@@ -326,7 +415,19 @@ class RevertingSandbox(Sandbox):
         if live.is_dir():
             shutil.rmtree(live)
         shutil.copy2(pristine, live)
-        self._relocate_one(live, slot["root"])
+        self._relocate_one(live, slot)
+
+    def _damage(self, area: str, live: Path, kind: str, rel: str) -> List[str]:
+        """What a command broke in a file it wrote (``file_checks``), judged against the template."""
+        path = live / rel
+        if kind == "deleted" or not path.is_file():
+            return []
+        pristine = self._template(area) / rel
+        before = pristine.read_bytes() if kind == "modified" and pristine.is_file() else None
+        try:
+            return damage(path.name, before, path.read_bytes())
+        except OSError:
+            return []
 
     def run(self, binary, args, timeout: int = 1800) -> Run:
         try:
@@ -336,22 +437,37 @@ class RevertingSandbox(Sandbox):
         self._local.slot = slot
         try:
             run = super().run(binary, args, timeout)
-            changes = []
-            for area, prefix in (("root", ""), ("home", "~/")):
-                live = slot["root"] if area == "root" else slot["home"]
+            changes, damaged = [], []
+            # E's changes read "E/..." wherever it lives, as when it sits inside the copy.
+            prefixes = {"root": "", "home": "~/", "e": "E/"}
+            for area in self._areas(slot):
+                prefix = prefixes[area]
+                live = slot[area]
                 found = changes_between(slot["snap"][area], snapshot(live))
-                changes += [(kind, prefix + rel) for kind, rel in found]
+                # Same bytes, new date: an undo that put a file back, or a save that changed nothing.
+                changes += [("rewritten" if kind == "modified" and self._same_as_template(slot, area, rel)
+                             else kind, prefix + rel) for kind, rel in found]
+                damaged += ["{}: {}".format(prefix + rel, problem)
+                            for kind, rel in found for problem in self._damage(area, live, kind, rel)]
                 # Deepest first, so added folders go after their files.
                 for kind, rel in sorted(found, key=lambda c: -c[1].count("/")):
                     self._restore(slot, area, kind, rel)
                 slot["snap"][area] = snapshot(live)
             run.changes = changes
+            run.damaged = damaged
+            # How to read this run's paths as template paths (lines, output).
+            run.unrelocate = [(new, old) for old, new in self._pairs(slot)]
             return run
         finally:
             self._slots.put(slot)
 
     def run_many(self, commands, workers: Optional[int] = None) -> List[Run]:
         return super().run_many(commands, workers=workers or self.workers)
+
+    def cleanup(self):
+        super().cleanup()
+        if self.e_base is not None:
+            shutil.rmtree(self.e_base, ignore_errors=True)
 
 
 WORK_ENV = "SPINDOCTOR_CABINET_WORK"

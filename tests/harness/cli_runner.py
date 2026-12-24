@@ -33,7 +33,7 @@ def _gai(host, *a, **k):
         return _real_gai(host, *a, **k)
     raise socket.gaierror("[harness] network blocked: %r" % (host,))
 socket.getaddrinfo = _gai
-_ALLOWED = ("python", "pythonw", "py", "ffmpeg", "ffprobe")
+_ALLOWED = ("python", "pythonw", "py", "ffmpeg", "ffprobe", "spindoctor")
 _real_init = subprocess.Popen.__init__
 def _init(self, args, *a, **k):
     first = args if isinstance(args, (str, bytes)) else (args[0] if args else "")
@@ -48,6 +48,21 @@ def _startfile(path, *a, **k):
     raise PermissionError("[harness] os.startfile blocked: %s" % (path,))
 os.startfile = _startfile
 '''
+
+# A folder of built EXEs (spindoctor-cli.exe ...). When set, commands run through
+# them, as on the cabinet, instead of ``python -m``; build them with
+# SPINDOCTOR_BUILD_RUNTIME_HOOK=tests/harness/frozen_guard_hook.py so the guard loads.
+EXE_ENV = "SPINDOCTOR_EXE_DIR"
+_EXE_NAMES = {"spindoctor": "spindoctor-cli.exe", "spindoctor-fav": "spindoctor-fav.exe",
+              "spindoctor-recent": "spindoctor-recent.exe", "spindoctor-stats": "spindoctor-stats.exe"}
+
+
+def frozen_exe(binary: str) -> Optional[Path]:
+    """The built EXE for *binary* when ``SPINDOCTOR_EXE_DIR`` holds one."""
+    folder = os.environ.get(EXE_ENV, "").strip()
+    exe = Path(folder) / _EXE_NAMES.get(binary, binary + ".exe") if folder else None
+    return exe if exe is not None and exe.is_file() else None
+
 
 TOOL_MODULES = None
 
@@ -129,6 +144,10 @@ class Sandbox:
         # Commands start from several threads: each needs its own number.
         self._numbers = itertools.count(1)
 
+    def _relocate_args(self, args: Sequence[str], root: Path) -> List[str]:
+        """Point arguments at this command's copy of the cabinet."""
+        return [_relocate(str(a), self.template_root, root) for a in args]
+
     def cleanup(self):
         shutil.rmtree(self.base, ignore_errors=True)
 
@@ -187,7 +206,7 @@ class Sandbox:
 
     def _exec(self, binary: str, args: Sequence[str], work: Path, home: Path, timeout: int) -> Run:
         root = work / self.template_root.name
-        args = [_relocate(str(a), self.template_root, root) for a in args]
+        args = self._relocate_args(args, root)
         env = dict(os.environ)
         # Every per-user folder points into the copy's HOME, so a command can
         # neither read nor write the developer's own AppData (an emulator's
@@ -207,7 +226,16 @@ class Sandbox:
                 [os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")] if os.name == "nt" else ["/usr/bin", "/bin"])),
         })
         env.pop("FORCE_COLOR", None)
-        argv = [sys.executable, "-m", _tool_modules()[binary]] + args
+        exe = frozen_exe(binary)
+        if exe is not None:
+            # The cabinet has no Python: nothing but Windows on PATH, and the
+            # guard comes in through the test build's runtime hook.
+            env["PATH"] = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+            env["SPINDOCTOR_HARNESS_GUARD"] = str(self.guard_dir / "sitecustomize.py")
+            env.pop("PYTHONPATH", None)
+            argv = [str(exe)] + args
+        else:
+            argv = [sys.executable, "-m", _tool_modules()[binary]] + args
         try:
             proc = subprocess.run(argv, cwd=str(work), env=env, stdin=subprocess.DEVNULL,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)

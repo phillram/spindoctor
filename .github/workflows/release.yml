@@ -194,6 +194,7 @@ jobs:
       - name: Run against the real cabinet
         env:
           SPINDOCTOR_CABINET: ${{ github.workspace }}\cabinet
+          SPINDOCTOR_CABINET_E_ROOT: C:\cabinet-e
         run: pytest -q tests/test_real_cabinet.py --durations=15
 
   # ── Publish ──────────────────────────────────────────────────────────────────

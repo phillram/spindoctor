@@ -166,6 +166,26 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
+      # The cabinet runs the frozen EXE, so the commands run through one built
+      # the release way (Python 3.8 + PyInstaller 5), plus the harness guard hook.
+      - name: Set up Python 3.8 (EXE build)
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.8.10'
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            build/requirements-build.txt
+
+      - name: Build test EXEs
+        shell: bash
+        env:
+          SPINDOCTOR_BUILD_RUNTIME_HOOK: ${{ github.workspace }}\tests\harness\frozen_guard_hook.py
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          pip install -r build/requirements-build.txt
+          python build/build_windows.py
+
       - name: Check out the private cabinet
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -219,6 +239,9 @@ jobs:
       - name: Run against the real cabinet
         env:
           SPINDOCTOR_CABINET: ${{ github.workspace }}\cabinet
+          # The workspace is on D:; ROM stand-ins go on C:, as the cabinet has Arcade on D: and ROMs on E:.
+          SPINDOCTOR_CABINET_E_ROOT: C:\cabinet-e
+          SPINDOCTOR_EXE_DIR: ${{ github.workspace }}\dist
         run: pytest -q tests/test_real_cabinet.py --durations=15
 
   build-smoke:

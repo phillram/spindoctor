@@ -330,16 +330,25 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
         config_mod.reset_override_cache()
 
     if real:
-        from .real_cabinet import RevertingSandbox, normalise_change
+        from .real_cabinet import RevertingSandbox, normalise_change, normalise_damage
 
         box = RevertingSandbox(template.root, tpl_home, workers=max(2, min(6, (os.cpu_count() or 4) - 1)))
     else:
         box = Sandbox(template.root, tpl_home)
     try:
         to_run, index = [], {}
+        gui_to_template = [(str(gui_cab.root), str(template.root))]
+        if getattr(gui_cab, "e_dir", None) and getattr(template, "e_dir", None):
+            gui_to_template.insert(0, (str(gui_cab.e_dir), str(template.e_dir)))
+
+        def to_template(arg: str) -> str:
+            for gui_path, template_path in gui_to_template:
+                arg = arg.replace(gui_path, template_path)
+            return arg
+
         for _apply, press in presses:
             for binary, args in press.commands:
-                args = [a.replace(str(gui_cab.root), str(template.root)) for a in args]
+                args = [to_template(a) for a in args]
                 key = (binary, tuple(args))
                 if key not in index:
                     index[key] = len(to_run)
@@ -352,22 +361,31 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
                 to_run.append(key)
         runs = box.run_many([(b, list(a)) for b, a in to_run])
 
-        norm = _Normaliser([
+        # A cabinet's E:\ on another drive reads as <CAB>/E, as when it sits inside the copy.
+        edrives = [(str(c.e_dir), "<CAB>\\E") for c in (gui_cab, template) if getattr(c, "e_dir", None)]
+        norm = _Normaliser(edrives + [
             (str(gui_cab.root), "<CAB>"), (str(template.root), "<CAB>"),
             (str(work / "gui" / "captured"), "<CAPTURE>"), (str(gui_home), "<HOME>"), (str(tpl_home), "<HOME>"),
             (str(box.base), "<SANDBOX>"), (tempfile.gettempdir(), "<TEMP>"),
         ])
 
         def run_for(binary, args) -> Run:
-            args = [a.replace(str(gui_cab.root), str(template.root)) for a in args]
+            args = [to_template(a) for a in args]
             return runs[index[(binary, tuple(args))]]
 
+        def unrelocate(run: Run, text: str) -> str:
+            """A run's paths as template paths: its cabinet copy, HOME and E: copy."""
+            for slot_path, template_path in getattr(run, "unrelocate", []):
+                text = text.replace(slot_path, template_path)
+            return (text.replace(str(run.workdir / template.root.name), str(template.root))
+                    .replace(str(run.workdir / "home"), str(tpl_home)))
+
         def run_line(run: Run) -> str:
-            return norm(run.line.replace(str(run.workdir / template.root.name), str(template.root))
-                        .replace(str(run.workdir / "home"), str(tpl_home)))
+            return norm(unrelocate(run, run.line))
 
         crashes: Dict[str, str] = {}
         outputs: Dict[str, str] = {}
+        damaged: Dict[str, List[str]] = {}
 
         def describe(run: Run) -> dict:
             line = run_line(run)
@@ -376,9 +394,11 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
                 changes = [normalise_change(k, r) for k, r in getattr(run, "changes", [])
                            if not r.startswith("~/.spindoctor/logs")]
                 entry["changes"] = _summarise_changes(changes)
+                broken = sorted({normalise_damage(d) for d in getattr(run, "damaged", [])})
+                if broken:
+                    damaged[line] = broken
             if run.crashed or run.exit_code != 0:
-                tail = norm(run.output.replace(str(run.workdir / template.root.name), str(template.root))
-                            .replace(str(run.workdir / "home"), str(tpl_home)))
+                tail = norm(unrelocate(run, run.output))
                 tail = "\n".join(tail.strip().splitlines()[-6:])
                 outputs[line] = tail
                 if run.crashed:
@@ -422,9 +442,13 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
         result = {"buttons": buttons, "presets": preset_out, "crashes": crashes, "outputs": outputs}
         if real:
             result["preview_writes"] = preview_writes
+            result["damaged_files"] = damaged
         return result
     finally:
         box.cleanup()
+        for cab in (template, gui_cab):
+            if getattr(cab, "e_dir", None):  # E: copies on the other drive
+                shutil.rmtree(cab.e_dir.parent, ignore_errors=True)
         if work.name.startswith("sd-baseline-"):
             shutil.rmtree(work, ignore_errors=True)
 

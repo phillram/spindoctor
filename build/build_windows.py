@@ -112,6 +112,10 @@ def run_pyinstaller(shim: Path, name: str, windowed: bool, *, out_dir: Path = No
         cmd += ["--add-data", f"{asset}{os.pathsep}spindoctor/assets"]
     for module in HIDDEN_IMPORTS[name]:
         cmd += ["--hidden-import", module]
+    # Test builds only: the harness's guard (tests/harness/frozen_guard_hook.py). Releases never set it.
+    hook = os.environ.get("SPINDOCTOR_BUILD_RUNTIME_HOOK", "").strip()
+    if hook:
+        cmd += ["--runtime-hook", hook]
     if name in _STANDALONE_NAMES:
         for module in _STANDALONE_EXCLUDES:
             cmd += ["--exclude-module", module]
