@@ -89,6 +89,7 @@ class RealCabinet:
         return {
             "png": self.extras / "picture.png",
             "video": self.extras / "Intros" / "Intro One.mp4",
+            "video2": self.extras / "Intros" / "Intro Two.mp4",
             "dat": self.extras / "MAME.dat",
             "csv": self.extras / "games.csv",
             "keys": self.extras / "record keys.txt",
@@ -150,6 +151,7 @@ def materialize(dest: Path) -> RealCabinet:
     (x / "Intros" / "Disabled").mkdir(parents=True, exist_ok=True)
     (x / "picture.png").write_bytes(_png())
     (x / "Intros" / "Intro One.mp4").write_bytes(b"")
+    (x / "Intros" / "Intro Two.mp4").write_bytes(b"")
     (x / "MAME.dat").write_text('<?xml version="1.0"?>\n<datafile><header><name>MAME</name></header></datafile>\n',
                                 encoding="utf-8")
     (x / "games.csv").write_text("game,genre\n{},Action\n".format(cab.sample_game), encoding="utf-8")
@@ -166,7 +168,14 @@ def _relocated_list(root: Path) -> Path:
 
 def write_config(cab: RealCabinet) -> None:
     """The cabinet's SpinDoctor config, pointed at *cab* (HOME must be re-homed)."""
-    from spindoctor.config import Config, save_config
+    from spindoctor.config import save_config
+
+    save_config(config_for(cab))
+
+
+def config_for(cab: RealCabinet):
+    """The cabinet's SpinDoctor config pointed at *cab*, without saving it."""
+    from spindoctor.config import Config
 
     src = checkout()
     raw = json.loads((src / "cabinet-config.json").read_text(encoding="utf-8"))
@@ -183,7 +192,7 @@ def write_config(cab: RealCabinet) -> None:
         intro_randomizer_dir=str(cab.extras / "Intros"),
         screenscraper_devid="", screenscraper_devpassword="",
     )
-    save_config(Config(**values))
+    return Config(**values)
 
 
 # ── what a command changed ───────────────────────────────────────────────────
@@ -230,8 +239,13 @@ _STAMP = re.compile(r"\d{6,}|\d{4}-\d{2}-\d{2}[T_ -]?\d{2}[-:.]?\d{2}([-:.]?\d{2
 _SAME_SECOND = re.compile(r"(<TS>)_\d{1,3}(?=\.)")
 
 
+_TEMP_FILE = re.compile(r"^(~/AppData/Local/Temp/)[^/]+")
+
+
 def normalise_change(kind: str, rel: str) -> str:
-    """One stable line per change: timestamps in names become <TS>."""
+    """One stable line per change: timestamps in names become <TS>, and
+    temporary files (random names) become <TMP>."""
+    rel = _TEMP_FILE.sub(r"\1<TMP>", rel)
     return "{} {}".format(kind, _SAME_SECOND.sub(r"\1", _STAMP.sub("<TS>", rel)))
 
 
@@ -244,7 +258,7 @@ class RevertingSandbox(Sandbox):
     """
 
     def __init__(self, template_root: Path, template_home: Path, workers: int = 4):
-        super().__init__(template_root, template_home)
+        super().__init__(template_root, template_home, base_dir=work_root())
         self.workers = workers
         self._slots: "queue.Queue[dict]" = queue.Queue()
         self._made = 0
@@ -340,5 +354,23 @@ class RevertingSandbox(Sandbox):
         return super().run_many(commands, workers=workers or self.workers)
 
 
-def new_workdir() -> Path:
-    return Path(tempfile.mkdtemp(prefix="sd-real-cabinet-"))
+WORK_ENV = "SPINDOCTOR_CABINET_WORK"
+
+
+def work_root() -> Path:
+    """Where cabinet copies go: outside the user profile, as D:\\Arcade is.
+
+    SpinDoctor looks for tools under %LOCALAPPDATA% and Program Files only a
+    few folders deep and skips folders inside them, so a copy under %TEMP%
+    (inside %LOCALAPPDATA%) hid DemulShooter, which sits in the cabinet.
+    ``SPINDOCTOR_CABINET_WORK`` overrides; the default is beside the checkout.
+    """
+    env = os.environ.get(WORK_ENV)
+    src = checkout()
+    root = Path(env) if env else (src.parent / "cabinet-work" if src else Path(tempfile.gettempdir()))
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def new_workdir(prefix: str = "sd-real-cabinet-") -> Path:
+    return Path(tempfile.mkdtemp(prefix=prefix, dir=work_root()))

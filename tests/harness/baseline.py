@@ -44,30 +44,173 @@ def _placeholders(cab: Cabinet) -> Dict[str, str]:
         "<FILE>": str(cab.sample_file("png")), "<FILENAME>": "Intro One.mp4", "<CATEGORY>": "metadata-cache",
         "<COLOR>": "Red", "<RRGGBB>": "FF0000", "<EMULATOR>": "Nestopia", "<GENRE>": "Action", "<KEY>": "output_dir",
         "<VALUE>": staging, "<N>": "3", "<PCT>": "50", "<POSITION>": "1", "<QUERY>": game.split()[0], "<THEME>": "Default",
-        "<WINDOW_TITLE>": "Nestopia",
+        "<WINDOW_TITLE>": "Nestopia", "<C1,C2,C3,C4,C5,C6>": "Red,Green,Blue,Yellow,White,Cyan",
+        "<SYSTEM1,SYSTEM2>": "{},MAME".format(system), "<STAGING>": staging,
     }
 
 
-def preset_commands(cab: Cabinet) -> List[Tuple[str, List[str]]]:
-    """Every Console preset as (preset text, argv) with placeholders filled."""
+# Options whose value is a file SpinDoctor writes: a folder there is refused.
+_REPORT_OPTIONS = {"--output", "-o", "--report", "-r", "--export", "--csv", "--json"}
+
+
+def _cabinet_names(cab: Cabinet) -> Dict[str, str]:
+    """Names that exist on *cab*, so a preset reaches its real work instead of
+    stopping at "not found"."""
+    from spindoctor.lwax_cute import CUTE_THEMES
+    from spindoctor.rocketlauncher import _read_system_default_emulator
+
+    names = {"boot_intro": "dolphin", "pc_system": getattr(cab, "sample_system", SYSTEM),
+             "theme": CUTE_THEMES[0].name, "lwax_dir": str(cab.root / "Staging"),
+             "lwax_file": str(cab.sample_file("png"))}
+    try:
+        from spindoctor import boot_intros
+
+        from .real_cabinet import RealCabinet, config_for as real_config_for
+        from .cabinet import config_for
+
+        cfg = real_config_for(cab) if isinstance(cab, RealCabinet) else config_for(cab)
+        ids = sorted(t.setting.id for t in boot_intros.survey(cfg).targets)
+        if ids:
+            names["boot_intro"] = ids[0]
+    except Exception:  # noqa: BLE001 - a cabinet without boot intros keeps the default
+        pass
+    dbs = cab.hyperspin / "Databases"
+    pcs = sorted(d.name for d in dbs.iterdir() if d.is_dir()
+                 and _read_system_default_emulator(d.name, cab.rocketlauncher).lower() == "pclauncher") \
+        if dbs.is_dir() else []
+    if pcs:
+        names["pc_system"] = pcs[0]
+    from spindoctor.lightgun import guess_demulshooter_target, no_demulshooter_reason
+
+    guns = sorted(d.name for d in dbs.iterdir() if d.is_dir() and guess_demulshooter_target(d.name)
+                  and not no_demulshooter_reason(d.name)) if dbs.is_dir() else []
+    names["lightgun_system"] = guns[0] if guns else names["pc_system"]
+    lwax = sorted(cab.ledblinky.rglob("*.lwax")) if cab.ledblinky.is_dir() else []
+    if lwax:
+        names["lwax_dir"], names["lwax_file"] = str(lwax[0].parent), str(lwax[0])
+    return names
+
+
+def _value(placeholder: str, preset: str, before: str, nth: int, cab: Cabinet,
+           values: Dict[str, str], names: Dict[str, str]) -> str:
+    """What *placeholder* stands for in *preset*; *before* is the option in front of it."""
+    staging = Path(values["<STAGING>"])
+    if placeholder == "<PATH>":
+        if before in _REPORT_OPTIONS:
+            return str(staging / ("report.json" if before == "--json" else "report.csv"))
+        if preset.startswith("media-add"):
+            return str(cab.sample_file("png" if "--type wheel" in preset else "video"))
+        if preset.startswith("introvideo add"):
+            return str(cab.sample_file("video" if nth == 0 else "video2"))
+        if preset.startswith("ledblinky lwax flash-check"):
+            return names["lwax_dir"]
+    if placeholder == "<NAME>":
+        if preset.startswith("boot-intros"):
+            return names["boot_intro"]
+        if preset.startswith("ledblinky colors edit"):
+            return "Red"
+        if preset.startswith(("install-tools", "uninstall-tools")):
+            return "refresh-favorites"
+    if placeholder == "<NEW_NAME>" and preset.startswith("ledblinky colors edit"):
+        return "Crimson"
+    if placeholder == "<THEME>":
+        return names["theme"]
+    if placeholder == "<SYSTEM>" and preset.startswith("add-pc-system"):
+        return names["pc_system"]
+    if placeholder == "<SYSTEM>" and preset.startswith("lightgun configure"):
+        return names["lightgun_system"]
+    if placeholder == "<FILE>" and "lwa" in before:
+        return names["lwax_file"]
+    return values[placeholder]
+
+
+_BACKUP = (["backup", "create", "--target", "<STAGING>", "--apply"],
+           "<NEWEST:root:Staging/spindoctor-backup-*>")
+
+
+def _setup_for(preset: str):
+    """Setup steps a preset needs (something to restore, undo or compare) and
+    what its placeholder becomes once they have run; ``None`` for none."""
+    if preset.startswith(("backup info --backup", "backup restore --backup")):
+        return [_BACKUP[0]], {"<PATH>": _BACKUP[1]}
+    if preset.startswith("diff <BACKUP_FOLDER>"):
+        return [_BACKUP[0]], {"<BACKUP_FOLDER>": _BACKUP[1]}
+    if preset.startswith("scrub-restore"):
+        return ([["scrub", "--stats", "--backup-dir", "<STAGING>/Scrub"]],
+                {"<BACKUP_PATH>": "<NEWEST:root:Staging/Scrub/scrub-*>"})
+    if "--undo <MANIFEST>" in preset and preset.startswith("batch-edit"):
+        return ([["batch-edit", "--system", "<SYSTEM>", "--set", "genre=Harness Check", "--apply"]],
+                {"<MANIFEST>": "<NEWEST:home:.spindoctor/edits/*.json>"})
+    if preset.startswith("migrate --undo latest"):
+        return [["migrate", "--target", "<STAGING>/Migrated", "--apply"]], {}
+    return None
+
+
+def _fill(text: str, cab: Cabinet, values: Dict[str, str], names: Dict[str, str],
+          preset: str, fixed: Dict[str, str]) -> List[str]:
     import shlex
 
+    counts: Dict[str, int] = {}
+
+    def sub(m):
+        ph = m.group(0)
+        if ph in fixed:
+            return fixed[ph]
+        if ph not in values:
+            return ph
+        words = text[:m.start()].split()
+        before = words[-1] if words else ""
+        value = _value(ph, preset, before, counts.get(ph, 0), cab, values, names)
+        counts[ph] = counts.get(ph, 0) + 1
+        inside_quotes = text[:m.start()].count('"') % 2 == 1
+        return '"{}"'.format(value) if " " in value and not inside_quotes else value
+
+    filled = re.sub(r"<[A-Z0-9_,]+>", sub, text)
+    # shlex eats backslashes, so split with forward slashes and give
+    # cabinet paths back their native form.
+    posix_root = cab.root.as_posix()
+    return [str(Path(t)) if t.startswith(posix_root) else t for t in shlex.split(filled.replace("\\", "/"))]
+
+
+def preset_commands(cab: Cabinet) -> List[Tuple[str, List[str]]]:
+    """Every Console preset as (preset text, argv) with placeholders filled.
+
+    A preset that needs something made first (a backup, an undo manifest) gets
+    an argv of ``[CHAIN, step, ...]``: see ``cli_runner.chain``."""
     from spindoctor.gui import _CUSTOM_COMMAND_PRESETS, _PRESET_SECTION_HEADER_PREFIX
 
+    from .cli_runner import chain
+
     values = _placeholders(cab)
+    names = _cabinet_names(cab)
     out = []
     for preset in _CUSTOM_COMMAND_PRESETS:
         if preset.startswith(_PRESET_SECTION_HEADER_PREFIX):
             continue
-        filled = preset
-        for key, value in values.items():
-            filled = filled.replace(key, '"{}"'.format(value) if " " in value else value)
-        # shlex eats backslashes, so split with forward slashes and give
-        # cabinet paths back their native form.
-        posix_root = cab.root.as_posix()
-        out.append((preset, [str(Path(t)) if t.startswith(posix_root) else t
-                             for t in shlex.split(filled.replace("\\", "/"))]))
+        setup = _setup_for(preset)
+        if setup is None:
+            out.append((preset, _fill(preset, cab, values, names, preset, {})))
+            continue
+        steps, fixed = setup
+        filled = [["spindoctor"] + _fill(" ".join(shlex_quote(a) for a in step), cab, values, names, preset, {})
+                  for step in steps]
+        filled.append(["spindoctor"] + _fill(preset, cab, values, names, preset, fixed))
+        marker, encoded = chain(*filled)
+        out.append((preset, [marker] + encoded))
     return out
+
+
+def _preset_key(argv: List[str]) -> Tuple[str, Tuple[str, ...]]:
+    """(binary, args) for the sandbox: a chain runs as one item."""
+    from .cli_runner import CHAIN
+
+    if argv and argv[0] == CHAIN:
+        return CHAIN, tuple(argv[1:])
+    return "spindoctor", tuple(argv)
+
+
+def shlex_quote(arg: str) -> str:
+    return '"{}"'.format(arg) if " " in arg else arg
 
 
 class _Normaliser:
@@ -149,6 +292,9 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
 
     from .gui_driver import GuiDriver
 
+    if work is None and real:
+        from .real_cabinet import new_workdir
+        work = new_workdir("sd-baseline-")
     work = Path(work or tempfile.mkdtemp(prefix="sd-baseline-"))
     tpl_home = work / "template-home"
     gui_home = work / "gui-home"
@@ -200,7 +346,7 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
                     to_run.append(key)
         preset_runs = preset_commands(template) if presets else []
         for _text, argv in preset_runs:
-            key = ("spindoctor", tuple(argv))
+            key = _preset_key(argv)
             if key not in index:
                 index[key] = len(to_run)
                 to_run.append(key)
@@ -270,7 +416,7 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
 
         preset_out = {}
         for text, argv in preset_runs:
-            preset_out[text] = describe(run_for("spindoctor", argv))
+            preset_out[text] = describe(run_for(*_preset_key(argv)))
         # "outputs" (the end of each failing command's output) is for
         # failure messages only; the baseline file doesn't keep it.
         result = {"buttons": buttons, "presets": preset_out, "crashes": crashes, "outputs": outputs}

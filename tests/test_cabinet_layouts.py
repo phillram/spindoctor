@@ -5,6 +5,7 @@ import inspect
 import json
 import re
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
@@ -204,3 +205,31 @@ def test_integrated_profile_cli_runs_in_private_subprocess_copy(integrated, conf
             assert control.get("color") == "Blue"
     finally:
         box.cleanup()
+
+
+def test_sandbox_points_every_user_and_machine_folder_into_its_home(tmp_path, config_home, monkeypatch):
+    """A command must not read or write the developer's AppData, temp folder or
+    Program Files: boot-intros once read an emulator's settings from there."""
+    import subprocess
+
+    from tests.harness import cli_runner
+
+    cab = build_cabinet(tmp_path / "Example Cabinet")
+    write_config(cab)
+    seen = {}
+
+    def fake_run(argv, cwd, env, **kwargs):
+        seen.update(env)
+        return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(cli_runner.subprocess, "run", fake_run)
+    box = Sandbox(cab.root, config_home.parent)
+    try:
+        run = box.run("spindoctor", ["--version"])
+    finally:
+        box.cleanup()
+    home = Path(seen["USERPROFILE"])
+    assert home.is_relative_to(box.base)
+    for name in ("APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMDATA"):
+        assert Path(seen[name]).is_relative_to(home), name
+    assert run.exit_code == 0
