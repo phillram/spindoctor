@@ -5881,7 +5881,7 @@ class _SpinDoctorGUI:
             if var.get()
         ]
         if not steps:
-            self._flash_validation("Tick at least one wheel to refresh.")
+            self._flash_validation("Check at least one wheel to refresh.")
             return
 
         # Source-installed builders may be stale. Embedded frozen workers
@@ -6496,7 +6496,7 @@ class _SpinDoctorGUI:
         ).grid(row=0, column=3, sticky="w", pady=2)
 
         # Components — default to "everything" so a click-and-go user gets
-        # a full backup. Cabinet owners who want a partial backup can untick.
+        # a full backup. Cabinet owners who want a partial backup can uncheck.
         self._backup_component_vars: dict[str, "self.tk.BooleanVar"] = {}
         for i, (key, desc) in enumerate(_BACKUP_COMPONENTS):
             var = self.tk.BooleanVar(value=True)
@@ -6539,7 +6539,7 @@ class _SpinDoctorGUI:
         _full_backup_btn.pack(side="left", padx=(0, 4))
         _attach_tooltip(
             _full_backup_btn,
-            "Ticks all components for a complete library backup.",
+            "Checks all components for a complete library backup.",
             self.tk,
         )
 
@@ -6643,7 +6643,7 @@ class _SpinDoctorGUI:
         do_stats = self._scrub_stats_var.get()
         do_hs_fav = self._scrub_hs_favorites_var.get()
         if not do_fav and not do_stats and not do_hs_fav:
-            self._flash_validation("Tick at least one option to scrub.")
+            self._flash_validation("Check at least one option to scrub.")
             return
         backup_dir = self._scrub_backup_var.get().strip()
         apply_ = self._global_apply_var.get()
@@ -6730,7 +6730,7 @@ class _SpinDoctorGUI:
         """``scrub --stats`` for picked wheels / games: edits the statistics."""
         if favorites_ticked:
             self._flash_validation(
-                "Untick Favorites and HyperSpin favorites to clear the play statistics "
+                "Uncheck Favorites and HyperSpin favorites to clear the play statistics "
                 "of picked wheels or games; clear favorites in a separate run."
             )
             return
@@ -6863,7 +6863,7 @@ class _SpinDoctorGUI:
         )
 
     def _preset_config_snapshot(self) -> None:
-        """Tick settings + databases only; untick everything else.
+        """Check settings + databases only; uncheck everything else.
 
         A config snapshot is a lightweight alternative to a full backup —
         it saves SpinDoctor's path configuration (config.json) and the
@@ -6883,7 +6883,7 @@ class _SpinDoctorGUI:
         )
 
     def _preset_full_backup(self) -> None:
-        """Tick all components for a complete library backup."""
+        """Check all components for a complete library backup."""
         for var in self._backup_component_vars.values():
             var.set(True)
         self._backup_label_var.set("")
@@ -6913,7 +6913,7 @@ class _SpinDoctorGUI:
             return
         include = self._selected_backup_components()
         if include == "":
-            self._flash_validation("Tick at least one component to back up.")
+            self._flash_validation("Check at least one component to back up.")
             return
         args = ["backup", "create", "--target", target]
         if include is not None:
@@ -6972,7 +6972,7 @@ class _SpinDoctorGUI:
             return
         include = self._selected_backup_components()
         if include == "":
-            self._flash_validation("Tick at least one component to restore.")
+            self._flash_validation("Check at least one component to restore.")
             return
         if self._global_apply_var.get():
             if not self.messagebox.askyesno(
@@ -7141,7 +7141,7 @@ class _SpinDoctorGUI:
             "Default off: the migrated layout uses canonical folder "
             "names (Games / HyperSpin / Emulators / RocketLauncher / "
             "LEDBlinky) under the target root regardless of what your "
-            "source folders were called. Tick to carry the exact source "
+            "source folders were called. Check to carry the exact source "
             "folder names through — useful when scripts elsewhere on "
             "the cabinet reference those names by path.",
             self.tk,
@@ -7265,7 +7265,7 @@ class _SpinDoctorGUI:
             return
         include = self._selected_migrate_components()
         if include == "":
-            self._flash_validation("Tick at least one component to migrate.")
+            self._flash_validation("Check at least one component to migrate.")
             return
         args = ["migrate", "--target", target]
         if include is not None:
@@ -8252,7 +8252,7 @@ class _SpinDoctorGUI:
         # invocation. Empty subset = button hidden, normal single/all
         # behaviour applies.
         # Restore the last-picked subset from config so cabinet owners
-        # who refresh "the same 5 systems" don't re-tick every launch.
+        # who refresh "the same 5 systems" don't re-check every launch.
         try:
             _persisted_subset = list(
                 getattr(load_config(), "gui_meta_subset", []) or []
@@ -8521,7 +8521,7 @@ class _SpinDoctorGUI:
             "When the scraper returns multiple candidates, pick the "
             "highest-confidence one automatically. Fast for big "
             "libraries; risks the occasional wrong match — review the "
-            "audit afterwards. Untick to skip ambiguous matches and "
+            "audit afterwards. Uncheck to skip ambiguous matches and "
             "review them later instead of auto-picking.",
             self.tk,
         )
@@ -8540,7 +8540,7 @@ class _SpinDoctorGUI:
         _attach_tooltip(
             _meta_ag,
             "By default fetch-meta only touches games that are missing "
-            "fields. Tick this to re-scrape every game, overwriting "
+            "fields. Check this to re-scrape every game, overwriting "
             "existing metadata (useful when scraper data improves).",
             self.tk,
         )
@@ -9546,7 +9546,7 @@ class _SpinDoctorGUI:
         self.ttk.Label(
             win, padding=(12, 8, 12, 4),
             text=(
-                "Tick the systems you want to refresh. The run chains "
+                "Check the systems you want to refresh. The run chains "
                 "them sequentially; on the first failure it stops so "
                 "you can fix the cause before continuing."
             ),
@@ -9807,7 +9807,7 @@ class _SpinDoctorGUI:
             "France", "Germany", "Italy",
         ]
         # Restore the last-picked region set from config (non-destructive
-        # preference). Empty list = no rows ticked = fall back to
+        # preference). Empty list = no rows checked = fall back to
         # config.region_preferences at run time.
         try:
             _persisted_regions = set(
@@ -10281,7 +10281,7 @@ class _SpinDoctorGUI:
         # scan can take minutes. Force one-system-at-a-time here.
         if self._curate_all_var.get():
             self._flash_validation(
-                "Preview handles one system at a time — untick "
+                "Preview handles one system at a time — uncheck "
                 "'All systems' and pick a specific one (or use Run "
                 "curate for a multi-system pass)."
             )
@@ -10589,7 +10589,7 @@ class _SpinDoctorGUI:
         selected = selected_safe + selected_unsafe
         if not selected:
             self._flash_validation(
-                "Tick at least one category before running cleanup."
+                "Check at least one category before running cleanup."
             )
             return
         args = ["cleanup", "run"]
@@ -12925,7 +12925,7 @@ class _SpinDoctorGUI:
                 args.append(f"--{friendly}-on")
         if len(args) == 3:
             self._flash_validation(
-                "Pick a color/off for a button, or tick one of the optional 'turn off' boxes.",
+                "Pick a color/off for a button, or check one of the optional 'turn off' boxes.",
             )
             return
         emu = self._led_ingame_emu_var.get().strip()
@@ -13427,7 +13427,7 @@ class _SpinDoctorGUI:
         self.ttk.Checkbutton(row, text="Draw again the titles SpinDoctor drew before, in this design",
                              variable=self._gm_redraw_var).pack(side="left", padx=6)
         self._help_text(
-            box, text="Titles SpinDoctor drew are left as they are unless this is ticked; real pictures are "
+            box, text="Titles SpinDoctor drew are left as they are unless this is checked; real pictures are "
                       "never drawn over. The Main Menu logo is always drawn again: designing it is what that "
                       "choice is for.",
         ).pack(fill="x", padx=6)
@@ -13922,7 +13922,7 @@ class _SpinDoctorGUI:
             return
         args = ["wheel-pictures"] + args + look
         # Designing the logo means drawing it, also over a logo drawn before
-        # (a real logo stays unless "Replace media" is ticked).
+        # (a real logo stays unless "Replace media" is checked).
         if self._gm_target_var.get() == "logo" or self._gm_redraw_var.get():
             args.append("--redraw")
         if not self._gm_copy_var.get():
@@ -14272,7 +14272,7 @@ class _SpinDoctorGUI:
 
         self._help_text(
             helpers_lf,
-            text="SpinDoctor tools for the cabinet: entries on a wheel such as Toolkit, and helpers that run beside HyperSpin. Tick the ones you want, then use the buttons under that list; tools you leave unticked are never touched. With Apply changes off, the wheel and startup buttons only show what they would change.",
+            text="SpinDoctor tools for the cabinet: entries on a wheel such as Toolkit, and helpers that run beside HyperSpin. Check the ones you want, then use the buttons under that list; tools you leave unchecked are never touched. With Apply changes off, the wheel and startup buttons only show what they would change.",
         ).pack(fill="x", padx=6, pady=(4, 6))
 
         from .toolkit_helpers import STARTUP_HELPERS, WHEEL_HELPERS
@@ -14325,7 +14325,7 @@ class _SpinDoctorGUI:
         hhq_frame.pack(fill="x", padx=6, pady=(2, 8))
         self._help_text(
             hhq_frame,
-            text="Writes the tools ticked above as .bat files to this folder straight away, for you to add in HyperHQ > Tools; no wheel is changed. Blank uses <rocketlauncher_dir>/Modules/HyperLaunch/Tools/spindoctor.",
+            text="Writes the tools checked above as .bat files to this folder straight away, for you to add in HyperHQ > Tools; no wheel is changed. Blank uses <rocketlauncher_dir>/Modules/HyperLaunch/Tools/spindoctor.",
         ).pack(fill="x", padx=6, pady=(2, 4))
 
         out_row = self.ttk.Frame(hhq_frame)
@@ -14453,7 +14453,7 @@ class _SpinDoctorGUI:
             "  • Media/Favorites/ (all files)\n"
             "  • Modules/PCLauncher/Favorites/ (all .ini launchers)\n\n"
             "Does NOT touch per-system HyperSpin favorites\n"
-            "(<System>_Favorites.ini / favorites.txt). Tick\n"
+            "(<System>_Favorites.ini / favorites.txt). Check\n"
             "'HyperSpin per-system favorites' below to clear those too.",
             self.tk,
         )
@@ -14494,7 +14494,7 @@ class _SpinDoctorGUI:
             "Use this when you want 'fav sync' to start from a blank\n"
             "slate — e.g. after curating your library and wanting only\n"
             "the games you still have to appear as favorites.\n\n"
-            "Not ticked by default — must be requested explicitly.\n"
+            "Not checked by default — must be requested explicitly.\n"
             "Backupable via 'Backup first'.",
             self.tk,
         )
@@ -14613,7 +14613,7 @@ class _SpinDoctorGUI:
         lf.pack(fill="x", padx=6, pady=(2, 8))
         self._help_text(
             lf,
-            text="While HyperSpin's own idle mode runs, Idle Tour changes wheels as a video ends: back to the main menu after the games or minutes in a console, and into the console just shown after the consoles or minutes on the main menu, whichever comes first (0 switches one off). On a game or console with no video, where HyperSpin would wait its whole idle time, it presses Down after the seconds set (0 = wait), and with its box ticked also on a video that has already played since it came into the wheel, after the repeated-video seconds, so one clip copied to many games plays once per visit. Back on the main menu, where HyperSpin shows the console just left again, it steps that many places on at once, to a random console it may open, instead of playing that console's video a second time (0 = no step). Ticked consoles are never opened. It keeps touring for as long as HyperSpin runs; its key presses count as input to Windows, so to let Windows turn the screen off, set Stop touring after to a number of minutes. Save writes these values to Idle Tour settings.ini at once and leaves the rest of the file as it is; the tour reads them when HyperSpin starts.",
+            text="While HyperSpin's own idle mode runs, Idle Tour changes wheels as a video ends: back to the main menu after the games or minutes in a console, and into the console just shown after the consoles or minutes on the main menu, whichever comes first (0 switches one off). On a game or console with no video, where HyperSpin would wait its whole idle time, it presses Down after the seconds set (0 = wait), and with its box checked also on a video that has already played since it came into the wheel, after the repeated-video seconds, so one clip copied to many games plays once per visit. Back on the main menu, where HyperSpin shows the console just left again, it steps that many places on at once, to a random console it may open, instead of playing that console's video a second time (0 = no step). Checked consoles are never opened. It keeps touring for as long as HyperSpin runs; its key presses count as input to Windows, so to let Windows turn the screen off, set Stop touring after to a number of minutes. Save writes these values to Idle Tour settings.ini at once and leaves the rest of the file as it is; the tour reads them when HyperSpin starts.",
         ).pack(fill="x", padx=6, pady=(2, 4))
         self._idle_tour_file_label = self.ttk.Label(lf, text="", foreground=_FG_DIM)
         self._idle_tour_file_label.pack(anchor="w", padx=6, pady=(0, 2))
@@ -14745,7 +14745,7 @@ class _SpinDoctorGUI:
         path = self._idle_tour_settings_path()
         if path is None or not path.is_file():
             self._flash_validation(
-                "Install Idle Tour first (tick it, then Install Tools-menu helpers): "
+                "Install Idle Tour first (check it, then Install Tools-menu helpers): "
                 "that writes its settings file."
             )
             return
@@ -14785,7 +14785,7 @@ class _SpinDoctorGUI:
         )
 
     def _build_tool_checklist(self, parent, helpers) -> None:
-        """One row per tool: its tick box, what it does and where it is
+        """One row per tool: its check box, what it does and where it is
         installed, all shown without hovering."""
         grid = self.ttk.Frame(parent)
         grid.pack(fill="x", padx=6, pady=(2, 4))
@@ -14855,7 +14855,7 @@ class _SpinDoctorGUI:
                 return
 
     def _ticked_tool_helpers(self, button: str, helpers=None):
-        """The tools ticked among *helpers* (default: all), or None (after a
+        """The tools checked among *helpers* (default: all), or None (after a
         status-bar prompt) when none are."""
         from .toolkit_helpers import HELPERS
 
@@ -14870,11 +14870,11 @@ class _SpinDoctorGUI:
                 )
             elif others:
                 self._flash_validation(
-                    f"{button} is for Idle Tour and HyperSpin Watchdog: tick them under "
+                    f"{button} is for Idle Tour and HyperSpin Watchdog: check them under "
                     "Start with HyperSpin. Wheel tools go in with the buttons under their list."
                 )
             else:
-                self._flash_validation(f"Tick at least one tool before clicking {button}.")
+                self._flash_validation(f"Check at least one tool before clicking {button}.")
             return None
         return picked
 
@@ -15665,7 +15665,7 @@ class _SpinDoctorGUI:
             self._flash_validation("Pick one or more enabled videos in the list first.")
             return
         # No confirmation dialog: the global Apply checkbox is the gate —
-        # unticked runs a dry-run preview in the Output panel first, same
+        # unchecked runs a dry-run preview in the Output panel first, same
         # as every other command this tab shells out to. Removing only
         # moves the file into Disabled\ — it's never deleted, and
         # 'Restore selected' reverses it.
@@ -16402,7 +16402,7 @@ class _SpinDoctorGUI:
     def _maybe_save_run_log(self, record: "_RunRecord") -> None:
         """Back up a finished run's exact output to output_dir as a .txt file.
 
-        Only fires when the "Save Log" checkbox is ticked. The Logs tab
+        Only fires when the "Save Log" checkbox is checked. The Logs tab
         already keeps this same content in memory for the session — this
         is purely a durable copy for cabinet owners who want to keep or
         share a record after the GUI closes.

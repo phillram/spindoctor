@@ -15990,7 +15990,7 @@ def pc_rename(system_name, no_pclauncher, overwrite_pclauncher, no_interactive,
             if would_skip:
                 console.print(
                     f"[red]![/red] {len(would_skip)} stale INI(s) will be kept as-is. "
-                    f"Tick 'Overwrite existing INIs' (or pass --overwrite-pclauncher) "
+                    f"Check 'Overwrite existing INIs' (or pass --overwrite-pclauncher) "
                     f"to fix stale paths."
                 )
             console.print("[dim]Dry-run — re-run with --apply to commit.[/dim]")

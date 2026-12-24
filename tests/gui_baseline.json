@@ -225,11 +225,11 @@
   "Custom Wheels / Idle Tour settings / Save settings": {
    "apply": {
     "outcome": "validation",
-    "validation": "Install Idle Tour first (tick it, then Install Tools-menu helpers): that writes its settings file."
+    "validation": "Install Idle Tour first (check it, then Install Tools-menu helpers): that writes its settings file."
    },
    "dry": {
     "outcome": "validation",
-    "validation": "Install Idle Tour first (tick it, then Install Tools-menu helpers): that writes its settings file."
+    "validation": "Install Idle Tour first (check it, then Install Tools-menu helpers): that writes its settings file."
    }
   },
   "Custom Wheels / Import HyperSpin favorites (optional) / Sync favorites from HyperSpin": {
@@ -331,11 +331,11 @@
   "Custom Wheels / Or for HyperHQ's Tools menu / Install for the Tools menu": {
    "apply": {
     "outcome": "validation",
-    "validation": "Tick at least one tool before clicking Install for the Tools menu."
+    "validation": "Check at least one tool before clicking Install for the Tools menu."
    },
    "dry": {
     "outcome": "validation",
-    "validation": "Tick at least one tool before clicking Install for the Tools menu."
+    "validation": "Check at least one tool before clicking Install for the Tools menu."
    }
   },
   "Custom Wheels / Refresh custom wheels / Refresh selected": {
@@ -433,11 +433,11 @@
   "Custom Wheels / Start with HyperSpin / Add to HyperSpin's startup": {
    "apply": {
     "outcome": "validation",
-    "validation": "Tick at least one tool before clicking Add to HyperSpin's startup."
+    "validation": "Check at least one tool before clicking Add to HyperSpin's startup."
    },
    "dry": {
     "outcome": "validation",
-    "validation": "Tick at least one tool before clicking Add to HyperSpin's startup."
+    "validation": "Check at least one tool before clicking Add to HyperSpin's startup."
    }
   },
   "Custom Wheels / Start with HyperSpin / Add to HyperSpin's startup [filled]": {
@@ -477,11 +477,11 @@
   "Custom Wheels / Start with HyperSpin / Remove from HyperSpin's startup": {
    "apply": {
     "outcome": "validation",
-    "validation": "Tick at least one tool before clicking Remove from HyperSpin's startup."
+    "validation": "Check at least one tool before clicking Remove from HyperSpin's startup."
    },
    "dry": {
     "outcome": "validation",
-    "validation": "Tick at least one tool before clicking Remove from HyperSpin's startup."
+    "validation": "Check at least one tool before clicking Remove from HyperSpin's startup."
    }
   },
   "Custom Wheels / Start with HyperSpin / Remove from HyperSpin's startup [filled]": {
@@ -521,11 +521,11 @@
   "Custom Wheels / Wheel entries / Install into Toolkit wheel": {
    "apply": {
     "outcome": "validation",
-    "validation": "Tick at least one tool before clicking Install into Toolkit wheel."
+    "validation": "Check at least one tool before clicking Install into Toolkit wheel."
    },
    "dry": {
     "outcome": "validation",
-    "validation": "Tick at least one tool before clicking Install into Toolkit wheel."
+    "validation": "Check at least one tool before clicking Install into Toolkit wheel."
    }
   },
   "Custom Wheels / Wheel entries / Install into Toolkit wheel [filled]": {
@@ -558,11 +558,11 @@
   "Custom Wheels / Wheel entries / Uninstall from Toolkit wheel": {
    "apply": {
     "outcome": "validation",
-    "validation": "Tick at least one tool before clicking Uninstall from Toolkit wheel."
+    "validation": "Check at least one tool before clicking Uninstall from Toolkit wheel."
    },
    "dry": {
     "outcome": "validation",
-    "validation": "Tick at least one tool before clicking Uninstall from Toolkit wheel."
+    "validation": "Check at least one tool before clicking Uninstall from Toolkit wheel."
    }
   },
   "Custom Wheels / Wheel entries / Uninstall from Toolkit wheel [filled]": {
@@ -1968,11 +1968,11 @@
   "LEDBlinky / In-game admin buttons (Exit / Pause / Select) / Apply in-game admin buttons": {
    "apply": {
     "outcome": "validation",
-    "validation": "Pick a color/off for a button, or tick one of the optional 'turn off' boxes."
+    "validation": "Pick a color/off for a button, or check one of the optional 'turn off' boxes."
    },
    "dry": {
     "outcome": "validation",
-    "validation": "Pick a color/off for a button, or tick one of the optional 'turn off' boxes."
+    "validation": "Pick a color/off for a button, or check one of the optional 'turn off' boxes."
    }
   },
   "LEDBlinky / In-game admin buttons (Exit / Pause / Select) / Apply in-game admin buttons [filled]": {
@@ -1981,14 +1981,14 @@
      "Game=Orbit Runner (USA)"
     ],
     "outcome": "validation",
-    "validation": "Pick a color/off for a button, or tick one of the optional 'turn off' boxes."
+    "validation": "Pick a color/off for a button, or check one of the optional 'turn off' boxes."
    },
    "dry": {
     "filled": [
      "Game=Orbit Runner (USA)"
     ],
     "outcome": "validation",
-    "validation": "Pick a color/off for a button, or tick one of the optional 'turn off' boxes."
+    "validation": "Pick a color/off for a button, or check one of the optional 'turn off' boxes."
    }
   },
   "LEDBlinky / In-game admin buttons (Exit / Pause / Select) / Refresh consoles / colors": {

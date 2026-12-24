@@ -74,7 +74,7 @@ In the GUI it's **Custom Wheels → Cabinet tools for HyperSpin**. Each tool is
 listed with what it does and where it is installed (refreshed after each
 install or uninstall, or with **Check status**):
 
-- **Wheel entries**: pick the wheel (Toolkit by default), tick the tools and
+- **Wheel entries**: pick the wheel (Toolkit by default), check the tools and
   click **Install into Toolkit wheel** or **Uninstall from Toolkit wheel**;
   the buttons name the wheel picked and follow **Apply changes** (off: a
   preview). **Or for HyperHQ's Tools menu** writes the same tools as `.bat`

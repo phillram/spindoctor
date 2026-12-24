@@ -284,7 +284,7 @@ def test_gui_checklist_passes_the_ticked_helpers(monkeypatch):
         monkeypatch.setattr(app, "_flash_validation", prompts.append)
 
         app._run_install_tools()  # nothing ticked
-        assert ran == [] and "Tick at least one tool" in prompts[-1]
+        assert ran == [] and "Check at least one tool" in prompts[-1]
 
         app._tools_pick_vars["refresh-all"].set(True)
         app._tools_pick_vars["refresh-favorites"].set(True)
