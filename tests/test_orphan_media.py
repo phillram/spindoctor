@@ -93,3 +93,24 @@ def test_orphan_media_keeps_sanitized_names_and_system_assets(isolated_config, t
     stale = _write_bytes(media / "Themes" / "Removed.zip")
     report = orphan_media.find_orphan_media("PC", config.Config(hyperspin_dir=str(hs)))
     assert [o.path for o in report.orphans] == [stale]
+
+
+def test_files_still_in_use_are_no_orphans(isolated_config, tmp_path):
+    """Deleting can't be undone: hidden games, clones' parents, ROMs in RocketLauncher's
+    folders and videos another wheel plays from here all keep their files."""
+    hs, rl, elsewhere = tmp_path / "hs", tmp_path / "rl", tmp_path / "elsewhere"
+    _write_bytes(hs / "Databases" / "MAME" / "MAME.xml",
+                 b'<menu><game name="sfza"><cloneof>sfa</cloneof></game><!-- <game name="hidden"></game> --></menu>')
+    _write_bytes(hs / "Databases" / "Fighting Games" / "Fighting Games.xml", b'<menu><game name="tekken"/></menu>')
+    videos = hs / "Media" / "MAME" / "Video"
+    for name in ("sfza", "sfa", "hidden", "tekken", "unlisted", "gone"):
+        _write_bytes(videos / f"{name}.mp4")
+    wheel = _write_bytes(hs / "Media" / "MAME" / "Images" / "Wheel" / "tekken.png")   # only videos are borrowed
+    _write_bytes(hs / "Settings" / "Fighting Games.ini", f"[video defaults]\npath={videos}\n".encode())
+    _write_bytes(elsewhere / "unlisted.zip")
+    _write_bytes(rl / "Settings" / "MAME" / "Emulators.ini",
+                 f"[ROMS]\nDefault_Emulator=MAME\nRom_Path={elsewhere}\n[MAME]\nRom_Extension=zip\n".encode())
+    (tmp_path / "roms").mkdir()
+    report = find_orphan_media("MAME", Config(roms_dir=str(tmp_path / "roms"), hyperspin_dir=str(hs),
+                                              rocketlauncher_dir=str(rl)))
+    assert {o.path for o in report.orphans} == {wheel, videos / "gone.mp4"}

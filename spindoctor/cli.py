@@ -2219,18 +2219,21 @@ def find_orphan_media(system, all_systems, apply_changes, verbose):
 
     \b
     Walks Media/<system>/{Wheel,Backgrounds,Artwork1..3,Video,Sound,Themes}
-    and reports each file whose stem isn't a known game. With --apply,
-    removes the orphan files (this is destructive; no undo).
+    and reports each file whose stem isn't a known game. Files of games that
+    are only hidden, of a listed clone's parent, and videos another wheel plays
+    from this folder are kept. With --apply, removes the orphan files (this is
+    destructive; no undo).
     """
-    from .orphan_media import delete_orphans, find_orphan_media as _find
+    from .orphan_media import MediaUse, delete_orphans, find_orphan_media as _find
 
     config = _checked_cfg()
     systems = _resolve_systems(config, system, all_systems)
 
     grand_total = 0
     pending_delete: list = []
+    use = MediaUse(config)
     for sys_name in systems:
-        report = _find(sys_name, config)
+        report = _find(sys_name, config, use)
         if not report.orphans:
             console.print(f"[green]✓[/green] {sys_name}: no orphan media")
             continue
