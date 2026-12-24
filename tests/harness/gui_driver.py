@@ -186,6 +186,13 @@ def _field_hint(entry) -> str:
     return ""
 
 
+def _safe(call):
+    try:
+        return call()
+    except Exception:  # noqa: BLE001 - a widget gone or disabled
+        return None
+
+
 def _unset(value) -> bool:
     """Blank, or a "(leave unchanged)"-style placeholder choice."""
     text = str(value).strip()
@@ -396,22 +403,16 @@ class GuiDriver:
         return self._pc_system_name
 
     def _pick_rows(self, container):
-        """Select the first row of every list that has rows and no selection,
-        and let the selection handlers run (they fill the fields a button reads)."""
+        """Select the first row of every table that has rows and no selection,
+        and let the selection handlers run (they fill the fields a button reads).
+        Listboxes are left alone: there an empty selection often means "all"
+        (Migration's systems), so ``fill_section`` picks them only when asked."""
         for w in _walk(container):
-            cls = w.winfo_class()
-            if cls == "Treeview":
+            if w.winfo_class() == "Treeview":
                 rows = w.get_children()
                 if rows and not w.selection():
                     w.selection_set(rows[0])
                     w.focus(rows[0])
-            elif cls == "Listbox":
-                try:
-                    if w.size() and not w.curselection() and str(w.cget("state")) != "disabled":
-                        w.selection_set(0)
-                        w.event_generate("<<ListboxSelect>>")
-                except self.tk.TclError:
-                    pass
         self.root.update()
 
     def _toplevels(self):
@@ -503,6 +504,13 @@ class GuiDriver:
         frame = _section_frame(widget) or widget.master
         filled = []
         undo = self._undo = []
+        for w in _walk(frame):
+            if w.winfo_class() == "Listbox" and not _safe(w.curselection) and _safe(w.size):
+                w.selection_set(0)
+                w.event_generate("<<ListboxSelect>>")
+                undo.append(lambda w=w: w.selection_clear(0, "end"))
+                filled.append("selected {}".format(w.get(0)))
+        self.root.update()
         tick = any(w in message.lower() for w in ("tick", "check "))
         for w in _walk(frame):
             cls = w.winfo_class()

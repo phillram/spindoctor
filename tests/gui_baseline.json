@@ -3346,7 +3346,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor migrate --target \"<CAB>/Staging\" --systems MAME --apply"
+      "run": "spindoctor migrate --target \"<CAB>/Staging\" --apply"
      }
     ],
     "outcome": "command"
@@ -3355,7 +3355,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor migrate --target \"<CAB>/Staging\" --systems MAME"
+      "run": "spindoctor migrate --target \"<CAB>/Staging\""
      }
     ],
     "outcome": "command"
