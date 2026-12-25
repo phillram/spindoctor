@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **The sidebar's page list no longer disappears in a short window or at a large UI scale.** Everything under **Apply changes** took its space first, so at 2× in a 960×540 window the list of pages was pushed off the bottom and couldn't be reached. The hint, System picker and page list now scroll together under the Apply button. Moving keyboard focus to a page in the list also scrolls it fully into view; it could stop a few pixels short while the layout was still settling.
 - **The GUI's Install into wheel button installs again when Apply changes is on.** It never passed `--apply`, so it could only preview: the wheel entry, the PCLauncher section and the wheel art were never added. It now follows Apply changes like the uninstall button.
 - **A wheel install previewed without `--apply` writes nothing.** `install-tools --add-to-system <wheel>` without `--apply` wrote the `.bat` files into the wheel's folder and only then said it was a dry run, so each preview (and each press of the GUI button above) left `.bat` files there with no wheel entry to run them. It now checks the wheel's database, lists what it would write and add, and stops. `doctor`'s "SpinDoctor helpers" fix for such leftover files now offers to install them with `--apply` or remove them with `uninstall-tools`, since running the same command again without `--apply` would no longer change them. Covered by new tests in `tests/test_install_tools.py` and `tests/test_doctor_refresh_helpers.py`.
 
