@@ -392,7 +392,8 @@ def test_planning_rejects_destination_inside_source(config_home, tmp_path, opera
     else:
         plan = migrate.plan_migration(cfg, src / "new", ["roms"])
     assert plan.empty
-    assert plan.skipped
+    # A migration refuses the whole plan; a backup skips the component.
+    assert plan.refused if operation == "migration" else plan.skipped
     assert not (src / "new").exists()
     assert not (src / "backups").exists()
 

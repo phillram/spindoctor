@@ -993,7 +993,7 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "─── Curate & Cleanup ───",
     "cleanup audit",
     "cleanup categories",
-    "cleanup run",
+    "cleanup run --include safe",
     "cleanup run --include <CATEGORY> --apply --yes",
     "curate --all",
     "curate --all --action delete --apply --yes",
@@ -1509,6 +1509,9 @@ class _SpinDoctorGUI:
 
         self._proc: Optional[subprocess.Popen] = None
         self._line_queue = queue.Queue(maxsize=_OUTPUT_QUEUE_ITEMS)
+        # Callbacks that worker threads hand to the Tk thread (_call_on_tk);
+        # _drain_queue runs them. Tk must only be touched from its own thread.
+        self._tk_calls: "queue.Queue" = queue.Queue()
         self._reader_thread: Optional[threading.Thread] = None
         # First monotonic time we saw ``_proc.poll()`` return non-None
         # without a DoneMarker landing in the queue. The stuck detector
@@ -2385,7 +2388,7 @@ class _SpinDoctorGUI:
                 cfg2 = load_config()
                 report = health.run_health_checks(
                     cfg2, fix=False,
-                    on_slow=lambda name: self.root.after(0, _doctor_slow, name),
+                    on_slow=lambda name: self._call_on_tk(_doctor_slow, name),
                 )
             except Exception as exc:  # noqa: BLE001
                 self.root.after(
@@ -2411,7 +2414,7 @@ class _SpinDoctorGUI:
                         f"{child.name}: {child.detail}"
                     )
             text = "\n".join(lines) + "\n"
-            self.root.after(0, _doctor_done, text, report.overall())
+            self._call_on_tk(_doctor_done, text, report.overall())
 
         def _doctor_slow(name: str) -> None:
             try:
@@ -3885,7 +3888,7 @@ class _SpinDoctorGUI:
             if result is not None:
                 try:
                     # Hop back to the Tk main loop before touching widgets.
-                    self.root.after(0, self._on_update_check_done, result)
+                    self._call_on_tk(self._on_update_check_done, result)
                 except Exception:  # noqa: BLE001 — root may be destroyed (test teardown)
                     pass
 
@@ -3961,7 +3964,7 @@ class _SpinDoctorGUI:
                     0, self._on_manual_update_failed, str(exc),
                 )
                 return
-            self.root.after(0, self._on_manual_update_result, result)
+            self._call_on_tk(self._on_manual_update_result, result)
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -4787,7 +4790,7 @@ class _SpinDoctorGUI:
                     0, lambda _exc=exc: count_var.set(f"Error: {_exc}"),
                 )
                 return
-            self.root.after(0, on_scan_done, assets, has_swfs)
+            self._call_on_tk(on_scan_done, assets, has_swfs)
 
         def on_scan_done(assets, has_swfs) -> None:
             all_assets.clear()
@@ -5060,7 +5063,7 @@ class _SpinDoctorGUI:
             # apply_plan does the actual disk copies — on a big theme pack
             # this can take many seconds. Run it on a worker thread so
             # the Tk event loop keeps drawing; marshal results back to
-            # the main thread via root.after(0, …) (Tk widget calls are
+            # the main thread via _call_on_tk(…) (Tk widget calls are
             # only safe from the main thread).
             self._set_status(
                 f"Applying {len(plans_holder)} theme swap(s)"
@@ -5125,7 +5128,7 @@ class _SpinDoctorGUI:
 
             def _run_in_thread():
                 result, exc = _worker()
-                self.root.after(0, _on_done, result, exc)
+                self._call_on_tk(_on_done, result, exc)
 
             threading.Thread(target=_run_in_thread, daemon=True).start()
 
@@ -7341,6 +7344,14 @@ class _SpinDoctorGUI:
             )
             return
         args = ["repath-system", system, "--rom-path", new_path]
+        # The Apply button writes only when Apply changes is on, like every
+        # other button; with it off it previews instead of changing the INIs.
+        if apply and not self._global_apply_var.get():
+            self._flash_status(
+                "Apply changes is off, so this only previews the new game paths. "
+                "Turn on Apply changes and click Apply again to write them."
+            )
+            apply = False
         if apply:
             args.append("--apply")
         self._run_cli("spindoctor", args)
@@ -7868,44 +7879,37 @@ class _SpinDoctorGUI:
         self._refresh_logs_tab()
 
         def _worker():
-            try:
-                from . import mainmenu as _mm_mod
-                cfg = load_config()
-                # Load fresh inside the worker so we get the full
-                # metadata (description / manufacturer / year / genre)
-                # for every entry — not just the {system, enabled} the
-                # GUI table tracks. Without this round-trip the saved
-                # file would drop those fields.
-                menu = _mm_mod.load_main_menu(cfg)
-                by_name = {e.system: e for e in menu.entries}
-                new_entries = []
-                for row in data_snapshot:
-                    name = row["system"]
-                    entry = by_name.get(name)
-                    if entry is None:
-                        continue
-                    entry.enabled = (row.get("enabled") or "Yes").strip() or "Yes"
-                    new_entries.append(entry)
-                menu.entries = new_entries
-                saved_path = _mm_mod.save_main_menu(menu, cfg)
-            except OSError as exc:
-                # OSError (file in use, disk full, etc.) — humanize for
-                # the user rather than dumping the bare repr. Most
-                # frequent cause is HyperSpin holding Main Menu.xml open.
+            from . import mainmenu as _mm_mod
+            cfg = load_config()
+            # Load fresh so the saved order preserves each entry's metadata.
+            menu = _mm_mod.load_main_menu(cfg)
+            by_name = {e.system: e for e in menu.entries}
+            new_entries = []
+            for row in data_snapshot:
+                name = row["system"]
+                entry = by_name.get(name)
+                if entry is None:
+                    continue
+                entry.enabled = (row.get("enabled") or "Yes").strip() or "Yes"
+                new_entries.append(entry)
+            menu.entries = new_entries
+            return _mm_mod.save_main_menu(menu, cfg)
+
+        def failed(exc):
+            if isinstance(exc, OSError):
                 from ._errors import humanize_oserror
-                self.root.after(
-                    0, self._mm_save_failed, record,
-                    humanize_oserror(exc, action="save Main Menu.xml"),
-                )
-                return
-            except Exception as exc:  # noqa: BLE001 - report to UI thread
-                self.root.after(0, self._mm_save_failed, record, str(exc))
-                return
-            self.root.after(0, self._mm_save_succeeded, record, saved_path, data_snapshot)
+                message = humanize_oserror(exc, action="save Main Menu.xml")
+            else:
+                message = str(exc)
+            self._mm_save_failed(record, message)
 
         self._mm_save_running = True
         try:
-            threading.Thread(target=_worker, daemon=True).start()
+            self._run_background(
+                _worker,
+                lambda saved: self._mm_save_succeeded(record, saved, data_snapshot),
+                failed,
+            )
         except Exception:
             self._mm_save_running = False
             raise
@@ -9090,7 +9094,7 @@ class _SpinDoctorGUI:
                 items = data.get("items") or []
                 games = [i for i in items if i.get("type") == "game"] or items
                 if not games:
-                    self.root.after(0, lambda: (
+                    self._call_on_tk(lambda: (
                         self._set_status(f"Steam: no results for '{game_name}'"),
                         self._flash_status(
                             f"Steam returned no results for '{game_name}'. "
@@ -9104,13 +9108,13 @@ class _SpinDoctorGUI:
                 app_id = str(best["id"])
                 store_url = f"https://store.steampowered.com/app/{app_id}/"
                 label = best["name"]
-                self.root.after(0, lambda u=store_url, n=label, a=app_id: (
+                self._call_on_tk(lambda u=store_url, n=label, a=app_id: (
                     self._steam_url_var.set(u),
                     self._set_status(f"Steam: found '{n}' (App {a}) — scanning"),
                     self._scan_steam(),
                 ))
             except Exception as exc:  # noqa: BLE001
-                self.root.after(0, lambda e=exc: (
+                self._call_on_tk(lambda e=exc: (
                     self._set_status(f"Steam search error: {e}"),
                     self._report_action_error("steam search", "Steam search error", str(e)),
                 ))
@@ -9160,18 +9164,18 @@ class _SpinDoctorGUI:
             try:
                 meta = client.fetch_by_app_id(app_id)
             except MetadataError as exc:
-                self.root.after(0, lambda e=exc: (
+                self._call_on_tk(lambda e=exc: (
                     self._set_status(f"Steam scan failed: {e}"),
                     self._report_action_error("steam scan", "Steam scan failed", str(e)),
                 ))
                 return
             except Exception as exc:  # noqa: BLE001 — surface unexpected errors
-                self.root.after(0, lambda e=exc: (
+                self._call_on_tk(lambda e=exc: (
                     self._set_status(f"Steam scan error: {e}"),
                     self._report_action_error("steam scan", "Steam scan error", str(e)),
                 ))
                 return
-            self.root.after(0, lambda m=meta, n=list(client.notes):
+            self._call_on_tk(lambda m=meta, n=list(client.notes):
                             self._on_steam_scan_done(app_id, m, n))
 
         threading.Thread(target=_worker, daemon=True).start()
@@ -10297,6 +10301,9 @@ class _SpinDoctorGUI:
         status_var = self.tk.StringVar(
             value=f"Scanning {system} — this can take a while on large libraries",
         )
+        # The label only names the Tcl variable; without a Python reference
+        # the StringVar is collected (and its text cleared) once the scan ends.
+        win._status_var = status_var
         self.ttk.Label(
             win, textvariable=status_var, padding=(10, 6),
             wraplength=self._px(1080), justify="left",
@@ -10332,31 +10339,26 @@ class _SpinDoctorGUI:
         # group_index → CurationGroup, to round-trip into apply_curation.
         groups_by_idx: dict[int, object] = {}
 
-        # ── Worker: run curate_system on a thread, post result via after() ──
-        def worker() -> None:
+        # Only the queue-based completion callbacks below may touch Tk.
+        def worker():
             from . import curate as curate_mod
-            try:
-                cfg = load_config()
-                prefs = (curate_mod.parse_regions(regions) if regions
-                         else list(cfg.region_preferences))
-                groups = curate_mod.curate_system(
-                    system, cfg,
-                    preferences=prefs,
-                    prefer_revision_latest=prefer_latest,
-                    prefer_no_proto=prefer_no_proto,
-                )
-            except Exception as exc:  # noqa: BLE001 — surface in UI
-                # `exc` is deleted when the except block exits (PEP
-                # 3134), and `root.after(0, ...)` fires asynchronously
-                # — bind `exc` at lambda-creation time so the deferred
-                # callback can still read it.
-                self.root.after(0, lambda _exc=exc: status_var.set(
-                    f"Error scanning {system}: {_exc}",
-                ))
-                return
-            self.root.after(0, populate, groups)
+            cfg = load_config()
+            prefs = (curate_mod.parse_regions(regions) if regions
+                     else list(cfg.region_preferences))
+            return curate_mod.curate_system(
+                system, cfg,
+                preferences=prefs,
+                prefer_revision_latest=prefer_latest,
+                prefer_no_proto=prefer_no_proto,
+            )
+
+        def failed(exc):
+            if win.winfo_exists():
+                status_var.set(f"Error scanning {system}: {exc}")
 
         def populate(groups) -> None:
+            if not win.winfo_exists():
+                return
             if not groups:
                 status_var.set(
                     f"No multi-variant titles found for {system}. "
@@ -10446,7 +10448,7 @@ class _SpinDoctorGUI:
             btn_row, text="Close", command=win.destroy,
         ).pack(side="right")
 
-        threading.Thread(target=worker, daemon=True).start()
+        self._run_background(worker, populate, failed)
 
     def _apply_curate_preview(
         self, win, system: str, retire_iids: dict, groups_by_idx: dict,
@@ -10566,7 +10568,7 @@ class _SpinDoctorGUI:
 
         def _run_in_thread():
             payload, exc = _worker()
-            self.root.after(0, _on_done, payload, exc)
+            self._call_on_tk(_on_done, payload, exc)
 
         threading.Thread(target=_run_in_thread, daemon=True).start()
 
@@ -11755,7 +11757,7 @@ class _SpinDoctorGUI:
         system = self._systems_old_var.get().strip()
         if not system:
             self._flash_validation(
-                "Pick a PC system first (the dropdown shows your existing PC systems)."
+                "Pick a PC system in the sidebar first."
             )
             return
         # Use add-pc-system with --no-menu/--no-system-media/--no-game-media so
@@ -11771,7 +11773,22 @@ class _SpinDoctorGUI:
             args.append("--apply")
         if getattr(self, "_pc_overwrite_var", None) and self._pc_overwrite_var.get():
             args.append("--overwrite-pclauncher")
-        self._run_cli("spindoctor", args)
+
+        def checked(pc_systems):
+            if system not in pc_systems:
+                self._flash_validation(
+                    f"{system} is not configured to use PCLauncher. "
+                    "Pick a PC system in the sidebar. For ROM-based systems, "
+                    "use Metadata & Media > Sync DB to ROMs."
+                )
+                return
+            self._run_cli("spindoctor", args)
+
+        self._run_background(
+            lambda: self._cli_json(["systems", "--pc-only", "--json"]),
+            checked,
+            lambda exc: self._flash_validation(f"Could not check PC systems: {exc}"),
+        )
 
     # ── LEDBlinky tab ─────────────────────────────────────────────────────────
 
@@ -15172,6 +15189,8 @@ class _SpinDoctorGUI:
                 registered = autostart.task_exists()
             except autostart.NotSupportedError:
                 return dict(text="Status: not available (Windows only)", style="TLabel")
+            except RuntimeError as exc:
+                return dict(text=f"Status: unknown ({exc})", style="Warn.TLabel")
             if not registered:
                 return dict(text="Status: disabled", style="TLabel")
             if op_failed:
@@ -15539,6 +15558,7 @@ class _SpinDoctorGUI:
         if tree is None:
             return
         tree.delete(*tree.get_children())
+        self._introvideo_videos = {}
         from .introvideo import IntroVideoError, list_videos
 
         config = load_config()
@@ -15558,7 +15578,8 @@ class _SpinDoctorGUI:
             status = "enabled" if v.enabled else "disabled"
             size = f"{v.size_bytes / 1_048_576:.1f} MB" if v.size_bytes else "-"
             plays = "yes" if v.problem is None else f"no: {v.problem}"
-            tree.insert("", "end", text=v.filename, values=(status, size, plays))
+            iid = tree.insert("", "end", text=v.filename, values=(status, size, plays))
+            self._introvideo_videos[iid] = v
 
     def _refresh_introvideo_autorun_status(self, *, op_failed: bool = False) -> None:
         # op_failed=True is passed after a failed Enable auto-run (e.g. access
@@ -15582,6 +15603,8 @@ class _SpinDoctorGUI:
                 status = autorun_status()
             except autostart.NotSupportedError:
                 return dict(text="Status: not available (Windows only)", style="TLabel")
+            except RuntimeError as exc:
+                return dict(text=f"Status: unknown ({exc})", style="Warn.TLabel")
             if not status.registered:
                 return dict(text="Status: disabled", style="TLabel")
             elif op_failed:
@@ -15628,8 +15651,10 @@ class _SpinDoctorGUI:
         tree = getattr(self, "_introvideo_tree", None)
         if tree is None:
             return
-        sel = tree.selection()
-        if not sel:
+        videos = getattr(self, "_introvideo_videos", {})
+        filenames = [videos[iid].filename for iid in tree.selection()
+                     if iid in videos and videos[iid].enabled]
+        if not filenames:
             self._flash_validation("Pick one or more enabled videos in the list first.")
             return
         # No confirmation dialog: the global Apply checkbox is the gate —
@@ -15637,7 +15662,6 @@ class _SpinDoctorGUI:
         # as every other command this tab shells out to. Removing only
         # moves the file into Disabled\ — it's never deleted, and
         # 'Restore selected' reverses it.
-        filenames = [tree.item(iid, "text") for iid in sel]
         args = ["introvideo", "remove"] + filenames
         if self._global_apply_var.get():
             args.append("--apply")
@@ -15650,11 +15674,12 @@ class _SpinDoctorGUI:
         tree = getattr(self, "_introvideo_tree", None)
         if tree is None:
             return
-        sel = tree.selection()
-        if not sel:
+        videos = getattr(self, "_introvideo_videos", {})
+        filenames = [videos[iid].filename for iid in tree.selection()
+                     if iid in videos and not videos[iid].enabled]
+        if not filenames:
             self._flash_validation("Pick one or more disabled videos in the list first.")
             return
-        filenames = [tree.item(iid, "text") for iid in sel]
         args = ["introvideo", "restore"] + filenames
         if self._global_apply_var.get():
             args.append("--apply")
@@ -16016,6 +16041,25 @@ class _SpinDoctorGUI:
             # back to idle and fire the optional completion callback.
             self._line_queue.put(_DoneMarker(rc, on_complete, proc))
 
+    def _call_on_tk(self, fn, *args) -> None:
+        """Run ``fn(*args)`` on the Tk thread. Safe from any thread, unlike
+        ``root.after``, which fails or crashes Tcl when called from a worker."""
+        self._tk_calls.put((fn, args))
+
+    def _run_tk_calls(self) -> None:
+        for _ in range(100):
+            try:
+                fn, args = self._tk_calls.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                fn(*args)
+            except Exception as exc:  # noqa: BLE001 - one bad callback must not stop the loop
+                try:
+                    self._append_output(f"\n[background task error: {exc!r}]\n")
+                except Exception:  # noqa: BLE001
+                    pass
+
     def _drain_queue(self) -> None:
         # CRITICAL: this loop is the only path that transitions the GUI
         # out of the "running" state. If anything inside raises and
@@ -16035,6 +16079,7 @@ class _SpinDoctorGUI:
                 if self._current_run is not None:
                     self._current_run.append(text)
 
+        self._run_tk_calls()
         try:
             # Bound each tick and batch widget inserts so verbose commands
             # cannot starve redraws or the Stop button.

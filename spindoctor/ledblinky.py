@@ -183,8 +183,10 @@ def run_mame_listxml(
             cmd, capture_output=True, check=False, timeout=300,
             creationflags=_CREATE_NO_WINDOW,
         )
-    except (FileNotFoundError, subprocess.TimeoutExpired) as e:
-        raise RuntimeError(f"Failed to run MAME: {e}") from e
+    except (OSError, subprocess.TimeoutExpired) as e:
+        # OSError covers more than a missing file: access denied, "not a valid
+        # Win32 application" and "requires elevation" all stop MAME starting.
+        raise RuntimeError(f"Failed to run MAME ({mame_executable}): {e}") from e
 
     if proc.returncode != 0 and not proc.stdout:
         raise RuntimeError(

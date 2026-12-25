@@ -560,7 +560,7 @@ Options: `--system`, `--top`, `--by-system`, `--recent`, `--export`, `--json`, `
 
 List all detected systems.
 
-Options: `--help`.
+Options: `--pc-only`, `--json`, `--help`.
 
 
 ## `test`

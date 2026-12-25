@@ -303,3 +303,29 @@ def test_preview_does_not_select_directories_as_image_files_or_empty_theme(tmp_p
     (tmp_path / "Themes").mkdir()
     assert _resolve_paths(tmp_path, "game")["wheel"] is None
     assert all(p is None for p in _resolve_paths(tmp_path, "../:*?").values())
+
+
+@pytest.mark.parametrize("failure", [OSError("blocked"), False])
+def test_preview_open_survives_a_browser_that_cannot_start(isolated_config, tmp_path, monkeypatch, failure):
+    """`preview --open` crashed with a traceback when the browser couldn't start."""
+    import webbrowser
+
+    from click.testing import CliRunner
+
+    from spindoctor.cli import cli
+
+    def fake_open(url):
+        if isinstance(failure, Exception):
+            raise failure
+        return failure
+
+    monkeypatch.setattr(webbrowser, "open", fake_open)
+    roms_dir, hs = _make_system(tmp_path)
+    _cfg(roms_dir, hs)
+    out = tmp_path / "out"
+    result = CliRunner().invoke(cli, ["preview", "--system", "nes", "--output-dir", str(out),
+                                      "--format", "html", "--open"])
+
+    assert result.exit_code == 0, result.output
+    assert "Open the preview yourself" in result.output
+    assert any(out.rglob("index.html"))

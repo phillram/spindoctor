@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 import sys
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
@@ -101,7 +102,17 @@ def _resolve_systems(config: Config, system: Optional[str], all_systems: bool) -
                 f"[dim]Skipping synthetic wheel(s): {', '.join(sorted(skipped))} "
                 f"— media is mirrored from source systems.[/dim]"
             )
-        return real
+        # One damaged database used to stop the whole run with a traceback.
+        from .database import unreadable_databases
+
+        broken = unreadable_databases(real, config.databases_dir)
+        for name, reason in broken.items():
+            err_console.print(
+                f"[yellow]Skipping {escape(name)}: its database can't be read. "
+                f"Restore it from a backup or fix it in HyperHQ.[/yellow]\n"
+                f"[dim]  {escape(reason)}[/dim]"
+            )
+        return [s for s in real if s not in broken]
     if system:
         if system in SYNTHETIC_SYSTEM_NAMES:
             err_console.print(
@@ -150,9 +161,24 @@ def _print_dry_run(apply_changes, message="No files will be written."):
         )
 
 
+@contextmanager
+def _open_report(path):
+    """Create report parents and turn write failures into a CLI error."""
+    from ._errors import humanize_oserror
+
+    path = Path(path)
+    if path.is_dir():
+        raise click.ClickException(f"Report path is a directory: {path}. Choose a file name.")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", newline="", encoding="utf-8") as stream:
+            yield stream
+    except OSError as exc:
+        raise click.ClickException(humanize_oserror(exc, action=f"write report to {path}")) from exc
+
+
 def _write_dict_csv(path, fields, rows, *, extrasaction="raise"):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", newline="", encoding="utf-8") as f:
+    with _open_report(path) as f:
         writer = csv.DictWriter(f, fieldnames=fields, extrasaction=extrasaction)
         writer.writeheader()
         writer.writerows(rows)
@@ -298,7 +324,21 @@ def _game_move_options(func):
 
 # ─── root command ─────────────────────────────────────────────────────────────
 
-@click.group()
+class _SpinDoctorGroup(click.Group):
+    """Turns a wheel database that can't be read into an error message, not a traceback."""
+
+    def invoke(self, ctx):
+        from .database import DatabaseParseError
+
+        try:
+            return super().invoke(ctx)
+        except DatabaseParseError as exc:
+            raise click.ClickException(
+                f"{exc}\nThis wheel's database can't be read. Restore it from a backup or fix it in HyperHQ."
+            ) from exc
+
+
+@click.group(cls=_SpinDoctorGroup)
 @click.version_option(__version__, prog_name=__app_name__)
 def cli():
     """SpinDoctor — Hyperspin arcade library manager.
@@ -1066,10 +1106,23 @@ def emulator_title_list():
 # ─── systems ──────────────────────────────────────────────────────────────────
 
 @cli.command("systems")
-def list_systems():
+@click.option("--pc-only", is_flag=True, help="Only systems configured to use PCLauncher in RocketLauncher.")
+@click.option("--json", "as_json", is_flag=True, help="Print system names as JSON.")
+def list_systems(pc_only, as_json):
     """List all detected systems."""
     config = _checked_cfg()
     systems = get_systems(config)
+    if pc_only:
+        from .rocketlauncher import _read_system_default_emulator
+
+        rl_dir = Path(config.rocketlauncher_dir) if config.rocketlauncher_dir else None
+        systems = [
+            name for name in systems
+            if rl_dir and _read_system_default_emulator(name, rl_dir).lower() == "pclauncher"
+        ]
+    if as_json:
+        click.echo(json.dumps(systems))
+        return
     if not systems:
         console.print("[yellow]No systems found.[/yellow]")
         return
@@ -1099,7 +1152,7 @@ def list_systems():
               help="Show per-file details (size, dimensions, video length) "
                    "for every game that needs attention, and list the games "
                    "hidden by a commented-out entry.")
-@click.option("--report", "-r", type=click.Path(), default=None,
+@click.option("--report", "-r", type=click.Path(dir_okay=False), default=None,
               help="Write CSV report to this path.")
 @click.option("--show-matched", is_flag=True,
               help="Also print the count of fully-matched games "
@@ -1274,8 +1327,7 @@ def _write_audit_csv(
     (``(system, game_name) → platform``) appends ``wheel_borrowed_from``: the
     LaunchBox platform whose version of the game lent its wheel logo.
     """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", newline="", encoding="utf-8") as f:
+    with _open_report(path) as f:
         writer = csv.writer(f)
         headers = [
             "system", "rom_name", "in_database", "rom_exists", "ignored",
@@ -1576,7 +1628,7 @@ def _print_detailed_section(
 @click.option("--format", "fmt", default="table",
               type=click.Choice(["table", "csv"]),
               help="Output format.")
-@click.option("--output", "-o", type=click.Path(), default=None,
+@click.option("--output", "-o", type=click.Path(dir_okay=False), default=None,
               help="Write CSV output to this file.")
 @click.option("--no-path", is_flag=True,
               help="Show only filenames rather than full paths (less wide).")
@@ -4002,9 +4054,9 @@ def boot_intros_off(names, game_files, apply_changes):
               help="Show only the per-system breakdown.")
 @click.option("--recent", "recent_only", is_flag=True,
               help="Show only the most-recently-played view.")
-@click.option("--export", "export_csv_path", type=click.Path(), default=None,
+@click.option("--export", "export_csv_path", type=click.Path(dir_okay=False), default=None,
               help="Write the full stats table to PATH as CSV.")
-@click.option("--json", "export_json_path", type=click.Path(), default=None,
+@click.option("--json", "export_json_path", type=click.Path(dir_okay=False), default=None,
               help="Write the full stats table to PATH as JSON.")
 @click.pass_context
 def stats_report_group(ctx, system, top_n, by_system, recent_only,
@@ -5012,7 +5064,7 @@ def _uninstall_startup_helpers(config, helpers, apply_changes: bool) -> None:
 @click.option("--keyword", "-k", default=None,
               help="Case-insensitive filename substring. Pass 'xbox' to "
                    "find every file that mentions xbox, etc.")
-@click.option("--output", "-o", type=click.Path(), default=None,
+@click.option("--output", "-o", type=click.Path(dir_okay=False), default=None,
               help="Write the asset list as CSV. Without this, prints a "
                    "rich table to stdout.")
 def theme_scan(system, keyword, output):
@@ -5052,8 +5104,7 @@ def theme_scan(system, keyword, output):
 
     if output:
         out_path = Path(output)
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        with out_path.open("w", newline="", encoding="utf-8") as fh:
+        with _open_report(out_path) as fh:
             w = csv.writer(fh)
             w.writerow(("path", "scope", "bucket", "kind", "size_bytes",
                         "modified"))
@@ -6939,7 +6990,7 @@ def cleanup_categories():
 @click.option("--detail", is_flag=True, help="List every individual file under each category.")
 @click.option("--category", "-c", "categories", multiple=True,
               help="Limit audit to one or more category keys (repeatable, comma-separated).")
-@click.option("--report", "report_csv", type=click.Path(), default=None,
+@click.option("--report", "report_csv", type=click.Path(dir_okay=False), default=None,
               help="Write a CSV summary to this path.")
 def cleanup_audit(detail: bool, categories: tuple[str, ...], report_csv: Optional[str]):
     """Show disk usage for each SpinDoctor cache and manifest category.
@@ -7572,7 +7623,7 @@ def _is_network_error(msg: str) -> bool:
               help="Print a line per game as metadata is resolved and per slot as "
                    "downloads complete, instead of only the end-of-run summary.")
 @click.option("--output-dir", type=click.Path(), default=None)
-@click.option("--report", "report_csv", type=click.Path(), default=None,
+@click.option("--report", "report_csv", type=click.Path(dir_okay=False), default=None,
               help="Write a post-fetch audit CSV to this path (includes before/after "
                    "download results per media slot).")
 @click.option("--no-fit", "no_fit", is_flag=True,
@@ -8480,7 +8531,7 @@ def media_add(system, game, media_type, source_file, move, overwrite,
                    "(e.g. 'wheel,snap'). Default: all types.")
 @click.option("--no-recursive", is_flag=True,
               help="Scan only the top level of SOURCE_DIR.")
-@click.option("--report", "report_csv", type=click.Path(), default=None,
+@click.option("--report", "report_csv", type=click.Path(dir_okay=False), default=None,
               help="Write a CSV report to this path.")
 @click.option("--apply", "apply_import", is_flag=True,
               help="Actually import matched files into HyperSpin slots. "
@@ -9003,7 +9054,7 @@ def generate_media_group():
 @_gen_wheel_options
 @click.option("--details", is_flag=True, help="List the games, not only the counts.")
 @click.option("--json", "as_json", is_flag=True, help="Print it as JSON.")
-@click.option("--csv", "csv_path", type=click.Path(), default=None, help="Write one line per game.")
+@click.option("--csv", "csv_path", type=click.Path(dir_okay=False), default=None, help="Write one line per game.")
 def generate_media_list(systems, all_systems, games, details, as_json, csv_path):
     """Show what each wheel is missing, judged the way HyperSpin looks for it.
 
@@ -12357,7 +12408,7 @@ def ledblinky_inspect_rom(rom_name):
 @click.option("--all-roms", is_flag=True,
               help="Audit every ROM file in <roms_dir>\\<system> (and every entry in SpinDoctor's "
                    "library) instead of the wheel games.")
-@click.option("--report", "report_csv", type=click.Path(), default=None,
+@click.option("--report", "report_csv", type=click.Path(dir_okay=False), default=None,
               help="Write a CSV report to this path.")
 def ledblinky_audit(system, all_roms, report_csv):
     """Show LEDBlinky coverage of the wheel games: covered / can be added / no data.
@@ -12525,7 +12576,7 @@ def ledblinky_prune(apply_changes, no_backup, verbose):
 @_system_options
 @click.option("--format", "fmt", default="summary",
               type=click.Choice(["table", "csv", "summary"]))
-@click.option("--output", "-o", type=click.Path(), default=None,
+@click.option("--output", "-o", type=click.Path(dir_okay=False), default=None,
               help="Write the report to this path instead of stdout.")
 @click.option("--no-media", is_flag=True,
               help="Skip media checks (faster on large libraries).")
@@ -12583,7 +12634,7 @@ def report(system, all_systems, fmt, output, no_media, no_fuzzy):
             )
         console.print(tbl)
         if output:
-            with open(output, "w", encoding="utf-8") as f:
+            with _open_report(output) as f:
                 from rich.console import Console as RC
                 RC(file=f, no_color=True, soft_wrap=True).print(tbl)
             console.print(f"[green]Report written:[/green] {output}")
@@ -12724,7 +12775,15 @@ def preview_cmd(system, all_systems, output_dir, fmt, columns,
             primary_index = result["index_html"]
 
     if open_in_browser and primary_index is not None and not opened:
-        webbrowser.open(primary_index.resolve().as_uri())
+        # The preview is written either way; a browser that can't start
+        # (none installed, blocked, broken) is a warning, not a crash.
+        try:
+            shown = webbrowser.open(primary_index.resolve().as_uri())
+        except (OSError, webbrowser.Error) as exc:
+            shown = False
+            err_console.print(f"[yellow]Couldn't open a browser: {escape(str(exc))}[/yellow]")
+        if not shown:
+            err_console.print(f"[yellow]Open the preview yourself: {escape(str(primary_index))}[/yellow]")
 
 
 # ─── ledblinky: HyperSpin Search compatibility (check / fix) ──────────────────
@@ -14497,7 +14556,7 @@ def _parse_lwax_hex_color(value: str) -> "tuple[int, int, int]":
               help="Milliseconds each frame holds.")
 @click.option("--name", default="fade", show_default=True,
               help="Base filename (without extension) when --output is not given.")
-@click.option("--output", "output_path", type=click.Path(), default=None,
+@click.option("--output", "output_path", type=click.Path(dir_okay=False), default=None,
               help="Write to this exact path instead of <output_dir>/LEDBlinky/lwax/<name>.lwax.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Write the file (default: dry-run preview).")
@@ -14702,7 +14761,7 @@ def _print_cute_list() -> None:
               help="Seed for the patterns that place things at random (fireflies, sprinkles, petals, ...).")
 @click.option("--name", default=None,
               help="File name without .lwax. Default: the theme's name, or <theme>_custom once anything is changed.")
-@click.option("--output", "output_path", type=click.Path(), default=None,
+@click.option("--output", "output_path", type=click.Path(dir_okay=False), default=None,
               help="Write to this exact path instead of <output_dir>/LEDBlinky/lwax/<name>.lwax.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Write the file (default: dry-run preview).")
@@ -14887,7 +14946,7 @@ def ledblinky_lwax_flash_check(paths):
                    "(LMOUSE, RMOUSE, SELECT, EXIT, SEARCH, PAUSE).")
 @click.option("--name", default="calibrate_admin", show_default=True,
               help="Base filename (without extension) when --output is not given.")
-@click.option("--output", "output_path", type=click.Path(), default=None,
+@click.option("--output", "output_path", type=click.Path(dir_okay=False), default=None,
               help="Write to this exact path instead of <output_dir>/LEDBlinky/lwax/<name>.lwax.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Write the file (default: dry-run preview).")
@@ -17551,6 +17610,11 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
     for note in plan.notes:
         console.print(f"  [dim]{note}[/dim]")
 
+    if plan.refused:
+        for reason in plan.refused:
+            err_console.print(f"[red]Refused:[/red] {escape(reason)}")
+        sys.exit(1)
+
     if plan.skipped:
         console.print("\n[yellow]Skipped:[/yellow]")
         for s in plan.skipped:
@@ -17668,7 +17732,7 @@ def _print_edit_table(plan: dict, title: str) -> None:
                    "manufacturer, rating, players). An empty cell leaves the field alone.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Execute the edit. Without this flag, dry-run only.")
-@click.option("--report", "report_path", default=None, type=click.Path(),
+@click.option("--report", "report_path", default=None, type=click.Path(dir_okay=False),
               help="Write a CSV preview to this path (game,field,before,after).")
 @click.option("--undo", "undo_manifest", default=None, type=click.Path(exists=True),
               help="Reverse the edit recorded in this manifest.")
@@ -18496,7 +18560,7 @@ def game_save_order_cmd(system, order_file, apply_changes, output_dir):
 @click.option("--show-unknown", is_flag=True,
               help="List .exe files we found but don't recognise — useful "
                    "for telling us what to add to the registry.")
-@click.option("--report", "report_csv", type=click.Path(), default=None,
+@click.option("--report", "report_csv", type=click.Path(dir_okay=False), default=None,
               help="Write a CSV report to this path.")
 def tools_audit_cmd(extra_paths, max_depth, show_unknown, report_csv):
     """Audit third-party arcade tools installed on this PC.

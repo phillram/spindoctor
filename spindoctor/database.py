@@ -131,6 +131,30 @@ class GameEntry:
         return missing
 
 
+class DatabaseParseError(ValueError):
+    """A wheel's database exists but can't be read (empty, cut short, not XML)."""
+
+
+def unreadable_databases(systems, databases_dir: Path) -> "dict[str, str]":
+    """``{system: reason}`` for each of *systems* whose database exists but can't be read.
+
+    Commands over every wheel skip these with a warning instead of stopping at
+    the first one; a wheel with no database at all is left to its command.
+    """
+    out = {}
+    for name in systems:
+        xml_path = find_database(name, databases_dir)
+        if xml_path is None or not xml_path.is_file():
+            continue
+        try:
+            HyperspinDatabase(name, xml_path).load()
+        except DatabaseParseError as exc:
+            out[name] = str(exc)
+        except OSError as exc:
+            out[name] = f"Can't read {xml_path}: {exc}"
+    return out
+
+
 class DuplicateGameNameError(ValueError):
     """A database with duplicate game names cannot be saved without loss."""
 
@@ -239,10 +263,10 @@ class HyperspinDatabase:
                 self._loaded_order.append(name)
                 self._loaded_keys[name] = _entry_key(self._games[name])
         except ET.ParseError as e:
-            raise ValueError(f"Failed to parse {self.xml_path}: {e}") from e
+            raise DatabaseParseError(f"Failed to parse {self.xml_path}: {e}") from e
         except Exception as e:  # noqa: BLE001 - re-raise non-parse errors
             if LET is not None and isinstance(e, LET.XMLSyntaxError):
-                raise ValueError(f"Failed to parse {self.xml_path}: {e}") from e
+                raise DatabaseParseError(f"Failed to parse {self.xml_path}: {e}") from e
             raise
         self._loaded = True
 

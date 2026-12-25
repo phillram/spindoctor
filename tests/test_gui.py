@@ -1417,6 +1417,8 @@ def test_manual_update_check_does_not_block_main_thread():
     stub.messagebox = _Messagebox
     stub._set_status = lambda _msg: None
     stub._open_url = lambda _u: None
+    # Run the worker's hand-off to the Tk thread inline.
+    stub._call_on_tk = lambda fn, *args: fn(*args)
     # The worker hits one of these after ``check_for_update`` returns;
     # provide no-op stubs so the worker thread doesn't raise on exit.
     stub._on_manual_update_result = lambda _r: worker_done.set()
@@ -2148,23 +2150,14 @@ def test_main_menu_hide_and_save_writes_enabled_attribute(monkeypatch, tmp_path)
                 break
         app._mm_toggle_visible()
 
-        # Save synchronously: monkeypatch threading.Thread so the worker
-        # runs inline on the main thread for the test.
+        # Save synchronously through the background-work boundary.
         captured: list = []
 
-        class _InlineThread:
-            def __init__(self, target=None, daemon=None, **_kw):
-                self._target = target
+        def inline(work, on_done, on_error):
+            captured.append("started")
+            _run_now(work, on_done, on_error)
 
-            def start(self):
-                captured.append("started")
-                self._target()
-
-        monkeypatch.setattr("spindoctor.gui.threading.Thread", _InlineThread)
-        # No after() — the success callback fires immediately too.
-        monkeypatch.setattr(
-            app.root, "after", lambda _ms, fn, *args: fn(*args),
-        )
+        monkeypatch.setattr(app, "_run_background", inline)
 
         app._mm_save_order()
         assert captured == ["started"]
@@ -2244,17 +2237,6 @@ def test_main_menu_save_migrates_legacy_enabled_child(monkeypatch, tmp_path):
         )
         assert app._mm_data[sony_idx]["enabled"] == "No"
 
-        class _InlineThread:
-            def __init__(self, target=None, **_kw):
-                self._target = target
-
-            def start(self):
-                self._target()
-
-        monkeypatch.setattr("spindoctor.gui.threading.Thread", _InlineThread)
-        monkeypatch.setattr(
-            app.root, "after", lambda _ms, fn, *args: fn(*args),
-        )
         app._mm_save_order()
 
         re_root = ET.parse(xml_path).getroot()
@@ -2493,6 +2475,28 @@ def test_introvideo_autorun_status_never_reads_enabled_on_failed_enable(monkeypa
     assert "enabled" not in label.text.lower()
 
 
+@pytest.mark.parametrize("kind", ["autorefresh", "introvideo"])
+def test_autorun_status_reports_scheduler_launch_failure(monkeypatch, kind):
+    from spindoctor import introvideo
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("Could not run schtasks.exe: blocked")
+
+    monkeypatch.setattr(autostart_mod, "task_exists", fail)
+    monkeypatch.setattr(introvideo, "autorun_status", fail)
+    app = object.__new__(gui._SpinDoctorGUI)
+    label = _StubStatusLabel()
+    app._run_background = _run_now
+    if kind == "autorefresh":
+        app._autorefresh_status_label = label
+        app._refresh_autorefresh_status()
+    else:
+        app._introvideo_autorun_status_label = label
+        app._refresh_introvideo_autorun_status()
+    assert label.text == "Status: unknown (Could not run schtasks.exe: blocked)"
+    assert label.style == "Warn.TLabel"
+
+
 # ─── PR E: pc-rename arity fix + friendly schtasks errors ────────────────────
 
 
@@ -2507,9 +2511,12 @@ def test_run_pc_rename_passes_single_positional_arg(monkeypatch):
     app._global_apply_var.set(False)   # global apply replaced per-tab _systems_apply_var
     ran: list[list[str]] = []
     monkeypatch.setattr(app, "_run_cli", lambda binary, args: ran.append(args))
+    monkeypatch.setattr(app, "_cli_json", Mock(return_value=["PC Games"]))
+    monkeypatch.setattr(app, "_run_background", lambda work, done, error: done(work()))
 
     app._run_pc_rename()
 
+    app._cli_json.assert_called_once_with(["systems", "--pc-only", "--json"])
     assert len(ran) == 1
     argv = ran[0]
     # Command must be add-pc-system (not pc-rename) so the XML database
@@ -2545,6 +2552,52 @@ def test_run_pc_rename_validates_system_picked(monkeypatch):
 
     assert ran == []
     assert flashed and "system" in flashed[0].lower()
+
+
+@pytest.mark.parametrize("apply", [False, True])
+@pytest.mark.parametrize("failure", [None, RuntimeError("settings unavailable")])
+def test_pc_scan_rejects_non_pc_or_unreadable_systems(monkeypatch, apply, failure):
+    app = object.__new__(gui._SpinDoctorGUI)
+    app._systems_old_var = _Value("Nintendo Entertainment System")
+    app._global_apply_var = _Value(apply)
+    app._run_cli = Mock()
+    app._flash_validation = Mock()
+    app._cli_json = Mock(return_value=["PC Games"], side_effect=failure)
+
+    def background(work, done, error):
+        try:
+            result = work()
+        except Exception as exc:
+            error(exc)
+        else:
+            done(result)
+
+    monkeypatch.setattr(app, "_run_background", background)
+    app._run_pc_rename()
+    app._run_cli.assert_not_called()
+    app._flash_validation.assert_called_once()
+    message = app._flash_validation.call_args[0][0]
+    assert ("settings unavailable" if failure else "Sync DB to ROMs") in message
+
+
+@pytest.mark.parametrize("apply", [False, True])
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_pc_scan_captures_selection_and_flags_before_background_check(apply, overwrite):
+    app = object.__new__(gui._SpinDoctorGUI)
+    app._systems_old_var = _Value("PC Games")
+    app._global_apply_var = _Value(apply)
+    app._pc_overwrite_var = _Value(overwrite)
+    app._run_cli = Mock()
+    app._run_background = Mock()
+    app._run_pc_rename()
+    app._systems_old_var.set("Nintendo Entertainment System")
+    app._global_apply_var.set(not apply)
+    app._pc_overwrite_var.set(not overwrite)
+    app._run_background.call_args[0][1](["PC Games"])
+    args = app._run_cli.call_args[0][1]
+    assert args[1] == "PC Games"
+    assert ("--apply" in args) == apply
+    assert ("--overwrite-pclauncher" in args) == overwrite
 
 
 @pytest.mark.parametrize("rom,tail", [("Ace of Aces (USA)", ["--game", "Ace of Aces (USA)"]), ("", ["--all"])])
@@ -3812,7 +3865,7 @@ def test_scan_steam_passes_the_clients_notes_on(monkeypatch):
     app._gameovr_selection = lambda: ("PC Games", "Phonopolis")
     app._steam_url_var = _Value("1206070")
     app._set_status = Mock()
-    app.root = SimpleNamespace(after=lambda _ms, fn: fn())
+    app._call_on_tk = lambda fn, *args: fn(*args)
     monkeypatch.setattr(gui.threading, "Thread",
                         lambda target, daemon=None: SimpleNamespace(start=target))
     meta = _make_steam_meta(name="Phonopolis")
@@ -4457,6 +4510,7 @@ def test_gui_output_drain_yields_and_preserves_completion_order():
         _append_output=output.append,
         _on_proc_done=lambda marker: done.append("".join(output)),
         _check_stuck_proc=lambda: stuck_checks.append(True),
+        _run_tk_calls=lambda: None,
         root=SimpleNamespace(after=lambda delay, callback: scheduled.append(delay)),
     )
     app._drain_queue = lambda: gui._SpinDoctorGUI._drain_queue(app)
@@ -5709,16 +5763,10 @@ def test_main_menu_save_never_overlaps_another_write(monkeypatch, tmp_path):
         monkeypatch.setattr(app.messagebox, "showinfo", busy)
         app._mm_refresh()
         workers = []
+        def hold(work, on_done, on_error):
+            workers.append(lambda: _run_now(work, on_done, on_error))
 
-        class _HeldThread:
-            def __init__(self, target=None, daemon=None, **_kw):
-                workers.append(target)
-
-            def start(self):
-                pass
-
-        monkeypatch.setattr("spindoctor.gui.threading.Thread", _HeldThread)
-        monkeypatch.setattr(app.root, "after", lambda _ms, fn, *args: fn(*args))
+        monkeypatch.setattr(app, "_run_background", hold)
 
         # Another command is running: nothing starts.
         app._proc = Mock()
@@ -5740,3 +5788,145 @@ def test_main_menu_save_never_overlaps_another_write(monkeypatch, tmp_path):
     finally:
         app._proc = None
         app.root.destroy()
+
+
+def _capture_background_on_real_thread(monkeypatch, app):
+    """Run work on a real thread; hold completion until the test delivers it."""
+    import threading
+
+    completions = []
+
+    def run(work, on_done, on_error):
+        result = []
+
+        def worker():
+            try:
+                result.append((True, work()))
+            except Exception as exc:
+                result.append((False, exc))
+
+        thread = threading.Thread(target=worker, daemon=True)
+        thread.start()
+        thread.join(timeout=5)
+        assert not thread.is_alive(), "background work touched Tk or failed to finish"
+        ok, value = result[0]
+        completions.append(lambda: (on_done if ok else on_error)(value))
+
+    monkeypatch.setattr(app, "_run_background", run)
+    return completions
+
+
+@pytest.mark.parametrize("failure", [None, "locked", "invalid"])
+def test_main_menu_save_delivers_worker_result_on_tk_thread(monkeypatch, tmp_path, failure):
+    import errno
+    from spindoctor import config, mainmenu
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        hs = tmp_path / "HyperSpin"
+        xml = hs / "Databases" / "Main Menu" / "Main Menu.xml"
+        xml.parent.mkdir(parents=True)
+        xml.write_text('<menu><game name="MAME"/><game name="NES"/></menu>', encoding="utf-8")
+        cfg = config.Config(hyperspin_dir=str(hs), backup_before_modify=False)
+        monkeypatch.setattr(gui, "load_config", lambda: cfg)
+        monkeypatch.setattr(app.messagebox, "askyesno", lambda *a, **k: True)
+        app._mm_refresh()
+        if failure:
+            def fail(*args, **kwargs):
+                if failure == "locked":
+                    raise PermissionError(errno.EACCES, "locked", str(xml))
+                raise ValueError("invalid menu")
+            monkeypatch.setattr(mainmenu, "save_main_menu", fail)
+        completions = _capture_background_on_real_thread(monkeypatch, app)
+        app._mm_save_order()
+        assert app._mm_save_running
+        assert len(completions) == 1
+        record = app._run_history[-1]
+        assert record.exit_code is None
+        completions.pop()()
+        assert not app._mm_save_running
+        assert record.exit_code == (1 if failure else 0)
+        if failure:
+            expected = "permission denied" if failure == "locked" else "invalid menu"
+            assert expected in "".join(record.output).lower()
+    finally:
+        app.root.destroy()
+
+
+@pytest.mark.parametrize("failure", [False, True])
+@pytest.mark.parametrize("close_early", [False, True])
+def test_curate_preview_worker_handles_completion_and_closed_window(monkeypatch, failure, close_early):
+    from spindoctor import curate
+
+    app, tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._curate_all_var.set(False)
+        app._curate_system_var.set("NES")
+
+        def scan(*args, **kwargs):
+            if failure:
+                raise ValueError("scan failed")
+            return []
+
+        monkeypatch.setattr(curate, "curate_system", scan)
+        completions = _capture_background_on_real_thread(monkeypatch, app)
+        app._show_curate_preview()
+        assert len(completions) == 1
+        win = next(w for w in app.root.winfo_children() if hasattr(w, "_status_var"))
+        if close_early:
+            win.destroy()
+        completions.pop()()
+        if not close_early:
+            label = next(w for w in win.winfo_children() if w.winfo_class() == "TLabel")
+            assert str(label.cget("textvariable")) == str(win._status_var)
+            text = win._status_var.get()
+            assert ("Error scanning NES: scan failed" if failure else "No multi-variant titles") in text
+    finally:
+        app.root.destroy()
+
+
+def test_worker_callbacks_run_on_the_tk_thread_in_order():
+    """Workers hand results over with _call_on_tk; root.after from a worker
+    thread raises "main thread is not in main loop" or crashes Tcl."""
+    import queue
+    import threading
+    from types import SimpleNamespace
+
+    from spindoctor import gui
+
+    ran, errors = [], []
+    app = SimpleNamespace(_tk_calls=queue.Queue(), _append_output=errors.append)
+    app._call_on_tk = lambda fn, *a: gui._SpinDoctorGUI._call_on_tk(app, fn, *a)
+
+    def worker():
+        app._call_on_tk(ran.append, (threading.current_thread().name, 1))
+        app._call_on_tk(lambda: 1 / 0)
+        app._call_on_tk(ran.append, (threading.current_thread().name, 2))
+
+    t = threading.Thread(target=worker, name="worker")
+    t.start()
+    t.join()
+    assert ran == []
+    gui._SpinDoctorGUI._run_tk_calls(app)
+    assert ran == [("worker", 1), ("worker", 2)]
+    assert errors and "ZeroDivisionError" in errors[0]
+
+
+@pytest.mark.parametrize("apply_on, expect_apply", [(False, False), (True, True)])
+def test_repath_apply_button_follows_apply_changes(apply_on, expect_apply):
+    """Step 6's Apply button rewrote the INIs even with Apply changes off."""
+    from types import SimpleNamespace
+
+    from spindoctor import gui
+
+    sent, flashed = [], []
+    app = SimpleNamespace(
+        _repath_system_var=SimpleNamespace(get=lambda: "NES"),
+        _repath_path_var=SimpleNamespace(get=lambda: r"E:\Games\NES"),
+        _global_apply_var=SimpleNamespace(get=lambda: apply_on),
+        _flash_validation=flashed.append, _flash_status=flashed.append,
+        _run_cli=lambda binary, args: sent.append(args),
+    )
+    gui._SpinDoctorGUI._run_repath_system(app, apply=True)
+    assert sent == [["repath-system", "NES", "--rom-path", r"E:\Games\NES"] + (["--apply"] if expect_apply else [])]
+    assert bool(flashed) is not expect_apply

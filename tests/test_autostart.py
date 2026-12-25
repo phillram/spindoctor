@@ -197,6 +197,25 @@ def test_run_schtasks_decodes_oem_output(monkeypatch):
 # ─── friendly schtasks error interpretation (PR E polish) ────────────────────
 
 
+@pytest.mark.parametrize("error", [FileNotFoundError("missing"), PermissionError("blocked"), OSError("bad executable")])
+@pytest.mark.parametrize("operation", ["query", "create", "delete"])
+def test_schtasks_launch_failure_is_a_runtime_error(monkeypatch, error, operation):
+    _force_windows(monkeypatch)
+
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(autostart.subprocess, "run", fail)
+    operations = {
+        "query": autostart.task_exists,
+        "create": lambda: autostart.create_logon_task("cmd.exe /c echo hi"),
+        "delete": autostart.delete_logon_task,
+    }
+    with pytest.raises(RuntimeError, match="Could not run schtasks.exe") as exc:
+        operations[operation]()
+    assert exc.value.__cause__ is error
+
+
 def test_interpret_schtasks_access_denied_suggests_admin():
     from spindoctor.autostart import _interpret_schtasks_error
 

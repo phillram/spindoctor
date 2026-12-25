@@ -279,6 +279,23 @@ def test_failed_run_is_not_memoized(mame):
     assert len(mame.calls) == 2
 
 
+@pytest.mark.parametrize("error", [FileNotFoundError("missing"), PermissionError("blocked"), OSError("bad executable")])
+def test_mame_launch_failure_warns_without_caching(mame, monkeypatch, error):
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(ledblinky.subprocess, "run", fail)
+    with pytest.raises(RuntimeError, match="Failed to run MAME") as exc:
+        ledblinky.run_mame_listxml(str(mame.exe))
+    assert exc.value.__cause__ is error
+    warnings = []
+    assert ledblinky.load_listxml_for_system(mame.cfg, "MAME", warnings=warnings) == {}
+    assert len(warnings) == 1
+    assert str(error) in warnings[0]
+    assert not ledblinky._listxml_memo
+    assert _files(mame.cache_dir) == []
+
+
 def test_unwritable_cache_still_returns_data_and_leaves_no_temp_file(mame, monkeypatch):
     def refuse(src, dst):
         raise PermissionError("cache file is in use")

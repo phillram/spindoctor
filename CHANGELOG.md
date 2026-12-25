@@ -16,6 +16,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **The GUI's Install into wheel button installs again when Apply changes is on.** It never passed `--apply`, so it could only preview: the wheel entry, the PCLauncher section and the wheel art were never added. It now follows Apply changes like the uninstall button.
 - **A wheel install previewed without `--apply` writes nothing.** `install-tools --add-to-system <wheel>` without `--apply` wrote the `.bat` files into the wheel's folder and only then said it was a dry run, so each preview (and each press of the GUI button above) left `.bat` files there with no wheel entry to run them. It now checks the wheel's database, lists what it would write and add, and stops. `doctor`'s "SpinDoctor helpers" fix for such leftover files now offers to install them with `--apply` or remove them with `uninstall-tools`, since running the same command again without `--apply` would no longer change them. Covered by new tests in `tests/test_install_tools.py` and `tests/test_doctor_refresh_helpers.py`.
+- Games > Scan and add new games checks the selected system through the CLI and rejects wheels not configured for PCLauncher before scanning. The CLI's systems list now supports `--pc-only` and `--json`.
+
+- Main Menu save and curate preview deliver background results through the GUI's queue instead of calling Tk from worker threads. Closing a curate preview while its scan runs no longer leaves a callback targeting destroyed widgets.
+
+- Intro Video Remove/Restore ignores placeholder rows and videos already in the wrong state instead of sending them to the CLI as file names.
+
+- Report commands reject folders where a file is required and show actionable errors for locked files or full disks, including audit, LEDBlinky audit, theme scan and all report formats.
+
+- MAME and Task Scheduler launch failures (missing, blocked or invalid executables) now produce an error or warning instead of a traceback. GUI auto-run status labels report an unknown status when Task Scheduler cannot be queried.
+- **`migrate` refuses a target inside the cabinet.** With HyperSpin at the cabinet root, a target such as `<cabinet>\Staging` skipped HyperSpin, then moved RocketLauncher, LEDBlinky, the emulators and ROMs into a subfolder of the cabinet they came from. A target inside any chosen component's folder now stops the migration before anything moves.
+- **The Console's `cleanup run` preset works.** It had no `--include` and always stopped with a usage error; it now previews `--include safe`.
+- **`preview --open` no longer crashes when a browser can't start.** The preview is still written; SpinDoctor warns and prints where it is.
+- **Every option that writes a report file refuses a folder.** `stats-report --export` and `--json`, `inspect --output`, `cleanup audit --report`, `fetch-media --report`, `media-scan --report`, `generate-media list --csv`, `batch-edit --report`, `tools-audit --report` and the LWAX `--output` options crashed with a traceback when given a folder. `stats-report --export` did so on a real cabinet's play statistics.
+- **Background tasks in the GUI hand their results to the window safely.** The first-run health check, both update checks, the theme browser and theme apply, the Steam search and scan, and applying a curate preview updated the window straight from their worker thread. That can stop with "main thread is not in main loop" or crash Tk. They now pass results through the GUI's own queue.
+- **One wheel whose database can't be read no longer stops commands over every wheel.** An empty or cut-short list made `audit --all`, `report --all`, `stats`, `update-db --all`, `find-orphan-media --all`, `media-scan --all` and `preview --all` stop with a traceback. They now skip that wheel with a warning, never rewrite its list, and a one-wheel command says the database can't be read. `find-orphan-media` leaves a video folder alone when another wheel that plays from it can't be read.
+- **Migration step 6's Apply button follows Apply changes.** With Apply changes off it rewrote the system's game paths anyway; it now previews and says how to apply.
 
 Found by testing v3.12.0 again on a copy of a real cabinet, and by running its read-only checks on the cabinet itself:
 
