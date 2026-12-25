@@ -224,7 +224,7 @@ class CutePattern:
             if n < slot.min_count or (slot.max_count is not None and n > slot.max_count):
                 raise ValueError(
                     f"{self.key} {label} ({slot.meaning}) needs {slot.count_text()} "
-                    f"colour(s), got {n}."
+                    f"color(s), got {n}."
                 )
             for color in colors:
                 if len(color) != 3 or not all(0 <= v <= 48 for v in color):
@@ -854,26 +854,26 @@ def _exactly(meaning: str, count: int) -> CuteSlot:
 
 CUTE_PATTERNS: Dict[str, CutePattern] = {p.key: p for p in (
     CutePattern("gumball_roll", "Gumball roll", _gumball_roll,
-                _slot("gumball colours", 2)),
+                _slot("gumball colors", 2)),
     CutePattern("fairy_lights", "Fairy lights", _fairy_lights,
-                _slot("bulb colours"), uses_seed=True),
+                _slot("bulb colors"), uses_seed=True),
     CutePattern("cotton_candy_clouds", "Cotton candy clouds", _cotton_candy_clouds,
-                _slot("cloud colours", 2)),
+                _slot("cloud colors", 2)),
     CutePattern("rainbow_sherbet", "Rainbow sherbet", _rainbow_sherbet,
-                _slot("band colours", 2)),
+                _slot("band colors", 2)),
     CutePattern("firefly_meadow", "Firefly meadow", _firefly_meadow,
-                _slot("glow colours"), _exactly("upper-row sky, lower-row ground", 2), uses_seed=True),
+                _slot("glow colors"), _exactly("upper-row sky, lower-row ground", 2), uses_seed=True),
     CutePattern("koi_pond", "Koi pond", _koi_pond,
                 _exactly("first fish, head to tail", 4), _exactly("second fish, head to tail", 4),
-                _exactly("two water colours", 2)),
+                _exactly("two water colors", 2)),
     CutePattern("sprinkle_donut", "Sprinkle donut", _sprinkle_donut,
-                _slot("sprinkle colours"), _exactly("two frosting colours", 2), uses_seed=True),
+                _slot("sprinkle colors"), _exactly("two frosting colors", 2), uses_seed=True),
     CutePattern("bubble_tea", "Bubble tea", _bubble_tea,
-                _slot("bubble colours"), _exactly("tea at the top, tea at the bottom", 2), uses_seed=True),
+                _slot("bubble colors"), _exactly("tea at the top, tea at the bottom", 2), uses_seed=True),
     CutePattern("lollipop_swirl", "Lollipop swirl", _lollipop_swirl,
-                _slot("pinwheel colours", 2)),
+                _slot("pinwheel colors", 2)),
     CutePattern("sakura_breeze", "Sakura breeze", _sakura_breeze,
-                _slot("falling-piece colours"), _exactly("sky at the top, ground at the bottom", 2),
+                _slot("falling-piece colors"), _exactly("sky at the top, ground at the bottom", 2),
                 uses_seed=True),
     CutePattern("sunrise_sunset", "Sunrise sunset", _sunrise_sunset,
                 _slot("sky ramp, night to day", 2), _exactly("sun (the trackball)", 1),
@@ -883,20 +883,20 @@ CUTE_PATTERNS: Dict[str, CutePattern] = {p.key: p for p in (
     CutePattern("rainbow_caterpillar", "Rainbow caterpillar", _rainbow_caterpillar,
                 _slot("body segments, head first"), _exactly("ground", 1)),
     CutePattern("garden_bloom", "Garden bloom", _garden_bloom,
-                _slot("flower colours", 2), _exactly("leaves", 1), uses_seed=True),
+                _slot("flower colors", 2), _exactly("leaves", 1), uses_seed=True),
     CutePattern("candy_cane_stripes", "Candy cane stripes", _candy_cane_stripes,
                 _slot("stripe sequence", 2)),
     CutePattern("fruit_punch", "Fruit punch", _fruit_punch,
-                _exactly("blob colours", 6), uses_seed=True),
+                _exactly("blob colors", 6), uses_seed=True),
     CutePattern("bouncy_ball", "Bouncy ball", _bouncy_ball,
-                _slot("ball colours, one per wall hit"), _exactly("background", 1)),
+                _slot("ball colors, one per wall hit"), _exactly("background", 1)),
     CutePattern("mermaid_scales", "Mermaid scales", _mermaid_scales,
-                _slot("scale colours", 2), _exactly("glint", 1)),
+                _slot("scale colors", 2), _exactly("glint", 1)),
     CutePattern("starry_lullaby", "Starry lullaby", _starry_lullaby,
-                _slot("star colours"), _exactly("sky top, sky bottom, moon (the trackball), shooting star", 4),
+                _slot("star colors"), _exactly("sky top, sky bottom, moon (the trackball), shooting star", 4),
                 uses_seed=True, needs_trackball=True),
     CutePattern("paw_prints", "Paw prints", _paw_prints,
-                _slot("print colours"), _exactly("background", 1)),
+                _slot("print colors"), _exactly("background", 1)),
 )}
 
 

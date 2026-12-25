@@ -358,7 +358,7 @@ Options: `--help`.
 - `ledblinky lwax`: Build raw (unsigned) .lwax animation files from LEDBlinkyInputMap.xml. Options: `--help`.
   - `ledblinky lwax batch`: Generate the whole colour-diverse pattern library (~280 raw .lwax files). Options: `--output`, `--apply`, `--help`.
   - `ledblinky lwax calibrate`: Light each control a distinct, named colour to map buttons to positions. Options: `--labels`, `--name`, `--output`, `--apply`, `--help`.
-  - `ledblinky lwax cute`: Build a smooth multi-colour cute_* animation, or a new colourway of one. Options: `--list`, `--theme`, `--pattern`, `--color`, `--color2`, `--color3`, `--seed`, `--name`, `--output`, `--apply`, `--help`.
+  - `ledblinky lwax cute`: Build a smooth multi-colour cute_* animation, or a new colourway of one. Options: `--list`, `--json`, `--theme`, `--pattern`, `--color`, `--color2`, `--color3`, `--seed`, `--name`, `--output`, `--apply`, `--help`.
   - `ledblinky lwax fade`: Generate a raw .lwax color-cycle fade animation. Options: `--color`, `--labels`, `--steps-per-leg`, `--duration-ms`, `--name`, `--output`, `--apply`, `--help`.
   - `ledblinky lwax flash-check PATHS`: Score .lwax animations for flashing. Read-only. Options: `--help`.
 - `ledblinky patch-settings`: Patch Settings.ini to fix animations and silence unused buttons. Options: `--fe-lwa`, `--ss-lwa`, `--game-lwa`, `--apply`, `--no-backup`, `--verbose`, `--help`.
