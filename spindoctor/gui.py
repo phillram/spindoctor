@@ -3035,19 +3035,26 @@ class _SpinDoctorGUI:
             "Console commands use their own flags.",
             self.tk,
         )
-        self._apply_hint = self._responsive_label(side, text="")
+        # Everything below the Apply button scrolls as one: packed beside it,
+        # the page list came last and a short window (or a large UI scale)
+        # squeezed it off the bottom entirely.
+        nav_frame, nav_inner, self._nav_canvas = self._make_scrollable_frame(
+            side, horizontal=False, style="Sidebar.TFrame",
+        )
+        nav_frame.pack(fill="both", expand=True)
+        self._apply_hint = self._responsive_label(nav_inner, text="")
         self._apply_hint.pack(fill="x", pady=(4, 0))
         # Verbose / Save log / Show help text live in the View menu. While
         # Verbose or Save log is on, this reminder shows so it isn't
         # forgotten; packed only while it has something to say.
-        self._run_settings_cue = self._responsive_label(side, text="")
+        self._run_settings_cue = self._responsive_label(nav_inner, text="")
         self._run_settings_cue.configure(style="SidebarHintOn.TLabel")
         self._system_heading = self.ttk.Label(
-            side, text="SYSTEM", style="SidebarGroup.TLabel",
+            nav_inner, text="SYSTEM", style="SidebarGroup.TLabel",
         )
         self._system_heading.pack(anchor="w", pady=(10, 1))
         self._current_system_var = self.tk.StringVar(master=self.root, value="")
-        system_row = self.ttk.Frame(side, style="Sidebar.TFrame")
+        system_row = self.ttk.Frame(nav_inner, style="Sidebar.TFrame")
         system_row.pack(fill="x")
         self._current_system_combo = self.ttk.Combobox(
             system_row, textvariable=self._current_system_var,
@@ -3073,7 +3080,7 @@ class _SpinDoctorGUI:
             "with their own System dropdown can still pick a different one.",
             self.tk,
         )
-        self.ttk.Separator(side).pack(fill="x", pady=(8, 2))
+        self.ttk.Separator(nav_inner).pack(fill="x", pady=(8, 2))
 
         index_of = {name: i for i, name in enumerate(self._tab_base_names)}
         groups = [
@@ -3087,10 +3094,6 @@ class _SpinDoctorGUI:
 
         self._nav_var = self.tk.IntVar(master=self.root, value=0)
         self._nav_buttons: dict[str, object] = {}
-        nav_frame, nav_inner, self._nav_canvas = self._make_scrollable_frame(
-            side, horizontal=False, style="Sidebar.TFrame",
-        )
-        nav_frame.pack(fill="both", expand=True)
         for title, names in groups:
             if not names:
                 continue
@@ -3314,6 +3317,10 @@ class _SpinDoctorGUI:
             if getattr(canvas, "_spindoctor_scroll_canvas", False):
                 if not canvas.winfo_ismapped() or not widget.winfo_ismapped():
                     return
+                # Measure the settled layout: a pending resize (a label
+                # rewrapping at a new UI scale) would leave the control
+                # short of the edge by however much it moves.
+                canvas.update_idletasks()
                 bounds = tuple(float(n) for n in canvas.cget("scrollregion").split())
                 if len(bounds) != 4:
                     return
