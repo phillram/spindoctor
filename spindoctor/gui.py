@@ -12422,6 +12422,8 @@ class _SpinDoctorGUI:
         ).grid(row=4, column=0, columnspan=2, sticky="w", padx=6, pady=(4, 6))
 
         # ── Step 10 — LED Animations (.lwax) ─────────────────────────────────
+        # Every control here runs a `ledblinky lwax` command; the theme list
+        # comes from `lwax cute --list --json`.
         anim_frame = self.ttk.LabelFrame(
             frame, text="LED animations (.lwax)",
         )
@@ -12430,39 +12432,156 @@ class _SpinDoctorGUI:
 
         self._help_text(
             anim_frame,
-            text="Generate the animation library or a custom fade into ~/Downloads/spindoctor-lwax-patterns/. Use these files in the Settings.ini section after signing them.",
+            text="Make animations for LEDBlinky. New animations go to the output folder's LEDBlinky\\lwax folder; the pattern library goes to Downloads\\spindoctor-lwax-patterns. Each new animation gets a flash check. For a calm animation with no flashing, pick a cute theme. Writing needs Apply.",
         ).grid(row=0, column=0, columnspan=4, sticky="ew", padx=6, pady=(6, 4))
 
-        anim_btn_row = self.ttk.Frame(anim_frame)
-        anim_btn_row.grid(row=1, column=0, columnspan=4, sticky="w",
-                          padx=6, pady=(2, 2))
-        self.ttk.Button(
-            anim_btn_row, text="Generate pattern library",
-            command=self._run_led_lwax_batch,
-        ).pack(side="left")
-        self.ttk.Label(
-            anim_btn_row,
-            text="  — the whole batch of ~170 animations",
-            foreground=_FG_DIM,
-        ).pack(side="left")
+        # Cute animation: a built-in theme, optionally recolored.
+        self.ttk.Label(anim_frame, text="Cute theme:").grid(
+            row=1, column=0, sticky="w", padx=6, pady=2)
+        self._led_cute_theme_var = self.tk.StringVar()
+        self._led_cute_theme_combo = self.ttk.Combobox(
+            anim_frame, textvariable=self._led_cute_theme_var,
+            state="readonly", width=48, values=[],
+        )
+        self._led_cute_theme_combo.grid(row=1, column=1, columnspan=3, sticky="ew", padx=6, pady=2)
+        self._led_cute_theme_combo.bind(
+            "<<ComboboxSelected>>", lambda _e: self._on_led_cute_theme_selected())
+        self._led_cute_blurb = self._responsive_label(anim_frame, text="")
+        self._led_cute_blurb.grid(row=2, column=1, columnspan=3, sticky="ew", padx=6)
 
-        anim_fade_row = self.ttk.Frame(anim_frame)
-        anim_fade_row.grid(row=2, column=0, columnspan=4, sticky="w",
-                           padx=6, pady=(2, 2))
-        self.ttk.Label(anim_fade_row, text="Single fade colours (hex, comma-separated):").pack(side="left")
-        self._led_lwax_fade_var = self.tk.StringVar(value="FF0000,00FF00,0000FF")
-        self.ttk.Entry(
-            anim_fade_row, textvariable=self._led_lwax_fade_var, width=28,
+        # One row per color slot (what the pattern uses it for beside it);
+        # a pattern's unused slots are hidden.
+        self._led_cute_slot_vars = []
+        self._led_cute_slot_widgets = []
+        self._led_cute_slot_meanings = []
+        for i in range(3):
+            label = self.ttk.Label(anim_frame, text=("Colors:", "Colors 2:", "Colors 3:")[i])
+            var = self.tk.StringVar()
+            entry = self.ttk.Entry(anim_frame, textvariable=var, width=40)
+            meaning = self.ttk.Label(anim_frame, text="", foreground=_FG_DIM)
+            label.grid(row=3 + i, column=0, sticky="w", padx=6, pady=2)
+            entry.grid(row=3 + i, column=1, sticky="ew", padx=6, pady=2)
+            meaning.grid(row=3 + i, column=2, columnspan=2, sticky="w", padx=(0, 6), pady=2)
+            for widget in (label, entry, meaning):
+                widget.grid_remove()
+            self._led_cute_slot_vars.append(var)
+            self._led_cute_slot_widgets.append((label, entry, meaning))
+            self._led_cute_slot_meanings.append(meaning)
+
+        cute_row = self.ttk.Frame(anim_frame)
+        cute_row.grid(row=6, column=0, columnspan=4, sticky="w", padx=6, pady=(2, 2))
+        self._led_cute_seed_label = self.ttk.Label(cute_row, text="Seed:")
+        self._led_cute_seed_var = self.tk.StringVar()
+        self._led_cute_seed_entry = self.ttk.Entry(
+            cute_row, textvariable=self._led_cute_seed_var, width=8)
+        self._led_cute_name_label = self.ttk.Label(cute_row, text="File name:")
+        self._led_cute_name_label.pack(side="left")
+        self._led_cute_name_var = self.tk.StringVar()
+        self.ttk.Entry(cute_row, textvariable=self._led_cute_name_var, width=24).pack(
+            side="left", padx=(6, 0))
+        self.ttk.Button(
+            cute_row, text="Make cute animation",
+            command=self._run_led_lwax_cute,
         ).pack(side="left", padx=(6, 0))
         self.ttk.Button(
-            anim_fade_row, text="Generate fade",
+            cute_row, text="Reset colors",
+            command=self._on_led_cute_theme_selected,
+        ).pack(side="left", padx=(6, 0))
+        self._responsive_label(
+            anim_frame,
+            text="Colors are hex (RRGGBB), separated by commas. Change any color to make a new colorway; leave File name blank to use the theme's name (or <theme>_custom once changed).",
+        ).grid(row=7, column=0, columnspan=4, sticky="ew", padx=6, pady=(0, 4))
+
+        self.ttk.Separator(anim_frame).grid(
+            row=8, column=0, columnspan=4, sticky="ew", padx=6, pady=4)
+
+        # Color fade: every lit control cycles through the colors together.
+        self.ttk.Label(anim_frame, text="Fade colors:").grid(
+            row=9, column=0, sticky="w", padx=6, pady=2)
+        fade_row = self.ttk.Frame(anim_frame)
+        fade_row.grid(row=9, column=1, columnspan=3, sticky="w", padx=6, pady=2)
+        self._led_lwax_fade_var = self.tk.StringVar(value="FF0000,00FF00,0000FF")
+        self.ttk.Entry(
+            fade_row, textvariable=self._led_lwax_fade_var, width=28,
+        ).pack(side="left")
+        self.ttk.Label(fade_row, text="File name:").pack(side="left", padx=(6, 0))
+        self._led_lwax_fade_name_var = self.tk.StringVar(value="fade")
+        self.ttk.Entry(fade_row, textvariable=self._led_lwax_fade_name_var, width=16).pack(
+            side="left", padx=(6, 0))
+        self.ttk.Button(
+            fade_row, text="Make fade",
             command=self._run_led_lwax_fade,
         ).pack(side="left", padx=(6, 0))
 
+        # Button map test: each control lit a different named color.
+        self.ttk.Label(anim_frame, text="Button map test:").grid(
+            row=10, column=0, sticky="w", padx=6, pady=2)
+        cal_row = self.ttk.Frame(anim_frame)
+        cal_row.grid(row=10, column=1, columnspan=3, sticky="w", padx=6, pady=2)
+        self._led_lwax_cal_labels_var = self.tk.StringVar()
+        self.ttk.Entry(
+            cal_row, textvariable=self._led_lwax_cal_labels_var, width=28,
+        ).pack(side="left")
+        self.ttk.Button(
+            cal_row, text="Make test animation",
+            command=self._run_led_lwax_calibrate,
+        ).pack(side="left", padx=(6, 0))
         self._responsive_label(
             anim_frame,
-            text="Generated animations must be signed: open each in LEDBlinkyAnimationEditor and use Animation > Save As. Generation requires Apply.",
-        ).grid(row=3, column=0, columnspan=4, sticky="ew", padx=6, pady=(2, 6))
+            text="Control labels separated by commas (e.g. P1B1,P1B2); blank lights the admin row. The output lists which color went to which control, so you can see which physical button is which.",
+        ).grid(row=11, column=0, columnspan=4, sticky="ew", padx=6, pady=(0, 4))
+
+        # Pattern library: the whole batch.
+        lib_row = self.ttk.Frame(anim_frame)
+        lib_row.grid(row=12, column=0, columnspan=4, sticky="w", padx=6, pady=(2, 2))
+        self.ttk.Button(
+            lib_row, text="Make pattern library",
+            command=self._run_led_lwax_batch,
+        ).pack(side="left")
+        self.ttk.Label(
+            lib_row,
+            text="  — about 280 animations, including every cute theme. Replaces that folder's contents.",
+            foreground=_FG_DIM,
+        ).pack(side="left")
+
+        self.ttk.Separator(anim_frame).grid(
+            row=13, column=0, columnspan=4, sticky="ew", padx=6, pady=4)
+
+        # Flash check: read-only, so it runs whether or not Apply is on.
+        self.ttk.Label(anim_frame, text="Flash check folder:").grid(
+            row=14, column=0, sticky="w", padx=6, pady=2)
+        self._led_lwax_check_var = self.tk.StringVar()
+        self.ttk.Entry(
+            anim_frame, textvariable=self._led_lwax_check_var, width=48,
+        ).grid(row=14, column=1, sticky="ew", padx=6, pady=2)
+        check_btns = self.ttk.Frame(anim_frame)
+        check_btns.grid(row=14, column=2, columnspan=2, sticky="w", padx=(0, 6), pady=2)
+        self.ttk.Button(
+            check_btns, text="Browse",
+            command=lambda: self._browse_backup_dir(
+                self._led_lwax_check_var, "Pick a folder of .lwax animations",
+            ),
+        ).pack(side="left")
+        self.ttk.Button(
+            check_btns, text="Check",
+            command=self._run_led_lwax_flash_check,
+        ).pack(side="left", padx=(6, 0))
+        self._responsive_label(
+            anim_frame,
+            text="Rates each .lwax file in a folder (or one file) from worst to calmest: Strobe, Fast blink, Borderline, Fast motion, Smooth. Works on signed and unsigned files. Reads only.",
+        ).grid(row=15, column=0, columnspan=4, sticky="ew", padx=6, pady=(0, 4))
+
+        self._responsive_label(
+            anim_frame,
+            text="New animations must be signed before LEDBlinky loads them: open each in LEDBlinkyAnimationEditor (in LEDBlinky's Plugins\\LEDBlinky folder), choose Animation > Save As without editing, then copy the saved file into LEDBlinky's lwa folder and pick it in the Settings.ini section above.",
+        ).grid(row=16, column=0, columnspan=4, sticky="ew", padx=6, pady=(2, 6))
+
+        # Loaded the first time the picker is on screen, not while the page is
+        # built: that runs the CLI, which a page nobody opens shouldn't cost.
+        self._led_cute_data = None
+        self._led_cute_loading = False
+        self._led_cute_theme_combo.bind("<Map>", lambda _e: self._load_led_cute_themes(), add="+")
+        self._led_cute_theme_combo.configure(postcommand=self._load_led_cute_themes)
 
         frame.columnconfigure(1, weight=1)
         return frame
@@ -12523,19 +12642,192 @@ class _SpinDoctorGUI:
             args.append("--apply")
         self._run_cli("spindoctor", args)
 
+    @staticmethod
+    def _parse_hex_list(raw: str) -> "Optional[list[str]]":
+        """Comma/space separated RRGGBB colors, or None if any is malformed."""
+        colors = [c.strip().lstrip("#") for c in raw.replace(" ", ",").split(",") if c.strip()]
+        if not all(len(c) == 6 and all(ch in "0123456789abcdefABCDEF" for ch in c) for c in colors):
+            return None
+        return [c.upper() for c in colors]
+
     def _run_led_lwax_fade(self) -> None:
         """Generate a single .lwax colour-cycle fade from comma-separated hex."""
-        raw = self._led_lwax_fade_var.get().strip()
-        colors = [c.strip() for c in raw.split(",") if c.strip()]
-        if len(colors) < 2:
-            self._flash_validation("Enter at least 2 hex colours, e.g. FF0000,00FF00.")
+        colors = self._parse_hex_list(self._led_lwax_fade_var.get())
+        if colors is None or len(colors) < 2:
+            self._flash_validation("Enter at least 2 hex colors, e.g. FF0000,00FF00.")
             return
         args = ["ledblinky", "lwax", "fade"]
         for c in colors:
             args += ["--color", c]
+        name = self._led_lwax_fade_name_var.get().strip()
+        if name and name != "fade":
+            args += ["--name", name]
         if self._global_apply_var.get():
             args.append("--apply")
         self._run_cli("spindoctor", args)
+
+    def _run_led_lwax_calibrate(self) -> None:
+        """Build the button-mapping animation (respects Apply checkbox)."""
+        args = ["ledblinky", "lwax", "calibrate"]
+        labels = ",".join(
+            part.strip() for part in self._led_lwax_cal_labels_var.get().split(",") if part.strip())
+        if labels:
+            args += ["--labels", labels]
+        if self._global_apply_var.get():
+            args.append("--apply")
+        self._run_cli("spindoctor", args)
+
+    def _run_led_lwax_flash_check(self) -> None:
+        """Score .lwax files for flashing. Read-only, so Apply doesn't matter."""
+        path = self._led_lwax_check_var.get().strip()
+        if not path:
+            self._flash_validation("Pick a folder or .lwax file to check.")
+            return
+        if not Path(path).exists():
+            self._flash_validation(f"Not found: {path}")
+            return
+        self._run_cli("spindoctor", ["ledblinky", "lwax", "flash-check", path])
+
+    # ── Cute animations ──────────────────────────────────────────────────────
+
+    _LED_CUTE_LIST = ["ledblinky", "lwax", "cute", "--list", "--json"]
+
+    def _load_led_cute_themes(self) -> None:
+        """Fill the theme picker from `lwax cute --list --json`, off the Tk thread.
+
+        Runs once: later calls (each time the picker is shown) do nothing.
+        """
+        if self._led_cute_data is not None or self._led_cute_loading:
+            return
+        self._led_cute_loading = True
+
+        def loaded(data):
+            self._led_cute_loading = False
+            if self._led_cute_data is None:
+                self._apply_led_cute_data(data)
+
+        def failed(exc):
+            self._led_cute_loading = False  # the next time it's shown tries again
+            if self._led_cute_data is not None:
+                return
+            try:
+                self._led_cute_theme_combo.configure(values=[])
+                self._led_cute_theme_var.set("")
+                self._led_cute_blurb.configure(text=f"Could not load the cute themes: {exc}")
+            except Exception:  # noqa: BLE001 - window closed while loading
+                pass
+
+        self._run_background(lambda: self._cli_json(self._LED_CUTE_LIST), loaded, failed)
+
+    def _apply_led_cute_data(self, data) -> None:
+        """Put the listed patterns and themes in the picker; select the first theme."""
+        self._led_cute_data = data
+        patterns = {p["key"]: p for p in data.get("patterns", [])}
+        self._led_cute_patterns = patterns
+        self._led_cute_themes = {}
+        values = []
+        for theme in data.get("themes", []):
+            family = patterns.get(theme["pattern"], {}).get("family", theme["pattern"])
+            text = f"{family}: {theme['title'] or theme['name']}  ({theme['name']})"
+            self._led_cute_themes[text] = theme
+            values.append(text)
+        try:
+            self._led_cute_theme_combo.configure(values=values)
+            if values and self._led_cute_theme_var.get() not in self._led_cute_themes:
+                self._led_cute_theme_var.set(values[0])
+                self._on_led_cute_theme_selected()
+        except Exception:  # noqa: BLE001 - window closed while loading
+            pass
+
+    def _selected_led_cute_theme(self) -> "Optional[dict]":
+        return getattr(self, "_led_cute_themes", {}).get(self._led_cute_theme_var.get())
+
+    def _on_led_cute_theme_selected(self) -> None:
+        """Show the theme's color slots, filled with its own colors."""
+        theme = self._selected_led_cute_theme()
+        if theme is None:
+            return
+        pattern = self._led_cute_patterns.get(theme["pattern"], {})
+        self._led_cute_blurb.configure(text=theme.get("blurb") or "")
+        for i, slot in enumerate(pattern.get("slots", [None, None, None])):
+            widgets = self._led_cute_slot_widgets[i]
+            if slot is None:
+                self._led_cute_slot_vars[i].set("")
+                for widget in widgets:
+                    widget.grid_remove()
+                continue
+            self._led_cute_slot_meanings[i].configure(text=f"{slot['meaning']} ({slot['count']})")
+            self._led_cute_slot_vars[i].set(", ".join(theme["colors"][i]))
+            for widget in widgets:
+                widget.grid()
+        if pattern.get("uses_seed"):
+            self._led_cute_seed_var.set(str(theme.get("seed", 0)))
+            self._led_cute_seed_label.pack(side="left", before=self._led_cute_name_label)
+            self._led_cute_seed_entry.pack(side="left", padx=(6, 12), before=self._led_cute_name_label)
+        else:
+            self._led_cute_seed_var.set("")
+            self._led_cute_seed_label.pack_forget()
+            self._led_cute_seed_entry.pack_forget()
+
+    @staticmethod
+    def _led_cute_slot_name(index: int) -> str:
+        return ("Colors", "Colors 2", "Colors 3")[index]
+
+    def _led_cute_args(self) -> "Optional[list[str]]":
+        """The `lwax cute` command line for the picker, or None after a validation message.
+
+        Only changed slots are passed: the listed hex is rounded from LEDBlinky's
+        0-48 scale, so sending an untouched slot back could shift its colors.
+        """
+        if self._led_cute_data is None:
+            # Pressed before the background load landed (or after it failed).
+            try:
+                self._apply_led_cute_data(self._cli_json(self._LED_CUTE_LIST))
+            except Exception as exc:  # noqa: BLE001 - shown, not raised
+                self._flash_validation(f"Could not load the cute themes: {exc}")
+                return None
+        theme = self._selected_led_cute_theme()
+        if theme is None:
+            self._flash_validation("Pick a cute theme first.")
+            return None
+        pattern = self._led_cute_patterns.get(theme["pattern"], {})
+        args = ["ledblinky", "lwax", "cute", "--theme", theme["name"]]
+        for i, slot in enumerate(pattern.get("slots", [None, None, None])):
+            if slot is None:
+                continue
+            colors = self._parse_hex_list(self._led_cute_slot_vars[i].get())
+            if colors is None or not colors:
+                self._flash_validation(f"{self._led_cute_slot_name(i)}: enter hex colors like FF9FFF, D435FF.")
+                return None
+            if colors == [c.upper() for c in theme["colors"][i]]:
+                continue
+            n = len(colors)
+            if n < slot["min"] or (slot["max"] is not None and n > slot["max"]):
+                self._flash_validation(f"{self._led_cute_slot_name(i)} ({slot['meaning']}) needs {slot['count']} color(s), got {n}.")
+                return None
+            for c in colors:
+                args += [slot["flag"], c]
+        if pattern.get("uses_seed"):
+            raw = self._led_cute_seed_var.get().strip()
+            try:
+                seed = int(raw)
+            except ValueError:
+                self._flash_validation("Seed must be a whole number.")
+                return None
+            if seed != theme.get("seed"):
+                args += ["--seed", str(seed)]
+        name = self._led_cute_name_var.get().strip()
+        if name:
+            args += ["--name", name]
+        if self._global_apply_var.get():
+            args.append("--apply")
+        return args
+
+    def _run_led_lwax_cute(self) -> None:
+        """Build one cute animation, or a new colorway of one (respects Apply)."""
+        args = self._led_cute_args()
+        if args is not None:
+            self._run_cli("spindoctor", args)
 
     def _run_led_fix(self) -> None:
         # `ledblinky fix` is a writer; it respects --apply, so we forward
