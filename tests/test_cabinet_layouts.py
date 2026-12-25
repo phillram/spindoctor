@@ -229,7 +229,8 @@ def test_sandbox_points_every_user_and_machine_folder_into_its_home(tmp_path, co
     finally:
         box.cleanup()
     home = Path(seen["USERPROFILE"])
-    assert home.is_relative_to(box.base)
+    # Path.is_relative_to is 3.9+; the suite also runs on 3.8.
+    assert Path(box.base) in home.parents
     for name in ("APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMDATA"):
-        assert Path(seen[name]).is_relative_to(home), name
+        assert home in Path(seen[name]).parents, name
     assert run.exit_code == 0
