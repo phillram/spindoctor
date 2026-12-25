@@ -36,6 +36,21 @@ def read_windows_text(path: Path) -> str:
     return text.lstrip("\ufeff")
 
 
+def _match_newlines(text: str, old: str) -> str:
+    """*text* in *old*'s line endings when *old* used one style throughout.
+
+    Lines a writer adds come with ``\\n``; in a CRLF file (most of the cabinet's
+    INIs) that left a mix of endings that some Windows readers split wrongly.
+    """
+    crlf = old.count("\r\n")
+    lone_lf = old.count("\n") - crlf
+    if crlf and not lone_lf:
+        return text.replace("\r\n", "\n").replace("\n", "\r\n")
+    if lone_lf and not crlf:
+        return text.replace("\r\n", "\n")
+    return text
+
+
 def write_windows_text(path: Path, text: str, source: Optional[Path] = None) -> None:
     """Write exact text atomically, retaining an existing source's encoding/BOM."""
     original = source or path
@@ -45,6 +60,7 @@ def write_windows_text(path: Path, text: str, source: Optional[Path] = None) -> 
         old, encoding = read_windows_text_with_encoding(original)
         if old.startswith("\ufeff"):
             bom = "\ufeff"
+        text = _match_newlines(text, old)
     # utf-8-sig supplies its own BOM. UTF-16 endian codecs need it explicitly.
     if encoding == "utf-8-sig":
         bom = ""

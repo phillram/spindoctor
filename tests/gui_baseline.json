@@ -225,11 +225,27 @@
   "Custom Wheels / Idle Tour settings / Save settings": {
    "apply": {
     "outcome": "validation",
-    "validation": "Install Idle Tour first (tick it, then Install Tools-menu helpers): that writes its settings file."
+    "validation": "Install Idle Tour first (check it, then Install Tools-menu helpers): that writes its settings file."
    },
    "dry": {
     "outcome": "validation",
-    "validation": "Install Idle Tour first (tick it, then Install Tools-menu helpers): that writes its settings file."
+    "validation": "Install Idle Tour first (check it, then Install Tools-menu helpers): that writes its settings file."
+   }
+  },
+  "Custom Wheels / Idle Tour settings / Save settings [filled]": {
+   "apply": {
+    "filled": [
+     "checked refresh-favorites"
+    ],
+    "outcome": "validation",
+    "validation": "Install Idle Tour first (check it, then Install Tools-menu helpers): that writes its settings file."
+   },
+   "dry": {
+    "filled": [
+     "checked refresh-favorites"
+    ],
+    "outcome": "validation",
+    "validation": "Install Idle Tour first (check it, then Install Tools-menu helpers): that writes its settings file."
    }
   },
   "Custom Wheels / Import HyperSpin favorites (optional) / Sync favorites from HyperSpin": {
@@ -257,7 +273,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor fav add \"Nintendo Entertainment System\" \"Orbit Runner (USA)\" --wheel own"
+      "run": "spindoctor fav add \"Nintendo Entertainment System\" \"Orbit Runner (USA)\" --wheel own --apply"
      }
     ],
     "outcome": "command"
@@ -297,7 +313,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor fav remove \"Nintendo Entertainment System\" \"Orbit Runner (USA)\" --wheel both"
+      "run": "spindoctor fav remove \"Nintendo Entertainment System\" \"Orbit Runner (USA)\" --wheel both --apply"
      }
     ],
     "outcome": "command"
@@ -331,11 +347,37 @@
   "Custom Wheels / Or for HyperHQ's Tools menu / Install for the Tools menu": {
    "apply": {
     "outcome": "validation",
-    "validation": "Tick at least one tool before clicking Install for the Tools menu."
+    "validation": "Check at least one tool before clicking Install for the Tools menu."
    },
    "dry": {
     "outcome": "validation",
-    "validation": "Tick at least one tool before clicking Install for the Tools menu."
+    "validation": "Check at least one tool before clicking Install for the Tools menu."
+   }
+  },
+  "Custom Wheels / Or for HyperHQ's Tools menu / Install for the Tools menu [filled]": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor install-tools --tool refresh-favorites --output-dir \"<CAB>/Staging\" --apply"
+     }
+    ],
+    "filled": [
+     "checked refresh-favorites"
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor install-tools --tool refresh-favorites --output-dir \"<CAB>/Staging\""
+     }
+    ],
+    "filled": [
+     "checked refresh-favorites"
+    ],
+    "outcome": "command"
    }
   },
   "Custom Wheels / Refresh custom wheels / Refresh selected": {
@@ -433,11 +475,11 @@
   "Custom Wheels / Start with HyperSpin / Add to HyperSpin's startup": {
    "apply": {
     "outcome": "validation",
-    "validation": "Tick at least one tool before clicking Add to HyperSpin's startup."
+    "validation": "Check at least one tool before clicking Add to HyperSpin's startup."
    },
    "dry": {
     "outcome": "validation",
-    "validation": "Tick at least one tool before clicking Add to HyperSpin's startup."
+    "validation": "Check at least one tool before clicking Add to HyperSpin's startup."
    }
   },
   "Custom Wheels / Start with HyperSpin / Add to HyperSpin's startup [filled]": {
@@ -449,7 +491,7 @@
      }
     ],
     "filled": [
-     "ticked Idle Tour"
+     "checked Idle Tour"
     ],
     "outcome": "command"
    },
@@ -461,7 +503,7 @@
      }
     ],
     "filled": [
-     "ticked Idle Tour"
+     "checked Idle Tour"
     ],
     "outcome": "command"
    }
@@ -477,11 +519,11 @@
   "Custom Wheels / Start with HyperSpin / Remove from HyperSpin's startup": {
    "apply": {
     "outcome": "validation",
-    "validation": "Tick at least one tool before clicking Remove from HyperSpin's startup."
+    "validation": "Check at least one tool before clicking Remove from HyperSpin's startup."
    },
    "dry": {
     "outcome": "validation",
-    "validation": "Tick at least one tool before clicking Remove from HyperSpin's startup."
+    "validation": "Check at least one tool before clicking Remove from HyperSpin's startup."
    }
   },
   "Custom Wheels / Start with HyperSpin / Remove from HyperSpin's startup [filled]": {
@@ -493,7 +535,7 @@
      }
     ],
     "filled": [
-     "ticked Idle Tour"
+     "checked Idle Tour"
     ],
     "outcome": "command"
    },
@@ -505,7 +547,7 @@
      }
     ],
     "filled": [
-     "ticked Idle Tour"
+     "checked Idle Tour"
     ],
     "outcome": "command"
    }
@@ -521,11 +563,11 @@
   "Custom Wheels / Wheel entries / Install into Toolkit wheel": {
    "apply": {
     "outcome": "validation",
-    "validation": "Tick at least one tool before clicking Install into Toolkit wheel."
+    "validation": "Check at least one tool before clicking Install into Toolkit wheel."
    },
    "dry": {
     "outcome": "validation",
-    "validation": "Tick at least one tool before clicking Install into Toolkit wheel."
+    "validation": "Check at least one tool before clicking Install into Toolkit wheel."
    }
   },
   "Custom Wheels / Wheel entries / Install into Toolkit wheel [filled]": {
@@ -537,7 +579,7 @@
      }
     ],
     "filled": [
-     "ticked Refresh Favorites"
+     "checked Refresh Favorites"
     ],
     "outcome": "command"
    },
@@ -549,7 +591,7 @@
      }
     ],
     "filled": [
-     "ticked Refresh Favorites",
+     "checked Refresh Favorites",
      "Folder=<CAB>/Staging"
     ],
     "outcome": "command"
@@ -558,11 +600,11 @@
   "Custom Wheels / Wheel entries / Uninstall from Toolkit wheel": {
    "apply": {
     "outcome": "validation",
-    "validation": "Tick at least one tool before clicking Uninstall from Toolkit wheel."
+    "validation": "Check at least one tool before clicking Uninstall from Toolkit wheel."
    },
    "dry": {
     "outcome": "validation",
-    "validation": "Tick at least one tool before clicking Uninstall from Toolkit wheel."
+    "validation": "Check at least one tool before clicking Uninstall from Toolkit wheel."
    }
   },
   "Custom Wheels / Wheel entries / Uninstall from Toolkit wheel [filled]": {
@@ -574,7 +616,7 @@
      }
     ],
     "filled": [
-     "ticked Refresh Favorites"
+     "checked Refresh Favorites"
     ],
     "outcome": "command"
    },
@@ -586,7 +628,7 @@
      }
     ],
     "filled": [
-     "ticked Refresh Favorites",
+     "checked Refresh Favorites",
      "Folder=<CAB>/Staging"
     ],
     "outcome": "command"
@@ -979,7 +1021,8 @@
      }
     ],
     "filled": [
-     "Query=Orbit"
+     "Query=Orbit",
+     "ROM (optional)=Orbit Runner (USA)"
     ],
     "outcome": "command"
    },
@@ -992,7 +1035,8 @@
     ],
     "filled": [
      "Query=Orbit",
-     "DAT path=<CAB>/DATs/MAME.dat"
+     "DAT path=<CAB>/DATs/MAME.dat",
+     "ROM (optional)=Orbit Runner (USA)"
     ],
     "outcome": "command"
    }
@@ -1051,6 +1095,22 @@
     "validation": "Select a system and game first."
    },
    "dry": {
+    "outcome": "validation",
+    "validation": "Select a system and game first."
+   }
+  },
+  "Games / Fix a game that launches the wrong program / Apply fix [filled]": {
+   "apply": {
+    "filled": [
+     "Executable path=<CAB>/PC/Space Garden\\SpaceGarden.exe"
+    ],
+    "outcome": "validation",
+    "validation": "Select a system and game first."
+   },
+   "dry": {
+    "filled": [
+     "Executable path=<CAB>/PC/Space Garden\\SpaceGarden.exe"
+    ],
     "outcome": "validation",
     "validation": "Select a system and game first."
    }
@@ -1583,6 +1643,32 @@
     "validation": "Pick one system in the sidebar and type the games to take out in Game names."
    }
   },
+  "Generate Media / 6. Put it in / Undo these games [filled]": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media undo --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --apply"
+     }
+    ],
+    "filled": [
+     "Game names=Orbit Runner (USA)"
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media undo --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\""
+     }
+    ],
+    "filled": [
+     "Game names=Orbit Runner (USA)"
+    ],
+    "outcome": "command"
+   }
+  },
   "History / Browse manifests / undo": {
    "apply": {
     "outcome": "window",
@@ -1968,27 +2054,33 @@
   "LEDBlinky / In-game admin buttons (Exit / Pause / Select) / Apply in-game admin buttons": {
    "apply": {
     "outcome": "validation",
-    "validation": "Pick a color/off for a button, or tick one of the optional 'turn off' boxes."
+    "validation": "Pick a color/off for a button, or check one of the optional 'turn off' boxes."
    },
    "dry": {
     "outcome": "validation",
-    "validation": "Pick a color/off for a button, or tick one of the optional 'turn off' boxes."
+    "validation": "Pick a color/off for a button, or check one of the optional 'turn off' boxes."
    }
   },
   "LEDBlinky / In-game admin buttons (Exit / Pause / Select) / Apply in-game admin buttons [filled]": {
    "apply": {
     "filled": [
+     "Search=off (dark)",
+     "Search=off (dark)",
+     "Search=off (dark)",
      "Game=Orbit Runner (USA)"
     ],
     "outcome": "validation",
-    "validation": "Pick a color/off for a button, or tick one of the optional 'turn off' boxes."
+    "validation": "Pick the game's console first, then the game."
    },
    "dry": {
     "filled": [
+     "Search=off (dark)",
+     "Search=off (dark)",
+     "Search=off (dark)",
      "Game=Orbit Runner (USA)"
     ],
     "outcome": "validation",
-    "validation": "Pick a color/off for a button, or tick one of the optional 'turn off' boxes."
+    "validation": "Pick the game's console first, then the game."
    }
   },
   "LEDBlinky / In-game admin buttons (Exit / Pause / Select) / Refresh consoles / colors": {
@@ -3990,7 +4082,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor config system set \"Nintendo Entertainment System\" --screenscraper-id 3 --thegamesdb-id 3 --rom-extensions \"<CAB>/Staging/report.csv\" --emulator MAME --rom-path \"Orbit Runner (USA)\""
+      "run": "spindoctor config system set \"Nintendo Entertainment System\" --screenscraper-id 3 --thegamesdb-id 3 --rom-extensions \"<CAB>/Staging/report.csv\" --layout per-game-folder --emulator MAME --rom-path \"Orbit Runner (USA)\""
      }
     ],
     "filled": [
@@ -3998,7 +4090,8 @@
      "TheGamesDB ID (int)=3",
      "ROM extensions (csv)=<CAB>/Staging/report.csv",
      "Emulator=MAME",
-     "ROM folder path=Orbit Runner (USA)"
+     "ROM folder path=Orbit Runner (USA)",
+     "Layout=per-game-folder"
     ],
     "outcome": "command"
    },
@@ -4006,7 +4099,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor config system set \"Nintendo Entertainment System\" --screenscraper-id 3 --thegamesdb-id 3 --rom-extensions \"<CAB>/Staging/report.csv\" --emulator MAME --rom-path \"Orbit Runner (USA)\""
+      "run": "spindoctor config system set \"Nintendo Entertainment System\" --screenscraper-id 3 --thegamesdb-id 3 --rom-extensions \"<CAB>/Staging/report.csv\" --layout per-game-folder --emulator MAME --rom-path \"Orbit Runner (USA)\""
      }
     ],
     "filled": [
@@ -4014,7 +4107,8 @@
      "TheGamesDB ID (int)=3",
      "ROM extensions (csv)=<CAB>/Staging/report.csv",
      "Emulator=MAME",
-     "ROM folder path=Orbit Runner (USA)"
+     "ROM folder path=Orbit Runner (USA)",
+     "Layout=per-game-folder"
     ],
     "outcome": "command"
    }
@@ -4318,16 +4412,16 @@
    "run": "spindoctor --version"
   },
   "add-pc-system <SYSTEM> --no-interactive": {
-   "exit": 1,
-   "run": "spindoctor add-pc-system \"Nintendo Entertainment System\" --no-interactive"
+   "exit": 0,
+   "run": "spindoctor add-pc-system \"PC Games\" --no-interactive"
   },
   "add-pc-system <SYSTEM> --no-interactive --apply": {
-   "exit": 1,
-   "run": "spindoctor add-pc-system \"Nintendo Entertainment System\" --no-interactive --apply"
+   "exit": 0,
+   "run": "spindoctor add-pc-system \"PC Games\" --no-interactive --apply"
   },
   "add-pc-system <SYSTEM> --no-interactive --no-game-media --apply": {
-   "exit": 1,
-   "run": "spindoctor add-pc-system \"Nintendo Entertainment System\" --no-interactive --no-game-media --apply"
+   "exit": 0,
+   "run": "spindoctor add-pc-system \"PC Games\" --no-interactive --no-game-media --apply"
   },
   "add-system <SYSTEM>": {
    "exit": 1,
@@ -4354,8 +4448,8 @@
    "run": "spindoctor audit --all --no-media"
   },
   "audit --all --report <PATH>": {
-   "exit": 2,
-   "run": "spindoctor audit --all --report \"<CAB>/Staging\""
+   "exit": 0,
+   "run": "spindoctor audit --all --report \"<CAB>/Staging/report.csv\""
   },
   "audit --system <SYSTEM>": {
    "exit": 0,
@@ -4374,8 +4468,8 @@
    "run": "spindoctor backup create --target \"<CAB>/Staging\" --apply"
   },
   "backup info --backup <PATH>": {
-   "exit": 1,
-   "run": "spindoctor backup info --backup \"<CAB>/Staging\""
+   "exit": 0,
+   "run": "spindoctor backup info --backup <NEWEST:root:Staging/spindoctor-backup-*>"
   },
   "backup list --target <PATH>": {
    "exit": 0,
@@ -4383,7 +4477,11 @@
   },
   "backup restore --backup <PATH> --apply": {
    "exit": 1,
-   "run": "spindoctor backup restore --backup \"<CAB>/Staging\" --apply"
+   "run": "spindoctor backup restore --backup <NEWEST:root:Staging/spindoctor-backup-*> --apply"
+  },
+  "backup restore --backup <PATH> --overwrite --apply": {
+   "exit": 0,
+   "run": "spindoctor backup restore --backup <NEWEST:root:Staging/spindoctor-backup-*> --overwrite --apply"
   },
   "batch-edit --system <SYSTEM> --filter \"name=*<QUERY>*\" --set genre=<GENRE> --apply": {
    "exit": 0,
@@ -4398,8 +4496,8 @@
    "run": "spindoctor batch-edit --system \"Nintendo Entertainment System\" --set genre=Action --apply"
   },
   "batch-edit --system <SYSTEM> --undo <MANIFEST>": {
-   "exit": 2,
-   "run": "spindoctor batch-edit --system \"Nintendo Entertainment System\" --undo latest"
+   "exit": 0,
+   "run": "spindoctor batch-edit --system \"Nintendo Entertainment System\" --undo <NEWEST:home:.spindoctor/edits/*.json>"
   },
   "boot-intros list": {
    "exit": 0,
@@ -4415,7 +4513,7 @@
   },
   "boot-intros off <NAME> --apply": {
    "exit": 1,
-   "run": "spindoctor boot-intros off Example --apply"
+   "run": "spindoctor boot-intros off dolphin --apply"
   },
   "boot-intros on": {
    "exit": 0,
@@ -4427,7 +4525,7 @@
   },
   "boot-intros on <NAME> --apply": {
    "exit": 1,
-   "run": "spindoctor boot-intros on Example --apply"
+   "run": "spindoctor boot-intros on dolphin --apply"
   },
   "check-discs --all": {
    "exit": 0,
@@ -4530,20 +4628,20 @@
    "run": "spindoctor curate --system \"Nintendo Entertainment System\""
   },
   "diff <BACKUP_FOLDER>": {
-   "exit": 1,
-   "run": "spindoctor diff \"<CAB>/Backups\""
+   "exit": 0,
+   "run": "spindoctor diff <NEWEST:root:Staging/spindoctor-backup-*>"
   },
   "diff <BACKUP_FOLDER> --component databases": {
-   "exit": 1,
-   "run": "spindoctor diff \"<CAB>/Backups\" --component databases"
+   "exit": 0,
+   "run": "spindoctor diff <NEWEST:root:Staging/spindoctor-backup-*> --component databases"
   },
   "diff <BACKUP_FOLDER> --component media": {
-   "exit": 1,
-   "run": "spindoctor diff \"<CAB>/Backups\" --component media"
+   "exit": 0,
+   "run": "spindoctor diff <NEWEST:root:Staging/spindoctor-backup-*> --component media"
   },
   "diff <BACKUP_FOLDER> --component roms": {
-   "exit": 1,
-   "run": "spindoctor diff \"<CAB>/Backups\" --component roms"
+   "exit": 0,
+   "run": "spindoctor diff <NEWEST:root:Staging/spindoctor-backup-*> --component roms"
   },
   "doctor": {
    "exit": 2,
@@ -4569,6 +4667,10 @@
    "exit": 0,
    "run": "spindoctor fav add \"Nintendo Entertainment System\" \"Orbit Runner (USA)\""
   },
+  "fav add <SYSTEM> <ROM> --apply": {
+   "exit": 0,
+   "run": "spindoctor fav add \"Nintendo Entertainment System\" \"Orbit Runner (USA)\" --apply"
+  },
   "fav clear": {
    "exit": 0,
    "run": "spindoctor fav clear"
@@ -4588,6 +4690,10 @@
   "fav remove <SYSTEM> <ROM>": {
    "exit": 0,
    "run": "spindoctor fav remove \"Nintendo Entertainment System\" \"Orbit Runner (USA)\""
+  },
+  "fav remove <SYSTEM> <ROM> --apply": {
+   "exit": 0,
+   "run": "spindoctor fav remove \"Nintendo Entertainment System\" \"Orbit Runner (USA)\" --apply"
   },
   "fav sync": {
    "exit": 0,
@@ -4818,24 +4924,24 @@
    "run": "spindoctor inspect --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\""
   },
   "install-tools --tool <NAME>": {
-   "exit": 2,
-   "run": "spindoctor install-tools --tool Example"
+   "exit": 0,
+   "run": "spindoctor install-tools --tool refresh-favorites"
   },
   "install-tools --tool <NAME> --add-to-system <SYSTEM>": {
-   "exit": 2,
-   "run": "spindoctor install-tools --tool Example --add-to-system \"Nintendo Entertainment System\""
+   "exit": 0,
+   "run": "spindoctor install-tools --tool refresh-favorites --add-to-system \"Nintendo Entertainment System\""
   },
   "introvideo add <PATH>": {
-   "exit": 2,
-   "run": "spindoctor introvideo add \"<CAB>/Staging\""
+   "exit": 0,
+   "run": "spindoctor introvideo add \"<CAB>/Intros/Intro One.mp4\""
   },
   "introvideo add <PATH> --apply": {
-   "exit": 2,
-   "run": "spindoctor introvideo add \"<CAB>/Staging\" --apply"
+   "exit": 0,
+   "run": "spindoctor introvideo add \"<CAB>/Intros/Intro One.mp4\" --apply"
   },
   "introvideo add <PATH> <PATH> --apply": {
-   "exit": 2,
-   "run": "spindoctor introvideo add \"<CAB>/Staging\" \"<CAB>/Staging\" --apply"
+   "exit": 0,
+   "run": "spindoctor introvideo add \"<CAB>/Intros/Intro One.mp4\" \"<CAB>/Intros/Disabled/Intro Two.mp4\" --apply"
   },
   "introvideo convert": {
    "exit": 1,
@@ -4891,7 +4997,7 @@
   },
   "ledblinky admin-buttons set --player 3 --colors \"<C1,C2,C3,C4,C5,C6>\" --apply": {
    "exit": 1,
-   "run": "spindoctor ledblinky admin-buttons set --player 3 --colors <C1,C2,C3,C4,C5,C6> --apply"
+   "run": "spindoctor ledblinky admin-buttons set --player 3 --colors Red,Green,Blue,Yellow,White,Cyan --apply"
   },
   "ledblinky audit": {
    "exit": 0,
@@ -4902,8 +5008,8 @@
    "run": "spindoctor ledblinky audit --all-roms"
   },
   "ledblinky audit --report <PATH>": {
-   "exit": 2,
-   "run": "spindoctor ledblinky audit --report \"<CAB>/Staging\""
+   "exit": 0,
+   "run": "spindoctor ledblinky audit --report \"<CAB>/Staging/report.csv\""
   },
   "ledblinky audit --system MAME": {
    "exit": 0,
@@ -4927,11 +5033,11 @@
   },
   "ledblinky colors edit <NAME> --hex <RRGGBB> --apply": {
    "exit": 1,
-   "run": "spindoctor ledblinky colors edit Example --hex FF0000 --apply"
+   "run": "spindoctor ledblinky colors edit Red --hex FF0000 --apply"
   },
   "ledblinky colors edit <NAME> --name <NEW_NAME> --apply": {
    "exit": 1,
-   "run": "spindoctor ledblinky colors edit Example --name \"Orbit Runner (USA) II\" --apply"
+   "run": "spindoctor ledblinky colors edit Red --name Crimson --apply"
   },
   "ledblinky colors list": {
    "exit": 1,
@@ -5067,11 +5173,11 @@
   },
   "ledblinky lwax cute --theme <THEME>": {
    "exit": 1,
-   "run": "spindoctor ledblinky lwax cute --theme Default"
+   "run": "spindoctor ledblinky lwax cute --theme cute_gumball_roll"
   },
   "ledblinky lwax cute --theme <THEME> --apply": {
    "exit": 1,
-   "run": "spindoctor ledblinky lwax cute --theme Default --apply"
+   "run": "spindoctor ledblinky lwax cute --theme cute_gumball_roll --apply"
   },
   "ledblinky lwax fade --color FF0000 --color 0000FF --apply": {
    "exit": 0,
@@ -5098,16 +5204,16 @@
    "run": "spindoctor ledblinky patch-settings --fe-lwa \"\" --apply"
   },
   "ledblinky patch-settings --fe-lwa \"<FILE>\" --apply": {
-   "exit": 2,
-   "run": "spindoctor ledblinky patch-settings --fe-lwa <CAB>/HyperSpin/Media/MAME/Images/Wheel/pacman.png --apply"
+   "exit": 0,
+   "run": "spindoctor ledblinky patch-settings --fe-lwa \"<CAB>/HyperSpin/Media/MAME/Images/Wheel/pacman.png\" --apply"
   },
   "ledblinky patch-settings --game-lwa \"<FILE>\" --apply": {
-   "exit": 2,
-   "run": "spindoctor ledblinky patch-settings --game-lwa <CAB>/HyperSpin/Media/MAME/Images/Wheel/pacman.png --apply"
+   "exit": 0,
+   "run": "spindoctor ledblinky patch-settings --game-lwa \"<CAB>/HyperSpin/Media/MAME/Images/Wheel/pacman.png\" --apply"
   },
   "ledblinky patch-settings --ss-lwa \"<FILE>\" --apply": {
-   "exit": 2,
-   "run": "spindoctor ledblinky patch-settings --ss-lwa <CAB>/HyperSpin/Media/MAME/Images/Wheel/pacman.png --apply"
+   "exit": 0,
+   "run": "spindoctor ledblinky patch-settings --ss-lwa \"<CAB>/HyperSpin/Media/MAME/Images/Wheel/pacman.png\" --apply"
   },
   "ledblinky profiles": {
    "exit": 1,
@@ -5159,11 +5265,11 @@
   },
   "lightgun configure --system <SYSTEM>": {
    "exit": 1,
-   "run": "spindoctor lightgun configure --system \"Nintendo Entertainment System\""
+   "run": "spindoctor lightgun configure --system \"PC Games\""
   },
   "lightgun configure --system <SYSTEM> --apply": {
    "exit": 1,
-   "run": "spindoctor lightgun configure --system \"Nintendo Entertainment System\" --apply"
+   "run": "spindoctor lightgun configure --system \"PC Games\" --apply"
   },
   "lightgun detect": {
    "exit": 0,
@@ -5210,12 +5316,12 @@
    "run": "spindoctor match list"
   },
   "media-add --system <SYSTEM> --game <ROM> --type video --file <PATH> --apply": {
-   "exit": 1,
-   "run": "spindoctor media-add --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --type video --file \"<CAB>/Staging\" --apply"
+   "exit": 0,
+   "run": "spindoctor media-add --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --type video --file \"<CAB>/Intros/Intro One.mp4\" --apply"
   },
   "media-add --system <SYSTEM> --game <ROM> --type wheel --file <PATH> --apply": {
-   "exit": 1,
-   "run": "spindoctor media-add --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --type wheel --file \"<CAB>/Staging\" --apply"
+   "exit": 0,
+   "run": "spindoctor media-add --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --type wheel --file \"<CAB>/HyperSpin/Media/MAME/Images/Wheel/pacman.png\" --apply"
   },
   "media-scan <SOURCE_DIR> --all": {
    "exit": 0,
@@ -5258,7 +5364,7 @@
    "run": "spindoctor migrate --target \"<CAB>/Staging\" --apply --keep-source"
   },
   "migrate --undo latest --apply": {
-   "exit": 1,
+   "exit": 0,
    "run": "spindoctor migrate --undo latest --apply"
   },
   "organize <SYSTEM>": {
@@ -5338,8 +5444,8 @@
    "run": "spindoctor report --all"
   },
   "report --all --format csv --output <PATH>": {
-   "exit": 2,
-   "run": "spindoctor report --all --format csv --output \"<CAB>/Staging\""
+   "exit": 0,
+   "run": "spindoctor report --all --format csv --output \"<CAB>/Staging/report.csv\""
   },
   "report --all --no-media": {
    "exit": 0,
@@ -5378,12 +5484,12 @@
    "run": "spindoctor scrub --stats --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\""
   },
   "scrub-restore <BACKUP_PATH>": {
-   "exit": 1,
-   "run": "spindoctor scrub-restore \"<CAB>/Backups\""
+   "exit": 0,
+   "run": "spindoctor scrub-restore <NEWEST:root:Staging/Scrub/scrub-*>"
   },
   "scrub-restore <BACKUP_PATH> --apply": {
-   "exit": 1,
-   "run": "spindoctor scrub-restore \"<CAB>/Backups\" --apply"
+   "exit": 0,
+   "run": "spindoctor scrub-restore <NEWEST:root:Staging/Scrub/scrub-*> --apply"
   },
   "self-doctor": {
    "exit": 0,
@@ -5414,8 +5520,8 @@
    "run": "spindoctor stats-report --by-system"
   },
   "stats-report --export <PATH>": {
-   "exit": 2,
-   "run": "spindoctor stats-report --export \"<CAB>/Staging\""
+   "exit": 0,
+   "run": "spindoctor stats-report --export \"<CAB>/Staging/report.csv\""
   },
   "stats-report --recent": {
    "exit": 0,
@@ -5467,7 +5573,7 @@
   },
   "theme-apply <SOURCE_DIR> --systems \"<SYSTEM1,SYSTEM2>\" --apply": {
    "exit": 0,
-   "run": "spindoctor theme-apply \"<CAB>/Staging\" --systems <SYSTEM1,SYSTEM2> --apply"
+   "run": "spindoctor theme-apply \"<CAB>/Staging\" --systems \"Nintendo Entertainment System,MAME\" --apply"
   },
   "theme-apply <SOURCE_DIR> --target frontend --apply": {
    "exit": 0,
@@ -5506,8 +5612,8 @@
    "run": "spindoctor theme-scan --keyword xbox"
   },
   "theme-scan --output <PATH>": {
-   "exit": 2,
-   "run": "spindoctor theme-scan --output \"<CAB>/Staging\""
+   "exit": 0,
+   "run": "spindoctor theme-scan --output \"<CAB>/Staging/report.csv\""
   },
   "theme-scan --system <SYSTEM>": {
    "exit": 0,
@@ -5530,8 +5636,8 @@
    "run": "spindoctor uninstall-tools --apply"
   },
   "uninstall-tools --tool <NAME> --apply": {
-   "exit": 2,
-   "run": "spindoctor uninstall-tools --tool Example --apply"
+   "exit": 0,
+   "run": "spindoctor uninstall-tools --tool refresh-favorites --apply"
   },
   "update-db --all": {
    "exit": 0,

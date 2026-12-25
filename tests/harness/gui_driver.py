@@ -129,7 +129,9 @@ class _Filedialog:
         # Browsing to the folder a field already holds, as a person checking
         # a path does; a fresh pick lands in a scratch folder.
         initial = str(kw.get("initialdir") or "")
-        if initial and Path(initial).is_dir() and self._cab.root in Path(initial).parents:
+        # The cabinet copy, and its E: when that sits on another drive.
+        roots = [self._cab.root] + [r for r in (getattr(self._cab, "e_dir", None),) if r]
+        if initial and Path(initial).is_dir() and any(r in Path(initial).parents for r in roots):
             return initial
         return str(self._cab.root / "Staging")
 
@@ -186,8 +188,21 @@ def _field_hint(entry) -> str:
     return ""
 
 
+def _safe(call):
+    try:
+        return call()
+    except Exception:  # noqa: BLE001 - a widget gone or disabled
+        return None
+
+
+def _unset(value) -> bool:
+    """Blank, or a "(leave unchanged)"-style placeholder choice."""
+    text = str(value).strip()
+    return not text or (text.startswith("(") and text.endswith(")"))
+
+
 def filled_tick(filled) -> bool:
-    return any(f.startswith("ticked ") for f in filled)
+    return any(f.startswith("checked ") for f in filled)
 
 
 def _section(widget) -> str:
@@ -381,12 +396,26 @@ class GuiDriver:
         self.app._push_current_system()
         self.root.update()
 
+    def _pc_system(self) -> str:
+        """A system RocketLauncher runs through PCLauncher (the PC-only tools need one)."""
+        if not hasattr(self, "_pc_system_name"):
+            from .baseline import _cabinet_names
+
+            self._pc_system_name = _cabinet_names(self.cab)["pc_system"]
+        return self._pc_system_name
+
     def _pick_rows(self, container):
+        """Select the first row of every table that has rows and no selection,
+        and let the selection handlers run (they fill the fields a button reads).
+        Listboxes are left alone: there an empty selection often means "all"
+        (Migration's systems), so ``fill_section`` picks them only when asked."""
         for w in _walk(container):
             if w.winfo_class() == "Treeview":
                 rows = w.get_children()
                 if rows and not w.selection():
                     w.selection_set(rows[0])
+                    w.focus(rows[0])
+        self.root.update()
 
     def _toplevels(self):
         return [w for w in self.root.winfo_children() if isinstance(w, self.tk.Toplevel)]
@@ -417,8 +446,8 @@ class GuiDriver:
             self.app._select_page(page)
         if system:
             self.select_system(system)
-        if page == "Games" and press.label == "Scan and add new games":
-            self.select_system("PC Games")
+        if page == "Games" and press.label in ("Scan and add new games", "Apply fix"):
+            self.select_system(self._pc_system())
         self._pick_rows(self.root)
         if page == "Intro Video" and press.label in ("Remove selected", "Restore selected"):
             # Pick the state the action operates on, not an arbitrary first row.
@@ -477,6 +506,13 @@ class GuiDriver:
         frame = _section_frame(widget) or widget.master
         filled = []
         undo = self._undo = []
+        for w in _walk(frame):
+            if w.winfo_class() == "Listbox" and not _safe(w.curselection) and _safe(w.size):
+                w.selection_set(0)
+                w.event_generate("<<ListboxSelect>>")
+                undo.append(lambda w=w: w.selection_clear(0, "end"))
+                filled.append("selected {}".format(w.get(0)))
+        self.root.update()
         tick = any(w in message.lower() for w in ("tick", "check "))
         for w in _walk(frame):
             cls = w.winfo_class()
@@ -492,23 +528,66 @@ class GuiDriver:
                 w.insert(0, value)
                 undo.append(lambda w=w: w.delete(0, "end"))
                 filled.append("{}={}".format(hint or "entry", value))
-            elif cls == "TCombobox" and not str(w.get()).strip():
-                values = list(w.cget("values") or ())
-                if values and str(values[0]).strip():
+            elif cls == "TCombobox" and _unset(w.get()):
+                # The first real choice: some lists start with a blank or "(leave unchanged)".
+                choice = next((str(v) for v in (w.cget("values") or ()) if not _unset(v)), "")
+                if choice:
                     undo.append(lambda w=w: w.set(""))
-                    w.set(values[0])
+                    w.set(choice)
                     w.event_generate("<<ComboboxSelected>>")
-                    filled.append("{}={}".format(" ".join(_field_hint(w).split()).rstrip(":") or "choice", values[0]))
+                    filled.append("{}={}".format(" ".join(_field_hint(w).split()).rstrip(":") or "choice", choice))
+            elif cls == "Text" and "disabled" not in state and not w.get("1.0", "end").strip():
+                hint = " ".join(_field_hint(w).split()).rstrip(":")
+                value = self._value_for(hint)
+                w.insert("1.0", value)
+                undo.append(lambda w=w: w.delete("1.0", "end"))
+                filled.append("{}={}".format(hint or "text", value))
             elif tick and cls in ("TCheckbutton", "Checkbutton") and not filled_tick(filled):
                 try:
                     var = w.cget("variable")
                     if var and self.root.getvar(str(var)) not in (1, "1", True):
                         w.invoke()
                         undo.append(lambda w=w: w.invoke())
-                        filled.append("ticked {}".format(_label(w)))
+                        filled.append("checked {}".format(_label(w)))
                 except Exception:
                     pass
+        if not filled:
+            filled = self._fill_named_on_page(message, tick)
         self.root.update()
+        return filled
+
+    def _fill_named_on_page(self, message: str, tick: bool) -> List[str]:
+        """When the section held nothing to fill: the field the message names
+        elsewhere on the page ("type the games ... in Game names"), or, for
+        "at least one tool", the first wheel tool's check box."""
+        filled, undo, low = [], self._undo, message.lower()
+        page = self.root.nametowidget(self.app._nb.select())
+        for w in _walk(page):
+            cls = w.winfo_class()
+            if cls not in ("TEntry", "Entry", "Text"):
+                continue
+            hint = " ".join(_field_hint(w).split()).rstrip(":")
+            if len(hint) < 4 or hint.lower() not in low or "disabled" in str(w.cget("state")):
+                continue
+            value = self._value_for(hint)
+            if cls == "Text":
+                if w.get("1.0", "end").strip():
+                    continue
+                w.insert("1.0", value)
+                undo.append(lambda w=w: w.delete("1.0", "end"))
+            else:
+                if str(w.get()).strip():
+                    continue
+                w.insert(0, value)
+                undo.append(lambda w=w: w.delete(0, "end"))
+            filled.append("{}={}".format(hint, value))
+        tool_vars = getattr(self.app, "_tools_pick_vars", {})
+        if tick and "tool" in low and tool_vars and not any(v.get() for v in tool_vars.values()):
+            from spindoctor.toolkit_helpers import HELPERS
+            helper = next(h for h in HELPERS if not h.startup)
+            tool_vars[helper.key].set(True)
+            undo.append(lambda v=tool_vars[helper.key]: v.set(False))
+            filled.append("checked {}".format(helper.key))
         return filled
 
     def press_all(self, system: Optional[str] = None, progress=None) -> List[Press]:

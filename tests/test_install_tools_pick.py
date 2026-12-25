@@ -110,7 +110,7 @@ def test_an_unknown_helper_stops_before_writing(cabinet):
 
 
 def test_only_the_picked_helpers_are_written(cabinet):
-    result = _run("install-tools", "--tool", "refresh-all")
+    result = _run("install-tools", "--tool", "refresh-all", "--apply")
     assert result.exit_code == 0, result.output
     assert sorted(p.name for p in cabinet["menu"].iterdir()) == ["Refresh All.bat"]
     assert "Refresh All.bat" in result.output
@@ -118,16 +118,16 @@ def test_only_the_picked_helpers_are_written(cabinet):
 
 def test_repeated_and_comma_separated_picks_combine(cabinet):
     result = _run("install-tools", "--tool", "refresh-favorites", "--tool",
-                  "Refresh Most Played,refresh-favorites")
+                  "Refresh Most Played,refresh-favorites", "--apply")
     assert result.exit_code == 0, result.output
     assert sorted(p.stem for p in cabinet["menu"].iterdir()) == ["Refresh Favorites", "Refresh Most Played"]
 
 
 def test_helpers_not_picked_this_time_are_left_alone(cabinet):
-    assert _run("install-tools", "--tool", ",".join(th.find(n).key for n in REFRESH)).exit_code == 0
+    assert _run("install-tools", "--tool", ",".join(th.find(n).key for n in REFRESH), "--apply").exit_code == 0
     kept = cabinet["menu"] / "Refresh Favorites.bat"
     kept.write_bytes(b"@echo off\r\nREM edited by hand\r\n")
-    assert _run("install-tools", "--tool", "refresh-all").exit_code == 0
+    assert _run("install-tools", "--tool", "refresh-all", "--apply").exit_code == 0
     assert sorted(p.stem for p in cabinet["menu"].iterdir()) == sorted(REFRESH)
     assert kept.read_bytes() == b"@echo off\r\nREM edited by hand\r\n"
 
@@ -135,12 +135,12 @@ def test_helpers_not_picked_this_time_are_left_alone(cabinet):
 def test_a_legacy_refresh_both_bat_is_still_removed(cabinet):
     cabinet["menu"].mkdir(parents=True)
     (cabinet["menu"] / "Refresh Both.bat").write_text("@echo off\n", encoding="utf-8")
-    assert _run("install-tools", "--tool", "refresh-favorites").exit_code == 0
+    assert _run("install-tools", "--tool", "refresh-favorites", "--apply").exit_code == 0
     assert not (cabinet["menu"] / "Refresh Both.bat").exists()
 
 
 def test_bat_files_end_lines_with_one_cr(cabinet):
-    assert _run("install-tools", "--tool", "refresh-all,refresh-favorites").exit_code == 0
+    assert _run("install-tools", "--tool", "refresh-all,refresh-favorites", "--apply").exit_code == 0
     for bat in cabinet["menu"].iterdir():
         data = bat.read_bytes()
         assert b"\r\r\n" not in data, bat.name
@@ -212,7 +212,7 @@ def test_strip_toolkit_sections_reads_names_the_way_rocketlauncher_does():
 # ── uninstall-tools --tool ───────────────────────────────────────────────────
 
 def test_uninstall_tool_removes_only_that_helper_from_the_tools_menu(cabinet):
-    assert _run("install-tools", "--tool", "refresh-all,refresh-favorites").exit_code == 0
+    assert _run("install-tools", "--tool", "refresh-all,refresh-favorites", "--apply").exit_code == 0
     result = _run("uninstall-tools", "--tool", "refresh-all", "--apply")
     assert result.exit_code == 0, result.output
     assert [p.name for p in cabinet["menu"].iterdir()] == ["Refresh Favorites.bat"]
@@ -235,7 +235,7 @@ def test_uninstall_tool_from_a_wheel_removes_only_that_helper(cabinet):
 
 
 def test_uninstall_without_a_pick_still_removes_every_helper(cabinet):
-    assert _run("install-tools", "--tool", "refresh-all,refresh-favorites").exit_code == 0
+    assert _run("install-tools", "--tool", "refresh-all,refresh-favorites", "--apply").exit_code == 0
     (cabinet["menu"] / "Refresh Both.bat").write_text("@echo off\n", encoding="utf-8")
     assert _run("uninstall-tools", "--apply").exit_code == 0
     assert list(cabinet["menu"].iterdir()) == []
@@ -284,7 +284,7 @@ def test_gui_checklist_passes_the_ticked_helpers(monkeypatch):
         monkeypatch.setattr(app, "_flash_validation", prompts.append)
 
         app._run_install_tools()  # nothing ticked
-        assert ran == [] and "Tick at least one tool" in prompts[-1]
+        assert ran == [] and "Check at least one tool" in prompts[-1]
 
         app._tools_pick_vars["refresh-all"].set(True)
         app._tools_pick_vars["refresh-favorites"].set(True)

@@ -2951,18 +2951,25 @@ def _print_fav_change(change, removing: bool) -> None:
 @click.option("--display-name", default=None,
               help="Override the Favorites wheel display name (default: the "
                    "game's description with --wheel both, else ROM name).")
-def fav_add(system_name, rom_name, wheel, display_name):
-    """Add a favorite to the game's own wheel, the Favorites wheel or both."""
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="Save the favorite (default: preview what would change).")
+def fav_add(system_name, rom_name, wheel, display_name, apply_changes):
+    """Add a favorite to the game's own wheel, the Favorites wheel or both.
+
+    Previews by default; pass --apply to save it.
+    """
     from .favorites import WheelFavoritesError, add_favorite, load_store, save_store
     config = _cfg()
     store = load_store()
+    _print_dry_run(apply_changes, "No favorites will be saved.")
     try:
         change = add_favorite(store, config, system_name, rom_name,
-                              wheel=wheel, display_name=display_name)
+                              wheel=wheel, display_name=display_name,
+                              dry_run=not apply_changes)
     except WheelFavoritesError as exc:
         err_console.print(f"[red]Error:[/red] {escape(str(exc))}")
         sys.exit(1)
-    if change.store_changed:
+    if change.store_changed and apply_changes:
         save_store(store, tmp_dir=config.effective_atomic_tmp_dir)
     _print_fav_change(change, removing=False)
 
@@ -2974,8 +2981,13 @@ def fav_add(system_name, rom_name, wheel, display_name):
               help="own: the game's own wheel's favorites list; favorites: the "
                    "Favorites wheel only (a game still on its wheel's list comes "
                    "back at the next rebuild); both.")
-def fav_remove(system_name, rom_name, wheel):
-    """Remove a favorite from the game's own wheel and the Favorites wheel."""
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="Remove the favorite (default: preview what would change).")
+def fav_remove(system_name, rom_name, wheel, apply_changes):
+    """Remove a favorite from the game's own wheel and the Favorites wheel.
+
+    Previews by default; pass --apply to remove it.
+    """
     from .favorites import (
         FavoriteEntry, WheelFavoritesError, _resolve_target_names, load_store,
         remove_favorite, save_store,
@@ -2983,12 +2995,14 @@ def fav_remove(system_name, rom_name, wheel):
     from .medialink import remove_target
     config = _cfg()
     store = load_store()
+    _print_dry_run(apply_changes, "No favorites will be removed.")
     try:
-        change = remove_favorite(store, config, system_name, rom_name, wheel=wheel)
+        change = remove_favorite(store, config, system_name, rom_name, wheel=wheel,
+                                 dry_run=not apply_changes)
     except WheelFavoritesError as exc:
         err_console.print(f"[red]Error:[/red] {escape(str(exc))}")
         sys.exit(1)
-    if change.store_changed:
+    if change.store_changed and apply_changes:
         save_store(store, tmp_dir=config.effective_atomic_tmp_dir)
         # Drop mirrored media for the removed game so we don't leave orphans
         # behind until the next rebuild — matches the standalone
@@ -4945,9 +4959,10 @@ def _warn_startup_needs(config, helper) -> None:
 def _install_startup_helpers(config, out: Path, helpers, apply_changes: bool) -> None:
     """Start each of *helpers* (already written to *out*) with HyperSpin.
 
-    Writes each helper's settings file when there is none, warns about the
-    HyperSpin settings it needs, and adds the ``.bat`` to the ``[Startup]``
-    list of HyperSpin's Startup Script (only with --apply, after a backup).
+    Writes each helper's settings file when there is none (with --apply),
+    warns about the HyperSpin settings it needs, and adds the ``.bat`` to the
+    ``[Startup]`` list of HyperSpin's Startup Script (only with --apply,
+    after a backup).
     Exits 1 when --apply can't add it, or the list can't be changed safely.
     """
     from . import startup_script as ss
@@ -4962,6 +4977,8 @@ def _install_startup_helpers(config, out: Path, helpers, apply_changes: bool) ->
         settings = out / name
         if settings.is_file():
             console.print(f"[dim]kept the settings already there: {escape(str(settings))}[/dim]")
+        elif not apply_changes:
+            console.print(f"[yellow]would write[/yellow] [cyan]{escape(str(settings))}[/cyan]")
         else:
             atomic_write_bytes(settings, default_text.encode("utf-8"))
             console.print(f"[green]+[/green] wrote [cyan]{escape(str(settings))}[/cyan]")
@@ -5739,11 +5756,9 @@ def _resolve_tools_output_dir(add_to_system: str, rl_dir: "Path") -> "Path":
                    "system's database XML must already exist; existing "
                    "entries with the same name are overwritten.")
 @click.option("--apply", "apply_changes", is_flag=True,
-              help="Commit database changes, and for idle-tour and "
-                   "hyperspin-watchdog the Startup Script entry (default: "
-                   "dry-run preview). Required when --add-to-system is set: "
-                   "without it a wheel install writes nothing, not even the "
-                   ".bat files.")
+              help="Write the helpers, and for --add-to-system the wheel "
+                   "entries, and for idle-tour and hyperspin-watchdog the "
+                   "Startup Script entry (default: preview, nothing written).")
 def install_tools(tools, output_dir, add_to_system, apply_changes):
     """Install the HyperSpin helpers you pick with --tool, one by one.
 
@@ -5785,9 +5800,12 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
     you can launch like any other.
 
     \b
+    Previews by default; pass --apply to write.
+
+    \b
     Examples:
-      spindoctor install-tools --tool refresh-all
-      spindoctor install-tools --tool refresh-favorites,refresh-recently-played
+      spindoctor install-tools --tool refresh-all --apply
+      spindoctor install-tools --tool refresh-favorites,refresh-recently-played --apply
       spindoctor install-tools --tool refresh-all --add-to-system Toolkit --apply
       spindoctor install-tools --tool idle-tour --apply
       spindoctor install-tools --tool hyperspin-watchdog --apply
@@ -5868,6 +5886,24 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
             "[red]No --output-dir and rocketlauncher_dir is unset.[/red]"
         )
         sys.exit(1)
+
+    if not apply_changes and not add_to_system:
+        # Like every other cabinet writer, a preview writes nothing.
+        bats = list(_make_install_tools_bats(picked))
+        console.print(
+            "[yellow bold][DRY RUN][/yellow bold] Nothing written. "
+            "Re-run with [cyan]--apply[/cyan] to install."
+        )
+        console.print(
+            f"Would write {len(bats)} helper(s) to [cyan]{out}[/cyan]: " + ", ".join(bats)
+        )
+        for _stale_stem in th.LEGACY_NAMES:
+            for _suffix in (".bat", ".ini"):
+                if (out / f"{_stale_stem}{_suffix}").is_file():
+                    console.print(f"[yellow]would remove[/yellow] stale {_stale_stem}{_suffix}")
+        if startup:
+            _install_startup_helpers(config, out, startup, apply_changes)
+        return
     out.mkdir(parents=True, exist_ok=True)
 
     written_bats: list[Path] = []
@@ -11970,12 +12006,13 @@ def _ledblinky_targets(config, system, all_roms, warnings=None):
 
     listxml = load_listxml_for_system(config, "MAME", warnings=warnings)
     if all_roms:
-        from .audit import scan_roms
+        from .audit import find_system_roms
         from .ledblinky_library import Library
 
         sysname = system or "MAME"
         rom_dir = Path(config.roms_dir) / sysname
-        roms = scan_roms(sysname, Path(config.roms_dir))
+        # Where RocketLauncher looks, so every format it launches counts.
+        roms = find_system_roms(sysname, config).roms
         names = {name.lower(): name for name in roms}
         lib = Library()
         stored = 0
@@ -15050,7 +15087,7 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
       spindoctor add-system Dreamcast --pick-media --apply
       spindoctor add-system PS3 --no-game-media --apply
     """
-    from .audit import build_stub_entry, scan_roms
+    from .audit import build_stub_entry, find_system_roms
     from .media import MediaDownloader
     from .rocketlauncher import (
         fill_default_theme,
@@ -15212,11 +15249,13 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
         console.print("[dim]4. Games database — skipped.[/dim]")
     else:
         console.print("\n[blue bold]4. Games database[/blue bold]")
-        roms = scan_roms(system_name, Path(config.roms_dir))
+        db = load_database(system_name, config.databases_dir)
+        # Where RocketLauncher looks (its Rom_Path and Rom_Extension), as
+        # update-db does, so a wheel of .rar ROMs isn't "empty".
+        roms = find_system_roms(system_name, config, list(db.games())).roms
         if not roms:
             console.print(f"  [yellow]No ROMs found in {rom_dir} — drop ROMs in and re-run.[/yellow]")
         else:
-            db = load_database(system_name, config.databases_dir)
             existing = set(db.games().keys())
             hidden = {n.lower() for n in db.commented_out_names()}
             left_out = [r for r in roms if r not in existing and r.lower() in hidden]
@@ -15951,7 +15990,7 @@ def pc_rename(system_name, no_pclauncher, overwrite_pclauncher, no_interactive,
             if would_skip:
                 console.print(
                     f"[red]![/red] {len(would_skip)} stale INI(s) will be kept as-is. "
-                    f"Tick 'Overwrite existing INIs' (or pass --overwrite-pclauncher) "
+                    f"Check 'Overwrite existing INIs' (or pass --overwrite-pclauncher) "
                     f"to fix stale paths."
                 )
             console.print("[dim]Dry-run — re-run with --apply to commit.[/dim]")

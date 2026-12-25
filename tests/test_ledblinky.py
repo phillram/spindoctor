@@ -1436,6 +1436,21 @@ def test_color_rename_preserves_palette_comments_and_unrelated_sections(tmp_path
     assert (tmp_path / ledblinky.CONTROLS_XML_NAME).read_bytes() == _encode_legacy_text(xml.replace('"Red"', '"Ruby"'), encoding)
 
 
+def test_recolor_without_rename_leaves_colors_ini_and_controls_xml_alone(tmp_path):
+    (tmp_path / ledblinky.COLOR_RGB_NAME).write_text("[Colors]\nRed = 48,0,0\n", encoding="utf-8")
+    colors = tmp_path / ledblinky.COLORS_INI_NAME
+    xml = tmp_path / ledblinky.CONTROLS_XML_NAME
+    colors.write_bytes(b"[game]\nP1_BUTTON1=Red\n")
+    xml.write_bytes(b'<root><control color="Red"/></root>\n')
+    result = ledblinky.apply_color_rename(Config(ledblinky_dir=str(tmp_path)), "Red", "Red",
+                                          new_r=40, new_g=0, new_b=0, dry_run=False, backup=True)
+    assert (result.colors_ini_replacements, result.controls_xml_replacements) == (0, 0)
+    assert colors.read_bytes() == b"[game]\nP1_BUTTON1=Red\n"
+    assert xml.read_bytes() == b'<root><control color="Red"/></root>\n'
+    assert all(ledblinky.COLOR_RGB_NAME in str(p) for p in result.backup_paths)
+    assert "Red = 40,0,0" in (tmp_path / ledblinky.COLOR_RGB_NAME).read_text(encoding="utf-8")
+
+
 def test_edit_preserves_undefined_ansi_bytes(tmp_path):
     path = tmp_path / "Settings.ini"
     before = b"; caf\xe9 \x81\r\n[GameOptions]\r\nGamePlayLWAFile=Random.lwa\r\n"

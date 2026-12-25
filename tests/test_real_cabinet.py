@@ -9,6 +9,17 @@ pins what each command *changes* in the cabinet, so a release that changes a
 button's effect fails until the change is reviewed, and it fails when a
 preview (Apply changes off) changes the cabinet.
 
+Closer to the cabinet, as CI runs it:
+
+* ``SPINDOCTOR_CABINET_E_ROOT``: a folder on another drive for the ROM stand-ins
+  (the cabinet has Arcade on D: and ROMs on E:), so cross-drive paths are real.
+* ``SPINDOCTOR_EXE_DIR``: a folder of EXEs built with
+  ``SPINDOCTOR_BUILD_RUNTIME_HOOK=tests/harness/frozen_guard_hook.py python build/build_windows.py``;
+  commands then run through ``spindoctor-cli.exe`` with only Windows on PATH, as on the cabinet.
+
+Every file a command writes is also checked for damage the cabinet's programs
+can't read past (``tests/harness/file_checks.py``).
+
 After an intended change, regenerate the private baseline and review it::
 
     set SPINDOCTOR_CABINET=<checkout of the private cabinet repo>
@@ -85,6 +96,34 @@ def test_previews_leave_the_cabinet_alone(observed, pinned):
     problems += ["FIXED  {} no longer writes in a preview (regenerate the baseline)".format(key)
                  for key in sorted(known) if key not in now]
     assert not problems, "\n".join(problems)
+
+
+def test_writes_keep_files_readable_by_the_cabinet(observed, pinned):
+    """A command may change what a file says, not whether HyperSpin, RocketLauncher
+    and LEDBlinky can still read it: XML that parses, the same encoding, BOM and
+    line endings (``tests/harness/file_checks.py``). Known cases can only shrink."""
+    known = pinned.get("damaged_files", {})
+    now = observed["damaged_files"]
+    problems = ["DAMAGED  {}\n{}".format(run, "\n".join("       " + d for d in found))
+                for run, found in sorted(now.items()) if set(found) - set(known.get(run, []))]
+    problems += ["FIXED  {} no longer damages files (regenerate the baseline)".format(run)
+                 for run in sorted(known) if run not in now]
+    assert not problems, "\n".join(problems)
+
+
+def test_undo_puts_the_cabinet_back(observed):
+    """Each undo preset runs after the command it undoes, in the same copy: once
+    it succeeds, no cabinet file may stay changed or missing (backups and
+    manifests it leaves are fine)."""
+    problems = []
+    for text, entry in sorted(observed["presets"].items()):
+        if entry["exit"] != 0 or not ("--undo" in text or text.startswith("scrub-restore")):
+            continue
+        left = [c for c in entry.get("changes", [])
+                if c.startswith(("modified ", "deleted ")) and c.split(" ", 1)[1].startswith(("Arcade/", "E/"))]
+        if left:
+            problems.append("{}\n{}".format(text, "\n".join("       " + c for c in left)))
+    assert not problems, "Undo left the cabinet changed:\n" + "\n".join(problems)
 
 
 def _diff(old: dict, new: dict, label: str):

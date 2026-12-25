@@ -127,6 +127,13 @@ class TestRunPyinstaller:
             "spindoctor.recent", "spindoctor.playtime", "spindoctor.gui",
         } <= hidden
 
+    def test_a_runtime_hook_is_added_only_for_test_builds(self, bw, monkeypatch, tmp_path):
+        monkeypatch.delenv("SPINDOCTOR_BUILD_RUNTIME_HOOK", raising=False)
+        assert "--runtime-hook" not in self._command(bw, monkeypatch, tmp_path, "spindoctor-cli", False)
+        monkeypatch.setenv("SPINDOCTOR_BUILD_RUNTIME_HOOK", "guard_hook.py")
+        cmd = self._command(bw, monkeypatch, tmp_path, "spindoctor-cli", False)
+        assert cmd[cmd.index("--runtime-hook") + 1] == "guard_hook.py"
+
     def test_default_targets_are_only_gui_and_cli(self, bw):
         assert [name for _, name, _ in bw.TARGETS] == ["spindoctor-cli", "spindoctor"]
 

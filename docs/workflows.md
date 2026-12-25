@@ -36,13 +36,14 @@ Or use **Custom Wheels → Refresh selected**, install a Refresh All helper,
 or enable startup refresh. Rebuilds are not automatically scheduled by
 installing SpinDoctor. [Helper setup](standalone-tools.md).
 
-`fav add SYSTEM GAME` puts the game on its own wheel's HyperSpin favorites
-list at once: `Databases/<System>/favorites.txt`, what the Favorites button
+`fav add SYSTEM GAME --apply` puts the game on its own wheel's HyperSpin
+favorites list: `Databases/<System>/favorites.txt`, what the Favorites button
 inside that wheel shows. The game must be on the wheel; the list keeps its
 bytes and line breaks, and a new one is CRLF. `--wheel favorites` puts it on
 the cross-system Favorites wheel only, `--wheel both` on both. `fav remove`
 takes it off both unless `--wheel own` or `--wheel favorites` says which, and
-says where HyperSpin still marks it. `fav sync` saves the favorites store
+says where HyperSpin still marks it. Both preview without `--apply`; in the
+GUI they follow Apply changes. `fav sync` saves the favorites store
 immediately. Rebuild to publish the Favorites wheel to HyperSpin; every
 rebuild also imports each wheel's own favorites, so a game on its wheel's list
 reaches the Favorites wheel then too. Recent/Most Played read RocketLauncher

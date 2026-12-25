@@ -3509,8 +3509,6 @@ def test_write_always_commands_are_classified_not_dry_run():
     a command that writes immediately — the banner would be a lie
     (the original uninstall-tools bug class)."""
     for args in (
-        ("fav", "add", "MAME", "pacman"),
-        ("fav", "remove", "MAME", "pacman"),
         ("fav", "sync"),
         ("ignore", "add", "MAME", "pacman"),
         ("ignore", "remove", "MAME", "pacman"),
@@ -3523,6 +3521,12 @@ def test_write_always_commands_are_classified_not_dry_run():
         ("config", "verify-credentials"),
     ):
         assert gui._is_read_only_invocation(args), args
+
+
+def test_fav_add_and_remove_preview_like_other_cabinet_writers():
+    """They take --apply now, so the GUI must show its DRY RUN banner for them."""
+    assert not gui._is_read_only_invocation(("fav", "add", "MAME", "pacman"))
+    assert not gui._is_read_only_invocation(("fav", "remove", "MAME", "pacman"))
 
 
 def test_three_token_read_only_commands_match():
@@ -5553,9 +5557,29 @@ def test_fav_add_sends_the_picked_wheel(monkeypatch, label, wheel):
         app._fav_rom_var.set("Doom II")
         run = Mock()
         monkeypatch.setattr(app, "_run_cli", run)
+        app._global_apply_var.set(False)
         app._fav_add()
         run.assert_called_once_with(
             "spindoctor", ["fav", "add", "Doom", "Doom II", "--wheel", wheel])
+    finally:
+        app.root.destroy()
+
+
+@pytest.mark.parametrize("apply_on", [False, True])
+def test_fav_buttons_follow_apply_changes(monkeypatch, apply_on):
+    """Manage favorites Add/Remove only save with Apply changes on."""
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._fav_system_var.set("Doom")
+        app._fav_rom_var.set("Doom II")
+        app._global_apply_var.set(apply_on)
+        monkeypatch.setattr(app.messagebox, "askyesno", lambda *a, **k: True)
+        run = Mock()
+        monkeypatch.setattr(app, "_run_cli", run)
+        app._fav_add()
+        app._fav_remove()
+        flags = [("--apply" in call.args[1]) for call in run.call_args_list]
+        assert flags == [apply_on, apply_on]
     finally:
         app.root.destroy()
 
@@ -5571,6 +5595,7 @@ def test_fav_remove_takes_the_game_off_both_lists(monkeypatch):
                             lambda title, msg: asks.append(msg) or True)
         run = Mock()
         monkeypatch.setattr(app, "_run_cli", run)
+        app._global_apply_var.set(False)
         app._fav_remove()
         assert "Doom wheel's favorites" in asks[0]
         run.assert_called_once_with(
