@@ -5955,3 +5955,164 @@ def test_repath_apply_button_follows_apply_changes(apply_on, expect_apply):
     gui._SpinDoctorGUI._run_repath_system(app, apply=True)
     assert sent == [["repath-system", "NES", "--rom-path", r"E:\Games\NES"] + (["--apply"] if expect_apply else [])]
     assert bool(flashed) is not expect_apply
+
+
+# ─── LED animations (.lwax) ───────────────────────────────────────────────────
+
+_CUTE_JSON = {
+    "patterns": [
+        {"key": "koi_pond", "family": "Koi pond", "uses_seed": False, "slots": [
+            {"flag": "--color", "meaning": "first fish", "count": "exactly 2", "min": 2, "max": 2},
+            {"flag": "--color2", "meaning": "second fish", "count": "exactly 2", "min": 2, "max": 2},
+            None,
+        ]},
+        {"key": "firefly_meadow", "family": "Firefly meadow", "uses_seed": True, "slots": [
+            {"flag": "--color", "meaning": "glow colors", "count": "1 or more", "min": 1, "max": None},
+            None, None,
+        ]},
+    ],
+    "themes": [
+        {"name": "cute_koi_pond", "title": "Original", "blurb": "Two fish.", "pattern": "koi_pond",
+         "colors": [["FF0000", "00FF00"], ["0000FF", "FFFFFF"], []], "seed": 0},
+        {"name": "cute_firefly_meadow", "title": "Original", "blurb": "", "pattern": "firefly_meadow",
+         "colors": [["FFD400"], [], []], "seed": 7},
+    ],
+}
+
+
+def _lwax_gui(monkeypatch):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    app._select_page("LEDBlinky")
+    asked = []
+
+    def fake_json(args):
+        asked.append(list(args))
+        return _CUTE_JSON
+
+    monkeypatch.setattr(app, "_cli_json", fake_json)
+    calls = []
+    monkeypatch.setattr(app, "_run_cli", lambda _bin, args, **_k: calls.append(list(args)))
+    warnings = []
+    monkeypatch.setattr(app, "_flash_validation", warnings.append)
+    app._load_led_cute_themes()
+    assert asked == [["ledblinky", "lwax", "cute", "--list", "--json"]]
+    return app, calls, warnings
+
+
+def _pick_cute(app, name):
+    text = next(t for t, theme in app._led_cute_themes.items() if theme["name"] == name)
+    app._led_cute_theme_var.set(text)
+    app._on_led_cute_theme_selected()
+
+
+@pytest.mark.parametrize("apply_on", [False, True])
+def test_cute_theme_as_listed_sends_only_the_theme(monkeypatch, apply_on):
+    app, calls, _w = _lwax_gui(monkeypatch)
+    try:
+        app._global_apply_var.set(apply_on)
+        _pick_cute(app, "cute_koi_pond")
+        assert app._led_cute_slot_vars[0].get() == "FF0000, 00FF00"
+        assert app._led_cute_slot_vars[2].get() == ""
+        app._run_led_lwax_cute()
+        assert calls == [["ledblinky", "lwax", "cute", "--theme", "cute_koi_pond"] + ["--apply"] * apply_on]
+    finally:
+        app.root.destroy()
+
+
+def test_cute_sends_only_the_changed_slot_seed_and_name(monkeypatch):
+    app, calls, _w = _lwax_gui(monkeypatch)
+    try:
+        _pick_cute(app, "cute_koi_pond")
+        app._led_cute_slot_vars[1].set("#ff9fff d435ff")
+        app._led_cute_name_var.set("koi_mine")
+        app._run_led_lwax_cute()
+        _pick_cute(app, "cute_firefly_meadow")
+        assert app._led_cute_seed_var.get() == "7"
+        app._led_cute_seed_var.set("42")
+        app._run_led_lwax_cute()
+        assert calls == [
+            ["ledblinky", "lwax", "cute", "--theme", "cute_koi_pond",
+             "--color2", "FF9FFF", "--color2", "D435FF", "--name", "koi_mine"],
+            ["ledblinky", "lwax", "cute", "--theme", "cute_firefly_meadow", "--seed", "42", "--name", "koi_mine"],
+        ]
+    finally:
+        app.root.destroy()
+
+
+@pytest.mark.parametrize("slot, value, seed", [
+    (0, "FF0000", None),       # koi needs exactly 2
+    (0, "FF00", None),         # not hex RRGGBB
+    (0, "", None),
+])
+def test_cute_bad_input_sends_nothing(monkeypatch, slot, value, seed):
+    app, calls, warnings = _lwax_gui(monkeypatch)
+    try:
+        _pick_cute(app, "cute_koi_pond")
+        app._led_cute_slot_vars[slot].set(value)
+        app._run_led_lwax_cute()
+        assert calls == [] and warnings
+    finally:
+        app.root.destroy()
+
+
+def test_cute_bad_seed_sends_nothing(monkeypatch):
+    app, calls, warnings = _lwax_gui(monkeypatch)
+    try:
+        _pick_cute(app, "cute_firefly_meadow")
+        app._led_cute_seed_var.set("lots")
+        app._run_led_lwax_cute()
+        assert calls == [] and warnings == ["Seed must be a whole number."]
+    finally:
+        app.root.destroy()
+
+
+@pytest.mark.parametrize("apply_on", [False, True])
+def test_lwax_fade_and_calibrate_follow_apply(monkeypatch, apply_on):
+    app, calls, _w = _lwax_gui(monkeypatch)
+    try:
+        app._global_apply_var.set(apply_on)
+        app._led_lwax_fade_var.set("ff0000, 0000ff")
+        app._led_lwax_fade_name_var.set("red_blue")
+        app._run_led_lwax_fade()
+        app._led_lwax_cal_labels_var.set(" P1B1, P1B2 ,")
+        app._run_led_lwax_calibrate()
+        app._led_lwax_cal_labels_var.set("")
+        app._run_led_lwax_calibrate()
+        tail = ["--apply"] * apply_on
+        assert calls == [
+            ["ledblinky", "lwax", "fade", "--color", "FF0000", "--color", "0000FF", "--name", "red_blue"] + tail,
+            ["ledblinky", "lwax", "calibrate", "--labels", "P1B1,P1B2"] + tail,
+            ["ledblinky", "lwax", "calibrate"] + tail,
+        ]
+    finally:
+        app.root.destroy()
+
+
+def test_lwax_flash_check_is_read_only_and_needs_a_path(monkeypatch, tmp_path):
+    app, calls, warnings = _lwax_gui(monkeypatch)
+    try:
+        app._global_apply_var.set(True)
+        app._run_led_lwax_flash_check()
+        app._led_lwax_check_var.set(str(tmp_path / "missing"))
+        app._run_led_lwax_flash_check()
+        app._led_lwax_check_var.set(str(tmp_path))
+        app._run_led_lwax_flash_check()
+        assert len(warnings) == 2
+        assert calls == [["ledblinky", "lwax", "flash-check", str(tmp_path)]]
+        assert gui._is_read_only_invocation(("ledblinky", "lwax", "flash-check"))
+    finally:
+        app.root.destroy()
+
+
+def test_cute_press_before_themes_load_loads_them_first(monkeypatch):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._select_page("LEDBlinky")
+        monkeypatch.setattr(app, "_cli_json", lambda args: _CUTE_JSON)
+        calls = []
+        monkeypatch.setattr(app, "_run_cli", lambda _bin, args, **_k: calls.append(list(args)))
+        assert app._led_cute_data is None
+        app._run_led_lwax_cute()
+        assert calls == [["ledblinky", "lwax", "cute", "--theme", "cute_koi_pond"]]
+    finally:
+        app.root.destroy()

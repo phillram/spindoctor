@@ -14600,6 +14600,8 @@ def _parse_lwax_hex_color(value: str) -> "tuple[int, int, int]":
 def ledblinky_lwax_fade(hex_colors, labels, steps_per_leg, duration_ms, name, output_path, apply_changes):
     """Generate a raw .lwax color-cycle fade animation.
 
+    Prints the flash check tier too (see `lwax flash-check`).
+
     \b
     spindoctor ledblinky lwax fade --color FF0000 --color 00FF00 --color 0000FF
     spindoctor ledblinky lwax fade --color FF0000 --color 0000FF --labels P1B1,P1B2 --apply
@@ -14610,10 +14612,11 @@ def ledblinky_lwax_fade(hex_colors, labels, steps_per_leg, duration_ms, name, ou
         err_console.print("[red]Need at least 2 --color values to cycle between.[/red]")
         sys.exit(1)
 
-    from .lwax import build_color_cycle, parse_input_map, resolve_input_map_path
+    from .lwax import build_color_cycle, parse_input_map
+    from .lwax_flash import score_animation
 
+    input_map_path = _lwax_input_map_or_exit(config)
     try:
-        input_map_path = resolve_input_map_path(config)
         controllers = parse_input_map(input_map_path)
         colors = [_parse_lwax_hex_color(c) for c in hex_colors]
         label_list = [s.strip() for s in labels.split(",")] if labels else None
@@ -14624,6 +14627,7 @@ def ledblinky_lwax_fade(hex_colors, labels, steps_per_leg, duration_ms, name, ou
             duration_ms=duration_ms,
             labels=label_list,
         )
+        score = score_animation(animation)  # also refuses a map with no wired controls
     except ValueError as e:
         err_console.print(f"[red]{e}[/red]")
         sys.exit(1)
@@ -14636,6 +14640,7 @@ def ledblinky_lwax_fade(hex_colors, labels, steps_per_leg, duration_ms, name, ou
     console.print(f"Controls     : [cyan]{len(target_labels)}[/cyan] ({', '.join(sorted(target_labels))})")
     console.print(f"Colors       : {' -> '.join(hex_colors)} -> (loop)")
     console.print(f"Frames       : [cyan]{len(animation.frames)}[/cyan] @ {duration_ms}ms")
+    console.print(f"Flash check  : {score.tier_title}")
 
     if not _write_or_preview_lwax(animation, out_path, apply_changes):
         return
@@ -14763,6 +14768,34 @@ def _lwax_hex(color) -> str:
     return ColorEntry("", round(color[0]), round(color[1]), round(color[2])).to_hex().lstrip("#")
 
 
+def _cute_list_json() -> dict:
+    """The patterns and built-in themes as data, for the GUI's pickers.
+
+    Colours are the RRGGBB hex that ``--color`` accepts. Hex is rounded from
+    the 0-48 scale, so pass a slot back only when it was changed: the built-in
+    colours are what the theme already uses.
+    """
+    from .lwax_cute import CUTE_PATTERNS, CUTE_THEMES
+
+    flags = ("--color", "--color2", "--color3")
+    patterns = []
+    for pattern in CUTE_PATTERNS.values():
+        slots = []
+        for flag, (_slot_name, slot) in zip(flags, pattern.slots()):
+            slots.append(None if slot is None else {
+                "flag": flag, "meaning": slot.meaning, "count": slot.count_text(),
+                "min": slot.min_count, "max": slot.max_count,
+            })
+        patterns.append({"key": pattern.key, "family": pattern.family,
+                         "uses_seed": pattern.uses_seed, "slots": slots})
+    themes = [{
+        "name": t.name, "title": t.title, "blurb": t.blurb, "pattern": t.pattern,
+        "colors": [[_lwax_hex(c) for c in getattr(t, slot)] for slot in ("p1", "p2", "p3")],
+        "seed": t.seed,
+    } for t in CUTE_THEMES]
+    return {"patterns": patterns, "themes": themes}
+
+
 def _print_cute_list() -> None:
     from .lwax_cute import CUTE_PATTERNS, CUTE_THEMES
 
@@ -14784,6 +14817,8 @@ def _print_cute_list() -> None:
 @ledblinky_lwax_group.command("cute")
 @click.option("--list", "list_only", is_flag=True,
               help="List the patterns, what each colour slot means, and the 100 built-in themes.")
+@click.option("--json", "as_json", is_flag=True,
+              help="With --list: print the patterns and themes (with their colours) as JSON.")
 @click.option("--theme", "theme_name", default=None,
               help="Start from a built-in theme, e.g. cute_koi_moonlight (see --list).")
 @click.option("--pattern", "pattern_key", default=None,
@@ -14802,7 +14837,7 @@ def _print_cute_list() -> None:
               help="Write to this exact path instead of <output_dir>/LEDBlinky/lwax/<name>.lwax.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Write the file (default: dry-run preview).")
-def ledblinky_lwax_cute(list_only, theme_name, pattern_key, colors1, colors2, colors3, seed, name,
+def ledblinky_lwax_cute(list_only, as_json, theme_name, pattern_key, colors1, colors2, colors3, seed, name,
                         output_path, apply_changes):
     """Build a smooth multi-colour cute_* animation, or a new colourway of one.
 
@@ -14815,12 +14850,19 @@ def ledblinky_lwax_cute(list_only, theme_name, pattern_key, colors1, colors2, co
 
     \b
     spindoctor ledblinky lwax cute --list
+    spindoctor ledblinky lwax cute --list --json
     spindoctor ledblinky lwax cute --theme cute_koi_moonlight --apply
     spindoctor ledblinky lwax cute --pattern gumball_roll --color FF0000 --color FFC000 --color 00C0FF --name cute_gumball_mine --apply
     spindoctor ledblinky lwax cute --theme cute_firefly_meadow --seed 42 --apply
     """
+    if as_json and not list_only:
+        err_console.print("[red]--json only works with --list.[/red]")
+        sys.exit(1)
     if list_only:
-        _print_cute_list()
+        if as_json:
+            click.echo(json.dumps(_cute_list_json(), indent=2))
+        else:
+            _print_cute_list()
         return
 
     config = _cfg()

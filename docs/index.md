@@ -21,6 +21,7 @@ CLI examples use `spindoctor` (pip); Windows binaries use `spindoctor-cli`.
 | Tour consoles while idle | [Idle tour](idle-tour.md) |
 | Keep HyperSpin running all day (white screen with a grey "!") | [HyperSpin watchdog](hyperspin-watchdog.md) |
 | Show or skip consoles' start-up logos | [Start-up logos](start-up-logos.md) |
+| Make LEDBlinky button animations and check them for flashing | [LED animations](led-animations.md) |
 | Keep archived games unpacked after their first start | [Unpacked games](xbox.md#unpacked-games), [games kept unpacked](xbox.md#games-kept-unpacked) |
 | Run Xbox games | [Cxbx-Reloaded](xbox.md) |
 | Run old, vertical and ported PC games on Windows 10 | [PC games](pc-games.md) |

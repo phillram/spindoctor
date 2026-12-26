@@ -2091,11 +2091,59 @@
     "outcome": "ui"
    }
   },
-  "LEDBlinky / LED animations (.lwax) / Generate fade": {
+  "LEDBlinky / LED animations (.lwax) / Browse": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "LEDBlinky / LED animations (.lwax) / Check": {
    "apply": {
     "commands": [
      {
-      "exit": 0,
+      "exit": 1,
+      "run": "spindoctor ledblinky lwax flash-check \"<CAB>/Staging\""
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky lwax flash-check \"<CAB>/Staging\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "LEDBlinky / LED animations (.lwax) / Make cute animation": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky lwax cute --theme cute_gumball_roll --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky lwax cute --theme cute_gumball_roll"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "LEDBlinky / LED animations (.lwax) / Make fade": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
       "run": "spindoctor ledblinky lwax fade --color FF0000 --color 00FF00 --color 0000FF --apply"
      }
     ],
@@ -2104,14 +2152,14 @@
    "dry": {
     "commands": [
      {
-      "exit": 0,
+      "exit": 1,
       "run": "spindoctor ledblinky lwax fade --color FF0000 --color 00FF00 --color 0000FF"
      }
     ],
     "outcome": "command"
    }
   },
-  "LEDBlinky / LED animations (.lwax) / Generate pattern library": {
+  "LEDBlinky / LED animations (.lwax) / Make pattern library": {
    "apply": {
     "commands": [
      {
@@ -2129,6 +2177,34 @@
      }
     ],
     "outcome": "command"
+   }
+  },
+  "LEDBlinky / LED animations (.lwax) / Make test animation": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky lwax calibrate --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky lwax calibrate"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "LEDBlinky / LED animations (.lwax) / Reset colors": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
    }
   },
   "LEDBlinky / MAME controls and colors / Audit wheel coverage": {
@@ -5180,11 +5256,11 @@
    "run": "spindoctor ledblinky lwax cute --theme cute_gumball_roll --apply"
   },
   "ledblinky lwax fade --color FF0000 --color 0000FF --apply": {
-   "exit": 0,
+   "exit": 1,
    "run": "spindoctor ledblinky lwax fade --color FF0000 --color 0000FF --apply"
   },
   "ledblinky lwax fade --color FF0000 --color 00FF00 --color 0000FF": {
-   "exit": 0,
+   "exit": 1,
    "run": "spindoctor ledblinky lwax fade --color FF0000 --color 00FF00 --color 0000FF"
   },
   "ledblinky lwax flash-check <PATH>": {
