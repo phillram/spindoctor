@@ -60,6 +60,51 @@ def test_parse_listxml_basic():
     assert info["bios0"].has_input is False
 
 
+# HBMAME 0.160 / MESS 0.160 (<game>), and MAME 0.165 (<machine>): the button
+# count is on <input>, controls name no player. Shortened from real dumps.
+OLD_GAME_LISTXML = b"""<?xml version="1.0"?>
+<mame build="0.160 (Mar 26 2015)" debug="no" mameconfig="10">
+	<game name="androdud" sourcefile="dec0.c" cloneof="baddudes">
+		<description>Android Dudes</description>
+		<input players="2" buttons="2" coins="2">
+			<control type="joy" ways="8"/>
+		</input>
+	</game>
+</mame>"""
+
+OLD_MACHINE_LISTXML = b"""<?xml version="1.0"?>
+<mame build="0.165 (Aug 26 2015)" debug="no" mameconfig="10">
+	<machine name="gtfore06" sourcefile="iteagle.c">
+		<description>Golden Tee Fore! 2006 Complete</description>
+		<input players="1" buttons="3" coins="1">
+			<control type="trackball" minimum="0" maximum="255"/>
+		</input>
+	</machine>
+	<machine name="buttonsonly">
+		<description>No controls listed</description>
+		<input players="2" buttons="1" coins="2"/>
+	</machine>
+</mame>"""
+
+
+def test_parse_listxml_reads_builds_before_0162():
+    info = parse_listxml(OLD_GAME_LISTXML)["androdud"]
+    assert (info.num_players, info.num_buttons, info.cloneof) == (2, 2, "baddudes")
+    body = "\n".join(synth_controls_section(info).lines)
+    for line in ("P1_BUTTON2=1", "P1_JOYSTICK=1", "P2_BUTTON2=1", "P2_JOYSTICK=1"):
+        assert line in body
+    assert "P1_BUTTON3=1" not in body
+
+
+def test_parse_listxml_reads_the_button_count_on_input():
+    info = parse_listxml(OLD_MACHINE_LISTXML)
+    assert info["gtfore06"].num_buttons == 3 and info["gtfore06"].control_types == ["trackball"]
+    body = "\n".join(synth_controls_section(info["gtfore06"]).lines)
+    assert "P1_BUTTON3=1" in body and "P2_" not in body and "JOYSTICK" not in body
+    body = "\n".join(synth_controls_section(info["buttonsonly"]).lines)
+    assert "P1_BUTTON1=1" in body and "P2_BUTTON1=1" in body
+
+
 def test_synth_controls_emits_buttons_and_joystick():
     """controls.ini sections must use LedBlinky runtime key names.
 

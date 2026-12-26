@@ -734,6 +734,89 @@ def test_every_wheels_build_is_merged_and_mames_entry_wins(cab):
     assert merged["pacman"].num_buttons == 0  # MAME's pacman, not HBMAME's 3-button one
 
 
+def _golden_tee_build(cab):
+    """MAME (Golden Tee): a MAME 0.165 two MAME-wheel games run on through
+    Games.ini. Its list knows gt2k, and a 5-button pacman."""
+    exe = cab.hs / "Emulators" / "MAME (Golden Tee)" / "mame64.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ golden tee")
+    old = time.time() - 3600
+    os.utime(str(exe), (old, old))
+    ledblinky.listxml_cache_path(str(exe)).write_bytes(
+        ("<mame>" + _machine("gt2k", players=4, buttons=3) + _machine("gt2kp", cloneof="gt2k")
+         + _machine("pacman", players=1, buttons=5) + "</mame>").encode("utf-8"))
+    settings = cab.hs / "RocketLauncher" / "Settings"
+    with open(settings / "Global Emulators.ini", "a", encoding="utf-8") as fh:
+        fh.write("[MAME (Golden Tee)]\nEmu_Path=..\\Emulators\\MAME (Golden Tee)\\mame64.exe\n")
+    # As on a real cabinet, one value has a trailing space.
+    _write(settings / "MAME" / "Games.ini",
+           "[gt2kp]\nEmulator=MAME (Golden Tee)\n[pacman]\nEmulator=MAME (Golden Tee) \n")
+    _db(cab.hs, "MAME", [("pacman", ""), ("galaga", ""), ("gt2kp", "gt2k")])
+    return exe
+
+
+def test_a_game_on_its_own_mame_build_uses_that_builds_entry(cab):
+    exe = _golden_tee_build(cab)
+    main = cab.cfg.mame_executable
+    assert Path(ledblinky.mame_program_for(cab.cfg, "MAME", game="gt2kp")) == exe
+    assert Path(ledblinky.mame_program_for(cab.cfg, "MAME", game="PACMAN")) == exe
+    assert ledblinky.mame_program_for(cab.cfg, "MAME", game="galaga") == main
+    assert ledblinky.mame_program_for(cab.cfg, "MAME") == main
+    assert {k: Path(v) for k, v in ledblinky.mame_game_programs(cab.cfg, "MAME").items()} == {
+        "gt2kp": exe, "pacman": exe}
+
+    wheel = ledblinky.load_listxml_for_system(cab.cfg, "MAME")
+    assert wheel["pacman"].num_buttons == 5  # Golden Tee build's pacman: that's what launches
+    assert wheel["gt2kp"].cloneof == "gt2k" and "gt2k" in wheel  # and its parent
+    assert "galaga" in wheel  # the rest from the wheel's build
+    # Other wheels are untouched.
+    assert ledblinky.load_listxml_for_system(cab.cfg, "Capcom Play System II")["pacman"].num_buttons == 0
+
+
+def test_every_build_a_game_runs_on_is_merged(cab):
+    exe = _golden_tee_build(cab)
+    assert [Path(p) for p in ledblinky.mame_programs(cab.cfg)] == [Path(cab.cfg.mame_executable), exe]
+    merged = ledblinky.load_listxml_all(cab.cfg)
+    assert {"gt2k", "gt2kp", "galaga"} <= set(merged)
+    assert merged["pacman"].num_buttons == 0  # mame_executable's entry still wins
+
+
+def test_a_game_on_another_systems_settings_uses_that_systems_build(cab):
+    """Games.ini System=HBMAME (no Emulator=): RocketLauncher launches the game
+    with HBMAME's default emulator."""
+    exe = _hbmame_wheel(cab)
+    _write(cab.hs / "RocketLauncher" / "Settings" / "Capcom Play System II" / "Games.ini",
+           "[kof98ae]\nSystem=HBMAME\n")
+    assert Path(ledblinky.mame_program_for(cab.cfg, "Capcom Play System II", game="kof98ae")) == exe
+    assert "kof98ae" in ledblinky.load_listxml_for_system(cab.cfg, "Capcom Play System II")
+
+
+def test_a_console_wheel_keeps_mame_executable_whatever_games_ini_says(cab):
+    _golden_tee_build(cab)
+    _write(cab.hs / "RocketLauncher" / "Settings" / "Colecovision" / "Games.ini",
+           "[cosmofighter]\nEmulator=MAME (Golden Tee)\n")
+    if "Colecovision" not in lp.MESS_DRIVERS:
+        pytest.skip("Colecovision isn't a MESS wheel here")
+    assert ledblinky.mame_game_programs(cab.cfg, "Colecovision") == {}
+
+
+def test_two_builds_alike_on_disk_keep_their_own_lists(cab, tmp_path):
+    """Same file name, size and date (copied placeholders, a restored backup):
+    the build each cached list names keeps them apart."""
+    stamp = time.time() - 3600
+    programs = []
+    for folder, build, game in (("HBMAME", "0.160", "androdud"), ("HBMAME (214)", "0.214", "kof98ae")):
+        exe = tmp_path / "Builds" / folder / "hbmame64.exe"
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b"MZ")
+        os.utime(str(exe), (stamp, stamp))
+        ledblinky.listxml_cache_path(str(exe)).write_bytes(
+            f'<?xml version="1.0"?><mame build="{build}">{_machine(game)}</mame>'.encode("utf-8"))
+        programs.append(str(exe))
+    old, new = (set(ledblinky.load_listxml_for_program(cab.cfg, p)) for p in programs)
+    assert old == {"androdud"} and new == {"kof98ae"}
+
+
 def test_generate_lights_games_only_another_mame_build_knows(cab):
     _hbmame_wheel(cab)
     _run("generate", "--apply")

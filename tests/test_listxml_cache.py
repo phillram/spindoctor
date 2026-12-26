@@ -214,6 +214,21 @@ def test_audit_of_several_mame_systems_runs_listxml_once(mame):
     assert len(_files(mame.cache_dir)) == 1
 
 
+def test_audit_gives_a_game_started_under_another_name_that_roms_controls(mame, tmp_path):
+    """The MAME module starts pacmanxbox as pacman (MameRomName)."""
+    rl = tmp_path / "RocketLauncher"
+    (rl / "Modules" / "MAME").mkdir(parents=True)
+    (rl / "Modules" / "MAME" / "MAME.ini").write_text(
+        "[PacmanXbox]\nMameRomName=pacman\n", encoding="utf-8")
+    mame.cfg.rocketlauncher_dir = str(rl)
+    (mame.cfg.databases_dir / "MAME").mkdir(parents=True)
+    (mame.cfg.databases_dir / "MAME" / "MAME.xml").write_text(
+        '<menu><game name="PacmanXbox"/><game name="nosuchgame"/></menu>', encoding="utf-8")
+    os.makedirs(os.path.join(mame.cfg.roms_dir, "MAME"))
+    result = audit_system("MAME", mame.cfg, check_media_flag=False, fuzzy=False)
+    assert {e.rom_name: e.has_mame_input for e in result.entries} == {"PacmanXbox": True, "nosuchgame": None}
+
+
 def _led_cabinet(mame):
     led = mame.cache_dir.parent.parent / "led"
     led.mkdir()

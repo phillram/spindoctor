@@ -34,6 +34,7 @@ This module covers two related concerns:
 from __future__ import annotations
 
 import hashlib
+import itertools
 import os
 import random as _random
 import re
@@ -257,7 +258,13 @@ def parse_listxml(
     *,
     warnings: "list[str] | None" = None,
 ) -> dict[str, ControlInfo]:
-    """Parse MAME ``-listxml`` output into ``{rom_name: ControlInfo}``."""
+    """Parse MAME ``-listxml`` output into ``{rom_name: ControlInfo}``.
+
+    Builds before 0.162 (HBMAME 0.160, MESS 0.160) write ``<game>`` for
+    ``<machine>``, and builds before about 0.171 give the button count once,
+    on ``<input buttons=…>``, with no ``player`` per control: those controls
+    are given to each of the game's players, with that button count, as
+    newer builds list them."""
     if not xml_bytes:
         return {}
     try:
@@ -272,7 +279,7 @@ def parse_listxml(
         return {}
 
     out: dict[str, ControlInfo] = {}
-    for machine in root.iter("machine"):
+    for machine in itertools.chain(root.iter("machine"), root.iter("game")):
         name = machine.get("name") or ""
         if not name:
             continue
@@ -289,8 +296,13 @@ def parse_listxml(
                 info.num_players = int(input_el.get("players") or "1")
             except ValueError:
                 info.num_players = 1
-            buttons = 0
-            for ctrl in input_el.findall("control"):
+            try:
+                buttons = int(input_el.get("buttons") or "0")
+            except ValueError:
+                buttons = 0
+            controls = input_el.findall("control")
+            old_style = not any(c.get("player") or c.get("buttons") for c in controls)
+            for ctrl in controls:
                 ctype = (ctrl.get("type") or "").strip()
                 if ctype:
                     info.control_types.append(ctype)
@@ -299,46 +311,101 @@ def parse_listxml(
                 except ValueError:
                     btns = 0
                 buttons = max(buttons, btns)
-                info.raw_input.append({
-                    "type": ctype,
-                    "player": ctrl.get("player") or "",
-                    "buttons": ctrl.get("buttons") or "",
-                    "ways": ctrl.get("ways") or "",
-                })
+                if not old_style:
+                    info.raw_input.append({
+                        "type": ctype,
+                        "player": ctrl.get("player") or "",
+                        "buttons": ctrl.get("buttons") or "",
+                        "ways": ctrl.get("ways") or "",
+                    })
+            if old_style and (controls or buttons):
+                per_game = str(buttons) if buttons else ""
+                for player in range(1, max(info.num_players, 1) + 1):
+                    for ctrl in controls or [None]:
+                        info.raw_input.append({
+                            "type": (ctrl.get("type") or "").strip() if ctrl is not None else "",
+                            "player": str(player),
+                            "buttons": per_game,
+                            "ways": (ctrl.get("ways") or "") if ctrl is not None else "",
+                        })
             info.num_buttons = buttons
         out[name] = info
     return out
 
 
-def mame_program_for(config: Config, system_name: str, rl=None) -> str:
-    """The MAME-family program *system_name*'s games run on.
+def _uses_rl_mame_builds(config: Config, system_name: str) -> bool:
+    """RocketLauncher picks the MAME build for *system_name*'s games (not a
+    MESS console wheel, whose games are software for one machine)."""
+    if not (system_name and config.rocketlauncher_dir and Path(config.rocketlauncher_dir).is_dir()):
+        return False
+    from .ledblinky_profiles import MESS_DRIVERS, MESS_PER_GAME_DRIVER
+
+    return system_name not in MESS_DRIVERS and system_name not in MESS_PER_GAME_DRIVER
+
+
+def _mame_launcher_program(rl, emulator: str, system_name: str) -> str:
+    """The program of RocketLauncher emulator *emulator* (as *system_name*
+    reads it) when it is a MAME, HBMAME or Zinc build that exists, else ""."""
+    from .ledblinky_library import _MAME_NAMED_EXES
+
+    launcher = rl.launcher(emulator.strip(), system_name)
+    if launcher and launcher.folder is not None and launcher.exe.lower().startswith(_MAME_NAMED_EXES):
+        program = os.path.normpath(str(launcher.folder / launcher.exe))
+        if os.path.isfile(program):
+            return program
+    return ""
+
+
+def mame_program_for(config: Config, system_name: str, rl=None, game: str = "") -> str:
+    """The MAME-family program *system_name*'s games run on, or *game*'s.
 
     A wheel whose RocketLauncher default emulator is a MAME, HBMAME or Zinc
     program (``MAME (237)\\mame64.exe``, ``HBMAME\\hbmame64.exe``) gets that
     program; anything else, or no RocketLauncher, gets ``mame_executable``.
-    Each build knows its own games, so checking an HBMAME wheel against
-    MAME's list would miss them. *rl* is a shared
+    With *game*, its own ``Emulator=`` (and ``System=``) in the wheel's
+    ``Games.ini`` comes first, as RocketLauncher reads it (a Golden Tee
+    game on its own MAME 0.165). Each build knows its own games, so checking
+    an HBMAME wheel against MAME's list would miss them. *rl* is a shared
     :class:`~spindoctor.ledblinky_profiles.RocketLauncherIndex`.
     """
     main = config.mame_executable or ""
-    if system_name and config.rocketlauncher_dir and Path(config.rocketlauncher_dir).is_dir():
-        from .ledblinky_library import _MAME_NAMED_EXES
-        from .ledblinky_profiles import MESS_DRIVERS, MESS_PER_GAME_DRIVER, RocketLauncherIndex
+    if not _uses_rl_mame_builds(config, system_name):
+        return main
+    from .ledblinky_profiles import RocketLauncherIndex
 
-        if system_name not in MESS_DRIVERS and system_name not in MESS_PER_GAME_DRIVER:
-            rl = rl or RocketLauncherIndex(config)
-            launcher = rl.launcher(rl.default_emulator(system_name), system_name)
-            if launcher and launcher.folder is not None and launcher.exe.lower().startswith(_MAME_NAMED_EXES):
-                program = os.path.normpath(str(launcher.folder / launcher.exe))
-                if os.path.isfile(program):
-                    return program
-    return main
+    rl = rl or RocketLauncherIndex(config)
+    if game:
+        emulator, other = rl.game_override(system_name, game)
+        reads = other.strip() or system_name
+        emulator = emulator.strip() or (rl.default_emulator(reads) if other.strip() else "")
+        if emulator:
+            program = _mame_launcher_program(rl, emulator, reads)
+            if program:
+                return program
+    return _mame_launcher_program(rl, rl.default_emulator(system_name), system_name) or main
+
+
+def mame_game_programs(config: Config, system_name: str, rl=None) -> dict[str, str]:
+    """Games of *system_name* that ``Games.ini`` runs on another MAME-family
+    build than the wheel's: game name -> program."""
+    if not _uses_rl_mame_builds(config, system_name):
+        return {}
+    from .ledblinky_profiles import RocketLauncherIndex
+
+    rl = rl or RocketLauncherIndex(config)
+    wheel = _resolved_mame_path(mame_program_for(config, system_name, rl))
+    out: dict[str, str] = {}
+    for game in rl.game_overrides(system_name):
+        program = mame_program_for(config, system_name, rl, game)
+        if program and _resolved_mame_path(program) != wheel:
+            out[game] = program
+    return out
 
 
 def mame_programs(config: Config) -> list[str]:
     """Every MAME-family program a wheel runs on: ``mame_executable`` first,
-    then each other program a wheel's default emulator uses (MAME ROM-named
-    wheels only, as :func:`spindoctor.ledblinky_library.uses_mame_rom_names`)."""
+    then each other program a wheel's default emulator uses, then the builds
+    single games run on (``Games.ini`` ``Emulator=``)."""
     out = [config.mame_executable] if config.mame_executable else []
     if not (config.rocketlauncher_dir and Path(config.rocketlauncher_dir).is_dir() and config.hyperspin_dir):
         return out
@@ -355,18 +422,38 @@ def mame_programs(config: Config) -> list[str]:
         if program and _resolved_mame_path(program) not in seen:
             seen.add(_resolved_mame_path(program))
             out.append(program)
+    for wheel in wheels:
+        for program in sorted(set(mame_game_programs(config, wheel, rl).values())):
+            if _resolved_mame_path(program) not in seen:
+                seen.add(_resolved_mame_path(program))
+                out.append(program)
     return out
 
 
+_LISTXML_BUILD_RE = re.compile(rb"<\w+ build=\"([^\"]*)\"")
+
+
+def _cached_listxml_build(program: str) -> bytes:
+    """The ``build="…"`` its cached ``-listxml`` names (after MAME's DTD,
+    in the first few KB), or b"" without a cache."""
+    try:
+        with open(listxml_cache_path(program), "rb") as fh:
+            match = _LISTXML_BUILD_RE.search(fh.read(65536))
+    except OSError:
+        return b""
+    return match.group(1) if match else b""
+
+
 def _program_identity(program: str):
-    """Copies of one MAME build in several emulator folders (same name, size
-    and date) are parsed once."""
+    """Copies of one MAME build in several emulator folders (same name, size,
+    date and cached build) are parsed once. The build its cached list names
+    keeps two builds apart that happen to share the rest."""
     resolved = _resolved_mame_path(program)
     try:
         st = os.stat(resolved)
     except OSError:
         return (resolved, None)
-    return (os.path.basename(resolved), st.st_size, st.st_mtime_ns)
+    return (os.path.basename(resolved), st.st_size, st.st_mtime_ns, _cached_listxml_build(program))
 
 
 def load_listxml_for_program(
@@ -399,9 +486,9 @@ def load_listxml_for_program(
             return {}
         info = parse_listxml(xml_bytes, warnings=warnings)
         # Failures and empty dumps aren't kept, so the next call retries
-        # and reports them again.
+        # and reports them again. Keyed by the build just written.
         if info:
-            _listxml_memo[key] = info
+            _listxml_memo[_program_identity(program)] = info
         return info
 
 
@@ -413,11 +500,29 @@ def load_listxml_for_system(
 ) -> dict[str, ControlInfo]:
     """MAME's data for the games of *system_name*: the ``-listxml`` of the
     program that wheel runs on (:func:`mame_program_for`), else of
-    ``mame_executable``. Returns an empty dict (silently) if MAME is not
-    configured. Callers must not modify the returned dict.
+    ``mame_executable``. A game ``Games.ini`` runs on another build gets
+    that build's entry (and its parent's, if the wheel's build lacks it).
+    Returns an empty dict (silently) if MAME is not configured. Callers must
+    not modify the returned dict.
     """
-    return load_listxml_for_program(config, mame_program_for(config, system_name),
+    from .ledblinky_profiles import RocketLauncherIndex
+
+    rl = RocketLauncherIndex(config) if _uses_rl_mame_builds(config, system_name) else None
+    base = load_listxml_for_program(config, mame_program_for(config, system_name, rl),
                                     system_name, warnings=warnings)
+    per_game = mame_game_programs(config, system_name, rl) if rl is not None else {}
+    if not per_game:
+        return base
+    merged = dict(base)
+    for game, program in per_game.items():
+        other = load_listxml_for_program(config, program, system_name, warnings=warnings)
+        info = other.get(game) or other.get(game.lower())
+        if info is None:
+            continue
+        merged[info.rom_name] = info
+        if info.cloneof and info.cloneof not in merged and info.cloneof in other:
+            merged[info.cloneof] = other[info.cloneof]
+    return merged
 
 
 def load_listxml_all(

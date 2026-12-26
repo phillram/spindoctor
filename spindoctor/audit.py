@@ -690,11 +690,18 @@ def audit_system(
     # (HBMAME, MAME 0.237 for handhelds): each checked against its own build.
     if program and (_is_mame_system(system_name) or program != config.mame_executable):
         try:
-            from .ledblinky import load_listxml_for_program
-            info_map = load_listxml_for_program(config, program, system_name)
+            from .ledblinky import load_listxml_for_system
+            # The wheel's build, and each game Games.ini runs on another one.
+            info_map = load_listxml_for_system(config, system_name)
             listxml_lookup = {
                 name: info.has_input for name, info in info_map.items()
             }
+            # A game the MAME module starts under another name (MameRomName:
+            # the 4-player ...xbox hacks) has that ROM's controls.
+            from .ledblinky_library import mame_rom_names
+            for alias, real in mame_rom_names(config).items():
+                if alias not in listxml_lookup and real in listxml_lookup:
+                    listxml_lookup[alias] = listxml_lookup[real]
         except Exception as exc:  # noqa: BLE001 — surface via result
             # Capture the failure so callers can report it; without
             # this, every ROM gets a misleading "no control data" tag.
@@ -752,7 +759,7 @@ def audit_system(
 
         controls_state: Optional[bool] = None
         if listxml_lookup:
-            controls_state = listxml_lookup.get(name)
+            controls_state = listxml_lookup.get(name, listxml_lookup.get(low))
 
         entry = GameAuditEntry(
             rom_name=name,
