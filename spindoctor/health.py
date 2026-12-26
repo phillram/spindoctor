@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import threading
 import xml.etree.ElementTree as ET
@@ -20,7 +21,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Callable, Optional
 
-from .config import Config, get_systems
+from .config import Config, get_rom_extensions, get_systems
 from .database import find_database, load_database
 # The RocketLauncher Rom_Path lookup behind check_rom_paths, shared with `audit`.
 from .rl_rom_paths import _RomLookup, _RomPick, _RomSource, _raw_game_names, _resolve_rom_path, _wheel_games
@@ -3016,7 +3017,12 @@ def check_games_ini_sections(config: Config) -> Check:
 _SUBFOLDER_HINT_MAX = 50
 
 
-def _wheel_rom_paths(system: str, look: _RomLookup, databases_dir: Path) -> Check:
+def _wheel_rom_paths(
+    system: str,
+    look: _RomLookup,
+    databases_dir: Path,
+    fix_types: Optional[Callable[[_RomSource, list[str]], str]] = None,
+) -> Check:
     """One wheel's node for :func:`check_rom_paths`."""
     node = Check(name=system, status=Status.OK)
     own = look.source(system)
@@ -3098,7 +3104,7 @@ def _wheel_rom_paths(system: str, look: _RomLookup, databases_dir: Path) -> Chec
                 for row in rom_path_rows:
                     row.status = Status.FAIL
             if missing:
-                row = _missing_games_check(missing, checked, own, games, look)
+                row = _missing_games_check(missing, checked, own, games, look, fix_types)
                 node.children.append(row)
                 game_rows.append((row, len(missing)))
             # RL gives up on these before looking for any file.
@@ -3181,12 +3187,101 @@ def _wheel_rom_paths(system: str, look: _RomLookup, databases_dir: Path) -> Chec
     return node
 
 
+_EXT_WHERE_RE = re.compile(r"^\[(?P<section>[^\]]+)\] in (?P<file>.+)$")
+
+
+def _known_types(system: str) -> set[str]:
+    """File types SpinDoctor knows for *system* (its list, or ES-DE's), without dots."""
+    return {e.lstrip(".").lower() for e in get_rom_extensions(system)}
+
+
+def _rom_extension_fixer(config: Config, look: _RomLookup, fixes_applied: list[str]):
+    """For ``doctor --apply``: a function that appends file types to the
+    ``Rom_Extension`` RocketLauncher reads for a group of games, and returns
+    what it did ("" when it did nothing).
+
+    Only types SpinDoctor knows for the system are added, at the end of the
+    list, in the very ``[<emulator>]`` section RL reads them from, so every
+    game that launches today keeps the file it launches. In
+    ``Global Emulators.ini`` a type is added only when it is known for every
+    system reading that section; otherwise it is left for the user. The file
+    is backed up first (``backup_before_modify``) and keeps its encoding, BOM
+    and line endings.
+    """
+    def readers(where: str) -> list[str]:
+        out = []
+        for folder in sorted(p for p in look.settings_dir.iterdir() if p.is_dir()):
+            src = look.source(folder.name)
+            if src is not None and src.ext_where == where:
+                out.append(folder.name)
+        return out
+
+    def fix(src: _RomSource, types: list[str]) -> str:
+        match = _EXT_WHERE_RE.match(src.ext_where or "")
+        if match is None:
+            return ""
+        ini, section = Path(match.group("file")), match.group("section")
+        systems = [src.system]
+        if os.path.normcase(str(ini)) == os.path.normcase(str(look.global_emus_ini)):
+            systems = readers(src.ext_where) or systems
+        addable = [t for t in types if all(t in _known_types(s) for s in systems)]
+        if not addable:
+            return ""
+        try:
+            backup = _append_rom_extensions(ini, section, addable, config)
+        except (OSError, ValueError):
+            return ""
+        what = f"added {'|'.join(addable)} to Rom_Extension in {src.ext_where}"
+        fixes_applied.append(what + (f" (backup: {backup})" if backup else ""))
+        left = [t for t in types if t not in addable]
+        return what[:1].upper() + what[1:] + (
+            f"; {'|'.join(left)} not added: not a known type for every system using [{section}]"
+            if left else "")
+    return fix
+
+
+def _append_rom_extensions(ini: Path, section: str, types: list[str], config: Config) -> Optional[Path]:
+    """Append *types* to ``Rom_Extension`` in ``[section]`` of *ini*, changing
+    nothing else. Raises ValueError when that key isn't there (RL wouldn't be
+    reading it from here). Returns the backup, if one was made."""
+    from datetime import datetime
+
+    from ._text import read_windows_text_with_encoding, write_windows_text
+    from ._utils import unique_path
+
+    text, _enc = read_windows_text_with_encoding(ini)
+    head = re.compile(rf"^[ \t]*\[{re.escape(section)}\][ \t]*\r?$", re.IGNORECASE | re.MULTILINE).search(text)
+    if head is None:
+        raise ValueError(f"no [{section}] in {ini}")
+    nxt = re.compile(r"^[ \t]*\[", re.MULTILINE).search(text, head.end())
+    end = nxt.start() if nxt else len(text)
+    key = re.compile(r"^([ \t]*Rom_Extension[ \t]*=[ \t]*)([^\r\n]*?)([ \t]*)\r?$",
+                     re.IGNORECASE | re.MULTILINE).search(text, head.end(), end)
+    if key is None:
+        raise ValueError(f"no Rom_Extension in [{section}] of {ini}")
+    have = [t.strip() for t in key.group(2).split("|") if t.strip()]
+    new = [t for t in types if t.lower() not in {h.lower() for h in have}]
+    if not new:
+        return None
+    value = "|".join(have + new)
+    backup = None
+    if getattr(config, "backup_before_modify", True):
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        folder = Path(config.backup_dir) / "RocketLauncher" / ini.parent.name if config.backup_dir else ini.parent
+        folder.mkdir(parents=True, exist_ok=True)
+        backup = unique_path(folder / f"{ini.name}.{stamp}.bak")
+        shutil.copy2(ini, backup)
+    write_windows_text(ini, text[:key.start(2)] + value + text[key.end(2):])
+    return backup
+
+
 def _missing_games_check(
     missing: list[tuple[str, _RomSource]],
     checked: int,
     own: _RomSource,
     games: list[str],
     look: _RomLookup,
+    fix_types: Optional[Callable[[_RomSource, list[str]], str]] = None,
 ) -> Check:
     """The "Games" row (WARN; the caller makes it FAIL when every game of the
     wheel is missing): how many games RL can't find, plus the likely fix."""
@@ -3245,12 +3340,13 @@ def _missing_games_check(
         counted = sorted(other_types.items(), key=lambda kv: (-len(kv[1]), kv[0]))
         ext, found = counted[0]
         many = len(found) != 1
-        hints.append(
+        types = [e for e, _f in counted]
+        done = fix_types(ext_src, types) if fix_types is not None else ""
+        hints.append(done or (
             f"{len(found)} of the games {'are' if many else 'is'} there as .{ext} "
             f"(e.g. {found[0]}.{ext}), which Rom_Extension doesn't list: add "
-            f"{'|'.join(e for e, _f in counted)} to Rom_Extension in "
-            f"{ext_src.ext_where or own.ini}"
-        )
+            f"{'|'.join(types)} to Rom_Extension in {ext_src.ext_where or own.ini}"
+        ))
 
     # Placeholder hint: MAME alternate names (MameRomName in the MAME module
     # INI) need an empty <name>.txt in the ROM folder for RL to find them.
@@ -3288,7 +3384,9 @@ def _missing_games_check(
     )
 
 
-def check_rom_paths(config: Config) -> Check:
+def check_rom_paths(
+    config: Config, fix: bool = False, fixes_applied: Optional[list[str]] = None,
+) -> Check:
     """Verify RocketLauncher can find every wheel's games in its ``Rom_Path``.
 
     ``check_wheel_wiring`` confirms a wheel has an emulator, but not that RL
@@ -3338,10 +3436,12 @@ def check_rom_paths(config: Config) -> Check:
         return Check(name="ROM paths", status=Status.INFO, detail="no wheels on the Main Menu")
 
     look = _RomLookup(Path(config.rocketlauncher_dir))
+    fix_types = (_rom_extension_fixer(config, look, fixes_applied if fixes_applied is not None else [])
+                 if fix else None)
     hidden = _hidden_main_menu_wheels(mm_path)
     parent = Check(name="ROM paths", status=Status.OK)
     for system in wheels:
-        node = _wheel_rom_paths(system, look, config.databases_dir)
+        node = _wheel_rom_paths(system, look, config.databases_dir, fix_types)
         if system in hidden:
             node.name = f"{system} (hidden on the Main Menu)"
             _cap_at_info(node)
@@ -9566,7 +9666,7 @@ def run_health_checks(config: Config, fix: bool = False,
     _safe("PC game programs", lambda: check_pc_game_programs(config))
     _safe("Emulator programs", lambda: check_emulator_programs(config))
     _safe("Game names read as 0", lambda: check_zero_game_names(config))
-    _safe("ROM paths", lambda: check_rom_paths(config))
+    _safe("ROM paths", lambda: check_rom_paths(config, fix, report.fixes_applied))
     _safe("HyperSpin ROMs only", lambda: check_hyperspin_roms_only(config))
     _safe("Video redirects", lambda: check_video_redirects(config))
     _safe("Spaces in game names", lambda: check_game_name_spaces(config))
