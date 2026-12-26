@@ -142,21 +142,27 @@ def test_a_restored_folder_brings_back_its_contents_in_the_snapshot(tmp_path):
     assert snap == snapshot(tmp_path)
 
 
-def test_the_cached_listxml_follows_the_cabinet_copy(tmp_path):
+def test_each_cached_listxml_follows_the_cabinet_copy(tmp_path):
     import json
     import os
 
     from spindoctor.ledblinky import listxml_cache_path
+    from tests.harness.real_cabinet import _listxml_note
 
-    home = tmp_path / "home"
+    template_home = tmp_path / "template-home"
+    template_home.mkdir()
+    _listxml_note(template_home).write_text(json.dumps({
+        "mame64-00000000.xml": "Arcade/Emulators/MAME/mame64.exe",
+        "hbmame64-11111111.xml": "Arcade/Emulators/HBMAME/hbmame64.exe"}))
+    home = tmp_path / "slot01" / "home"
     cache = home / ".spindoctor" / "mame_listxml_cache"
     cache.mkdir(parents=True)
-    exe = str(tmp_path / "slot01" / "Arcade" / "Emulators" / "MAME" / "mame64.exe")
-    (home / ".spindoctor" / "config.json").write_text(json.dumps({"mame_executable": exe}))
-    old = cache / "mame64-00000000.xml"
-    old.write_text("<mame/>")
-    os.utime(old, (1_000_000, 2_000_000))
-    rename_listxml_cache(home)
-    want = cache / listxml_cache_path(exe).name
-    assert [p.name for p in cache.iterdir()] == [want.name]
-    assert want.stat().st_mtime == 2_000_000  # still newer than MAME, so still fresh
+    for name in ("mame64-00000000.xml", "hbmame64-11111111.xml"):
+        (cache / name).write_text("<mame/>")
+        os.utime(cache / name, (1_000_000, 2_000_000))
+    root = tmp_path / "slot01" / "Cabinet"
+    rename_listxml_cache(home, template_home, root)
+    want = {listxml_cache_path(str(root / "Arcade/Emulators/MAME/mame64.exe")).name,
+            listxml_cache_path(str(root / "Arcade/Emulators/HBMAME/hbmame64.exe")).name}
+    assert {p.name for p in cache.iterdir()} == want
+    assert all(p.stat().st_mtime == 2_000_000 for p in cache.iterdir())  # still newer than MAME

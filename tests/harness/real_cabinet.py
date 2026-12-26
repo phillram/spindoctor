@@ -20,7 +20,7 @@ import shutil
 import tempfile
 import threading
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Dict, List, Optional, Tuple
 
 from .cabinet import _png
@@ -212,49 +212,93 @@ def write_config(cab: RealCabinet) -> None:
     seed_home(config)
 
 
+_LISTXML_NOTE = ".listxml-programs.json"
+
+
+def _listxml_note(home: Path) -> Path:
+    """Beside the home folder (never inside it, where SpinDoctor would see it):
+    which program each cached -listxml belongs to, relative to the cabinet."""
+    return home.parent / (home.name + _LISTXML_NOTE)
+
+
 def seed_home(config) -> None:
-    """The cabinet's favorites, and MAME's -listxml as SpinDoctor caches it after one run.
+    """The cabinet's favorites, and each wheel's MAME build's -listxml as
+    SpinDoctor caches it after one run.
 
     SpinDoctor never gets to run MAME here (stand-in programs), so without the
-    cache every MAME check would see no game data, which the cabinet never does.
+    caches every MAME check would see no game data, which the cabinet never
+    does. Each MAME-family program a wheel runs on (``mame_programs``) gets
+    the dump the export made for it; copies of one build share one file
+    (hard links), as a 200 MB dump per emulator folder would fill the disk.
     """
     from spindoctor import config as config_mod
-    from spindoctor.ledblinky import listxml_cache_path
+    from spindoctor.ledblinky import listxml_cache_path, mame_programs
 
     src = checkout()
     home = Path(config_mod.CONFIG_DIR)
+    home.mkdir(parents=True, exist_ok=True)
     fav = src / "home" / "favorites.json"
     if fav.is_file():
-        home.mkdir(parents=True, exist_ok=True)
         shutil.copy2(fav, home / "favorites.json")
-    dump = src / "mame" / "MAME-listxml.xml.xz"
-    if config.mame_executable and dump.is_file():
-        import lzma
-
-        target = home / "mame_listxml_cache" / listxml_cache_path(config.mame_executable).name
+    versions = src / "mame" / "mame-versions.json"
+    if not config.hyperspin_dir or not versions.is_file():
+        return
+    arcade = Path(config.hyperspin_dir)
+    owner = {}  # the cabinet's program path (normcase) -> its dump
+    for entry in json.loads(versions.read_text(encoding="utf-8")):
+        for program in entry.get("used_by", []):
+            rel = PureWindowsPath(program).relative_to("D:\\Arcade") if program.lower().startswith("d:\\arcade\\") else None
+            if rel is not None:
+                owner[os.path.normcase(str(arcade.joinpath(*rel.parts)))] = src / "mame" / (entry["file"] + ".xz")
+    cache_dir = home / "mame_listxml_cache"
+    written = {}  # dump -> first cache file made from it
+    note = {}
+    for program in mame_programs(config):
+        dump = owner.get(os.path.normcase(os.path.normpath(program)))
+        if dump is None or not dump.is_file():
+            continue
+        target = cache_dir / listxml_cache_path(program).name
         target.parent.mkdir(parents=True, exist_ok=True)
-        with lzma.open(dump, "rb") as fh_in, open(target, "wb") as fh_out:
-            shutil.copyfileobj(fh_in, fh_out, 1 << 20)
+        if dump in written:
+            os.link(written[dump], target)
+        else:
+            import lzma
+
+            with lzma.open(dump, "rb") as fh_in, open(target, "wb") as fh_out:
+                shutil.copyfileobj(fh_in, fh_out, 1 << 20)
+            written[dump] = target
+        note[target.name] = os.path.relpath(program, arcade.parent).replace("\\", "/")
+    _listxml_note(home.parent).write_text(json.dumps(note, indent=1), encoding="utf-8")
 
 
-def rename_listxml_cache(home: Path) -> None:
-    """After a copy moves the cabinet, give the cached -listxml the name SpinDoctor
-    looks for: the name depends on the MAME program's full path."""
+def rename_listxml_cache(home: Path, template_home: Path, root: Path) -> None:
+    """After a copy moves the cabinet to *root*, give each cached -listxml the
+    name SpinDoctor looks for: the name follows the MAME program's full path."""
     from spindoctor.ledblinky import listxml_cache_path
 
-    cfg_file = home / ".spindoctor" / "config.json"
+    note = _listxml_note(template_home)
     cache = home / ".spindoctor" / "mame_listxml_cache"
-    if not cfg_file.is_file() or not cache.is_dir():
+    if not note.is_file() or not cache.is_dir():
         return
-    exe = json.loads(cfg_file.read_text(encoding="utf-8")).get("mame_executable") or ""
-    dumps = sorted(cache.glob("*.xml"))
-    if not exe or len(dumps) != 1:
-        return
-    want = cache / listxml_cache_path(exe).name
-    if dumps[0] != want:
-        stamp = dumps[0].stat()
-        dumps[0].rename(want)
-        os.utime(want, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    for old_name, rel in json.loads(note.read_text(encoding="utf-8")).items():
+        old = cache / old_name
+        want = cache / listxml_cache_path(str(root / rel)).name
+        if old.is_file() and old != want:
+            stamp = old.stat()
+            old.rename(want)
+            os.utime(want, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+
+
+def _copy_or_link(src: str, dst: str) -> str:
+    """``copytree`` copy function: cached -listxml dumps (hundreds of MB, only
+    ever replaced whole, never edited) are hard-linked; the rest is copied."""
+    if os.path.basename(os.path.dirname(src)) == "mame_listxml_cache":
+        try:
+            os.link(src, dst)
+            return dst
+        except OSError:
+            pass
+    return shutil.copy2(src, dst)
 
 
 def config_for(cab: RealCabinet):
@@ -391,7 +435,8 @@ class RevertingSandbox(Sandbox):
         root = work / self.template_root.name
         home = work / "home"
         shutil.copytree(self.template_root, root)
-        shutil.copytree(self.template_home, home, ignore=shutil.ignore_patterns(self.template_root.name))
+        shutil.copytree(self.template_home, home, ignore=shutil.ignore_patterns(self.template_root.name),
+                        copy_function=_copy_or_link)
         listing = _relocated_list(self.template_root)
         if listing.is_file():
             paths = [root / r for r in listing.read_text(encoding="utf-8").splitlines() if r.strip()]
@@ -405,7 +450,7 @@ class RevertingSandbox(Sandbox):
         for path in paths + list(home.rglob("*.json")):
             if path.is_file():
                 self._relocate_one(path, slot)
-        rename_listxml_cache(home)
+        rename_listxml_cache(home, self.template_home, root)
         slot["snap"] = {area: snapshot(slot[area]) for area in self._areas(slot)}
         return slot
 
