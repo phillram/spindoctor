@@ -162,6 +162,20 @@ def test_games_in_roms_subfolder_names_it_in_the_fix(tmp_path):
     assert "separate several folders with |" in row.fix
 
 
+def test_games_there_as_an_unlisted_type_name_the_types_to_add(tmp_path):
+    """The files are in Rom_Path, but as types Rom_Extension doesn't list."""
+    games = ["Akumajou Dracula", "Cho Ren Sha 68k", "Gradius"]
+    cfg, rl = _cabinet(tmp_path, {"Sharp x68000": games})
+    folder = tmp_path / "Games" / "Sharp x68000"
+    _touch(folder, "Akumajou Dracula.dim", "Cho Ren Sha 68k.dim", "Gradius.hdm")
+    ini = _emulators_ini(rl, "Sharp x68000", folder, emulator="XM6", rom_ext="zip")
+
+    row = _rows(_wheel(cfg, "Sharp x68000"), "Games")[0]
+    assert row.detail.startswith("3/3 games not found in Rom_Path")
+    assert ("2 of the games are there as .dim (e.g. Akumajou Dracula.dim), which Rom_Extension "
+            f"doesn't list: add dim|hdm to Rom_Extension in [XM6] in {ini}") in row.fix
+
+
 def test_multi_path_rom_path_searches_every_folder(tmp_path):
     games = ["Ape Escape (USA)", "Final Fantasy VII (USA) (Disc 1)"]
     cfg, rl = _cabinet(tmp_path, {"Sony Playstation": games})

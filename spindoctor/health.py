@@ -3224,6 +3224,34 @@ def _missing_games_check(
             f"in {own.ini} (separate several folders with |)"
         )
 
+    # Extension hint: the game's file is in a Rom_Path folder, but as a type
+    # Rom_Extension doesn't list (Pinball tables as .fp, X68000 disks as .dim).
+    missing_low = {n.lower(): src for n, src in missing}
+    other_types: dict[str, list[str]] = {}
+    ext_src: Optional[_RomSource] = None
+    for _el, folder in own.folders:
+        lst = look.listing(folder) if folder is not None else None
+        if lst is None:
+            continue
+        for low, real in lst[0].items():
+            stem, dot, ext = low.rpartition(".")
+            src = missing_low.get(stem) if dot else None
+            if src is not None and ext and ext not in src.exts:
+                other_types.setdefault(ext, [])
+                if real[:len(stem)] not in other_types[ext]:
+                    other_types[ext].append(real[:len(stem)])
+                ext_src = ext_src or src
+    if other_types and ext_src is not None:
+        counted = sorted(other_types.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+        ext, found = counted[0]
+        many = len(found) != 1
+        hints.append(
+            f"{len(found)} of the games {'are' if many else 'is'} there as .{ext} "
+            f"(e.g. {found[0]}.{ext}), which Rom_Extension doesn't list: add "
+            f"{'|'.join(e for e, _f in counted)} to Rom_Extension in "
+            f"{ext_src.ext_where or own.ini}"
+        )
+
     # Placeholder hint: MAME alternate names (MameRomName in the MAME module
     # INI) need an empty <name>.txt in the ROM folder for RL to find them.
     mame = look.mame_rom_names()
