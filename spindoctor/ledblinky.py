@@ -65,10 +65,10 @@ _CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
 LISTXML_CACHE_DIR = CONFIG_DIR / "mame_listxml_cache"
 
-# Parsed -listxml for the most recently loaded MAME binary, keyed by
-# (resolved exe path, exe mtime), so one ``audit --all`` parses the dump once
-# instead of once per MAME-ish system. One entry only: a full parse is tens
-# of MB. The lock keeps two threads from running MAME for the same dump.
+# Parsed -listxml per MAME build (name, size and date of the program), so one
+# ``audit --all`` parses each dump once instead of once per MAME-ish system,
+# and copies of one build in several emulator folders share it. The lock keeps
+# two threads from running MAME for the same dump.
 _listxml_memo: dict = {}
 _listxml_lock = threading.Lock()
 
@@ -310,39 +310,86 @@ def parse_listxml(
     return out
 
 
-def load_listxml_for_system(
+def mame_program_for(config: Config, system_name: str, rl=None) -> str:
+    """The MAME-family program *system_name*'s games run on.
+
+    A wheel whose RocketLauncher default emulator is a MAME, HBMAME or Zinc
+    program (``MAME (237)\\mame64.exe``, ``HBMAME\\hbmame64.exe``) gets that
+    program; anything else, or no RocketLauncher, gets ``mame_executable``.
+    Each build knows its own games, so checking an HBMAME wheel against
+    MAME's list would miss them. *rl* is a shared
+    :class:`~spindoctor.ledblinky_profiles.RocketLauncherIndex`.
+    """
+    main = config.mame_executable or ""
+    if system_name and config.rocketlauncher_dir and Path(config.rocketlauncher_dir).is_dir():
+        from .ledblinky_library import _MAME_NAMED_EXES
+        from .ledblinky_profiles import MESS_DRIVERS, MESS_PER_GAME_DRIVER, RocketLauncherIndex
+
+        if system_name not in MESS_DRIVERS and system_name not in MESS_PER_GAME_DRIVER:
+            rl = rl or RocketLauncherIndex(config)
+            launcher = rl.launcher(rl.default_emulator(system_name), system_name)
+            if launcher and launcher.folder is not None and launcher.exe.lower().startswith(_MAME_NAMED_EXES):
+                program = os.path.normpath(str(launcher.folder / launcher.exe))
+                if os.path.isfile(program):
+                    return program
+    return main
+
+
+def mame_programs(config: Config) -> list[str]:
+    """Every MAME-family program a wheel runs on: ``mame_executable`` first,
+    then each other program a wheel's default emulator uses (MAME ROM-named
+    wheels only, as :func:`spindoctor.ledblinky_library.uses_mame_rom_names`)."""
+    out = [config.mame_executable] if config.mame_executable else []
+    if not (config.rocketlauncher_dir and Path(config.rocketlauncher_dir).is_dir() and config.hyperspin_dir):
+        return out
+    from .ledblinky_profiles import RocketLauncherIndex
+
+    rl = RocketLauncherIndex(config)
+    try:
+        wheels = sorted(p.name for p in config.databases_dir.iterdir() if p.is_dir())
+    except OSError:
+        return out
+    seen = {_resolved_mame_path(p) for p in out}
+    for wheel in wheels:
+        program = mame_program_for(config, wheel, rl)
+        if program and _resolved_mame_path(program) not in seen:
+            seen.add(_resolved_mame_path(program))
+            out.append(program)
+    return out
+
+
+def _program_identity(program: str):
+    """Copies of one MAME build in several emulator folders (same name, size
+    and date) are parsed once."""
+    resolved = _resolved_mame_path(program)
+    try:
+        st = os.stat(resolved)
+    except OSError:
+        return (resolved, None)
+    return (os.path.basename(resolved), st.st_size, st.st_mtime_ns)
+
+
+def load_listxml_for_program(
     config: Config,
-    system_name: str,
+    program: str,
+    system_name: str = "MAME",
     *,
     warnings: "list[str] | None" = None,
 ) -> dict[str, ControlInfo]:
-    """Cached wrapper around ``run_mame_listxml`` + ``parse_listxml``.
-
-    The dump depends only on ``config.mame_executable``, so *system_name* is
-    used in messages only. Every system shares the cache file from
-    :func:`listxml_cache_path`, and the parsed result is kept in memory while
-    the binary's mtime is unchanged, so ``audit --all`` runs and parses
-    ``-listxml`` at most once. Callers must not modify the returned dict.
-
-    Returns an empty dict (silently) if MAME is not configured.
-    """
-    if not config.mame_executable:
+    """``-listxml`` of *program*, parsed: from the cache (one file per program,
+    see :func:`listxml_cache_path`) when it is newer than the program, else by
+    running it. *system_name* is for messages. Parsed results stay in memory
+    for the run, shared between copies of one build. Callers must not modify
+    the returned dict; ``{}`` when *program* is empty or fails."""
+    if not program:
         return {}
-    resolved = _resolved_mame_path(config.mame_executable)
-    try:
-        mtime = os.stat(resolved).st_mtime
-    except OSError:
-        mtime = None
-    key = (resolved, mtime)
+    key = _program_identity(program)
     with _listxml_lock:
         memo = _listxml_memo.get(key)
         if memo is not None:
             return memo
         try:
-            xml_bytes = run_mame_listxml(
-                config.mame_executable,
-                cache_path=listxml_cache_path(config.mame_executable),
-            )
+            xml_bytes = run_mame_listxml(program, cache_path=listxml_cache_path(program))
         except RuntimeError as exc:
             if warnings is not None:
                 warnings.append(
@@ -354,9 +401,41 @@ def load_listxml_for_system(
         # Failures and empty dumps aren't kept, so the next call retries
         # and reports them again.
         if info:
-            _listxml_memo.clear()
             _listxml_memo[key] = info
         return info
+
+
+def load_listxml_for_system(
+    config: Config,
+    system_name: str,
+    *,
+    warnings: "list[str] | None" = None,
+) -> dict[str, ControlInfo]:
+    """MAME's data for the games of *system_name*: the ``-listxml`` of the
+    program that wheel runs on (:func:`mame_program_for`), else of
+    ``mame_executable``. Returns an empty dict (silently) if MAME is not
+    configured. Callers must not modify the returned dict.
+    """
+    return load_listxml_for_program(config, mame_program_for(config, system_name),
+                                    system_name, warnings=warnings)
+
+
+def load_listxml_all(
+    config: Config,
+    *,
+    warnings: "list[str] | None" = None,
+) -> dict[str, ControlInfo]:
+    """MAME's data for every wheel: the ``-listxml`` of each program in
+    :func:`mame_programs`, merged. Where two builds both know a game,
+    ``mame_executable``'s entry wins, then the first wheel's program."""
+    programs = mame_programs(config)
+    if len(programs) <= 1:
+        return load_listxml_for_program(config, programs[0] if programs else "", warnings=warnings)
+    merged: dict[str, ControlInfo] = {}
+    for program in programs:
+        for name, info in load_listxml_for_program(config, program, warnings=warnings).items():
+            merged.setdefault(name, info)
+    return merged
 
 
 # ─── synthesis from -listxml ───────────────────────────────────────────────────
@@ -612,7 +691,7 @@ def generate_for_roms(
             )
 
     if listxml is None:
-        listxml = load_listxml_for_system(config, "MAME", warnings=result.warnings)
+        listxml = load_listxml_all(config, warnings=result.warnings)
 
     def synth_controls(rom: str, info: ControlInfo, nl: str) -> str:
         return _library.render_section(rom, synth_controls_section(info).lines, nl)
@@ -873,7 +952,7 @@ def inspect_rom(config: Config, rom_name: str) -> dict:
         )
 
     # MAME listxml
-    listxml = load_listxml_for_system(config, "MAME", warnings=result["warnings"])
+    listxml = load_listxml_all(config, warnings=result["warnings"])
     info = listxml.get(rom_name)
     if info:
         result["listxml"] = {
@@ -913,7 +992,7 @@ def audit_coverage(
     live_controls, live_colors = live if live is not None else _library.load_live_inis(config)
     lib = library if library is not None else _library.Library()
     if listxml is None:
-        listxml = load_listxml_for_system(config, "MAME")
+        listxml = load_listxml_all(config)
 
     rows: list[CoverageRow] = []
     for rom in rom_names:

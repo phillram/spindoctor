@@ -682,10 +682,16 @@ def audit_system(
 
     # Optional: load MAME -listxml input data when configured + system is arcade-ish.
     listxml_lookup: dict[str, bool] = {}
-    if check_mame_controls and config.mame_executable and _is_mame_system(system_name):
+    program = ""
+    if check_mame_controls:
+        from .ledblinky import mame_program_for
+        program = mame_program_for(config, system_name)
+    # MAME-named wheels, and wheels RocketLauncher runs on another MAME build
+    # (HBMAME, MAME 0.237 for handhelds): each checked against its own build.
+    if program and (_is_mame_system(system_name) or program != config.mame_executable):
         try:
-            from .ledblinky import load_listxml_for_system
-            info_map = load_listxml_for_system(config, system_name)
+            from .ledblinky import load_listxml_for_program
+            info_map = load_listxml_for_program(config, program, system_name)
             listxml_lookup = {
                 name: info.has_input for name, info in info_map.items()
             }

@@ -532,7 +532,7 @@ def test_prune_loads_parent_data_like_generate(cab, monkeypatch, cache_state):
 
 
 def test_prune_refuses_unavailable_mame_parent_data(cab, monkeypatch):
-    monkeypatch.setattr(ledblinky, "load_listxml_for_system", lambda *args: {})
+    monkeypatch.setattr(ledblinky, "load_listxml_all", lambda *args, **kwargs: {})
     with pytest.raises(ValueError, match="parent data is unavailable"):
         ll.prune_entries(cab.cfg, dry_run=False)
     assert cab.controls.read_bytes() == CONTROLS
@@ -693,3 +693,48 @@ def test_community_discovery_uses_numeric_oldest_and_checks_content(tmp_path):
     for counter, content in ((10, "P1NumButtons=10"), (2, "P1NumButtons=2"), (1, "unrelated")):
         (tmp_path / f"controls.ini.20260101_120000_{counter}.bak").write_bytes(content.encode())
     assert ll.find_community_controls(tmp_path).name.endswith("_2.bak")
+
+
+# ── each wheel's own MAME build ───────────────────────────────────────────────
+
+
+def _hbmame_wheel(cab):
+    """An HBMAME wheel launched by RocketLauncher's HBMAME emulator, whose
+    -listxml (cached) knows kof98ae, which MAME's doesn't."""
+    exe = cab.hs / "Emulators" / "HBMAME" / "hbmame64.exe"  # ..\Emulators from RocketLauncher
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ hbmame")
+    old = time.time() - 3600
+    os.utime(str(exe), (old, old))
+    ledblinky.listxml_cache_path(str(exe)).write_bytes(
+        ("<mame>" + _machine("kof98ae", buttons=4) + _machine("pacman", players=1, buttons=3) + "</mame>")
+        .encode("utf-8"))
+    settings = cab.hs / "RocketLauncher" / "Settings"
+    with open(settings / "Global Emulators.ini", "a", encoding="utf-8") as fh:
+        fh.write("[HBMAME]\nEmu_Path=..\\Emulators\\HBMAME\\hbmame64.exe\n")
+    _write(settings / "HBMAME" / "Emulators.ini", "[ROMS]\nDefault_Emulator=HBMAME\n")
+    _db(cab.hs, "HBMAME", [("kof98ae", "")])
+    return exe
+
+
+def test_a_wheel_on_another_mame_build_uses_that_builds_list(cab):
+    exe = _hbmame_wheel(cab)
+    assert Path(ledblinky.mame_program_for(cab.cfg, "HBMAME")) == exe
+    assert ledblinky.mame_program_for(cab.cfg, "MAME") == cab.cfg.mame_executable
+    # Consoles on RetroArch (or MESS) keep mame_executable.
+    assert ledblinky.mame_program_for(cab.cfg, "Nintendo Entertainment System") == cab.cfg.mame_executable
+    assert "kof98ae" in ledblinky.load_listxml_for_system(cab.cfg, "HBMAME")
+    assert "kof98ae" not in ledblinky.load_listxml_for_system(cab.cfg, "MAME")
+
+
+def test_every_wheels_build_is_merged_and_mames_entry_wins(cab):
+    _hbmame_wheel(cab)
+    merged = ledblinky.load_listxml_all(cab.cfg)
+    assert {"kof98ae", "pacman", "sf2ce"} <= set(merged)
+    assert merged["pacman"].num_buttons == 0  # MAME's pacman, not HBMAME's 3-button one
+
+
+def test_generate_lights_games_only_another_mame_build_knows(cab):
+    _hbmame_wheel(cab)
+    _run("generate", "--apply")
+    assert "kof98ae" in _names(cab.controls.read_bytes())

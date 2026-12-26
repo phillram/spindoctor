@@ -12002,9 +12002,11 @@ def _ledblinky_targets(config, system, all_roms, warnings=None):
     prune, and *scope* is None. *listxml* is MAME's data, loaded once for the
     caller to pass on.
     """
-    from .ledblinky import load_listxml_for_system
+    from .ledblinky import load_listxml_all, load_listxml_for_system
 
-    listxml = load_listxml_for_system(config, "MAME", warnings=warnings)
+    # One wheel: its own MAME build. Every wheel: each build's data, merged.
+    listxml = (load_listxml_for_system(config, system, warnings=warnings) if system
+               else load_listxml_all(config, warnings=warnings))
     if all_roms:
         from .audit import find_system_roms
         from .ledblinky_library import Library
