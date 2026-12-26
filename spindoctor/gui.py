@@ -10506,8 +10506,8 @@ class _SpinDoctorGUI:
             if not self.messagebox.askyesno(
                 "Confirm archive",
                 f"Archive {sum(len(g.retire) for g in filtered)} ROM "
-                f"file(s) across {len(filtered)} title(s) under "
-                f"<roms_dir>/{system}/_retired/?\n\n"
+                f"file(s) across {len(filtered)} title(s) into a _retired "
+                "folder beside each file?\n\n"
                 "Reversible: open the History tab → Browse manifests / undo "
                 "and pick the run you want to reverse.",
             ):
