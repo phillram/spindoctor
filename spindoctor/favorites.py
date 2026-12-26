@@ -30,14 +30,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
-from . import __app_name__, __version__
+from . import __app_name__, __version__, one_launch
 from .config import CONFIG_DIR, Config, load_config
 from .database import GameEntry, HyperspinDatabase, load_database
 from ._text import read_windows_text_with_encoding
 from ._utils import atomic_write_bytes, win_safe_folder
 from ._wheels import mark_synthetic, print_ledblinky_refresh, validate_target
 from .medialink import MirrorSourceIndex, LinkMode, apply_plan, plan_mirror, remove_target, _read_hs_video_dir, prune_mirrored_media
-from . import one_launch
 from .rocketlauncher import (
     ensure_rl_game_exe,
     generate_synthetic_system_ini,
@@ -709,8 +708,6 @@ def _write_synthetic_wheel(
             extra_window_titles=config.emulator_window_titles or None,
         )
         summary.system_ini_path = generate_synthetic_system_ini(target_system, rl_dir)
-        summary.media_errors.extend(
-            one_launch.update_wheel(target_system, pclauncher_entries, rl_dir))
         # Remove stale per-game INIs AFTER writing new ones.
         existing_ini_dir = rl_dir / "Modules" / "PCLauncher" / target_system
         if existing_ini_dir.exists():
@@ -725,6 +722,8 @@ def _write_synthetic_wheel(
                     except OSError as e:
                         summary.media_errors.append(f"cleanup {ini.name}: {e}")
         print(f"[{target_system}] PCLauncher INIs done.", flush=True)
+        summary.media_errors.extend(
+            one_launch.update_wheel(target_system, pclauncher_entries, rl_dir))
 
     # ── 4. HyperSpin system settings INI ────────────────────────────────────
     # HyperSpin requires Settings/<system>.ini to open a sub-wheel.  Without
