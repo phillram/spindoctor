@@ -193,6 +193,8 @@ def materialize(dest: Path) -> RealCabinet:
     (x / "record keys.txt").write_text("5\n1\n", encoding="utf-8")
     for sub in ("Output", "Backups", "Staging", "Temp"):
         (dest / sub).mkdir(exist_ok=True)
+    for folder in ("output", "audits", "backups"):  # where the cabinet's config puts them
+        (cab.edrive / "spindoctor" / folder).mkdir(parents=True, exist_ok=True)
     return cab
 
 
@@ -205,7 +207,54 @@ def write_config(cab: RealCabinet) -> None:
     """The cabinet's SpinDoctor config, pointed at *cab* (HOME must be re-homed)."""
     from spindoctor.config import save_config
 
-    save_config(config_for(cab))
+    config = config_for(cab)
+    save_config(config)
+    seed_home(config)
+
+
+def seed_home(config) -> None:
+    """The cabinet's favorites, and MAME's -listxml as SpinDoctor caches it after one run.
+
+    SpinDoctor never gets to run MAME here (stand-in programs), so without the
+    cache every MAME check would see no game data, which the cabinet never does.
+    """
+    from spindoctor import config as config_mod
+    from spindoctor.ledblinky import listxml_cache_path
+
+    src = checkout()
+    home = Path(config_mod.CONFIG_DIR)
+    fav = src / "home" / "favorites.json"
+    if fav.is_file():
+        home.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(fav, home / "favorites.json")
+    dump = src / "mame" / "MAME-listxml.xml.xz"
+    if config.mame_executable and dump.is_file():
+        import lzma
+
+        target = home / "mame_listxml_cache" / listxml_cache_path(config.mame_executable).name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with lzma.open(dump, "rb") as fh_in, open(target, "wb") as fh_out:
+            shutil.copyfileobj(fh_in, fh_out, 1 << 20)
+
+
+def rename_listxml_cache(home: Path) -> None:
+    """After a copy moves the cabinet, give the cached -listxml the name SpinDoctor
+    looks for: the name depends on the MAME program's full path."""
+    from spindoctor.ledblinky import listxml_cache_path
+
+    cfg_file = home / ".spindoctor" / "config.json"
+    cache = home / ".spindoctor" / "mame_listxml_cache"
+    if not cfg_file.is_file() or not cache.is_dir():
+        return
+    exe = json.loads(cfg_file.read_text(encoding="utf-8")).get("mame_executable") or ""
+    dumps = sorted(cache.glob("*.xml"))
+    if not exe or len(dumps) != 1:
+        return
+    want = cache / listxml_cache_path(exe).name
+    if dumps[0] != want:
+        stamp = dumps[0].stat()
+        dumps[0].rename(want)
+        os.utime(want, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
 
 
 def config_for(cab: RealCabinet):
@@ -221,13 +270,17 @@ def config_for(cab: RealCabinet):
         if isinstance(value, str):
             value = value.replace("<ARCADE>", str(cab.hyperspin)).replace("<E>", str(cab.edrive))
         values[key] = value
-    values.update(
-        output_dir=str(cab.root / "Output"), backup_dir=str(cab.root / "Backups"),
-        auto_audit_export_dir=str(cab.root / "Output" / "Audits"), atomic_tmp_dir=str(cab.root / "Temp"),
-        intro_randomizer_dir=str(cab.extras / "Intros"),
-        screenscraper_devid="", screenscraper_devpassword="",
-    )
-    return Config(**values)
+    # The cabinet's own config keeps output, backups and the atomic-write folder on
+    # E:, so writes to D: cross drives as they do there. Older checkouts had no
+    # such folders in their config: those get folders beside the copy.
+    fallback = dict(output_dir=str(cab.root / "Output"), backup_dir=str(cab.root / "Backups"),
+                    auto_audit_export_dir=str(cab.root / "Output" / "Audits"),
+                    atomic_tmp_dir=str(cab.root / "Temp"), intro_randomizer_dir=str(cab.extras / "Intros"))
+    for key, value in fallback.items():
+        values.setdefault(key, value)
+    values.update(screenscraper_devid="", screenscraper_devpassword="")
+    known = set(Config.__dataclass_fields__)
+    return Config(**{k: v for k, v in values.items() if k in known})
 
 
 # ── what a command changed ───────────────────────────────────────────────────
@@ -254,6 +307,28 @@ def snapshot(root: Path) -> Snapshot:
                 st = entry.stat(follow_symlinks=False)
                 out[rel] = (st.st_size, st.st_mtime_ns)
     return out
+
+
+def _refresh(snap: Snapshot, root: Path, rels: List[str]) -> None:
+    """Update *snap* for *rels* (and anything under them) after they were restored."""
+    folders = [rel for rel in rels if snap.get(rel, 0) is None or (root / rel).is_dir()]
+    if len(folders) > 50:  # cheaper to read everything once than to sweep per folder
+        snap.clear()
+        snap.update(snapshot(root))
+        return
+    for rel in rels:
+        path = root / rel
+        snap.pop(rel, None)
+        if rel in folders:
+            for key in [k for k in snap if k.startswith(rel + "/")]:
+                del snap[key]
+        if path.is_dir() and not path.is_symlink():
+            snap[rel] = None
+            for k, v in snapshot(path).items():
+                snap[rel + "/" + k] = v
+        elif path.exists():
+            st = path.stat()
+            snap[rel] = (st.st_size, st.st_mtime_ns)
 
 
 def changes_between(before: Snapshot, after: Snapshot) -> List[Tuple[str, str]]:
@@ -330,6 +405,7 @@ class RevertingSandbox(Sandbox):
         for path in paths + list(home.rglob("*.json")):
             if path.is_file():
                 self._relocate_one(path, slot)
+        rename_listxml_cache(home)
         slot["snap"] = {area: snapshot(slot[area]) for area in self._areas(slot)}
         return slot
 
@@ -455,7 +531,8 @@ class RevertingSandbox(Sandbox):
                 # Deepest first, so added folders go after their files.
                 for kind, rel in sorted(found, key=lambda c: -c[1].count("/")):
                     self._restore(slot, area, kind, rel)
-                slot["snap"][area] = snapshot(live)
+                # Only what was put back changed: re-read those, not the whole cabinet.
+                _refresh(slot["snap"][area], live, [rel for _kind, rel in found])
             run.changes = changes
             run.damaged = damaged
             # How to read this run's paths as template paths (lines, output).

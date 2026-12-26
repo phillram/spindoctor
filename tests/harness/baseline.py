@@ -261,7 +261,8 @@ def _point_config_at(folder: Path):
 
 # Where a preview (Apply changes off) may write: its own reports and SpinDoctor's
 # settings folder. Anything else it changes is a preview that isn't one.
-_PREVIEW_MAY_WRITE = ("Output/", "Staging/", "Temp/", "Backups/", "~/")
+# E/spindoctor/ is where the cabinet's own config keeps output, audits and backups.
+_PREVIEW_MAY_WRITE = ("Output/", "Staging/", "Temp/", "Backups/", "~/", "E/spindoctor/")
 
 
 def _summarise_changes(changes: List[str], limit: int = 40) -> List[str]:

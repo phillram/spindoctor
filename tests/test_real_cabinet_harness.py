@@ -110,3 +110,53 @@ def test_cabinet_paths_point_at_an_e_drive_elsewhere(tmp_path):
     out = _relocate_text(text, tmp_path / "Cabinet", tmp_path / "other" / "E")
     assert "Rom_Path={}\\Games\\NES".format(tmp_path / "other" / "E") in out
     assert "Path={}\\Emulators\\x.exe".format(tmp_path / "Cabinet" / "Arcade") in out
+
+
+# ── keeping the per-worker cabinet copy's snapshot current ──────────────────
+
+from tests.harness.real_cabinet import _refresh, rename_listxml_cache, snapshot  # noqa: E402
+
+
+def test_refreshing_restored_paths_matches_a_full_rescan(tmp_path):
+    (tmp_path / "Media" / "MAME").mkdir(parents=True)
+    (tmp_path / "Media" / "MAME" / "a.png").write_bytes(b"")
+    (tmp_path / "Settings.ini").write_text("x=1\n")
+    snap = snapshot(tmp_path)
+    # a command added a folder and a file, changed one file and deleted another; then
+    # the sandbox put everything back except the changed file's new date
+    (tmp_path / "New" / "Deep").mkdir(parents=True)
+    (tmp_path / "Settings.ini").write_text("x=22\n")
+    (tmp_path / "Media" / "MAME" / "a.png").unlink()
+    (tmp_path / "Media" / "MAME" / "a.png").write_bytes(b"")
+    import shutil
+    shutil.rmtree(tmp_path / "New")
+    _refresh(snap, tmp_path, ["New", "New/Deep", "Settings.ini", "Media/MAME/a.png"])
+    assert snap == snapshot(tmp_path)
+
+
+def test_a_restored_folder_brings_back_its_contents_in_the_snapshot(tmp_path):
+    (tmp_path / "Gone").mkdir()
+    (tmp_path / "Gone" / "f.txt").write_text("1")
+    snap = snapshot(tmp_path)
+    _refresh(snap, tmp_path, ["Gone"])
+    assert snap == snapshot(tmp_path)
+
+
+def test_the_cached_listxml_follows_the_cabinet_copy(tmp_path):
+    import json
+    import os
+
+    from spindoctor.ledblinky import listxml_cache_path
+
+    home = tmp_path / "home"
+    cache = home / ".spindoctor" / "mame_listxml_cache"
+    cache.mkdir(parents=True)
+    exe = str(tmp_path / "slot01" / "Arcade" / "Emulators" / "MAME" / "mame64.exe")
+    (home / ".spindoctor" / "config.json").write_text(json.dumps({"mame_executable": exe}))
+    old = cache / "mame64-00000000.xml"
+    old.write_text("<mame/>")
+    os.utime(old, (1_000_000, 2_000_000))
+    rename_listxml_cache(home)
+    want = cache / listxml_cache_path(exe).name
+    assert [p.name for p in cache.iterdir()] == [want.name]
+    assert want.stat().st_mtime == 2_000_000  # still newer than MAME, so still fresh
