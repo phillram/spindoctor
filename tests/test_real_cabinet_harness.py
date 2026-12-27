@@ -236,3 +236,39 @@ def test_putting_back_a_hardlinked_file_leaves_its_other_name_alone(tmp_path):
     RevertingSandbox._restore(fake, {"root": live}, "root", "modified", "Favorites/Doom.zip")
     assert (live / "Favorites" / "Doom.zip").read_bytes() == b"favorites theme"
     assert (live / "Doom" / "default.zip").read_bytes() == b"doom theme"
+
+
+def test_parts_split_every_button_and_preset_once():
+    from tests.harness.baseline import in_part, restrict
+
+    data = {
+        "buttons": {"Home / Doctor / Run": {"dry": {"commands": [{"run": "spindoctor doctor"}]}},
+                    "Home / Doctor / Run #2": {"dry": {"commands": [{"run": "spindoctor doctor --apply"}]}},
+                    "Wheels / Sort": {"apply": {"commands": [{"run": "spindoctor sort --apply"}]}}},
+        "presets": {"audit": {"run": "spindoctor audit"}, "media audit": {"run": "spindoctor media audit"},
+                    "curate --dry-run": {"run": "spindoctor curate --dry-run"}},
+        "preview_writes": {"Wheels / Sort": ["modified Arcade/x"]},
+        "damaged_files": {"spindoctor sort --apply": ["x"], "spindoctor audit": ["y"]},
+    }
+    parts = [restrict(data, (i, 3)) for i in range(3)]
+    for kind in ("buttons", "presets", "preview_writes", "damaged_files"):
+        seen = [k for p in parts for k in p[kind]]
+        assert sorted(seen) == sorted(data[kind]), kind
+    assert in_part("Home / Doctor / Run", (0, 3)) == in_part("Home / Doctor / Run #2", (0, 3))
+    assert restrict(data, None) is data
+
+
+@pytest.mark.parametrize("raw,part", [("", None), ("0/4", (0, 4)), ("3/4", (3, 4))])
+def test_part_comes_from_the_environment(monkeypatch, raw, part):
+    from tests.harness import baseline
+
+    monkeypatch.setenv(baseline.SHARD_ENV, raw)
+    assert baseline.shard_from_env() == part
+
+
+def test_a_part_out_of_range_is_refused(monkeypatch):
+    from tests.harness import baseline
+
+    monkeypatch.setenv(baseline.SHARD_ENV, "4/4")
+    with pytest.raises(ValueError):
+        baseline.shard_from_env()

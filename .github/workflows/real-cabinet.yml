@@ -3,8 +3,9 @@ name: Real cabinet (weekly)
 # Every button and Console preset, run against a stripped copy of the owner's
 # real cabinet (private repo phillram/spindoctor-cabinet, read with a read-only
 # deploy key). Pins what each command changes and fails on previews that write
-# to the cabinet. It takes hours, so it runs weekly and by hand ("Run workflow"
-# on any branch), never on pushes, pull requests or releases.
+# to the cabinet. It runs weekly and by hand ("Run workflow" on any branch),
+# never on pushes, pull requests or releases. The buttons and presets are split
+# into four parts (by a hash of their names), each on its own machine at once.
 #
 # A weekly run on main that fails opens an issue labeled real-cabinet (or
 # comments on the open one); a passing run closes it. The issue carries only a
@@ -24,9 +25,13 @@ concurrency:
 
 jobs:
   real-cabinet:
-    name: Real cabinet (Windows)
+    name: Real cabinet (Windows) part ${{ matrix.part }}/4
     runs-on: windows-2022
-    timeout-minutes: 330
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
@@ -108,6 +113,7 @@ jobs:
           # The workspace is on D:; ROM stand-ins go on C:, as the cabinet has Arcade on D: and ROMs on E:.
           SPINDOCTOR_CABINET_E_ROOT: C:\cabinet-e
           SPINDOCTOR_EXE_DIR: ${{ github.workspace }}\dist
+          SPINDOCTOR_CABINET_SHARD: ${{ matrix.part }}/4
         # The log is public: the tests name only the commands that differ, and
         # captured output is never shown.
         run: pytest -q tests/test_real_cabinet.py --durations=15 --show-capture=no

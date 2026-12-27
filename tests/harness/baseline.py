@@ -22,6 +22,7 @@ import re
 import shutil
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -283,12 +284,54 @@ def _summarise_changes(changes: List[str], limit: int = 40) -> List[str]:
     return ["{} ({} files)".format(k, n) for k, n in sorted(counts.items())]
 
 
-def collect(work: Optional[Path] = None, presets: bool = True, progress=None, real: bool = False) -> dict:
+SHARD_ENV = "SPINDOCTOR_CABINET_SHARD"
+Part = Optional[Tuple[int, int]]
+
+
+def shard_from_env() -> Part:
+    """``SPINDOCTOR_CABINET_SHARD=i/n``: run only part *i* of *n* (CI runs the
+    parts on separate machines at once); ``None`` for everything."""
+    raw = os.environ.get(SHARD_ENV, "").strip()
+    if not raw:
+        return None
+    i, n = (int(x) for x in raw.split("/"))
+    if not 0 <= i < n:
+        raise ValueError("{}={}: need 0 <= i < n".format(SHARD_ENV, raw))
+    return i, n
+
+
+def in_part(key: str, part: Part) -> bool:
+    """Whether the button or preset *key* is in *part*: by a hash of its name,
+    so each always lands in the same part. A button's repeats (``key #2``)
+    stay with it."""
+    if part is None:
+        return True
+    return zlib.crc32(re.sub(r" #\d+$", "", key).encode("utf-8")) % part[1] == part[0]
+
+
+def restrict(data: dict, part: Part) -> dict:
+    """*data* (a baseline) cut down to what *part* runs."""
+    if part is None:
+        return data
+    out = dict(data)
+    out["buttons"] = {k: v for k, v in data.get("buttons", {}).items() if in_part(k, part)}
+    out["presets"] = {k: v for k, v in data.get("presets", {}).items() if in_part(k, part)}
+    out["preview_writes"] = {k: v for k, v in data.get("preview_writes", {}).items() if in_part(k, part)}
+    runs = {cmd["run"] for states in out["buttons"].values() for entry in states.values()
+            for cmd in entry.get("commands", [])}
+    runs |= {entry["run"] for entry in out["presets"].values()}
+    out["damaged_files"] = {k: v for k, v in data.get("damaged_files", {}).items() if k in runs}
+    return out
+
+
+def collect(work: Optional[Path] = None, presets: bool = True, progress=None, real: bool = False,
+            part: Part = None) -> dict:
     """Press everything, run everything, return the normalised observation.
 
     With *real*, the cabinet is the owner's (``real_cabinet``), each command's
     file changes are recorded, and previews that change the cabinet are listed
-    under ``preview_writes``."""
+    under ``preview_writes``. With *part*, only that part's buttons and presets
+    run (:func:`in_part`); every button is still pressed to find them."""
     from spindoctor import config as config_mod
 
     from .gui_driver import GuiDriver
@@ -347,6 +390,7 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
                 arg = arg.replace(gui_path, template_path)
             return arg
 
+        presses = [(apply_on, press) for apply_on, press in presses if in_part(press.key, part)]
         for _apply, press in presses:
             for binary, args in press.commands:
                 args = [to_template(a) for a in args]
@@ -354,7 +398,8 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
                 if key not in index:
                     index[key] = len(to_run)
                     to_run.append(key)
-        preset_runs = preset_commands(template) if presets else []
+        preset_runs = [(text, argv) for text, argv in (preset_commands(template) if presets else [])
+                       if in_part(text, part)]
         for _text, argv in preset_runs:
             key = _preset_key(argv)
             if key not in index:
@@ -466,6 +511,8 @@ def main() -> None:  # python -m tests.harness.baseline [--write]
 
     t0 = time.monotonic()
     real = "--real" in sys.argv
+    if shard_from_env() is not None and "--write" in sys.argv:
+        raise SystemExit("unset {}: the baseline holds every button and preset".format(SHARD_ENV))
     data = collect(progress=None, real=real)
     data.pop("outputs", None)
     data["environment"] = environment_note()

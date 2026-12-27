@@ -27,6 +27,9 @@ After an intended change, regenerate the private baseline and review it::
     python -m tests.harness.baseline --real --write
     git -C %SPINDOCTOR_CABINET% diff baseline.json
 
+``SPINDOCTOR_CABINET_SHARD=i/n`` runs and checks only part *i* of *n*, so CI
+runs the parts on separate machines at once.
+
 GitHub's logs for this public repository are public, so there a failure names
 only the commands that differ, never the cabinet's files or output: run these
 tests locally against the private cabinet to see the details.
@@ -60,7 +63,7 @@ def observed():
         probe.destroy()
     except tk.TclError as exc:  # pragma: no cover - no display
         pytest.skip("no display for Tk: {}".format(exc))
-    return baseline.collect(real=True)
+    return baseline.collect(real=True, part=baseline.shard_from_env())
 
 
 @pytest.fixture(scope="module")
@@ -68,7 +71,9 @@ def pinned():
     path = real_cabinet.baseline_path()
     if path is None or not path.is_file():
         pytest.fail("the cabinet checkout has no baseline.json; run python -m tests.harness.baseline --real --write")
-    return json.loads(path.read_text(encoding="utf-8"))
+    from tests.harness import baseline
+
+    return baseline.restrict(json.loads(path.read_text(encoding="utf-8")), baseline.shard_from_env())
 
 
 _PUBLIC_LOG = bool(os.environ.get("GITHUB_ACTIONS"))
