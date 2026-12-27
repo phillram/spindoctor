@@ -1,4 +1,5 @@
 """Keep current reference pages, local links and screenshot coverage aligned."""
+import ast
 import importlib.util
 from pathlib import Path
 import re
@@ -115,7 +116,17 @@ def test_every_gui_page_has_one_current_screenshot():
         for i, page in enumerate(pages, 1)
     }
     folder = ROOT / "docs" / "screenshots"
-    assert {path.name for path in folder.glob("*.png")} == expected
+    # Boxes further down a page have images of their own: "<page image>-<box>.png".
+    source = (ROOT / "scripts" / "capture_gui_screenshots.py").read_text(encoding="utf-8")
+    listed = next(node.value for node in ast.parse(source).body
+                  if isinstance(node, ast.Assign) and node.targets[0].id == "SECTIONS")
+    slugs = {page: name[:-4] for page, name in zip(pages, sorted(expected))}
+    sections = {"{}-{}.png".format(slugs[page], suffix)
+                for suffix, page, _first, _last in ast.literal_eval(listed)}
+    assert {path.name for path in folder.glob("*.png")} == expected | sections
+    docs = "".join(p.read_text(encoding="utf-8") for p in (ROOT / "docs").glob("*.md"))
+    for name in sections:
+        assert "(screenshots/" + name + ")" in docs, name + " is shown nowhere"
     guide = (ROOT / "docs" / "gui.md").read_text(encoding="utf-8")
     for name in expected:
         assert guide.count("(screenshots/" + name + ")") == 1

@@ -11,6 +11,8 @@ spindoctor lightgun audit
 spindoctor lightgun configure --system "Sega Naomi"
 ```
 
+![The Lightgun page](screenshots/10-lightgun.png)
+
 Detection with Apply tracks discovered wiring in system overrides.
 Configuration previews until `--apply`. Set `demulshooter_path` if discovery
 misses your copy; detection recognizes a Sinden installation by `Lightgun.exe`

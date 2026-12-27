@@ -81,6 +81,8 @@ install or uninstall, or with **Check status**):
 - **Start with HyperSpin**: `idle-tour` and `hyperspin-watchdog`, with
   **Add to HyperSpin's startup** and **Remove from HyperSpin's startup**.
 
+![Cabinet tools for HyperSpin, with the Toolkit wheel picked and nothing installed yet](screenshots/07-custom-wheels-cabinet-tools.png)
+
 Helpers run through the EXE that wrote them. The cabinet helpers below
 (`shut-down-cabinet` to `set-windows-resolution`) start their command and
 return, and from `spindoctor-cli.exe` that start would open a console window
@@ -113,9 +115,11 @@ taskbar. Resolution changes are saved. LED reset needs the compatible
 ## Wiring into Windows startup
 
 In **Custom Wheels → Auto-refresh on cabinet startup**, enable the logon task
-with a delay, or disable/check it. Generated BAT/VBS shims run embedded workers
+with a delay, or disable it; **Status** says which it is. Generated BAT/VBS shims run embedded workers
 hidden at low priority. Task Scheduler permissions depend on local policy.
 The intro-video task is separate.
+
+![Auto-refresh on cabinet startup: the delay, the status and the buttons for auto-run](screenshots/07-custom-wheels-auto-refresh.png)
 
 After moving the EXE or upgrading from older releases, regenerate installed
 helpers. Both tasks run the EXE by absolute path: opening the GUI points them
