@@ -546,8 +546,13 @@ class RevertingSandbox(Sandbox):
             live.mkdir(parents=True, exist_ok=True)
             return
         live.parent.mkdir(parents=True, exist_ok=True)
-        if live.is_dir():
+        if live.is_dir() and not live.is_symlink():
             shutil.rmtree(live)
+        elif live.exists() or live.is_symlink():
+            # A synthetic wheel's media can be a hardlink to a system's file:
+            # copying into it would rewrite that file too, unseen until a later
+            # command in this copy got the blame. Put the original back as a new file.
+            live.unlink()
         shutil.copy2(pristine, live)
         self._relocate_one(live, slot)
 

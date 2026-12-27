@@ -215,3 +215,24 @@ def test_failures_keep_cabinet_details_out_of_public_logs(monkeypatch, public):
     assert "ledblinky prune --apply" in text
     assert ("Arcade/Databases" in text) is not public
     real._fail("nothing", [], [])  # no problems: no failure
+
+
+def test_putting_back_a_hardlinked_file_leaves_its_other_name_alone(tmp_path):
+    """fav rebuild hardlinks a system's theme into Favorites. Putting the
+    Favorites theme back must not rewrite the system's theme through the link."""
+    import os
+    from types import SimpleNamespace
+
+    from tests.harness.real_cabinet import RevertingSandbox
+    template, live = tmp_path / "template", tmp_path / "live"
+    for root, fav in ((template, b"favorites theme"), (live, None)):
+        (root / "Doom").mkdir(parents=True)
+        (root / "Favorites").mkdir()
+        (root / "Doom" / "default.zip").write_bytes(b"doom theme")
+        if fav:
+            (root / "Favorites" / "Doom.zip").write_bytes(fav)
+    os.link(live / "Doom" / "default.zip", live / "Favorites" / "Doom.zip")  # what the command left
+    fake = SimpleNamespace(_template=lambda _area: template, _relocate_one=lambda *_a: None)
+    RevertingSandbox._restore(fake, {"root": live}, "root", "modified", "Favorites/Doom.zip")
+    assert (live / "Favorites" / "Doom.zip").read_bytes() == b"favorites theme"
+    assert (live / "Doom" / "default.zip").read_bytes() == b"doom theme"
