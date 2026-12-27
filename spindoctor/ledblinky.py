@@ -766,8 +766,8 @@ def generate_for_roms(
         )
 
     src_base = Path(config.ledblinky_dir) if config.ledblinky_dir else None
-    src_controls = (src_base / CONTROLS_INI_NAME) if src_base else None
-    src_colors = (src_base / COLORS_INI_NAME) if src_base else None
+    src_controls = ledblinky_file(src_base, CONTROLS_INI_NAME) if src_base else None
+    src_colors = ledblinky_file(src_base, COLORS_INI_NAME) if src_base else None
 
     live_controls = _library.RawIni.load(src_controls)
     live_colors = _library.RawIni.load(src_colors)
@@ -849,8 +849,8 @@ def generate_for_roms(
     result.colors_from_library = counts["colors_lib"]
     result.added = [rom for rom in rom_list if rom.lower() in added]
 
-    result.controls_path = base / CONTROLS_INI_NAME
-    result.colors_path = base / COLORS_INI_NAME
+    result.controls_path = ledblinky_file(base, CONTROLS_INI_NAME)
+    result.colors_path = ledblinky_file(base, COLORS_INI_NAME)
     if dry_run:
         return result
 
@@ -945,7 +945,7 @@ def inspect_rom(config: Config, rom_name: str) -> dict:
     base = Path(config.ledblinky_dir)
 
     # Colors.ini
-    colors_path = base / COLORS_INI_NAME
+    colors_path = ledblinky_file(base, COLORS_INI_NAME)
     result["colors_ini_path"] = colors_path
     if colors_path.exists():
         sections = parse_existing_colors_ini(colors_path)
@@ -971,7 +971,7 @@ def inspect_rom(config: Config, rom_name: str) -> dict:
         result["warnings"].append(f"Colors.ini not found at {colors_path}.")
 
     # controls.ini
-    controls_path = base / CONTROLS_INI_NAME
+    controls_path = ledblinky_file(base, CONTROLS_INI_NAME)
     result["controls_ini_path"] = controls_path
     if controls_path.exists():
         sections = parse_existing_controls_ini(controls_path)
@@ -1154,6 +1154,24 @@ CONTROLS_XML_NAME = "LEDBlinkyControls.xml"   # XML control database
 CONTROLS_INI_NAME = "controls.ini"            # per-ROM button layout (lowercase — LedBlinky's own casing)
 COLORS_INI_NAME   = "Colors.ini"              # per-ROM named colors  (capital C — LedBlinky's own casing)
 # COLOR_RGB_NAME is defined further down, near its related functions.
+
+
+def ledblinky_file(folder, name: str) -> Path:
+    """*folder*'s file *name* as it is really spelled there (a cabinet's
+    ``Controls.ini``), else *folder* / *name*. Writing through it keeps the
+    cabinet's file name: Windows would otherwise rename ``Controls.ini`` to
+    ``controls.ini`` on replace, and a case-sensitive disk would get a second
+    file."""
+    folder = Path(folder)
+    low = name.lower()
+    try:
+        with os.scandir(folder) as entries:
+            found = [e.name for e in entries if e.name.lower() == low and e.is_file()]
+    except OSError:
+        found = []
+    if name in found or not found:
+        return folder / name
+    return folder / sorted(found)[0]
 
 
 # ─── path helpers ─────────────────────────────────────────────────────────────
@@ -1948,7 +1966,7 @@ def apply_color_rename(
     # A recolor that keeps the name changes only Color-RGB.ini: the other two
     # files refer to colors by name, so "renaming" Red to Red would rewrite
     # (and back up) every reference for nothing.
-    colors_ini_path = base / COLORS_INI_NAME
+    colors_ini_path = ledblinky_file(base, COLORS_INI_NAME)
     controls_xml_path = base / CONTROLS_XML_NAME
     new_colors_ini_text, colors_ini_count = "", 0
     new_controls_xml_text, controls_xml_count = "", 0
@@ -2187,7 +2205,7 @@ def normalize_colors_ini(
         )
     base = Path(config.ledblinky_dir)
 
-    colors_ini_path = base / COLORS_INI_NAME
+    colors_ini_path = ledblinky_file(base, COLORS_INI_NAME)
     result.colors_ini_path = colors_ini_path
     if not colors_ini_path.exists():
         raise ValueError(f"Colors.ini not found at {colors_ini_path}")
@@ -2619,7 +2637,7 @@ def fill_default_colors(
             "Run: spindoctor config set databases_dir <path>"
         )
 
-    colors_ini_path = Path(config.ledblinky_dir) / COLORS_INI_NAME
+    colors_ini_path = ledblinky_file(config.ledblinky_dir, COLORS_INI_NAME)
     result.colors_ini_path = colors_ini_path
     if not colors_ini_path.exists():
         raise ValueError(f"Colors.ini not found at {colors_ini_path}")
@@ -3651,7 +3669,7 @@ def servostik_four_way_games(config: Config, systems: Iterable[str]) -> "dict[st
                  if g.upper() != "DEFAULT" and primary in SERVOSTIK_4WAY_CONTROLS]
         if is_mame_named(system):
             if controls is None:
-                controls = read_ini_sections(base / CONTROLS_INI_NAME)
+                controls = read_ini_sections(ledblinky_file(base, CONTROLS_INI_NAME))
             have = {g.lower() for g in groups}
             for game in _wheel_game_names(config, system) or []:
                 entry = controls.get(game.lower())
@@ -3944,7 +3962,7 @@ def patch_admin_button_colors(
     if not button_colors:
         raise ValueError("button_colors must not be empty.")
 
-    colors_ini_path = Path(config.ledblinky_dir) / COLORS_INI_NAME
+    colors_ini_path = ledblinky_file(config.ledblinky_dir, COLORS_INI_NAME)
     if not colors_ini_path.exists():
         raise ValueError(f"Colors.ini not found at {colors_ini_path}")
     result.colors_ini_path = colors_ini_path
@@ -4086,7 +4104,7 @@ def randomize_entry_colors(
             "Run: spindoctor config set ledblinky_dir <path>"
         )
 
-    colors_ini_path = Path(config.ledblinky_dir) / COLORS_INI_NAME
+    colors_ini_path = ledblinky_file(config.ledblinky_dir, COLORS_INI_NAME)
     result.colors_ini_path = colors_ini_path
     if not colors_ini_path.exists():
         raise ValueError(f"Colors.ini not found at {colors_ini_path}")
@@ -4254,8 +4272,8 @@ def sync_player_colors(
         )
 
     base = Path(config.ledblinky_dir)
-    controls_ini_path = base / CONTROLS_INI_NAME
-    colors_ini_path = base / COLORS_INI_NAME
+    controls_ini_path = ledblinky_file(base, CONTROLS_INI_NAME)
+    colors_ini_path = ledblinky_file(base, COLORS_INI_NAME)
     result.colors_ini_path = colors_ini_path
 
     if not controls_ini_path.exists():
@@ -4621,7 +4639,7 @@ def unify_colors(
 
     led_dir = Path(config.ledblinky_dir)
     xml_path = led_dir / CONTROLS_XML_NAME
-    ini_path = led_dir / COLORS_INI_NAME
+    ini_path = ledblinky_file(led_dir, COLORS_INI_NAME)
     if not xml_path.exists() and not ini_path.exists():
         raise ValueError(f"Neither {CONTROLS_XML_NAME} nor {COLORS_INI_NAME} found in {led_dir}")
 

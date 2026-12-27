@@ -44,6 +44,7 @@ from .ledblinky import (
     _config_backup_dir,
     game_group_name as group_name,
     is_mame_named as is_mame_named,
+    ledblinky_file,
     wheel_section_name,
 )
 from .ledblinky_library import Library, RawIni, find_community_controls, render_section
@@ -2413,10 +2414,10 @@ class ProfileBuilder:
         self._xml_crlf = "\r\n" in xml_text
         self._xml_original = xml_text.replace("\r\n", "\n")
         self.doc = ControlsXmlDoc(self._xml_original)
-        # In any case: LEDBlinky ships `Controls.ini`, while `ledblinky generate`
-        # / `prune` name it `controls.ini`; one file on Windows, two on Linux.
-        self.controls_path = _ci_file(self.lb_dir, CONTROLS_INI_FILE) or self.lb_dir / CONTROLS_INI_FILE
-        self.colors_path = _ci_file(self.lb_dir, COLORS_INI_NAME) or self.lb_dir / COLORS_INI_NAME
+        # In any case: LEDBlinky ships `Controls.ini`; every writer keeps the
+        # name the cabinet's file has.
+        self.controls_path = ledblinky_file(self.lb_dir, CONTROLS_INI_FILE)
+        self.colors_path = ledblinky_file(self.lb_dir, COLORS_INI_NAME)
         self.controls = read_ini_sections(self.controls_path)
         self.colors = read_ini_sections(self.colors_path)
         self.library = Library()

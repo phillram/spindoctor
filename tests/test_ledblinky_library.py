@@ -821,3 +821,16 @@ def test_generate_lights_games_only_another_mame_build_knows(cab):
     _hbmame_wheel(cab)
     _run("generate", "--apply")
     assert "kof98ae" in _names(cab.controls.read_bytes())
+
+
+@pytest.mark.parametrize("command", [("generate", "--apply"), ("prune", "--apply")])
+def test_writers_keep_the_cabinets_controls_ini_name(cab, command):
+    """LEDBlinky ships Controls.ini; replacing it must not rename it to
+    controls.ini (Windows) or add a second file (case-sensitive disks)."""
+    shipped = cab.led / "Controls.ini"
+    os.replace(cab.controls, cab.led / "tmp-name")
+    os.replace(cab.led / "tmp-name", shipped)
+    _run(*command)
+    names = [p.name for p in cab.led.iterdir() if p.name.lower() == "controls.ini"]
+    assert names == ["Controls.ini"]
+    assert ledblinky.ledblinky_file(cab.led, ledblinky.CONTROLS_INI_NAME).name == "Controls.ini"

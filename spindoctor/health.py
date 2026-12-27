@@ -694,11 +694,12 @@ def check_ledblinky(config: Config) -> Check:
         COLORS_INI_NAME,
         CONTROLS_INI_NAME,
         SEARCH_MENU_NAMES,
+        ledblinky_file,
         parse_ini_sections,
         scan,
     )
     for fname in (CONTROLS_INI_NAME, COLORS_INI_NAME):
-        p = base / fname
+        p = ledblinky_file(base, fname)
         if not p.exists():
             parent.children.append(Check(
                 name=fname, status=Status.WARN,
