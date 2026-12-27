@@ -1,8 +1,9 @@
 """Every button and Console preset, run against the owner's real cabinet.
 
 The cabinet is a private, stripped copy (see ``tests/harness/real_cabinet.py``);
-CI checks it out and sets ``SPINDOCTOR_CABINET``. Without it these tests skip,
-so pull requests from forks still run the synthetic-cabinet contract tests.
+CI checks it out and sets ``SPINDOCTOR_CABINET`` for every release, and when
+the CI workflow is run by hand; it takes hours, so pushes and pull requests skip
+it. Without it these tests skip, and the synthetic-cabinet contract tests run.
 
 Beyond the synthetic contract (no crash, no exception, nothing cut off), this
 pins what each command *changes* in the cabinet, so a release that changes a

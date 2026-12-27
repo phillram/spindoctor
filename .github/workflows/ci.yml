@@ -10,6 +10,8 @@ on:
   # feature branches, reported zero checks while #309, based on main,
   # ran fine). Every PR's tests must run regardless of its base branch.
   pull_request: {}
+  # Run by hand to replay the real cabinet on a branch (see real-cabinet).
+  workflow_dispatch: {}
 
 jobs:
   lint:
@@ -157,12 +159,13 @@ jobs:
     # Every button and Console preset, run against a stripped copy of the
     # owner's real cabinet (private repo phillram/spindoctor-cabinet, read
     # with a read-only deploy key). Pins what each command changes and fails
-    # on previews that write to the cabinet. Forks get no secrets, so their
-    # PRs skip this job and rely on the synthetic-cabinet tests.
+    # on previews that write to the cabinet. It takes hours, so pushes and PRs
+    # skip it: every release runs it (release.yml, which won't publish without
+    # it), and "Run workflow" on a branch runs it here.
     name: Real cabinet (Windows)
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-2022
-    timeout-minutes: 120
+    timeout-minutes: 330
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
