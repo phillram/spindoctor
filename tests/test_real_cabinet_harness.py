@@ -1,4 +1,6 @@
 """The real-cabinet baseline must come out the same on every machine and run."""
+import pytest
+
 from tests.harness.baseline import _summarise_changes
 from tests.harness.real_cabinet import normalise_change
 
@@ -198,3 +200,18 @@ def test_files_spindoctor_adds_to_its_own_e_folder_are_copies_not_damage(tmp_pat
         fake = SimpleNamespace(_template=lambda _area: tmp_path / "template")
         found = RevertingSandbox._damage(fake, area, tmp_path, "added", rel)
         assert found == ([] if "spindoctor/" in rel else ["new XML does not parse"]), rel
+
+
+@pytest.mark.parametrize("public", [True, False])
+def test_failures_keep_cabinet_details_out_of_public_logs(monkeypatch, public):
+    from tests import test_real_cabinet as real
+
+    monkeypatch.setattr(real, "_PUBLIC_LOG", public)
+    problems = ["CHANGED preset ledblinky prune --apply\n   now: [\"deleted Arcade/Databases/MAME/MAME.xml\"]"]
+    with pytest.raises(pytest.fail.Exception) as failed:
+        real._fail("Buttons or presets now do something different:", problems,
+                   ["CHANGED preset ledblinky prune --apply"])
+    text = str(failed.value)
+    assert "ledblinky prune --apply" in text
+    assert ("Arcade/Databases" in text) is not public
+    real._fail("nothing", [], [])  # no problems: no failure

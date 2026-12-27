@@ -26,10 +26,15 @@ After an intended change, regenerate the private baseline and review it::
     set SPINDOCTOR_CABINET=<checkout of the private cabinet repo>
     python -m tests.harness.baseline --real --write
     git -C %SPINDOCTOR_CABINET% diff baseline.json
+
+GitHub's logs for this public repository are public, so there a failure names
+only the commands that differ, never the cabinet's files or output: run these
+tests locally against the private cabinet to see the details.
 """
 from __future__ import annotations
 
 import json
+import os
 import sys
 
 import pytest
@@ -66,6 +71,21 @@ def pinned():
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+_PUBLIC_LOG = bool(os.environ.get("GITHUB_ACTIONS"))
+
+
+def _fail(header: str, problems: list, keys: list) -> None:
+    """Fail with *problems* in full, or on GitHub with only *keys* (command and
+    button names, all public in this repository's own source)."""
+    if not problems:
+        return
+    if _PUBLIC_LOG:
+        pytest.fail("{}\n{}\n\nThe cabinet's files and output are kept out of this public log; run "
+                    "tests/test_real_cabinet.py locally against the private cabinet to see them."
+                    .format(header, "\n".join("  " + k for k in sorted(set(keys)))), pytrace=False)
+    pytest.fail("{}\n{}".format(header, "\n".join(problems)), pytrace=False)
+
+
 def _tail(observed, line):
     tail = observed["outputs"].get(line, "")
     return "\n".join("       " + t for t in tail.splitlines())
@@ -73,18 +93,20 @@ def _tail(observed, line):
 
 def test_no_command_crashes_on_the_cabinet(observed):
     problems = ["CRASH  {}\n{}".format(line, _tail(observed, line)) for line in sorted(observed["crashes"])]
-    assert not problems, "\n".join(problems)
+    _fail("Commands crashed on the cabinet:", problems, list(observed["crashes"]))
 
 
 def test_no_button_raises_or_is_cut_off_on_the_cabinet(observed):
-    problems = []
+    problems, keys = [], []
     for key, states in sorted(observed["buttons"].items()):
         for state, entry in states.items():
             if "exception" in entry:
                 problems.append("[{}] {}: raised {}".format(state, key, entry["exception"]))
+                keys.append("[{}] {}: raised".format(state, key))
             if "clipped" in entry:
                 problems.append("[{}] {}: buttons cut off: {}".format(state, key, ", ".join(entry["clipped"])))
-    assert not problems, "\n".join(problems)
+                keys.append("[{}] {}: buttons cut off".format(state, key))
+    _fail("Buttons raised or were cut off on the cabinet:", problems, keys)
 
 
 def test_previews_leave_the_cabinet_alone(observed, pinned):
@@ -96,7 +118,9 @@ def test_previews_leave_the_cabinet_alone(observed, pinned):
                 for key, changes in sorted(now.items()) if key not in known]
     problems += ["FIXED  {} no longer writes in a preview (regenerate the baseline)".format(key)
                  for key in sorted(known) if key not in now]
-    assert not problems, "\n".join(problems)
+    keys = (["PREVIEW WROTE  " + k for k in now if k not in known]
+            + ["FIXED  " + k for k in known if k not in now])
+    _fail("Previews and the cabinet:", problems, keys)
 
 
 def test_writes_keep_files_readable_by_the_cabinet(observed, pinned):
@@ -109,14 +133,16 @@ def test_writes_keep_files_readable_by_the_cabinet(observed, pinned):
                 for run, found in sorted(now.items()) if set(found) - set(known.get(run, []))]
     problems += ["FIXED  {} no longer damages files (regenerate the baseline)".format(run)
                  for run in sorted(known) if run not in now]
-    assert not problems, "\n".join(problems)
+    keys = (["DAMAGED  " + r for r, found in now.items() if set(found) - set(known.get(r, []))]
+            + ["FIXED  " + r for r in known if r not in now])
+    _fail("Files the cabinet must still read:", problems, keys)
 
 
 def test_undo_puts_the_cabinet_back(observed):
     """Each undo preset runs after the command it undoes, in the same copy: once
     it succeeds, no cabinet file may stay changed or missing (backups and
     manifests it leaves are fine)."""
-    problems = []
+    problems, keys = [], []
     for text, entry in sorted(observed["presets"].items()):
         if entry["exit"] != 0 or not ("--undo" in text or text.startswith("scrub-restore")):
             continue
@@ -124,32 +150,36 @@ def test_undo_puts_the_cabinet_back(observed):
                 if c.startswith(("modified ", "deleted ")) and c.split(" ", 1)[1].startswith(("Arcade/", "E/"))]
         if left:
             problems.append("{}\n{}".format(text, "\n".join("       " + c for c in left)))
-    assert not problems, "Undo left the cabinet changed:\n" + "\n".join(problems)
+            keys.append(text)
+    _fail("Undo left the cabinet changed:", problems, keys)
 
 
-def _diff(old: dict, new: dict, label: str):
+def _diff(old: dict, new: dict, label: str, keys: list):
     lines = []
     for key in sorted(set(old) | set(new)):
         if key not in old:
             lines.append("NEW {} {}: {}".format(label, key, json.dumps(new[key], ensure_ascii=False)))
+            keys.append("NEW {} {}".format(label, key))
         elif key not in new:
             lines.append("GONE {} {}".format(label, key))
+            keys.append(lines[-1])
         elif old[key] != new[key]:
             lines.append("CHANGED {} {}\n   was: {}\n   now: {}".format(
                 label, key, json.dumps(old[key], ensure_ascii=False), json.dumps(new[key], ensure_ascii=False)))
+            keys.append("CHANGED {} {}".format(label, key))
     return lines
 
 
 def test_cabinet_matches_its_baseline(observed, pinned):
-    lines = _diff(pinned["buttons"], observed["buttons"], "button")
-    lines += _diff(pinned["presets"], observed["presets"], "preset")
+    keys: list = []
+    lines = _diff(pinned["buttons"], observed["buttons"], "button", keys)
+    lines += _diff(pinned["presets"], observed["presets"], "preset", keys)
     shown = set()
     for line in list(lines):
         for run in observed["outputs"]:
             if run in line and run not in shown:
                 shown.add(run)
                 lines.append("OUTPUT of {}:\n{}".format(run, _tail(observed, run)))
-    assert not lines, (
-        "Buttons or presets now do something different on the real cabinet. If intended, run\n"
-        "  python -m tests.harness.baseline --real --write\n"
-        "and commit the reviewed baseline.json to the private cabinet repository.\n\n" + "\n".join(lines))
+    _fail("Buttons or presets now do something different on the real cabinet. If intended, run\n"
+          "  python -m tests.harness.baseline --real --write\n"
+          "and commit the reviewed baseline.json to the private cabinet repository.\n", lines, keys)
