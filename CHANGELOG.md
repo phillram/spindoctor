@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Migration's Systems filter lists the systems as soon as the page opens.** It stayed empty until the sidebar's refresh button was pressed. Refreshing the systems no longer clears what is selected in it.
+
 ## [4.0.0] - 2026-12-28
 
 Safer commands and real-cabinet fixes release. `organize`, `install-tools`, `fav add` and `fav remove` now only preview until you add `--apply`, so scripts that call them need updating. Games on Favorites, Recently Played and Most Played start with one RocketLauncher instead of two, the LEDBlinky page makes every kind of LED animation, cabinet tools keep working after you move or rename SpinDoctor, and testing against a real cabinet fixed `curate`, `add-pc-system`, `doctor`, MAME game lists and more. Backups, restores and `diff` are much faster, and long reports show up in the GUI in seconds instead of minutes. Once after updating, install your cabinet tools again and rebuild Favorites, Recently Played and Most Played.

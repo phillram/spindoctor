@@ -6318,15 +6318,31 @@ class _SpinDoctorGUI:
             except Exception:  # noqa: BLE001
                 pass
         self._system_scan = (tuple(systems), frozenset(_wheel))
-        lb = getattr(self, "_migrate_systems_lb", None)
-        if lb is not None:
-            lb.delete(0, self.tk.END)
-            for name in systems:
-                display = name
-                if _wheel and name.lower() not in _wheel and name.lower() != "main menu":
-                    display += _NOT_IN_WHEEL_SUFFIX
-                lb.insert(self.tk.END, display)
+        self._fill_migrate_systems()
         self._apply_system_filter(notify=notify, initialize=True)
+
+    def _fill_migrate_systems(self) -> None:
+        """Fill Migration's systems list from the latest scan, keeping the selection."""
+        lb = getattr(self, "_migrate_systems_lb", None)
+        if lb is None:
+            return  # page not built yet; its builder calls this
+        systems, wheel = getattr(self, "_system_scan", ((), frozenset()))
+
+        # The badge can come or go between scans, so match on the bare name.
+        def _bare(name):
+            if name.endswith(_NOT_IN_WHEEL_SUFFIX):
+                return name[:-len(_NOT_IN_WHEEL_SUFFIX)]
+            return name
+
+        selected = {_bare(lb.get(i)) for i in lb.curselection()}
+        lb.delete(0, self.tk.END)
+        for i, name in enumerate(systems):
+            display = name
+            if wheel and name.lower() not in wheel and name.lower() != "main menu":
+                display += _NOT_IN_WHEEL_SUFFIX
+            lb.insert(self.tk.END, display)
+            if name in selected:
+                lb.selection_set(i)
 
     def _apply_system_filter(self, *, notify: bool = False, initialize: bool = False) -> None:
         systems, _wheel = getattr(self, "_system_scan", ((), frozenset()))
@@ -7110,6 +7126,8 @@ class _SpinDoctorGUI:
         migrate_lb_vsb = self._vertical_scrollbar(migrate_list_frame, self._migrate_systems_lb)
         self._migrate_systems_lb.grid(row=0, column=0, sticky="ew")
         migrate_lb_vsb.grid(row=0, column=1, sticky="ns")
+        # The startup scan ran before this page existed.
+        self._fill_migrate_systems()
         migrate_lb_btns = self.ttk.Frame(mig_frame)
         migrate_lb_btns.grid(
             row=_comp_row_end + 2, column=0, columnspan=4,
