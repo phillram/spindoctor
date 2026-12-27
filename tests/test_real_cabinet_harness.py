@@ -272,3 +272,18 @@ def test_a_part_out_of_range_is_refused(monkeypatch):
     monkeypatch.setenv(baseline.SHARD_ENV, "4/4")
     with pytest.raises(ValueError):
         baseline.shard_from_env()
+
+
+def test_merging_the_parts_gives_back_the_whole():
+    from tests.harness.baseline import merge_parts, restrict
+
+    whole = {
+        "buttons": {"A / B / C": {"dry": {"commands": [{"run": "spindoctor a"}]}},
+                    "D / E / F": {"apply": {"commands": [{"run": "spindoctor d --apply"}]}}},
+        "presets": {"audit": {"run": "spindoctor audit"}, "doctor": {"run": "spindoctor doctor"}},
+        "preview_writes": {"A / B / C": ["modified Arcade/x"]},
+        "damaged_files": {"spindoctor d --apply": ["x"]},
+        "crashes": {},
+    }
+    parts = [restrict(whole, (i, 4)) for i in range(4)]
+    assert merge_parts(parts) == whole

@@ -285,6 +285,7 @@ def _summarise_changes(changes: List[str], limit: int = 40) -> List[str]:
 
 
 SHARD_ENV = "SPINDOCTOR_CABINET_SHARD"
+WORKERS_ENV = "SPINDOCTOR_CABINET_WORKERS"
 Part = Optional[Tuple[int, int]]
 
 
@@ -377,7 +378,7 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
         from .real_cabinet import RevertingSandbox, normalise_change, normalise_damage
 
         # SPINDOCTOR_CABINET_WORKERS: more cabinet copies at once on a machine with the cores and disk.
-        workers = int(os.environ.get("SPINDOCTOR_CABINET_WORKERS") or max(2, min(6, (os.cpu_count() or 4) - 1)))
+        workers = int(os.environ.get(WORKERS_ENV) or max(2, min(6, (os.cpu_count() or 4) - 1)))
         box = RevertingSandbox(template.root, tpl_home, workers=workers)
     else:
         box = Sandbox(template.root, tpl_home)
@@ -506,16 +507,56 @@ def environment_note() -> str:
     return "ffmpeg={}".format("yes" if shutil.which("ffmpeg") else "no")
 
 
-def main() -> None:  # python -m tests.harness.baseline [--write]
+def merge_parts(parts: List[dict]) -> dict:
+    """One observation from the observations of every part (:func:`in_part`)."""
+    out: dict = {}
+    for data in parts:
+        for key, value in data.items():
+            if isinstance(value, dict):
+                out.setdefault(key, {}).update(value)
+            else:
+                out[key] = value
+    return out
+
+
+def _collect_in_parts(n: int, real: bool) -> dict:
+    """Run the *n* parts as separate processes at once and merge them. Each
+    process checks and puts back its own cabinet copies, which one process
+    can't do for many copies at a time."""
+    import json
+    import subprocess
+
+    total = int(os.environ.get(WORKERS_ENV) or max(2, min(6, (os.cpu_count() or 4) - 1)))
+    folder = Path(tempfile.mkdtemp(prefix="sd-baseline-parts-"))
+    try:
+        procs = []
+        for i in range(n):
+            env = dict(os.environ, **{SHARD_ENV: "{}/{}".format(i, n), WORKERS_ENV: str(max(1, total // n))})
+            out = folder / "part{}.json".format(i)
+            cmd = [sys.executable, "-m", "tests.harness.baseline", "--json-out", str(out)] + (["--real"] if real else [])
+            procs.append((subprocess.Popen(cmd, env=env, cwd=str(Path(__file__).resolve().parents[2])), out))
+        failed = [i for i, (proc, _out) in enumerate(procs) if proc.wait() != 0]
+        if failed:
+            raise SystemExit("parts {} of {} failed".format(failed, n))
+        return merge_parts([json.loads(out.read_text(encoding="utf-8")) for _proc, out in procs])
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def main() -> None:  # python -m tests.harness.baseline [--real] [--write] [--parts N]
     import json
     import sys
     import time
 
     t0 = time.monotonic()
     real = "--real" in sys.argv
-    if shard_from_env() is not None and "--write" in sys.argv:
+    parts = int(sys.argv[sys.argv.index("--parts") + 1]) if "--parts" in sys.argv else 1
+    if shard_from_env() is not None and ("--write" in sys.argv or parts > 1):
         raise SystemExit("unset {}: the baseline holds every button and preset".format(SHARD_ENV))
-    data = collect(progress=None, real=real)
+    data = _collect_in_parts(parts, real) if parts > 1 else collect(progress=None, real=real)
+    if "--json-out" in sys.argv:  # one part, for _collect_in_parts: everything it observed
+        Path(sys.argv[sys.argv.index("--json-out") + 1]).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        return
     data.pop("outputs", None)
     data["environment"] = environment_note()
     text = json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
