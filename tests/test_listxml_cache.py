@@ -166,7 +166,9 @@ def test_newer_mame_binary_invalidates_cache_and_memo(mame):
 
 
 def test_different_mame_binaries_get_different_cache_files(mame, tmp_path):
-    gun_exe = _make_exe(tmp_path / "Emulators" / "MAME (gun)" / "mame.exe")
+    # A different build: copies with the same name, size and date share one parse,
+    # and two files written in one clock tick would look like copies.
+    gun_exe = _make_exe(tmp_path / "Emulators" / "MAME (gun)" / "mame.exe", age_s=7200)
     gun_cfg = Config(roms_dir=mame.cfg.roms_dir, hyperspin_dir=mame.cfg.hyperspin_dir,
                      mame_executable=str(gun_exe))
     main_path = ledblinky.listxml_cache_path(str(mame.exe))
