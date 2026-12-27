@@ -87,6 +87,7 @@ class ControlInfo:
     has_input: bool = False
     raw_input: list[dict] = field(default_factory=list)
     cloneof: str = ""   # parent ROM, from the machine's ``cloneof`` attribute
+    sourcefile: str = ""   # driver source, from the machine's ``sourcefile`` attribute
 
 
 @dataclass
@@ -288,6 +289,7 @@ def parse_listxml(
             rom_name=name,
             description=(desc_el.text or "") if desc_el is not None else "",
             cloneof=machine.get("cloneof") or "",
+            sourcefile=machine.get("sourcefile") or "",
         )
         input_el = machine.find("input")
         if input_el is not None:
@@ -489,6 +491,30 @@ def load_listxml_for_program(
         # and reports them again. Keyed by the build just written.
         if info:
             _listxml_memo[_program_identity(program)] = info
+        return info
+
+
+def load_cached_listxml(program: str) -> dict[str, ControlInfo]:
+    """*program*'s parsed ``-listxml`` from its fresh cache, or ``{}``; never
+    runs MAME. Shares the parsed lists :func:`load_listxml_for_program` keeps,
+    so a run reads each build's list once."""
+    if not program:
+        return {}
+    key = _program_identity(program)
+    with _listxml_lock:
+        memo = _listxml_memo.get(key)
+        if memo is not None:
+            return memo
+        cache = listxml_cache_path(program)
+        mame = Path(_resolved_mame_path(program))
+        try:
+            if not cache.exists() or (mame.exists() and cache.stat().st_mtime < mame.stat().st_mtime):
+                return {}
+            info = parse_listxml(cache.read_bytes())
+        except OSError:
+            return {}
+        if info:
+            _listxml_memo[key] = info
         return info
 
 
