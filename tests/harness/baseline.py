@@ -376,7 +376,9 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
     if real:
         from .real_cabinet import RevertingSandbox, normalise_change, normalise_damage
 
-        box = RevertingSandbox(template.root, tpl_home, workers=max(2, min(6, (os.cpu_count() or 4) - 1)))
+        # SPINDOCTOR_CABINET_WORKERS: more cabinet copies at once on a machine with the cores and disk.
+        workers = int(os.environ.get("SPINDOCTOR_CABINET_WORKERS") or max(2, min(6, (os.cpu_count() or 4) - 1)))
+        box = RevertingSandbox(template.root, tpl_home, workers=workers)
     else:
         box = Sandbox(template.root, tpl_home)
     try:
