@@ -134,6 +134,22 @@ def test_refreshing_restored_paths_matches_a_full_rescan(tmp_path):
     assert snap == snapshot(tmp_path)
 
 
+def test_a_case_only_rename_put_back_leaves_one_name_in_the_snapshot(tmp_path):
+    """A command replaced Controls.ini as controls.ini; the sandbox put the
+    original back. On Windows both names answer, but only one file is there."""
+    import os
+    (tmp_path / "Controls.ini").write_text("[pacman]\n")
+    snap = snapshot(tmp_path)
+    os.replace(tmp_path / "Controls.ini", tmp_path / "tmp")
+    os.replace(tmp_path / "tmp", tmp_path / "controls.ini")
+    snap.update(snapshot(tmp_path))
+    # restore: remove the added name first, then copy the original back
+    (tmp_path / "controls.ini").unlink()
+    (tmp_path / "Controls.ini").write_text("[pacman]\n")
+    _refresh(snap, tmp_path, ["controls.ini", "Controls.ini"])
+    assert snap == snapshot(tmp_path) and list(snap) == ["Controls.ini"]
+
+
 def test_a_restored_folder_brings_back_its_contents_in_the_snapshot(tmp_path):
     (tmp_path / "Gone").mkdir()
     (tmp_path / "Gone" / "f.txt").write_text("1")
@@ -166,3 +182,19 @@ def test_each_cached_listxml_follows_the_cabinet_copy(tmp_path):
             listxml_cache_path(str(root / "Arcade/Emulators/HBMAME/hbmame64.exe")).name}
     assert {p.name for p in cache.iterdir()} == want
     assert all(p.stat().st_mtime == 2_000_000 for p in cache.iterdir())  # still newer than MAME
+
+
+def test_files_spindoctor_adds_to_its_own_e_folder_are_copies_not_damage(tmp_path):
+    """The cabinet's config keeps backups on E:\\spindoctor: a backup of an XML
+    that never parsed (LEDBlinky's own MinimizedMame.xml) is a faithful copy."""
+    from types import SimpleNamespace
+
+    from tests.harness.real_cabinet import RevertingSandbox
+    broken = b"<?xml version='1.0'?><a/>\r\n<b/>"
+    for area, rel in (("e", "spindoctor/backups/b1/LEDBlinky/x.xml"), ("root", "E/spindoctor/backups/x.xml"),
+                      ("e", "Games/MAME/new.xml"), ("root", "Arcade/Databases/MAME/new.xml")):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_bytes(broken)
+        fake = SimpleNamespace(_template=lambda _area: tmp_path / "template")
+        found = RevertingSandbox._damage(fake, area, tmp_path, "added", rel)
+        assert found == ([] if "spindoctor/" in rel else ["new XML does not parse"]), rel

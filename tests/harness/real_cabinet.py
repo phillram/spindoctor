@@ -360,12 +360,25 @@ def _refresh(snap: Snapshot, root: Path, rels: List[str]) -> None:
         snap.clear()
         snap.update(snapshot(root))
         return
+    listings: Dict[Path, set] = {}
+
+    def spelled(path: Path) -> bool:
+        """*path* exists under that very name (Windows also answers for other cases)."""
+        if path.parent not in listings:
+            try:
+                listings[path.parent] = set(os.listdir(path.parent))
+            except OSError:
+                listings[path.parent] = set()
+        return path.name in listings[path.parent]
+
     for rel in rels:
         path = root / rel
         snap.pop(rel, None)
         if rel in folders:
             for key in [k for k in snap if k.startswith(rel + "/")]:
                 del snap[key]
+        if not spelled(path):
+            continue
         if path.is_dir() and not path.is_symlink():
             snap[rel] = None
             for k, v in snapshot(path).items():
@@ -545,7 +558,9 @@ class RevertingSandbox(Sandbox):
             return []
         pristine = self._template(area) / rel
         in_cabinet = area == "e" or (area == "root" and rel.startswith(("Arcade/", "E/")))
-        if kind == "added" and not in_cabinet:
+        # SpinDoctor's own folder on E: (the cabinet config's backups, output, audits).
+        own = (area == "e" and rel.startswith("spindoctor/")) or (area == "root" and rel.startswith("E/spindoctor/"))
+        if kind == "added" and (own or not in_cabinet):
             return []  # a copy (backup, migration, report) of whatever the source held
         before = pristine.read_bytes() if kind == "modified" and pristine.is_file() else None
         try:
@@ -573,8 +588,11 @@ class RevertingSandbox(Sandbox):
                              else kind, prefix + rel) for kind, rel in found]
                 damaged += ["{}: {}".format(prefix + rel, problem)
                             for kind, rel in found for problem in self._damage(area, live, kind, rel)]
+                # Additions go first: a case-only rename (Controls.ini replaced as
+                # controls.ini) is one file on Windows, so putting the old name
+                # back and then removing the "added" one would delete it.
                 # Deepest first, so added folders go after their files.
-                for kind, rel in sorted(found, key=lambda c: -c[1].count("/")):
+                for kind, rel in sorted(found, key=lambda c: (c[0] != "added", -c[1].count("/"))):
                     self._restore(slot, area, kind, rel)
                 # Only what was put back changed: re-read those, not the whole cabinet.
                 _refresh(slot["snap"][area], live, [rel for _kind, rel in found])
