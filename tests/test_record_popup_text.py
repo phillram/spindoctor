@@ -22,7 +22,7 @@ import spindoctor.config as config_mod
 from spindoctor import _win32, gamecapture, gametest, genmedia, media_scan
 from spindoctor._win32 import ProcInfo, WinInfo
 
-from tests.gametest_helpers import FakeWindows, GameBehaviour, build_cabinet
+from tests.gametest_helpers import FakeWindows, GameBehavior, build_cabinet
 from tests.test_gamecapture import Desktop, FakeSound, FakeTools
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows API")
@@ -190,9 +190,9 @@ def test_without_a_reader_a_pop_up_is_named_by_its_title():
 
 # ─── spindoctor test ──────────────────────────────────────────────────────────
 
-def _runner(tmp_path, *behaviours, texts=None, fake_class=TalkingWindows, **overrides):
+def _runner(tmp_path, *behaviors, texts=None, fake_class=TalkingWindows, **overrides):
     cfg = build_cabinet(tmp_path)
-    fake = fake_class(Path(cfg.rocketlauncher_dir), list(behaviours), texts=texts)
+    fake = fake_class(Path(cfg.rocketlauncher_dir), list(behaviors), texts=texts)
     kw = dict(game_seconds=5, launch_timeout=20, close_timeout=5)
     kw.update(overrides)
     run_dir = tmp_path / "run"
@@ -202,7 +202,7 @@ def _runner(tmp_path, *behaviours, texts=None, fake_class=TalkingWindows, **over
 
 
 def test_the_reason_says_what_the_error_box_says(tmp_path):
-    runner, fake = _runner(tmp_path, GameBehaviour(popup=ERROR_BOX), texts={"ERROR": message_box(MISSING)})
+    runner, fake = _runner(tmp_path, GameBehavior(popup=ERROR_BOX), texts={"ERROR": message_box(MISSING)})
     result = runner.launch(ALPHA)
     assert (result.status, result.reason) == ("FAIL", SAYS_MISSING)
     assert result.details[0] == SAYS_MISSING
@@ -210,22 +210,22 @@ def test_the_reason_says_what_the_error_box_says(tmp_path):
 
 
 def test_a_question_that_stays_past_its_grace_is_quoted(tmp_path):
-    behaviour = GameBehaviour(popup=(4, TC_TITLE, "#32770", 300, 150))
-    runner, _fake = _runner(tmp_path, behaviour, texts={TC_TITLE: message_box(QUESTION, "&Yes", "&No")})
+    behavior = GameBehavior(popup=(4, TC_TITLE, "#32770", 300, 150))
+    runner, _fake = _runner(tmp_path, behavior, texts={TC_TITLE: message_box(QUESTION, "&Yes", "&No")})
     result = runner.launch(ALPHA)
     assert (result.status, result.reason) == ("FAIL", f'Pop-up window appeared: \'{TC_TITLE}\' saying "{QUESTION}"')
 
 
 def test_a_box_that_went_and_took_the_game_with_it_keeps_what_it_said(tmp_path):
     # Read while it was up; gone, with the game, by the time it is the reason.
-    behaviour = GameBehaviour(popup=(4, TC_TITLE, "#32770", 300, 150), popup_closes_after=2, quits_after=7)
-    runner, _fake = _runner(tmp_path, behaviour, texts={TC_TITLE: message_box(QUESTION, "&Yes", "&No")})
+    behavior = GameBehavior(popup=(4, TC_TITLE, "#32770", 300, 150), popup_closes_after=2, quits_after=7)
+    runner, _fake = _runner(tmp_path, behavior, texts={TC_TITLE: message_box(QUESTION, "&Yes", "&No")})
     result = runner.launch(ALPHA)
     assert result.reason == f'Pop-up window appeared: \'{TC_TITLE}\' saying "{QUESTION}"'
 
 
 def test_rocketlauncher_s_own_pop_up_is_quoted(tmp_path):
-    runner, fake = _runner(tmp_path, GameBehaviour(window_after=None, emulator=""),
+    runner, fake = _runner(tmp_path, GameBehavior(window_after=None, emulator=""),
                            texts={"RocketLauncher Error": message_box("No module found for Nestopia")})
 
     def rl_box(f):
@@ -241,7 +241,7 @@ def test_rocketlauncher_s_own_pop_up_is_quoted(tmp_path):
 
 def test_an_answered_box_is_quoted_in_the_details(tmp_path):
     texts = {"ZG-Engine v2.3.5": message_box("ZG-Engine v2.3.5 (c) 2009")}
-    runner, _fake = _runner(tmp_path, GameBehaviour(popup=(4, "ZG-Engine v2.3.5", "#32770", 300, 150),
+    runner, _fake = _runner(tmp_path, GameBehavior(popup=(4, "ZG-Engine v2.3.5", "#32770", 300, 150),
                                                     popup_closes_after=2), texts=texts)
     result = runner.launch(ALPHA)
     assert result.status == "PASS"
@@ -263,7 +263,7 @@ class Unreadable(Silent):
 
 def test_a_box_that_cant_be_read_is_named_by_its_title(tmp_path):
     for n, fake_class in enumerate((Silent, Unreadable)):
-        runner, _fake = _runner(tmp_path / str(n), GameBehaviour(popup=ERROR_BOX), fake_class=fake_class)
+        runner, _fake = _runner(tmp_path / str(n), GameBehavior(popup=ERROR_BOX), fake_class=fake_class)
         assert runner.launch(ALPHA).reason == "Pop-up window appeared: 'ERROR'"
 
 
@@ -283,8 +283,8 @@ def cfg(tmp_path, monkeypatch):
     return config
 
 
-def _record(cfg, *behaviours, texts=None, count=1, **capture):
-    fake = TalkingDesktop(Path(cfg.rocketlauncher_dir), list(behaviours), texts=texts)
+def _record(cfg, *behaviors, texts=None, count=1, **capture):
+    fake = TalkingDesktop(Path(cfg.rocketlauncher_dir), list(behaviors), texts=texts)
     FakeSound.clock = fake
     tools = FakeTools(fake)
     plan = gamecapture.plan_capture(cfg, [genmedia.wheel_state(cfg, "NES")], count=count)
@@ -298,7 +298,7 @@ def _record(cfg, *behaviours, texts=None, count=1, **capture):
 
 
 def test_record_says_what_the_box_says_in_the_reason_and_the_report(cfg):
-    done, stage, results = _record(cfg, GameBehaviour(popup=ERROR_BOX), texts={"ERROR": message_box(MISSING)})
+    done, stage, results = _record(cfg, GameBehavior(popup=ERROR_BOX), texts={"ERROR": message_box(MISSING)})
     assert results == [("Alpha", "FAIL", f"Nothing saved: {SAYS_MISSING}")]
     assert stage.items == []
     rows = gametest.read_csv(done.run.run_dir / "results.csv")
@@ -309,22 +309,22 @@ def test_record_says_what_the_box_says_in_the_reason_and_the_report(cfg):
 
 def test_a_box_that_comes_up_while_it_records_is_quoted(cfg):
     # Recording runs from about 9 s to 29 s; the box is up from 15 s to 17 s.
-    behaviour = GameBehaviour(popup=(15, TC_TITLE, "#32770", 300, 150), popup_closes_after=2)
-    _done, stage, results = _record(cfg, behaviour, texts={TC_TITLE: message_box(QUESTION, "&Yes", "&No")})
+    behavior = GameBehavior(popup=(15, TC_TITLE, "#32770", 300, 150), popup_closes_after=2)
+    _done, stage, results = _record(cfg, behavior, texts={TC_TITLE: message_box(QUESTION, "&Yes", "&No")})
     assert results == [("Alpha", "FAIL", "Nothing saved: a dialog box came up while it was being recorded: "
                                          f'\'{TC_TITLE}\' saying "{QUESTION}"')]
     assert stage.items == []
 
 
 def test_an_error_box_while_it_records_is_quoted(cfg):
-    behaviour = GameBehaviour(popup=(15, "ERROR", "#32770", 300, 150))
-    _done, _stage, results = _record(cfg, behaviour, texts={"ERROR": message_box(MISSING)})
+    behavior = GameBehavior(popup=(15, "ERROR", "#32770", 300, 150))
+    _done, _stage, results = _record(cfg, behavior, texts={"ERROR": message_box(MISSING)})
     assert results == [("Alpha", "FAIL", f"Nothing saved: {SAYS_MISSING}")]
 
 
 def test_the_run_stops_with_what_the_box_said(cfg):
     # The emulator shows the box before its window: the game never opens.
-    box = GameBehaviour(window_after=None, popup=(2, "ERROR", "#32770", 300, 150))
+    box = GameBehavior(window_after=None, popup=(2, "ERROR", "#32770", 300, 150))
     done, _stage, results = _record(cfg, box, box, box, texts={"ERROR": message_box(MISSING)}, count=3,
                                     stop_after_failures=2)
     assert [r[1] for r in results] == ["FAIL", "FAIL"]

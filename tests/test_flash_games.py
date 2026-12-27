@@ -23,7 +23,7 @@ import pytest
 from spindoctor import gametest, health
 from spindoctor.config import Config
 
-from tests.gametest_helpers import FakeWindows, GameBehaviour, build_cabinet
+from tests.gametest_helpers import FakeWindows, GameBehavior, build_cabinet
 
 _PLATFORM = sys.platform
 _REAL_REGISTERED = health._flash_activex_registered   # before the fixture below stands in for it
@@ -244,9 +244,9 @@ def test_the_projectors_open_box_does_not_fail_a_launch(tmp_path, monkeypatch):
     # into it; it is gone within a second, and the game plays on.
     monkeypatch.setattr(sys, "platform", _PLATFORM)
     cfg = build_cabinet(tmp_path)
-    behaviour = GameBehaviour(emulator="flashplayer_17_sa.exe", title="Adobe Flash Player 17",
+    behavior = GameBehavior(emulator="flashplayer_17_sa.exe", title="Adobe Flash Player 17",
                               popup=(3, "Open", "#32770", 560, 420), popup_closes_after=1)
-    fake = FakeWindows(Path(cfg.rocketlauncher_dir), [behaviour])
+    fake = FakeWindows(Path(cfg.rocketlauncher_dir), [behavior])
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     runner = gametest.Runner(cfg, gametest.RunSettings(game_seconds=5, launch_timeout=20, close_timeout=5), fake,

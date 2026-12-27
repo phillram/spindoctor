@@ -34,7 +34,7 @@ def _png_size(path):
 def test_every_helper_has_a_400x156_transparent_logo(helper):
     path = ASSETS / f"toolkit_{helper.key}.png"
     assert path.is_file(), f"no wheel art for {helper.name}: run build/make_toolkit_art.py"
-    assert _png_size(path) == (400, 156, 6)  # colour type 6: RGBA
+    assert _png_size(path) == (400, 156, 6)  # color type 6: RGBA
 
 
 def test_no_logo_without_a_helper():

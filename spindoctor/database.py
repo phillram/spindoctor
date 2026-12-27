@@ -147,7 +147,7 @@ class HyperspinDatabase:
         self.xml_path = xml_path
         # Main Menu.xml uses ``<game name="..." enabled="False"/>`` (attribute),
         # while per-system game databases use ``<enabled>No</enabled>`` (child).
-        # Hyperspin's two loaders honour different conventions, so callers tell
+        # Hyperspin's two loaders honor different conventions, so callers tell
         # us which schema to read and write.
         self._enabled_as_attribute = enabled_as_attribute
         # Synthetic wheels (Recently Played, Most Played) rank their games and
@@ -261,7 +261,7 @@ class HyperspinDatabase:
 
         When lxml is available, the order is derived from the parsed element
         tree rather than the insertion-order dict — this matters for the Main
-        Menu XML, where HyperSpin honours wheel position by element order.
+        Menu XML, where HyperSpin honors wheel position by element order.
         Falls back to dict iteration (which preserves insertion order in
         Python 3.7+) when the tree is not available.
         """
@@ -470,7 +470,7 @@ class HyperspinDatabase:
 
         *tmp_dir* is the scratch directory for the atomic temp file —
         pass ``config.effective_atomic_tmp_dir`` here.  When ``None``
-        the temp file lands next to the target (original behaviour).
+        the temp file lands next to the target (original behavior).
         :func:`resolve_atomic_tmp_dir` handles the same-filesystem check
         so a cross-drive *tmp_dir* is silently ignored.
         """
@@ -515,7 +515,7 @@ class HyperspinDatabase:
                        tmp_dir: Optional[Path] = None) -> bool:
         """Write added games and changed fields into the file's own text.
 
-        Re-serialising the tree re-indents every entry, turns CRLF into LF,
+        Re-serializing the tree re-indents every entry, turns CRLF into LF,
         rewrites the XML declaration and collapses ``<genre></genre>`` to
         ``<genre/>``. When the only edits are added games (``update-db``)
         and changed fields of existing games (``batch-edit``), each new
@@ -658,7 +658,7 @@ class HyperspinDatabase:
             _set_text(hdr, "listversion", "2.0")
             _set_text(hdr, "exporterversion", "SpinDoctor")
 
-        # Main Menu preserves the user's order (HyperSpin honours XML order
+        # Main Menu preserves the user's order (HyperSpin honors XML order
         # for the wheel); per-system DBs sort alphabetically for stability,
         # unless a caller (e.g. a ranked synthetic wheel) opts to keep order.
         if attr_mode or self._preserve_order:

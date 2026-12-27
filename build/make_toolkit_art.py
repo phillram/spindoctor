@@ -84,7 +84,7 @@ def _line_mask(line, font):
 
 
 def _text_mask(lines, font):
-    """The lines, each slanted and centred under the one before, trimmed to the ink."""
+    """The lines, each slanted and centered under the one before, trimmed to the ink."""
     from PIL import Image
 
     masks = [_line_mask(line, font) for line in lines]

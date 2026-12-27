@@ -199,7 +199,7 @@ Get the title from your own 3DS, in one of two ways:
 - **Azahar's Artic Setup Tool:** run it on the 3DS, then in Azahar choose
   **File > Set Up System Files...** and the Old 3DS setup. It installs `CFL_Res.dat` with
   the other system files Azahar uses. It also installs data unique to that console, so
-  don't share your `user` or `nand` folder afterwards (Azahar's own warning).
+  don't share your `user` or `nand` folder afterward (Azahar's own warning).
 - **GodMode9:** dump the console's own copy of title `0004009B00010202` as a decrypted
   CIA, then install it in Azahar with **File > Install CIA...**.
 

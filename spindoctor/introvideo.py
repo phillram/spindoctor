@@ -86,7 +86,7 @@ SWAP_RETRY_DELAY_SECONDS = 2.0
 #: Slack on top of the clip's length: HyperSpin starts the intro a few
 #: seconds after it opens, and the swap can start before HyperSpin does.
 SWAP_RETRY_MARGIN_SECONDS = 60.0
-#: Upper bound, so a mislabelled hour-long file can't hold the logon task
+#: Upper bound, so a mislabeled hour-long file can't hold the logon task
 #: for an hour. ``doctor`` warns about clips longer than this.
 SWAP_RETRY_MAX_SECONDS = 30 * 60.0
 

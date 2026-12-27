@@ -73,7 +73,7 @@ def test_select_off_then_on_restores_keycode(config, led_dir):
     lb.set_admin_led_controls(config, {"select": "off"}, dry_run=False, backup=False)
     lb.set_admin_led_controls(config, {"select": "Blue"}, dry_run=False, backup=False)
     text = (led_dir / "LEDBlinkyControls.xml").read_text(encoding="utf-8")
-    # Lighting it again restores alwaysActive="1", the colour, and its keycode.
+    # Lighting it again restores alwaysActive="1", the color, and its keycode.
     assert re.search(r'name="UI_SELECT"[^>]*alwaysActive="1"[^>]*color="Blue"[^>]*KEYCODE_ENTER', text)
 
 

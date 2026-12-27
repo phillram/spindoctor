@@ -131,7 +131,7 @@ Things worth knowing:
 - **DeSmuME on** also turns on its external BIOS and its interpreter CPU, which is
   slower than its JIT.
 - **Virtual Jaguar off** is its default, so its own per-title list may still use the
-  boot ROM for a game that needs it; on is always honoured. Jaguar CD has its own
+  boot ROM for a game that needs it; on is always honored. Jaguar CD has its own
   setting (`virtualjaguar_cd_boot_mode`), not changed here.
 - **PCSX2:** a `-fastboot` or `-slowboot` on the command line (a RocketLauncher
   module's parameters) or a game's own settings win over `EnableFastBoot`.

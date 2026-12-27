@@ -3,7 +3,7 @@
 On a real cabinet TheGamesDB's "clear logo" for the DSi game 1001
 BlockBusters came as the logo on opaque white, so the wheel would have
 shown a white box. Fitting a downloaded wheel logo now clears a solid
-background first (no transparent pixel, four corners one colour).
+background first (no transparent pixel, four corners one color).
 """
 from __future__ import annotations
 
@@ -64,13 +64,13 @@ def test_a_logo_with_transparency_is_left_as_it_is():
     assert _clear_solid_background(img, (400, 175)) is None
 
 
-def test_corners_of_different_colours_are_left_as_they_are():
+def test_corners_of_different_colors_are_left_as_they_are():
     img = Image.new("RGBA", (300, 120), WHITE)
     ImageDraw.Draw(img).rectangle((150, 0, 299, 119), fill=BLUE)   # a picture, not a background
     assert _clear_solid_background(img, (400, 175)) is None
 
 
-def test_a_picture_of_one_colour_is_left_as_it_is():
+def test_a_picture_of_one_color_is_left_as_it_is():
     assert _clear_solid_background(Image.new("RGBA", (300, 120), RED), (400, 175)) is None
 
 

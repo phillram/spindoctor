@@ -593,7 +593,7 @@ def test_settings_command_reports_a_file_it_cant_change(cabinet, tmp_path):
 
 # ── GUI ──────────────────────────────────────────────────────────────────────
 
-def test_gui_passes_apply_for_the_idle_tour_when_apply_is_ticked(monkeypatch):
+def test_gui_passes_apply_for_the_idle_tour_when_apply_is_checked(monkeypatch):
     from tests.test_gui import _build_gui_for_test
 
     app, _tk = _build_gui_for_test(monkeypatch)

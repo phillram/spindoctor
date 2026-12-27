@@ -90,7 +90,7 @@ eka2l1_qt.exe --device NEM-4 --mount writeable "<card folder>" --runng --fullscr
   ends EKA2L1; when the game quits through its own menu, EKA2L1 quits with it.
 - **One EKA2L1 at a time.** A module that waits for the process name `eka2l1_qt.exe` to
   close also waits for any other copy, such as a test copy.
-- **The border.** EKA2L1 fills the screen around the N-Gage picture with a light grey (a
+- **The border.** EKA2L1 fills the screen around the N-Gage picture with a light gray (a
   Qt setting). `background-image` in `config.yml` is drawn over the whole window under
   the game: point it at a black PNG, or a bezel picture, by a path relative to EKA2L1's
   folder (where RocketLauncher starts it).
@@ -120,7 +120,7 @@ eka2l1_qt.exe --device NEM-4 --mount writeable "<card folder>" --runng --fullscr
   Back (Share) 6, Start (Options) 7, D-pad up 11, right 12, down 13, left 14, left stick
   right 300, left 301, down 302, up 303, L2 308, R2 309.
 - **Targets** are the phone's key codes: `0` to `9` are 48 to 57, `*` 42, `#` 127, the
-  D-pad up 16, down 17, left 14, right 15, its centre (OK) 167, left soft key 164, right
+  D-pad up 16, down 17, left 14, right 15, its center (OK) 167, left soft key 164, right
   soft key 165, green (call) key 180.
 
 N-Gage games use 5 and 7 as their main buttons, then 1, 3, 9, 0, `*` and `#`; the soft
@@ -192,7 +192,7 @@ eka2l1_qt.exe --device RM-333 --run E:\sys\bin\<program>.exe --fullscreen
   after starting in some runs: start them again), and 3 didn't (a scrambled screen,
   garbled text, a crash at start). A few games that play show some of their text
   garbled.
-- **Keys.** These games confirm with OK (the phone's centre key, a tick on screen), where
+- **Keys.** These games confirm with OK (the phone's center key, a check mark on screen), where
   the classic N-Gage games use 5: Block Breaker Deluxe ignores 5 in its menus and on
   "Press ✓ to start". Put OK (167) on the main panel button and the pad's Cross.
 - **A separate EKA2L1 for this wheel.** The phones in one EKA2L1 share its C: and E:
@@ -211,6 +211,6 @@ desktop, where a window capture can't see EKA2L1's OpenGL picture. Keep the port
 the cabinet itself.
 
 A game started with `--run` has no API session, so `GET /v1/screenshot` refuses it. Starting
-a phone app that shows no window through the API afterwards (on the N85, `AcControl`,
+a phone app that shows no window through the API afterward (on the N85, `AcControl`,
 `POST /v1/apps/0x2000A2AA/launch`) opens one, and the screenshots then show the game, which
 stays in front.

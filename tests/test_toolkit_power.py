@@ -114,7 +114,7 @@ def test_esc_cancels_before_anything_is_closed():
     assert screen.calls[0] == ("count", "Shutting down", 5)
     assert ("close",) in screen.calls
     assert ops.calls == [("activate", "HyperSpin.exe")]
-    assert any("cancelled" in line for line in lines)
+    assert any("canceled" in line for line in lines)
 
 
 QUIT = ("start", LEDBLINKY_EXE, ("2",))
@@ -228,9 +228,9 @@ def test_log_file_is_written_and_kept_small(tmp_path, monkeypatch):
     monkeypatch.setattr(config_mod, "CONFIG_DIR", tmp_path / ".spindoctor")
     monkeypatch.setattr(cp, "LOG_LIMIT", 10)
     cp.log_to_file("shutdown: countdown started (5 s)")
-    cp.log_to_file("shutdown: cancelled with Esc")
+    cp.log_to_file("shutdown: canceled with Esc")
     log = tmp_path / ".spindoctor" / "toolkit.log"
-    assert log.read_text(encoding="utf-8").endswith("shutdown: cancelled with Esc\n")
+    assert log.read_text(encoding="utf-8").endswith("shutdown: canceled with Esc\n")
     assert "countdown started" in (tmp_path / ".spindoctor" / "toolkit.log.1").read_text(encoding="utf-8")
 
 

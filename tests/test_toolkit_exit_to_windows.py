@@ -106,7 +106,7 @@ def test_explorer_that_cannot_start_exits_1(monkeypatch):
     assert code == 1 and any("could not start" in line for line in lines)
 
 
-def test_cancelled_exit_closes_nothing():
+def test_canceled_exit_closes_nothing():
     screen, ops = FakeScreen(go=False), ExplorerOps()
     assert cp.run("exit-to-windows", Config(), screen=screen, ops=ops, log=lambda _l: None) == 0
     assert ops.calls == [("activate", "HyperSpin.exe")]

@@ -313,7 +313,7 @@ def test_clear_native_favorites_only_strips_value_one(config_home, tmp_path, mon
 
 
 def test_find_favorites_txt_case_insensitive(tmp_path):
-    """_find_favorites_txt finds the file regardless of capitalisation."""
+    """_find_favorites_txt finds the file regardless of capitalization."""
     sys_dir = tmp_path / "MAME"
     sys_dir.mkdir()
     # Write as "Favorites.txt" (capital F)
@@ -351,7 +351,7 @@ def test_sync_native_reads_favorites_txt(config_home, tmp_path, monkeypatch):
 
 
 def test_sync_native_reads_favorites_txt_capital_f(config_home, tmp_path, monkeypatch):
-    """favorites.txt is found even when capitalised as Favorites.txt."""
+    """favorites.txt is found even when capitalized as Favorites.txt."""
     roms, hs, rl = _build_layout(tmp_path)
     monkeypatch.setattr("spindoctor.favorites.FAVORITES_FILE",
                         config_home / "favorites.json")
@@ -617,7 +617,7 @@ def test_rebuild_writes_hyperspin_settings_ini_when_missing(config_home, tmp_pat
 def test_rebuild_preserves_existing_hyperspin_settings_ini(config_home, tmp_path, monkeypatch):
     """rebuild must NOT overwrite Settings/<system>.ini when it already exists.
 
-    User customisations (wheel layout, filter settings, etc.) must survive
+    User customizations (wheel layout, filter settings, etc.) must survive
     repeated rebuilds.
     """
     roms, hs, rl = _build_layout(tmp_path)
@@ -625,7 +625,7 @@ def test_rebuild_preserves_existing_hyperspin_settings_ini(config_home, tmp_path
                         config_home / "favorites.json")
     cfg = _cfg(roms, hs, rl)
 
-    # Pre-create a customised settings file.
+    # Pre-create a customized settings file.
     settings_dir = hs / "Settings"
     settings_dir.mkdir(parents=True, exist_ok=True)
     custom_content = "[exe info]\nhyperlaunch=true\ncustom_option=preserved\n"

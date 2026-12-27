@@ -14,7 +14,7 @@ from spindoctor import archives
 # ─── archive_kind / is_archive ────────────────────────────────────────────────
 
 
-def test_archive_kind_recognises_known_extensions(tmp_path):
+def test_archive_kind_recognizes_known_extensions(tmp_path):
     samples = {
         "rom.zip": "zip",
         "rom.7z": "7z",

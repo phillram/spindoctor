@@ -22,7 +22,7 @@ from spindoctor import clips, gamecapture, gametest, genmedia, media_scan
 from spindoctor.cli import cli
 from spindoctor.config import save_config
 
-from tests.gametest_helpers import GameBehaviour, build_cabinet
+from tests.gametest_helpers import GameBehavior, build_cabinet
 from tests.test_gamecapture import MOVING, Desktop, FakeSound, FakeTools
 
 #: A 4:3 game in the middle of a 1280x720 take (MOVING), and a 16:9 one filling it.
@@ -57,8 +57,8 @@ def cfg(tmp_path, monkeypatch):
     return config
 
 
-def _desktop(cfg, *behaviours, analyzes=()):
-    fake = Desktop(Path(cfg.rocketlauncher_dir), list(behaviours))
+def _desktop(cfg, *behaviors, analyzes=()):
+    fake = Desktop(Path(cfg.rocketlauncher_dir), list(behaviors))
     FakeSound.clock = fake
     return fake, Tools(fake, *analyzes)
 
@@ -74,9 +74,9 @@ def _record(cfg, fake, tools, **capture):
     return done, stage, results
 
 
-def _not_starting() -> GameBehaviour:
+def _not_starting() -> GameBehavior:
     """Nothing opens: the game didn't start."""
-    return GameBehaviour(window_after=None, emulator="")
+    return GameBehavior(window_after=None, emulator="")
 
 
 def _flat(text: str) -> str:
@@ -177,7 +177,7 @@ def test_the_plan_says_the_size_only_when_it_isnt_the_default(desktop):
 
 def test_resume_carries_on_at_the_runs_size(desktop):
     fake, tools = desktop
-    fake.behaviours = [_not_starting()]
+    fake.behaviors = [_not_starting()]
     out = _flat(_cli("-s", "NES", "--wait", "5", "--seconds", "20", "--size", "1280x720",
                      "--stop-after-failures", "1", "--apply", "--yes").output)
     assert "Stopped early" in out and tools.clips == []

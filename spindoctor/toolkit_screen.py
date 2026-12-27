@@ -163,7 +163,7 @@ class Screen:
         except OSError:
             pass
         self._big, self._small = "", ""
-        self._cancelled = False
+        self._canceled = False
         self._hotkey = False
         self._hinst = api.GetModuleHandleW(None)
         self._class = f"SpinDoctorScreen{id(self):x}"
@@ -203,7 +203,7 @@ class Screen:
     def count(self, verb: str, seconds: int, cancel_text: str = "Press Esc to cancel") -> bool:
         """Count down from *seconds*; False when Esc (or Alt+F4) cancels it."""
         api = self._api
-        self._cancelled = False
+        self._canceled = False
         self._hotkey = bool(api.RegisterHotKey(self.hwnd, _HOTKEY_ID, _MOD_NOREPEAT, VK_ESCAPE))
         try:
             end = time.monotonic() + seconds
@@ -213,7 +213,7 @@ class Screen:
                     return True
                 self.show(f"{verb} in {left}", cancel_text)
                 self._pump(min(0.25, max(0.01, end - time.monotonic())))
-                if self._cancelled:
+                if self._canceled:
                     return False
         finally:
             if self._hotkey:
@@ -274,7 +274,7 @@ class Screen:
         while True:
             while api.PeekMessageW(api.ctypes.byref(msg), None, 0, 0, _PM_REMOVE):
                 if msg.message == _WM_HOTKEY and msg.wParam == _HOTKEY_ID:
-                    self._cancelled = True
+                    self._canceled = True
                     continue
                 api.TranslateMessage(api.ctypes.byref(msg))
                 api.DispatchMessageW(api.ctypes.byref(msg))
@@ -305,10 +305,10 @@ class Screen:
                 api.SetCursor(None)  # no mouse pointer over the screen
                 return 1
             if message == _WM_KEYDOWN and wparam == VK_ESCAPE:
-                self._cancelled = True  # when the hotkey couldn't be registered
+                self._canceled = True  # when the hotkey couldn't be registered
                 return 0
             if message == _WM_CLOSE:
-                self._cancelled = True  # Alt+F4 cancels too; close() destroys it
+                self._canceled = True  # Alt+F4 cancels too; close() destroys it
                 return 0
         except Exception:  # noqa: BLE001 — never let an error escape into Windows
             pass

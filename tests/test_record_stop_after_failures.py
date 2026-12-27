@@ -24,15 +24,15 @@ from spindoctor import _testrun, clips, gamecapture, gametest, genmedia, media_s
 from spindoctor.cli import cli
 from spindoctor.config import save_config
 
-from tests.gametest_helpers import GameBehaviour, build_cabinet
+from tests.gametest_helpers import GameBehavior, build_cabinet
 from tests.test_gamecapture import MOVING, Desktop, FakeSound, FakeTools
 
 LOG = "13:05:01:123 | RL |    ERROR   | +0     | ScriptError - There was an error waiting for the window\n"
 
 
-def not_starting() -> GameBehaviour:
+def not_starting() -> GameBehavior:
     """RocketLauncher's module gives up on the emulator's window and closes."""
-    return GameBehaviour(window_after=None, emulator="", quits_after=46, log=LOG)
+    return GameBehavior(window_after=None, emulator="", quits_after=46, log=LOG)
 
 
 @pytest.fixture
@@ -51,8 +51,8 @@ def cfg(tmp_path, monkeypatch):
     return config
 
 
-def _desktop(cfg, *behaviours, analyzes=()):
-    fake = Desktop(Path(cfg.rocketlauncher_dir), list(behaviours))
+def _desktop(cfg, *behaviors, analyzes=()):
+    fake = Desktop(Path(cfg.rocketlauncher_dir), list(behaviors))
     FakeSound.clock = fake
     return fake, FakeTools(fake, *analyzes)
 
@@ -109,7 +109,7 @@ def test_a_stopped_run_carries_on_once_the_emulator_is_fixed(cfg):
 
 
 def test_a_game_that_opens_starts_the_count_again(cfg):
-    fake, tools = _desktop(cfg, not_starting(), GameBehaviour(), not_starting())
+    fake, tools = _desktop(cfg, not_starting(), GameBehavior(), not_starting())
     done, _stage, results = _record(cfg, fake, tools, stop_after_failures=2)
     assert [s for _g, s, _r in results] == ["FAIL", "PASS", "FAIL"]
     assert done.run.finished and not done.halted
@@ -118,7 +118,7 @@ def test_a_game_that_opens_starts_the_count_again(cfg):
 def test_only_games_that_never_opened_count(cfg):
     """A game that opened doesn't count, whatever came of it: one that closed
     by itself, a black picture, a still only."""
-    fake, tools = _desktop(cfg, GameBehaviour(quits_after=15), analyzes=[
+    fake, tools = _desktop(cfg, GameBehavior(quits_after=15), analyzes=[
         clips.Analysis(**dict(MOVING, black=34.0)), clips.Analysis(**dict(MOVING, frozen=34.0))])
     done, _stage, results = _record(cfg, fake, tools, stop_after_failures=1)
     assert [(s, r.split(":")[0]) for _g, s, r in results] == [
@@ -130,10 +130,10 @@ def test_only_games_that_never_opened_count(cfg):
 def test_every_way_of_not_starting_counts(cfg):
     """Nothing opened, a pop-up before the game's window, a crash before it:
     each is a game that didn't start.  The count goes on across wheels."""
-    fake, tools = _desktop(cfg, GameBehaviour(window_after=None, emulator=""),
-                           GameBehaviour(window_after=None, popup=(4, "Error", "#32770", 400, 200)),
+    fake, tools = _desktop(cfg, GameBehavior(window_after=None, emulator=""),
+                           GameBehavior(window_after=None, popup=(4, "Error", "#32770", 400, 200)),
                            not_starting(),
-                           GameBehaviour(window_after=None, crash_after=4))
+                           GameBehavior(window_after=None, crash_after=4))
     done, _stage, results = _record(cfg, fake, tools, _plan(cfg, "NES", "MAME"), stop_after_failures=4)
     reasons = [r for _g, _s, r in results]
     assert reasons[0].startswith("Nothing saved: Game didn't start: nothing opened within ")
@@ -181,7 +181,7 @@ def desktop(tmp_path, cfg, monkeypatch):
 
 def test_the_command_stops_says_why_and_resumes(desktop):
     fake = desktop
-    fake.behaviours = [not_starting(), not_starting()]
+    fake.behaviors = [not_starting(), not_starting()]
     result = _cli("-s", "NES", "--wait", "5", "--seconds", "20", "--stop-after-failures", "2", "--apply", "--yes")
     out = _flat(result.output)
     assert result.exit_code == 0, result.output
@@ -202,7 +202,7 @@ def test_any_early_stop_with_nothing_made_can_be_resumed(desktop):
     said --resume carries on, then deleted the empty batch, so --resume found
     no run to carry on."""
     fake = desktop
-    fake.behaviours = [GameBehaviour(window_after=None, emulator="")]     # waits out the launch timeout
+    fake.behaviors = [GameBehavior(window_after=None, emulator="")]     # waits out the launch timeout
     out = _flat(_cli("-s", "NES", "--wait", "5", "--seconds", "20", "--minutes", "1", "--apply", "--yes").output)
     assert "0 recorded, 0 still only, 1 with nothing saved." in out and len(fake.launches) == 1
     assert "Stopped early: the 1 minutes are up." in out and "Nothing was made yet." in out
@@ -212,7 +212,7 @@ def test_any_early_stop_with_nothing_made_can_be_resumed(desktop):
 
 def test_the_command_tries_every_game_by_default_until_five_in_a_row(desktop):
     fake = desktop
-    fake.behaviours = [not_starting(), not_starting(), not_starting()]
+    fake.behaviors = [not_starting(), not_starting(), not_starting()]
     out = _flat(_cli("-s", "NES", "--wait", "5", "--seconds", "20", "--apply", "--yes").output)
     assert "0 recorded, 0 still only, 3 with nothing saved." in out and len(fake.launches) == 3
     assert "Stopped early" not in out

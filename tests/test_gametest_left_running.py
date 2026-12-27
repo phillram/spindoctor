@@ -18,7 +18,7 @@ from pathlib import Path
 from spindoctor import gamecapture, gametest
 from spindoctor._win32 import ProcInfo
 
-from tests.gametest_helpers import FakeWindows, GameBehaviour, build_cabinet
+from tests.gametest_helpers import FakeWindows, GameBehavior, build_cabinet
 
 SANAE = gametest.PlannedGame("PC Games", "Doom", "Doom", emulator="PCLauncher")
 ALPHA = gametest.PlannedGame("NES", "Alpha", "Alpha (USA)", emulator="Nestopia")
@@ -28,9 +28,9 @@ REASON = ("RocketLauncher closed after 5 seconds, but Sanae.exe, which it starte
           "AppWaitExe=Sanae.exe or FadeTitle)")
 
 
-def _runner(tmp_path, behaviour, script, runner_class=gametest.Runner, **kw):
+def _runner(tmp_path, behavior, script, runner_class=gametest.Runner, **kw):
     cfg = build_cabinet(tmp_path)
-    fake = FakeWindows(Path(cfg.rocketlauncher_dir), [behaviour])
+    fake = FakeWindows(Path(cfg.rocketlauncher_dir), [behavior])
     fake.on_sleep = lambda f: script(f, f.current, f.t - f.current["t0"]) if f.current else None
     settings = gametest.RunSettings(game_seconds=5, launch_timeout=20, close_timeout=5)
     run_dir = tmp_path / "run"
@@ -57,7 +57,7 @@ def _ahk_runs_sanae(f, cur, e):
 # ─── the game a script started is found, named and closed ─────────────────────
 
 def test_a_game_left_by_a_launcher_script_is_named_and_closed(tmp_path):
-    runner, fake = _runner(tmp_path, GameBehaviour(**QUITS), _ahk_runs_sanae)
+    runner, fake = _runner(tmp_path, GameBehavior(**QUITS), _ahk_runs_sanae)
     result = runner.launch(SANAE)
     assert (result.status, result.reason) == ("FAIL", REASON)
     assert "SpinDoctor closed Sanae.exe" in result.details
@@ -68,7 +68,7 @@ def test_a_game_left_by_a_launcher_script_is_named_and_closed(tmp_path):
 
 
 def test_recording_saves_nothing_and_says_why(tmp_path):
-    runner, fake = _runner(tmp_path, GameBehaviour(**QUITS), _ahk_runs_sanae,
+    runner, fake = _runner(tmp_path, GameBehavior(**QUITS), _ahk_runs_sanae,
                            runner_class=gamecapture.CaptureRunner, capture=gamecapture.CaptureSettings(),
                            stage=None, states={}, tools=None)
     result = runner.launch(SANAE)
@@ -85,7 +85,7 @@ def test_a_game_that_restarts_itself_is_found_from_its_first_process(tmp_path):
             cur["t_second"] = f.add_proc("game.exe", cur["t_first"])
             f.remove(cur["t_first"])
 
-    runner, fake = _runner(tmp_path, GameBehaviour(**QUITS), relaunch)
+    runner, fake = _runner(tmp_path, GameBehavior(**QUITS), relaunch)
     result = runner.launch(ALPHA)
     assert result.reason == ("RocketLauncher closed after 5 seconds, but game.exe, which it started, "
                              "is still running: RocketLauncher isn't waiting for the game")
@@ -103,7 +103,7 @@ def test_a_game_that_opened_before_rocketlauncher_closed(tmp_path):
         if e >= 6 and cur["t_launcher"] in f.procs:
             f.remove(cur["t_launcher"])
 
-    runner, fake = _runner(tmp_path, GameBehaviour(window_after=None, emulator="", quits_after=6), launcher)
+    runner, fake = _runner(tmp_path, GameBehavior(window_after=None, emulator="", quits_after=6), launcher)
     result = runner.launch(ALPHA)
     assert result.reason.startswith("RocketLauncher closed after 6 seconds, but game.exe, which it started, "
                                     "is still running")
@@ -112,7 +112,7 @@ def test_a_game_that_opened_before_rocketlauncher_closed(tmp_path):
 
 def test_the_module_in_the_log_says_it_is_pclauncher(tmp_path):
     log = "12:00:00:000 | RL | INFO | +0 | Main - Doom will use module: C:\\RL\\Modules\\PCLauncher\\PCLauncher.ahk\n"
-    runner, _fake = _runner(tmp_path, GameBehaviour(log=log, **QUITS), _ahk_runs_sanae)
+    runner, _fake = _runner(tmp_path, GameBehavior(log=log, **QUITS), _ahk_runs_sanae)
     item = gametest.PlannedGame("PC Games", "Doom", "Doom")  # an older plan: no emulator
     assert runner.launch(item).reason == REASON
 
@@ -123,7 +123,7 @@ def test_several_programs_are_named_and_helpers_left_alone(tmp_path):
         if "t_sanae" in cur and "t_more" not in cur:
             cur["t_more"] = [f.add_proc(n, cur["t_ahk"]) for n in ("Updater.exe", "xpadder.exe")]
 
-    runner, fake = _runner(tmp_path, GameBehaviour(**QUITS), several)
+    runner, fake = _runner(tmp_path, GameBehavior(**QUITS), several)
     result = runner.launch(SANAE)
     assert result.reason.startswith("RocketLauncher closed after 5 seconds, but Sanae.exe and Updater.exe, "
                                     "which it started, are still running")
@@ -132,7 +132,7 @@ def test_several_programs_are_named_and_helpers_left_alone(tmp_path):
 
 
 def test_one_it_cannot_close_is_said(tmp_path):
-    runner, fake = _runner(tmp_path, GameBehaviour(**QUITS), _ahk_runs_sanae)
+    runner, fake = _runner(tmp_path, GameBehavior(**QUITS), _ahk_runs_sanae)
     terminate = fake.terminate
     fake.terminate = lambda pid: False if fake.procs.get(pid, ProcInfo(0, 0, "")).name == "Sanae.exe" else terminate(pid)
     result = runner.launch(SANAE)
@@ -158,13 +158,13 @@ def _quick_launcher(logged: bool):
 
 
 def test_a_launcher_only_the_log_names_is_followed(tmp_path):
-    runner, fake = _runner(tmp_path, GameBehaviour(**QUITS), _quick_launcher(logged=True))
+    runner, fake = _runner(tmp_path, GameBehavior(**QUITS), _quick_launcher(logged=True))
     assert runner.launch(SANAE).reason == REASON
     assert "Sanae.exe" not in _names(fake)
 
 
 def test_without_the_log_line_such_a_launcher_cant_be_followed(tmp_path):
-    runner, fake = _runner(tmp_path, GameBehaviour(**QUITS), _quick_launcher(logged=False))
+    runner, fake = _runner(tmp_path, GameBehavior(**QUITS), _quick_launcher(logged=False))
     assert runner.launch(SANAE).reason == "Game didn't start: RocketLauncher closed after 5 seconds"
     assert "Sanae.exe" in _names(fake)
 
@@ -192,7 +192,7 @@ def test_a_reused_pid_is_not_followed(tmp_path):
             f.procs[cur["t_ahk"]] = ProcInfo(cur["t_ahk"], 100, "Notepad.exe")
             cur["t_other"] = f.add_proc("Other.exe", cur["t_ahk"])
 
-    runner, fake = _runner(tmp_path, GameBehaviour(**QUITS), reused)
+    runner, fake = _runner(tmp_path, GameBehavior(**QUITS), reused)
     assert runner.launch(SANAE).reason == "Game didn't start: RocketLauncher closed after 5 seconds"
     assert {"Notepad.exe", "Other.exe"} <= _names(fake) and fake.terminated == []
 
@@ -207,7 +207,7 @@ def test_a_running_program_the_log_names_is_not_followed(tmp_path):
             log.write_text(f"12:00:00:000 | MD | INFO | +0 | PCLauncher - Waiting for PID: {pid}\n", encoding="utf-8")
             os.utime(log, (f.t, f.t))
 
-    runner, fake = _runner(tmp_path, GameBehaviour(**QUITS), named)
+    runner, fake = _runner(tmp_path, GameBehavior(**QUITS), named)
     assert runner.launch(SANAE).reason == "Game didn't start: RocketLauncher closed after 5 seconds"
     assert {"Notepad.exe", "Other.exe"} <= _names(fake) and fake.terminated == []
 
@@ -215,7 +215,7 @@ def test_a_running_program_the_log_names_is_not_followed(tmp_path):
 def test_a_program_running_before_the_launch_is_never_taken(tmp_path):
     # Its own parent ended long ago, and Windows gave that PID to the launcher.
     cfg = build_cabinet(tmp_path)
-    fake = FakeWindows(Path(cfg.rocketlauncher_dir), [GameBehaviour(**QUITS)])
+    fake = FakeWindows(Path(cfg.rocketlauncher_dir), [GameBehavior(**QUITS)])
     ahk_pid = fake.next_pid + 14  # the fake hands out PIDs 7 apart: the keeper, RocketLauncher, AutoHotkey
     keeper = fake.add_proc("Keeper.exe", ahk_pid)
     fake.on_sleep = lambda f: _ahk_runs_sanae(f, f.current, f.t - f.current["t0"]) if f.current else None
@@ -238,16 +238,16 @@ def test_a_normal_launch_owns_no_more_than_before(tmp_path):
             cur["tool"] = f.add_proc("tool.exe", cur["t_ahk"])
             f.remove(cur["t_ahk"])
 
-    runner, fake = _runner(tmp_path, GameBehaviour(), tool)
+    runner, fake = _runner(tmp_path, GameBehavior(), tool)
     result = runner.launch(ALPHA)
     assert (result.status, result.reason) == ("PASS", "Opened and ran normally")
     assert "tool.exe" in _names(fake) and fake.terminated == []
 
 
 def test_nothing_left_keeps_the_old_reasons(tmp_path):
-    runner, fake = _runner(tmp_path, GameBehaviour(**QUITS), lambda f, cur, e: None)
+    runner, fake = _runner(tmp_path, GameBehavior(**QUITS), lambda f, cur, e: None)
     result = runner.launch(SANAE)
     assert result.reason == "Game didn't start: RocketLauncher closed after 5 seconds"
     assert not any(d.startswith("SpinDoctor closed") for d in result.details)
-    runner, fake = _runner(tmp_path / "b", GameBehaviour(window_after=2, quits_after=6), lambda f, cur, e: None)
+    runner, fake = _runner(tmp_path / "b", GameBehavior(window_after=2, quits_after=6), lambda f, cur, e: None)
     assert runner.launch(ALPHA).reason == "Game closed by itself 4 seconds after it opened"

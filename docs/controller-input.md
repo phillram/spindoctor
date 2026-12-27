@@ -25,7 +25,7 @@ For a second pad, use the configured Player-2 keys rather than duplicating P1.
 
 Start DS4Windows once at Windows login, not again from HyperSpin. Keep it alive
 when HyperSpin exits so running emulators do not lose their virtual controller.
-Tick **Start Minimized** and **Close Minimizes**, untick **Minimize to Taskbar**
+Check **Start Minimized** and **Close Minimizes**, uncheck **Minimize to Taskbar**
 to keep its window in the tray rather than resurfacing after games close.
 
 Remove redundant native joystick/menu mapper configuration only after testing

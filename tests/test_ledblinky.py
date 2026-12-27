@@ -63,8 +63,8 @@ def test_parse_listxml_basic():
 def test_synth_controls_emits_buttons_and_joystick():
     """controls.ini sections must use LedBlinky runtime key names.
 
-    LedBlinky treats every unrecognised key as a literal control identifier.
-    Keys like P1_NUMBUTTONS or P1_CONTROLS are not recognised and silently
+    LedBlinky treats every unrecognized key as a literal control identifier.
+    Keys like P1_NUMBUTTONS or P1_CONTROLS are not recognized and silently
     replace the real button names, breaking LED mapping at game launch.
     """
     info = parse_listxml(SAMPLE_LISTXML)["1942"]
@@ -983,7 +983,7 @@ def test_sync_players_mirrors_p1_color_per_key(tmp_path):
 
 def test_sync_players_does_not_overwrite_existing_p2_keys(tmp_path):
     """Keys already present in Colors.ini for P2 are left untouched
-    (default override=False behaviour)."""
+    (default override=False behavior)."""
     controls = (
         "[mygame]\n"
         "P1_BUTTON1=1\nP2_BUTTON1=1\n"

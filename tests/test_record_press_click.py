@@ -21,7 +21,7 @@ from spindoctor import _win32, gamecapture, gametest, genmedia, media_scan
 from spindoctor.cli import cli
 from spindoctor.config import save_config
 
-from tests.gametest_helpers import GameBehaviour, build_cabinet
+from tests.gametest_helpers import GameBehavior, build_cabinet
 from tests.test_gamecapture import Desktop, FakeSound, FakeTools, _plan, _record
 
 AT = 0x0001 | 0x4000 | 0x8000   # MOUSEEVENTF_MOVE | VIRTUALDESK | ABSOLUTE
@@ -58,10 +58,10 @@ class TouchDesktop(Desktop):
         return None
 
 
-def _setup(tmp_path, *behaviours):
+def _setup(tmp_path, *behaviors):
     cfg = build_cabinet(tmp_path)
     cfg.output_dir = str(tmp_path / "out")
-    fake = TouchDesktop(Path(cfg.rocketlauncher_dir), list(behaviours))
+    fake = TouchDesktop(Path(cfg.rocketlauncher_dir), list(behaviors))
     FakeSound.clock = fake
     return cfg, fake, FakeTools(fake)
 
@@ -271,7 +271,7 @@ def test_the_input_watcher_ignores_clicks_without_a_device(pointer):
 # ─── during a run ────────────────────────────────────────────────────────────
 
 def test_a_click_press_lands_in_the_games_window(tmp_path, home):
-    cfg, fake, tools = _setup(tmp_path, GameBehaviour(exit_key_works=False, window=(100, 50, 1280, 720)))
+    cfg, fake, tools = _setup(tmp_path, GameBehavior(exit_key_works=False, window=(100, 50, 1280, 720)))
     _record(cfg, fake, tools, _plan(cfg, count=1), presses=gamecapture.parse_presses(["1:Click@50%,75%"]))
     # The window's inside: (108, 81, 1264, 681); 50% and 75% of it.
     assert fake.clicks == [(108 + 632, 81 + 510, 80, False)]
@@ -279,14 +279,14 @@ def test_a_click_press_lands_in_the_games_window(tmp_path, home):
 
 
 def test_without_the_games_window_a_click_is_on_the_screen(tmp_path, home):
-    cfg, fake, tools = _setup(tmp_path, GameBehaviour(exit_key_works=False))
+    cfg, fake, tools = _setup(tmp_path, GameBehavior(exit_key_works=False))
     fake.no_client = True
     _record(cfg, fake, tools, _plan(cfg, count=1), presses=gamecapture.parse_presses(["1:RightClick@50%,75%"]))
     assert fake.clicks == [(960, 810, 80, True)]
 
 
 def test_play_clicks_and_presses_keys_at_random(tmp_path, home):
-    cfg, fake, tools = _setup(tmp_path, GameBehaviour(exit_key_works=False))
+    cfg, fake, tools = _setup(tmp_path, GameBehavior(exit_key_works=False))
     play = gamecapture.parse_play(["A Click@50%,70%"])
     _record(cfg, fake, tools, _plan(cfg, count=1), presses=gamecapture.parse_presses(["1:Enter"]), play=play)
     assert fake.pressed[0] == [0x0D]

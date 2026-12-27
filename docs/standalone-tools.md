@@ -73,7 +73,7 @@ In the GUI it's **Custom Wheels → Cabinet tools for HyperSpin**. Each tool is
 listed with what it does and where it is installed (refreshed after each
 install or uninstall, or with **Check status**):
 
-- **Wheel entries**: pick the wheel (Toolkit by default), tick the tools and
+- **Wheel entries**: pick the wheel (Toolkit by default), check the tools and
   click **Install into Toolkit wheel** or **Uninstall from Toolkit wheel**;
   the buttons name the wheel picked and follow **Apply changes** (off: a
   preview). **Or for HyperHQ's Tools menu** writes the same tools as `.bat`
@@ -99,7 +99,7 @@ with `HideConsole=true` and no `AppWaitExe` it stops with an error instead.
 | `shut-down-cabinet`, `restart-cabinet` | Cancelable countdown, close frontend, shut down/restart Windows |
 | `exit-to-windows` | Close frontend and restore desktop/taskbar |
 | `reset-button-lights` | Clear PAC-LED64 onboard flash speeds |
-| `restart-button-lights` | End and restart LEDBlinky, for buttons frozen on one colour after a USB drop-out |
+| `restart-button-lights` | End and restart LEDBlinky, for buttons frozen on one color after a USB drop-out |
 | `set-windows-resolution` | Restore primary display to HyperSpin's configured resolution |
 | `idle-tour` | Start alongside HyperSpin, not from a wheel/menu |
 | `hyperspin-watchdog` | Start alongside HyperSpin; restart it before its memory runs out ([details](hyperspin-watchdog.md)) |

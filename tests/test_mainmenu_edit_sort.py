@@ -2,7 +2,7 @@
 
 - Windows PowerShell 5.1 pipes a UTF-8 byte-order mark in front of the
   first line when ``$OutputEncoding`` is UTF-8.  ``edit`` called that line
-  an unrecognised command, ran every later index move one step off, and
+  an unrecognized command, ran every later index move one step off, and
   still saved with exit code 0.
 - HyperSpin's own Main Menu.xml lists names only, so ``sort manufacturer``
   and ``sort year`` sorted A-Z while saying they sorted by maker or year.
@@ -91,7 +91,7 @@ def _edit_through_a_pipe(menu_path, commands):
 def test_edit_ignores_a_bom_before_the_first_command(cabinet, bom):
     result = _edit(bom + "move 2 to 1\nmove 4 to 2\nq\ny\n")
     assert result.exit_code == 0, result.output
-    assert "unrecognised" not in result.output
+    assert "unrecognized" not in result.output
     assert _names(cabinet) == ["MAME", "Atari 2600", "Sega Genesis", "Nintendo 3DS"]
 
 
@@ -106,7 +106,7 @@ def test_edit_saves_nothing_when_a_piped_command_fails(cabinet):
     assert cabinet.read_bytes() == before
 
 
-def test_edit_saves_nothing_after_an_unrecognised_command(cabinet):
+def test_edit_saves_nothing_after_an_unrecognized_command(cabinet):
     before = cabinet.read_bytes()
     result = _edit("mvoe 2 to 1\nmove 3 to 1\nq\ny\n")
     assert result.exit_code == 1

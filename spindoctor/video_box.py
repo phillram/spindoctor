@@ -10,7 +10,7 @@ whole canvas, which is the screen's own shape: on a 16:9 screen every 4:3
 video or still in it played a third too wide.
 
 :func:`box_for` gives the largest box of a video's shape on the canvas,
-centred (dark bands down the sides of a 4:3 video on a 16:9 screen), and
+centered (dark bands down the sides of a 4:3 video on a 16:9 screen), and
 :func:`theme_with_box` writes it into a copy of the plain theme.  A video's
 shape is the one it is shown at (an MP4's track header, an FLV's
 ``onMetaData``, a PNG still's header), except that a frame at a TV's or
@@ -80,7 +80,7 @@ _VIDEO_TAG = re.compile(rb"<video\b[^>]*>", re.IGNORECASE)
 
 
 class VideoBox(NamedTuple):
-    """A ``<video>`` box in canvas units (centred on the canvas), the shape
+    """A ``<video>`` box in canvas units (centered on the canvas), the shape
     (width / height) it shows its video at on the screen, and how many
     videos or stills were read to choose that shape."""
     w: float

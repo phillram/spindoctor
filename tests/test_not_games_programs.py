@@ -18,7 +18,7 @@ from spindoctor.cli import cli
 from spindoctor.config import save_config
 from spindoctor.rl_rom_paths import _RomLookup
 
-from tests.gametest_helpers import FakeWindows, GameBehaviour, build_cabinet
+from tests.gametest_helpers import FakeWindows, GameBehavior, build_cabinet
 
 GAMES = r"C:\Games\PC Games"
 # (database name, its program; None = in the wheel's own PC Games.ini)
@@ -223,7 +223,7 @@ def test_the_launch_tester_skips_them(tmp_path):
 
 def test_a_run_never_launches_one_whatever_its_plan_says(tmp_path, home):
     cfg = _cabinet(tmp_path)
-    fake = FakeWindows(Path(cfg.rocketlauncher_dir), [GameBehaviour()])
+    fake = FakeWindows(Path(cfg.rocketlauncher_dir), [GameBehavior()])
     plan = gametest.Plan(games=[gametest.PlannedGame("PC Games", "Bloodrayne Betrayal", "Bloodrayne Betrayal",
                                                      emulator="PCLauncher"),
                                 gametest.PlannedGame("NES", "Alpha")])
