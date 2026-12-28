@@ -69,7 +69,7 @@ def test_ranked_builder_reuses_source_cache_and_preserves_metadata(config_home, 
     assert summary.entries == 2
     games = ET.parse(summary.db_path).getroot().findall("game")
     assert [game.get("name") for game in games] == ["B", "A"]
-    assert games[0].findtext("description") == "Beta (MAME)"
+    assert games[0].findtext("description") == "01. Beta (MAME)"
     assert games[0].get("custom") == "keep"
     assert games[0].findtext("custom-child") == "value"
 
@@ -325,6 +325,39 @@ def test_rebuild_orders_by_recency_not_alphabetical(config_home, tmp_path):
     # Second build — merges over the existing file (_merge_into_tree path).
     summary = rebuild(cfg, limit=20, media_mode=LinkMode.COPY)
     assert _game_order(summary.db_path) == ["Banana", "Cherry", "Apple"]
+
+    # HyperSpin sorts by title, not XML order, so the titles carry the place
+    # (and a rebuild doesn't number them twice).
+    titles = re.findall(r"<description>([^<]+)<", summary.db_path.read_text(encoding="utf-8"))
+    assert titles == [
+        "01. Banana (Super Nintendo)",
+        "02. Cherry (Super Nintendo)",
+        "03. Apple (Super Nintendo)",
+    ]
+
+
+@pytest.mark.parametrize("count", [12, 101])
+def test_ranked_titles_sort_in_rank_order(config_home, tmp_path, count):
+    """Sorted as text, as HyperSpin does, the titles keep the ranking past 9 and 99."""
+    import xml.etree.ElementTree as ET
+    from spindoctor import favorites, recent
+
+    names = [f"Game {count - i:03d}" for i in range(count)]  # reverse alphabetical
+    source = tmp_path / "hs" / "Databases" / "MAME" / "MAME.xml"
+    source.parent.mkdir(parents=True)
+    source.write_text(
+        "<menu>" + "".join(
+            f'<game name="{n}"><description>{n}</description></game>' for n in names
+        ) + "</menu>", encoding="utf-8",
+    )
+    summary = recent._build_synthetic_wheel(
+        Config(hyperspin_dir=str(tmp_path / "hs")), "Recently Played",
+        [favorites.FavoriteEntry("MAME", n, "", "") for n in names],
+        skip_media=True, skip_launchers=True,
+    )
+    games = ET.parse(summary.db_path).getroot().findall("game")
+    shown = sorted(games, key=lambda g: g.findtext("description"))
+    assert [g.get("name") for g in shown] == names
 
 
 # ─── New path: Data/Statistics/ ──────────────────────────────────────────────

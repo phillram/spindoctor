@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **Recently Played and Most Played show in play order instead of alphabetically.** The databases were in the right order, but HyperSpin sorts every game wheel by title and ignores the file's order. The titles in these two wheels now start with their place (`01. `, `02. `), so HyperSpin's sort gives the ranking. Favorites stays alphabetical. Rebuild both wheels once after updating. Covered by new tests in `tests/test_recent.py`.
 - **The GUI's Install into wheel button installs again when Apply changes is on.** It never passed `--apply`, so it could only preview: the wheel entry, the PCLauncher section and the wheel art were never added. It now follows Apply changes like the uninstall button.
 - **A wheel install previewed without `--apply` writes nothing.** `install-tools --add-to-system <wheel>` without `--apply` wrote the `.bat` files into the wheel's folder and only then said it was a dry run, so each preview (and each press of the GUI button above) left `.bat` files there with no wheel entry to run them. It now checks the wheel's database, lists what it would write and add, and stops. `doctor`'s "SpinDoctor helpers" fix for such leftover files now offers to install them with `--apply` or remove them with `uninstall-tools`, since running the same command again without `--apply` would no longer change them. Covered by new tests in `tests/test_install_tools.py` and `tests/test_doctor_refresh_helpers.py`.
 

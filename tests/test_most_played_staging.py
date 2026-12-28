@@ -73,9 +73,9 @@ def test_staged_wheel_has_the_played_games(config_home, tmp_path):
     db.load()
     games ={g.name: g for g in db.iter_xml_order()}
     assert list(games) == ["Tetris", "Doom"]          # most played first
-    assert games["Tetris"].description == "Tetris (Super Nintendo)"
+    assert games["Tetris"].description == "01. Tetris (Super Nintendo)"
     assert games["Tetris"].genre == "Puzzle" and games["Tetris"].year == "1992"
-    assert games["Doom"].description == "Doom (PC Games)"
+    assert games["Doom"].description == "02. Doom (PC Games)"
     assert (stage / "Databases" / "Most Played" / ".spindoctor-synthetic").exists()
 
 

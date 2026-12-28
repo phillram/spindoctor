@@ -572,7 +572,8 @@ def rebuild(
     raw = [r for r in raw if r.system in known]
     top = top_recent(raw, limit=limit)
 
-    # Sort newest-first so HyperSpin renders them in play order.
+    # Newest first: the writer numbers the titles in this order, since
+    # HyperSpin sorts a game wheel by title.
     pseudo_entries = [
         FavoriteEntry(
             system=r.system, rom_name=r.rom_name,
