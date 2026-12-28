@@ -70,7 +70,7 @@ def review_titles(
         return result
 
     if not interactive:
-        # Non-interactive mode just honours any prior cache decisions and
+        # Non-interactive mode just honors any prior cache decisions and
         # accepts the proposal otherwise — no prompts.
         for path, proposed in proposals:
             cached = cache.get(_key(path))

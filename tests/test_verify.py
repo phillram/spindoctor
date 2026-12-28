@@ -237,7 +237,7 @@ def test_archive_hash_alias_can_match_wrapper_name(tmp_path):
     folder = tmp_path / "roms" / "nes"
     folder.mkdir(parents=True)
     payload = b"shared ROM data"
-    _make_zip(folder / "A.zip", "unlabelled.bin", payload)
+    _make_zip(folder / "A.zip", "unlabeled.bin", payload)
     sha1 = hashlib.sha1(payload).hexdigest()
     dat = tmp_path / "nes.dat"
     _write_dat(dat, [(name, name + ".nes", len(payload), None, sha1)

@@ -34,6 +34,7 @@ Do not bulk-delete `.spindoctor` to clear a cache.
 | `renames/` | Rename/clone |
 | `migrations/` | Drive migration |
 | `media_imports/` | Local media import, and generated media that was put in |
+| `rocketlauncher-settings/` | Good copy of `RocketLauncher.ini`, and files `rl-settings --restore` replaced |
 | `themes/` | Theme-swap manifests and overwritten-file backups |
 | `tests/` | Launch-test and recording runs, and the active recovery journal |
 

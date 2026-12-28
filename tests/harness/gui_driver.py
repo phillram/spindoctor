@@ -502,7 +502,8 @@ class GuiDriver:
 
     def fill_section(self, widget, message: str) -> List[str]:
         """Fill what a validation message asks for in the button's section:
-        empty entries and comboboxes, and one check box when it asks for a tick."""
+        empty entries and comboboxes, and one checkbox when it asks for one checked (older
+        messages said "tick", so that word still counts)."""
         frame = _section_frame(widget) or widget.master
         filled = []
         undo = self._undo = []
@@ -590,12 +591,11 @@ class GuiDriver:
             filled.append("checked {}".format(helper.key))
         return filled
 
-    def press_all(self, system: Optional[str] = None, progress=None, keep=None) -> List[Press]:
-        """Press every button; with *keep*, only those whose key it accepts."""
+    def press_all(self, system: Optional[str] = None, progress=None) -> List[Press]:
+        """Press every button, in order. Never skip some: a press can depend on
+        what earlier ones left in the GUI (a folder filled in, a box checked)."""
         results = []
         for page, widget in self.buttons():
-            if keep is not None and not keep(" / ".join(p for p in (page, _section(widget), _label(widget)) if p)):
-                continue
             if progress is not None:
                 progress("{} / {}".format(page, _label(widget)))
             try:

@@ -182,7 +182,7 @@ def plan_migration(
     pointing at the original location since the library is being split).
 
     ``preserve_names`` keeps each component's original top-level folder name
-    (e.g. ``D:\\MyArcade\\HS`` lands at ``<target>/HS``). Default behaviour
+    (e.g. ``D:\\MyArcade\\HS`` lands at ``<target>/HS``). Default behavior
     standardizes the subfolder names (``Games``, ``HyperSpin``, ``Emulators``,
     ``RocketLauncher``, ``LEDBlinky``).
 

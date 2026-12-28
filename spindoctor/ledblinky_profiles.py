@@ -73,7 +73,7 @@ def system_key(system: str) -> str:
     return emu_key(wheel_section_name(system))
 
 
-# ── Key-code normalisation ─────────────────────────────────────────────────────
+# ── Key-code normalization ─────────────────────────────────────────────────────
 
 # DirectInput scan codes (Zinc, Demul, SSF).
 _DIK = {
@@ -2183,8 +2183,8 @@ def build_console_group(name: str, keymap: Keymap, panel: dict[str, str],
                         existing: Optional[ET.Element], player0: str) -> GroupXml:
     """A console profile: one control per keymap action that reaches a panel LED."""
     old = _existing_controls(existing)
-    # Each player's own colour for a voice first, then the first player's that has
-    # one: keyed by voice alone, player 2's colours replaced player 1's on a rerun.
+    # Each player's own color for a voice first, then the first player's that has
+    # one: keyed by voice alone, player 2's colors replaced player 1's on a rerun.
     old_color_by_voice: dict[tuple[int, str], str] = {}
     for pl in ([] if existing is None else existing.iter("player")):
         num = pl.get("number") or ""

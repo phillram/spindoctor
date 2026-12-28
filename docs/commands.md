@@ -356,9 +356,9 @@ Options: `--help`.
 - `ledblinky generate`: Add the missing LEDBlinky controls.ini and Colors.ini entries. Options: `--system/-s`, `--all-roms`, `--overwrite`, `--apply`, `--output-dir`, `--verbose`, `--help`.
 - `ledblinky inspect-rom ROM_NAME`: Diagnose why a ROM's LED colors may not be applying. Options: `--help`.
 - `ledblinky lwax`: Build raw (unsigned) .lwax animation files from LEDBlinkyInputMap.xml. Options: `--help`.
-  - `ledblinky lwax batch`: Generate the whole colour-diverse pattern library (~280 raw .lwax files). Options: `--output`, `--apply`, `--help`.
-  - `ledblinky lwax calibrate`: Light each control a distinct, named colour to map buttons to positions. Options: `--labels`, `--name`, `--output`, `--apply`, `--help`.
-  - `ledblinky lwax cute`: Build a smooth multi-colour cute_* animation, or a new colourway of one. Options: `--list`, `--json`, `--theme`, `--pattern`, `--color`, `--color2`, `--color3`, `--seed`, `--name`, `--output`, `--apply`, `--help`.
+  - `ledblinky lwax batch`: Generate the whole color-diverse pattern library (~280 raw .lwax files). Options: `--output`, `--apply`, `--help`.
+  - `ledblinky lwax calibrate`: Light each control a distinct, named color to map buttons to positions. Options: `--labels`, `--name`, `--output`, `--apply`, `--help`.
+  - `ledblinky lwax cute`: Build a smooth multi-color cute_* animation, or a new colorway of one. Options: `--list`, `--json`, `--theme`, `--pattern`, `--color`, `--color2`, `--color3`, `--seed`, `--name`, `--output`, `--apply`, `--help`.
   - `ledblinky lwax fade`: Generate a raw .lwax color-cycle fade animation. Options: `--color`, `--labels`, `--steps-per-leg`, `--duration-ms`, `--name`, `--output`, `--apply`, `--help`.
   - `ledblinky lwax flash-check PATHS`: Score .lwax animations for flashing. Read-only. Options: `--help`.
 - `ledblinky patch-settings`: Patch Settings.ini to fix animations and silence unused buttons. Options: `--fe-lwa`, `--ss-lwa`, `--game-lwa`, `--apply`, `--no-backup`, `--verbose`, `--help`.
@@ -517,6 +517,13 @@ Generate a read-only audit report without making any changes.
 Options: `--system/-s`, `--all`, `--format`, `--output/-o`, `--no-media`, `--no-fuzzy`, `--help`.
 
 
+## `rl-settings`
+
+Check RocketLauncher's main settings file, or restore a good copy.
+
+Options: `--restore`, `--apply`, `--help`.
+
+
 ## `scrub`
 
 Destructively reset cabinet data. Requires --apply.
@@ -615,7 +622,7 @@ Options: `--help`.
 - `toolkit idle-tour-settings`: Show or change the idle tour's settings. Options: `--settings`, `--enabled/--disabled`, `--games-per-console`, `--console-minutes`, `--consoles-on-main-menu`, `--main-menu-minutes`, `--tour-max-minutes`, `--no-video-seconds`, `--skip-repeat-videos/--play-repeat-videos`, `--repeat-seconds`, `--return-spin-min`, `--return-spin-max`, `--return-spin-ms`, `--skip`, `--help`.
 - `toolkit reset-button-lights`: Stop Ultimarc PAC-LED64 boards flashing on their own. Options: `--dll`, `--no-note`, `--help`.
 - `toolkit restart`: Close HyperSpin, then restart Windows, after a countdown. Options: `--seconds`, `--help`.
-- `toolkit restart-button-lights`: Restart LEDBlinky, for buttons frozen on one colour. Options: `--no-note`, `--help`.
+- `toolkit restart-button-lights`: Restart LEDBlinky, for buttons frozen on one color. Options: `--no-note`, `--help`.
 - `toolkit set-resolution`: Put Windows back to HyperSpin's resolution. Options: `--width`, `--height`, `--no-note`, `--help`.
 - `toolkit shutdown`: Close HyperSpin, then shut Windows down, after a countdown. Options: `--seconds`, `--help`.
 

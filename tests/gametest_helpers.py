@@ -3,7 +3,7 @@
 :func:`build_cabinet` writes a small HyperSpin + RocketLauncher install in a
 temp dir.  :class:`FakeWindows` stands in for :class:`spindoctor.gametest.WindowsPlatform`:
 a clock that only moves when the code sleeps, a process table, windows, key
-presses and screenshots, all driven by a :class:`GameBehaviour` per launch,
+presses and screenshots, all driven by a :class:`GameBehavior` per launch,
 so no real program is ever started.
 """
 from __future__ import annotations
@@ -99,7 +99,7 @@ def build_cabinet(tmp_path: Path) -> Config:
 # ─── the fake Windows ─────────────────────────────────────────────────────────
 
 @dataclass
-class GameBehaviour:
+class GameBehavior:
     """What one launch does, in seconds after RocketLauncher starts."""
     window_after: Optional[float] = 3     # the emulator opens its window (None = never)
     emulator: str = "nestopia.exe"         # "" = RocketLauncher starts nothing
@@ -134,7 +134,7 @@ class FakeProc:
 
 
 @dataclass
-class HyperSpinBehaviour:
+class HyperSpinBehavior:
     """What a fake HyperSpin does, in seconds after it starts."""
     intro: bool = True                     # logs "Playing intro video" first
     intro_seconds: float = 110             # until the intro ends by itself
@@ -164,18 +164,18 @@ class FakeWatcher:
 
 
 class FakeWindows:
-    def __init__(self, rl_dir: Path, behaviours: Optional[list[GameBehaviour]] = None,
-                 hyperspin: Optional[HyperSpinBehaviour] = None):
+    def __init__(self, rl_dir: Path, behaviors: Optional[list[GameBehavior]] = None,
+                 hyperspin: Optional[HyperSpinBehavior] = None):
         self.rl_dir = rl_dir
         self.root = rl_dir.parent
         self.watchers: list[FakeWatcher] = []
         self.image_paths: dict[int, str] = {}
         self.hs_dir = rl_dir.parent / "hs"
-        self.hyperspin = hyperspin or HyperSpinBehaviour()
+        self.hyperspin = hyperspin or HyperSpinBehavior()
         self.hs: Optional[dict] = None         # the running fake HyperSpin
         self.typed: list[list[int]] = []
         self.closed_windows: list[int] = []
-        self.behaviours = list(behaviours or [])
+        self.behaviors = list(behaviors or [])
         self.t = time.time()
         self.next_pid = 5000
         self.procs: dict[int, ProcInfo] = {
@@ -325,7 +325,7 @@ class FakeWindows:
             proc = FakeProc(self.next_pid)
             proc.returncode = 0
             return proc
-        b = self.behaviours.pop(0) if self.behaviours else GameBehaviour()
+        b = self.behaviors.pop(0) if self.behaviors else GameBehavior()
         proc = FakeProc(self.add_proc("RocketLauncher.exe", WORKER_PID))
         self.current = {"rl": proc, "b": b, "t0": self.t, "emu": None, "game": args[2],
                         "system": args[1], "popup": False, "crash": False, "other": False,

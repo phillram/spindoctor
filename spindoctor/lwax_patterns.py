@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate a fresh, colour-diverse batch of LEDBlinky ``.lwax`` animations.
+"""Generate a fresh, color-diverse batch of LEDBlinky ``.lwax`` animations.
 
 Builds on the generic builders in ``spindoctor.lwax`` plus this cabinet's real
 layout groups to emit a whole library of raw *unsigned* ``.lwax`` files. The
@@ -11,13 +11,13 @@ shared by three callers so the logic lives in exactly one place:
 - and the GUI Custom Command dropdown, which shells out to that CLI command.
 
 Design goals:
-- ~22 effect families x 5 variants, plus a solid-colour breathe library and two
-  colour-cycle files.
+- ~22 effect families x 5 variants, plus a solid-color breathe library and two
+  color-cycle files.
 - Exactly one "moving fading rainbow" variant per family.
-- Every fixed-colour variant draws from a single global palette with **no
-  colour reused anywhere in the batch** -- every button value differs file to
+- Every fixed-color variant draws from a single global palette with **no
+  color reused anywhere in the batch** -- every button value differs file to
   file. Each family spreads over slow / medium / fast timing.
-- Flash-free ``_soft`` twins of the fixed-colour fill and drain files, and the
+- Flash-free ``_soft`` twins of the fixed-color fill and drain files, and the
   100 ``cute_*`` files from ``spindoctor.lwax_cute`` (fixed palettes, so they
   take nothing from the shared palette).
 
@@ -93,7 +93,7 @@ CHECKER_B = [l for i, g in enumerate(LEFT_RIGHT_ORDER) if i % 2 == 1 for l in g]
 # controls the user thinks of as "admin buttons".
 ADMIN_LABELS = ["LMOUSE", "RMOUSE", "SELECT", "EXIT", "SEARCH", "PAUSE"]
 
-# Maximally-distinct, easy-to-name colours for the calibration animation, in a
+# Maximally-distinct, easy-to-name colors for the calibration animation, in a
 # fixed order so callers can print a legend. (name, (r,g,b)) 0-48.
 CALIBRATION_LEGEND = [
     ("red",     (48, 0, 0)),
@@ -124,7 +124,7 @@ ALL_LABELS = list(LABEL_POS)
 TRACKBALL_POS = LABEL_POS["TRACKBALL"]
 
 # --------------------------------------------------------------------------- #
-# Colour helpers.
+# Color helpers.
 # --------------------------------------------------------------------------- #
 Color = tuple
 
@@ -136,7 +136,7 @@ def dim(color, factor: float):
     return tuple(round(c * factor) for c in color)
 
 def _rgb_to_hue(color) -> float:
-    """Hue (0..1) of a 0-48 RGB colour, for driving a single-hue plasma."""
+    """Hue (0..1) of a 0-48 RGB color, for driving a single-hue plasma."""
     r, g, b = (c / 48 for c in color)
     return colorsys.rgb_to_hsv(r, g, b)[0]
 
@@ -163,9 +163,9 @@ _SHADES = [
 ]
 
 def _build_master_palette(n: int = 48):
-    """A globally unique, well-spread palette of vivid distinct colours.
+    """A globally unique, well-spread palette of vivid distinct colors.
 
-    Walks the hue wheel and rotates through four shade profiles so neighbours
+    Walks the hue wheel and rotates through four shade profiles so neighbors
     differ in both hue and lightness. Returns ``[(shade, hue, (r,g,b)), ...]``
     where ``shade``/``hue`` are plain lower-case words (e.g. "vivid", "red") --
     the hue word is what ends up in the file name, the shade adds detail in the
@@ -181,19 +181,19 @@ def _build_master_palette(n: int = 48):
 def _stride(entries, step: int):
     """Reorder so sequential consumption hops far around the hue wheel each
     time -- gives every family a diverse, contrasting spread of hues instead of
-    a run of near-neighbours. ``step`` must be coprime with ``len(entries)`` so
+    a run of near-neighbors. ``step`` must be coprime with ``len(entries)`` so
     the result is a full permutation (48 & 13 are coprime)."""
     n = len(entries)
     return [entries[(i * step) % n] for i in range(n)]
 
-# Large enough that every fixed-colour variant across all families gets a
-# globally unique colour. 120 & 37 are coprime, so the stride is a full
+# Large enough that every fixed-color variant across all families gets a
+# globally unique color. 120 & 37 are coprime, so the stride is a full
 # permutation that hops far around the wheel on each take.
 MASTER_PALETTE = _stride(_build_master_palette(240), 37)
 
 
 class Palette:
-    """Hands out colours from MASTER_PALETTE with no repeats across the batch."""
+    """Hands out colors from MASTER_PALETTE with no repeats across the batch."""
 
     def __init__(self, entries):
         self._entries = list(entries)
@@ -201,7 +201,7 @@ class Palette:
 
     def take(self):
         if self._i >= len(self._entries):
-            raise RuntimeError("Ran out of unique palette colours; enlarge MASTER_PALETTE.")
+            raise RuntimeError("Ran out of unique palette colors; enlarge MASTER_PALETTE.")
         entry = self._entries[self._i]
         self._i += 1
         return entry  # (shade, hue, color)
@@ -238,13 +238,13 @@ SOFT_FILL_DARK_FRAMES = 6
 HEART_SPEED = {"slow": (6, 45, 26), "medium": (4, 40, 16), "fast": (3, 30, 10)}  # up/down frames, dur, rest
 STROBE_SPEED = {"slow": (4, 4, 45), "medium": (2, 2, 35), "fast": (1, 1, 25)}    # on, off, dur
 
-# Breathe = whole panel fading a single solid colour in and out. steps_per_leg
+# Breathe = whole panel fading a single solid color in and out. steps_per_leg
 # is per half-breath (fade-in or fade-out); duration_ms is per frame. slow ~5.8s
 # per full breath, medium ~3.8s, fast ~2.2s.
 BREATHE_SPEED = {"slow": (64, 45), "medium": (48, 40), "fast": (36, 30)}        # steps_per_leg, duration_ms
 
-# Named solid colours for the breathe family, spanning the spectrum plus a few
-# whites. Values are 0-48 per channel (PAC-LED64 range). Pick favourites by name.
+# Named solid colors for the breathe family, spanning the spectrum plus a few
+# whites. Values are 0-48 per channel (PAC-LED64 range). Pick favorites by name.
 # Three sets: standard bright, extra-vivid (deep/saturated punch), and pastels
 # (soft, desaturated). File names get a "vivid_"/"pastel_" prefix accordingly.
 BREATHE_COLORS = [
@@ -295,7 +295,7 @@ VARIANT_SPEEDS = ["slow", "medium", "fast", "slow", "medium"]
 
 # --------------------------------------------------------------------------- #
 # Local "moving fading rainbow" builders (family rainbow variants for effects
-# whose library builder only takes a single fixed colour). Same HSV->0-48
+# whose library builder only takes a single fixed color). Same HSV->0-48
 # technique as build_rainbow_scroll; built on the generic add_frame primitive.
 # --------------------------------------------------------------------------- #
 def build_rainbow_comet(controllers, groups, frames_per_step=6, duration_ms=40, trail=3):
@@ -418,7 +418,7 @@ def build_heartbeat(controllers, color, up=4, down=4, rest_frames=16, duration_m
 
 
 def build_rainbow_heartbeat(controllers, up=4, down=4, rest_frames=16, duration_ms=40, cycles=12):
-    """Heartbeat whose colour advances around the wheel every beat."""
+    """Heartbeat whose color advances around the wheel every beat."""
     anim = LwaxAnimation(controllers)
     labels = anim.labels
     off = {l: (0, 0, 0) for l in labels}
@@ -488,7 +488,7 @@ def build_bounce(controllers, groups, color, frames_per_step=4, duration_ms=40, 
 
 def build_race_from_center(controllers, color_left, color_right, frames_per_step=6, duration_ms=40):
     """Two comets launching from the trackball and racing outward to each edge,
-    each side its own colour (merged into one animation)."""
+    each side its own color (merged into one animation)."""
     left = [list(g) for g in reversed(LEFT_RIGHT_ORDER[:TRACKBALL_INDEX])]
     right = [list(g) for g in LEFT_RIGHT_ORDER[TRACKBALL_INDEX + 1:]]
     a = build_wave(controllers, left, color_left, trail_color=dim(color_left, 0.3),
@@ -522,7 +522,7 @@ def build_rainbow_breathe(controllers, total_frames=192, duration_ms=45, breaths
 
 # --------------------------------------------------------------------------- #
 # Geometry / noise families (ripple, spiral, comet, plasma, twinkle, candle,
-# gradient) plus the two multi-colour cycle families. All deterministic.
+# gradient) plus the two multi-color cycle families. All deterministic.
 # --------------------------------------------------------------------------- #
 _MAXR = 14.5  # ~ max distance across the LABEL_POS grid
 
@@ -567,7 +567,7 @@ def build_spiral(controllers, color=None, revolutions=3, frames_per_rev=48,
     ang = {}
     for l, (x, y) in LABEL_POS.items():
         if (x, y) == (cx, cy):
-            ang[l] = None  # centre pivot
+            ang[l] = None  # center pivot
         else:
             ang[l] = (math.atan2(y - cy, x - cx) / (2 * math.pi)) % 1.0
     off = (0, 0, 0)
@@ -636,7 +636,7 @@ def build_plasma(controllers, hue=0.0, total_frames=180, duration_ms=45, rainbow
 def build_twinkle(controllers, color=None, total_frames=320, twinkles=90,
                   fade=9, duration_ms=45, seed=0, rainbow=False):
     """A calm dark starfield: scattered buttons softly fade in and out at random
-    times. Fixed colour, or a different random hue per star in rainbow mode."""
+    times. Fixed color, or a different random hue per star in rainbow mode."""
     import random
     rng = random.Random(seed)
     off = (0, 0, 0)
@@ -667,7 +667,7 @@ def build_twinkle(controllers, color=None, total_frames=320, twinkles=90,
 def build_candle(controllers, color=None, total_frames=260, duration_ms=45,
                  seed=0, rainbow=False):
     """Whole panel glowing like a flame: a smoothed brightness flicker (random
-    walk) in one colour. Rainbow mode slowly drifts the hue while it flickers."""
+    walk) in one color. Rainbow mode slowly drifts the hue while it flickers."""
     import random
     rng = random.Random(seed)
     anim = LwaxAnimation(controllers)
@@ -685,7 +685,7 @@ def build_candle(controllers, color=None, total_frames=260, duration_ms=45,
 
 def build_gradient_breathe(controllers, color_a=None, color_b=None, total_frames=192,
                            duration_ms=45, breaths=3, rainbow=False):
-    """A two-colour gradient laid across the panel that both breathes (brightness
+    """A two-color gradient laid across the panel that both breathes (brightness
     rising/falling) and slowly slides. Rainbow mode uses the full spectrum."""
     anim = LwaxAnimation(controllers)
     groups = LEFT_RIGHT_ORDER
@@ -709,8 +709,8 @@ def build_gradient_breathe(controllers, color_a=None, color_b=None, total_frames
 
 
 def build_breathe_cycle(controllers, colors, steps=48, duration_ms=45):
-    """Whole panel breathes one solid colour off->full->off, then the next
-    colour, and so on, looping back to the first."""
+    """Whole panel breathes one solid color off->full->off, then the next
+    color, and so on, looping back to the first."""
     anim = LwaxAnimation(controllers)
     labels = anim.labels
     for c in colors:
@@ -722,8 +722,8 @@ def build_breathe_cycle(controllers, colors, steps=48, duration_ms=45):
 
 
 def build_pulse_cycle(controllers, colors, groups=None, frames_per_step=6, duration_ms=40):
-    """A radial pulse plays one full outward sweep in the first colour, then
-    replays it in the next colour, and so on, looping."""
+    """A radial pulse plays one full outward sweep in the first color, then
+    replays it in the next color, and so on, looping."""
     if groups is None:
         groups = RADIAL_RINGS
     anim = LwaxAnimation(controllers)
@@ -744,11 +744,11 @@ def build_pulse_cycle(controllers, colors, groups=None, frames_per_step=6, durat
 
 
 def build_calibration(controllers, labels=None, duration_ms=500):
-    """Light each control in ``labels`` a distinct, easy-to-name colour and hold
+    """Light each control in ``labels`` a distinct, easy-to-name color and hold
     it steady (a static, looping frame) — a mapping/calibration aid.
 
     Returns ``(animation, legend)`` where ``legend`` is an ordered list of
-    ``(label, colour_name)`` so the caller can print exactly which colour was
+    ``(label, color_name)`` so the caller can print exactly which color was
     assigned to which control label. Every other wired control is left off, so
     only the calibrated buttons light up. ``labels`` defaults to the admin row
     (:data:`ADMIN_LABELS`); pass an explicit list to calibrate other controls.
@@ -765,7 +765,7 @@ def build_calibration(controllers, labels=None, duration_ms=500):
         raise ValueError(f"Unknown control label(s): {unknown}")
     if len(target) > len(CALIBRATION_LEGEND):
         raise ValueError(
-            f"Only {len(CALIBRATION_LEGEND)} distinct calibration colours are "
+            f"Only {len(CALIBRATION_LEGEND)} distinct calibration colors are "
             f"defined; asked to calibrate {len(target)} controls."
         )
 
@@ -798,12 +798,12 @@ def slugify(text: str) -> str:
 
 
 def generate_batch(controllers, out_dir):
-    """Build the whole colour-diverse batch and write every ``.lwax`` file plus
+    """Build the whole color-diverse batch and write every ``.lwax`` file plus
     a ``README.md`` index into ``out_dir`` (clearing any previous batch first).
 
     Returns ``(written, palette_used)`` where ``written`` is a list of
     ``(filename, frame_count, description)`` tuples and ``palette_used`` is how
-    many unique palette colours were consumed. Cabinet-specific: the effects
+    many unique palette colors were consumed. Cabinet-specific: the effects
     reference this panel's control labels, so ``controllers`` must be this
     cabinet's parsed ``LEDBlinkyInputMap.xml``.
     """
@@ -831,7 +831,7 @@ def generate_batch(controllers, out_dir):
         used_names.add(name)
         batch.append((family, f"{name}.lwax", animation, f"{effect}; {colorway}; {speed}"))
 
-    # 1. FADE -- whole-panel cross-fade between two unique colours.
+    # 1. FADE -- whole-panel cross-fade between two unique colors.
     for i in range(4):
         speed = VARIANT_SPEEDS[i]
         spl, dur = FADE_SPEED[speed]
@@ -842,7 +842,7 @@ def generate_batch(controllers, out_dir):
                              duration_ms=FADE_SPEED["medium"][1])
     add("fade", "rainbow", "medium", anim, "full spectrum", "whole panel rainbow fade")
 
-    # 2. SWEEP / CHASE -- travelling fronts across the left-to-right order.
+    # 2. SWEEP / CHASE -- traveling fronts across the left-to-right order.
     s = VARIANT_SPEEDS[0]; fps, dur = WAVE_SPEED[s]
     (sh0, h0, c0) = pal.take()
     add("sweep", h0, s, build_wave(controllers, LEFT_RIGHT_ORDER, c0, trail_color=dim(c0, 0.30),
@@ -855,7 +855,7 @@ def generate_batch(controllers, out_dir):
     (sa, ha, ca), (sb, hb, cb) = pal.take_n(2)
     add("sweep", f"{ha}_{hb}", s, build_wave(controllers, LEFT_RIGHT_ORDER, ca, trail_color=cb,
                                              lag=len(LEFT_RIGHT_ORDER) // 2, frames_per_step=fps, duration_ms=dur),
-        f"{sa} {ha} chasing {sb} {hb}", "two colour rivalry chase")
+        f"{sa} {ha} chasing {sb} {hb}", "two color rivalry chase")
     s = VARIANT_SPEEDS[3]; fps, dur = WAVE_SPEED[s]
     (sh3, h3, c3) = pal.take()
     cylon = LEFT_RIGHT_ORDER + LEFT_RIGHT_ORDER[-2:0:-1]
@@ -911,7 +911,7 @@ def generate_batch(controllers, out_dir):
         "full spectrum pastel", "rainbow radiating from trackball")
 
     # 5. FILL (combo-meter) -- accumulating bar radiating from the trackball.
-    # Each fixed-colour variant also gets a "_soft" twin in the same colour and
+    # Each fixed-color variant also gets a "_soft" twin in the same color and
     # speed: no end flash, and the full bar fades out instead of snapping off.
     for i in range(4):
         speed = VARIANT_SPEEDS[i]
@@ -994,7 +994,7 @@ def generate_batch(controllers, out_dir):
         (sa, ha, ca), (sb, hb, cb) = pal.take_n(2)
         add("race", f"{ha}_{hb}", speed, build_race_from_center(controllers, ca, cb, frames_per_step=fps,
                                                                 duration_ms=dur),
-            f"{sa} {ha} versus {sb} {hb}", "two colours racing out from center")
+            f"{sa} {ha} versus {sb} {hb}", "two colors racing out from center")
     add("race", "rainbow", "fast", build_rainbow_race(controllers), "full spectrum",
         "rainbow race out from center")
 
@@ -1022,7 +1022,7 @@ def generate_batch(controllers, out_dir):
                                                   duration_ms=dur, cycles=30, rainbow=True),
         "full spectrum", "rainbow strobe")
 
-    # 13. MARQUEE -- theater chase, every 3rd control lit, gaps travelling.
+    # 13. MARQUEE -- theater chase, every 3rd control lit, gaps traveling.
     for i in range(4):
         speed = VARIANT_SPEEDS[i]
         fps, dur = WAVE_SPEED[speed]
@@ -1111,7 +1111,7 @@ def generate_batch(controllers, out_dir):
     add("twinkle", "rainbow", "medium", build_twinkle(controllers, None, fade=9, duration_ms=45, seed=5,
                                                       rainbow=True), "full spectrum", "rainbow twinkle")
 
-    # 21. CANDLE -- whole panel flickering like a flame (a coloured flame).
+    # 21. CANDLE -- whole panel flickering like a flame (a colored flame).
     for i in range(4):
         speed = VARIANT_SPEEDS[i]
         dur = {"slow": 55, "medium": 45, "fast": 32}[speed]
@@ -1121,7 +1121,7 @@ def generate_batch(controllers, out_dir):
     add("candle", "rainbow", "medium", build_candle(controllers, None, duration_ms=45, seed=3, rainbow=True),
         "full spectrum", "rainbow flame flicker")
 
-    # 22. GRADIENT -- a two-colour gradient across the panel, breathing + sliding.
+    # 22. GRADIENT -- a two-color gradient across the panel, breathing + sliding.
     for i in range(4):
         speed = VARIANT_SPEEDS[i]
         tf, dur = {"slow": (240, 50), "medium": (192, 45), "fast": (140, 35)}[speed]
@@ -1133,40 +1133,40 @@ def generate_batch(controllers, out_dir):
                                                              rainbow=True), "full spectrum",
         "breathing rainbow gradient")
 
-    # 23. COLOUR CYCLES -- one whole-panel breathe cycle and one radial-pulse
-    # cycle, each stepping through several globally-unique solid colours and
-    # looping. (Requested: "a cycle of solid colour changes that repeat".)
+    # 23. COLOR CYCLES -- one whole-panel breathe cycle and one radial-pulse
+    # cycle, each stepping through several globally-unique solid colors and
+    # looping. (Requested: "a cycle of solid color changes that repeat".)
     cyc_breathe = [c for (_s, _h, c) in pal.take_n(6)]
     add("breathe", "cycle", "slow", build_breathe_cycle(controllers, cyc_breathe, steps=BREATHE_SPEED["slow"][0],
                                                         duration_ms=BREATHE_SPEED["slow"][1]),
-        "6 unique colours in sequence", "solid colours breathing one after another")
+        "6 unique colors in sequence", "solid colors breathing one after another")
     cyc_pulse = [c for (_s, _h, c) in pal.take_n(6)]
     add("pulse", "cycle", "medium", build_pulse_cycle(controllers, cyc_pulse, frames_per_step=6, duration_ms=40),
-        "6 unique colours in sequence", "radial pulse repeating in each colour")
+        "6 unique colors in sequence", "radial pulse repeating in each color")
 
-    # 24. BREATHE -- whole panel fading one solid colour in and out. One file per
-    # named colour so it doubles as a pickable colour library. Slow by default
+    # 24. BREATHE -- whole panel fading one solid color in and out. One file per
+    # named color so it doubles as a pickable color library. Slow by default
     # (requested: "red slowly fading in and out"); build_color_cycle from off ->
-    # colour -> off gives the smooth in/out breath. Standard, extra-vivid, and
+    # color -> off gives the smooth in/out breath. Standard, extra-vivid, and
     # pastel sets, plus one rainbow breath.
     off = (0, 0, 0)
     spl, dur = BREATHE_SPEED["slow"]
     for cname, color in BREATHE_COLORS + BREATHE_VIVID + BREATHE_PASTEL:
         anim = build_color_cycle(controllers, [off, color], steps_per_leg=spl, duration_ms=dur)
-        add("breathe", cname, "slow", anim, cname.replace("_", " "), "solid colour fading in and out")
+        add("breathe", cname, "slow", anim, cname.replace("_", " "), "solid color fading in and out")
     add("breathe", "rainbow", "slow", build_rainbow_breathe(controllers, duration_ms=BREATHE_SPEED["slow"][1]),
         "full spectrum", "whole panel breathing while cycling hue")
 
-    # 25. CUTE -- 20 smooth multi-colour scenes, five colourways each, with
+    # 25. CUTE -- 20 smooth multi-color scenes, five colorways each, with
     # fixed palettes and names (spindoctor/lwax_cute.py). They take nothing
-    # from the shared palette, so every file above keeps its colours.
+    # from the shared palette, so every file above keeps its colors.
     for theme in CUTE_THEMES:
         if theme.name in used_names:
             raise RuntimeError(f"Duplicate .lwax name: {theme.name}")
         used_names.add(theme.name)
         family = CUTE_PATTERNS[theme.pattern].family
         batch.append(("cute", f"{theme.name}.lwax", build_cute(controllers, theme),
-                      f"{family}: {theme.title.lower()} colourway"))
+                      f"{family}: {theme.title.lower()} colorway"))
 
     # --- validate + write ---
     written = []
@@ -1184,20 +1184,20 @@ def generate_batch(controllers, out_dir):
     # One line per family with a live file count -- readers pick by the
     # self-describing file names, so there's no need to list all ~170 files.
     family_blurbs = [
-        ("fade", "whole panel cross-fades between two colours"),
+        ("fade", "whole panel cross-fades between two colors"),
         ("sweep", "a comet sweeps across the panel (both directions, chase, cylon)"),
-        ("rain", "colour drops fall top-to-bottom, out of sync"),
+        ("rain", "color drops fall top-to-bottom, out of sync"),
         ("confetti", "single buttons twinkle at random (rain, spread out)"),
         ("scroll", "a hue gradient scrolls across the panel"),
-        ("fill", "a bar fills up from the centre, holds, flashes, refills (`_soft`: fades out, no flash)"),
+        ("fill", "a bar fills up from the center, holds, flashes, refills (`_soft`: fades out, no flash)"),
         ("drain", "a full panel empties one step at a time (countdown/fuse; `_soft`: fades back up, no flash)"),
-        ("checker", "interleaved halves swap colours in lockstep"),
+        ("checker", "interleaved halves swap colors in lockstep"),
         ("radial", "rings pulse outward from / inward to the trackball"),
         ("cyclone", "a front spins around the top-then-bottom loop"),
         ("race", "two comets race outward from the trackball to each edge"),
         ("heartbeat", "whole panel double-thumps then rests"),
         ("strobe", "rapid whole-panel flashing"),
-        ("marquee", "theatre chase: every 3rd button lit, gaps travelling"),
+        ("marquee", "theater chase: every 3rd button lit, gaps traveling"),
         ("bounce", "a VU-meter bar fills and recedes"),
         ("rowblink", "top button row blinks against the rest"),
         ("ripple", "expanding fading rings out of random buttons (raindrops)"),
@@ -1206,10 +1206,10 @@ def generate_batch(controllers, out_dir):
         ("lavalamp", "a slow plasma field of overlapping waves"),
         ("twinkle", "a calm dark starfield with soft random fades"),
         ("candle", "the whole panel flickers like a flame"),
-        ("gradient", "a two-colour gradient breathes and slides"),
-        ("breathe", "one solid colour fades in and out (a pick-by-name colour library)"),
-        ("pulse", "a radial pulse replays through several colours and loops"),
-        ("cute", "smooth multi-colour scenes (gumballs, koi, fairy lights, a sunrise, ...), five colourways each"),
+        ("gradient", "a two-color gradient breathes and slides"),
+        ("breathe", "one solid color fades in and out (a pick-by-name color library)"),
+        ("pulse", "a radial pulse replays through several colors and loops"),
+        ("cute", "smooth multi-color scenes (gumballs, koi, fairy lights, a sunrise, ...), five colorways each"),
     ]
     counts = {}
     for filename, _frames, _desc in written:
@@ -1224,7 +1224,7 @@ def generate_batch(controllers, out_dir):
         "",
         "## What's in here",
         "",
-        "Effect families, each with four unique-colour variants plus one moving/fading "
+        "Effect families, each with four unique-color variants plus one moving/fading "
         "**rainbow**, spread over slow / medium / fast timing:",
         "",
     ]
@@ -1233,21 +1233,21 @@ def generate_batch(controllers, out_dir):
             md.append(f"- **{fam}** ({counts[fam]}) — {blurb}")
     md += [
         "",
-        "Plus a **`breathe_*` colour library** (standard, `vivid_*`, `pastel_*`, and "
-        "`breathe_rainbow`) and two looping colour-cycle files (`breathe_cycle`, "
+        "Plus a **`breathe_*` color library** (standard, `vivid_*`, `pastel_*`, and "
+        "`breathe_rainbow`) and two looping color-cycle files (`breathe_cycle`, "
         "`pulse_cycle`).",
         "",
-        "The **`cute_*`** files are 20 smooth multi-colour patterns, each in its original "
-        "colourway and four more (`cute_koi_pond`, `cute_koi_moonlight`, `cute_koi_lily_pads`, "
+        "The **`cute_*`** files are 20 smooth multi-color patterns, each in its original "
+        "colorway and four more (`cute_koi_pond`, `cute_koi_moonlight`, `cute_koi_lily_pads`, "
         "`cute_koi_clownfish`, `cute_koi_neon_tetra`, ...). Nothing in them flashes or hard-cuts. "
-        "Make more colourways with "
+        "Make more colorways with "
         "`spindoctor ledblinky lwax cute`.",
         "",
         "To check any file for flashing: `spindoctor ledblinky lwax flash-check <file or folder>`.",
         "",
         "## File names",
         "",
-        "`family_colour_speed.lwax` — e.g. `fade_red_lime_slow.lwax`, "
+        "`family_color_speed.lwax` — e.g. `fade_red_lime_slow.lwax`, "
         "`breathe_pastel_blue_slow.lwax`, `radial_rainbow_out_fast.lwax`. Speed is this "
         "batch's own slow/medium/fast tier (frame duration × frames-per-step), not a "
         "LedBlinky setting.",
@@ -1274,7 +1274,7 @@ def generate_batch(controllers, out_dir):
         "",
         "- **\"Animation File has a missing or invalid signature\" in LedBlinky Config** — "
         "expected for a freshly generated file; do the Save-As step above.",
-        "- **Plays, but some buttons stay a fixed colour (often white) while browsing** — "
+        "- **Plays, but some buttons stay a fixed color (often white) while browsing** — "
         "that's `Settings.ini` `[FEOptions] LightFEControls=1` overriding the front-end's "
         "active buttons. Set `LightFEControls=0` for a fully synced panel.",
         "",
@@ -1326,7 +1326,7 @@ def main() -> int:
     out_dir = default_output_dir()
     written, palette_used = generate_batch(controllers, out_dir)
     print(f"Wrote {len(written)} .lwax files + README.md to {out_dir}")
-    print(f"Unique palette colours consumed: {palette_used} / {len(MASTER_PALETTE)}")
+    print(f"Unique palette colors consumed: {palette_used} / {len(MASTER_PALETTE)}")
     return 0
 
 

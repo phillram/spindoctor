@@ -1,4 +1,4 @@
-"""Smooth, multi-colour "cute" LEDBlinky animations: the ``cute_*`` set.
+"""Smooth, multi-color "cute" LEDBlinky animations: the ``cute_*`` set.
 
 Twenty patterns (gumballs rolling round the panel, fairy lights, two koi in a
 pond, a sunrise, ...). Every pattern is a function of loop phase with
@@ -7,7 +7,7 @@ lights fade or glide. Built on the generic :class:`~spindoctor.lwax.LwaxAnimatio
 and used by :func:`spindoctor.lwax_patterns.generate_batch` and
 ``spindoctor ledblinky lwax cute``.
 
-Each pattern takes a :class:`CuteTheme`, its colourway:
+Each pattern takes a :class:`CuteTheme`, its colorway:
 
 - ``p1`` is the main palette;
 - ``p2`` / ``p3`` hold backgrounds or a second palette (each pattern's
@@ -15,7 +15,7 @@ Each pattern takes a :class:`CuteTheme`, its colourway:
 - ``seed`` drives random placement.
 
 :data:`CUTE_THEMES` holds 100 themes: each pattern's original design plus four
-colourways, named as the files are (``cute_koi_pond``, ``cute_koi_moonlight``,
+colorways, named as the files are (``cute_koi_pond``, ``cute_koi_moonlight``,
 ...). :func:`build_cute` turns a theme into an animation.
 
 The set was first built by a PowerShell/C# script on the example cabinet. This
@@ -154,9 +154,9 @@ class DotNetRandom:
 # --------------------------------------------------------------------------- #
 @dataclass(frozen=True)
 class CuteTheme:
-    """One colourway of a cute pattern.
+    """One colorway of a cute pattern.
 
-    Colours are ``(r, g, b)`` tuples on the PAC-LED64's 0-48 scale. ``name`` is
+    Colors are ``(r, g, b)`` tuples on the PAC-LED64's 0-48 scale. ``name`` is
     the file stem (``cute_koi_pond`` -> ``cute_koi_pond.lwax``).
     """
 
@@ -179,7 +179,7 @@ class CuteTheme:
 
 @dataclass(frozen=True)
 class CuteSlot:
-    """What a pattern reads from one palette slot, and how many colours it needs."""
+    """What a pattern reads from one palette slot, and how many colors it needs."""
 
     meaning: str
     min_count: int = 1
@@ -228,7 +228,7 @@ class CutePattern:
                 )
             for color in colors:
                 if len(color) != 3 or not all(0 <= v <= 48 for v in color):
-                    raise ValueError(f"{self.key} {label}: colour {tuple(color)} is not 3 values 0-48.")
+                    raise ValueError(f"{self.key} {label}: color {tuple(color)} is not 3 values 0-48.")
         if not _INT32_MIN <= theme.seed <= _INT32_MAX:
             raise ValueError(f"Seed must fit a signed 32-bit int, got {theme.seed}")
 
@@ -271,7 +271,7 @@ def labels_in_map_order(controllers: Sequence[LwaxController]) -> List[str]:
 
 
 # --------------------------------------------------------------------------- #
-# Colour and easing helpers. Same operations, in the same order, as the C#
+# Color and easing helpers. Same operations, in the same order, as the C#
 # original, so the floating-point results (and the rounded 0-48 values) match.
 # --------------------------------------------------------------------------- #
 def _cl(t: float) -> float:
@@ -340,7 +340,7 @@ def _tri(u: float) -> float:
 
 
 # --------------------------------------------------------------------------- #
-# The patterns. Each returns (frame duration in ms, frames), one colour per
+# The patterns. Each returns (frame duration in ms, frames), one color per
 # label index per frame.
 # --------------------------------------------------------------------------- #
 def _gumball_roll(panel: _Panel, t: CuteTheme):
@@ -711,14 +711,14 @@ def _fruit_punch(panel: _Panel, t: CuteTheme):
     frames = []
     for f in range(n):
         p = f / n
-        centres = [
+        centers = [
             (9 + 8 * math.sin(TAU * ax[i] * p + px[i]), 1.6 + 1.7 * math.sin(TAU * ay[i] * p + py[i]))
             for i in range(6)
         ]
         row = []
         for l in range(L):
             sw = r = g = b = 0.0
-            for i, (x, y) in enumerate(centres):
+            for i, (x, y) in enumerate(centers):
                 w = _gs(panel.d2(l, x, y), 2.2) + 1e-9
                 sw += w
                 r += w * bl[i][0]
@@ -936,12 +936,12 @@ def _theme(pattern, name, title, blurb, p1, p2=(), p3=(), seed=0) -> CuteTheme:
 
 
 # --------------------------------------------------------------------------- #
-# The 100 themes: each pattern's original ("cute_<pattern>") and four colourways.
+# The 100 themes: each pattern's original ("cute_<pattern>") and four colorways.
 # --------------------------------------------------------------------------- #
 CUTE_THEMES: Tuple[CuteTheme, ...] = (
     # Gumball roll
     _theme("gumball_roll", "cute_gumball_roll", "Original",
-           "Eight candy-coloured gumballs roll around the panel, each button handing its colour to the next.",
+           "Eight candy-colored gumballs roll around the panel, each button handing its color to the next.",
            p1=[(48, 2, 6), (48, 16, 0), (48, 40, 0), (18, 48, 2),
                (0, 40, 44), (4, 10, 48), (26, 4, 48), (48, 10, 28)]),
     _theme("gumball_roll", "cute_gumball_roll_sunset_sorbet", "Sunset sorbet",
@@ -962,7 +962,7 @@ CUTE_THEMES: Tuple[CuteTheme, ...] = (
                (48, 24, 6), (48, 16, 26), (16, 20, 48), (10, 48, 30)]),
     # Fairy lights
     _theme("fairy_lights", "cute_fairy_lights", "Original",
-           "A string of vintage bulbs, every button a different colour, each softly brightening and dimming on its own.",
+           "A string of vintage bulbs, every button a different color, each softly brightening and dimming on its own.",
            p1=[(48, 24, 0), (48, 0, 8), (0, 44, 12), (0, 10, 48), (48, 36, 18), (40, 0, 40)],
            seed=2),
     _theme("fairy_lights", "cute_fairy_lights_pastel_party", "Pastel party",
@@ -1119,7 +1119,7 @@ CUTE_THEMES: Tuple[CuteTheme, ...] = (
            seed=29),
     # Lollipop swirl
     _theme("lollipop_swirl", "cute_lollipop_swirl", "Original",
-           "A six-colour candy pinwheel slowly spins around the middle of the panel.",
+           "A six-color candy pinwheel slowly spins around the middle of the panel.",
            p1=[(48, 0, 24), (48, 36, 0), (0, 40, 40), (26, 0, 48), (48, 40, 32), (48, 14, 0)]),
     _theme("lollipop_swirl", "cute_lollipop_unicorn", "Unicorn",
            "A unicorn pinwheel of pink, aqua, lavender, cream, mint and gold spins around the middle.",
@@ -1177,7 +1177,7 @@ CUTE_THEMES: Tuple[CuteTheme, ...] = (
            p1=[(0, 2, 14), (0, 10, 24), (0, 24, 40), (40, 14, 34), (48, 30, 24), (48, 42, 20), (30, 44, 48)],
            p2=[(48, 46, 30)]),
     _theme("sunrise_sunset", "cute_candy_sky", "Candy sky",
-           "A candy-coloured day: midnight purple, grape and magenta turn pink, coral and lemon, into a mint sky.",
+           "A candy-colored day: midnight purple, grape and magenta turn pink, coral and lemon, into a mint sky.",
            p1=[(8, 0, 20), (24, 0, 40), (44, 0, 40), (48, 10, 28), (48, 18, 16), (48, 40, 8), (14, 48, 36)],
            p2=[(48, 30, 30)]),
     # Aurora dance
@@ -1186,7 +1186,7 @@ CUTE_THEMES: Tuple[CuteTheme, ...] = (
            p1=[(0, 48, 14), (0, 40, 34), (26, 0, 48), (48, 4, 30)],
            p2=[(0, 1, 6)]),
     _theme("aurora_dance", "cute_aurora_fire_opal", "Fire opal",
-           "Opal-coloured curtains of jade, gold, orange and rose sway across the night sky.",
+           "Opal-colored curtains of jade, gold, orange and rose sway across the night sky.",
            p1=[(0, 40, 30), (48, 40, 0), (48, 14, 0), (48, 0, 20)],
            p2=[(2, 0, 4)]),
     _theme("aurora_dance", "cute_aurora_unicorn", "Unicorn lights",
@@ -1287,7 +1287,7 @@ CUTE_THEMES: Tuple[CuteTheme, ...] = (
            seed=35),
     # Bouncy ball
     _theme("bouncy_ball", "cute_bouncy_ball", "Original",
-           "A glowing ball bounces around the panel and changes colour every time it hits an edge.",
+           "A glowing ball bounces around the panel and changes color every time it hits an edge.",
            p1=[(48, 10, 8), (0, 18, 48), (48, 44, 0), (8, 48, 8), (48, 0, 40), (0, 48, 48), (48, 24, 0)],
            p2=[(0, 0, 2)]),
     _theme("bouncy_ball", "cute_bouncy_beach_ball", "Beach ball",
@@ -1334,7 +1334,7 @@ CUTE_THEMES: Tuple[CuteTheme, ...] = (
            p2=[(0, 2, 12), (1, 0, 6), (48, 40, 16), (48, 44, 36)],
            seed=19),
     _theme("starry_lullaby", "cute_candy_stars", "Candy stars",
-           "Bright candy-coloured stars twinkle around a pale-blue trackball moon in a violet sky.",
+           "Bright candy-colored stars twinkle around a pale-blue trackball moon in a violet sky.",
            p1=[(48, 0, 24), (0, 44, 48), (48, 40, 0), (30, 0, 48), (0, 48, 20), (48, 16, 0)],
            p2=[(4, 0, 14), (6, 0, 8), (30, 40, 48), (48, 40, 48)],
            seed=20),

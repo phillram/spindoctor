@@ -11,7 +11,7 @@ library call, would be invisible to the existing suite.
 This file pins the gate: for each command, set up a realistic on-disk
 fixture, snapshot every file's (path, size, mtime), invoke the CLI
 *without* `--apply`, and assert the snapshot is byte-identical
-afterwards. The matching `--apply` invocation is *not* part of this
+afterward. The matching `--apply` invocation is *not* part of this
 file — there are dedicated apply tests in test_edit / test_organize /
 etc. that already cover the write path.
 """

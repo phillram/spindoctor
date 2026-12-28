@@ -105,7 +105,7 @@ def test_generate_pclauncher_inis_skips_existing_unless_overwrite(tmp_path):
     module_dir, written, _ = generate_pclauncher_inis(
         "PC Games", titles, cfg,
     )
-    # Mutate the file the user might have customised.
+    # Mutate the file the user might have customized.
     (module_dir / "Hades.ini").write_text("custom\n", encoding="utf-8")
 
     _, written2, skipped2 = generate_pclauncher_inis(
@@ -156,7 +156,7 @@ def test_generate_pclauncher_inis_requires_rocketlauncher_dir(tmp_path):
     pytest.param("COM9", "COM9_", id="reserved-com9"),
     pytest.param("LPT1", "LPT1_", id="reserved-lpt1"),
     pytest.param("LPT9", "LPT9_", id="reserved-lpt9"),
-    # The check is upper()-normalised so lowercase/mixed still matches.
+    # The check is upper()-normalized so lowercase/mixed still matches.
     pytest.param("nul", "nul_", id="reserved-lowercase-nul"),
     pytest.param("Con", "Con_", id="reserved-mixed-case-con"),
     pytest.param("com5", "com5_", id="reserved-lowercase-com5"),

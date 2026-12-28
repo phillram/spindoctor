@@ -2,7 +2,7 @@
 
 When a save only adds games (``update-db``), each new ``<game>`` block is
 written into the file's own text, in its newline and indent style, at its
-A-Z place when the list is in A-Z order. Re-serialising the tree used to
+A-Z place when the list is in A-Z order. Re-serializing the tree used to
 turn a CRLF HyperList-made list into LF with a new XML declaration, collapse
 ``<genre></genre>`` to ``<genre/>``, re-indent tab-indented entries, and put
 new games at the bottom of an A-Z wheel.

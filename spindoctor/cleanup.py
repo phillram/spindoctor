@@ -2,7 +2,7 @@
 
 SpinDoctor scatters caches, undo manifests, database backups, and a few
 temp directories across ``~/.spindoctor/``, the ROMs tree, the HyperSpin
-tree, and ``/tmp``. This module catalogues those locations as named
+tree, and ``/tmp``. This module catalogs those locations as named
 *categories*, scans them on demand, and removes selected entries.
 
 Each category declares whether it is *safe* to delete by default. Caches

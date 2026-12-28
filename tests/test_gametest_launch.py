@@ -1,7 +1,7 @@
 """``spindoctor test``: judging one launch, with a fake Windows.
 
 Each test scripts what RocketLauncher and the emulator do over time
-(:class:`tests.gametest_helpers.GameBehaviour`) and checks the verdict the
+(:class:`tests.gametest_helpers.GameBehavior`) and checks the verdict the
 PowerShell tester would give, word for word.
 """
 from __future__ import annotations
@@ -20,15 +20,15 @@ from spindoctor.cli import cli
 from spindoctor.config import save_config
 from spindoctor.rl_rom_paths import _RomLookup
 
-from tests.gametest_helpers import FakeWindows, GameBehaviour, build_cabinet
+from tests.gametest_helpers import FakeWindows, GameBehavior, build_cabinet
 
 ALPHA = gametest.PlannedGame("NES", "Alpha", "Alpha (USA)", emulator="Nestopia")
 LOG_ERROR = "13:05:01:123 | RL |    ERROR   | +0     | Cannot find Rom\n"
 
 
-def _runner(tmp_path, *behaviours, stop=None, **overrides):
+def _runner(tmp_path, *behaviors, stop=None, **overrides):
     cfg = build_cabinet(tmp_path)
-    fake = FakeWindows(Path(cfg.rocketlauncher_dir), list(behaviours))
+    fake = FakeWindows(Path(cfg.rocketlauncher_dir), list(behaviors))
     kw = dict(game_seconds=5, launch_timeout=20, close_timeout=5)
     kw.update(overrides)
     settings = gametest.RunSettings(**kw)
@@ -41,7 +41,7 @@ def _runner(tmp_path, *behaviours, stop=None, **overrides):
 
 
 def test_a_game_that_runs_passes_and_is_closed_with_the_exit_key(tmp_path):
-    runner, fake, run_dir = _runner(tmp_path, GameBehaviour(log="12:00:00:000 | RL | INFO | +0 | ok\n"))
+    runner, fake, run_dir = _runner(tmp_path, GameBehavior(log="12:00:00:000 | RL | INFO | +0 | ok\n"))
     result = runner.launch(ALPHA)
     assert (result.status, result.reason) == ("PASS", "Opened and ran normally")
     assert fake.launches == [[str(runner.rl_exe), "NES", "Alpha"]]
@@ -57,14 +57,14 @@ def test_a_game_that_runs_passes_and_is_closed_with_the_exit_key(tmp_path):
 
 
 def test_nothing_opening_is_a_did_not_start_failure(tmp_path):
-    runner, fake, _ = _runner(tmp_path, GameBehaviour(window_after=None, emulator=""))
+    runner, fake, _ = _runner(tmp_path, GameBehavior(window_after=None, emulator=""))
     result = runner.launch(ALPHA)
     assert (result.status, result.reason) == (
         "FAIL", "Game didn't start: nothing opened within 20 seconds")
 
 
 def test_an_emulator_without_a_window_is_a_warning(tmp_path):
-    runner, _fake, _ = _runner(tmp_path, GameBehaviour(window_after=None))
+    runner, _fake, _ = _runner(tmp_path, GameBehavior(window_after=None))
     result = runner.launch(ALPHA)
     assert (result.status, result.reason) == (
         "WARN", "The emulator is running but no game window was seen")
@@ -72,7 +72,7 @@ def test_an_emulator_without_a_window_is_a_warning(tmp_path):
 
 def test_rocketlauncher_quitting_early_quotes_its_log(tmp_path):
     runner, _fake, _ = _runner(
-        tmp_path, GameBehaviour(window_after=None, emulator="", quits_after=2, log=LOG_ERROR))
+        tmp_path, GameBehavior(window_after=None, emulator="", quits_after=2, log=LOG_ERROR))
     result = runner.launch(ALPHA)
     assert result.status == "FAIL"
     assert result.reason.startswith("Game didn't start: RocketLauncher closed after ")
@@ -81,33 +81,33 @@ def test_rocketlauncher_quitting_early_quotes_its_log(tmp_path):
 
 
 def test_a_game_that_closes_by_itself_fails(tmp_path):
-    runner, _fake, _ = _runner(tmp_path, GameBehaviour(window_after=2, quits_after=6))
+    runner, _fake, _ = _runner(tmp_path, GameBehavior(window_after=2, quits_after=6))
     result = runner.launch(ALPHA)
     assert result.status == "FAIL"
     assert result.reason == "Game closed by itself 4 seconds after it opened"
 
 
 def test_an_error_dialog_fails_the_game(tmp_path):
-    runner, _fake, _ = _runner(tmp_path, GameBehaviour(popup=(4, "Error", "#32770", 400, 200)))
+    runner, _fake, _ = _runner(tmp_path, GameBehavior(popup=(4, "Error", "#32770", 400, 200)))
     result = runner.launch(ALPHA)
     assert (result.status, result.reason) == ("FAIL", "Pop-up window appeared: 'Error'")
 
 
 def test_an_error_word_in_a_small_window_title_fails_the_game(tmp_path):
     runner, _fake, _ = _runner(
-        tmp_path, GameBehaviour(popup=(4, "BIOS not found", "Emu", 500, 300)))
+        tmp_path, GameBehavior(popup=(4, "BIOS not found", "Emu", 500, 300)))
     assert runner.launch(ALPHA).reason == "Pop-up window appeared: 'BIOS not found'"
 
 
 def test_the_games_own_name_is_not_an_error_word(tmp_path):
     item = gametest.PlannedGame("NES", "Crash Bandicoot (USA)", "Crash Bandicoot (USA)")
     runner, _fake, _ = _runner(
-        tmp_path, GameBehaviour(popup=(4, "Crash Bandicoot", "Emu", 800, 600)))
+        tmp_path, GameBehavior(popup=(4, "Crash Bandicoot", "Emu", 800, 600)))
     assert runner.launch(item).status == "PASS"
 
 
 def test_a_windows_crash_report_for_the_emulator_fails_and_is_closed(tmp_path):
-    runner, fake, _ = _runner(tmp_path, GameBehaviour(crash_after=4))
+    runner, fake, _ = _runner(tmp_path, GameBehavior(crash_after=4))
     result = runner.launch(ALPHA)
     assert (result.status, result.reason) == (
         "FAIL", "The emulator crashed (Windows crash report appeared)")
@@ -115,12 +115,12 @@ def test_a_windows_crash_report_for_the_emulator_fails_and_is_closed(tmp_path):
 
 
 def test_a_hung_window_fails(tmp_path):
-    runner, _fake, _ = _runner(tmp_path, GameBehaviour(hung=True))
+    runner, _fake, _ = _runner(tmp_path, GameBehavior(hung=True))
     assert runner.launch(ALPHA).reason == "nestopia stopped responding"
 
 
 def test_a_black_screen_is_a_warning(tmp_path):
-    runner, _fake, _ = _runner(tmp_path, GameBehaviour(black=True))
+    runner, _fake, _ = _runner(tmp_path, GameBehavior(black=True))
     result = runner.launch(ALPHA)
     assert result.status == "WARN"
     assert result.reason.startswith("Screen looked black")
@@ -159,7 +159,7 @@ def _gaps(taken):
 
 
 def test_a_black_screen_that_lights_up_on_a_second_look_passes(tmp_path):
-    runner, fake, run_dir = _runner(tmp_path, GameBehaviour())
+    runner, fake, run_dir = _runner(tmp_path, GameBehavior())
     taken = _screens(fake, DARK, LIT, LIT2)
     result = runner.launch(ALPHA)
     assert (result.status, result.reason) == ("PASS", "Opened and ran normally")
@@ -174,7 +174,7 @@ def test_a_black_screen_that_lights_up_on_a_second_look_passes(tmp_path):
 
 
 def test_a_screen_black_at_every_look_warns_as_before(tmp_path):
-    runner, fake, run_dir = _runner(tmp_path, GameBehaviour())
+    runner, fake, run_dir = _runner(tmp_path, GameBehavior())
     taken = _screens(fake, DARK)
     result = runner.launch(ALPHA)
     assert (result.status, result.reason) == ("WARN", BLACK_WARNING)
@@ -187,27 +187,27 @@ def test_a_screen_black_at_every_look_warns_as_before(tmp_path):
 
 
 def test_a_screen_that_isnt_black_is_looked_at_once(tmp_path):
-    runner, fake, _ = _runner(tmp_path, GameBehaviour())
+    runner, fake, _ = _runner(tmp_path, GameBehavior())
     taken = _screens(fake, LIT, DARK)
     assert runner.launch(ALPHA).status == "PASS"
     assert len(taken) == 1
 
 
 def test_the_number_of_looks_and_their_gap_are_settings(tmp_path):
-    runner, fake, _ = _runner(tmp_path, GameBehaviour(), black_rechecks=5, black_recheck_gap=1)
+    runner, fake, _ = _runner(tmp_path, GameBehavior(), black_rechecks=5, black_recheck_gap=1)
     taken = _screens(fake, DARK)
     assert runner.launch(ALPHA).reason == BLACK_WARNING
     assert _gaps(taken) == [1, 1, 1, 1, 1]
     # 0 judges the first look alone.
     (tmp_path / "once").mkdir()
-    runner, fake, _ = _runner(tmp_path / "once", GameBehaviour(), black_rechecks=0)
+    runner, fake, _ = _runner(tmp_path / "once", GameBehavior(), black_rechecks=0)
     taken = _screens(fake, DARK, LIT)
     assert runner.launch(ALPHA).reason == BLACK_WARNING
     assert len(taken) == 1
 
 
 def test_rocketlauncher_closing_between_looks_ends_them(tmp_path):
-    runner, fake, _ = _runner(tmp_path, GameBehaviour())
+    runner, fake, _ = _runner(tmp_path, GameBehavior())
     taken = _screens(fake, DARK, LIT)
 
     def quit_after_the_first_look(f):
@@ -241,17 +241,17 @@ def test_the_black_rechecks_come_from_the_config(tmp_path, home):
 
 def test_log_errors_warn_unless_ignored(tmp_path):
     line = "13:05:01:123 | MD |    ERROR   | +0     | Module has no CRC defined\n"
-    runner, _fake, _ = _runner(tmp_path, GameBehaviour(log=line), ignore_log_errors=())
+    runner, _fake, _ = _runner(tmp_path, GameBehavior(log=line), ignore_log_errors=())
     result = runner.launch(ALPHA)
     assert (result.status, result.reason) == (
         "WARN", "RocketLauncher logged an error: Module has no CRC defined")
     # The default ignore list ("No CRC defined") matches without regard to case.
-    runner, _fake, _ = _runner(tmp_path / "b", GameBehaviour(log=line))
+    runner, _fake, _ = _runner(tmp_path / "b", GameBehavior(log=line))
     assert runner.launch(ALPHA).status == "PASS"
 
 
 def test_a_game_that_ignores_the_exit_key_is_forced_closed(tmp_path):
-    runner, fake, _ = _runner(tmp_path, GameBehaviour(exit_key_works=False))
+    runner, fake, _ = _runner(tmp_path, GameBehavior(exit_key_works=False))
     result = runner.launch(ALPHA)
     assert (result.status, result.reason) == (
         "WARN", "The exit key didn't close it; SpinDoctor had to force-close the emulator")
@@ -259,26 +259,26 @@ def test_a_game_that_ignores_the_exit_key_is_forced_closed(tmp_path):
 
 
 def test_unpacking_with_7z_extends_the_launch_timeout(tmp_path):
-    runner, _fake, _ = _runner(tmp_path, GameBehaviour(unzip_for=25))
+    runner, _fake, _ = _runner(tmp_path, GameBehavior(unzip_for=25))
     assert runner.launch(ALPHA).status == "PASS"
 
 
 def test_helper_windows_are_not_the_game(tmp_path):
     runner, _fake, _ = _runner(
-        tmp_path, GameBehaviour(window_after=None, emulator="", helper_window=True))
+        tmp_path, GameBehavior(window_after=None, emulator="", helper_window=True))
     assert runner.launch(ALPHA).reason.startswith("Game didn't start")
 
 
 def test_a_game_another_launcher_started_counts_and_is_closed(tmp_path):
     runner, fake, _ = _runner(
-        tmp_path, GameBehaviour(window_after=None, emulator="steam.exe", other_program_after=4))
+        tmp_path, GameBehavior(window_after=None, emulator="steam.exe", other_program_after=4))
     result = runner.launch(ALPHA)
     assert result.status == "PASS"
     assert "game.exe" in fake.terminated
 
 
 def test_the_exit_key_is_never_sent_to_hyperspin(tmp_path):
-    runner, fake, _ = _runner(tmp_path, GameBehaviour(exit_key_works=False))
+    runner, fake, _ = _runner(tmp_path, GameBehavior(exit_key_works=False))
     hs = fake.add_proc("HyperSpin.exe", 100)
 
     def hyperspin_in_front(f):
@@ -294,7 +294,7 @@ def test_the_exit_key_is_never_sent_to_hyperspin(tmp_path):
 
 def test_a_stop_request_closes_the_game_and_gives_no_result(tmp_path):
     holder = {}
-    runner, fake, _ = _runner(tmp_path, GameBehaviour(),
+    runner, fake, _ = _runner(tmp_path, GameBehavior(),
                               stop=lambda: holder["f"].t - holder["t0"] > 4)
     holder["f"], holder["t0"] = fake, fake.t
     assert runner.launch(ALPHA) is None

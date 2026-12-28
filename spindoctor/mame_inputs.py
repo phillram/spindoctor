@@ -34,7 +34,7 @@ game's cfg and ``default.cfg`` are *copied* there first, so whatever MAME
 saves as it exits stays there.  The plugin and a ``boot.lua`` that starts
 only it are written there too, so MAME's own plugins folder (which copies of
 MAME often lack) is neither needed nor read.  The folder is deleted
-afterwards.
+afterward.
 
 While it runs, RocketLauncher won't start that MAME (it sees the same
 program running), and a MAME already running stops the run.

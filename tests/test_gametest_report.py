@@ -7,7 +7,7 @@ from pathlib import Path
 from spindoctor import coin_start, gametest, gametest_notes
 from spindoctor.gametest_report import write_report
 
-from tests.gametest_helpers import FakeWindows, GameBehaviour, build_cabinet
+from tests.gametest_helpers import FakeWindows, GameBehavior, build_cabinet
 
 
 def _embedded(html: str) -> dict:
@@ -28,7 +28,7 @@ def test_the_report_embeds_the_run_and_survives_script_tags(tmp_path):
 
 def test_a_run_writes_report_html_with_every_row(tmp_path, home):
     cfg = build_cabinet(tmp_path)
-    fake = FakeWindows(Path(cfg.rocketlauncher_dir), [GameBehaviour(), GameBehaviour(black=True)])
+    fake = FakeWindows(Path(cfg.rocketlauncher_dir), [GameBehavior(), GameBehavior(black=True)])
     plan = gametest.pick_games(cfg, systems=["NES"], all_games=True)
     summary = gametest.run_plan(cfg, plan, gametest.RunSettings(game_seconds=5, cooldown=0), fake)
     data = _embedded((summary.run_dir / "report.html").read_text(encoding="utf-8"))

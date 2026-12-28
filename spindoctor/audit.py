@@ -55,7 +55,7 @@ _EXT_RANK = {".exe": 0, ".lnk": 1, ".bat": 2, ".url": 3}
 def _pick_best_from_group(candidates: list[Path], folder: str = "") -> Optional[Path]:
     """Return the best game-launch file from a list in the same install folder.
 
-    Prefers real .exe files over shortcuts, and deprioritises known installer /
+    Prefers real .exe files over shortcuts, and deprioritizes known installer /
     helper names (setup, uninstall, config, redist, crash-reporter, etc.).  Then
     a program named like *folder*, the game's folder, comes first.  Skips .url
     files that point to a website.
@@ -165,7 +165,7 @@ class SystemAuditResult:
     entries: list[GameAuditEntry] = field(default_factory=list)
     fuzzy_matches: list[FuzzyMatchEntry] = field(default_factory=list)
     # Populated when MAME -listxml enrichment was requested but failed
-    # (mame_executable misconfigured, MAME crashed, system not recognised
+    # (mame_executable misconfigured, MAME crashed, system not recognized
     # by the installed MAME, etc.). Without surfacing this, every ROM
     # silently reports "no control data" — indistinguishable from a real
     # MAME entry that genuinely lacks input mappings.

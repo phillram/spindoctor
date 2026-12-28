@@ -1,6 +1,6 @@
 """Tests for the shared HTTPS networking helpers in spindoctor._net.
 
-The TLS 1.2 floor is the load-bearing behaviour here — Win7 cabinet
+The TLS 1.2 floor is the load-bearing behavior here — Win7 cabinet
 binaries ship Python 3.8.10 + OpenSSL 1.0.2u, which can otherwise
 negotiate TLS 1.0/1.1 against scraper / media endpoints that have
 dropped them. Verifying the SSLContext on the mounted adapters keeps

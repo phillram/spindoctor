@@ -23,7 +23,7 @@ from spindoctor.lwax_flash import (
     score_xml,
 )
 
-# Two RGB buttons and one single-colour coin light, as in test_lwax.py.
+# Two RGB buttons and one single-color coin light, as in test_lwax.py.
 INPUT_MAP = textwrap.dedent("""\
     <?xml version="1.0" encoding="UTF-8"?>
     <dat>
@@ -76,7 +76,7 @@ def test_whole_panel_strobe_is_strobe(controllers):
 def test_lockstep_swap_with_steady_brightness_is_blink(controllers):
     # The two RGB buttons swap red and blue 10 times a second: the panel's
     # brightness never changes, but 2 of the 3 controls hard-cut together.
-    # (Not COIN: it's single-colour, so "blue" would turn it off.)
+    # (Not COIN: it's single-color, so "blue" would turn it off.)
     anim = build_alternate(controllers, ["P1B1"], ["P1B2"], (48, 0, 0), (0, 0, 48),
                            hold_ms=100, cycles=5)
     score = score_animation(anim)
@@ -116,7 +116,7 @@ def test_loop_seam_counts(controllers):
     assert score.sync_blink_hz == 2       # off at frame 9, back on at the wrap
 
 
-def test_single_colour_port_lights_every_channel(controllers):
+def test_single_color_port_lights_every_channel(controllers):
     from spindoctor.lwax import LwaxAnimation
 
     anim = LwaxAnimation(controllers)

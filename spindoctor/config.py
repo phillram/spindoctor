@@ -214,7 +214,7 @@ class Config:
     # turned back into "auto".
     metadata_source_migrated: bool = True
 
-    # Behaviour
+    # Behavior
     backup_before_modify: bool = True
     # Root folder for all automatic backups. When set, auto-backups (e.g. the
     # .bak written before an in-place XML save) go to a named subfolder here
@@ -477,7 +477,7 @@ class Config:
             all_names.extend(lst)
         return all_names
 
-    # ── serialisation ──────────────────────────────────────────────────────────
+    # ── serialization ──────────────────────────────────────────────────────────
 
     def to_dict(self) -> dict:
         return asdict(self)

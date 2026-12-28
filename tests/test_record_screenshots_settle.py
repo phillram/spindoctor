@@ -26,7 +26,7 @@ from spindoctor._win32 import Shot
 from spindoctor.cli import cli
 from spindoctor.config import save_config
 
-from tests.gametest_helpers import GameBehaviour, build_cabinet
+from tests.gametest_helpers import GameBehavior, build_cabinet
 from tests.test_gamecapture import MOVING, Desktop, FakeSound, FakeTools, _plan, _record
 
 TW, TH = 160, 90                            # the thumbnail the recorder looks at, of a 1920x1080 screen
@@ -130,7 +130,7 @@ def _stills(cfg, fake, tools, **capture):
 
 # ─── what counts as nearly black ─────────────────────────────────────────────
 
-def test_lit_share_counts_the_brightest_colour():
+def test_lit_share_counts_the_brightest_color():
     assert clips.lit_share(b"") == 0.0
     assert clips.lit_share(bytes([0, 0, 0, 33, 33, 33])) == 0.5
     assert clips.lit_share(bytes([32, 32, 32])) == 0.0                     # LIT itself is dark
@@ -235,7 +235,7 @@ def test_a_still_isnt_waited_past_settle(tmp_path, home):
 
 
 def test_a_window_is_judged_without_the_desktop_round_it(tmp_path, home):
-    cfg, fake, tools = _setup(tmp_path, GameBehaviour(window=(100, 50, 800, 600)))
+    cfg, fake, tools = _setup(tmp_path, GameBehavior(window=(100, 50, 800, 600)))
     fake.desktop = True                     # lit below the game's window all the time
     fake.lit_after = OPENED + 5.0
     started = _started(fake, tools)

@@ -7,7 +7,7 @@ This module covers two related concerns:
    - Read existing ``<ledblinky_dir>/controls.ini`` and ``colors.ini``
      (community-maintained, trusted).
    - For ROMs not covered there, take the entry from SpinDoctor's LEDBlinky
-     library (see :mod:`spindoctor.ledblinky_library`) or synthesise it from
+     library (see :mod:`spindoctor.ledblinky_library`) or synthesize it from
      ``mame -listxml <rom>`` output.
    - Insert the new sections into the existing files, leaving every
      existing entry exactly as it was.
@@ -576,7 +576,7 @@ def synth_controls_section(info: ControlInfo) -> IniSection:
     """Build a controls.ini section from a ControlInfo.
 
     Uses LedBlinky's runtime key naming convention so the file is read
-    correctly at game launch.  Each key is a recognised LedBlinky control
+    correctly at game launch.  Each key is a recognized LedBlinky control
     name; LedBlinky treats any unknown key as a literal control identifier,
     so using the wrong names (e.g. ``P1_NUMBUTTONS``) would silently break
     LED mapping for the affected ROM.
@@ -594,14 +594,14 @@ def synth_controls_section(info: ControlInfo) -> IniSection:
         P<i>_COIN=1
 
     ``numPlayers`` and ``alternating`` are metadata keys that LedBlinky
-    recognises as such; they are not treated as control names.  Start and
+    recognizes as such; they are not treated as control names.  Start and
     Coin entries are always written for every player present.  The key
     pattern matches ``synth_colors_section`` so that Colors.ini entries
     and Controls.ini entries refer to the same identifiers.
 
     Note: ``alternating`` is always written as ``0`` because MAME
     ``-listxml`` does not expose an alternating flag; this matches the
-    behaviour of LedBlinky's own Controls Editor for MAME games.
+    behavior of LedBlinky's own Controls Editor for MAME games.
     """
     # JOYSTICK_TYPES covers every MAME control type that maps to P{n}_JOYSTICK
     # in LedBlinky's naming convention (directional / analog stick inputs).
@@ -732,9 +732,9 @@ class GenerateResult:
     colors_path: Optional[Path] = None
     controls_existing_kept: int = 0
     colors_existing_kept: int = 0
-    controls_synthesised: int = 0
-    colors_synthesised: int = 0
-    #: ROMs still missing an entry afterwards: not in SpinDoctor's library and
+    controls_synthesized: int = 0
+    colors_synthesized: int = 0
+    #: ROMs still missing an entry afterward: not in SpinDoctor's library and
     #: no ``-listxml`` input data.
     skipped_no_input: int = 0
     warnings: list[str] = field(default_factory=list)
@@ -762,11 +762,11 @@ def generate_for_roms(
     Each file is handled on its own: a ROM with a controls.ini entry but no
     Colors.ini entry gets just the Colors.ini one. A missing entry comes from
     SpinDoctor's LEDBlinky library when it holds one (exactly as it was
-    pruned), else is synthesised from ``mame -listxml``. Names match
+    pruned), else is synthesized from ``mame -listxml``. Names match
     case-insensitively. New sections are inserted in name order, and every
     existing entry is left exactly as it was, unless ``overwrite_existing``
     is True: then entries for ROMs with ``-listxml`` input data are
-    re-synthesised in place (the library is only a fallback).
+    re-synthesized in place (the library is only a fallback).
 
     A file with nothing to add isn't written. When ``output_dir`` is given,
     both files are written there (the existing entries plus the new ones)
@@ -832,7 +832,7 @@ def generate_for_roms(
                                        named_palette=named_palette)
         return _library.render_section(rom, section.lines, nl)
 
-    # (kind, live file, library file, synthesiser)
+    # (kind, live file, library file, synthesizer)
     files = (
         ("controls", live_controls, lib.controls, synth_controls),
         ("colors", live_colors, lib.colors, synth_colors),
@@ -869,8 +869,8 @@ def generate_for_roms(
             result.no_data.append(rom)
     result.controls_existing_kept = counts["controls_kept"]
     result.colors_existing_kept = counts["colors_kept"]
-    result.controls_synthesised = counts["controls_synth"]
-    result.colors_synthesised = counts["colors_synth"]
+    result.controls_synthesized = counts["controls_synth"]
+    result.colors_synthesized = counts["colors_synth"]
     result.controls_from_library = counts["controls_lib"]
     result.colors_from_library = counts["colors_lib"]
     result.added = [rom for rom in rom_list if rom.lower() in added]
@@ -2122,7 +2122,7 @@ def add_color(
     return result
 
 
-# ─── Colors.ini normalisation ─────────────────────────────────────────────────
+# ─── Colors.ini normalization ─────────────────────────────────────────────────
 
 # Regex matching SpinDoctor-generated hex button keys: ledcolor1, ledcolor2, …
 _LEDCOLOR_RE = re.compile(r"^ledcolor(\d+)$", re.IGNORECASE)
@@ -2193,7 +2193,7 @@ def normalize_colors_ini(
         start=FFFFFF
         coin=FF8000
 
-    The preferred (LedBlinky-native) form uses named colours::
+    The preferred (LedBlinky-native) form uses named colors::
 
         [powerins]
         P1_BUTTON1=Red
@@ -2203,7 +2203,7 @@ def normalize_colors_ini(
         P1_COIN=Orange
 
     This function rewrites every section that contains convertible hex-format
-    keys using nearest-colour matching against ``Color-RGB.ini``.  Sections
+    keys using nearest-color matching against ``Color-RGB.ini``.  Sections
     that already use named keys (``P1_BUTTON1=White``) are left **completely
     untouched**.
 
@@ -2242,7 +2242,7 @@ def normalize_colors_ini(
 
     _, palette = parse_color_rgb_ini(color_rgb_path)
     if not palette:
-        raise ValueError(f"{COLOR_RGB_NAME} contains no colour entries")
+        raise ValueError(f"{COLOR_RGB_NAME} contains no color entries")
 
     text = _read_editable_text(colors_ini_path)
     lines = text.splitlines(keepends=True)
@@ -3107,7 +3107,7 @@ def _add_admin_keycode_in_block(block: str, keycode: str) -> "tuple[str, int]":
 
 @dataclass
 class AdminLedControlState:
-    """Current in-game state of one admin LED control, summarised across groups."""
+    """Current in-game state of one admin LED control, summarized across groups."""
 
     control: str                 # e.g. "UI_SELECT"
     friendly: str                # e.g. "select"
@@ -3143,8 +3143,8 @@ class AdminLedPatchResult:
     controls_added: int = 0
 
 
-def _summarise_admin_led_text(text: str) -> "list[AdminLedControlState]":
-    """Summarise the admin controls found in a chunk of controls-XML text."""
+def _summarize_admin_led_text(text: str) -> "list[AdminLedControlState]":
+    """Summarize the admin controls found in a chunk of controls-XML text."""
     states: "list[AdminLedControlState]" = []
     for friendly, control in ADMIN_LED_CONTROLS.items():
         st = AdminLedControlState(control=control, friendly=friendly)
@@ -3170,7 +3170,7 @@ def _summarise_admin_led_text(text: str) -> "list[AdminLedControlState]":
 def read_admin_led_state(
     config: Config, emulator: "Optional[str]" = None,
 ) -> "list[AdminLedControlState]":
-    """Summarise the current in-game admin LED controls from LEDBlinkyControls.xml.
+    """Summarize the current in-game admin LED controls from LEDBlinkyControls.xml.
 
     Reports, per control, in how many control groups it is ``alwaysActive="1"``
     (lit in-game) vs present-but-inactive, and the distribution of its colors.
@@ -3180,7 +3180,7 @@ def read_admin_led_state(
     text = _read_editable_text(xml_path)
     if emulator:
         _pre, text, _post = _scoped_region(text, emulator)
-    return _summarise_admin_led_text(text)
+    return _summarize_admin_led_text(text)
 
 
 def read_admin_led_state_by_emulator(
@@ -3194,7 +3194,7 @@ def read_admin_led_state_by_emulator(
     text = _read_editable_text(xml_path)
     out: "list[tuple[str, list[AdminLedControlState]]]" = []
     for m in re.finditer(r'<emulator emuname="([^"]+)"[^>]*>(.*?)</emulator>', text, re.S):
-        out.append((m.group(1), _summarise_admin_led_text(m.group(2))))
+        out.append((m.group(1), _summarize_admin_led_text(m.group(2))))
     return out
 
 
@@ -3331,7 +3331,7 @@ def _transform_control_groups(text, emulator, fn, groups=None, cloned_groups=Non
 #: The keycode(s) each admin control uses to light its own physical button.
 #: Turning a button "off" reliably means removing these from its ``inputCodes``
 #: (confirmed on real hardware: ``alwaysActive="0"`` alone does NOT darken a
-#: button — LedBlinky still shows the control's colour while the button's key is
+#: button — LedBlinky still shows the control's color while the button's key is
 #: mapped; clearing the key is what makes it fall to ``defaultInactive`` = off).
 #: Turning it back on re-adds them. Other (unrelated) tokens — e.g. Search's
 #: KEYCODE_SLASH riding on UI_PAUSE — are preserved either way.
@@ -3388,7 +3388,7 @@ def _recolor_admin_in_block(
                     counts["kr"] += len(tokens) - len(new_tokens)
                 else:
                     counts["ka"] += len(new_tokens) - len(tokens)
-        # colour (only when lighting)
+        # color (only when lighting)
         if not turn_off:
             cm = re.search(r'\bcolor="([^"]*)"', ctrl)
             if cm and cm.group(1) != str(value):
@@ -4020,7 +4020,7 @@ def patch_admin_button_colors(
     return result
 
 
-# ─── Colors.ini per-entry colour randomisation ────────────────────────────────
+# ─── Colors.ini per-entry color randomization ────────────────────────────────
 
 
 @dataclass
@@ -4029,7 +4029,7 @@ class RandomizeColorsResult:
 
     dry_run: bool
     colors_ini_path: Optional[Path] = None
-    sections_updated: int = 0        # sections that had P*_BUTTON* keys and were recoloured
+    sections_updated: int = 0        # sections that had P*_BUTTON* keys and were recolored
     sections_skipped: int = 0        # sections with no player keys at all (empty/unknown)
     sections_skipped_old_format: int = 0  # sections using ledcolor1=/joystick= hex format
     backup_path: Optional[Path] = None

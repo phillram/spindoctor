@@ -423,7 +423,7 @@ def config_set(key: str, value: str):
                                 file (default). Set to a dedicated folder to keep
                                 temp files out of the HyperSpin tree. Must be on the
                                 same drive as hyperspin_dir; cross-drive paths fall
-                                back silently to the default behaviour.
+                                back silently to the default behavior.
       intro_randomizer_dir      Folder holding the pool of intro videos
                                 `spindoctor introvideo swap` picks from.
       intro_video_target        Full path to the file HyperSpin plays on boot
@@ -615,7 +615,7 @@ def config_init():
     console.print(tbl)
 
     if not click.confirm("Save this configuration?", default=True):
-        console.print("[yellow]Cancelled — no changes written.[/yellow]")
+        console.print("[yellow]Canceled — no changes written.[/yellow]")
         return
 
     for key, val in pending.items():
@@ -1831,7 +1831,7 @@ def find_dupes(system, all_systems, cross_systems, by_content):
 
     \b
     Two ROMs are considered duplicates by default when their stems
-    collapse to the same normalised title (region/version/disc tags
+    collapse to the same normalized title (region/version/disc tags
     stripped). Use --by-content to additionally pair files that share
     bytes, apart from a ROM header; --cross-systems to find a title filed
     under multiple systems.
@@ -2105,7 +2105,7 @@ def curate(system, all_systems, regions, include_proto, prefer_revision,
             "no undo. Continue?",
             default=False,
         ):
-            console.print("[yellow]Cancelled.[/yellow]")
+            console.print("[yellow]Canceled.[/yellow]")
             return
 
     total_retire = 0
@@ -2323,7 +2323,7 @@ def find_orphan_media(system, all_systems, apply_changes, verbose):
 
     if not click.confirm(f"Permanently delete {grand_total} file(s)/folder(s)?",
                          default=False):
-        console.print("[yellow]Cancelled.[/yellow]")
+        console.print("[yellow]Canceled.[/yellow]")
         return
     if verbose:
         for o in pending_delete:
@@ -2599,7 +2599,7 @@ def _mame_inputs_game(exe, name, on, result, panel, show_controls, rows) -> tupl
               help="Make the temporary working folder in here (default: the system's temp "
                    "folder; never inside MAME's folder).")
 @click.option("--keep-work-dir", is_flag=True,
-              help="Keep the working folder (MAME's lists and the cfgs it saved) afterwards.")
+              help="Keep the working folder (MAME's lists and the cfgs it saved) afterward.")
 def mame_inputs_cmd(games, wheels, mame_exe, rompaths, panel_keys, players, show_controls,
                     timeout, report_csv, work_dir, keep_work_dir):
     """List MAME games' real controls and keys by running MAME with no window; flag keys the panel can't send and keys two controls share.
@@ -2635,7 +2635,7 @@ def mame_inputs_cmd(games, wheels, mame_exe, rompaths, panel_keys, players, show
     \b
     Read-only for the cabinet: MAME runs with -noreadconfig in a new
     temporary folder, with copies of default.cfg and the game's cfg, and
-    every folder MAME writes points there; it is deleted afterwards.
+    every folder MAME writes points there; it is deleted afterward.
     Nothing is written to MAME's folder.  While it runs, RocketLauncher
     can't start that MAME, and a MAME already running stops it.
 
@@ -3006,7 +3006,7 @@ def fav_remove(system_name, rom_name, wheel, apply_changes):
         save_store(store, tmp_dir=config.effective_atomic_tmp_dir)
         # Drop mirrored media for the removed game so we don't leave orphans
         # behind until the next rebuild — matches the standalone
-        # `spindoctor-fav remove` behaviour.
+        # `spindoctor-fav remove` behavior.
         if config.hyperspin_dir:
             name = change.rom_name
             target_names = _resolve_target_names(store.entries + [
@@ -3317,7 +3317,7 @@ def recent_clear(target_system, apply_changes):
 
 
 def _print_clear_wheel_summary(target_system: str, summary, apply_changes: bool) -> None:
-    """Print a Rich grid summarising a clear-wheel operation."""
+    """Print a Rich grid summarizing a clear-wheel operation."""
     verb = "Would remove" if not apply_changes else "Removed"
     grid = Table.grid(padding=(0, 2))
     grid.add_row("[bold]Clear wheel:[/bold]", f"[cyan]{target_system}[/cyan]")
@@ -4595,7 +4595,7 @@ def scrub_cmd(scrub_favorites, scrub_stats, scrub_hs_favorites, backup_dir,
                      Each wheel's file loses those games; its total and
                      top-ten lists, and Global Statistics.ini's lists, are
                      rebuilt from what's left.  The Recently Played and Most
-                     Played wheels stay: rebuild them afterwards.  Refused
+                     Played wheels stay: rebuild them afterward.  Refused
                      while RocketLauncher or a launch test is running.
 
     \b
@@ -5456,7 +5456,7 @@ def theme_fill(system, all_systems, default_theme, screen_size, refit, apply, ve
     \b
     HyperSpin stretches a theme's 1024x768 canvas to the screen, so each
     theme's video box is sized to its video's shape on the screen: the
-    largest box of that shape, centred, with forceaspect="both".  A 4:3
+    largest box of that shape, centered, with forceaspect="both".  A 4:3
     video on a 16:9 screen plays 4:3 with dark sides, not a third too wide.
     A frame at a TV's or monitor's own pixel grid (320x224, 320x200,
     512x448, 720x480) counts as 4:3, except on handheld wheels.  The
@@ -5520,7 +5520,7 @@ def theme_fill(system, all_systems, default_theme, screen_size, refit, apply, ve
                       "Settings\\Settings.ini): video boxes fill the whole canvas, so videos of another "
                       "shape than the screen play out of shape. Pass [cyan]--screen WIDTHxHEIGHT[/cyan].")
 
-    _STATUS_COLOUR = {"installed": "green", "dry_run": "cyan", "skipped": "dim", "no_asset": "red",
+    _STATUS_COLOR = {"installed": "green", "dry_run": "cyan", "skipped": "dim", "no_asset": "red",
                       "not_a_game": "yellow", "refitted": "green", "dry_run_refit": "cyan"}
 
     def _not_games(results: dict[str, str]) -> str:
@@ -5632,9 +5632,9 @@ def theme_fill(system, all_systems, default_theme, screen_size, refit, apply, ve
             )
         if verbose:
             for game, status in sorted(results.items()):
-                colour = _STATUS_COLOUR.get(status, "white")
+                color = _STATUS_COLOR.get(status, "white")
                 box = f", {_box_text(boxes.get(game))}" if game in boxes else ""
-                console.print(f"      [dim]·[/dim] {game}: [{colour}]{status}[/{colour}]{box}")
+                console.print(f"      [dim]·[/dim] {game}: [{color}]{status}[/{color}]{box}")
 
     if all_systems:
         mm_path = hs_path / "Databases" / "Main Menu" / "Main Menu.xml"
@@ -5678,9 +5678,9 @@ def theme_fill(system, all_systems, default_theme, screen_size, refit, apply, ve
     tbl.add_column("Status")
     tbl.add_column("Video box")
     for game, status in sorted(results.items()):
-        colour = _STATUS_COLOUR.get(status, "white")
+        color = _STATUS_COLOR.get(status, "white")
         box = _box_text(boxes.get(game)) if status in ("installed", "dry_run", "refitted", "dry_run_refit") else ""
-        tbl.add_row(game, f"[{colour}]{status}[/{colour}]", box)
+        tbl.add_row(game, f"[{color}]{status}[/{color}]", box)
     console.print(tbl)
     if verbose:
         for game in sorted(results):
@@ -6409,7 +6409,7 @@ def toolkit_reset_button_lights(dll_path, no_note):
     Sets every port's flash speed to 0 on every PAC-LED64 board, through
     Ultimarc's PacDrive32.dll (32-bit PowerShell runs it). After a USB
     dropout a board can keep some buttons blinking whatever LEDBlinky plays,
-    and LEDBlinky never resets this. Colours and which buttons are lit stay
+    and LEDBlinky never resets this. Colors and which buttons are lit stay
     with LEDBlinky, which can keep running. Shows a short note at the top of
     the screen without taking the focus from HyperSpin.
     """
@@ -6441,11 +6441,11 @@ def toolkit_reset_button_lights(dll_path, no_note):
 @click.option("--no-note", is_flag=True,
               help="Don't show the notes at the top of the screen.")
 def toolkit_restart_button_lights(no_note):
-    """Restart LEDBlinky, for buttons frozen on one colour.
+    """Restart LEDBlinky, for buttons frozen on one color.
 
     \b
     LEDBlinky looks for the PAC-LED64 boards once, when it starts. After a
-    USB drop-out a board that came back can stay on its last colours while
+    USB drop-out a board that came back can stay on its last colors while
     the rest of the panel animates, until LEDBlinky starts again. This ends
     LEDBlinky straight away (its quit would play a 20-30 s animation first),
     resets the flash speeds like reset-button-lights, and starts it the way
@@ -6505,7 +6505,7 @@ def toolkit_set_resolution(width, height, no_note):
     stretched or in a corner. This sets the primary display to HyperSpin's
     Settings\\Settings.ini [Resolution] Width x Height (or --width/--height),
     after testing that the display supports it, and saves it so it sticks
-    after a restart. Colour depth and refresh rate are left to Windows.
+    after a restart. Color depth and refresh rate are left to Windows.
     """
     if sys.platform != "win32":
         err_console.print("[red]spindoctor toolkit set-resolution runs on Windows only.[/red]")
@@ -6604,7 +6604,7 @@ def toolkit_hyperspin_watchdog(settings_path, self_test):
     HyperSpin is a 32-bit program: it can use 2 GB of memory, or 4 GB once
     HyperSpin.exe is large-address-aware (toolkit hyperspin-4gb). Each
     wheel, theme and video leaves some behind, so after hours of idle mode
-    its Flash player runs out, and the screen turns white with a grey "!"
+    its Flash player runs out, and the screen turns white with a gray "!"
     that no control gets past. Only starting HyperSpin again gives the
     memory back. Runs beside HyperSpin until it closes; HyperSpin's Startup
     Script starts it (spindoctor install-tools --tool hyperspin-watchdog
@@ -6653,7 +6653,7 @@ def toolkit_hyperspin_4gb(exe_path, off, apply_changes):
     HyperSpin 1.5 is a 32-bit program, so 64-bit Windows gives it 2 GB of
     address space unless its EXE says it can take more: one bit in its
     header, "large address aware". With that bit set it gets 4 GB, and the
-    white screen with the grey "!" that hours of idle mode end in comes
+    white screen with the gray "!" that hours of idle mode end in comes
     about twice as late. Only those two bytes of the header change; the
     file is backed up first (beside it as HyperSpin.<date>.bak, or in
     backup_dir\\HyperSpin), and --off clears the bit again. HyperSpin must
@@ -7248,7 +7248,7 @@ def cleanup_run(
                 + prompt
             )
         if not click.confirm(prompt, default=False):
-            console.print("[yellow]Cancelled — nothing was deleted.[/yellow]")
+            console.print("[yellow]Canceled — nothing was deleted.[/yellow]")
             return
 
     grand_removed = 0
@@ -7386,7 +7386,7 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
 
     For each game with missing fields, SpinDoctor queries the metadata source.
     When a ROM name contains variant tags (region, version, revision) those are
-    normalised before searching so each ROM variant is looked up individually.
+    normalized before searching so each ROM variant is looked up individually.
     If multiple candidates are found you can select the correct one interactively;
     your choice is saved to ~/.spindoctor/match_cache/ and reused on future runs.
     """
@@ -8396,7 +8396,7 @@ def fetch_steam_media(system, game, steam_id_raw, types,
         # Resolve which candidate to use.
         idx_flag = index_flags.get(mt)
         if idx_flag is not None:
-            # Non-interactive path (GUI / scripted): honour the explicit index.
+            # Non-interactive path (GUI / scripted): honor the explicit index.
             if not 1 <= idx_flag <= len(cands):
                 err_console.print(
                     f"    [red]--{mt}-index {idx_flag} out of range[/red] "
@@ -8595,7 +8595,7 @@ def media_scan_cmd(
     """Audit a folder of local media files against HyperSpin databases.
 
     \b
-    Walks SOURCE_DIR, recognising files by folder name (Wheels, Snaps,
+    Walks SOURCE_DIR, recognizing files by folder name (Wheels, Snaps,
     Backgrounds, Themes, …) and extension. Each file is matched against
     games in the chosen system's database (its exact name first, then
     with tags left out, then fuzzy) and bucketed as:
@@ -9239,7 +9239,7 @@ def _parse_size(_ctx, _param, value):
 
 
 def _parse_video_size(ctx, param, value):
-    """``--size`` of a video: even numbers (H.264's colour format halves them), 160x120 up to 3840x2160."""
+    """``--size`` of a video: even numbers (H.264's color format halves them), 160x120 up to 3840x2160."""
     from .clips import valid_video_size
 
     size = _parse_size(ctx, param, value)
@@ -10508,7 +10508,7 @@ def _generate_config_backup(target: Path, config) -> Path:
               help="Write Settings/Global Emulators.ini if missing (default: on).")
 @click.option("--overwrite-global", is_flag=True,
               help="Overwrite an existing Global Emulators.ini "
-                   "(default: leave user customisations alone).")
+                   "(default: leave user customizations alone).")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Commit writes (default: dry-run preview).")
 @click.option("--output-dir", type=click.Path(), default=None,
@@ -10883,7 +10883,7 @@ def mainmenu_group():
       reorder    Move a system to a 1-indexed position.
       set-order  Put the whole menu in the order of a text file.
       up/down    Single-step a system.
-      hide/show  Toggle the enabled flag (HyperSpin honours enabled="No").
+      hide/show  Toggle the enabled flag (HyperSpin honors enabled="No").
       add/remove Add or remove a system entry.
       sort       Sort alphabetically, by manufacturer, or by year.
       edit       Interactive prompt loop with numbered list.
@@ -11117,7 +11117,7 @@ def mainmenu_add(system, apply, output_dir):
     # synthetic-wheel rebuilds (fav/recent) already write this via
     # write_hyperspin_system_ini, but a wheel added only through `mainmenu add`
     # (notably Recompiled, which has no rebuild path) never did.  Idempotent:
-    # only writes when the file is absent, so HyperHQ customisations survive.
+    # only writes when the file is absent, so HyperHQ customizations survive.
     hs_ini_path = Path(hs_dir) / "Settings" / f"{system}.ini"
     if apply:
         written = write_hyperspin_system_ini(system, Path(hs_dir))
@@ -11422,7 +11422,7 @@ def mainmenu_edit(output_dir):
                 dirty = True
                 render()
             else:
-                console.print(f"[red]unrecognised command:[/red] {line}")
+                console.print(f"[red]unrecognized command:[/red] {line}")
                 failed.append(line)
         except (KeyError, ValueError, click.UsageError) as e:
             console.print(f"[red]{e}[/red]")
@@ -11571,6 +11571,82 @@ def wheel_start(systems, all_wheels, mode, apply_changes):
         console.print("[dim]HyperSpin reads it the next time it starts.[/dim]")
     if failed:
         sys.exit(1)
+
+
+# ─── rl-settings ──────────────────────────────────────────────────────────────
+
+@cli.command("rl-settings")
+@click.option("--restore", is_flag=True,
+              help="Put the saved good copy back.")
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="With --restore: write it. Without it, shows what would change.")
+def rl_settings_cmd(restore, apply_changes):
+    """Check RocketLauncher's main settings file, or restore a good copy.
+
+    \b
+    Settings\\RocketLauncher.ini applies to every system, so when it is damaged
+    no game starts. Rebuilding Favorites, Recently Played or Most Played saves
+    a copy of it while it is in order. --restore puts that copy back and keeps
+    the file it replaces. Close HyperSpin first.
+    \b
+    Examples:
+      spindoctor rl-settings
+      spindoctor rl-settings --restore --apply
+    """
+    from . import rl_settings as rs
+    from .wheel_start import hyperspin_running
+
+    if apply_changes and not restore:
+        raise click.UsageError("--apply goes with --restore.")
+    config = _cfg()
+    if not config.rocketlauncher_dir:
+        err_console.print("[red]rocketlauncher_dir is not set.[/red] Run: "
+                          "spindoctor config set rocketlauncher_dir <path>")
+        sys.exit(1)
+    path = rs.settings_path(config.rocketlauncher_dir)
+    copy = rs.good_copy_path(config.rocketlauncher_dir)
+    console.print(escape(str(path)), highlight=False)
+    try:
+        lines = rs.check(config).lines()
+    except OSError as exc:
+        lines = [f"can't read it: {exc}"]
+    for line in lines:
+        console.print(f"  [red]✗[/red] {escape(line)}", highlight=False)
+    if not lines:
+        console.print("  [green]✓[/green] in order")
+    if copy.exists():
+        saved = datetime.fromtimestamp(copy.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+        console.print(f"  [dim]good copy: {escape(str(copy))} (saved {saved})[/dim]", highlight=False)
+    else:
+        console.print("  [dim]no good copy yet: rebuilding Favorites, Recently Played or "
+                      "Most Played saves one[/dim]")
+    if not restore:
+        if lines and copy.exists():
+            console.print("Put the good copy back with: spindoctor rl-settings --restore --apply")
+        if lines:
+            sys.exit(1)
+        return
+    if not copy.exists():
+        err_console.print("[red]There is no good copy to restore.[/red]")
+        sys.exit(1)
+    if not lines:
+        console.print("Nothing to restore.")
+        return
+    if not apply_changes:
+        console.print("[yellow]Dry run:[/yellow] nothing written. Re-run with --apply.")
+        return
+    if hyperspin_running():
+        err_console.print("[red]HyperSpin is running.[/red] Close it first: RocketLauncher "
+                          "writes this file at every launch.")
+        sys.exit(1)
+    try:
+        kept = rs.restore(config)
+    except OSError as exc:
+        err_console.print(f"[red]Not restored:[/red] {escape(str(exc))}", highlight=False)
+        sys.exit(1)
+    console.print("[green]✓[/green] Restored the good copy.")
+    if kept:
+        console.print(f"[dim]The replaced file is kept at {escape(str(kept))}[/dim]", highlight=False)
 
 
 # ─── doctor ───────────────────────────────────────────────────────────────────
@@ -12080,8 +12156,8 @@ def _print_generate_counts(result, verbose: bool) -> None:
         f"[cyan]{result.colors_from_library}[/cyan] colors"
     )
     console.print(
-        f"  Synthesised: [cyan]{result.controls_synthesised}[/cyan] controls, "
-        f"[cyan]{result.colors_synthesised}[/cyan] colors"
+        f"  Synthesized: [cyan]{result.controls_synthesized}[/cyan] controls, "
+        f"[cyan]{result.colors_synthesized}[/cyan] colors"
     )
     console.print(
         f"  Kept existing: [dim]{result.controls_existing_kept}[/dim] controls, "
@@ -12164,7 +12240,7 @@ def ledblinky_generate(system, all_roms, overwrite, apply_changes, output_dir, v
 
     for w in result.warnings:
         console.print(f"[yellow]WARNING:[/yellow] {w}")
-    changed = bool(result.added or (overwrite and (result.controls_synthesised or result.colors_synthesised)))
+    changed = bool(result.added or (overwrite and (result.controls_synthesized or result.colors_synthesized)))
     if not changed and out_path is None:
         console.print("\n[green]Nothing missing[/green]: controls.ini and Colors.ini are left as they are.")
     else:
@@ -12174,7 +12250,7 @@ def ledblinky_generate(system, all_roms, overwrite, apply_changes, output_dir, v
     _print_generate_counts(result, verbose)
     # Warn if Color-RGB.ini was missing (colors written in legacy format)
     has_legacy_warning = any("ledcolor=" in w or "P1_BUTTON1=" in w for w in result.warnings)
-    if not has_legacy_warning and result.colors_synthesised:
+    if not has_legacy_warning and result.colors_synthesized:
         console.print(
             "[dim]  Colors.ini written in native P1_BUTTON1= format "
             "(Color-RGB.ini palette used for color name lookup)[/dim]"
@@ -12182,7 +12258,7 @@ def ledblinky_generate(system, all_roms, overwrite, apply_changes, output_dir, v
     if verbose:
         console.print(f"\n[dim][verbose] controls → {result.controls_path}[/dim]")
         console.print(f"[dim][verbose] colors   → {result.colors_path}[/dim]")
-        if result.colors_synthesised:
+        if result.colors_synthesized:
             fmt = "legacy ledcolor=" if has_legacy_warning else "native P1_BUTTON1="
             console.print(f"[dim][verbose] colors format: {fmt}[/dim]")
     for b in result.backups:
@@ -12261,7 +12337,7 @@ def ledblinky_setup(all_roms, overwrite, apply_changes, no_backup, verbose):
 
     for w in gen_result.warnings:
         console.print(f"[yellow]WARNING:[/yellow] {w}")
-    if gen_result.added or (overwrite and (gen_result.controls_synthesised or gen_result.colors_synthesised)):
+    if gen_result.added or (overwrite and (gen_result.controls_synthesized or gen_result.colors_synthesized)):
         label = "[green]wrote[/green]" if apply_changes else "[yellow]would write[/yellow]"
         console.print(f"{label} controls.ini → {gen_result.controls_path}")
         console.print(f"{label} Colors.ini   → {gen_result.colors_path}")
@@ -12484,7 +12560,7 @@ def ledblinky_audit(system, all_roms, report_csv):
     summary.add_column("Count", justify="right")
     summary.add_row("[green]Covered (controls.ini + Colors.ini)[/green]", str(counts["covered"]))
     summary.add_row("[yellow]Missing, in SpinDoctor's library[/yellow]", str(counts["from-library"]))
-    summary.add_row("[yellow]Missing, would synthesise from -listxml[/yellow]", str(counts["would-synth"]))
+    summary.add_row("[yellow]Missing, would synthesize from -listxml[/yellow]", str(counts["would-synth"]))
     summary.add_row("[dim]No data: game has no input[/dim]", str(counts["no-input"]))
     summary.add_row("[red]No data: not in -listxml or the library[/red]", str(counts["missing"]))
     console.print(summary)
@@ -13441,7 +13517,7 @@ def ledblinky_colors_normalize(apply_changes, no_backup, verbose):
 
     if result.keys_converted == 0:
         console.print(
-            "\n[dim]Nothing to normalise — all sections already use named format.[/dim]"
+            "\n[dim]Nothing to normalize — all sections already use named format.[/dim]"
         )
     else:
         console.print(
@@ -14284,7 +14360,7 @@ def _print_admin_led_states(states, indent="  "):
 
 @ledblinky_admin_leds_group.command("show")
 @click.option("--emulator", default=None,
-              help="Summarise just this console's games (default: every game).")
+              help="Summarize just this console's games (default: every game).")
 @click.option("--by-console", is_flag=True,
               help="Break the summary down per console instead of one total.")
 def ledblinky_admin_leds_show(emulator, by_console):
@@ -14559,9 +14635,9 @@ def ledblinky_lwax_group():
     Subcommands:
       fade        Generate a single color-cycle fade animation across wired controls
       batch       Generate the whole pattern library (~280 animated effects)
-      cute        Build one smooth multi-colour cute_* animation, or a new colourway
+      cute        Build one smooth multi-color cute_* animation, or a new colorway
       flash-check Score .lwax files for flashing (strobe ... smooth); read-only
-      calibrate   Light each control a distinct named colour (button-mapping aid)
+      calibrate   Light each control a distinct named color (button-mapping aid)
 
     IMPORTANT: the output is NOT signed and will not load in LedBlinky as-is.
     LedBlinky Config validates a per-file signature that cannot be reproduced
@@ -14661,16 +14737,16 @@ def ledblinky_lwax_fade(hex_colors, labels, steps_per_leg, duration_ms, name, ou
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Generate the files (default: dry-run preview).")
 def ledblinky_lwax_batch(output_dir, apply_changes):
-    """Generate the whole colour-diverse pattern library (~280 raw .lwax files).
+    """Generate the whole color-diverse pattern library (~280 raw .lwax files).
 
     \b
     22 effect families x 5 variants (fade, sweep, rain, radial pulse, cyclone,
     heartbeat, strobe, ripple, spiral, comet, lava-lamp, twinkle, candle, ...),
     each with one rainbow variant and slow/medium/fast timing, plus a breathe
-    solid-colour library and two colour-cycle files. Every fixed-colour variant
-    uses a globally unique colour. The fixed-colour fill and drain files also
+    solid-color library and two color-cycle files. Every fixed-color variant
+    uses a globally unique color. The fixed-color fill and drain files also
     get flash-free *_soft twins, and the 100 smooth cute_* files (20 patterns,
-    5 colourways each; see `lwax cute`) are included. Same deterministic
+    5 colorways each; see `lwax cute`) are included. Same deterministic
     output as `python scripts/generate_lwax_patterns.py`.
 
     \b
@@ -14690,8 +14766,8 @@ def ledblinky_lwax_batch(output_dir, apply_changes):
     if not apply_changes:
         console.print(
             "\n[yellow]Would generate ~280 raw (unsigned) .lwax files + README.md "
-            "here[/yellow] (22 effect families x 5, a breathe colour library, "
-            "2 colour-cycle files, flash-free fill/drain twins and 100 cute_* files)."
+            "here[/yellow] (22 effect families x 5, a breathe color library, "
+            "2 color-cycle files, flash-free fill/drain twins and 100 cute_* files)."
         )
         console.print("[dim]Dry-run — pass --apply to write the files.[/dim]")
         return
@@ -14764,7 +14840,7 @@ def _lwax_input_map_or_exit(config) -> Path:
 
 
 def _lwax_hex(color) -> str:
-    """A 0-48 colour as the RRGGBB hex that `--color` accepts."""
+    """A 0-48 color as the RRGGBB hex that `--color` accepts."""
     from .ledblinky import ColorEntry
 
     return ColorEntry("", round(color[0]), round(color[1]), round(color[2])).to_hex().lstrip("#")
@@ -14773,9 +14849,9 @@ def _lwax_hex(color) -> str:
 def _cute_list_json() -> dict:
     """The patterns and built-in themes as data, for the GUI's pickers.
 
-    Colours are the RRGGBB hex that ``--color`` accepts. Hex is rounded from
+    Colors are the RRGGBB hex that ``--color`` accepts. Hex is rounded from
     the 0-48 scale, so pass a slot back only when it was changed: the built-in
-    colours are what the theme already uses.
+    colors are what the theme already uses.
     """
     from .lwax_cute import CUTE_PATTERNS, CUTE_THEMES
 
@@ -14801,7 +14877,7 @@ def _cute_list_json() -> dict:
 def _print_cute_list() -> None:
     from .lwax_cute import CUTE_PATTERNS, CUTE_THEMES
 
-    console.print("[bold]Cute patterns[/bold] (pass the key to --pattern; it starts from the original colours):\n")
+    console.print("[bold]Cute patterns[/bold] (pass the key to --pattern; it starts from the original colors):\n")
     for pattern in CUTE_PATTERNS.values():
         extra = "  [dim](uses --seed)[/dim]" if pattern.uses_seed else ""
         console.print(f"[cyan]{pattern.key}[/cyan]  {pattern.family}{extra}")
@@ -14811,26 +14887,26 @@ def _print_cute_list() -> None:
         themes = [t for t in CUTE_THEMES if t.pattern == pattern.key]
         console.print("    themes:  " + ", ".join(f"{t.name} ({t.title})" for t in themes))
     console.print(
-        "\n[dim]Colours are hex RRGGBB, repeated once per colour. To see a theme's colours, "
+        "\n[dim]Colors are hex RRGGBB, repeated once per color. To see a theme's colors, "
         "preview it: spindoctor ledblinky lwax cute --theme <name>[/dim]"
     )
 
 
 @ledblinky_lwax_group.command("cute")
 @click.option("--list", "list_only", is_flag=True,
-              help="List the patterns, what each colour slot means, and the 100 built-in themes.")
+              help="List the patterns, what each color slot means, and the 100 built-in themes.")
 @click.option("--json", "as_json", is_flag=True,
-              help="With --list: print the patterns and themes (with their colours) as JSON.")
+              help="With --list: print the patterns and themes (with their colors) as JSON.")
 @click.option("--theme", "theme_name", default=None,
               help="Start from a built-in theme, e.g. cute_koi_moonlight (see --list).")
 @click.option("--pattern", "pattern_key", default=None,
-              help="Start from a pattern's original colours, e.g. koi_pond (see --list).")
+              help="Start from a pattern's original colors, e.g. koi_pond (see --list).")
 @click.option("--color", "colors1", multiple=True,
-              help="Main palette colour (hex RRGGBB); repeat once per colour. Replaces the whole main palette.")
+              help="Main palette color (hex RRGGBB); repeat once per color. Replaces the whole main palette.")
 @click.option("--color2", "colors2", multiple=True,
-              help="Second slot colour: a background or second palette, depending on the pattern (see --list).")
+              help="Second slot color: a background or second palette, depending on the pattern (see --list).")
 @click.option("--color3", "colors3", multiple=True,
-              help="Third slot colour (only koi_pond uses it: its two water colours).")
+              help="Third slot color (only koi_pond uses it: its two water colors).")
 @click.option("--seed", type=int, default=None,
               help="Seed for the patterns that place things at random (fireflies, sprinkles, petals, ...).")
 @click.option("--name", default=None,
@@ -14841,12 +14917,12 @@ def _print_cute_list() -> None:
               help="Write the file (default: dry-run preview).")
 def ledblinky_lwax_cute(list_only, as_json, theme_name, pattern_key, colors1, colors2, colors3, seed, name,
                         output_path, apply_changes):
-    """Build a smooth multi-colour cute_* animation, or a new colourway of one.
+    """Build a smooth multi-color cute_* animation, or a new colorway of one.
 
     Each of the 20 patterns takes a theme: --color sets its main palette,
     --color2 / --color3 its backgrounds or second palette, and --seed its
     random placement. Start from a built-in theme (--theme) or a pattern's
-    original colours (--pattern); only the slots you pass are replaced.
+    original colors (--pattern); only the slots you pass are replaced.
     `--list` says what each pattern reads from each slot. The 100 built-in
     themes are also part of `lwax batch`. Prints the flash check tier too.
 
@@ -15032,13 +15108,13 @@ def ledblinky_lwax_flash_check(paths):
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Write the file (default: dry-run preview).")
 def ledblinky_lwax_calibrate(labels, name, output_path, apply_changes):
-    """Light each control a distinct, named colour to map buttons to positions.
+    """Light each control a distinct, named color to map buttons to positions.
 
-    Builds a static `.lwax` that holds each chosen control at a unique colour
+    Builds a static `.lwax` that holds each chosen control at a unique color
     (red, green, blue, yellow, magenta, cyan, ...) and prints the legend of
-    which colour went to which label. Sign it (Animation Editor Save As),
+    which color went to which label. Sign it (Animation Editor Save As),
     assign it as the FE or screen-saver animation with LightFEControls=0, and
-    report back which physical button shows which colour.
+    report back which physical button shows which color.
 
     \b
     spindoctor ledblinky lwax calibrate                       :: the 6 admin buttons
@@ -15063,7 +15139,7 @@ def ledblinky_lwax_calibrate(labels, name, output_path, apply_changes):
     out_path = _lwax_output_path(config, output_path, name)
 
     console.print(f"Input map    : [cyan]{input_map_path}[/cyan]")
-    console.print("\n[bold]Calibration legend[/bold] (physical label -> colour):")
+    console.print("\n[bold]Calibration legend[/bold] (physical label -> color):")
     for label, color_name in legend:
         console.print(f"  [cyan]{label:<10}[/cyan] = {color_name}")
 
@@ -15073,7 +15149,7 @@ def ledblinky_lwax_calibrate(labels, name, output_path, apply_changes):
         "\n[yellow]Not signed yet.[/yellow] Open in [cyan]LEDBlinkyAnimationEditor.exe[/cyan] -> "
         "[cyan]Save As[/cyan] (no edits), copy into <ledblinky_dir>\\lwa\\, assign it as the FE "
         "or screen-saver animation, and set [cyan]LightFEControls=0[/cyan] so nothing overrides "
-        "the calibration colours. Then compare the panel to the legend above."
+        "the calibration colors. Then compare the panel to the legend above."
     )
 
 
@@ -15194,7 +15270,7 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
 
         # HyperSpin needs Settings/<system>.ini to open the wheel; without it it
         # reports "Cannot find <system>.ini" on selection.  Idempotent — only
-        # writes when absent, so HyperHQ/user customisations are never clobbered.
+        # writes when absent, so HyperHQ/user customizations are never clobbered.
         # With --output-dir both go under it when the live folder hasn't got
         # them (as with the Main Menu); one the live folder has is left alone.
         hs_dir = getattr(config, "hyperspin_dir", None)
@@ -16654,8 +16730,8 @@ def repath_system(system_name, new_rom_path, apply_changes):
         else:
             for game, old_path, new_path in changes:
                 verb = "updated" if apply_changes else "would update"
-                colour = "green" if apply_changes else "yellow"
-                console.print(f"  [{colour}]{verb}[/{colour}] [{game}]")
+                color = "green" if apply_changes else "yellow"
+                console.print(f"  [{color}]{verb}[/{color}] [{game}]")
                 console.print(f"    [dim]old:[/dim] {old_path}")
                 console.print(f"    [dim]new:[/dim] {new_path}")
             if skipped_games:
@@ -16687,8 +16763,8 @@ def repath_system(system_name, new_rom_path, apply_changes):
         if apply_changes:
             changed = _update_rom_path_in_ini(emu_ini, new_rom_path)
             verb_str = "updated" if changed else "no Rom_Path= found in"
-            colour = "green" if changed else "dim"
-            console.print(f"  [{colour}]{verb_str}[/{colour}] {emu_ini}")
+            color = "green" if changed else "dim"
+            console.print(f"  [{color}]{verb_str}[/{color}] {emu_ini}")
         else:
             console.print(
                 f"  [yellow]would update[/yellow] "
@@ -18641,7 +18717,7 @@ def game_save_order_cmd(system, order_file, apply_changes, output_dir):
 @click.option("--max-depth", type=int, default=4, show_default=True,
               help="How deep to descend into each scanned root.")
 @click.option("--show-unknown", is_flag=True,
-              help="List .exe files we found but don't recognise — useful "
+              help="List .exe files we found but don't recognize — useful "
                    "for telling us what to add to the registry.")
 @click.option("--report", "report_csv", type=click.Path(dir_okay=False), default=None,
               help="Write a CSV report to this path.")
@@ -18707,7 +18783,7 @@ def tools_audit_cmd(extra_paths, max_depth, show_unknown, report_csv):
 
     if show_unknown and result.unknown_executables:
         console.print(f"\n[bold]{ta.category_label(ta.CATEGORY_UNKNOWN)}[/bold]")
-        console.print(f"[dim]({len(result.unknown_executables)} unrecognised "
+        console.print(f"[dim]({len(result.unknown_executables)} unrecognized "
                       "executables under scanned roots — first 50 shown)[/dim]")
         for u in result.unknown_executables[:50]:
             console.print(f"  · {u.path}")

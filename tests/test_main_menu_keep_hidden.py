@@ -97,7 +97,7 @@ def test_generate_keeps_hidden_flags_of_kept_systems(tmp_path, cfg):
         cfg,
     )
     entries = _entries(path)
-    # Order kept, dropped systems gone, new ones last (unchanged behaviour).
+    # Order kept, dropped systems gone, new ones last (unchanged behavior).
     assert [name for name, _ in entries] == [
         "MAME", "Nintendo Game & Watch", "Nintendo 3DS", "Sega Genesis", "Atari 2600",
     ]

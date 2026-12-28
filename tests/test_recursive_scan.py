@@ -1,4 +1,4 @@
-"""scan_roms() honours system_overrides recursive_scan + title_strategy."""
+"""scan_roms() honors system_overrides recursive_scan + title_strategy."""
 from __future__ import annotations
 
 import pytest
@@ -31,7 +31,7 @@ def _save_overrides(overrides):
 
 
 def test_flat_scan_is_default(isolated_config, pc_layout):
-    # Recognise all fixture extensions, but deliberately omit recursive_scan.
+    # Recognize all fixture extensions, but deliberately omit recursive_scan.
     _save_overrides({
         "PC Games": {"rom_extensions": [".exe", ".lnk", ".url"]}
     })
@@ -115,7 +115,7 @@ def test_recursive_scan_missing_dir(isolated_config, tmp_path):
     assert scan_roms("Nope", tmp_path / "roms") == {}
 
 
-def test_recursive_scan_junk_file_deprioritised_when_main_exe_present(
+def test_recursive_scan_junk_file_deprioritized_when_main_exe_present(
     isolated_config, tmp_path
 ):
     """A game folder with both a real .exe and a setup.exe picks the real one."""

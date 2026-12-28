@@ -102,7 +102,7 @@ def test_lightgun_off_preserves_other_override_keys():
     assert cfg.system_overrides["Sinden"] == {"emulator": "Sinden.exe"}
 
 
-# ─── serialisation ───────────────────────────────────────────────────────────
+# ─── serialization ───────────────────────────────────────────────────────────
 
 
 def test_from_dict_filters_unknown_keys():

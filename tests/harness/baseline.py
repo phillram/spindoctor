@@ -3,7 +3,7 @@
 ``collect()`` builds two copies of the synthetic cabinet: the GUI works on
 one, and every command it sends runs for real (sandboxed, see
 ``cli_runner``) against a fresh copy of the other. The result is one plain
-dict, normalised so it is the same on every machine, that
+dict, normalized so it is the same on every machine, that
 ``tests/gui_baseline.json`` pins:
 
 * per button (``Page / Section / Label``) and Apply state: what happened
@@ -214,7 +214,7 @@ def shlex_quote(arg: str) -> str:
     return '"{}"'.format(arg) if " " in arg else arg
 
 
-class _Normaliser:
+class _Normalizer:
     def __init__(self, pairs: List[Tuple[str, str]]):
         # Longest first so a cabinet path wins over the HOME it sits in.
         self.pairs = sorted(pairs, key=lambda p: -len(p[0]))
@@ -266,7 +266,7 @@ def _point_config_at(folder: Path):
 _PREVIEW_MAY_WRITE = ("Output/", "Staging/", "Temp/", "Backups/", "~/", "E/spindoctor/")
 
 
-def _summarise_changes(changes: List[str], limit: int = 40) -> List[str]:
+def _summarize_changes(changes: List[str], limit: int = 40) -> List[str]:
     """Long change lists become per-folder counts, so a command that writes
     thousands of files keeps the baseline readable (and still pinned).
 
@@ -301,23 +301,96 @@ def shard_from_env() -> Part:
     return i, n
 
 
-def in_part(key: str, part: Part) -> bool:
-    """Whether the button or preset *key* is in *part*: by a hash of its name,
-    so each always lands in the same part. A button's repeats (``key #2``)
-    stay with it, and so does its press with its section filled in (``key [filled]``)."""
+def part_key(key: str) -> str:
+    """The name a button or preset is split and timed by: a button's repeats
+    (``key #2``) and its press with its section filled in (``key [filled]``) go with it."""
+    return re.sub(r"( \[filled\])?( #\d+)?$", "", key)
+
+
+Plan = Optional[Dict[str, int]]
+
+
+def plan_parts(seconds: Dict[str, float], n: int) -> Dict[str, int]:
+    """Which of *n* parts each timed button or preset goes in, so the parts
+    take about as long: the slowest first, each to the part with the least so far."""
+    load = [0.0] * n
+    plan = {}
+    for key, cost in sorted(seconds.items(), key=lambda kv: (-kv[1], kv[0])):
+        i = min(range(n), key=lambda j: (load[j], j))
+        plan[key] = i
+        load[i] += cost
+    return plan
+
+
+def seconds_path() -> Optional[Path]:
+    """``seconds.json`` beside the private baseline: how long each button and preset took."""
+    from .real_cabinet import checkout
+
+    root = checkout()
+    return root / "seconds.json" if root is not None else None
+
+
+def load_seconds() -> Dict[str, float]:
+    import json
+
+    path = seconds_path()
+    if path is None or not path.is_file():
+        return {}
+    return {k: float(v) for k, v in json.loads(path.read_text(encoding="utf-8")).items()}
+
+
+def plan_for(part: Part) -> Plan:
+    """The real cabinet's split into *part*'s parts by the recorded times, or
+    ``None`` (split by name) with no times recorded."""
+    if part is None:
+        return None
+    seconds = load_seconds()
+    return plan_parts(seconds, part[1]) if seconds else None
+
+
+ONLY_ENV = "SPINDOCTOR_CABINET_ONLY"
+_ONLY_CACHE: Dict[str, Tuple[str, set]] = {}
+
+
+def only_from_env() -> Optional[set]:
+    """``SPINDOCTOR_CABINET_ONLY=<file>``: run and check only the buttons and
+    presets the file names, one per line (``#`` starts a comment), to try a fix
+    in minutes instead of a full run. ``None`` (everything) when unset or the
+    file doesn't exist."""
+    raw = os.environ.get(ONLY_ENV, "").strip()
+    if not raw or not Path(raw).is_file():
+        return None
+    text = Path(raw).read_text(encoding="utf-8")
+    if _ONLY_CACHE.get(raw, (None,))[0] != text:
+        names = [line.split("#", 1)[0].strip() for line in text.splitlines()]
+        _ONLY_CACHE[raw] = (text, {part_key(n) for n in names if n})
+    return _ONLY_CACHE[raw][1]
+
+
+def in_part(key: str, part: Part, plan: Plan = None) -> bool:
+    """Whether the button or preset *key* is in *part*: by *plan* (the recorded
+    times, :func:`plan_for`) when it has the key, else by a hash of its name,
+    so each always lands in the same part. With :func:`only_from_env`, only
+    the keys it names are in any part."""
+    only = only_from_env()
+    key = part_key(key)
+    if only is not None and key not in only:
+        return False
     if part is None:
         return True
-    return zlib.crc32(re.sub(r"( \[filled\])?( #\d+)?$", "", key).encode("utf-8")) % part[1] == part[0]
+    if plan is not None and key in plan:
+        return plan[key] == part[0]
+    return zlib.crc32(key.encode("utf-8")) % part[1] == part[0]
 
 
-def restrict(data: dict, part: Part) -> dict:
+def restrict(data: dict, part: Part, plan: Plan = None) -> dict:
     """*data* (a baseline) cut down to what *part* runs."""
-    if part is None:
+    if part is None and only_from_env() is None:
         return data
     out = dict(data)
-    out["buttons"] = {k: v for k, v in data.get("buttons", {}).items() if in_part(k, part)}
-    out["presets"] = {k: v for k, v in data.get("presets", {}).items() if in_part(k, part)}
-    out["preview_writes"] = {k: v for k, v in data.get("preview_writes", {}).items() if in_part(k, part)}
+    out["buttons"] = {k: v for k, v in data.get("buttons", {}).items() if in_part(k, part, plan)}
+    out["presets"] = {k: v for k, v in data.get("presets", {}).items() if in_part(k, part, plan)}
+    out["preview_writes"] = {k: v for k, v in data.get("preview_writes", {}).items() if in_part(k, part, plan)}
     runs = {cmd["run"] for states in out["buttons"].values() for entry in states.values()
             for cmd in entry.get("commands", [])}
     runs |= {entry["run"] for entry in out["presets"].values()}
@@ -325,14 +398,132 @@ def restrict(data: dict, part: Part) -> dict:
     return out
 
 
+# Top-level folders as the harness names them (never the cabinet's own names).
+_AREAS = ("Arcade", "E", "Staging", "Output", "Backups", "Temp")
+
+
+def _changes_by_area(entry: dict) -> dict:
+    """{(state, kind, area): [change lines]} for a button or preset entry, with
+    (state, "exit", codes), (state, "outcome", outcome) and (state, "run", "")
+    holding what isn't a change. For :func:`shape_of_change`; nothing here is printed."""
+    out: dict = {}
+    states = entry.items() if "changes" not in entry and "run" not in entry else [("", entry)]
+    for state, value in states:
+        if not isinstance(value, dict):
+            continue
+        commands = value.get("commands", [value] if "run" in value else [])
+        out[(state, "exit", ",".join(str(c.get("exit")) for c in commands))] = []
+        out[(state, "outcome", value.get("outcome", ""))] = []
+        out[(state, "run", "")] = [c.get("run", "") for c in commands]
+        for cmd in commands:
+            for line in cmd.get("changes", []):
+                kind, _, path = line.partition(" ")
+                head = path.split("/", 1)[0]
+                area = "~" if path.startswith("~/") else head if head in _AREAS else "other"
+                out.setdefault((state, kind, area), []).append(line)
+    return out
+
+
+def _files(lines: List[str]) -> int:
+    return sum(int(m.group(1)) if m else 1 for m in (re.search(r" \((\d+) files\)$", l) for l in lines))
+
+
+def _how_lines_differ(was: List[str], now: List[str]) -> str:
+    """What sets two lists of lines apart, without showing them."""
+    only_was = sorted(set(was) - set(now))
+    only_now = sorted(set(now) - set(was))
+    if not only_was and not only_now:
+        return "the same lines in another order" if was != now else ""
+    def same(f):
+        return sorted(map(f, only_was)) == sorted(map(f, only_now))
+    if not only_was or not only_now:
+        why = "lines missing" if only_was else "lines added"
+    elif same(str.lower):
+        why = "letter case only"
+    elif same(lambda l: re.sub(r" \(\d+ files\)$", "", l)):
+        why = "how many files per folder"
+    elif same(lambda l: re.sub(r"\d+", "#", l)):
+        why = "digits only (dates, numbers)"
+    elif same(lambda l: l.replace("\\", "/")):
+        why = "slashes only"
+    elif same(lambda l: re.sub(r"[^/]+", "x", l)):
+        why = "names (same depths)"
+    else:
+        why = "names and depths"
+    depth = sorted({l.count("/") for l in only_was + only_now})
+    return "{} only in the baseline, {} only now: {} (depth {})".format(
+        len(only_was), len(only_now), why, ",".join(map(str, depth)))
+
+
+def shape_of_change(old: dict, new: dict) -> list:
+    """How a changed button or preset differs, in counts and kinds of
+    difference only (never a name): safe for a public log."""
+    a, b = _changes_by_area(old), _changes_by_area(new)
+    lines = []
+    for key in sorted(set(a) | set(b)):
+        state, kind, area = key
+        where = "[{}] ".format(state) if state else ""
+        if kind in ("exit", "outcome"):
+            if (key in a) != (key in b):
+                lines.append("{}{} {}: {}".format(where, kind, area or "-", "baseline" if key in a else "now"))
+            continue
+        was, now = a.get(key, []), b.get(key, [])
+        if was == now:
+            continue
+        if kind == "run":
+            lines.append("{}command line: {}".format(where, _how_lines_differ(was, now)))
+            continue
+        how = _how_lines_differ(was, now)
+        lines.append("{}{} {}: {} files in {} lines, now {} in {}{}".format(
+            where, kind, area, _files(was), len(was), _files(now), len(now), "; " + how if how else ""))
+    for field in sorted(set(old) | set(new)):  # anything else in a preset entry
+        if field not in ("changes", "exit", "run", "dry", "apply") and old.get(field) != new.get(field):
+            lines.append("{} differs".format(field))
+    return lines or ["no difference found in changes, exit codes or command lines"]
+
+
+def lines_of_change(old: dict, new: dict) -> List[str]:
+    """The lines that set a changed button or preset apart: ``- `` only in the
+    baseline, ``+ `` only now. Names cabinet files: never for a public log."""
+    import json
+
+    def flat(entry: dict) -> List[str]:
+        out = []
+        for (state, kind, area), lines in _changes_by_area(entry).items():
+            tag = "[{}] ".format(state) if state else ""
+            if kind in ("exit", "outcome"):
+                out.append("{}{} {}".format(tag, kind, area))
+            elif kind == "run":
+                out += ["{}run {}".format(tag, line) for line in lines]
+            else:
+                out += [tag + line for line in lines]
+        states = entry.items() if "changes" not in entry and "run" not in entry else [("", entry)]
+        for state, value in states:
+            tag = "[{}] ".format(state) if state else ""
+            for field, item in sorted(value.items()) if isinstance(value, dict) else ():
+                if field not in ("commands", "outcome", "changes", "exit", "run"):
+                    out.append("{}{}: {}".format(tag, field, json.dumps(item, ensure_ascii=False, sort_keys=True)))
+        return out
+
+    a, b = flat(old), flat(new)
+    return (["- " + line for line in sorted(set(a) - set(b))]
+            + ["+ " + line for line in sorted(set(b) - set(a))])
+
+
 def collect(work: Optional[Path] = None, presets: bool = True, progress=None, real: bool = False,
-            part: Part = None) -> dict:
-    """Press everything, run everything, return the normalised observation.
+            part: Part = None, plan: Plan = None) -> dict:
+    """Press everything, run everything, return the normalized observation.
 
     With *real*, the cabinet is the owner's (``real_cabinet``), each command's
     file changes are recorded, and previews that change the cabinet are listed
     under ``preview_writes``. With *part*, only that part's buttons and presets
-    run (:func:`in_part`); every button is still pressed to find them."""
+    run (:func:`in_part`, split by *plan* when given); every button is still
+    pressed, as a button can depend on what the ones before it left.
+
+    ``seconds`` says how long each button and preset took and ``phases`` how
+    long each step did (names and times only, safe for a public log)."""
+    import time
+
     from spindoctor import config as config_mod
 
     from .gui_driver import GuiDriver
@@ -341,6 +532,7 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
         from .real_cabinet import new_workdir
         work = new_workdir("sd-baseline-")
     work = Path(work or tempfile.mkdtemp(prefix="sd-baseline-"))
+    started = time.monotonic()
     tpl_home = work / "template-home"
     gui_home = work / "gui-home"
     if real:
@@ -353,6 +545,7 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
         template = build_cabinet(work / "template" / "Arcade Cabinet")
         gui_cab = build_cabinet(work / "gui" / "Arcade Cabinet")
         configure = write_config
+    phases = {"copy the cabinet": time.monotonic() - started}
     system = getattr(template, "sample_system", SYSTEM)
     restore = []
     try:
@@ -361,22 +554,25 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
             configure(cab)
 
         presses = []
+        started = time.monotonic()
         driver = GuiDriver(gui_cab)
         try:
             for apply_on in (False, True):
                 driver.app._global_apply_var.set(apply_on)
-                keep = (lambda key: in_part(key, part)) if part is not None else None
-                for press in driver.press_all(system=system, progress=progress, keep=keep):
+                # Every part presses every button (a press depends on the ones before it)
+                # and runs only its own buttons' commands.
+                for press in driver.press_all(system=system, progress=progress):
                     presses.append((apply_on, press))
         finally:
             driver.close()
+        phases["press the buttons"] = time.monotonic() - started
     finally:
         for module, name, value in reversed(restore):
             setattr(module, name, value)
         config_mod.reset_override_cache()
 
     if real:
-        from .real_cabinet import RevertingSandbox, normalise_change, normalise_damage
+        from .real_cabinet import RevertingSandbox, normalize_change, normalize_damage
 
         # SPINDOCTOR_CABINET_WORKERS: more cabinet copies at once on a machine with the cores and disk.
         workers = int(os.environ.get(WORKERS_ENV) or max(2, min(6, (os.cpu_count() or 4) - 1)))
@@ -394,7 +590,7 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
                 arg = arg.replace(gui_path, template_path)
             return arg
 
-        presses = [(apply_on, press) for apply_on, press in presses if in_part(press.key, part)]
+        presses = [(apply_on, press) for apply_on, press in presses if in_part(press.key, part, plan)]
         for _apply, press in presses:
             for binary, args in press.commands:
                 args = [to_template(a) for a in args]
@@ -403,17 +599,35 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
                     index[key] = len(to_run)
                     to_run.append(key)
         preset_runs = [(text, argv) for text, argv in (preset_commands(template) if presets else [])
-                       if in_part(text, part)]
+                       if in_part(text, part, plan)]
         for _text, argv in preset_runs:
             key = _preset_key(argv)
             if key not in index:
                 index[key] = len(to_run)
                 to_run.append(key)
-        runs = box.run_many([(b, list(a)) for b, a in to_run])
+        # Slowest first (by the recorded times), so a long one doesn't start last.
+        known = load_seconds() if real else {}
+        cost = [0.0] * len(to_run)
+        for _apply, press in presses:
+            for binary, args in press.commands:
+                i = index[(binary, tuple(to_template(a) for a in args))]
+                cost[i] = max(cost[i], known.get(part_key(press.key), 0.0))
+        for text, argv in preset_runs:
+            i = index[_preset_key(argv)]
+            cost[i] = max(cost[i], known.get(text, 0.0))
+        order = sorted(range(len(to_run)), key=lambda i: -cost[i])
+        started = time.monotonic()
+        ran = box.run_many([(to_run[i][0], list(to_run[i][1])) for i in order])
+        phases["run the commands"] = time.monotonic() - started
+        if getattr(box, "slot_seconds", None):
+            phases["of which copying the cabinet per worker"] = sum(box.slot_seconds) / max(1, box.workers)
+        runs: List[Run] = [None] * len(to_run)  # type: ignore[list-item]
+        for i, run in zip(order, ran):
+            runs[i] = run
 
         # A cabinet's E:\ on another drive reads as <CAB>/E, as when it sits inside the copy.
         edrives = [(str(c.e_dir), "<CAB>\\E") for c in (gui_cab, template) if getattr(c, "e_dir", None)]
-        norm = _Normaliser(edrives + [
+        norm = _Normalizer(edrives + [
             (str(gui_cab.root), "<CAB>"), (str(template.root), "<CAB>"),
             (str(work / "gui" / "captured"), "<CAPTURE>"), (str(gui_home), "<HOME>"), (str(tpl_home), "<HOME>"),
             (str(box.base), "<SANDBOX>"), (tempfile.gettempdir(), "<TEMP>"),
@@ -441,10 +655,10 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
             line = run_line(run)
             entry = {"run": line, "exit": run.exit_code}
             if real:
-                changes = [normalise_change(k, r) for k, r in getattr(run, "changes", [])
+                changes = [normalize_change(k, r) for k, r in getattr(run, "changes", [])
                            if not r.startswith("~/.spindoctor/logs")]
-                entry["changes"] = _summarise_changes(changes)
-                broken = sorted({normalise_damage(d) for d in getattr(run, "damaged", [])})
+                entry["changes"] = _summarize_changes(changes)
+                broken = sorted({normalize_damage(d) for d in getattr(run, "damaged", [])})
                 if broken:
                     damaged[line] = broken
             if run.crashed or run.exit_code != 0:
@@ -487,9 +701,19 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
         preset_out = {}
         for text, argv in preset_runs:
             preset_out[text] = describe(run_for(*_preset_key(argv)))
+        # How long each took: its commands, putting the cabinet back included.
+        seconds: Dict[str, float] = {}
+        for _apply, press in presses:
+            key = part_key(press.key)
+            seconds[key] = seconds.get(key, 0.0) + sum(run_for(b, a).seconds for b, a in press.commands)
+        for text, argv in preset_runs:
+            seconds[text] = seconds.get(text, 0.0) + run_for(*_preset_key(argv)).seconds
         # "outputs" (the end of each failing command's output) is for
         # failure messages only; the baseline file doesn't keep it.
-        result = {"buttons": buttons, "presets": preset_out, "crashes": crashes, "outputs": outputs}
+        name = "part {}/{}".format(part[0], part[1]) if part is not None else "whole"
+        result = {"buttons": buttons, "presets": preset_out, "crashes": crashes, "outputs": outputs,
+                  "seconds": {k: round(v, 1) for k, v in seconds.items()},
+                  "phases": {name: {k: round(v, 1) for k, v in phases.items()}}}
         if real:
             result["preview_writes"] = preview_writes
             result["damaged_files"] = damaged
@@ -544,22 +768,45 @@ def _collect_in_parts(n: int, real: bool) -> dict:
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def main() -> None:  # python -m tests.harness.baseline [--real] [--write] [--parts N]
+def write_seconds(seconds: Dict[str, float]) -> Path:
+    """``seconds.json`` beside the private baseline, which :func:`plan_for` splits the parts by."""
+    import json
+
+    target = seconds_path()
+    if target is None:
+        raise SystemExit("set SPINDOCTOR_CABINET to the private cabinet checkout")
+    target.write_text(json.dumps(seconds, indent=1, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
+    return target
+
+
+def main() -> None:  # python -m tests.harness.baseline [--real] [--write] [--parts N] | --seconds-from FILE...
     import json
     import sys
     import time
 
     t0 = time.monotonic()
+    if "--seconds-from" in sys.argv:
+        # The test's SPINDOCTOR_HARNESS_TIMINGS files from CI (or --json-out files).
+        seconds: Dict[str, float] = {}
+        for arg in sys.argv[sys.argv.index("--seconds-from") + 1:]:
+            seconds.update(json.loads(Path(arg).read_text(encoding="utf-8")).get("seconds", {}))
+        print("wrote", write_seconds(seconds))
+        return
     os.environ.setdefault("SPINDOCTOR_HARNESS_PROGRESS", "1")  # say how far along it is (parts inherit it)
     real = "--real" in sys.argv
     parts = int(sys.argv[sys.argv.index("--parts") + 1]) if "--parts" in sys.argv else 1
     if shard_from_env() is not None and ("--write" in sys.argv or parts > 1):
         raise SystemExit("unset {}: the baseline holds every button and preset".format(SHARD_ENV))
-    data = _collect_in_parts(parts, real) if parts > 1 else collect(progress=None, real=real)
+    if only_from_env() is not None and "--write" in sys.argv:
+        raise SystemExit("unset {}: the baseline holds every button and preset".format(ONLY_ENV))
+    part = shard_from_env()
+    data = (_collect_in_parts(parts, real) if parts > 1
+            else collect(progress=None, real=real, part=part, plan=plan_for(part) if real else None))
     if "--json-out" in sys.argv:  # one part, for _collect_in_parts: everything it observed
         Path(sys.argv[sys.argv.index("--json-out") + 1]).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         return
     data.pop("outputs", None)
+    seconds, phases = data.pop("seconds", {}), data.pop("phases", {})
     data["environment"] = environment_note()
     text = json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
     if "--write" in sys.argv:
@@ -570,10 +817,14 @@ def main() -> None:  # python -m tests.harness.baseline [--real] [--write] [--pa
             target = baseline_path()
         target.write_text(text, encoding="utf-8")
         print("wrote", target)
+        if real:
+            print("wrote", write_seconds(seconds))
     else:
         sys.stdout.write(text)
     print("{} buttons, {} presets, {} crashes, {:.0f}s".format(
         len(data["buttons"]), len(data["presets"]), len(data["crashes"]), time.monotonic() - t0), file=sys.stderr)
+    for name, steps in sorted(phases.items()):
+        print("  {}: {}".format(name, ", ".join("{} {:.0f}s".format(k, v) for k, v in steps.items())), file=sys.stderr)
 
 
 if __name__ == "__main__":

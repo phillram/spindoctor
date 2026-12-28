@@ -510,7 +510,7 @@ class CaptureRunner(gametest.Runner):
 
     def _press(self, key: str, hold_ms: int, state) -> None:
         """Press *key*, or make the click it names (the pointer goes back
-        where it was afterwards, so it isn't left over the picture)."""
+        where it was afterward, so it isn't left over the picture)."""
         spot = click_of(key)
         if spot is None:
             self.platform.press_keys(chord(key), hold_ms)

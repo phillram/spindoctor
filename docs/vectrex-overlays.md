@@ -1,6 +1,6 @@
 # Vectrex overlays in MESS
 
-A Vectrex draws white vectors, and each game came with a coloured plastic overlay
+A Vectrex draws white vectors, and each game came with a colored plastic overlay
 for the screen. MESS draws those overlays from a layout file. SpinDoctor doesn't
 supply overlays; these notes are about showing them when RocketLauncher's MESS
 module starts the games. Checked with MESS 0.160: check again after an upgrade,
@@ -85,9 +85,9 @@ so every game shows white vectors. To convert them:
    before `Polar Rescue (USA) (Beta)`. Views sorted by name are in that order. Sorting
    the PNG file names isn't enough: `Polar Rescue (USA) (Beta).png` comes before
    `Polar Rescue (USA).png`, because a space sorts before a dot.
-4. **Alpha can go.** MESS draws an overlay as a colour multiply: white leaves a
-   vector white, a colour tints it. A converter can save each PNG as opaque RGB
-   (colours unchanged), so every tint is at full strength.
+4. **Alpha can go.** MESS draws an overlay as a color multiply: white leaves a
+   vector white, a color tints it. A converter can save each PNG as opaque RGB
+   (colors unchanged), so every tint is at full strength.
 
 The old `.art` files can then be moved out of `artwork\`; MESS doesn't read them.
 

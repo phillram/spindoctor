@@ -337,7 +337,7 @@ def test_theme_apply_cli_dry_run_lists_plan(tmp_path, monkeypatch):
     pack = _make_replacement_pack(tmp_path)
 
     # `_check_config` requires roms_dir to exist on disk; the helper
-    # synthesises a path but doesn't create the folder.
+    # synthesizes a path but doesn't create the folder.
     Path(cfg.roms_dir).mkdir(parents=True, exist_ok=True)
 
     home = tmp_path / "home"
