@@ -596,6 +596,19 @@ class RevertingSandbox(Sandbox):
         shutil.copy2(pristine, live)
         self._relocate_one(live, slot)
 
+    def _restore_folder(self, slot: dict, area: str, rel: str) -> None:
+        """Copy a removed folder back from the template in one go, pointing its
+        text files at this copy as when the copy was made."""
+        live = slot[area] / rel
+        if live.is_dir() and not live.is_symlink():
+            shutil.rmtree(live, ignore_errors=True)
+        live.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(self._template(area) / rel, live, symlinks=True)
+        for folder, _dirs, files in os.walk(live):
+            for name in files:
+                if os.path.splitext(name)[1].lower() in TEXT_EXT:
+                    self._relocate_one(Path(folder) / name, slot)
+
     def _damage(self, area: str, live: Path, kind: str, rel: str) -> List[str]:
         """What a command broke in a file it wrote (``file_checks``), judged against the template."""
         if kind == "deleted":
@@ -639,15 +652,27 @@ class RevertingSandbox(Sandbox):
                 # is removed or re-read on its own.
                 new_folders = {rel for kind, rel in found if kind == "added" and (live / rel).is_dir()
                                and not (live / rel).is_symlink()}
-                todo = [(kind, rel) for kind, rel in found if not _inside(rel, new_folders)]
+                # A removed folder (migrate moves whole wheels) comes back whole the same way.
+                template = self._template(area)
+                gone = {rel for kind, rel in found if kind == "deleted" and slot["snap"][area].get(rel, 0) is None
+                        and (template / rel).is_dir()}
+                gone = {rel for rel in gone if not _inside(rel, gone)}
+                todo = [(kind, rel) for kind, rel in found
+                        if not _inside(rel, new_folders) and not _inside(rel, gone) and rel not in gone]
                 # Additions go first: a case-only rename (Controls.ini replaced as
                 # controls.ini) is one file on Windows, so putting the old name
                 # back and then removing the "added" one would delete it.
                 # Deepest first, so added folders go after their files.
                 for kind, rel in sorted(todo, key=lambda c: (c[0] != "added", -c[1].count("/"))):
-                    self._restore(slot, area, kind, rel)
+                    if kind == "added":
+                        self._restore(slot, area, kind, rel)
+                for rel in sorted(gone):
+                    self._restore_folder(slot, area, rel)
+                for kind, rel in sorted(todo, key=lambda c: -c[1].count("/")):
+                    if kind != "added":
+                        self._restore(slot, area, kind, rel)
                 # Only what was put back changed: re-read those, not the whole cabinet.
-                _refresh(slot["snap"][area], live, [rel for _kind, rel in todo])
+                _refresh(slot["snap"][area], live, [rel for _kind, rel in todo] + sorted(gone))
                 watcher = slot.get("watch", {}).get(area)
                 if watcher is not None:
                     watcher.settle()  # the notices of putting it back

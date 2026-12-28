@@ -304,10 +304,10 @@ def shard_from_env() -> Part:
 def in_part(key: str, part: Part) -> bool:
     """Whether the button or preset *key* is in *part*: by a hash of its name,
     so each always lands in the same part. A button's repeats (``key #2``)
-    stay with it."""
+    stay with it, and so does its press with its section filled in (``key [filled]``)."""
     if part is None:
         return True
-    return zlib.crc32(re.sub(r" #\d+$", "", key).encode("utf-8")) % part[1] == part[0]
+    return zlib.crc32(re.sub(r"( \[filled\])?( #\d+)?$", "", key).encode("utf-8")) % part[1] == part[0]
 
 
 def restrict(data: dict, part: Part) -> dict:
@@ -365,7 +365,8 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
         try:
             for apply_on in (False, True):
                 driver.app._global_apply_var.set(apply_on)
-                for press in driver.press_all(system=system, progress=progress):
+                keep = (lambda key: in_part(key, part)) if part is not None else None
+                for press in driver.press_all(system=system, progress=progress, keep=keep):
                     presses.append((apply_on, press))
         finally:
             driver.close()

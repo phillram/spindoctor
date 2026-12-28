@@ -287,3 +287,12 @@ def test_merging_the_parts_gives_back_the_whole():
     }
     parts = [restrict(whole, (i, 4)) for i in range(4)]
     assert merge_parts(parts) == whole
+
+
+def test_a_buttons_filled_in_press_stays_in_its_part():
+    from tests.harness.baseline import in_part
+
+    for n in (2, 3, 4, 7):
+        part = next((i, n) for i in range(n) if in_part("Media / Fetch / Fetch media", (i, n)))
+        assert in_part("Media / Fetch / Fetch media [filled]", part)
+        assert in_part("Media / Fetch / Fetch media [filled] #2", part)
