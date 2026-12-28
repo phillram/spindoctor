@@ -10,7 +10,7 @@ argv and re-launches its own frozen executable in command-worker mode.
 Source installs use the installed CLI or Python modules. Two side benefits:
 
 * The frozen GUI includes its workers, dependencies and media in one file.
-* Behaviour stays identical to the CLI, so a bug fix in either surface
+* Behavior stays identical to the CLI, so a bug fix in either surface
   never has to be ported to the other.
 
 Run via:
@@ -161,8 +161,8 @@ def probe_cli_version(name: str) -> Optional[str]:
 
 # ─── Dark-mode palette (module-level so tests can reach in too) ───────────────
 #
-# Hand-picked from the VS Code Dark+ ecosystem so the colours have already
-# been validated for readability and colour-blind contrast. Apply with
+# Hand-picked from the VS Code Dark+ ecosystem so the colors have already
+# been validated for readability and color-blind contrast. Apply with
 # :func:`_SpinDoctorGUI._apply_dark_theme`. There is no light-mode toggle —
 # everywhere that previously hard-coded "#444" / "#666" / "#888" / "gray"
 # for dimmed text is now redirected at ``_FG_DIM`` / ``_FG_DIMMER`` so the
@@ -342,7 +342,7 @@ def _rescale_geometry(geom: str, factor: float) -> str:
 
 
 def _is_maximized(root) -> bool:
-    """Return True when *root* is currently maximised (cross-platform)."""
+    """Return True when *root* is currently maximized (cross-platform)."""
     try:
         if sys.platform == "win32":
             return root.state() == "zoomed"
@@ -352,7 +352,7 @@ def _is_maximized(root) -> bool:
 
 
 def _set_maximized(root) -> None:
-    """Maximise *root* in a cross-platform way."""
+    """Maximize *root* in a cross-platform way."""
     try:
         if sys.platform == "win32":
             root.state("zoomed")
@@ -383,7 +383,7 @@ _SCALED_FONT_NAMES: tuple[str, ...] = (
 def _attach_context_menu(widget, tk_mod) -> None:
     """Attach a Cut/Copy/Paste/Select-All right-click context menu.
 
-    Behaviour rules:
+    Behavior rules:
 
     * Read-only ``Text`` widgets (``state="disabled"``) and password
       ``Entry`` widgets (``show="*"``) get a stripped-down menu — no
@@ -492,7 +492,7 @@ def _attach_tooltip(widget, text: str, tk_mod) -> None:
             tip = tk_mod.Toplevel(widget)
             tip.wm_overrideredirect(True)
             tip.wm_geometry(f"+{x}+{y}")
-            # Match the dark palette without importing the colour
+            # Match the dark palette without importing the color
             # constants — the literals here mirror _DARK_BG_RAISE +
             # _DARK_FG so the tooltip blends with the rest of the UI.
             lbl = tk_mod.Label(
@@ -588,7 +588,7 @@ def _attach_combobox_typeahead(combo) -> None:
 
     Pressing a letter jumps the selection to the next value starting
     with that letter, cycling to the next match on repeat presses
-    within a second (mirrors the native OS combobox behaviour the
+    within a second (mirrors the native OS combobox behavior the
     dark ttk theme's custom rendering otherwise loses — readonly
     Comboboxes only cycle on Up/Down without this). Long system/game
     lists (hundreds of entries) are otherwise a scroll-fest.
@@ -634,7 +634,7 @@ def _walk_attach_combobox_typeahead(root_widget) -> None:
     keystroke to reach the text field untouched. Type-ahead intercepting
     a "s" keypress there would silently discard it and jump to a preset
     instead of letting the user type — only readonly Comboboxes (which
-    can't otherwise be typed into at all) should get this behaviour.
+    can't otherwise be typed into at all) should get this behavior.
     """
     try:
         cls = type(root_widget).__name__
@@ -1279,7 +1279,7 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "config set ledblinky_dir <PATH>",
     "config set rocketlauncher_dir <PATH>",
     # ScreenScraper per-app developer credentials. The "SpinDoctor" defaults
-    # in `Config` are kept for backwards-compat; override these if ScreenScraper
+    # in `Config` are kept for backward-compat; override these if ScreenScraper
     # has issued you a real registered developer credential or rejects the
     # defaults with HTTP 403. Surfaces only here in the dropdown.
     "config set screenscraper_devid <VALUE>",
@@ -1410,7 +1410,7 @@ class _SpinDoctorGUI:
         self.root.title(__app_name__)
 
         # Load persisted GUI prefs once, before any widgets are built —
-        # tk scaling and the initial geometry both have to honour the
+        # tk scaling and the initial geometry both have to honor the
         # saved ui_scale, and tk scaling MUST be applied before widget
         # construction to take effect on geometry metrics.
         try:
@@ -1438,7 +1438,7 @@ class _SpinDoctorGUI:
         except Exception:  # noqa: BLE001
             self._dpi_scale = 1.0
 
-        # Geometry honours the persisted scale so 1.5× on a small screen
+        # Geometry honors the persisted scale so 1.5× on a small screen
         # still opens to a usable size, not a Postage-stamp.
         base_w, base_h = self._px(960), self._px(720)
         min_w, min_h = self._px(720), self._px(540)
@@ -1512,7 +1512,7 @@ class _SpinDoctorGUI:
         self._reader_thread: Optional[threading.Thread] = None
         # First monotonic time we saw ``_proc.poll()`` return non-None
         # without a DoneMarker landing in the queue. The stuck detector
-        # in ``_drain_queue`` uses this to synthesise a marker when the
+        # in ``_drain_queue`` uses this to synthesize a marker when the
         # subprocess has exited but its stdout pipe never produced EOF
         # (a known Rich-progress-in-pipe-mode failure mode).
         self._stuck_check_since: Optional[float] = None
@@ -1546,7 +1546,7 @@ class _SpinDoctorGUI:
         self._setup_vars: dict[str, "tk_mod.StringVar"] = {}
 
         # Global Apply / Verbose flags — shared across all tabs.
-        # The actual BooleanVar objects are initialised inside _build_layout()
+        # The actual BooleanVar objects are initialized inside _build_layout()
         # (they need self.tk to exist and the root window to be ready).
         # Declare as None here so type-checkers and any early references
         # survive without AttributeError.
@@ -1646,7 +1646,7 @@ class _SpinDoctorGUI:
         # Force the `clam` theme as the base — it's the only stock Tk
         # theme that fully respects custom backgrounds across all
         # widgets (the platform-native themes "aqua" / "vista" /
-        # "winnative" override our colours on buttons, scrollbars, and
+        # "winnative" override our colors on buttons, scrollbars, and
         # combobox internals).
         try:
             self._ttk_style.theme_use("clam")
@@ -1655,11 +1655,11 @@ class _SpinDoctorGUI:
 
         s = self._ttk_style
 
-        # Tk 8.5 (Python 3.8 on Win7 cabinets) doesn't recognise some
+        # Tk 8.5 (Python 3.8 on Win7 cabinets) doesn't recognize some
         # clam-theme style options that landed in 8.6 — `arrowcolor` is
         # the one we use. Passing it to `style.configure` on 8.5 raises
         # a TclError mid-init and the rest of the theming below would
-        # never apply, leaving the window with default colours. Wrap
+        # never apply, leaving the window with default colors. Wrap
         # the at-risk configures so we strip the unknown key and retry,
         # rather than letting the whole dark theme silently break.
         def _safe_configure(style_name, **kwargs):
@@ -2776,7 +2776,7 @@ class _SpinDoctorGUI:
         ).pack(side="right", padx=4)
         # Find-bar is packed/unpacked lazily by _find_open/_find_close.
 
-        # Use TkFixedFont so the Output panel honours the UI scale knob
+        # Use TkFixedFont so the Output panel honors the UI scale knob
         # alongside the rest of the window. The named-font path also
         # picks up platform-appropriate monospace defaults (Consolas on
         # Windows, Menlo on macOS) without us hardcoding family names.
@@ -2946,7 +2946,7 @@ class _SpinDoctorGUI:
         # keysym names across Tk builds (X11 ships `grave`; some Windows
         # Tk builds, notably the Tcl/Tk that ships with Python 3.8, only
         # know `quoteleft` or `asciigrave`). Try each so the binding
-        # lands on whichever the running Tk recognises.
+        # lands on whichever the running Tk recognizes.
         for _seq in ("<Control-grave>", "<Control-quoteleft>",
                      "<Control-asciigrave>"):
             self._safe_bind_all(_seq, lambda _e: self._toggle_output())
@@ -2975,12 +2975,12 @@ class _SpinDoctorGUI:
             "<Command-f>", lambda _e: self._find_open(),
         )
 
-        # If the user previously hid the output pane, honour that
+        # If the user previously hid the output pane, honor that
         # preference now (after the initial sash placement runs).
         if not self._output_visible:
             # Defer slightly so the placement helper has set the sash;
             # otherwise the captured "saved sash" would be the
-            # uninitialised default.
+            # uninitialized default.
             self.root.after(150, lambda: self._toggle_output(visible=False))
 
         # Right-click context menus on every Entry/Text widget — walked
@@ -3003,7 +3003,7 @@ class _SpinDoctorGUI:
         # If the previous session saved a last-active tab, restore it
         # now. Done at the end of layout so every tab builder has run
         # (touching a not-yet-built tab is fine — the notebook can
-        # select an unrealised pane — but the user-visible result is
+        # select an unrealized pane — but the user-visible result is
         # cleaner when we restore after all pages exist).
         if self._restore_page in self._tab_base_names:
             try:
@@ -3199,7 +3199,7 @@ class _SpinDoctorGUI:
 
         Different Tk builds ship different keysym tables — most painfully,
         the Tcl/Tk bundled with Python 3.8 on Windows (which the frozen
-        cabinet build still uses) doesn't recognise the X11 keysym
+        cabinet build still uses) doesn't recognize the X11 keysym
         ``grave`` for the backtick key, so a bare ``bind_all`` raises
         ``TclError`` and the whole GUI fails to construct. Keyboard
         shortcuts are conveniences, not load-bearing; swallow the error
@@ -4096,7 +4096,7 @@ class _SpinDoctorGUI:
     # disk; users without `migrate` history just see fewer rows.
     # (label, dirname, depth) — depth=0 means "files directly inside
     # the dir"; depth=1 means "manifest.json one level deep" which is
-    # how theme-apply organises a run-folder per swap. Adding categories
+    # how theme-apply organizes a run-folder per swap. Adding categories
     # at unusual depths is rare enough that we keep the populator
     # simple instead of accepting a callable.
     _LOG_CATEGORIES: tuple[tuple[str, str, int], ...] = (
@@ -4201,7 +4201,7 @@ class _SpinDoctorGUI:
         # ── Right pane: viewer ───────────────────────────────────────────────
         viewer_frame = self.ttk.Frame(paned)
         # TkFixedFont resolves to the platform monospace default and
-        # honours the user's ui_scale setting (Consolas/Menlo hard-codes
+        # honors the user's ui_scale setting (Consolas/Menlo hard-codes
         # bypass the scale knob — papercut from earlier releases).
         viewer = self._make_scrolled_text(
             viewer_frame, wrap="none", font="TkFixedFont",
@@ -5454,7 +5454,7 @@ class _SpinDoctorGUI:
             )
         if path:
             # Tk's filedialog returns POSIX-style separators even on Windows
-            # ("D:/Arcade"). Normalise to native separators so the saved
+            # ("D:/Arcade"). Normalize to native separators so the saved
             # config matches what Windows tools expect ("D:\Arcade") and
             # downstream path comparisons don't trip over the mix.
             var.set(str(Path(path)))
@@ -5720,7 +5720,7 @@ class _SpinDoctorGUI:
         # ``spindoctor.scraper.verify_*`` functions are called from one
         # place (the CLI subcommand) — no parallel implementation in
         # the GUI. ``_run_cli`` handles streaming output to the Output
-        # panel, recording in the Logs tab, and finalising busy state.
+        # panel, recording in the Logs tab, and finalizing busy state.
         args = ["config", "verify-credentials"]
         # Pass unsaved Setup-form values as overrides so the user can
         # test creds before saving. Empty strings mean "no override —
@@ -5880,7 +5880,7 @@ class _SpinDoctorGUI:
             if var.get()
         ]
         if not steps:
-            self._flash_validation("Tick at least one wheel to refresh.")
+            self._flash_validation("Check at least one wheel to refresh.")
             return
 
         # Source-installed builders may be stale. Embedded frozen workers
@@ -5941,7 +5941,7 @@ class _SpinDoctorGUI:
         )
         if not proceed:
             self._append_output(
-                "\nRefresh cancelled — wheel-builder version mismatch "
+                "\nRefresh canceled — wheel-builder version mismatch "
                 "(see the dialog for which exe is out of date).\n"
             )
         return proceed
@@ -5981,7 +5981,7 @@ class _SpinDoctorGUI:
         def run_next(remaining: list[tuple[str, list[str]]], last_rc: int) -> None:
             if not remaining:
                 self._chain_end()
-                self._summarise_preflight(results)
+                self._summarize_preflight(results)
                 return
             step_num = total - len(remaining) + 1
             self._chain_advance(step_num)
@@ -6003,7 +6003,7 @@ class _SpinDoctorGUI:
 
         run_next(steps, 0)
 
-    def _summarise_preflight(self, results: list[tuple[str, int]]) -> None:
+    def _summarize_preflight(self, results: list[tuple[str, int]]) -> None:
         """Render the final pass/fail verdict for a preflight chain."""
         failed = [(name, rc) for name, rc in results if rc != 0]
         if not failed:
@@ -6305,7 +6305,7 @@ class _SpinDoctorGUI:
         systems, _wheel = getattr(self, "_system_scan", ((), frozenset()))
         # Case-insensitive substring match against the system name.
         # When the filter is empty, every system shows — matches the
-        # behaviour before the filter existed.
+        # behavior before the filter existed.
         def _badged(names):
             # "Main Menu" is HyperSpin's own database folder, never a wheel
             # entry, so it isn't badged as missing from the wheel.
@@ -6495,7 +6495,7 @@ class _SpinDoctorGUI:
         ).grid(row=0, column=3, sticky="w", pady=2)
 
         # Components — default to "everything" so a click-and-go user gets
-        # a full backup. Cabinet owners who want a partial backup can untick.
+        # a full backup. Cabinet owners who want a partial backup can uncheck.
         self._backup_component_vars: dict[str, "self.tk.BooleanVar"] = {}
         for i, (key, desc) in enumerate(_BACKUP_COMPONENTS):
             var = self.tk.BooleanVar(value=True)
@@ -6538,7 +6538,7 @@ class _SpinDoctorGUI:
         _full_backup_btn.pack(side="left", padx=(0, 4))
         _attach_tooltip(
             _full_backup_btn,
-            "Ticks all components for a complete library backup.",
+            "Checks all components for a complete library backup.",
             self.tk,
         )
 
@@ -6642,7 +6642,7 @@ class _SpinDoctorGUI:
         do_stats = self._scrub_stats_var.get()
         do_hs_fav = self._scrub_hs_favorites_var.get()
         if not do_fav and not do_stats and not do_hs_fav:
-            self._flash_validation("Tick at least one option to scrub.")
+            self._flash_validation("Check at least one option to scrub.")
             return
         backup_dir = self._scrub_backup_var.get().strip()
         apply_ = self._global_apply_var.get()
@@ -6725,11 +6725,11 @@ class _SpinDoctorGUI:
         return args
 
     def _run_scrub_picked(self, picked: list[str], backup_dir: str, apply_: bool,
-                          favorites_ticked: bool) -> None:
+                          favorites_checked: bool) -> None:
         """``scrub --stats`` for picked wheels / games: edits the statistics."""
-        if favorites_ticked:
+        if favorites_checked:
             self._flash_validation(
-                "Untick Favorites and HyperSpin favorites to clear the play statistics "
+                "Uncheck Favorites and HyperSpin favorites to clear the play statistics "
                 "of picked wheels or games; clear favorites in a separate run."
             )
             return
@@ -6862,7 +6862,7 @@ class _SpinDoctorGUI:
         )
 
     def _preset_config_snapshot(self) -> None:
-        """Tick settings + databases only; untick everything else.
+        """Check settings + databases only; uncheck everything else.
 
         A config snapshot is a lightweight alternative to a full backup —
         it saves SpinDoctor's path configuration (config.json) and the
@@ -6882,7 +6882,7 @@ class _SpinDoctorGUI:
         )
 
     def _preset_full_backup(self) -> None:
-        """Tick all components for a complete library backup."""
+        """Check all components for a complete library backup."""
         for var in self._backup_component_vars.values():
             var.set(True)
         self._backup_label_var.set("")
@@ -6912,7 +6912,7 @@ class _SpinDoctorGUI:
             return
         include = self._selected_backup_components()
         if include == "":
-            self._flash_validation("Tick at least one component to back up.")
+            self._flash_validation("Check at least one component to back up.")
             return
         args = ["backup", "create", "--target", target]
         if include is not None:
@@ -6971,7 +6971,7 @@ class _SpinDoctorGUI:
             return
         include = self._selected_backup_components()
         if include == "":
-            self._flash_validation("Tick at least one component to restore.")
+            self._flash_validation("Check at least one component to restore.")
             return
         if self._global_apply_var.get():
             if not self.messagebox.askyesno(
@@ -7140,7 +7140,7 @@ class _SpinDoctorGUI:
             "Default off: the migrated layout uses canonical folder "
             "names (Games / HyperSpin / Emulators / RocketLauncher / "
             "LEDBlinky) under the target root regardless of what your "
-            "source folders were called. Tick to carry the exact source "
+            "source folders were called. Check to carry the exact source "
             "folder names through — useful when scripts elsewhere on "
             "the cabinet reference those names by path.",
             self.tk,
@@ -7264,7 +7264,7 @@ class _SpinDoctorGUI:
             return
         include = self._selected_migrate_components()
         if include == "":
-            self._flash_validation("Tick at least one component to migrate.")
+            self._flash_validation("Check at least one component to migrate.")
             return
         args = ["migrate", "--target", target]
         if include is not None:
@@ -8248,9 +8248,9 @@ class _SpinDoctorGUI:
         # multi-select Listbox; on OK the subset is stored and a
         # "Run fetch-meta on subset" button below chains a per-system
         # invocation. Empty subset = button hidden, normal single/all
-        # behaviour applies.
+        # behavior applies.
         # Restore the last-picked subset from config so cabinet owners
-        # who refresh "the same 5 systems" don't re-tick every launch.
+        # who refresh "the same 5 systems" don't re-check every launch.
         try:
             _persisted_subset = list(
                 getattr(load_config(), "gui_meta_subset", []) or []
@@ -8519,7 +8519,7 @@ class _SpinDoctorGUI:
             "When the scraper returns multiple candidates, pick the "
             "highest-confidence one automatically. Fast for big "
             "libraries; risks the occasional wrong match — review the "
-            "audit afterwards. Untick to skip ambiguous matches and "
+            "audit afterward. Uncheck to skip ambiguous matches and "
             "review them later instead of auto-picking.",
             self.tk,
         )
@@ -8538,7 +8538,7 @@ class _SpinDoctorGUI:
         _attach_tooltip(
             _meta_ag,
             "By default fetch-meta only touches games that are missing "
-            "fields. Tick this to re-scrape every game, overwriting "
+            "fields. Check this to re-scrape every game, overwriting "
             "existing metadata (useful when scraper data improves).",
             self.tk,
         )
@@ -9544,7 +9544,7 @@ class _SpinDoctorGUI:
         self.ttk.Label(
             win, padding=(12, 8, 12, 4),
             text=(
-                "Tick the systems you want to refresh. The run chains "
+                "Check the systems you want to refresh. The run chains "
                 "them sequentially; on the first failure it stops so "
                 "you can fix the cause before continuing."
             ),
@@ -9728,7 +9728,7 @@ class _SpinDoctorGUI:
             return
 
         # Reuse the single-system Run path's builder so the chained
-        # version honours --source, --threshold, and --no-cache too.
+        # version honors --source, --threshold, and --no-cache too.
         # Earlier this composed a hand-rolled argv list that silently
         # dropped those flags — users who set them and clicked "Full
         # refresh" got a default-config run with no warning.
@@ -9805,7 +9805,7 @@ class _SpinDoctorGUI:
             "France", "Germany", "Italy",
         ]
         # Restore the last-picked region set from config (non-destructive
-        # preference). Empty list = no rows ticked = fall back to
+        # preference). Empty list = no rows checked = fall back to
         # config.region_preferences at run time.
         try:
             _persisted_regions = set(
@@ -9916,7 +9916,7 @@ class _SpinDoctorGUI:
             var = self.tk.BooleanVar(value=False)
             self._cleanup_cat_vars[key] = var
             # ttk.Checkbutton has no `-foreground` constructor option;
-            # the grey tint comes from the Unsafe.TCheckbutton style
+            # the gray tint comes from the Unsafe.TCheckbutton style
             # configured in __init__.
             self.ttk.Checkbutton(
                 cln_cats_frame, text=lbl, variable=var,
@@ -10166,7 +10166,7 @@ class _SpinDoctorGUI:
                 ],
         )
         if path:
-            # Normalise to native path separators (Tk returns POSIX-style on Windows).
+            # Normalize to native path separators (Tk returns POSIX-style on Windows).
             self._fixexe_path_var.set(str(Path(path)))
 
     def _match_list(self) -> None:
@@ -10279,7 +10279,7 @@ class _SpinDoctorGUI:
         # scan can take minutes. Force one-system-at-a-time here.
         if self._curate_all_var.get():
             self._flash_validation(
-                "Preview handles one system at a time — untick "
+                "Preview handles one system at a time — uncheck "
                 "'All systems' and pick a specific one (or use Run "
                 "curate for a multi-system pass)."
             )
@@ -10589,7 +10589,7 @@ class _SpinDoctorGUI:
         selected = selected_safe + selected_unsafe
         if not selected:
             self._flash_validation(
-                "Tick at least one category before running cleanup."
+                "Check at least one category before running cleanup."
             )
             return
         args = ["cleanup", "run"]
@@ -11080,7 +11080,7 @@ class _SpinDoctorGUI:
                 ).grid(row=r, column=2, sticky="w", padx=8, pady=2)
 
         # Layout is a closed set; render as a Combobox so users don't
-        # have to memorise the three valid strings.
+        # have to memorize the three valid strings.
         layout_row = len(rows)
         self.ttk.Label(ovr_form, text="Layout").grid(
             row=layout_row, column=0, sticky="w", padx=(0, 6), pady=2,
@@ -12091,7 +12091,7 @@ class _SpinDoctorGUI:
         # Secondary (optional) row — Search / mouse buttons. These aren't their
         # own LED control (their key rides on another admin control), so they
         # can only be turned off (dark) or on (lit, in the Pause control's
-        # color), not independently coloured.
+        # color), not independently colored.
         self.ttk.Label(
             ab_frame, text="Search / mouse (optional):", foreground=_FG_DIM,
         ).grid(row=2, column=0, columnspan=2, sticky="w", padx=(8, 2), pady=(4, 0))
@@ -12333,7 +12333,7 @@ class _SpinDoctorGUI:
             edit_f, textvariable=self._color_hex_var, width=10,
         ).grid(row=0, column=3, sticky="w")
 
-        # Plain tk.Label so background= is honoured (ttk.Label uses styles)
+        # Plain tk.Label so background= is honored (ttk.Label uses styles)
         self._color_preview = self.tk.Label(
             edit_f, text="  ", background="#FFFFFF",
             relief="solid", width=3,
@@ -12434,7 +12434,7 @@ class _SpinDoctorGUI:
         anim_fade_row = self.ttk.Frame(anim_frame)
         anim_fade_row.grid(row=2, column=0, columnspan=4, sticky="w",
                            padx=6, pady=(2, 2))
-        self.ttk.Label(anim_fade_row, text="Single fade colours (hex, comma-separated):").pack(side="left")
+        self.ttk.Label(anim_fade_row, text="Single fade colors (hex, comma-separated):").pack(side="left")
         self._led_lwax_fade_var = self.tk.StringVar(value="FF0000,00FF00,0000FF")
         self.ttk.Entry(
             anim_fade_row, textvariable=self._led_lwax_fade_var, width=28,
@@ -12509,11 +12509,11 @@ class _SpinDoctorGUI:
         self._run_cli("spindoctor", args)
 
     def _run_led_lwax_fade(self) -> None:
-        """Generate a single .lwax colour-cycle fade from comma-separated hex."""
+        """Generate a single .lwax color-cycle fade from comma-separated hex."""
         raw = self._led_lwax_fade_var.get().strip()
         colors = [c.strip() for c in raw.split(",") if c.strip()]
         if len(colors) < 2:
-            self._flash_validation("Enter at least 2 hex colours, e.g. FF0000,00FF00.")
+            self._flash_validation("Enter at least 2 hex colors, e.g. FF0000,00FF00.")
             return
         args = ["ledblinky", "lwax", "fade"]
         for c in colors:
@@ -12910,7 +12910,7 @@ class _SpinDoctorGUI:
                 args.append(f"--{friendly}-on")
         if len(args) == 3:
             self._flash_validation(
-                "Pick a color/off for a button, or tick one of the optional 'turn off' boxes.",
+                "Pick a color/off for a button, or check one of the optional 'turn off' boxes.",
             )
             return
         emu = self._led_ingame_emu_var.get().strip()
@@ -13412,7 +13412,7 @@ class _SpinDoctorGUI:
         self.ttk.Checkbutton(row, text="Draw again the titles SpinDoctor drew before, in this design",
                              variable=self._gm_redraw_var).pack(side="left", padx=6)
         self._help_text(
-            box, text="Titles SpinDoctor drew are left as they are unless this is ticked; real pictures are "
+            box, text="Titles SpinDoctor drew are left as they are unless this is checked; real pictures are "
                       "never drawn over. The Main Menu logo is always drawn again: designing it is what that "
                       "choice is for.",
         ).pack(fill="x", padx=6)
@@ -13907,7 +13907,7 @@ class _SpinDoctorGUI:
             return
         args = ["wheel-pictures"] + args + look
         # Designing the logo means drawing it, also over a logo drawn before
-        # (a real logo stays unless "Replace media" is ticked).
+        # (a real logo stays unless "Replace media" is checked).
         if self._gm_target_var.get() == "logo" or self._gm_redraw_var.get():
             args.append("--redraw")
         if not self._gm_copy_var.get():
@@ -14257,7 +14257,7 @@ class _SpinDoctorGUI:
 
         self._help_text(
             helpers_lf,
-            text="SpinDoctor tools for the cabinet: entries on a wheel such as Toolkit, and helpers that run beside HyperSpin. Tick the ones you want, then use the buttons under that list; tools you leave unticked are never touched. With Apply changes off, the wheel and startup buttons only show what they would change.",
+            text="SpinDoctor tools for the cabinet: entries on a wheel such as Toolkit, and helpers that run beside HyperSpin. Check the ones you want, then use the buttons under that list; tools you leave unchecked are never touched. With Apply changes off, the wheel and startup buttons only show what they would change.",
         ).pack(fill="x", padx=6, pady=(4, 6))
 
         from .toolkit_helpers import STARTUP_HELPERS, WHEEL_HELPERS
@@ -14310,7 +14310,7 @@ class _SpinDoctorGUI:
         hhq_frame.pack(fill="x", padx=6, pady=(2, 8))
         self._help_text(
             hhq_frame,
-            text="Writes the tools ticked above as .bat files to this folder straight away, for you to add in HyperHQ > Tools; no wheel is changed. Blank uses <rocketlauncher_dir>/Modules/HyperLaunch/Tools/spindoctor.",
+            text="Writes the tools checked above as .bat files to this folder straight away, for you to add in HyperHQ > Tools; no wheel is changed. Blank uses <rocketlauncher_dir>/Modules/HyperLaunch/Tools/spindoctor.",
         ).pack(fill="x", padx=6, pady=(2, 4))
 
         out_row = self.ttk.Frame(hhq_frame)
@@ -14438,7 +14438,7 @@ class _SpinDoctorGUI:
             "  • Media/Favorites/ (all files)\n"
             "  • Modules/PCLauncher/Favorites/ (all .ini launchers)\n\n"
             "Does NOT touch per-system HyperSpin favorites\n"
-            "(<System>_Favorites.ini / favorites.txt). Tick\n"
+            "(<System>_Favorites.ini / favorites.txt). Check\n"
             "'HyperSpin per-system favorites' below to clear those too.",
             self.tk,
         )
@@ -14479,7 +14479,7 @@ class _SpinDoctorGUI:
             "Use this when you want 'fav sync' to start from a blank\n"
             "slate — e.g. after curating your library and wanting only\n"
             "the games you still have to appear as favorites.\n\n"
-            "Not ticked by default — must be requested explicitly.\n"
+            "Not checked by default — must be requested explicitly.\n"
             "Backupable via 'Backup first'.",
             self.tk,
         )
@@ -14598,7 +14598,7 @@ class _SpinDoctorGUI:
         lf.pack(fill="x", padx=6, pady=(2, 8))
         self._help_text(
             lf,
-            text="While HyperSpin's own idle mode runs, Idle Tour changes wheels as a video ends: back to the main menu after the games or minutes in a console, and into the console just shown after the consoles or minutes on the main menu, whichever comes first (0 switches one off). On a game or console with no video, where HyperSpin would wait its whole idle time, it presses Down after the seconds set (0 = wait), and with its box ticked also on a video that has already played since it came into the wheel, after the repeated-video seconds, so one clip copied to many games plays once per visit. Back on the main menu, where HyperSpin shows the console just left again, it steps that many places on at once, to a random console it may open, instead of playing that console's video a second time (0 = no step). Ticked consoles are never opened. It keeps touring for as long as HyperSpin runs; its key presses count as input to Windows, so to let Windows turn the screen off, set Stop touring after to a number of minutes. Save writes these values to Idle Tour settings.ini at once and leaves the rest of the file as it is; the tour reads them when HyperSpin starts.",
+            text="While HyperSpin's own idle mode runs, Idle Tour changes wheels as a video ends: back to the main menu after the games or minutes in a console, and into the console just shown after the consoles or minutes on the main menu, whichever comes first (0 switches one off). On a game or console with no video, where HyperSpin would wait its whole idle time, it presses Down after the seconds set (0 = wait), and with its box checked also on a video that has already played since it came into the wheel, after the repeated-video seconds, so one clip copied to many games plays once per visit. Back on the main menu, where HyperSpin shows the console just left again, it steps that many places on at once, to a random console it may open, instead of playing that console's video a second time (0 = no step). Checked consoles are never opened. It keeps touring for as long as HyperSpin runs; its key presses count as input to Windows, so to let Windows turn the screen off, set Stop touring after to a number of minutes. Save writes these values to Idle Tour settings.ini at once and leaves the rest of the file as it is; the tour reads them when HyperSpin starts.",
         ).pack(fill="x", padx=6, pady=(2, 4))
         self._idle_tour_file_label = self.ttk.Label(lf, text="", foreground=_FG_DIM)
         self._idle_tour_file_label.pack(anchor="w", padx=6, pady=(0, 2))
@@ -14730,7 +14730,7 @@ class _SpinDoctorGUI:
         path = self._idle_tour_settings_path()
         if path is None or not path.is_file():
             self._flash_validation(
-                "Install Idle Tour first (tick it, then Install Tools-menu helpers): "
+                "Install Idle Tour first (check it, then Add to HyperSpin's startup): "
                 "that writes its settings file."
             )
             return
@@ -14770,7 +14770,7 @@ class _SpinDoctorGUI:
         )
 
     def _build_tool_checklist(self, parent, helpers) -> None:
-        """One row per tool: its tick box, what it does and where it is
+        """One row per tool: its checkbox, what it does and where it is
         installed, all shown without hovering."""
         grid = self.ttk.Frame(parent)
         grid.pack(fill="x", padx=6, pady=(2, 4))
@@ -14839,8 +14839,8 @@ class _SpinDoctorGUI:
             except Exception:  # noqa: BLE001 - the page is being torn down
                 return
 
-    def _ticked_tool_helpers(self, button: str, helpers=None):
-        """The tools ticked among *helpers* (default: all), or None (after a
+    def _checked_tool_helpers(self, button: str, helpers=None):
+        """The tools checked among *helpers* (default: all), or None (after a
         status-bar prompt) when none are."""
         from .toolkit_helpers import HELPERS
 
@@ -14855,11 +14855,11 @@ class _SpinDoctorGUI:
                 )
             elif others:
                 self._flash_validation(
-                    f"{button} is for Idle Tour and HyperSpin Watchdog: tick them under "
+                    f"{button} is for Idle Tour and HyperSpin Watchdog: check them under "
                     "Start with HyperSpin. Wheel tools go in with the buttons under their list."
                 )
             else:
-                self._flash_validation(f"Tick at least one tool before clicking {button}.")
+                self._flash_validation(f"Check at least one tool before clicking {button}.")
             return None
         return picked
 
@@ -14874,7 +14874,7 @@ class _SpinDoctorGUI:
     def _run_install_tools(self) -> None:
         from .toolkit_helpers import WHEEL_HELPERS
 
-        picked = self._ticked_tool_helpers("Install for the Tools menu", WHEEL_HELPERS)
+        picked = self._checked_tool_helpers("Install for the Tools menu", WHEEL_HELPERS)
         if picked is None:
             return
         args = ["install-tools"] + self._tool_args(picked)
@@ -14886,7 +14886,7 @@ class _SpinDoctorGUI:
     def _run_install_startup_tools(self) -> None:
         from .toolkit_helpers import STARTUP_HELPERS
 
-        picked = self._ticked_tool_helpers("Add to HyperSpin's startup", STARTUP_HELPERS)
+        picked = self._checked_tool_helpers("Add to HyperSpin's startup", STARTUP_HELPERS)
         if picked is None:
             return
         args = ["install-tools"] + self._tool_args(picked)
@@ -14902,7 +14902,7 @@ class _SpinDoctorGUI:
     def _run_uninstall_startup_tools(self) -> None:
         from .toolkit_helpers import STARTUP_HELPERS
 
-        picked = self._ticked_tool_helpers("Remove from HyperSpin's startup", STARTUP_HELPERS)
+        picked = self._checked_tool_helpers("Remove from HyperSpin's startup", STARTUP_HELPERS)
         if picked is None:
             return
         if self._tools_apply() and not self.messagebox.askyesno(
@@ -14928,7 +14928,7 @@ class _SpinDoctorGUI:
                 "Pick the wheel to install into (e.g. 'Toolkit') first."
             )
             return
-        picked = self._ticked_tool_helpers(f"Install into {wheel} wheel", WHEEL_HELPERS)
+        picked = self._checked_tool_helpers(f"Install into {wheel} wheel", WHEEL_HELPERS)
         if picked is None:
             return
         args = ["install-tools"] + self._tool_args(picked) + ["--add-to-system", wheel]
@@ -14946,7 +14946,7 @@ class _SpinDoctorGUI:
                 "Pick the wheel to uninstall from (e.g. 'Toolkit') first."
             )
             return
-        picked = self._ticked_tool_helpers(f"Uninstall from {wheel} wheel", WHEEL_HELPERS)
+        picked = self._checked_tool_helpers(f"Uninstall from {wheel} wheel", WHEEL_HELPERS)
         if picked is None:
             return
         if self._tools_apply() and not self.messagebox.askyesno(
@@ -15640,7 +15640,7 @@ class _SpinDoctorGUI:
             self._flash_validation("Pick one or more enabled videos in the list first.")
             return
         # No confirmation dialog: the global Apply checkbox is the gate —
-        # unticked runs a dry-run preview in the Output panel first, same
+        # unchecked runs a dry-run preview in the Output panel first, same
         # as every other command this tab shells out to. Removing only
         # moves the file into Disabled\ — it's never deleted, and
         # 'Restore selected' reverses it.
@@ -15786,7 +15786,7 @@ class _SpinDoctorGUI:
             return
         # Catch unfilled `<PLACEHOLDER>` tokens before we shell out — the
         # CLI would just complain about a literal "<SYSTEM>" path which is
-        # confusing if the user didn't realise the dropdown was a template.
+        # confusing if the user didn't realize the dropdown was a template.
         if "<" in raw and ">" in raw:
             self._flash_validation(
                 "The command still contains <PLACEHOLDER> tokens. Replace "
@@ -15834,10 +15834,10 @@ class _SpinDoctorGUI:
             self._chain_end()
             self._set_status("Stopped. The remaining steps were skipped.")
             return False
-        # _proc stays set until _on_proc_done finalises the run, so this
+        # _proc stays set until _on_proc_done finalizes the run, so this
         # also covers a process that has exited while its output and done
         # marker are still queued; starting another run then would let
-        # the old marker finalise the new one.
+        # the old marker finalize the new one.
         if getattr(self, "_mm_save_running", False):
             self.messagebox.showinfo(
                 "Busy", "Main Menu.xml is still being saved. Try again when it finishes.",
@@ -16069,7 +16069,7 @@ class _SpinDoctorGUI:
             # drain ticks, Rich's pipe-mode progress output may have
             # buffered without a trailing newline and the
             # ``for line in proc.stdout`` loop in _pump_output is still
-            # waiting on EOF. Synthesise a marker so we don't sit in
+            # waiting on EOF. Synthesize a marker so we don't sit in
             # the running state forever.
             flush_output()
             if self._line_queue.empty():
@@ -16097,7 +16097,7 @@ class _SpinDoctorGUI:
         on a missing trailing newline, so the ``finally`` block that
         enqueues the DoneMarker never runs. When we detect that
         ``self._proc`` has exited but no marker has been processed for
-        ≥ 2 drain ticks (~100 ms), synthesise one so the UI un-sticks.
+        ≥ 2 drain ticks (~100 ms), synthesize one so the UI un-sticks.
         """
         proc = self._proc
         if proc is None:
@@ -16121,13 +16121,13 @@ class _SpinDoctorGUI:
         if now - first_seen < 0.1:
             return
         # Subprocess has been exited for at least 100 ms with no
-        # DoneMarker. Force a finalisation. Reset the marker first so
+        # DoneMarker. Force a finalization. Reset the marker first so
         # we don't re-fire if a real marker shows up later.
         self._stuck_check_since = None
         try:
             self._append_output(
                 "\n[recovered: subprocess exited but stdout did not "
-                "close cleanly — finalising run anyway]\n"
+                "close cleanly — finalizing run anyway]\n"
             )
         except Exception:  # noqa: BLE001
             pass
@@ -16252,7 +16252,7 @@ class _SpinDoctorGUI:
         # finally block only tears down state when self._proc is still the
         # same object (i.e. the callback did NOT start a new process).
         if marker.proc is not None and marker.proc is not self._proc:
-            return  # stale: that run was already finalised
+            return  # stale: that run was already finalized
         old_proc = self._proc
         stopped = bool(getattr(self, "_stop_requested", False))
         try:
@@ -16321,7 +16321,7 @@ class _SpinDoctorGUI:
         except Exception as exc:  # noqa: BLE001 — surface but never swallow cleanup
             try:
                 self._append_output(
-                    f"\n[internal error finalising run: {exc!r}]\n"
+                    f"\n[internal error finalizing run: {exc!r}]\n"
                 )
             except Exception:  # noqa: BLE001
                 pass
@@ -16357,7 +16357,7 @@ class _SpinDoctorGUI:
     def _maybe_save_run_log(self, record: "_RunRecord") -> None:
         """Back up a finished run's exact output to output_dir as a .txt file.
 
-        Only fires when the "Save Log" checkbox is ticked. The Logs tab
+        Only fires when the "Save Log" checkbox is checked. The Logs tab
         already keeps this same content in memory for the session — this
         is purely a durable copy for cabinet owners who want to keep or
         share a record after the GUI closes.
@@ -16884,7 +16884,7 @@ class _DoneMarker:
         self.callback = callback
         # The process this marker finishes. _on_proc_done ignores a marker
         # for any process other than the current one (a stale marker from
-        # a run that was already finalised).
+        # a run that was already finalized).
         self.proc = proc
 
 

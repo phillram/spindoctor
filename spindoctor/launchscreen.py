@@ -293,7 +293,7 @@ def _vignette(size: tuple[int, int], strength: int = 200):
 def background(img, size: tuple[int, int] = DEFAULT_SIZE):
     """Layer 1 from a picture of the game: without its black bars, it fills
     the screen (cut to its shape, not stretched), blurred, darker and a little
-    more colourful, with darker corners, so whatever RocketLauncher draws over
+    more colorful, with darker corners, so whatever RocketLauncher draws over
     it stands out."""
     _need_pillow()
     from PIL import Image, ImageEnhance, ImageFilter
@@ -305,7 +305,7 @@ def background(img, size: tuple[int, int] = DEFAULT_SIZE):
 
 
 def plain_background(size: tuple[int, int] = DEFAULT_SIZE):
-    """Layer 1 without a picture: deep blue, lighter towards the top right."""
+    """Layer 1 without a picture: deep blue, lighter toward the top right."""
     _need_pillow()
     from PIL import Image, ImageDraw, ImageFilter
 
@@ -328,7 +328,7 @@ def _scaled(box: tuple[int, int, int, int], size: tuple[int, int]) -> tuple[int,
 
 def _place(canvas, img, box: tuple[int, int, int, int], *, most: float, bottom: bool = False):
     """Draw *img* as large as it fits in *box* (at most *most* times its own
-    size), centred, or on the box's bottom edge, with a soft shadow.
+    size), centered, or on the box's bottom edge, with a soft shadow.
     Returns ``(x, y, width, height)`` where it went."""
     from PIL import Image, ImageFilter
 
@@ -371,8 +371,8 @@ def foreground(size: tuple[int, int] = DEFAULT_SIZE, logo=None, art: Iterable = 
 
 
 def liveliness(img) -> float:
-    """How lively a frame looks: its colourfulness (Hasler and Suesstrunk),
-    worth less the darker it is.  A level beats a black or grey title card."""
+    """How lively a frame looks: its colorfulness (Hasler and Suesstrunk),
+    worth less the darker it is.  A level beats a black or gray title card."""
     from PIL import ImageStat
 
     small = img.convert("RGB").resize((160, 90))
@@ -386,9 +386,9 @@ def liveliness(img) -> float:
         return m, math.sqrt(sum((v - m) ** 2 for v in values) / len(values))
 
     (m_rg, s_rg), (m_yb, s_yb) = mean_sd(rg), mean_sd(yb)
-    colour = math.hypot(s_rg, s_yb) + 0.3 * math.hypot(m_rg, m_yb)
+    color = math.hypot(s_rg, s_yb) + 0.3 * math.hypot(m_rg, m_yb)
     bright = ImageStat.Stat(small.convert("L")).mean[0]
-    return colour * min(1.0, bright / 70)
+    return color * min(1.0, bright / 70)
 
 
 def video_frame(tools, video: Path, work: Path, at: Optional[float] = None):

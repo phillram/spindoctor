@@ -10,7 +10,7 @@ to look up Windows error code 32.
 This module wraps an ``OSError`` (or ``PermissionError`` / ``FileNotFoundError`` /
 ``IsADirectoryError`` etc., which all subclass it) and returns a sentence
 the user can act on. Falls back to the str(exc) message when the pattern
-doesn't match anything we recognise — never raises, never lies.
+doesn't match anything we recognize — never raises, never lies.
 
 Usage::
 
@@ -66,7 +66,7 @@ def humanize_oserror(exc: OSError, *, action: str = "") -> str:
             f"{filename or 'the target file'}. Common causes: "
             "(1) the file is open in HyperSpin / RocketLauncher — close "
             "them, (2) the file has Windows' read-only attribute set — "
-            "right-click → Properties and untick Read-only, "
+            "right-click → Properties and uncheck Read-only, "
             "(3) SpinDoctor doesn't have permission on the folder."
         )
 
@@ -125,7 +125,7 @@ def humanize_oserror(exc: OSError, *, action: str = "") -> str:
     if code == errno.EEXIST:
         return (
             f"{prefix}{filename or 'the target'} already "
-            "exists. Pass --overwrite (CLI) or tick the Overwrite "
+            "exists. Pass --overwrite (CLI) or check the Overwrite "
             "checkbox (GUI) if you actually want to replace it."
         )
 

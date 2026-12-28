@@ -240,8 +240,8 @@ def test_profiles_lights_each_sony_wheel_from_its_emulator(cabinet):
                        "Sony PlayStation Vita": "Vita3K portable\\config.yml"}
 
 
-def test_console_group_keeps_each_players_colours_on_a_rerun(tmp_path):
-    # Player 2 binds fewer buttons, so the palette gives its Cross another colour than player 1's.
+def test_console_group_keeps_each_players_colors_on_a_rerun(tmp_path):
+    # Player 2 binds fewer buttons, so the palette gives its Cross another color than player 1's.
     panel = lp.load_panel(INPUT_MAP.parent)
     km = lp.pad_ini_keymap(_write(tmp_path / "settings.ini", PAD_INI), "DuckStation settings.ini")
     first = lp.build_console_group("DEFAULT", km, panel, None, "")

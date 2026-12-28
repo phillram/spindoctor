@@ -209,7 +209,7 @@ def plausible_crop(w: int, h: int, width: int, height: int) -> bool:
     often stay dark (an unlit score), so at least 60% of the height and 5% of
     the width is a real picture; likewise a wide, short one.  Anything else
     under 40% of a side is taken for a dark scene, and the whole frame is kept.
-    Where the picture sits is judged after this (:func:`centred_crop`)."""
+    Where the picture sits is judged after this (:func:`centered_crop`)."""
     if not width or not height or w <= 0 or h <= 0:
         return False
     if w >= width * 0.4 and h >= height * 0.4:
@@ -232,7 +232,7 @@ def _whole_screen(w: int, h: int) -> bool:
     return w > 0 and h > 0 and any(abs(w / h / shape - 1) <= 0.03 for shape in SCREEN_SHAPES)
 
 
-def centred_crop(crop: tuple[int, int, int, int], width: int,
+def centered_crop(crop: tuple[int, int, int, int], width: int,
                  height: int) -> Optional[tuple[int, int, int, int]]:
     """The part of a *width* x *height* take to keep, from *crop* (``width,
     height, x, y`` of what lit up: :func:`crop_from_max_frame`, or
@@ -476,14 +476,14 @@ def gain_db(mean: Optional[float], peak: Optional[float]) -> float:
 
 def choose_crop(mode: str, a: Analysis) -> Optional[tuple[int, int, int, int]]:
     """The part of a take to keep: ``auto`` drops black bars, only those the
-    same on both sides (:func:`centred_crop`), ``4:3`` keeps the 4:3 middle,
+    same on both sides (:func:`centered_crop`), ``4:3`` keeps the 4:3 middle,
     ``full`` keeps everything."""
     if not a.width or not a.height or mode == "full":
         return None
     if mode == "4:3":
         w = min(a.width, _even(a.height * 4 / 3))
         return None if w == a.width else (w, a.height, _even((a.width - w) / 2), 0)
-    return centred_crop(a.crop, a.width, a.height) if a.crop else None
+    return centered_crop(a.crop, a.width, a.height) if a.crop else None
 
 
 # ─── command lines (pure, so tests can read them) ─────────────────────────────
@@ -643,7 +643,7 @@ def frame_command(ffmpeg: str, video: Path, out: Path, at: float) -> list[str]:
 
 
 # A still is nearly black when less than this share of it is lit: at 160x120,
-# fewer than 96 pixels with a colour brighter than LIT, so a few letters on
+# fewer than 96 pixels with a color brighter than LIT, so a few letters on
 # black.  Only that: a game's own screen can be a few words on black (1% lit),
 # and a handheld's LCD or LEDs on black more, so neither is refused.
 NEARLY_BLACK = 0.005
@@ -652,8 +652,8 @@ LOOK_SIZE = (160, 120)
 
 def lit_share(pixels: bytes, channels: int = 3, lit: int = LIT) -> float:
     """The share of the pixels of *pixels* (*channels* bytes each: RGB, or
-    BGRA with 4, whose last byte is ignored) with a colour brighter than *lit*.
-    The brightest colour, not the brightness: a blue screen is lit."""
+    BGRA with 4, whose last byte is ignored) with a color brighter than *lit*.
+    The brightest color, not the brightness: a blue screen is lit."""
     n = len(pixels) // channels
     if not n:
         return 0.0
@@ -703,7 +703,7 @@ def lit_spot(pixels: bytes, size: tuple[int, int] = LOOK_SIZE) -> Optional[float
 def video_look_command(ffmpeg: str, take: Path, out: Path, *, crop=None,
                        size: tuple[int, int] = LOOK_SIZE) -> list[str]:
     """The take's brightest picture, cut as :func:`clip_command` cuts it,
-    small, as raw RGB: each pixel's brightest colour at any moment, 4 frames a
+    small, as raw RGB: each pixel's brightest color at any moment, 4 frames a
     second (``lagfun`` with no decay, on the red, green and blue planes).  What
     :func:`lit_spot` judges a video on."""
     filters = ["fps=4"]

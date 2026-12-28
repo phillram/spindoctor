@@ -30,7 +30,7 @@ in different folders started with drive 1 empty and stopped at "Apple //e". 1.32
 
 ### The About box at every start
 
-AppleWin shows its "About AppleWin" box (the GPL licence) at start until the value `Version`
+AppleWin shows its "About AppleWin" box (the GPL license) at start until the value `Version`
 under `HKCU\Software\AppleWin\CurrentVersion\Configuration` names the running AppleWin's
 version. Under RocketLauncher it came up at every start, and while it's open the exit key
 doesn't close the game. Set it to the exe's file version (Properties > Details), after every
@@ -51,7 +51,7 @@ The stock module needs these changes in `Modules\AppleWin\AppleWin.ahk`:
 | Disk swap key (`DiskSwap:`) | `KeyUtils.Send("F5")` | The swap key passes through to AppleWin (`~`), which swaps the drives itself; then F and 5 are typed into the game. | Send `{F5}` only when the swap key is another key: `If (A_ThisHotkey != "~F5")`. |
 | Eject | Blanks `Last Disk Image 1` and `2` under `Preferences` | AppleWin 1.32 keeps the last disks under `Configuration\Slot 6`, so the previous game's disk stays in drive 2. | Blank the same values under `Configuration\Slot 6`. |
 | 800K disks | `-d1` for every image | An 800K 3.5" image (`.2mg`, `.po`) doesn't fit the 5.25" drives, and 1.32 says "Failed to insert floppy disk(s)". | Over 400,000 bytes, `-h1` (and `-h2`) with `-s7-empty-on-exit`: the hard-disk controller in slot 7. Floppy games get `-s7 empty`, so a hard disk left from a force-closed game can't take over the boot. |
-| Video mode | Writes the module's 1, 4, 5 or 6 to `Video Emulation` | AppleWin 1.32 numbers its modes differently: 1 is now a darker composite mode, and amber, green and white are 6, 7 and 8. | Write 4 ("Color (TV)", closest to older versions' colour) for 1, and 6, 7, 8 for 4, 5, 6. |
+| Video mode | Writes the module's 1, 4, 5 or 6 to `Video Emulation` | AppleWin 1.32 numbers its modes differently: 1 is now a darker composite mode, and amber, green and white are 6, 7 and 8. | Write 4 ("Color (TV)", closest to older versions' color) for 1, and 6, 7, 8 for 4, 5, 6. |
 
 ### Games that stop at the BASIC prompt
 

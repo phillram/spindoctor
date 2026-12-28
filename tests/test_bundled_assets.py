@@ -75,7 +75,7 @@ class TestInstallSystemTheme:
             assert "<video" in xml.lower(), f"{system_name}: Theme.xml missing <video> element"
 
     def test_theme_xml_video_is_fullscreen(self, tmp_path):
-        """Video element must be full-screen (1024×768) centred at (512, 384)."""
+        """Video element must be full-screen (1024×768) centered at (512, 384)."""
         hs = _hs_dir(tmp_path)
         install_system_theme(hs, "Favorites", dry_run=False)
         dest = hs / "Media" / "Main Menu" / "Themes" / "Favorites.zip"
@@ -83,8 +83,8 @@ class TestInstallSystemTheme:
             xml = zf.read("Theme.xml").decode("utf-8")
         assert 'w="1024"' in xml, "Video element width must be 1024 (full screen)"
         assert 'h="768"'  in xml, "Video element height must be 768 (full screen)"
-        assert 'x="512"'  in xml, "Video element x must be 512 (centred)"
-        assert 'y="384"'  in xml, "Video element y must be 384 (centred)"
+        assert 'x="512"'  in xml, "Video element x must be 512 (centered)"
+        assert 'y="384"'  in xml, "Video element y must be 384 (centered)"
         assert 'forceaspect="both"' in xml, "forceaspect must be 'both'"
 
     def test_skips_when_exists_and_overwrite_false(self, tmp_path):

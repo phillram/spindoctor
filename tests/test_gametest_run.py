@@ -22,7 +22,7 @@ from spindoctor.cli import cli
 from spindoctor.config import save_config
 
 from tests.gametest_helpers import (
-    WORKER_PID, FakeWindows, GameBehaviour, Recorder, build_cabinet,
+    WORKER_PID, FakeWindows, GameBehavior, Recorder, build_cabinet,
 )
 
 FAST = dict(game_seconds=5, launch_timeout=20, close_timeout=5, cooldown=1)
@@ -33,16 +33,16 @@ def _stats(cfg) -> dict:
     return {p.name: p.read_text(encoding="utf-8") for p in sorted(folder.glob("*.ini"))}
 
 
-def _setup(tmp_path, *behaviours):
+def _setup(tmp_path, *behaviors):
     cfg = build_cabinet(tmp_path)
-    fake = FakeWindows(Path(cfg.rocketlauncher_dir), list(behaviours))
+    fake = FakeWindows(Path(cfg.rocketlauncher_dir), list(behaviors))
     return cfg, fake, gametest.RunSettings(**FAST)
 
 
 def test_a_run_writes_its_results_and_skipped_games(tmp_path, home):
     cfg, fake, settings = _setup(
-        tmp_path, GameBehaviour(), GameBehaviour(black=True),
-        GameBehaviour(popup=(4, "Error", "#32770", 300, 200)))
+        tmp_path, GameBehavior(), GameBehavior(black=True),
+        GameBehavior(popup=(4, "Error", "#32770", 300, 200)))
     plan = gametest.pick_games(cfg, systems=["NES"], all_games=True)
     rec = Recorder()
     summary = gametest.run_plan(cfg, plan, settings, fake, selection={"all": True}, on_result=rec)
@@ -68,7 +68,7 @@ def test_a_run_writes_its_results_and_skipped_games(tmp_path, home):
 
 
 def test_play_statistics_are_put_back_after_every_game(tmp_path, home):
-    cfg, fake, settings = _setup(tmp_path, GameBehaviour(), GameBehaviour(emulator="mame.exe"))
+    cfg, fake, settings = _setup(tmp_path, GameBehavior(), GameBehavior(emulator="mame.exe"))
     before = _stats(cfg)
     seen = []
 
@@ -106,7 +106,7 @@ class _Killed(BaseException):
 
 
 def test_a_run_killed_mid_launch_is_recovered_and_resumed(tmp_path, home):
-    cfg, fake, settings = _setup(tmp_path, GameBehaviour(), GameBehaviour(), GameBehaviour())
+    cfg, fake, settings = _setup(tmp_path, GameBehavior(), GameBehavior(), GameBehavior())
     before = _stats(cfg)
     moment = {}
 
@@ -206,7 +206,7 @@ def test_recover_with_nothing_to_do(home, tmp_path):
 
 
 def test_ctrl_c_closes_the_game_and_puts_the_stats_back(tmp_path, home):
-    cfg, fake, settings = _setup(tmp_path, GameBehaviour())
+    cfg, fake, settings = _setup(tmp_path, GameBehavior())
     before = _stats(cfg)
 
     def interrupt(f):
@@ -226,7 +226,7 @@ def test_ctrl_c_closes_the_game_and_puts_the_stats_back(tmp_path, home):
 
 
 def test_a_stop_request_ends_the_run_after_the_current_game(tmp_path, home):
-    cfg, fake, settings = _setup(tmp_path, GameBehaviour(), GameBehaviour())
+    cfg, fake, settings = _setup(tmp_path, GameBehavior(), GameBehavior())
 
     def stop_after_first(number, total, item, result, left):
         (Path(_testrun.active_run()["run_dir"]) / "stop-request").write_text("", encoding="utf-8")
@@ -327,7 +327,7 @@ def test_recover_option_puts_the_stats_back(tmp_path, home, monkeypatch):
 
 
 def test_list_runs(tmp_path, home):
-    cfg, fake, settings = _setup(tmp_path, GameBehaviour())
+    cfg, fake, settings = _setup(tmp_path, GameBehavior())
     save_config(cfg)
     gametest.run_plan(cfg, gametest.Plan(games=[gametest.PlannedGame("NES", "Alpha")]), settings, fake)
     result = CliRunner().invoke(cli, ["test", "--list-runs"])

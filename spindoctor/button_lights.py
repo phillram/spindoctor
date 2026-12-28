@@ -2,9 +2,9 @@
 
 A PAC-LED64 keeps a flash speed for each port on the board.  After a USB
 dropout some ports can be left flashing, whatever LEDBlinky plays, and
-LEDBlinky never resets flash speeds (it sets colours and on/off).  This sets
+LEDBlinky never resets flash speeds (it sets colors and on/off).  This sets
 every port's flash speed to 0 on every PAC-LED64 (product IDs 0x1401-0x1404)
-through Ultimarc's ``PacDrive32.dll``, which LEDBlinky ships.  Colours and
+through Ultimarc's ``PacDrive32.dll``, which LEDBlinky ships.  Colors and
 on/off stay with LEDBlinky, which can keep running.
 
 :func:`lights_off` uses the same DLL to set every LED to 0 once LEDBlinky

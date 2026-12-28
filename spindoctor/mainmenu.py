@@ -9,7 +9,7 @@ XML comments, which save deliberately strips — see :func:`save_main_menu`).
 
 A ``MainMenu`` is structurally a HyperSpin database — it has a ``<menu>``
 root with a ``<header>`` and a list of ``<game>`` children.  We keep the
-order explicit (HyperSpin honours XML order for the menu wheel) and
+order explicit (HyperSpin honors XML order for the menu wheel) and
 piggy-back on :class:`spindoctor.database.HyperspinDatabase` for backup,
 output-dir handling, and comment-preserving I/O.
 """

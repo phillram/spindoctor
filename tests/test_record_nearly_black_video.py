@@ -4,7 +4,7 @@ A take that was black but for a small loading icon in one corner was saved as
 a game's video ("Recorded 35 s"): ffmpeg's blackdetect calls a picture black
 only when 99.99% of it is dark, and the icon lit more than that, and the icon
 spun, so the take didn't stand still either.  A video is now judged on its
-take's brightest picture too (each pixel's brightest colour at any moment, cut
+take's brightest picture too (each pixel's brightest color at any moment, cut
 as the clip is): when all that ever lit up is a spot (less than
 :data:`clips.SPOT` of it, in a box too small to be a game), it isn't saved.
 
@@ -30,14 +30,14 @@ W, H = clips.LOOK_SIZE
 KEPT = (960, 720, 160, 0)                   # what --crop auto keeps of MOVING
 
 
-def picture(*boxes, colour=b"\xc8\xc8\xc8", step=1) -> bytes:
+def picture(*boxes, color=b"\xc8\xc8\xc8", step=1) -> bytes:
     """A W x H RGB picture, black but for *boxes* (``x0, y0, x1, y1``) lit in
-    *colour*: every pixel, or every *step*-th of each row and column."""
+    *color*: every pixel, or every *step*-th of each row and column."""
     px = bytearray(W * H * 3)
     for x0, y0, x1, y1 in boxes:
         for y in range(y0, y1, step):
             for x in range(x0, x1, step):
-                px[(y * W + x) * 3:(y * W + x) * 3 + 3] = colour
+                px[(y * W + x) * 3:(y * W + x) * 3 + 3] = color
     return bytes(px)
 
 
@@ -86,10 +86,10 @@ def _setup(tmp_path, analyzes=(MOVING,), spot=None):
 def test_a_loading_icon_in_a_corner_is_a_spot():
     share = clips.lit_spot(picture(ICON))
     assert share == pytest.approx(17 * 23 / (W * H)) and share < clips.SPOT
-    # Wherever it is, and whatever its colour: the brightest colour counts.
+    # Wherever it is, and whatever its color: the brightest color counts.
     assert clips.lit_spot(picture((70, 50, 87, 73))) == pytest.approx(share)
-    assert clips.lit_spot(picture(ICON, colour=b"\x00\x00\xc0")) == pytest.approx(share)
-    assert clips.lit_spot(picture(ICON, colour=b"\x20\x20\x20")) == 0.0      # LIT itself is dark
+    assert clips.lit_spot(picture(ICON, color=b"\x00\x00\xc0")) == pytest.approx(share)
+    assert clips.lit_spot(picture(ICON, color=b"\x20\x20\x20")) == 0.0      # LIT itself is dark
     # Nothing lit, or a few pixels too far apart to make a row or column: a spot too.
     assert clips.lit_spot(picture()) == 0.0
     assert clips.lit_spot(picture((5, 5, 6, 6), (100, 60, 101, 61))) == pytest.approx(2 / (W * H))

@@ -17,7 +17,7 @@ from pathlib import Path
 from spindoctor import _testrun, gametest, gametest_cleanup
 from spindoctor.config import Config
 
-from tests.gametest_helpers import FakeWindows, GameBehaviour, build_cabinet
+from tests.gametest_helpers import FakeWindows, GameBehavior, build_cabinet
 
 SAVE = "emu/saves/Alpha.srm"
 VIDEO = "hs/Media/Apple II/Video/Gold Rush! (USA) (Disk 6 Side B).mp4"
@@ -31,7 +31,7 @@ def _run(tmp_path, mode, **cfg_changes):
     cfg = build_cabinet(tmp_path)
     for k, v in cfg_changes.items():
         setattr(cfg, k, v)
-    fake = FakeWindows(Path(cfg.rocketlauncher_dir), [GameBehaviour(creates=(SAVE,))])
+    fake = FakeWindows(Path(cfg.rocketlauncher_dir), [GameBehavior(creates=(SAVE,))])
 
     def other_program(f):
         if f.current and f.t - f.current["t0"] >= 2 and not (tmp_path / VIDEO).exists():

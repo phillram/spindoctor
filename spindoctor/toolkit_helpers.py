@@ -32,10 +32,10 @@ class Helper(NamedTuple):
     @property
     def key(self) -> str:
         """What ``--tool`` takes: the name in lower case, hyphens for spaces."""
-        return _normalise(self.name)
+        return _normalize(self.name)
 
 
-def _normalise(value: str) -> str:
+def _normalize(value: str) -> str:
     return re.sub(r"[\s_-]+", "-", value.strip().lower())
 
 
@@ -112,7 +112,7 @@ def _hyperspin_watchdog() -> str:
     return (
         "@echo off\r\n"
         "REM HyperSpin Watchdog: started with HyperSpin by its Startup Script; restarts\r\n"
-        "REM HyperSpin at a quiet moment before its memory runs out (white screen, grey \"!\").\r\n"
+        "REM HyperSpin at a quiet moment before its memory runs out (white screen, gray \"!\").\r\n"
         "REM Settings: HyperSpin Watchdog settings.ini in this folder.\r\n"
         f'{tool_command_text("spindoctor")} toolkit hyperspin-watchdog '
         '--settings "%~dp0HyperSpin Watchdog settings.ini"\r\n'
@@ -143,8 +143,8 @@ HELPERS: tuple = (
                                        "then HyperSpin closes and Explorer restarts so the taskbar returns.")),
     Helper("Reset Button Lights", "stop PAC-LED64 boards flashing on their own (LEDBlinky keeps running)",
            _toolkit("reset-button-lights", "Reset Button Lights: zero the PAC-LED64 flash speeds; "
-                                           "colours stay with LEDBlinky.")),
-    Helper("Restart Button Lights", "restart LEDBlinky, for buttons frozen on one colour after a USB drop-out",
+                                           "colors stay with LEDBlinky.")),
+    Helper("Restart Button Lights", "restart LEDBlinky, for buttons frozen on one color after a USB drop-out",
            _toolkit("restart-button-lights", "Restart Button Lights: LEDBlinky is ended, the flash speeds "
                                              "are reset, and LEDBlinky starts again.")),
     Helper("Set Windows Resolution", "put Windows back to HyperSpin's resolution (Settings.ini [Resolution])",
@@ -176,7 +176,7 @@ ALL_NAMES: frozenset = frozenset(h.name for h in HELPERS) | frozenset(LEGACY_NAM
 
 def find(value: str) -> Optional[Helper]:
     """The helper *value* names, by key or name, ignoring case; or None."""
-    want = _normalise(value)
+    want = _normalize(value)
     return next((h for h in HELPERS if h.key == want), None)
 
 

@@ -354,7 +354,7 @@ def test_build_fill_fade_reset_is_symmetric_smoothstep(input_map_path):
                       hold_frames=1, fade_reset_frames=20, fade_reset_dark_frames=0)
     levels = [c["P1B1"][0] for c in anim._resolved_colors()[2:]]
     assert len(levels) == 20
-    # smoothstep(k / 21), mirrored: the fade-out runs the same curve backwards.
+    # smoothstep(k / 21), mirrored: the fade-out runs the same curve backward.
     assert levels[0] == 48 - levels[-1] == 48 - round(48 * (1 / 21) ** 2 * (3 - 2 / 21))
 
 
@@ -389,7 +389,7 @@ def test_merge_animations_combines_disjoint_labels(input_map_path):
 def test_merge_animations_turns_labels_back_off(input_map_path):
     """A label lit in one frame and dark in every source the next must go
     dark in the merge: add_frame carries unspecified labels forward, so
-    layering only the sources' non-off colours left it lit for the rest of
+    layering only the sources' non-off colors left it lit for the rest of
     the animation (race-pattern trails filled the panel instead of
     chasing)."""
     controllers = parse_input_map(input_map_path)

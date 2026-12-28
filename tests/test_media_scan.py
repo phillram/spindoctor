@@ -100,7 +100,7 @@ def _build_layout(tmp_path: Path) -> tuple[Config, Path]:
         pytest.param("anything/x.zip", "theme", id="extension-zip"),
         # A bare image with no folder hint is ambiguous → unknown.
         pytest.param("random/x.png", None, id="ambiguous-image-no-hint"),
-        pytest.param("Wheels/x.txt", None, id="unrecognised-extension"),
+        pytest.param("Wheels/x.txt", None, id="unrecognized-extension"),
     ],
 )
 def test_detect_media_type(path, expected):

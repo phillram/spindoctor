@@ -18,7 +18,7 @@ from spindoctor.config import save_config
 from spindoctor.rl_rom_paths import _RomLookup
 from spindoctor.toolkit_helpers import HELPERS
 
-from tests.gametest_helpers import FakeWindows, GameBehaviour, build_cabinet
+from tests.gametest_helpers import FakeWindows, GameBehavior, build_cabinet
 
 # (database name, description, its keys in Modules\PCLauncher\Toolkit.ini)
 TOOLKIT = [
@@ -183,7 +183,7 @@ def test_the_launch_tester_skips_them_even_on_a_named_wheel(tmp_path):
 
 def test_a_run_never_launches_one_whatever_its_plan_says(tmp_path, home):
     cfg = _cabinet(tmp_path)
-    fake = FakeWindows(Path(cfg.rocketlauncher_dir), [GameBehaviour()])
+    fake = FakeWindows(Path(cfg.rocketlauncher_dir), [GameBehavior()])
     plan = gametest.Plan(games=[gametest.PlannedGame("Toolkit", "restart_cabinet", "Restart Cabinet",
                                                      emulator="PCLauncher"),
                                 gametest.PlannedGame("NES", "Alpha")])

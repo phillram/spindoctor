@@ -309,7 +309,7 @@ def sync_native(
         if xml_has_fav:
             for game in db.games().values():
                 # HyperSpin stores the flag as a ``favorite="1"`` attribute,
-                # which the loader keeps in ``extra_attrs`` (not a modelled
+                # which the loader keeps in ``extra_attrs`` (not a modeled
                 # field), so read it from there.
                 if game.extra_attrs.get("favorite", "") == "1":
                     if _import_favorite(sys_name, game.name, game.description):
@@ -621,7 +621,7 @@ def _write_synthetic_wheel(
     # prior positions, defeating the requested alphabetical or ranked order.
     db.reset_games()
 
-    # Memoise source DBs so each source system is parsed once, not once
+    # Memoize source DBs so each source system is parsed once, not once
     # per entry drawn from it. Ranked builders pass their pre-validation cache.
     if src_cache is None:
         src_cache = {}
@@ -753,7 +753,7 @@ def _write_synthetic_wheel(
     # ── 4. HyperSpin system settings INI ────────────────────────────────────
     # HyperSpin requires Settings/<system>.ini to open a sub-wheel.  Without
     # it the wheel reports "Cannot find <system>.ini" on selection.  We only
-    # write when the file is absent so user customisations are never clobbered.
+    # write when the file is absent so user customizations are never clobbered.
     hs_dir = Path(config.hyperspin_dir)
     if not output_dir:
         write_hyperspin_system_ini(target_system, hs_dir)
@@ -922,7 +922,7 @@ def _find_favorites_txt(sys_dir: Path) -> "Optional[Path]":
     """Return the ``favorites.txt`` file in *sys_dir* if one exists.
 
     The search is **case-insensitive** so both ``favorites.txt`` and
-    ``Favorites.txt`` (or any other capitalisation) are found correctly
+    ``Favorites.txt`` (or any other capitalization) are found correctly
     regardless of the host filesystem's case rules.
     """
     try:
@@ -979,7 +979,7 @@ def _safe_load(
     config: Config,
     cache: "Optional[dict[str, Optional[HyperspinDatabase]]]" = None,
 ) -> Optional[HyperspinDatabase]:
-    """Load a source system's database, optionally memoising the result.
+    """Load a source system's database, optionally memoizing the result.
 
     When *cache* is supplied, each system's parsed database (or the
     ``None`` sentinel recorded for an unreadable one) is reused on

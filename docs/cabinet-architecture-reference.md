@@ -78,7 +78,7 @@ it holds both, HyperSpin 1.5 plays the video and never shows the still; a still
 on its own shows as a still.
 
 A theme's `Video.png` is the art drawn over its video (a TV set, a handheld's
-case). HyperSpin draws it at its own size, centred on the `<video>` element's
+case). HyperSpin draws it at its own size, centered on the `<video>` element's
 `x`, `y` plus `overlayoffsetx` / `overlayoffsety`. So moving a video box moves
 the overlay too: to keep the art in place, change the offsets by the same amount
 the other way. A smaller box, or one of a new shape, can end up under the
@@ -219,7 +219,7 @@ and restore them, with a journal for interrupted runs.
 
 - **The Pause menu freezes the emulator.** While the menu is open, RocketLauncher
   suspends the emulator's process, unless the module sets `disableSuspendEmu`, and
-  resumes it afterwards. An emulator with its own low-level keyboard hook freezes with
+  resumes it afterward. An emulator with its own low-level keyboard hook freezes with
   that hook, and the menu then gets no arrows or Enter, though letters and digits still
   work. On a real cabinet AppleWin did this (its "hook system keys" is on by default)
   until the module started it with `-no-hook-system-key`. It shows only when the
@@ -290,7 +290,7 @@ These are manual integration checks, not promises that migration rewrites them.
 | Daphne Singe | Module expects matching `.singe` and `.txt`; script-relative assets depend on the emulator working directory. Action Max and ALG layouts differ. |
 | ALG Singe | `SingePathUpdate`/`ForcePathUpdate` can perform a one-time path rewrite; inspect both loaded scripts and their `dofile` dependencies, then disable forced rewriting. Preserve writable game configs/high scores. |
 | Hypseus Singe | Its free 3.0.2 Windows build shows a nag screen before the game, it rewrites Daphne's video index files, and its key file takes SDL3 key names: [Hypseus Singe](#daphne-video-files-and-hypseus-singe). |
-| Sega Model 2 1.1a | Each game's controls are a binary `CFG\<set>.input`; ticked "analog input" boxes make driving games ignore keys. `EMULATOR.INI` `HoldGears`: [Model 2 key files](#sega-model-2-driving-games-that-ignore-keys). |
+| Sega Model 2 1.1a | Each game's controls are a binary `CFG\<set>.input`; checked "analog input" boxes make driving games ignore keys. `EMULATOR.INI` `HoldGears`: [Model 2 key files](#sega-model-2-driving-games-that-ignore-keys). |
 | Supermodel (Model 3) | 0.4 builds ran, but didn't start through RocketLauncher's SuperModel module: [Supermodel 0.4](#supermodel-04-builds). |
 | ZiNc | Its Namco System 11 player loads `c:\pr1data.8k`; without it those games crash at start: [ZiNc](#zinc-namco-system-11-games). With a bezel it plays in a small window ([troubleshooting](troubleshooting.md#library-and-launch-routing)). |
 | Dolphin | Use a module compatible with the installed wx/Qt generation. Verify actual window title/class, fullscreen and focus. RVZ is already compressed and must be permitted in effective `Rom_Extension`. |
@@ -364,13 +364,13 @@ program), so `rompath` in `mame.ini` isn't used.
 
 Model 2 Emulator 1.1a keeps each game's controls in a binary `CFG\<set>.input` beside the
 program, written from **Game > Configure Controls...**. In that list, a box beside each
-analog control (steering, gas, brake) turns on analog input. While it is ticked, that
+analog control (steering, gas, brake) turns on analog input. While it is checked, that
 control reads only the joystick axis it names and ignores keys, even keys bound to it: on
 a keyboard panel a driving game takes Start and Coin but doesn't steer, speed up or brake.
 
-- **To fix it,** untick the boxes in **Configure Controls...**, or, with the emulator
+- **To fix it,** uncheck the boxes in **Configure Controls...**, or, with the emulator
   closed, set the file's last 8 bytes to `00`: they are the boxes, one byte per analog
-  control, `01` for ticked. In Daytona USA, for one, Left and Right then steer, and Up and
+  control, `01` for checked. In Daytona USA, for one, Left and Right then steer, and Up and
   Down are gas and brake.
 - **The file** has one 32-bit little-endian word per input, in an order that depends on the
   game (the files are 68 to 104 bytes). A key is its DirectInput scan code (`0x13` R,
@@ -385,7 +385,7 @@ a keyboard panel a driving game takes Start and Coin but doesn't steer, speed up
 #### Supermodel 0.4 builds
 
 RocketLauncher's SuperModel module (written for r271-era builds) starts Supermodel
-minimised and waits for an active window titled `Supermodel` of class `SDL_app`. Supermodel
+minimized and waits for an active window titled `Supermodel` of class `SDL_app`. Supermodel
 0.4 (`0.4-20261213-git-4eb6418` for Windows) loaded every set of a Model 3 wheel, and
 started through the module it ran too (its log showed the set, the NVRAM and OpenGL up),
 but RocketLauncher never got its window, and none of five games started. Most stopped with
@@ -511,7 +511,7 @@ setting is `false`.
   closed: it writes the file back when it closes.
 - **Size the window to the picture.** PokeMini draws the picture inside a 32-pixel
   border on each side of the window, so for a 3:2 picture H pixels tall the window is
-  1.5 × H + 64 wide and H + 64 tall. Take off its title bar, border and menu, centre
+  1.5 × H + 64 wide and H + 64 tall. Take off its title bar, border and menu, center
   it on a black background and keep it on top: in the module, once the window is open.
 - **Windows caps a window's height** at `SM_CYMAXTRACK` (1100 on a 1080-line screen),
   so there the picture can be at most 1036 lines tall, about 96% of the screen.
@@ -542,9 +542,9 @@ one moves.
 - **Start-up popup:** current versions show the game and core name as a game
   starts (`menu_show_load_content_animation`) and other notices of their own
   (`notification_show_*`). Set the ones you don't want to `"false"`.
-- **Picture position:** current versions centre the custom viewport and then add
+- **Picture position:** current versions center the custom viewport and then add
   `custom_viewport_x` / `custom_viewport_y`. A module `CustomViewportX` that
-  centred the picture in a 1.7-era RetroArch now shifts it; use `0`.
+  centered the picture in a 1.7-era RetroArch now shifts it; use `0`.
 - **Saves:** current versions sort saves and states into a folder per core by
   default. Set `sort_savefiles_enable` and `sort_savestates_enable` to `"false"`
   to keep the old folders. An older copy of the RetroArch module (2.4.1, kept for
@@ -829,7 +829,7 @@ Persistent blinking on one PAC-LED64 can be onboard flash mode, not an animation
 
 LEDBlinky looks for its boards once, at start. After a USB drop-out it keeps
 writing to what it found then, so a board that came back can stay frozen on
-its last colours until LEDBlinky restarts. `toolkit restart-button-lights`
+its last colors until LEDBlinky restarts. `toolkit restart-button-lights`
 ends LEDBlinky straight away (its quit, `LEDBlinky.exe 2`, would play a random
 20-30 s animation first), resets the flash speeds and starts `LEDBlinky.exe 1`.
 

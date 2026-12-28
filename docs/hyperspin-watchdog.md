@@ -2,7 +2,7 @@
 
 HyperSpin 1.5 is a 32-bit program, and its built-in Flash player draws every
 screen. Each wheel, theme and video leaves a little memory behind. After hours
-of idle mode, Flash can't get more: the screen turns white with a grey circle
+of idle mode, Flash can't get more: the screen turns white with a gray circle
 and a white "!", and no control gets past it. HyperSpin still counts as
 "responding", so nothing else notices. Only starting HyperSpin again gives the
 memory back. Going in and out of wheels or games doesn't, because HyperSpin
@@ -53,7 +53,7 @@ How it decides when to check and when to restart:
   and checks again at half that time. The checks come closer together as the
   line nears, but never more often than once a minute. Between checks it waits
   on HyperSpin's process and uses no CPU. HyperSpin's first 10 minutes don't
-  count towards the growth. Until it has 20 minutes of growth to go on, it
+  count toward the growth. Until it has 20 minutes of growth to go on, it
   assumes 300 MB an hour.
 - **Restarting.** Past 75% it restarts HyperSpin right after one of HyperSpin's
   own idle spins lands, when nobody is using the controls. Past 85% it doesn't

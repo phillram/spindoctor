@@ -5,7 +5,7 @@ built into it.  Every wheel, theme and video it loads leaves a little memory
 behind, so after hours of idle mode its address space fills up.  A 32-bit
 program gets 2 GB of it on 64-bit Windows, or 4 GB when its EXE is marked
 large-address-aware (``spindoctor toolkit hyperspin-4gb``).  When Flash can't
-get more, it drops the whole screen and shows its out-of-memory icon, a grey
+get more, it drops the whole screen and shows its out-of-memory icon, a gray
 circle with a white "!" on white.  HyperSpin keeps running and Windows still
 calls it responding, but nothing on screen reacts again.  Only starting
 HyperSpin again gives the memory back; going in and out of wheels or games
@@ -76,7 +76,7 @@ MB = 1024 * 1024
 LIMIT_MB = 2048          # a 32-bit program's address space on 64-bit Windows …
 LIMIT_LAA_MB = 4096      # … and with its EXE marked large-address-aware
 #: HyperSpin's first minutes, while Flash loads its first wheel, don't count
-#: towards the growth.
+#: toward the growth.
 WARMUP_MINUTES = 10
 #: Growth needs this much time between two looks before it's believed.
 GROWTH_SPAN_MINUTES = 20
@@ -137,7 +137,7 @@ DEFAULT_SETTINGS_TEXT = (
     ";\r\n"
     "; HyperSpin is a 32-bit program: it can use 2 GB of memory, or 4 GB once\r\n"
     "; spindoctor toolkit hyperspin-4gb --apply has marked HyperSpin.exe. Hours of\r\n"
-    "; idle mode fill that up, and then its screen turns white with a grey \"!\".\r\n"
+    "; idle mode fill that up, and then its screen turns white with a gray \"!\".\r\n"
     "; The watchdog restarts HyperSpin before that, at a quiet moment.\r\n"
     "[HyperSpinWatchdog]\r\n"
     "; 0 switches the watchdog off without touching the Startup Script.\r\n"

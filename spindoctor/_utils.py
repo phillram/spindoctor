@@ -11,7 +11,7 @@ Resist the urge to grow this file into a junk drawer. New helpers
 belong here only when they're (a) shared by two or more modules and
 (b) genuinely generic — disk-usage primitives, byte formatting, etc.
 Domain-specific helpers (manifest path resolution, component
-normalisation) should stay in their owning module even when the
+normalization) should stay in their owning module even when the
 shape looks similar across modules; their semantics diverge.
 """
 from __future__ import annotations

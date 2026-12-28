@@ -213,7 +213,7 @@ class Config:
     # turned back into "auto".
     metadata_source_migrated: bool = True
 
-    # Behaviour
+    # Behavior
     backup_before_modify: bool = True
     # Root folder for all automatic backups. When set, auto-backups (e.g. the
     # .bak written before an in-place XML save) go to a named subfolder here
@@ -275,7 +275,7 @@ class Config:
     # Last picked subset of systems for the Metadata & Media tab's
     # multi-system fetch-meta selector. Restored on next launch.
     gui_meta_subset: list[str] = field(default_factory=list)
-    # Fetch-meta preferences (non-destructive — Apply tick is not here).
+    # Fetch-meta preferences (non-destructive — Apply check is not here).
     gui_meta_auto_best: bool = True
     gui_meta_all_games: bool = False
     gui_meta_no_cache: bool = False
@@ -476,7 +476,7 @@ class Config:
             all_names.extend(lst)
         return all_names
 
-    # ── serialisation ──────────────────────────────────────────────────────────
+    # ── serialization ──────────────────────────────────────────────────────────
 
     def to_dict(self) -> dict:
         return asdict(self)

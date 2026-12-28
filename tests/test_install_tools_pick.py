@@ -272,7 +272,7 @@ def _picks_are_valid(fix):
 
 # ── GUI checklist ────────────────────────────────────────────────────────────
 
-def test_gui_checklist_passes_the_ticked_helpers(monkeypatch):
+def test_gui_checklist_passes_the_checked_helpers(monkeypatch):
     from tests.test_gui import _build_gui_for_test
 
     app, _tk = _build_gui_for_test(monkeypatch)
@@ -283,8 +283,8 @@ def test_gui_checklist_passes_the_ticked_helpers(monkeypatch):
         prompts = []
         monkeypatch.setattr(app, "_flash_validation", prompts.append)
 
-        app._run_install_tools()  # nothing ticked
-        assert ran == [] and "Tick at least one tool" in prompts[-1]
+        app._run_install_tools()  # nothing checked
+        assert ran == [] and "Check at least one tool" in prompts[-1]
 
         app._tools_pick_vars["refresh-all"].set(True)
         app._tools_pick_vars["refresh-favorites"].set(True)
@@ -394,7 +394,7 @@ def test_gui_startup_tools_have_their_own_buttons(monkeypatch):
             ["uninstall-tools", "--tool", "hyperspin-watchdog", "--apply"],
         ]
 
-        # A wheel tool ticked alone is not added to the Startup Script.
+        # A wheel tool checked alone is not added to the Startup Script.
         app._tools_pick_vars["hyperspin-watchdog"].set(False)
         app._tools_pick_vars["refresh-all"].set(True)
         app._run_install_startup_tools()

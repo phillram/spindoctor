@@ -10,7 +10,7 @@ by the cabinet owner.
 
 Theme.xml layout
 ----------------
-  w="1024" h="768" x="512" y="384"  — full-screen, centred on 1024×768 canvas
+  w="1024" h="768" x="512" y="384"  — full-screen, centered on 1024×768 canvas
   forceaspect="both"                — stretch the video to fill the box (the
                                       bundled videos are 16:9, the box's shape
                                       on a 16:9 screen)
@@ -36,7 +36,7 @@ SYSTEMS = [
 # ── Theme.xml ─────────────────────────────────────────────────────────────────
 
 # Copied verbatim from the reference Favorites.zip provided by the cabinet owner.
-# Full-screen (1024×768), centred at (512, 384).  HyperSpin stretches the
+# Full-screen (1024×768), centered at (512, 384).  HyperSpin stretches the
 # 1024×768 canvas to the screen and, with forceaspect="both", the video to fill
 # its box, so the video plays at the screen's shape, not its own.
 THEME_XML = """\

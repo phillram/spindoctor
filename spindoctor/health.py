@@ -4540,7 +4540,7 @@ def _theme_units(value: float) -> str:
 
 def _theme_fitted_box(size: "tuple[float, float, bool]", shape: float, screen: "tuple[int, int]") -> str:
     """``w="..." h="..."``: the largest box inside *size*'s that is *shape*
-    on *screen*.  A box's ``x`` and ``y`` are its centre, so it stays put."""
+    on *screen*.  A box's ``x`` and ``y`` are its center, so it stays put."""
     sx, sy = _theme_scale(screen)
     ratio = shape * sy / sx                     # width / height in canvas units
     w, h = size[0], size[1]
@@ -4705,7 +4705,7 @@ def _main_theme_no_video_node(config: Config, system: str, screen: "tuple[int, i
                 f"{'has' if one else 'have'} one"),
         fix=(f"Add a <video> box to Theme.xml in {theme}, the videos' shape on screen "
              f'(w x {sx:.4g} : h x {sy:.4g} = video width : height{usual}), with forceaspect="both"; '
-             f"x and y are the box's centre on the {_THEME_CANVAS[0]}x{_THEME_CANVAS[1]} canvas. "
+             f"x and y are the box's center on the {_THEME_CANVAS[0]}x{_THEME_CANVAS[1]} canvas. "
              "Or use a theme made for this system"),
     )
 
@@ -5943,7 +5943,7 @@ def check_dosbox_game_configs(config: Config) -> Check:
 # With a bezel image, RocketLauncher's BezelStart() sets Fullscreen := false, so
 # the emulator runs in a window.  A module that calls BezelStart("fixResMode")
 # (for emulators that can't take a window size from outside) gets no resize:
-# RocketLauncher centres the window at the size the emulator gave it and scales
+# RocketLauncher centers the window at the size the emulator gave it and scales
 # the bezel image down until its screen area fits around that window.  So the
 # game is only as big as the emulator's own window.
 
@@ -6052,7 +6052,7 @@ def check_bezel_window(config: Config) -> Check:
 
     With a bezel image, RocketLauncher's ``BezelStart()`` turns the module's
     ``Fullscreen`` off, so the emulator runs in a window.  A module that calls
-    ``BezelStart("fixResMode")`` gets no resize: RocketLauncher centres the
+    ``BezelStart("fixResMode")`` gets no resize: RocketLauncher centers the
     window at the size the emulator gave it and shrinks the bezel image until
     its screen area fits around it.  Bezels are on for a game when
     ``Bezel_Enabled`` under ``[Bezel]`` in ``Settings\\<System>\\RocketLauncher.ini``
@@ -6166,7 +6166,7 @@ def check_bezel_window(config: Config) -> Check:
                     name=f"{wheel} ({emulator})", status=Status.WARN,
                     detail=(f"bezels are on for {count}{where}, which {start} with {emulator}, and {fixed_size}: "
                             f"with a bezel RocketLauncher keeps it in a window ({module.name} uses fixResMode), "
-                            "centres that window at its own size and shrinks the bezel around it, so the game "
+                            "centers that window at its own size and shrinks the bezel around it, so the game "
                             "plays in a small window in the middle of the screen"),
                     fix=(f"To fill the screen, {off}: the ZiNc module then sets FullScreen = 1 in ZiNc's "
                          "renderer.cfg itself. To keep the bezel, start these games with MAME, which RocketLauncher "
@@ -6179,7 +6179,7 @@ def check_bezel_window(config: Config) -> Check:
             parent.children.append(Check(
                 name=f"{wheel} ({emulator})", status=Status.INFO,
                 detail=(f"bezels are on for {count}{where}, which {start} with {emulator}: {module.name} uses "
-                        "fixResMode, so RocketLauncher doesn't resize the emulator's window; it centres it at "
+                        "fixResMode, so RocketLauncher doesn't resize the emulator's window; it centers it at "
                         "its own size and shrinks the bezel to fit around it. The game is as big as "
                         f"{emulator}'s own window"),
                 fix=f"Set {emulator}'s own window size to {target}, or {off}",
@@ -8534,9 +8534,9 @@ def _vectrex_artwork(look: _RomLookup, emu_dir: Path) -> "tuple[list[Check], str
 
 
 def check_vectrex_overlays(config: Config) -> Check:
-    """Vectrex games that start without their colour overlay, or with another game's.
+    """Vectrex games that start without their color overlay, or with another game's.
 
-    A Vectrex draws white vectors; each game came with a coloured plastic
+    A Vectrex draws white vectors; each game came with a colored plastic
     overlay.  RocketLauncher's MESS module starts a Vectrex game with
     ``-view "<romName>"`` when ``<emulator folder>\\artwork\\Vectrex\\<romName>.png``
     exists, else ``-view standard`` (plain white).  MESS reads the views from
