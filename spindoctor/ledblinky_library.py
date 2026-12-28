@@ -41,6 +41,7 @@ from ._text import read_windows_text, read_windows_text_with_encoding, write_win
 from .ledblinky import (
     COLORS_INI_NAME,
     CONTROLS_INI_NAME,
+    ledblinky_file,
     _backup,
     _config_backup_dir,
     _split_ini_by_sections,
@@ -238,7 +239,7 @@ def find_community_controls(ledblinky_dir: Path, config: Optional[Config] = None
     Controls.ini. Only a file that looks like controls.dat data counts.
     """
     try:
-        found = list(reversed(find_sidecars(Path(ledblinky_dir) / CONTROLS_INI_NAME, config)))
+        found = list(reversed(find_sidecars(ledblinky_file(ledblinky_dir, CONTROLS_INI_NAME), config)))
     except OSError:
         return None
     for path in found:
@@ -262,8 +263,8 @@ class Library:
 
     def __init__(self, folder: Optional[Path] = None):
         self.folder = Path(folder) if folder is not None else LIBRARY_DIR
-        self.controls_path = self.folder / CONTROLS_INI_NAME
-        self.colors_path = self.folder / COLORS_INI_NAME
+        self.controls_path = ledblinky_file(self.folder, CONTROLS_INI_NAME)
+        self.colors_path = ledblinky_file(self.folder, COLORS_INI_NAME)
         self.community_path = self.folder / LIBRARY_COMMUNITY_NAME
         self._controls: Optional[RawIni] = None
         self._colors: Optional[RawIni] = None
@@ -511,14 +512,16 @@ def _genre_databases(folder: Path) -> list[Path]:
     return out
 
 
-def listxml_cache_fresh(config: Config) -> bool:
-    """Whether a ``-listxml`` cache newer than the MAME binary exists."""
-    if not config.mame_executable:
+def listxml_cache_fresh(config: Config, program: Optional[str] = None) -> bool:
+    """Whether a ``-listxml`` cache newer than *program* (default
+    ``mame_executable``) exists."""
+    program = program if program is not None else config.mame_executable
+    if not program:
         return False
     from .ledblinky import _resolved_mame_path, listxml_cache_path
 
-    cache = listxml_cache_path(config.mame_executable)
-    mame = Path(_resolved_mame_path(config.mame_executable))
+    cache = listxml_cache_path(program)
+    mame = Path(_resolved_mame_path(program))
     try:
         return cache.exists() and (not mame.exists() or cache.stat().st_mtime >= mame.stat().st_mtime)
     except OSError:
@@ -526,12 +529,17 @@ def listxml_cache_fresh(config: Config) -> bool:
 
 
 def listxml_if_cached(config: Config) -> dict:
-    """MAME's ``-listxml`` data from the cache, or ``{}``; never runs MAME."""
-    if not listxml_cache_fresh(config):
-        return {}
-    from .ledblinky import load_listxml_for_system
+    """MAME's ``-listxml`` data for every wheel's MAME build that has a fresh
+    cache, merged as :func:`spindoctor.ledblinky.load_listxml_all` does, or
+    ``{}``; never runs MAME."""
+    from .ledblinky import load_listxml_for_program, mame_programs
 
-    return load_listxml_for_system(config, "MAME")
+    merged: dict = {}
+    for program in mame_programs(config):
+        if listxml_cache_fresh(config, program):
+            for name, info in load_listxml_for_program(config, program).items():
+                merged.setdefault(name, info)
+    return merged
 
 
 @dataclass
@@ -546,8 +554,8 @@ class UnusedEntries:
 def load_live_inis(config: Config) -> tuple[RawIni, RawIni]:
     """Read the live Controls.ini and Colors.ini once for one operation."""
     base = Path(config.ledblinky_dir) if config.ledblinky_dir else None
-    return (RawIni.load(base / CONTROLS_INI_NAME if base else None),
-            RawIni.load(base / COLORS_INI_NAME if base else None))
+    return (RawIni.load(ledblinky_file(base, CONTROLS_INI_NAME) if base else None),
+            RawIni.load(ledblinky_file(base, COLORS_INI_NAME) if base else None))
 
 
 def unused_entries(config: Config, scope: WheelScope,
@@ -677,9 +685,9 @@ def prune_entries(
     lb_dir = Path(config.ledblinky_dir)
     db_warnings = _validate_prune_databases(config)
     if scope is None:
-        from .ledblinky import load_listxml_for_system
+        from .ledblinky import load_listxml_all
 
-        listxml = load_listxml_for_system(config, "MAME")
+        listxml = load_listxml_all(config)
         if config.mame_executable and not listxml:
             raise ValueError("Cannot safely prune: MAME parent data is unavailable. Check mame_executable.")
         scope = wheel_scope(config, listxml=listxml)
@@ -691,8 +699,8 @@ def prune_entries(
     lib = library if library is not None else Library()
     result = PruneResult(dry_run=dry_run, databases=scope.databases, library_dir=lib.folder)
     result.warnings.extend(db_warnings)
-    result.controls_path = lb_dir / CONTROLS_INI_NAME
-    result.colors_path = lb_dir / COLORS_INI_NAME
+    result.controls_path = ledblinky_file(lb_dir, CONTROLS_INI_NAME)
+    result.colors_path = ledblinky_file(lb_dir, COLORS_INI_NAME)
     keep = scope.keep()
 
     plans = []

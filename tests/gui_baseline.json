@@ -759,7 +759,7 @@
     "commands": [
      {
       "exit": 2,
-      "run": "spindoctor doctor"
+      "run": "spindoctor doctor --apply"
      }
     ],
     "outcome": "command"

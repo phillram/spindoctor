@@ -17,10 +17,11 @@ import os
 import queue
 import re
 import shutil
+import sys
 import tempfile
 import threading
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Dict, List, Optional, Tuple
 
 from .cabinet import _png
@@ -193,6 +194,8 @@ def materialize(dest: Path) -> RealCabinet:
     (x / "record keys.txt").write_text("5\n1\n", encoding="utf-8")
     for sub in ("Output", "Backups", "Staging", "Temp"):
         (dest / sub).mkdir(exist_ok=True)
+    for folder in ("output", "audits", "backups"):  # where the cabinet's config puts them
+        (cab.edrive / "spindoctor" / folder).mkdir(parents=True, exist_ok=True)
     return cab
 
 
@@ -205,7 +208,98 @@ def write_config(cab: RealCabinet) -> None:
     """The cabinet's SpinDoctor config, pointed at *cab* (HOME must be re-homed)."""
     from spindoctor.config import save_config
 
-    save_config(config_for(cab))
+    config = config_for(cab)
+    save_config(config)
+    seed_home(config)
+
+
+_LISTXML_NOTE = ".listxml-programs.json"
+
+
+def _listxml_note(home: Path) -> Path:
+    """Beside the home folder (never inside it, where SpinDoctor would see it):
+    which program each cached -listxml belongs to, relative to the cabinet."""
+    return home.parent / (home.name + _LISTXML_NOTE)
+
+
+def seed_home(config) -> None:
+    """The cabinet's favorites, and each wheel's MAME build's -listxml as
+    SpinDoctor caches it after one run.
+
+    SpinDoctor never gets to run MAME here (stand-in programs), so without the
+    caches every MAME check would see no game data, which the cabinet never
+    does. Each MAME-family program a wheel runs on (``mame_programs``) gets
+    the dump the export made for it; copies of one build share one file
+    (hard links), as a 200 MB dump per emulator folder would fill the disk.
+    """
+    from spindoctor import config as config_mod
+    from spindoctor.ledblinky import listxml_cache_path, mame_programs
+
+    src = checkout()
+    home = Path(config_mod.CONFIG_DIR)
+    home.mkdir(parents=True, exist_ok=True)
+    fav = src / "home" / "favorites.json"
+    if fav.is_file():
+        shutil.copy2(fav, home / "favorites.json")
+    versions = src / "mame" / "mame-versions.json"
+    if not config.hyperspin_dir or not versions.is_file():
+        return
+    arcade = Path(config.hyperspin_dir)
+    owner = {}  # the cabinet's program path (normcase) -> its dump
+    for entry in json.loads(versions.read_text(encoding="utf-8")):
+        for program in entry.get("used_by", []):
+            rel = PureWindowsPath(program).relative_to("D:\\Arcade") if program.lower().startswith("d:\\arcade\\") else None
+            if rel is not None:
+                owner[os.path.normcase(str(arcade.joinpath(*rel.parts)))] = src / "mame" / (entry["file"] + ".xz")
+    cache_dir = home / "mame_listxml_cache"
+    written = {}  # dump -> first cache file made from it
+    note = {}
+    for program in mame_programs(config):
+        dump = owner.get(os.path.normcase(os.path.normpath(program)))
+        if dump is None or not dump.is_file():
+            continue
+        target = cache_dir / listxml_cache_path(program).name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if dump in written:
+            os.link(written[dump], target)
+        else:
+            import lzma
+
+            with lzma.open(dump, "rb") as fh_in, open(target, "wb") as fh_out:
+                shutil.copyfileobj(fh_in, fh_out, 1 << 20)
+            written[dump] = target
+        note[target.name] = os.path.relpath(program, arcade.parent).replace("\\", "/")
+    _listxml_note(home.parent).write_text(json.dumps(note, indent=1), encoding="utf-8")
+
+
+def rename_listxml_cache(home: Path, template_home: Path, root: Path) -> None:
+    """After a copy moves the cabinet to *root*, give each cached -listxml the
+    name SpinDoctor looks for: the name follows the MAME program's full path."""
+    from spindoctor.ledblinky import listxml_cache_path
+
+    note = _listxml_note(template_home)
+    cache = home / ".spindoctor" / "mame_listxml_cache"
+    if not note.is_file() or not cache.is_dir():
+        return
+    for old_name, rel in json.loads(note.read_text(encoding="utf-8")).items():
+        old = cache / old_name
+        want = cache / listxml_cache_path(str(root / rel)).name
+        if old.is_file() and old != want:
+            stamp = old.stat()
+            old.rename(want)
+            os.utime(want, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+
+
+def _copy_or_link(src: str, dst: str) -> str:
+    """``copytree`` copy function: cached -listxml dumps (hundreds of MB, only
+    ever replaced whole, never edited) are hard-linked; the rest is copied."""
+    if os.path.basename(os.path.dirname(src)) == "mame_listxml_cache":
+        try:
+            os.link(src, dst)
+            return dst
+        except OSError:
+            pass
+    return shutil.copy2(src, dst)
 
 
 def config_for(cab: RealCabinet):
@@ -221,13 +315,17 @@ def config_for(cab: RealCabinet):
         if isinstance(value, str):
             value = value.replace("<ARCADE>", str(cab.hyperspin)).replace("<E>", str(cab.edrive))
         values[key] = value
-    values.update(
-        output_dir=str(cab.root / "Output"), backup_dir=str(cab.root / "Backups"),
-        auto_audit_export_dir=str(cab.root / "Output" / "Audits"), atomic_tmp_dir=str(cab.root / "Temp"),
-        intro_randomizer_dir=str(cab.extras / "Intros"),
-        screenscraper_devid="", screenscraper_devpassword="",
-    )
-    return Config(**values)
+    # The cabinet's own config keeps output, backups and the atomic-write folder on
+    # E:, so writes to D: cross drives as they do there. Older checkouts had no
+    # such folders in their config: those get folders beside the copy.
+    fallback = dict(output_dir=str(cab.root / "Output"), backup_dir=str(cab.root / "Backups"),
+                    auto_audit_export_dir=str(cab.root / "Output" / "Audits"),
+                    atomic_tmp_dir=str(cab.root / "Temp"), intro_randomizer_dir=str(cab.extras / "Intros"))
+    for key, value in fallback.items():
+        values.setdefault(key, value)
+    values.update(screenscraper_devid="", screenscraper_devpassword="")
+    known = set(Config.__dataclass_fields__)
+    return Config(**{k: v for k, v in values.items() if k in known})
 
 
 # ── what a command changed ───────────────────────────────────────────────────
@@ -238,7 +336,9 @@ Snapshot = Dict[str, Optional[Tuple[int, int]]]
 def snapshot(root: Path) -> Snapshot:
     """``{relative path: (size, mtime_ns) or None for folders}`` for everything under *root*."""
     out: Snapshot = {}
-    stack = [root]
+    base = os.path.join(str(root), "")
+    cut = len(base)  # entry paths start with *base*: slicing beats os.path.relpath 2:1 here
+    stack = [base]
     while stack:
         folder = stack.pop()
         try:
@@ -246,14 +346,59 @@ def snapshot(root: Path) -> Snapshot:
         except OSError:
             continue
         for entry in entries:
-            rel = os.path.relpath(entry.path, root).replace("\\", "/")
+            rel = entry.path[cut:].replace("\\", "/")
             if entry.is_dir(follow_symlinks=False):
                 out[rel] = None
-                stack.append(Path(entry.path))
+                stack.append(entry.path)
             else:
                 st = entry.stat(follow_symlinks=False)
                 out[rel] = (st.st_size, st.st_mtime_ns)
     return out
+
+
+def _refresh(snap: Snapshot, root: Path, rels: List[str]) -> None:
+    """Update *snap* for *rels* (and anything under them) after they were restored."""
+    folders = [rel for rel in rels if snap.get(rel, 0) is None or (root / rel).is_dir()]
+    if len(folders) > 50:  # cheaper to read everything once than to sweep per folder
+        snap.clear()
+        snap.update(snapshot(root))
+        return
+    listings: Dict[Path, set] = {}
+
+    def spelled(path: Path) -> bool:
+        """*path* exists under that very name (Windows also answers for other cases)."""
+        if path.parent not in listings:
+            try:
+                listings[path.parent] = set(os.listdir(path.parent))
+            except OSError:
+                listings[path.parent] = set()
+        return path.name in listings[path.parent]
+
+    for rel in rels:
+        path = root / rel
+        snap.pop(rel, None)
+        if rel in folders:
+            for key in [k for k in snap if k.startswith(rel + "/")]:
+                del snap[key]
+        if not spelled(path):
+            continue
+        if path.is_dir() and not path.is_symlink():
+            snap[rel] = None
+            for k, v in snapshot(path).items():
+                snap[rel + "/" + k] = v
+        elif path.exists():
+            st = path.stat()
+            snap[rel] = (st.st_size, st.st_mtime_ns)
+
+
+def _inside(rel: str, folders: set) -> bool:
+    """Some parent folder of *rel* is in *folders*."""
+    parent = rel.rpartition("/")[0]
+    while parent:
+        if parent in folders:
+            return True
+        parent = parent.rpartition("/")[0]
+    return False
 
 
 def changes_between(before: Snapshot, after: Snapshot) -> List[Tuple[str, str]]:
@@ -316,7 +461,8 @@ class RevertingSandbox(Sandbox):
         root = work / self.template_root.name
         home = work / "home"
         shutil.copytree(self.template_root, root)
-        shutil.copytree(self.template_home, home, ignore=shutil.ignore_patterns(self.template_root.name))
+        shutil.copytree(self.template_home, home, ignore=shutil.ignore_patterns(self.template_root.name),
+                        copy_function=_copy_or_link)
         listing = _relocated_list(self.template_root)
         if listing.is_file():
             paths = [root / r for r in listing.read_text(encoding="utf-8").splitlines() if r.strip()]
@@ -330,8 +476,36 @@ class RevertingSandbox(Sandbox):
         for path in paths + list(home.rglob("*.json")):
             if path.is_file():
                 self._relocate_one(path, slot)
+        rename_listxml_cache(home, self.template_home, root)
         slot["snap"] = {area: snapshot(slot[area]) for area in self._areas(slot)}
+        from . import change_watch
+
+        slot["watch"] = {area: change_watch.start(str(slot[area])) for area in self._areas(slot)}
+        for watcher in slot["watch"].values():
+            if watcher is not None:
+                watcher.settle()
         return slot
+
+    def _found(self, slot: dict, area: str) -> List[Tuple[str, str]]:
+        """What the last command changed in *area*: from Windows' change notices
+        when there were no lost ones, else by scanning the whole copy."""
+        from . import change_watch
+
+        live, before = slot[area], slot["snap"][area]
+        watcher = slot.get("watch", {}).get(area)
+        if watcher is None:
+            return changes_between(before, snapshot(live))
+        names, lost = watcher.settle()
+        if lost:
+            return changes_between(before, snapshot(live))
+        found = change_watch.changes_at(before, str(live), names)
+        if os.environ.get("SPINDOCTOR_HARNESS_CHECK_WATCH") == "1":
+            scanned = changes_between(before, snapshot(live))
+            if scanned != found:
+                sys.stderr.write("[harness] change notices missed {} / added {} in {}\n".format(
+                    sorted(set(scanned) - set(found))[:5], sorted(set(found) - set(scanned))[:5], area))
+                return scanned
+        return found
 
     @staticmethod
     def _areas(slot: dict) -> List[str]:
@@ -412,20 +586,42 @@ class RevertingSandbox(Sandbox):
             live.mkdir(parents=True, exist_ok=True)
             return
         live.parent.mkdir(parents=True, exist_ok=True)
-        if live.is_dir():
+        if live.is_dir() and not live.is_symlink():
             shutil.rmtree(live)
+        elif live.exists() or live.is_symlink():
+            # A synthetic wheel's media can be a hardlink to a system's file:
+            # copying into it would rewrite that file too, unseen until a later
+            # command in this copy got the blame. Put the original back as a new file.
+            live.unlink()
         shutil.copy2(pristine, live)
         self._relocate_one(live, slot)
 
+    def _restore_folder(self, slot: dict, area: str, rel: str) -> None:
+        """Copy a removed folder back from the template in one go, pointing its
+        text files at this copy as when the copy was made."""
+        live = slot[area] / rel
+        if live.is_dir() and not live.is_symlink():
+            shutil.rmtree(live, ignore_errors=True)
+        live.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(self._template(area) / rel, live, symlinks=True)
+        for folder, _dirs, files in os.walk(live):
+            for name in files:
+                if os.path.splitext(name)[1].lower() in TEXT_EXT:
+                    self._relocate_one(Path(folder) / name, slot)
+
     def _damage(self, area: str, live: Path, kind: str, rel: str) -> List[str]:
         """What a command broke in a file it wrote (``file_checks``), judged against the template."""
+        if kind == "deleted":
+            return []
+        in_cabinet = area == "e" or (area == "root" and rel.startswith(("Arcade/", "E/")))
+        # SpinDoctor's own folder on E: (the cabinet config's backups, output, audits).
+        own = (area == "e" and rel.startswith("spindoctor/")) or (area == "root" and rel.startswith("E/spindoctor/"))
+        if kind == "added" and (own or not in_cabinet):
+            return []  # a copy (backup, migration, report) of whatever the source held
         path = live / rel
-        if kind == "deleted" or not path.is_file():
+        if not path.is_file():
             return []
         pristine = self._template(area) / rel
-        in_cabinet = area == "e" or (area == "root" and rel.startswith(("Arcade/", "E/")))
-        if kind == "added" and not in_cabinet:
-            return []  # a copy (backup, migration, report) of whatever the source held
         before = pristine.read_bytes() if kind == "modified" and pristine.is_file() else None
         try:
             return damage(path.name, before, path.read_bytes())
@@ -446,16 +642,40 @@ class RevertingSandbox(Sandbox):
             for area in self._areas(slot):
                 prefix = prefixes[area]
                 live = slot[area]
-                found = changes_between(slot["snap"][area], snapshot(live))
+                found = self._found(slot, area)
                 # Same bytes, new date: an undo that put a file back, or a save that changed nothing.
                 changes += [("rewritten" if kind == "modified" and self._same_as_template(slot, area, rel)
                              else kind, prefix + rel) for kind, rel in found]
                 damaged += ["{}: {}".format(prefix + rel, problem)
                             for kind, rel in found for problem in self._damage(area, live, kind, rel)]
+                # A new folder goes whole (a backup is ~500,000 files): nothing in it
+                # is removed or re-read on its own.
+                new_folders = {rel for kind, rel in found if kind == "added" and (live / rel).is_dir()
+                               and not (live / rel).is_symlink()}
+                # A removed folder (migrate moves whole wheels) comes back whole the same way.
+                template = self._template(area)
+                gone = {rel for kind, rel in found if kind == "deleted" and slot["snap"][area].get(rel, 0) is None
+                        and (template / rel).is_dir()}
+                gone = {rel for rel in gone if not _inside(rel, gone)}
+                todo = [(kind, rel) for kind, rel in found
+                        if not _inside(rel, new_folders) and not _inside(rel, gone) and rel not in gone]
+                # Additions go first: a case-only rename (Controls.ini replaced as
+                # controls.ini) is one file on Windows, so putting the old name
+                # back and then removing the "added" one would delete it.
                 # Deepest first, so added folders go after their files.
-                for kind, rel in sorted(found, key=lambda c: -c[1].count("/")):
-                    self._restore(slot, area, kind, rel)
-                slot["snap"][area] = snapshot(live)
+                for kind, rel in sorted(todo, key=lambda c: (c[0] != "added", -c[1].count("/"))):
+                    if kind == "added":
+                        self._restore(slot, area, kind, rel)
+                for rel in sorted(gone):
+                    self._restore_folder(slot, area, rel)
+                for kind, rel in sorted(todo, key=lambda c: -c[1].count("/")):
+                    if kind != "added":
+                        self._restore(slot, area, kind, rel)
+                # Only what was put back changed: re-read those, not the whole cabinet.
+                _refresh(slot["snap"][area], live, [rel for _kind, rel in todo] + sorted(gone))
+                watcher = slot.get("watch", {}).get(area)
+                if watcher is not None:
+                    watcher.settle()  # the notices of putting it back
             run.changes = changes
             run.damaged = damaged
             # How to read this run's paths as template paths (lines, output).
@@ -468,6 +688,10 @@ class RevertingSandbox(Sandbox):
         return super().run_many(commands, workers=workers or self.workers)
 
     def cleanup(self):
+        while not self._slots.empty():
+            for watcher in self._slots.get_nowait().get("watch", {}).values():
+                if watcher is not None:
+                    watcher.close()
         super().cleanup()
         if self.e_base is not None:
             shutil.rmtree(self.e_base, ignore_errors=True)

@@ -166,7 +166,9 @@ def test_newer_mame_binary_invalidates_cache_and_memo(mame):
 
 
 def test_different_mame_binaries_get_different_cache_files(mame, tmp_path):
-    gun_exe = _make_exe(tmp_path / "Emulators" / "MAME (gun)" / "mame.exe")
+    # A different build: copies with the same name, size and date share one parse,
+    # and two files written in one clock tick would look like copies.
+    gun_exe = _make_exe(tmp_path / "Emulators" / "MAME (gun)" / "mame.exe", age_s=7200)
     gun_cfg = Config(roms_dir=mame.cfg.roms_dir, hyperspin_dir=mame.cfg.hyperspin_dir,
                      mame_executable=str(gun_exe))
     main_path = ledblinky.listxml_cache_path(str(mame.exe))
@@ -212,6 +214,21 @@ def test_audit_of_several_mame_systems_runs_listxml_once(mame):
         assert [e.has_mame_input for e in result.entries] == [True]
     assert len(mame.calls) == 1
     assert len(_files(mame.cache_dir)) == 1
+
+
+def test_audit_gives_a_game_started_under_another_name_that_roms_controls(mame, tmp_path):
+    """The MAME module starts pacmanxbox as pacman (MameRomName)."""
+    rl = tmp_path / "RocketLauncher"
+    (rl / "Modules" / "MAME").mkdir(parents=True)
+    (rl / "Modules" / "MAME" / "MAME.ini").write_text(
+        "[PacmanXbox]\nMameRomName=pacman\n", encoding="utf-8")
+    mame.cfg.rocketlauncher_dir = str(rl)
+    (mame.cfg.databases_dir / "MAME").mkdir(parents=True)
+    (mame.cfg.databases_dir / "MAME" / "MAME.xml").write_text(
+        '<menu><game name="PacmanXbox"/><game name="nosuchgame"/></menu>', encoding="utf-8")
+    os.makedirs(os.path.join(mame.cfg.roms_dir, "MAME"))
+    result = audit_system("MAME", mame.cfg, check_media_flag=False, fuzzy=False)
+    assert {e.rom_name: e.has_mame_input for e in result.entries} == {"PacmanXbox": True, "nosuchgame": None}
 
 
 def _led_cabinet(mame):

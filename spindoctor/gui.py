@@ -815,12 +815,11 @@ _CLEANUP_CATEGORIES: tuple[tuple[str, str, bool], ...] = (
 #   lightgun configure
 #
 # Commands intentionally kept even though they technically have --apply:
-#   doctor          — The GUI only ever calls `doctor` (no --apply).  Running
-#                     it is a health diagnostic, not a preview of writes.
-#                     Showing "DRY RUN" for a health check actively misleads
-#                     the user.  doctor --apply is available via Custom Command
-#                     for those who need it; the Logs tab will show "N/A" in
-#                     that case (acceptable — power users know they wrote).
+#   doctor          — Without --apply it is a health diagnostic, not a
+#                     preview of writes: showing "DRY RUN" for a health check
+#                     actively misleads the user.  Run health check adds
+#                     --apply when Apply changes is on, so doctor makes its
+#                     safe fixes (missing Rom_Extension types, wheel wiring, …).
 #   lightgun detect — Same reasoning: detect scans for hardware, it isn't
 #                     a preview of config writes.
 #   mainmenu show   — No-arg form (the only form the GUI generates) is
@@ -6062,7 +6061,9 @@ class _SpinDoctorGUI:
             command=self._run_preflight,
         ).pack(side="left")
         self.ttk.Button(health_row, text="Run health check",
-                        command=lambda: self._run_cli("spindoctor", ["doctor"])
+                        command=lambda: self._run_cli(
+                            "spindoctor",
+                            ["doctor"] + (["--apply"] if self._global_apply_var.get() else []))
                         ).pack(side="left", padx=6)
         self.ttk.Button(health_row, text="Check installed tools",
                         command=lambda: self._run_cli("spindoctor", ["tools-audit"])
@@ -10506,8 +10507,8 @@ class _SpinDoctorGUI:
             if not self.messagebox.askyesno(
                 "Confirm archive",
                 f"Archive {sum(len(g.retire) for g in filtered)} ROM "
-                f"file(s) across {len(filtered)} title(s) under "
-                f"<roms_dir>/{system}/_retired/?\n\n"
+                f"file(s) across {len(filtered)} title(s) into a _retired "
+                "folder beside each file?\n\n"
                 "Reversible: open the History tab → Browse manifests / undo "
                 "and pick the run you want to reverse.",
             ):

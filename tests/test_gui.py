@@ -5458,9 +5458,17 @@ def test_sidebar_scrolls_to_keyboard_focus_at_different_scales(monkeypatch, scal
         app.root.geometry("960x540")
         app.root.update()
         canvas = app._nav_canvas
+        if not canvas.winfo_ismapped():
+            # This platform's fonts make the page too big for the window, and
+            # pack leaves the sidebar out (Windows at 2.0).
+            pytest.skip("the sidebar doesn't fit a 960x540 window at this scale here")
         canvas.yview_moveto(0)
         button = app._nav_buttons["Console"]
-        button.focus_force()
+        # The FocusIn Tk sends when the button takes the keyboard focus, without
+        # asking the window manager: Windows won't hand a test window the focus
+        # while another program has it, and focus_force crashed Tk under Xvfb.
+        monkeypatch.setattr(button, "focus_get", lambda: button)
+        button.event_generate("<FocusIn>")
         app.root.update()
         assert canvas.winfo_height() > button.winfo_height()
         assert button.winfo_rooty() >= canvas.winfo_rooty()

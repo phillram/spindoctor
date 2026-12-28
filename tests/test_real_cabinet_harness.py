@@ -1,4 +1,6 @@
 """The real-cabinet baseline must come out the same on every machine and run."""
+import pytest
+
 from tests.harness.baseline import _summarise_changes
 from tests.harness.real_cabinet import normalise_change
 
@@ -110,3 +112,187 @@ def test_cabinet_paths_point_at_an_e_drive_elsewhere(tmp_path):
     out = _relocate_text(text, tmp_path / "Cabinet", tmp_path / "other" / "E")
     assert "Rom_Path={}\\Games\\NES".format(tmp_path / "other" / "E") in out
     assert "Path={}\\Emulators\\x.exe".format(tmp_path / "Cabinet" / "Arcade") in out
+
+
+# ── keeping the per-worker cabinet copy's snapshot current ──────────────────
+
+from tests.harness.real_cabinet import _refresh, rename_listxml_cache, snapshot  # noqa: E402
+
+
+def test_refreshing_restored_paths_matches_a_full_rescan(tmp_path):
+    (tmp_path / "Media" / "MAME").mkdir(parents=True)
+    (tmp_path / "Media" / "MAME" / "a.png").write_bytes(b"")
+    (tmp_path / "Settings.ini").write_text("x=1\n")
+    snap = snapshot(tmp_path)
+    # a command added a folder and a file, changed one file and deleted another; then
+    # the sandbox put everything back except the changed file's new date
+    (tmp_path / "New" / "Deep").mkdir(parents=True)
+    (tmp_path / "Settings.ini").write_text("x=22\n")
+    (tmp_path / "Media" / "MAME" / "a.png").unlink()
+    (tmp_path / "Media" / "MAME" / "a.png").write_bytes(b"")
+    import shutil
+    shutil.rmtree(tmp_path / "New")
+    _refresh(snap, tmp_path, ["New", "New/Deep", "Settings.ini", "Media/MAME/a.png"])
+    assert snap == snapshot(tmp_path)
+
+
+def test_a_case_only_rename_put_back_leaves_one_name_in_the_snapshot(tmp_path):
+    """A command replaced Controls.ini as controls.ini; the sandbox put the
+    original back. On Windows both names answer, but only one file is there."""
+    import os
+    (tmp_path / "Controls.ini").write_text("[pacman]\n")
+    snap = snapshot(tmp_path)
+    os.replace(tmp_path / "Controls.ini", tmp_path / "tmp")
+    os.replace(tmp_path / "tmp", tmp_path / "controls.ini")
+    snap.update(snapshot(tmp_path))
+    # restore: remove the added name first, then copy the original back
+    (tmp_path / "controls.ini").unlink()
+    (tmp_path / "Controls.ini").write_text("[pacman]\n")
+    _refresh(snap, tmp_path, ["controls.ini", "Controls.ini"])
+    assert snap == snapshot(tmp_path) and list(snap) == ["Controls.ini"]
+
+
+def test_a_restored_folder_brings_back_its_contents_in_the_snapshot(tmp_path):
+    (tmp_path / "Gone").mkdir()
+    (tmp_path / "Gone" / "f.txt").write_text("1")
+    snap = snapshot(tmp_path)
+    _refresh(snap, tmp_path, ["Gone"])
+    assert snap == snapshot(tmp_path)
+
+
+def test_each_cached_listxml_follows_the_cabinet_copy(tmp_path):
+    import json
+    import os
+
+    from spindoctor.ledblinky import listxml_cache_path
+    from tests.harness.real_cabinet import _listxml_note
+
+    template_home = tmp_path / "template-home"
+    template_home.mkdir()
+    _listxml_note(template_home).write_text(json.dumps({
+        "mame64-00000000.xml": "Arcade/Emulators/MAME/mame64.exe",
+        "hbmame64-11111111.xml": "Arcade/Emulators/HBMAME/hbmame64.exe"}))
+    home = tmp_path / "slot01" / "home"
+    cache = home / ".spindoctor" / "mame_listxml_cache"
+    cache.mkdir(parents=True)
+    for name in ("mame64-00000000.xml", "hbmame64-11111111.xml"):
+        (cache / name).write_text("<mame/>")
+        os.utime(cache / name, (1_000_000, 2_000_000))
+    root = tmp_path / "slot01" / "Cabinet"
+    rename_listxml_cache(home, template_home, root)
+    want = {listxml_cache_path(str(root / "Arcade/Emulators/MAME/mame64.exe")).name,
+            listxml_cache_path(str(root / "Arcade/Emulators/HBMAME/hbmame64.exe")).name}
+    assert {p.name for p in cache.iterdir()} == want
+    assert all(p.stat().st_mtime == 2_000_000 for p in cache.iterdir())  # still newer than MAME
+
+
+def test_files_spindoctor_adds_to_its_own_e_folder_are_copies_not_damage(tmp_path):
+    """The cabinet's config keeps backups on E:\\spindoctor: a backup of an XML
+    that never parsed (LEDBlinky's own MinimizedMame.xml) is a faithful copy."""
+    from types import SimpleNamespace
+
+    from tests.harness.real_cabinet import RevertingSandbox
+    broken = b"<?xml version='1.0'?><a/>\r\n<b/>"
+    for area, rel in (("e", "spindoctor/backups/b1/LEDBlinky/x.xml"), ("root", "E/spindoctor/backups/x.xml"),
+                      ("e", "Games/MAME/new.xml"), ("root", "Arcade/Databases/MAME/new.xml")):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_bytes(broken)
+        fake = SimpleNamespace(_template=lambda _area: tmp_path / "template")
+        found = RevertingSandbox._damage(fake, area, tmp_path, "added", rel)
+        assert found == ([] if "spindoctor/" in rel else ["new XML does not parse"]), rel
+
+
+@pytest.mark.parametrize("public", [True, False])
+def test_failures_keep_cabinet_details_out_of_public_logs(monkeypatch, public):
+    from tests import test_real_cabinet as real
+
+    monkeypatch.setattr(real, "_PUBLIC_LOG", public)
+    problems = ["CHANGED preset ledblinky prune --apply\n   now: [\"deleted Arcade/Databases/MAME/MAME.xml\"]"]
+    with pytest.raises(pytest.fail.Exception) as failed:
+        real._fail("Buttons or presets now do something different:", problems,
+                   ["CHANGED preset ledblinky prune --apply"])
+    text = str(failed.value)
+    assert "ledblinky prune --apply" in text
+    assert ("Arcade/Databases" in text) is not public
+    real._fail("nothing", [], [])  # no problems: no failure
+
+
+def test_putting_back_a_hardlinked_file_leaves_its_other_name_alone(tmp_path):
+    """fav rebuild hardlinks a system's theme into Favorites. Putting the
+    Favorites theme back must not rewrite the system's theme through the link."""
+    import os
+    from types import SimpleNamespace
+
+    from tests.harness.real_cabinet import RevertingSandbox
+    template, live = tmp_path / "template", tmp_path / "live"
+    for root, fav in ((template, b"favorites theme"), (live, None)):
+        (root / "Doom").mkdir(parents=True)
+        (root / "Favorites").mkdir()
+        (root / "Doom" / "default.zip").write_bytes(b"doom theme")
+        if fav:
+            (root / "Favorites" / "Doom.zip").write_bytes(fav)
+    os.link(live / "Doom" / "default.zip", live / "Favorites" / "Doom.zip")  # what the command left
+    fake = SimpleNamespace(_template=lambda _area: template, _relocate_one=lambda *_a: None)
+    RevertingSandbox._restore(fake, {"root": live}, "root", "modified", "Favorites/Doom.zip")
+    assert (live / "Favorites" / "Doom.zip").read_bytes() == b"favorites theme"
+    assert (live / "Doom" / "default.zip").read_bytes() == b"doom theme"
+
+
+def test_parts_split_every_button_and_preset_once():
+    from tests.harness.baseline import in_part, restrict
+
+    data = {
+        "buttons": {"Home / Doctor / Run": {"dry": {"commands": [{"run": "spindoctor doctor"}]}},
+                    "Home / Doctor / Run #2": {"dry": {"commands": [{"run": "spindoctor doctor --apply"}]}},
+                    "Wheels / Sort": {"apply": {"commands": [{"run": "spindoctor sort --apply"}]}}},
+        "presets": {"audit": {"run": "spindoctor audit"}, "media audit": {"run": "spindoctor media audit"},
+                    "curate --dry-run": {"run": "spindoctor curate --dry-run"}},
+        "preview_writes": {"Wheels / Sort": ["modified Arcade/x"]},
+        "damaged_files": {"spindoctor sort --apply": ["x"], "spindoctor audit": ["y"]},
+    }
+    parts = [restrict(data, (i, 3)) for i in range(3)]
+    for kind in ("buttons", "presets", "preview_writes", "damaged_files"):
+        seen = [k for p in parts for k in p[kind]]
+        assert sorted(seen) == sorted(data[kind]), kind
+    assert in_part("Home / Doctor / Run", (0, 3)) == in_part("Home / Doctor / Run #2", (0, 3))
+    assert restrict(data, None) is data
+
+
+@pytest.mark.parametrize("raw,part", [("", None), ("0/4", (0, 4)), ("3/4", (3, 4))])
+def test_part_comes_from_the_environment(monkeypatch, raw, part):
+    from tests.harness import baseline
+
+    monkeypatch.setenv(baseline.SHARD_ENV, raw)
+    assert baseline.shard_from_env() == part
+
+
+def test_a_part_out_of_range_is_refused(monkeypatch):
+    from tests.harness import baseline
+
+    monkeypatch.setenv(baseline.SHARD_ENV, "4/4")
+    with pytest.raises(ValueError):
+        baseline.shard_from_env()
+
+
+def test_merging_the_parts_gives_back_the_whole():
+    from tests.harness.baseline import merge_parts, restrict
+
+    whole = {
+        "buttons": {"A / B / C": {"dry": {"commands": [{"run": "spindoctor a"}]}},
+                    "D / E / F": {"apply": {"commands": [{"run": "spindoctor d --apply"}]}}},
+        "presets": {"audit": {"run": "spindoctor audit"}, "doctor": {"run": "spindoctor doctor"}},
+        "preview_writes": {"A / B / C": ["modified Arcade/x"]},
+        "damaged_files": {"spindoctor d --apply": ["x"]},
+        "crashes": {},
+    }
+    parts = [restrict(whole, (i, 4)) for i in range(4)]
+    assert merge_parts(parts) == whole
+
+
+def test_a_buttons_filled_in_press_stays_in_its_part():
+    from tests.harness.baseline import in_part
+
+    for n in (2, 3, 4, 7):
+        part = next((i, n) for i in range(n) if in_part("Media / Fetch / Fetch media", (i, n)))
+        assert in_part("Media / Fetch / Fetch media [filled]", part)
+        assert in_part("Media / Fetch / Fetch media [filled] #2", part)

@@ -22,6 +22,7 @@ import re
 import shutil
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -261,7 +262,8 @@ def _point_config_at(folder: Path):
 
 # Where a preview (Apply changes off) may write: its own reports and SpinDoctor's
 # settings folder. Anything else it changes is a preview that isn't one.
-_PREVIEW_MAY_WRITE = ("Output/", "Staging/", "Temp/", "Backups/", "~/")
+# E/spindoctor/ is where the cabinet's own config keeps output, audits and backups.
+_PREVIEW_MAY_WRITE = ("Output/", "Staging/", "Temp/", "Backups/", "~/", "E/spindoctor/")
 
 
 def _summarise_changes(changes: List[str], limit: int = 40) -> List[str]:
@@ -282,12 +284,55 @@ def _summarise_changes(changes: List[str], limit: int = 40) -> List[str]:
     return ["{} ({} files)".format(k, n) for k, n in sorted(counts.items())]
 
 
-def collect(work: Optional[Path] = None, presets: bool = True, progress=None, real: bool = False) -> dict:
+SHARD_ENV = "SPINDOCTOR_CABINET_SHARD"
+WORKERS_ENV = "SPINDOCTOR_CABINET_WORKERS"
+Part = Optional[Tuple[int, int]]
+
+
+def shard_from_env() -> Part:
+    """``SPINDOCTOR_CABINET_SHARD=i/n``: run only part *i* of *n* (CI runs the
+    parts on separate machines at once); ``None`` for everything."""
+    raw = os.environ.get(SHARD_ENV, "").strip()
+    if not raw:
+        return None
+    i, n = (int(x) for x in raw.split("/"))
+    if not 0 <= i < n:
+        raise ValueError("{}={}: need 0 <= i < n".format(SHARD_ENV, raw))
+    return i, n
+
+
+def in_part(key: str, part: Part) -> bool:
+    """Whether the button or preset *key* is in *part*: by a hash of its name,
+    so each always lands in the same part. A button's repeats (``key #2``)
+    stay with it, and so does its press with its section filled in (``key [filled]``)."""
+    if part is None:
+        return True
+    return zlib.crc32(re.sub(r"( \[filled\])?( #\d+)?$", "", key).encode("utf-8")) % part[1] == part[0]
+
+
+def restrict(data: dict, part: Part) -> dict:
+    """*data* (a baseline) cut down to what *part* runs."""
+    if part is None:
+        return data
+    out = dict(data)
+    out["buttons"] = {k: v for k, v in data.get("buttons", {}).items() if in_part(k, part)}
+    out["presets"] = {k: v for k, v in data.get("presets", {}).items() if in_part(k, part)}
+    out["preview_writes"] = {k: v for k, v in data.get("preview_writes", {}).items() if in_part(k, part)}
+    runs = {cmd["run"] for states in out["buttons"].values() for entry in states.values()
+            for cmd in entry.get("commands", [])}
+    runs |= {entry["run"] for entry in out["presets"].values()}
+    out["damaged_files"] = {k: v for k, v in data.get("damaged_files", {}).items() if k in runs}
+    return out
+
+
+def collect(work: Optional[Path] = None, presets: bool = True, progress=None, real: bool = False,
+            part: Part = None) -> dict:
     """Press everything, run everything, return the normalised observation.
 
     With *real*, the cabinet is the owner's (``real_cabinet``), each command's
     file changes are recorded, and previews that change the cabinet are listed
-    under ``preview_writes``."""
+    under ``preview_writes``. With *part*, only that part's buttons and presets
+    run (:func:`in_part`); every button is still pressed to find them."""
     from spindoctor import config as config_mod
 
     from .gui_driver import GuiDriver
@@ -320,7 +365,8 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
         try:
             for apply_on in (False, True):
                 driver.app._global_apply_var.set(apply_on)
-                for press in driver.press_all(system=system, progress=progress):
+                keep = (lambda key: in_part(key, part)) if part is not None else None
+                for press in driver.press_all(system=system, progress=progress, keep=keep):
                     presses.append((apply_on, press))
         finally:
             driver.close()
@@ -332,7 +378,9 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
     if real:
         from .real_cabinet import RevertingSandbox, normalise_change, normalise_damage
 
-        box = RevertingSandbox(template.root, tpl_home, workers=max(2, min(6, (os.cpu_count() or 4) - 1)))
+        # SPINDOCTOR_CABINET_WORKERS: more cabinet copies at once on a machine with the cores and disk.
+        workers = int(os.environ.get(WORKERS_ENV) or max(2, min(6, (os.cpu_count() or 4) - 1)))
+        box = RevertingSandbox(template.root, tpl_home, workers=workers)
     else:
         box = Sandbox(template.root, tpl_home)
     try:
@@ -346,6 +394,7 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
                 arg = arg.replace(gui_path, template_path)
             return arg
 
+        presses = [(apply_on, press) for apply_on, press in presses if in_part(press.key, part)]
         for _apply, press in presses:
             for binary, args in press.commands:
                 args = [to_template(a) for a in args]
@@ -353,7 +402,8 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
                 if key not in index:
                     index[key] = len(to_run)
                     to_run.append(key)
-        preset_runs = preset_commands(template) if presets else []
+        preset_runs = [(text, argv) for text, argv in (preset_commands(template) if presets else [])
+                       if in_part(text, part)]
         for _text, argv in preset_runs:
             key = _preset_key(argv)
             if key not in index:
@@ -458,14 +508,57 @@ def environment_note() -> str:
     return "ffmpeg={}".format("yes" if shutil.which("ffmpeg") else "no")
 
 
-def main() -> None:  # python -m tests.harness.baseline [--write]
+def merge_parts(parts: List[dict]) -> dict:
+    """One observation from the observations of every part (:func:`in_part`)."""
+    out: dict = {}
+    for data in parts:
+        for key, value in data.items():
+            if isinstance(value, dict):
+                out.setdefault(key, {}).update(value)
+            else:
+                out[key] = value
+    return out
+
+
+def _collect_in_parts(n: int, real: bool) -> dict:
+    """Run the *n* parts as separate processes at once and merge them. Each
+    process checks and puts back its own cabinet copies, which one process
+    can't do for many copies at a time."""
+    import json
+    import subprocess
+
+    total = int(os.environ.get(WORKERS_ENV) or max(2, min(6, (os.cpu_count() or 4) - 1)))
+    folder = Path(tempfile.mkdtemp(prefix="sd-baseline-parts-"))
+    try:
+        procs = []
+        for i in range(n):
+            env = dict(os.environ, **{SHARD_ENV: "{}/{}".format(i, n), WORKERS_ENV: str(max(1, total // n))})
+            out = folder / "part{}.json".format(i)
+            cmd = [sys.executable, "-m", "tests.harness.baseline", "--json-out", str(out)] + (["--real"] if real else [])
+            procs.append((subprocess.Popen(cmd, env=env, cwd=str(Path(__file__).resolve().parents[2])), out))
+        failed = [i for i, (proc, _out) in enumerate(procs) if proc.wait() != 0]
+        if failed:
+            raise SystemExit("parts {} of {} failed".format(failed, n))
+        return merge_parts([json.loads(out.read_text(encoding="utf-8")) for _proc, out in procs])
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def main() -> None:  # python -m tests.harness.baseline [--real] [--write] [--parts N]
     import json
     import sys
     import time
 
     t0 = time.monotonic()
+    os.environ.setdefault("SPINDOCTOR_HARNESS_PROGRESS", "1")  # say how far along it is (parts inherit it)
     real = "--real" in sys.argv
-    data = collect(progress=None, real=real)
+    parts = int(sys.argv[sys.argv.index("--parts") + 1]) if "--parts" in sys.argv else 1
+    if shard_from_env() is not None and ("--write" in sys.argv or parts > 1):
+        raise SystemExit("unset {}: the baseline holds every button and preset".format(SHARD_ENV))
+    data = _collect_in_parts(parts, real) if parts > 1 else collect(progress=None, real=real)
+    if "--json-out" in sys.argv:  # one part, for _collect_in_parts: everything it observed
+        Path(sys.argv[sys.argv.index("--json-out") + 1]).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        return
     data.pop("outputs", None)
     data["environment"] = environment_note()
     text = json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + "\n"

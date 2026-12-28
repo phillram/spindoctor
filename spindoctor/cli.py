@@ -2002,7 +2002,7 @@ def find_misplaced(system, all_systems, apply_moves_flag, undo, verbose):
 @click.option("--action", type=click.Choice(["archive", "delete"]),
               default="archive", show_default=True,
               help="What to do with retired ROMs. 'archive' moves them under "
-                   "<roms_dir>/<system>/_retired/ and writes a manifest. "
+                   "a _retired folder beside each file and writes a manifest. "
                    "'delete' removes them permanently (no undo).")
 @click.option("--yes", is_flag=True,
               help="Skip the confirmation prompt for --action delete.")
@@ -12002,9 +12002,11 @@ def _ledblinky_targets(config, system, all_roms, warnings=None):
     prune, and *scope* is None. *listxml* is MAME's data, loaded once for the
     caller to pass on.
     """
-    from .ledblinky import load_listxml_for_system
+    from .ledblinky import load_listxml_all, load_listxml_for_system
 
-    listxml = load_listxml_for_system(config, "MAME", warnings=warnings)
+    # One wheel: its own MAME build. Every wheel: each build's data, merged.
+    listxml = (load_listxml_for_system(config, system, warnings=warnings) if system
+               else load_listxml_all(config, warnings=warnings))
     if all_roms:
         from .audit import find_system_roms
         from .ledblinky_library import Library
