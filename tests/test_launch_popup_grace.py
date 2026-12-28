@@ -25,7 +25,7 @@ from spindoctor._win32 import ProcInfo, WinInfo
 from spindoctor.cli import cli
 from spindoctor.config import save_config
 
-from tests.gametest_helpers import FakeWindows, GameBehaviour, build_cabinet
+from tests.gametest_helpers import FakeWindows, GameBehavior, build_cabinet
 from tests.test_gamecapture import Desktop, FakeSound, FakeTools
 
 ALPHA = gametest.PlannedGame("NES", "Alpha", "Alpha (USA)", emulator="Nestopia")
@@ -34,9 +34,9 @@ BOX = (4, TITLE, "#32770", 300, 150)           # 4 s after the launch: a second 
 REASON = f"Pop-up window appeared: '{TITLE}'"
 
 
-def _runner(tmp_path, *behaviours, **overrides):
+def _runner(tmp_path, *behaviors, **overrides):
     cfg = build_cabinet(tmp_path)
-    fake = FakeWindows(Path(cfg.rocketlauncher_dir), list(behaviours))
+    fake = FakeWindows(Path(cfg.rocketlauncher_dir), list(behaviors))
     kw = dict(game_seconds=5, launch_timeout=20, close_timeout=5)
     kw.update(overrides)
     run_dir = tmp_path / "run"
@@ -48,7 +48,7 @@ def _runner(tmp_path, *behaviours, **overrides):
 # ─── spindoctor test ──────────────────────────────────────────────────────────
 
 def test_a_start_box_that_closes_in_2_seconds_passes(tmp_path):
-    runner, fake = _runner(tmp_path, GameBehaviour(popup=BOX, popup_closes_after=2))
+    runner, fake = _runner(tmp_path, GameBehavior(popup=BOX, popup_closes_after=2))
     result = runner.launch(ALPHA)
     assert (result.status, result.reason) == ("PASS", "Opened and ran normally")
     assert result.details == [
@@ -57,7 +57,7 @@ def test_a_start_box_that_closes_in_2_seconds_passes(tmp_path):
 
 
 def test_a_start_box_that_stays_fails_once_its_grace_is_over(tmp_path):
-    runner, _fake = _runner(tmp_path, GameBehaviour(popup=BOX))
+    runner, _fake = _runner(tmp_path, GameBehavior(popup=BOX))
     result = runner.launch(ALPHA)
     assert (result.status, result.reason) == ("FAIL", REASON)
     # It was given its 5 seconds: seen 4 s after the launch, judged at 9 s.
@@ -66,18 +66,18 @@ def test_a_start_box_that_stays_fails_once_its_grace_is_over(tmp_path):
 
 def test_a_start_box_that_closes_but_takes_the_game_with_it_fails(tmp_path):
     # The emulator ends with the box; RocketLauncher's module still waits for it.
-    runner, _fake = _runner(tmp_path, GameBehaviour(popup=BOX, popup_closes_after=2, popup_ends_game=True))
+    runner, _fake = _runner(tmp_path, GameBehavior(popup=BOX, popup_closes_after=2, popup_ends_game=True))
     result = runner.launch(ALPHA)
     assert (result.status, result.reason) == ("FAIL", REASON)
     # RocketLauncher closes too, before the grace is over: the box is still the reason.
-    runner, _fake = _runner(tmp_path / "b", GameBehaviour(popup=BOX, popup_closes_after=2, quits_after=7))
+    runner, _fake = _runner(tmp_path / "b", GameBehavior(popup=BOX, popup_closes_after=2, quits_after=7))
     result = runner.launch(ALPHA)
     assert (result.status, result.reason) == ("FAIL", REASON)
     assert "Game closed by itself 4 seconds after it opened" in result.details
 
 
 def test_without_a_grace_a_dialog_box_fails_at_once(tmp_path):
-    runner, _fake = _runner(tmp_path, GameBehaviour(popup=BOX, popup_closes_after=2), popup_grace=0)
+    runner, _fake = _runner(tmp_path, GameBehavior(popup=BOX, popup_closes_after=2), popup_grace=0)
     result = runner.launch(ALPHA)
     assert (result.status, result.reason) == ("FAIL", REASON)
     assert result.seconds <= 6
@@ -86,7 +86,7 @@ def test_without_a_grace_a_dialog_box_fails_at_once(tmp_path):
 def test_a_box_answered_just_before_rocketlauncher_closes_is_not_the_reason(tmp_path):
     # A starter that sends Enter to the box and quits, which PCLauncher was
     # waiting for: RocketLauncher ends the same second, the game runs on.
-    runner, fake = _runner(tmp_path, GameBehaviour(popup=BOX, popup_closes_after=2))
+    runner, fake = _runner(tmp_path, GameBehavior(popup=BOX, popup_closes_after=2))
 
     def rl_quits(f):
         cur = f.current
@@ -101,28 +101,28 @@ def test_a_box_answered_just_before_rocketlauncher_closes_is_not_the_reason(tmp_
 
 
 def test_error_words_and_crash_reports_get_no_grace(tmp_path):
-    runner, _fake = _runner(tmp_path, GameBehaviour(popup=(4, "Error", "#32770", 300, 150),
+    runner, _fake = _runner(tmp_path, GameBehavior(popup=(4, "Error", "#32770", 300, 150),
                                                     popup_closes_after=2))
     result = runner.launch(ALPHA)
     assert (result.status, result.reason) == ("FAIL", "Pop-up window appeared: 'Error'")
     assert result.seconds <= 6
-    runner, _fake = _runner(tmp_path / "b", GameBehaviour(crash_after=4))
+    runner, _fake = _runner(tmp_path / "b", GameBehavior(crash_after=4))
     assert runner.launch(ALPHA).reason == "The emulator crashed (Windows crash report appeared)"
 
 
 def test_the_judging_waits_for_a_box_that_comes_up_just_before_it(tmp_path):
     # The game's window opens at 3 s and would be judged at 8 s; a box comes up at 7 s and goes at 9 s.
-    runner, _fake = _runner(tmp_path, GameBehaviour(popup=(7, TITLE, "#32770", 300, 150), popup_closes_after=2))
+    runner, _fake = _runner(tmp_path, GameBehavior(popup=(7, TITLE, "#32770", 300, 150), popup_closes_after=2))
     result = runner.launch(ALPHA)
     assert result.status == "PASS" and result.seconds >= 12
     # Still up when the grace is over: it fails.
-    runner, _fake = _runner(tmp_path / "b", GameBehaviour(popup=(7, TITLE, "#32770", 300, 150)))
+    runner, _fake = _runner(tmp_path / "b", GameBehavior(popup=(7, TITLE, "#32770", 300, 150)))
     assert runner.launch(ALPHA).reason == REASON
 
 
 def test_a_game_that_keeps_opening_boxes_is_judged_one_grace_late_at_most(tmp_path):
     # A new box every 2 s from 4 s on, each gone 2 s later: the judging, due at 8 s, waits until 13 s.
-    runner, fake = _runner(tmp_path, GameBehaviour())
+    runner, fake = _runner(tmp_path, GameBehavior())
     made = {"next": 4, "hwnd": 9000}
 
     def boxes(f):
@@ -204,10 +204,10 @@ def capture_home(tmp_path, monkeypatch):
     return folder
 
 
-def _record(tmp_path, *behaviours, prepare=None, **capture):
+def _record(tmp_path, *behaviors, prepare=None, **capture):
     cfg = build_cabinet(tmp_path)
     cfg.output_dir = str(tmp_path / "out")
-    fake = Desktop(Path(cfg.rocketlauncher_dir), list(behaviours))
+    fake = Desktop(Path(cfg.rocketlauncher_dir), list(behaviors))
     if prepare is not None:
         prepare(fake)
     FakeSound.clock = fake
@@ -223,18 +223,18 @@ def _record(tmp_path, *behaviours, prepare=None, **capture):
 
 
 def test_record_keeps_a_game_whose_start_box_closes_in_2_seconds(tmp_path, capture_home):
-    _fake, tools, stage, results = _record(tmp_path, GameBehaviour(popup=BOX, popup_closes_after=2))
+    _fake, tools, stage, results = _record(tmp_path, GameBehavior(popup=BOX, popup_closes_after=2))
     assert results == [("Alpha", "PASS", "Recorded 35 s, with sound")]
     assert [i.file for i in stage.items] == ["Media/NES/Video/Alpha.mp4"]
     assert len(tools.takes) == 1
 
 
 def test_record_saves_nothing_for_a_start_box_that_stays_or_takes_the_game(tmp_path, capture_home):
-    _fake, tools, stage, results = _record(tmp_path, GameBehaviour(popup=BOX))
+    _fake, tools, stage, results = _record(tmp_path, GameBehavior(popup=BOX))
     assert results == [("Alpha", "FAIL", f"Nothing saved: {REASON}")]
     assert stage.items == [] and tools.takes == []
     _fake, tools, stage, results = _record(
-        tmp_path / "b", GameBehaviour(popup=BOX, popup_closes_after=2, popup_ends_game=True))
+        tmp_path / "b", GameBehavior(popup=BOX, popup_closes_after=2, popup_ends_game=True))
     assert results == [("Alpha", "FAIL", f"Nothing saved: {REASON}")]
     assert stage.items == []
 
@@ -252,8 +252,8 @@ def test_record_keys_wait_while_the_box_is_up_so_they_reach_the_game(tmp_path, c
 
         fake.press_keys = press
 
-    behaviour = GameBehaviour(popup=(3, TITLE, "#32770", 300, 150), popup_closes_after=2, exit_key_works=False)
-    _fake, _tools, _stage, results = _record(tmp_path, behaviour, prepare=watch_keys,
+    behavior = GameBehavior(popup=(3, TITLE, "#32770", 300, 150), popup_closes_after=2, exit_key_works=False)
+    _fake, _tools, _stage, results = _record(tmp_path, behavior, prepare=watch_keys,
                                              presses=gamecapture.parse_presses(["1:5"]))
     first = next(s for s in seen if s[0] == [ord("5")])
     assert first[1] >= 5 and first[2] is False      # after the box went, not into it
@@ -263,7 +263,7 @@ def test_record_keys_wait_while_the_box_is_up_so_they_reach_the_game(tmp_path, c
 def test_a_box_that_comes_up_while_it_records_spoils_the_take(tmp_path, capture_home):
     # Recording runs from about 9 s to 29 s; the box is up from 15 s to 17 s.
     _fake, _tools, stage, results = _record(
-        tmp_path, GameBehaviour(popup=(15, TITLE, "#32770", 300, 150), popup_closes_after=2))
+        tmp_path, GameBehavior(popup=(15, TITLE, "#32770", 300, 150), popup_closes_after=2))
     assert results == [("Alpha", "FAIL", f"Nothing saved: a dialog box came up while it was being recorded: "
                                          f"'{TITLE}'")]
     assert stage.items == []

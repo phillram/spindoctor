@@ -30,7 +30,7 @@ def test_restart_counts_down_closes_hyperspin_then_restarts_windows():
     assert any(line.startswith("restart: running shutdown.exe /r") for line in lines)
 
 
-def test_cancelled_restart_closes_nothing():
+def test_canceled_restart_closes_nothing():
     screen, ops = FakeScreen(go=False), FakeOps()
     assert cp.run("restart", Config(), screen=screen, ops=ops, log=lambda _l: None) == 0
     assert ops.calls == [("activate", "HyperSpin.exe")]

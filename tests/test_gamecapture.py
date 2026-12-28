@@ -17,7 +17,7 @@ from spindoctor import _testrun, clips, gamecapture, gametest, genmedia, media_s
 from spindoctor.cli import cli
 from spindoctor.config import save_config
 
-from tests.gametest_helpers import FakeWindows, GameBehaviour, build_cabinet
+from tests.gametest_helpers import FakeWindows, GameBehavior, build_cabinet
 
 MOVING = dict(seconds=35.0, width=1280, height=720, crop=(960, 720, 160, 0))
 #: How an MP4 video and a PNG picture start: what is put in must hold one (spindoctor.mediafiles).
@@ -365,8 +365,8 @@ def test_a_game_that_stays_behind_another_window_isnt_recorded(tmp_path, home):
 
 
 def test_a_game_that_quits_or_crashes_saves_nothing(tmp_path, home):
-    cfg, fake, tools = _setup(tmp_path, GameBehaviour(quits_after=15), GameBehaviour(crash_after=15),
-                              GameBehaviour(popup=(15, "Error", "#32770", 300, 200)))
+    cfg, fake, tools = _setup(tmp_path, GameBehavior(quits_after=15), GameBehavior(crash_after=15),
+                              GameBehavior(popup=(15, "Error", "#32770", 300, 200)))
     _done, stage, results = _record(cfg, fake, tools)
     assert [s for _g, s, _r in results] == ["FAIL", "FAIL", "FAIL"] and stage.items == []
     assert "closed by itself while it was being recorded" in results[0][2]
@@ -407,8 +407,8 @@ def test_the_way_of_recording_that_sees_the_game_is_used(tmp_path, home):
 
 
 def test_a_window_is_recorded_without_the_rest_of_the_screen(tmp_path, home):
-    cfg, fake, tools = _setup(tmp_path, GameBehaviour(window=(100, 50, 800, 600)),
-                              GameBehaviour(window=(-8, -8, 1936, 1096)))
+    cfg, fake, tools = _setup(tmp_path, GameBehavior(window=(100, 50, 800, 600)),
+                              GameBehavior(window=(-8, -8, 1936, 1096)))
     _record(cfg, fake, tools, _plan(cfg, count=2))
     assert tools.takes[0][2] == (100, 50, 800, 600) and tools.takes[1][2] is None
 
@@ -439,14 +439,14 @@ def test_without_sound_the_clip_is_silent(tmp_path, home):
 
 
 def test_keys_are_pressed_for_the_game_and_only_while_it_is_in_front(tmp_path, home):
-    cfg, fake, tools = _setup(tmp_path, GameBehaviour(exit_key_works=False))
+    cfg, fake, tools = _setup(tmp_path, GameBehavior(exit_key_works=False))
     presses = gamecapture.parse_presses(["1:5", "20:1"])
     _record(cfg, fake, tools, _plan(cfg, count=1), presses=presses)
     assert fake.pressed[:2] == [[ord("5")], [ord("1")]]
 
 
 def test_keys_are_pressed_for_every_game_of_a_run(tmp_path, home):
-    cfg, fake, tools = _setup(tmp_path, GameBehaviour(exit_key_works=False))
+    cfg, fake, tools = _setup(tmp_path, GameBehavior(exit_key_works=False))
     presses = gamecapture.parse_presses(["1:5"])
     _record(cfg, fake, tools, _plan(cfg), presses=presses)
     assert len(fake.launches) >= 2
@@ -504,7 +504,7 @@ def test_an_unreadable_keys_file_says_so(tmp_path):
 
 
 def test_games_with_their_own_keys_get_them_and_the_rest_get_the_runs(tmp_path, home):
-    cfg, fake, tools = _setup(tmp_path, GameBehaviour(exit_key_works=False))
+    cfg, fake, tools = _setup(tmp_path, GameBehavior(exit_key_works=False))
     own = [["bravo", [(1.0, "Left+R")], []]]
     _record(cfg, fake, tools, _plan(cfg), presses=gamecapture.parse_presses(["1:5"]), own_keys=own)
     games = len(fake.launches)
@@ -514,7 +514,7 @@ def test_games_with_their_own_keys_get_them_and_the_rest_get_the_runs(tmp_path, 
 
 
 def test_a_chord_is_pressed_as_one_press_of_its_keys(tmp_path, home):
-    cfg, fake, tools = _setup(tmp_path, GameBehaviour(exit_key_works=False))
+    cfg, fake, tools = _setup(tmp_path, GameBehavior(exit_key_works=False))
     _record(cfg, fake, tools, _plan(cfg, count=1), presses=gamecapture.parse_presses(["1:Left+R"]),
             play=gamecapture.parse_play(["Right+A"]))
     assert fake.pressed[0] == [0x25, ord("R")]
@@ -522,7 +522,7 @@ def test_a_chord_is_pressed_as_one_press_of_its_keys(tmp_path, home):
 
 
 def test_play_keys_are_pressed_at_random_after_the_set_ones(tmp_path, home):
-    cfg, fake, tools = _setup(tmp_path, GameBehaviour(exit_key_works=False))
+    cfg, fake, tools = _setup(tmp_path, GameBehavior(exit_key_works=False))
     play = gamecapture.parse_play(["Up Down A"])
     _record(cfg, fake, tools, _plan(cfg, count=1), presses=gamecapture.parse_presses(["1:Enter"]), play=play)
     keys = [p[0] for p in fake.pressed if len(p) == 1]

@@ -20,7 +20,7 @@ the returned dict so callers can hint the user toward
 Public surface
 --------------
 * :func:`is_archive` — extension check (cheap).
-* :func:`archive_kind` — extension-based normalisation to ``"zip" | "7z" |
+* :func:`archive_kind` — extension-based normalization to ``"zip" | "7z" |
   "rar" | "gz" | "chd"`` or ``None``.
 * :func:`extract_inner_hash` — open the archive and return SHA1/CRC32/size for
   each inner entry (or a single CHD logical entry).
@@ -154,7 +154,7 @@ def _sevenz_entries(path: Path, headerless: bool = False) -> list[dict[str, Any]
         raise ModuleNotFoundError("py7zr")
 
     # py7zr's preferred reading API is ``extract(factory=WriterFactory)`` which
-    # streams each inner file through our hasher without materialising it.
+    # streams each inner file through our hasher without materializing it.
     # That keyword arg only exists in py7zr >= 1.0, which dropped Python 3.8;
     # the latest 3.8-compatible release (0.22.x — needed for the Win 7 build)
     # still ships ``readall()`` returning name -> BytesIO. We try the modern

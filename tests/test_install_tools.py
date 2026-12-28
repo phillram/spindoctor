@@ -50,7 +50,7 @@ def cabinet(tmp_path, monkeypatch):
 
 def test_install_tools_default_writes_bats_under_hyperlaunch_tools(cabinet):
     runner = CliRunner()
-    result = runner.invoke(cli, ["install-tools", "--tool", REFRESH], catch_exceptions=False)
+    result = runner.invoke(cli, ["install-tools", "--tool", REFRESH, "--apply"], catch_exceptions=False)
     assert result.exit_code == 0, result.output
     assert "Custom Wheels" in result.output
     assert "Refresh All.bat" in result.output
@@ -279,7 +279,7 @@ def test_install_tools_removes_stale_refresh_both_bat(cabinet):
     (out_dir / "Refresh Both.ini").write_text("[Settings]\r\n", encoding="utf-8")
 
     runner = CliRunner()
-    result = runner.invoke(cli, ["install-tools", "--tool", REFRESH], catch_exceptions=False)
+    result = runner.invoke(cli, ["install-tools", "--tool", REFRESH, "--apply"], catch_exceptions=False)
     assert result.exit_code == 0, result.output
 
     assert not (out_dir / "Refresh Both.bat").exists(), (
@@ -332,7 +332,7 @@ def test_uninstall_tools_default_removes_bats_from_hyperlaunch_tools(cabinet):
     runner = CliRunner()
 
     # Install first so there are files to remove.
-    result = runner.invoke(cli, ["install-tools", "--tool", REFRESH], catch_exceptions=False)
+    result = runner.invoke(cli, ["install-tools", "--tool", REFRESH, "--apply"], catch_exceptions=False)
     assert result.exit_code == 0, result.output
 
     out_dir = (cabinet["rl"] / "Modules" / "HyperLaunch" / "Tools"
@@ -603,7 +603,7 @@ def test_uninstall_tools_dry_run_does_not_delete_files(cabinet):
     runner = CliRunner()
 
     # Install first.
-    result = runner.invoke(cli, ["install-tools", "--tool", REFRESH], catch_exceptions=False)
+    result = runner.invoke(cli, ["install-tools", "--tool", REFRESH, "--apply"], catch_exceptions=False)
     assert result.exit_code == 0, result.output
 
     out_dir = (cabinet["rl"] / "Modules" / "HyperLaunch" / "Tools"

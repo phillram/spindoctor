@@ -9,11 +9,11 @@ Windows binary users substitute `spindoctor-cli` for `spindoctor`.
 - Cabinet writers generally preview until `--apply`. Preview can still populate
   caches or write explicitly requested reports; it is not a filesystem sandbox.
 - Settings and list commands can save immediately, including `config`, `ignore`,
-  `match`, `fav add/remove/sync` (`fav add/remove` also edit a wheel's own
-  `favorites.txt`) and `emulator-title set`. Check their help.
-- `install-tools` writes helper files even without `--apply`; the flag gates
-  cabinet registration. Undo, restore, scheduling and live Toolkit actions have
-  command-specific gates, not one universal Apply policy.
+  `match`, `fav sync` and `emulator-title set`. Check their help. `fav add`,
+  `fav remove` and `install-tools` preview until `--apply`, like other cabinet
+  writers.
+- Undo, restore, scheduling and live Toolkit actions have command-specific
+  gates, not one universal Apply policy.
 - Toolkit shutdown/restart, exit-to-Windows, resolution and LED-board reset are
   **live actions**, not dry runs. Shutdown/restart force-close Windows apps.
 - `curate --action delete`, orphan-media deletion, scrub and cleanup can remove
@@ -179,11 +179,11 @@ Manage favorites: each wheel's own list and the cross-system Favorites wheel.
 
 Options: `--help`.
 
-- `fav add SYSTEM_NAME ROM_NAME`: Add a favorite to the game's own wheel, the Favorites wheel or both. Options: `--wheel`, `--display-name`, `--help`.
+- `fav add SYSTEM_NAME ROM_NAME`: Add a favorite to the game's own wheel, the Favorites wheel or both. Options: `--wheel`, `--display-name`, `--apply`, `--help`.
 - `fav clear`: Empty the favorites store and remove the synthetic Favorites wheel. Options: `--apply`, `--help`.
 - `fav list`: List every entry in the favorites store. Options: `--help`.
 - `fav rebuild`: Regenerate the Favorites HyperSpin system + media + launchers. Options: `--media-mode`, `--apply`, `--verbose/-v`, `--help`.
-- `fav remove SYSTEM_NAME ROM_NAME`: Remove a favorite from the game's own wheel and the Favorites wheel. Options: `--wheel`, `--help`.
+- `fav remove SYSTEM_NAME ROM_NAME`: Remove a favorite from the game's own wheel and the Favorites wheel. Options: `--wheel`, `--apply`, `--help`.
 - `fav sync`: Pull HyperSpin's per-system favorites into the cross-system store. Options: `--verbose/-v`, `--help`.
 
 ## `fetch-media`
@@ -356,9 +356,9 @@ Options: `--help`.
 - `ledblinky generate`: Add the missing LEDBlinky controls.ini and Colors.ini entries. Options: `--system/-s`, `--all-roms`, `--overwrite`, `--apply`, `--output-dir`, `--verbose`, `--help`.
 - `ledblinky inspect-rom ROM_NAME`: Diagnose why a ROM's LED colors may not be applying. Options: `--help`.
 - `ledblinky lwax`: Build raw (unsigned) .lwax animation files from LEDBlinkyInputMap.xml. Options: `--help`.
-  - `ledblinky lwax batch`: Generate the whole colour-diverse pattern library (~280 raw .lwax files). Options: `--output`, `--apply`, `--help`.
-  - `ledblinky lwax calibrate`: Light each control a distinct, named colour to map buttons to positions. Options: `--labels`, `--name`, `--output`, `--apply`, `--help`.
-  - `ledblinky lwax cute`: Build a smooth multi-colour cute_* animation, or a new colourway of one. Options: `--list`, `--theme`, `--pattern`, `--color`, `--color2`, `--color3`, `--seed`, `--name`, `--output`, `--apply`, `--help`.
+  - `ledblinky lwax batch`: Generate the whole color-diverse pattern library (~280 raw .lwax files). Options: `--output`, `--apply`, `--help`.
+  - `ledblinky lwax calibrate`: Light each control a distinct, named color to map buttons to positions. Options: `--labels`, `--name`, `--output`, `--apply`, `--help`.
+  - `ledblinky lwax cute`: Build a smooth multi-color cute_* animation, or a new colorway of one. Options: `--list`, `--json`, `--theme`, `--pattern`, `--color`, `--color2`, `--color3`, `--seed`, `--name`, `--output`, `--apply`, `--help`.
   - `ledblinky lwax fade`: Generate a raw .lwax color-cycle fade animation. Options: `--color`, `--labels`, `--steps-per-leg`, `--duration-ms`, `--name`, `--output`, `--apply`, `--help`.
   - `ledblinky lwax flash-check PATHS`: Score .lwax animations for flashing. Read-only. Options: `--help`.
 - `ledblinky patch-settings`: Patch Settings.ini to fix animations and silence unused buttons. Options: `--fe-lwa`, `--ss-lwa`, `--game-lwa`, `--apply`, `--no-backup`, `--verbose`, `--help`.
@@ -517,6 +517,13 @@ Generate a read-only audit report without making any changes.
 Options: `--system/-s`, `--all`, `--format`, `--output/-o`, `--no-media`, `--no-fuzzy`, `--help`.
 
 
+## `rl-settings`
+
+Check RocketLauncher's main settings file, or restore a good copy.
+
+Options: `--restore`, `--apply`, `--help`.
+
+
 ## `scrub`
 
 Destructively reset cabinet data. Requires --apply.
@@ -560,7 +567,7 @@ Options: `--system`, `--top`, `--by-system`, `--recent`, `--export`, `--json`, `
 
 List all detected systems.
 
-Options: `--help`.
+Options: `--pc-only`, `--json`, `--help`.
 
 
 ## `test`
@@ -615,7 +622,7 @@ Options: `--help`.
 - `toolkit idle-tour-settings`: Show or change the idle tour's settings. Options: `--settings`, `--enabled/--disabled`, `--games-per-console`, `--console-minutes`, `--consoles-on-main-menu`, `--main-menu-minutes`, `--tour-max-minutes`, `--no-video-seconds`, `--skip-repeat-videos/--play-repeat-videos`, `--repeat-seconds`, `--return-spin-min`, `--return-spin-max`, `--return-spin-ms`, `--skip`, `--help`.
 - `toolkit reset-button-lights`: Stop Ultimarc PAC-LED64 boards flashing on their own. Options: `--dll`, `--no-note`, `--help`.
 - `toolkit restart`: Close HyperSpin, then restart Windows, after a countdown. Options: `--seconds`, `--help`.
-- `toolkit restart-button-lights`: Restart LEDBlinky, for buttons frozen on one colour. Options: `--no-note`, `--help`.
+- `toolkit restart-button-lights`: Restart LEDBlinky, for buttons frozen on one color. Options: `--no-note`, `--help`.
 - `toolkit set-resolution`: Put Windows back to HyperSpin's resolution. Options: `--width`, `--height`, `--no-note`, `--help`.
 - `toolkit shutdown`: Close HyperSpin, then shut Windows down, after a countdown. Options: `--seconds`, `--help`.
 

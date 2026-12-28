@@ -48,9 +48,9 @@ def _file(path: Path, data: bytes) -> Path:
     return path
 
 
-def _picture(path: Path, size=(64, 48), colour=(200, 40, 40, 255)) -> Path:
+def _picture(path: Path, size=(64, 48), color=(200, 40, 40, 255)) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    img = Image.new("RGBA", size, colour)
+    img = Image.new("RGBA", size, color)
     (img.convert("RGB") if path.suffix.lower() == ".jpg" else img).save(path)
     return path
 
@@ -114,7 +114,7 @@ def _fade_dir(cfg) -> Path:
 
 
 class FakeTools:
-    """clips.Tools whose video is grey except at 60 s, where it is colourful."""
+    """clips.Tools whose video is gray except at 60 s, where it is colorful."""
 
     def __init__(self):
         self.asked: list = []

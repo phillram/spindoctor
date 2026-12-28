@@ -8,7 +8,7 @@ PCLauncher keys, see [managing PC games](workflows.md#managing-pc-games).
 
 ## Old games: Windows' compatibility settings
 
-Games from about 2000 to 2006 that switch the screen to 16-bit colour (DirectDraw and
+Games from about 2000 to 2006 that switch the screen to 16-bit color (DirectDraw and
 Direct3D 8 games, such as early PopCap builds and DX Library games) often don't get there on
 Windows 10. They stay in a small window, stop with an error such as "m_initGDI - could not
 SetDisplayMode with error '16385'", or hang before their window opens. They do the same when
@@ -20,7 +20,7 @@ program's full path. Try these, one at a time:
 
 | Value | What it does |
 |---|---|
-| `~ DWM8And16BitMitigation` | Windows' fix for programs that ask for an 8- or 16-bit colour mode. Try it first. |
+| `~ DWM8And16BitMitigation` | Windows' fix for programs that ask for an 8- or 16-bit color mode. Try it first. |
 | `~ 16BITCOLOR` | The Compatibility tab's "Reduced color mode", 16-bit. |
 | `~ 640X480` | The Compatibility tab's "Run in 640 x 480 screen resolution": the screen switches to 640x480 while the program runs, and back when it closes. |
 
@@ -52,7 +52,7 @@ rights (`ConsentPromptBehaviorAdmin=0`), a game set to "Windows XP (Service Pack
 (`WINXPSP3`) started with administrator rights, without a word. A program without them,
 such as RocketLauncher, can't close it then: ending the process is refused ("Access is
 denied") and the window ignores the close message. The exit key does nothing, and the game
-stays over the frontend until someone closes it at the PC. Use the colour layers above
+stays over the frontend until someone closes it at the PC. Use the color layers above
 instead, and take a Windows XP mode off any program RocketLauncher starts.
 
 ## Vertical games: turning the screen
@@ -85,10 +85,10 @@ games).
   `PreLaunchMode=run`) before the game starts. Use `90` or `270`, whichever turns the
   picture upright. `PostExit` runs it again with `/rotate:0` after the game closes.
 - **Filling the screen:** `DXWndGame=true` with `DXWndMaximizeWindow=aspect` makes PCLauncher
-  maximise the game's window in its own shape once it opens. On a 1920x1080 screen turned for
+  maximize the game's window in its own shape once it opens. On a 1920x1080 screen turned for
   the game, the picture fills the screen's height (about 810x1080). It is PCLauncher's only
-  setting that maximises a window keeping its shape (`stretch` fills the screen out of shape).
-  - It maximises the window `FadeTitle` names, so set one. Match the window by its class
+  setting that maximizes a window keeping its shape (`stretch` fills the screen out of shape).
+  - It maximizes the window `FadeTitle` names, so set one. Match the window by its class
     (`ahk_class …`, shown by AutoHotkey's Window Spy): a title can differ in case from the
     one you type.
   - With `DXWndGame=true`, RocketLauncher also starts its DxWnd from `Module Extensions`,

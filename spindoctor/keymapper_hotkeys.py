@@ -2,7 +2,7 @@
 
 RocketLauncher turns its menu navigation keys (``[Navigation]`` in
 ``Settings\\RocketLauncher.ini``) into hotkeys with AutoHotkey's ``Hotkey``
-command, switching them on for a menu and off afterwards.  With the
+command, switching them on for a menu and off afterward.  With the
 **Internal** AHK keymapper a profile is appended to the same script, where
 that command takes over an existing hotkey of the same name: a plain
 ``w::`` or ``~w::`` in the profile then never fires.  ``*w::`` (any
@@ -63,7 +63,7 @@ class ReplacedHotkey:
     value: str
 
 
-def _normalise(key: str) -> str:
+def _normalize(key: str) -> str:
     name = key.strip().lstrip("~*$").lower()
     return _ALIASES.get(name, name)
 
@@ -80,7 +80,7 @@ def navigation_keys(settings: Path) -> dict[str, tuple[str, str]]:
         value = section.get(setting.lower()) or default
         for part in value.split("|"):
             part = _OPTION_RE.sub("", part.strip())
-            key = _normalise(part)
+            key = _normalize(part)
             if key and "&" not in key and "joy" not in key:
                 out.setdefault(key, (setting, value))
     return out
@@ -104,7 +104,7 @@ def plain_hotkeys(text: str) -> Iterator[PlainHotkey]:
             continue
         if _is_remap(match.group(3).strip()):
             continue
-        yield PlainHotkey(line=number, text=stripped, key=_normalise(match.group(2)))
+        yield PlainHotkey(line=number, text=stripped, key=_normalize(match.group(2)))
 
 
 def _is_remap(target: str) -> bool:
@@ -187,7 +187,7 @@ def profile_keys(text: str, navigation: dict[str, tuple[str, str]]) -> list[Prof
         match = _HOTKEY_RE.fullmatch(stripped)
         if conditional or not match or set(match.group(1)) - {"~", "*", "$"}:
             continue
-        key, target = _normalise(match.group(2)), match.group(3).strip()
+        key, target = _normalize(match.group(2)), match.group(3).strip()
         if key in seen:
             continue     # AutoHotkey refuses a second definition
         if _is_remap(target):

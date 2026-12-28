@@ -2,7 +2,7 @@
 
 The class is load-bearing for ScreenScraper / TheGamesDB pacing — its
 ``wait()`` is the only thing keeping a multi-thousand-game fetch-meta
-run from getting the cabinet's IP banned. Pin its behaviour so a
+run from getting the cabinet's IP banned. Pin its behavior so a
 refactor can't silently break the throttling.
 """
 from __future__ import annotations

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import json
 
 import pytest
 from click import unstyle
@@ -30,7 +31,7 @@ from spindoctor.lwax_flash import score_animation
 from tests.lwax_reference import LIBM_VARIANTS, REFERENCE_SHA256
 
 # (frames, frame ms) per pattern, as in the C# generator. Gumball roll runs
-# 36 frames per palette colour; its built-in themes all have 8.
+# 36 frames per palette color; its built-in themes all have 8.
 TIMING = {
     "gumball_roll": (288, 42), "fairy_lights": (264, 45), "cotton_candy_clouds": (320, 50),
     "rainbow_sherbet": (300, 45), "firefly_meadow": (360, 45), "koi_pond": (360, 45),
@@ -128,15 +129,15 @@ def test_trackball_sits_at_2_4():
     assert lwax_cute.PANEL_POS["TRACKBALL"] == (9.0, 2.4)
 
 
-# ─── custom colourways ────────────────────────────────────────────────────────
+# ─── custom colorways ────────────────────────────────────────────────────────
 
-def test_custom_colourway_builds_and_stays_smooth(controllers):
+def test_custom_colorway_builds_and_stays_smooth(controllers):
     base = find_theme("cute_gumball_roll")
     theme = base.with_changes(name="cute_gumball_mine", p1=[(48, 0, 0), (48, 36, 0), (0, 36, 48)])
     animation = build_cute(controllers, theme)
     assert len(animation.frames) == 36 * 3
     assert score_animation(animation).tier == "smooth"
-    # The palette really is used: frame 0 shows only these colours.
+    # The palette really is used: frame 0 shows only these colors.
     shown = set(animation._resolved_colors()[0].values())
     assert shown <= {(48, 0, 0), (48, 36, 0), (0, 36, 48)}
 
@@ -158,7 +159,7 @@ def test_find_theme_accepts_short_names():
 
 @pytest.mark.parametrize("changes, message", [
     ({"p1": [(48, 0, 0)] * 3}, "exactly 4"),                       # koi needs 4 per fish
-    ({"p3": [(0, 10, 20)]}, "exactly 2"),                          # two water colours
+    ({"p3": [(0, 10, 20)]}, "exactly 2"),                          # two water colors
     ({"p1": [(49, 0, 0)] * 4}, "0-48"),                            # out of range
 ])
 def test_bad_palettes_are_rejected(controllers, changes, message):
@@ -225,6 +226,43 @@ def test_cli_list_names_every_pattern_and_theme(cli_config):
     assert "cute_koi_moonlight" in result.output
 
 
+def test_cli_list_json_gives_the_gui_every_theme_and_its_colors(cli_config):
+    result = CliRunner().invoke(cli, ["ledblinky", "lwax", "cute", "--list", "--json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)
+    assert [p["key"] for p in data["patterns"]] == list(CUTE_PATTERNS)
+    assert len(data["themes"]) == len(CUTE_THEMES)
+    koi = next(p for p in data["patterns"] if p["key"] == "koi_pond")
+    assert [s and s["flag"] for s in koi["slots"]] == ["--color", "--color2", "--color3"]
+    assert koi["slots"][0]["min"] == koi["slots"][0]["max"] == 4
+    theme = next(t for t in data["themes"] if t["name"] == "cute_koi_pond")
+    assert [len(c) for c in theme["colors"]] == [4, 4, 2]
+    assert all(len(h) == 6 for slot in theme["colors"] for h in slot)
+
+
+def test_cli_json_needs_list(cli_config):
+    result = CliRunner().invoke(cli, ["ledblinky", "lwax", "cute", "--theme", "cute_koi_pond", "--json"])
+    assert result.exit_code == 1
+    assert "--json only works with --list" in unstyle(result.output)
+
+
+def test_cli_fade_prints_its_flash_check(cli_config):
+    result = CliRunner().invoke(cli, ["ledblinky", "lwax", "fade", "--color", "FF0000", "--color", "0000FF"])
+    assert result.exit_code == 0, result.output
+    assert "Flash check  : Smooth" in unstyle(result.output)
+
+
+def test_cli_fade_refuses_a_map_with_no_wired_controls(home, tmp_path):
+    lb = tmp_path / "LEDBlinky"
+    lb.mkdir()
+    (lb / "LEDBlinkyInputMap.xml").write_text('<?xml version="1.0"?><dat></dat>', encoding="utf-8")
+    save_config(Config(output_dir=str(tmp_path / "out"), ledblinky_dir=str(lb)))
+    result = CliRunner().invoke(cli, ["ledblinky", "lwax", "fade", "--color", "FF0000", "--color", "0000FF"])
+    assert result.exit_code == 1
+    assert "no wired controls" in unstyle(result.output)
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+
+
 def test_cli_dry_run_writes_nothing(cli_config):
     result = CliRunner().invoke(cli, ["ledblinky", "lwax", "cute", "--theme", "cute_koi_pond"])
     assert result.exit_code == 0, result.output
@@ -240,7 +278,7 @@ def test_cli_writes_a_builtin_theme(cli_config, controllers):
         assert fh.read() == build_cute(controllers, find_theme("cute_koi_moonlight")).render()
 
 
-def test_cli_custom_colourway(cli_config, tmp_path):
+def test_cli_custom_colorway(cli_config, tmp_path):
     target = tmp_path / "mine.lwax"
     result = CliRunner().invoke(cli, [
         "ledblinky", "lwax", "cute", "--pattern", "gumball_roll",
@@ -249,7 +287,7 @@ def test_cli_custom_colourway(cli_config, tmp_path):
     ])
     assert result.exit_code == 0, result.output
     assert target.exists()
-    assert "108" in result.output  # 3 colours x 36 frames
+    assert "108" in result.output  # 3 colors x 36 frames
 
 
 def test_cli_default_name_marks_a_changed_theme(cli_config):

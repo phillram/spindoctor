@@ -247,28 +247,22 @@ def _cached_mame_drivers(folder: Path, exe: str) -> dict[str, tuple[str, str]]:
     Kept per cache file and date: wheels with their own MAME options read the
     same executable's cache again.
     """
-    from .ledblinky import listxml_cache_path
+    from .ledblinky import listxml_cache_path, load_cached_listxml
 
     binary = folder / exe
     cache = listxml_cache_path(str(binary))
-    out: dict[str, tuple[str, str]] = {}
     try:
         stamp = cache.stat().st_mtime_ns
         if not binary.is_file() or stamp < binary.stat().st_mtime_ns:
             return {}
         key = (os.path.normcase(str(cache)), stamp, cache.stat().st_size)
-        if key in _DRIVERS_READ:
-            return _DRIVERS_READ[key]
-        with cache.open("rb") as fh:
-            for _, node in ET.iterparse(fh, events=("end",)):
-                if node.tag in ("machine", "game"):
-                    name = node.get("name", "").lower()
-                    source = PureWindowsPath(node.get("sourcefile", "")).name.lower()
-                    out[name] = (source, node.get("cloneof", "").lower())
-                    node.clear()
-    except (OSError, ET.ParseError, ValueError):
+    except (OSError, ValueError):
         return {}
-    _DRIVERS_READ.clear()  # one executable's list at a time: they are large
+    if key in _DRIVERS_READ:
+        return _DRIVERS_READ[key]
+    # The list LEDBlinky's checks parse too: each build's list is read once a run.
+    out = {name.lower(): (PureWindowsPath(info.sourcefile).name.lower(), info.cloneof.lower())
+           for name, info in load_cached_listxml(str(binary)).items()}
     _DRIVERS_READ[key] = out
     return out
 

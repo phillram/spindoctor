@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import threading
 import xml.etree.ElementTree as ET
@@ -20,7 +21,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Callable, Optional
 
-from .config import Config, get_systems
+from .config import Config, get_rom_extensions, get_systems
 from .database import find_database, load_database
 # The RocketLauncher Rom_Path lookup behind check_rom_paths, shared with `audit`.
 from .rl_rom_paths import _RomLookup, _RomPick, _RomSource, _raw_game_names, _resolve_rom_path, _wheel_games
@@ -465,6 +466,10 @@ def check_rocketlauncher_settings(config: Config) -> Check:
     * **7-Zip** — RocketLauncher checks ``7z_Path`` at the start of every
       launch, whether or not 7z is enabled, so a stale path stops them all.
     * **Logging** — ``Logging_Level`` 4 (debug) and up slows every launch.
+    * **Settings file** — damage to the file itself, or RocketLauncherUI as
+      the front end of a HyperSpin cabinet (:mod:`spindoctor.rl_settings`).
+    * **Shortcut wheel statistics** — Favorites, Recently Played and Most
+      Played run two RocketLaunchers, which must not both save statistics.
 
     Diagnosis only: these are the user's RocketLauncher settings, so each
     finding names the file and key to edit.
@@ -515,6 +520,11 @@ def check_rocketlauncher_settings(config: Config) -> Check:
     ))
     parent.children.append(_check_rl_7z_path(settings, rl_ini, rl_dir))
     parent.children.append(_check_rl_logging(settings, rl_ini))
+    parent.children.append(_check_rl_settings_file(config))
+    shortcuts = _check_shortcut_wheel_statistics(
+        config, _read_rl_settings_ini(inis.get("global rocketlauncher.ini")), system_dirs)
+    if shortcuts is not None:
+        parent.children.append(shortcuts)
     parent.status = _worst(c.status for c in parent.children)
     return parent
 
@@ -630,6 +640,61 @@ def _check_rl_logging(settings: dict[str, dict[str, str]], rl_ini: Path) -> Chec
     return Check(name=name, status=Status.OK, detail=f"Logging_Level={level}")
 
 
+def _check_rl_settings_file(config: Config) -> Check:
+    from . import rl_settings
+
+    name = "Settings file"
+    try:
+        problems = rl_settings.check(config)
+    except OSError as e:
+        return Check(name=name, status=Status.WARN, detail=f"can't read RocketLauncher.ini: {e}")
+    if not problems:
+        return Check(name=name, status=Status.OK, detail="in order")
+    if rl_settings.good_copy_path(config.rocketlauncher_dir).exists():
+        fix = "Close HyperSpin, then run: spindoctor rl-settings --restore --apply"
+    elif problems.damage:
+        fix = ("Restore Settings\\RocketLauncher.ini from a backup "
+               "(SpinDoctor has no good copy of it yet)")
+    else:
+        fix = ("Set Default_Plugin=HyperSpin and Default_Front_End_Path to HyperSpin.exe under "
+               "[Settings] in Settings\\RocketLauncher.ini")
+    return Check(name=name, status=Status.FAIL if problems.damage else Status.WARN,
+                 detail="; ".join(problems.lines()), fix=fix)
+
+
+def _check_shortcut_wheel_statistics(
+    config: Config, global_settings: dict[str, dict[str, str]], system_dirs: list[Path],
+) -> Optional[Check]:
+    """None when the cabinet has no shortcut wheels."""
+    from ._wheels import synthetic_names
+
+    wanted = {n.lower() for n in synthetic_names(config)}
+    wheels = [d for d in system_dirs if d.name.lower() in wanted]
+    if not wheels:
+        return None
+
+    def value(settings: dict[str, dict[str, str]], default: str) -> str:
+        return settings.get("statistics", {}).get("statistics_enabled", default).lower()
+
+    # With no global switch, count statistics as on.
+    global_on = value(global_settings, "true") == "true"
+    on = []
+    for d in wheels:
+        own = value(_read_rl_settings_ini(d / "RocketLauncher.ini"), "use_global")
+        if own == "true" or (own == "use_global" and global_on):
+            on.append(d.name)
+    name = "Shortcut wheel statistics"
+    if not on:
+        return Check(name=name, status=Status.OK, detail="off")
+    return Check(
+        name=name, status=Status.WARN,
+        detail=(f"on for {', '.join(sorted(on, key=str.lower))}: their games run in a second "
+                "RocketLauncher, and both save statistics at the same moment, which can damage files"),
+        fix=("Rebuild these wheels, or set Statistics_Enabled=false under [Statistics] in "
+             "Settings\\<wheel>\\RocketLauncher.ini"),
+    )
+
+
 def _read_rl_settings_ini(path: Optional[Path]) -> dict[str, dict[str, str]]:
     """``{section: {key: value}}`` from a RocketLauncher INI, names lower-cased.
 
@@ -693,11 +758,12 @@ def check_ledblinky(config: Config) -> Check:
         COLORS_INI_NAME,
         CONTROLS_INI_NAME,
         SEARCH_MENU_NAMES,
+        ledblinky_file,
         parse_ini_sections,
         scan,
     )
     for fname in (CONTROLS_INI_NAME, COLORS_INI_NAME):
-        p = base / fname
+        p = ledblinky_file(base, fname)
         if not p.exists():
             parent.children.append(Check(
                 name=fname, status=Status.WARN,
@@ -3016,7 +3082,12 @@ def check_games_ini_sections(config: Config) -> Check:
 _SUBFOLDER_HINT_MAX = 50
 
 
-def _wheel_rom_paths(system: str, look: _RomLookup, databases_dir: Path) -> Check:
+def _wheel_rom_paths(
+    system: str,
+    look: _RomLookup,
+    databases_dir: Path,
+    fix_types: Optional[Callable[[_RomSource, list[str]], str]] = None,
+) -> Check:
     """One wheel's node for :func:`check_rom_paths`."""
     node = Check(name=system, status=Status.OK)
     own = look.source(system)
@@ -3098,7 +3169,7 @@ def _wheel_rom_paths(system: str, look: _RomLookup, databases_dir: Path) -> Chec
                 for row in rom_path_rows:
                     row.status = Status.FAIL
             if missing:
-                row = _missing_games_check(missing, checked, own, games, look)
+                row = _missing_games_check(missing, checked, own, games, look, fix_types)
                 node.children.append(row)
                 game_rows.append((row, len(missing)))
             # RL gives up on these before looking for any file.
@@ -3181,12 +3252,101 @@ def _wheel_rom_paths(system: str, look: _RomLookup, databases_dir: Path) -> Chec
     return node
 
 
+_EXT_WHERE_RE = re.compile(r"^\[(?P<section>[^\]]+)\] in (?P<file>.+)$")
+
+
+def _known_types(system: str) -> set[str]:
+    """File types SpinDoctor knows for *system* (its list, or ES-DE's), without dots."""
+    return {e.lstrip(".").lower() for e in get_rom_extensions(system)}
+
+
+def _rom_extension_fixer(config: Config, look: _RomLookup, fixes_applied: list[str]):
+    """For ``doctor --apply``: a function that appends file types to the
+    ``Rom_Extension`` RocketLauncher reads for a group of games, and returns
+    what it did ("" when it did nothing).
+
+    Only types SpinDoctor knows for the system are added, at the end of the
+    list, in the very ``[<emulator>]`` section RL reads them from, so every
+    game that launches today keeps the file it launches. In
+    ``Global Emulators.ini`` a type is added only when it is known for every
+    system reading that section; otherwise it is left for the user. The file
+    is backed up first (``backup_before_modify``) and keeps its encoding, BOM
+    and line endings.
+    """
+    def readers(where: str) -> list[str]:
+        out = []
+        for folder in sorted(p for p in look.settings_dir.iterdir() if p.is_dir()):
+            src = look.source(folder.name)
+            if src is not None and src.ext_where == where:
+                out.append(folder.name)
+        return out
+
+    def fix(src: _RomSource, types: list[str]) -> str:
+        match = _EXT_WHERE_RE.match(src.ext_where or "")
+        if match is None:
+            return ""
+        ini, section = Path(match.group("file")), match.group("section")
+        systems = [src.system]
+        if os.path.normcase(str(ini)) == os.path.normcase(str(look.global_emus_ini)):
+            systems = readers(src.ext_where) or systems
+        addable = [t for t in types if all(t in _known_types(s) for s in systems)]
+        if not addable:
+            return ""
+        try:
+            backup = _append_rom_extensions(ini, section, addable, config)
+        except (OSError, ValueError):
+            return ""
+        what = f"added {'|'.join(addable)} to Rom_Extension in {src.ext_where}"
+        fixes_applied.append(what + (f" (backup: {backup})" if backup else ""))
+        left = [t for t in types if t not in addable]
+        return what[:1].upper() + what[1:] + (
+            f"; {'|'.join(left)} not added: not a known type for every system using [{section}]"
+            if left else "")
+    return fix
+
+
+def _append_rom_extensions(ini: Path, section: str, types: list[str], config: Config) -> Optional[Path]:
+    """Append *types* to ``Rom_Extension`` in ``[section]`` of *ini*, changing
+    nothing else. Raises ValueError when that key isn't there (RL wouldn't be
+    reading it from here). Returns the backup, if one was made."""
+    from datetime import datetime
+
+    from ._text import read_windows_text_with_encoding, write_windows_text
+    from ._utils import unique_path
+
+    text, _enc = read_windows_text_with_encoding(ini)
+    head = re.compile(rf"^[ \t]*\[{re.escape(section)}\][ \t]*\r?$", re.IGNORECASE | re.MULTILINE).search(text)
+    if head is None:
+        raise ValueError(f"no [{section}] in {ini}")
+    nxt = re.compile(r"^[ \t]*\[", re.MULTILINE).search(text, head.end())
+    end = nxt.start() if nxt else len(text)
+    key = re.compile(r"^([ \t]*Rom_Extension[ \t]*=[ \t]*)([^\r\n]*?)([ \t]*)\r?$",
+                     re.IGNORECASE | re.MULTILINE).search(text, head.end(), end)
+    if key is None:
+        raise ValueError(f"no Rom_Extension in [{section}] of {ini}")
+    have = [t.strip() for t in key.group(2).split("|") if t.strip()]
+    new = [t for t in types if t.lower() not in {h.lower() for h in have}]
+    if not new:
+        return None
+    value = "|".join(have + new)
+    backup = None
+    if getattr(config, "backup_before_modify", True):
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        folder = Path(config.backup_dir) / "RocketLauncher" / ini.parent.name if config.backup_dir else ini.parent
+        folder.mkdir(parents=True, exist_ok=True)
+        backup = unique_path(folder / f"{ini.name}.{stamp}.bak")
+        shutil.copy2(ini, backup)
+    write_windows_text(ini, text[:key.start(2)] + value + text[key.end(2):])
+    return backup
+
+
 def _missing_games_check(
     missing: list[tuple[str, _RomSource]],
     checked: int,
     own: _RomSource,
     games: list[str],
     look: _RomLookup,
+    fix_types: Optional[Callable[[_RomSource, list[str]], str]] = None,
 ) -> Check:
     """The "Games" row (WARN; the caller makes it FAIL when every game of the
     wheel is missing): how many games RL can't find, plus the likely fix."""
@@ -3224,6 +3384,35 @@ def _missing_games_check(
             f"in {own.ini} (separate several folders with |)"
         )
 
+    # Extension hint: the game's file is in a Rom_Path folder, but as a type
+    # Rom_Extension doesn't list (Pinball tables as .fp, X68000 disks as .dim).
+    missing_low = {n.lower(): src for n, src in missing}
+    other_types: dict[str, list[str]] = {}
+    ext_src: Optional[_RomSource] = None
+    for _el, folder in own.folders:
+        lst = look.listing(folder) if folder is not None else None
+        if lst is None:
+            continue
+        for low, real in lst[0].items():
+            stem, dot, ext = low.rpartition(".")
+            src = missing_low.get(stem) if dot else None
+            if src is not None and ext and ext not in src.exts:
+                other_types.setdefault(ext, [])
+                if real[:len(stem)] not in other_types[ext]:
+                    other_types[ext].append(real[:len(stem)])
+                ext_src = ext_src or src
+    if other_types and ext_src is not None:
+        counted = sorted(other_types.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+        ext, found = counted[0]
+        many = len(found) != 1
+        types = [e for e, _f in counted]
+        done = fix_types(ext_src, types) if fix_types is not None else ""
+        hints.append(done or (
+            f"{len(found)} of the games {'are' if many else 'is'} there as .{ext} "
+            f"(e.g. {found[0]}.{ext}), which Rom_Extension doesn't list: add "
+            f"{'|'.join(types)} to Rom_Extension in {ext_src.ext_where or own.ini}"
+        ))
+
     # Placeholder hint: MAME alternate names (MameRomName in the MAME module
     # INI) need an empty <name>.txt in the ROM folder for RL to find them.
     mame = look.mame_rom_names()
@@ -3260,7 +3449,9 @@ def _missing_games_check(
     )
 
 
-def check_rom_paths(config: Config) -> Check:
+def check_rom_paths(
+    config: Config, fix: bool = False, fixes_applied: Optional[list[str]] = None,
+) -> Check:
     """Verify RocketLauncher can find every wheel's games in its ``Rom_Path``.
 
     ``check_wheel_wiring`` confirms a wheel has an emulator, but not that RL
@@ -3310,10 +3501,12 @@ def check_rom_paths(config: Config) -> Check:
         return Check(name="ROM paths", status=Status.INFO, detail="no wheels on the Main Menu")
 
     look = _RomLookup(Path(config.rocketlauncher_dir))
+    fix_types = (_rom_extension_fixer(config, look, fixes_applied if fixes_applied is not None else [])
+                 if fix else None)
     hidden = _hidden_main_menu_wheels(mm_path)
     parent = Check(name="ROM paths", status=Status.OK)
     for system in wheels:
-        node = _wheel_rom_paths(system, look, config.databases_dir)
+        node = _wheel_rom_paths(system, look, config.databases_dir, fix_types)
         if system in hidden:
             node.name = f"{system} (hidden on the Main Menu)"
             _cap_at_info(node)
@@ -4476,7 +4669,7 @@ def _theme_units(value: float) -> str:
 
 def _theme_fitted_box(size: "tuple[float, float, bool]", shape: float, screen: "tuple[int, int]") -> str:
     """``w="..." h="..."``: the largest box inside *size*'s that is *shape*
-    on *screen*.  A box's ``x`` and ``y`` are its centre, so it stays put."""
+    on *screen*.  A box's ``x`` and ``y`` are its center, so it stays put."""
     sx, sy = _theme_scale(screen)
     ratio = shape * sy / sx                     # width / height in canvas units
     w, h = size[0], size[1]
@@ -4641,7 +4834,7 @@ def _main_theme_no_video_node(config: Config, system: str, screen: "tuple[int, i
                 f"{'has' if one else 'have'} one"),
         fix=(f"Add a <video> box to Theme.xml in {theme}, the videos' shape on screen "
              f'(w x {sx:.4g} : h x {sy:.4g} = video width : height{usual}), with forceaspect="both"; '
-             f"x and y are the box's centre on the {_THEME_CANVAS[0]}x{_THEME_CANVAS[1]} canvas. "
+             f"x and y are the box's center on the {_THEME_CANVAS[0]}x{_THEME_CANVAS[1]} canvas. "
              "Or use a theme made for this system"),
     )
 
@@ -5879,7 +6072,7 @@ def check_dosbox_game_configs(config: Config) -> Check:
 # With a bezel image, RocketLauncher's BezelStart() sets Fullscreen := false, so
 # the emulator runs in a window.  A module that calls BezelStart("fixResMode")
 # (for emulators that can't take a window size from outside) gets no resize:
-# RocketLauncher centres the window at the size the emulator gave it and scales
+# RocketLauncher centers the window at the size the emulator gave it and scales
 # the bezel image down until its screen area fits around that window.  So the
 # game is only as big as the emulator's own window.
 
@@ -5988,7 +6181,7 @@ def check_bezel_window(config: Config) -> Check:
 
     With a bezel image, RocketLauncher's ``BezelStart()`` turns the module's
     ``Fullscreen`` off, so the emulator runs in a window.  A module that calls
-    ``BezelStart("fixResMode")`` gets no resize: RocketLauncher centres the
+    ``BezelStart("fixResMode")`` gets no resize: RocketLauncher centers the
     window at the size the emulator gave it and shrinks the bezel image until
     its screen area fits around it.  Bezels are on for a game when
     ``Bezel_Enabled`` under ``[Bezel]`` in ``Settings\\<System>\\RocketLauncher.ini``
@@ -6102,7 +6295,7 @@ def check_bezel_window(config: Config) -> Check:
                     name=f"{wheel} ({emulator})", status=Status.WARN,
                     detail=(f"bezels are on for {count}{where}, which {start} with {emulator}, and {fixed_size}: "
                             f"with a bezel RocketLauncher keeps it in a window ({module.name} uses fixResMode), "
-                            "centres that window at its own size and shrinks the bezel around it, so the game "
+                            "centers that window at its own size and shrinks the bezel around it, so the game "
                             "plays in a small window in the middle of the screen"),
                     fix=(f"To fill the screen, {off}: the ZiNc module then sets FullScreen = 1 in ZiNc's "
                          "renderer.cfg itself. To keep the bezel, start these games with MAME, which RocketLauncher "
@@ -6115,7 +6308,7 @@ def check_bezel_window(config: Config) -> Check:
             parent.children.append(Check(
                 name=f"{wheel} ({emulator})", status=Status.INFO,
                 detail=(f"bezels are on for {count}{where}, which {start} with {emulator}: {module.name} uses "
-                        "fixResMode, so RocketLauncher doesn't resize the emulator's window; it centres it at "
+                        "fixResMode, so RocketLauncher doesn't resize the emulator's window; it centers it at "
                         "its own size and shrinks the bezel to fit around it. The game is as big as "
                         f"{emulator}'s own window"),
                 fix=f"Set {emulator}'s own window size to {target}, or {off}",
@@ -8470,9 +8663,9 @@ def _vectrex_artwork(look: _RomLookup, emu_dir: Path) -> "tuple[list[Check], str
 
 
 def check_vectrex_overlays(config: Config) -> Check:
-    """Vectrex games that start without their colour overlay, or with another game's.
+    """Vectrex games that start without their color overlay, or with another game's.
 
-    A Vectrex draws white vectors; each game came with a coloured plastic
+    A Vectrex draws white vectors; each game came with a colored plastic
     overlay.  RocketLauncher's MESS module starts a Vectrex game with
     ``-view "<romName>"`` when ``<emulator folder>\\artwork\\Vectrex\\<romName>.png``
     exists, else ``-view standard`` (plain white).  MESS reads the views from
@@ -9538,7 +9731,7 @@ def run_health_checks(config: Config, fix: bool = False,
     _safe("PC game programs", lambda: check_pc_game_programs(config))
     _safe("Emulator programs", lambda: check_emulator_programs(config))
     _safe("Game names read as 0", lambda: check_zero_game_names(config))
-    _safe("ROM paths", lambda: check_rom_paths(config))
+    _safe("ROM paths", lambda: check_rom_paths(config, fix, report.fixes_applied))
     _safe("HyperSpin ROMs only", lambda: check_hyperspin_roms_only(config))
     _safe("Video redirects", lambda: check_video_redirects(config))
     _safe("Spaces in game names", lambda: check_game_name_spaces(config))

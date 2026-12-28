@@ -188,7 +188,7 @@ def check_rescue_copies(report: SelfDoctorReport) -> SelfCheck:
             name="rescue_copies", status=Status.WARN,
             detail=(
                 f"{len(stale)} rescue copy/copies older than "
-                f"{_RESCUE_COPY_STALE_DAYS} days, totalling "
+                f"{_RESCUE_COPY_STALE_DAYS} days, totaling "
                 f"{format_bytes(stale_bytes)}. Safe to delete — "
                 f"--fix will remove them."
             ),
@@ -298,7 +298,7 @@ def check_orphan_part_files(report: SelfDoctorReport, config) -> SelfCheck:
             name="part_files", status=Status.WARN,
             detail=(
                 f"{len(stale)} orphan .part file(s) older than "
-                f"{_PART_FILE_STALE_DAYS} days, totalling "
+                f"{_PART_FILE_STALE_DAYS} days, totaling "
                 f"{format_bytes(stale_bytes)}. Safe to delete — "
                 f"--fix will remove them."
             ),
@@ -374,7 +374,7 @@ def check_stale_atomic_writes(report: SelfDoctorReport, config) -> SelfCheck:
             name="stale_atomic_writes", status=Status.WARN,
             detail=(
                 f"{len(stale)} orphan .tmp file(s) older than "
-                f"{_ATOMIC_TMP_STALE_MINUTES} minutes, totalling "
+                f"{_ATOMIC_TMP_STALE_MINUTES} minutes, totaling "
                 f"{format_bytes(stale_bytes)}. These were left by an "
                 "interrupted XML/JSON save (power cut or forced shutdown). "
                 "The live .xml files are intact. --fix will remove them, "

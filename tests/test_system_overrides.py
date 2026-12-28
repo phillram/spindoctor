@@ -24,7 +24,7 @@ def _save_overrides(overrides):
 def test_rom_extensions_uses_override(isolated_config):
     _save_overrides({"Sony Playstation 7": {"rom_extensions": ["ps7", ".iso"]}})
     exts = get_rom_extensions("Sony Playstation 7")
-    # Both forms (with and without leading dot) get normalised.
+    # Both forms (with and without leading dot) get normalized.
     assert exts == [".ps7", ".iso"]
 
 

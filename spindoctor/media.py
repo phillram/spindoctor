@@ -96,7 +96,7 @@ def _drop_damaged_png_chunks(data: bytes) -> Optional[bytes]:
     """*data* without the optional PNG chunks whose checksum is wrong.
 
     A source's PNG can be whole apart from a bad CRC on an optional
-    ("ancillary") chunk such as the colour profile (``iCCP``); LaunchBox's
+    ("ancillary") chunk such as the color profile (``iCCP``); LaunchBox's
     logo for Final Fantasy Crystal Chronicles - Echoes of Time is one.
     Pillow refuses the whole file for it. Those chunks only describe the
     picture, so they can go. Returns None when nothing needs dropping or
@@ -210,20 +210,20 @@ def _convert_to_png_inplace(path: Path) -> None:
 
 
 def _clear_solid_background(rgba, box: tuple[int, int]):
-    """A logo drawn on one solid colour, with that colour made transparent.
+    """A logo drawn on one solid color, with that color made transparent.
 
     Some sources' "clear logos" aren't clear: TheGamesDB's logo for the DSi
     game 1001 BlockBusters is the logo on opaque white, which a wheel shows
     as a white box. When a picture has no transparent pixel and its four
-    corners are one colour, the area of that colour reached from the corners
+    corners are one color, the area of that color reached from the corners
     is cleared, and the pixels along its edge fade by how close they are to
-    it, so no fringe of it stays. Colour inside the logo that the background
+    it, so no fringe of it stays. Color inside the logo that the background
     doesn't reach (a white highlight) stays. A picture bigger than twice
     *box* is first shrunk to that, as the flood fill goes pixel by pixel.
     Returns the new RGBA image, or None for a picture that isn't one of
-    these: one with transparency, corners of different colours, or where
+    these: one with transparency, corners of different colors, or where
     clearing would take under 5 % of it (no real background) or over 90 %
-    (it's all that colour).
+    (it's all that color).
     """
     from PIL import Image, ImageChops, ImageDraw, ImageFilter  # type: ignore[import]
 
@@ -250,7 +250,7 @@ def _clear_solid_background(rgba, box: tuple[int, int]):
     if share < 0.05 or share > 0.90:
         return None
     # Opaque pixels touching the cleared area: alpha by their distance from
-    # the background colour (twice the largest channel difference).
+    # the background color (twice the largest channel difference).
     edge = ImageChops.subtract(cleared.filter(ImageFilter.MaxFilter(3)), cleared)
     r, g, b = ImageChops.difference(filled.convert("RGB"), Image.new("RGB", (w, h), bg)).split()
     fade = ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda v: min(255, 2 * v))

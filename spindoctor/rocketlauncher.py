@@ -204,7 +204,7 @@ def guess_emulator(system_name: str) -> str:
     if mapped:
         return mapped
     # System names that contain "MAME" (e.g. "MAME (Vector)", "MAME Atari
-    # Classics") are sub-catalogues of the main MAME library and always use
+    # Classics") are sub-catalogs of the main MAME library and always use
     # the MAME emulator.
     if re.search(r"\bmame\b", system_name, re.IGNORECASE):
         return "MAME"
@@ -212,7 +212,7 @@ def guess_emulator(system_name: str) -> str:
 
 
 # Default executable names per emulator — used when generating
-# Global Emulators.ini.  Users can edit the file afterwards; spindoctor
+# Global Emulators.ini.  Users can edit the file afterward; spindoctor
 # refuses to overwrite an existing file unless --overwrite-global is set.
 EMULATOR_EXECUTABLES: dict[str, str] = {
     "MAME": "mame.exe",
@@ -257,7 +257,7 @@ EMULATOR_EXTENSIONS: dict[str, str] = {
 # then handles exit detection cleanly (the process disappearing when the user
 # quits the game).
 #
-# **Default behaviour (no entry needed for most emulators):**
+# **Default behavior (no entry needed for most emulators):**
 # ``_get_fade_title`` falls back to the emulator's registered name when it is
 # not found in this table.  AHK ``WinWait`` uses case-insensitive partial
 # matching, so "Supermodel" matches "Supermodel 3.1 UI", "Model 2" matches
@@ -311,7 +311,7 @@ def generate_global_emulators_ini(
     ``"created"``, ``"skipped-exists"``, ``"overwritten"``.
 
     By default does not overwrite an existing file (RL UI / users may have
-    customised it).  Pass ``overwrite=True`` to replace it.
+    customized it).  Pass ``overwrite=True`` to replace it.
     """
     rl_base = output_base or (
         Path(config.rocketlauncher_dir) if config.rocketlauncher_dir else None
@@ -428,7 +428,7 @@ def _update_rom_path_in_ini(ini_path: Path, new_rom_path: str) -> bool:
     """Replace every ``Rom_Path=`` line in *ini_path* with *new_rom_path*.
 
     The key match is case-insensitive (``rom_path=``, ``ROM_PATH=``, etc. all
-    match) and the replacement is written with canonical capitalisation
+    match) and the replacement is written with canonical capitalization
     ``Rom_Path=``.  All other lines — ``Default_Emulator``, ``Emu_Path``,
     ``Module``, ``Pause_Save_State_Keys``, etc. — are preserved exactly.
 
@@ -699,7 +699,7 @@ def generate_rl_system_ini(
         # (e.g. a MAME variant that shares J:\Games\MAME instead of having its
         # own J:\Games\MAME (Vector) folder).  Overwriting would break launches.
         # We only apply this guard when no explicit system_override is set — if
-        # the user configured a rom_path override we always honour it.
+        # the user configured a rom_path override we always honor it.
         _skip_update = False
         _planned_rom_path: Optional[str] = None
         if not ovr.get("rom_path") and emu_ini.exists() and not output_base:
@@ -890,6 +890,34 @@ def generate_synthetic_system_ini(
     return ini_path
 
 
+def turn_off_wheel_statistics(system_name: str, rocketlauncher_dir: Path) -> Optional[Path]:
+    """Set ``Statistics_Enabled=false`` for a wheel of shortcuts to other systems.
+
+    A game on such a wheel (Favorites, Recently Played, Most Played) runs in a
+    second RocketLauncher.  Both close when the game does and both save play
+    statistics, the global file included, at the same moment.  On a real
+    cabinet that left statistics files run into each other.  The
+    second one still counts the play under the game's own system, and
+    SpinDoctor never reads the wheel's own counts.
+
+    Only that key of ``Settings/<system>/RocketLauncher.ini`` changes;
+    RocketLauncher fills in any other key itself.  Returns the file's path if
+    it was written, None if statistics were off already.
+    """
+    path = rocketlauncher_dir / "Settings" / system_name / "RocketLauncher.ini"
+    if _rl_ini_value(path, "Statistics", "Statistics_Enabled").lower() == "false":
+        return None
+    exists = path.exists()
+    text, _ = set_pclauncher_keys(read_editable_text(path) if exists else "",
+                                  "Statistics", {"Statistics_Enabled": "false"})
+    if exists:
+        write_windows_text(path, text)
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_bytes(path, text.encode("ascii"))
+    return path
+
+
 # ─── HyperSpin system settings INI ───────────────────────────────────────────
 
 # Minimal HyperSpin system settings template.  ``hyperlaunch=true`` in
@@ -920,7 +948,7 @@ def write_hyperspin_system_ini(
     HyperSpin reports "Cannot find <system>.ini" and the wheel never loads.
 
     The function only writes the file if it is **missing** — existing files
-    (user-customised or created by HyperHQ) are left untouched.
+    (user-customized or created by HyperHQ) are left untouched.
 
     Returns the path that was written, or ``None`` if the file already existed.
     """
@@ -1037,7 +1065,7 @@ def _install_asset(
       ``mainmenu add`` where the user is explicitly requesting the full
       bundled media set.
 
-    Dry-run behaviour: never writes; returns ``"dry_run"`` when the file
+    Dry-run behavior: never writes; returns ``"dry_run"`` when the file
     would be installed/overwritten, ``"skipped"`` when overwrite is off
     and the file already exists.
     """
@@ -1240,7 +1268,7 @@ def install_system_theme(
     The theme zip contains only ``Theme.xml`` (no ``Info.txt``, no SWF files),
     matching the reference layout provided by the cabinet owner.  The
     ``<video>`` element uses ``w="1024" h="768" x="512" y="384"``
-    (full-screen, centred on HyperSpin's 1024×768 canvas) with
+    (full-screen, centered on HyperSpin's 1024×768 canvas) with
     ``forceaspect="both"``, which stretches the video to fill the box: the
     bundled videos are 16:9, the box's shape on a 16:9 screen.  Without a
     theme zip HyperSpin may not play the
@@ -1421,12 +1449,12 @@ def fill_missing_themes(
 ) -> dict[str, str]:
     """Install a blank theme zip for every game that has a video but no theme.
 
-    Walks ``Media/<system_name>/Video/`` for files with a recognised video
+    Walks ``Media/<system_name>/Video/`` for files with a recognized video
     extension, then checks ``Media/<system_name>/Themes/<game>.zip``.  When
     the zip is absent the bundled ``assets/theme_blank.zip`` is written in
     its place so HyperSpin plays the video with no other decoration.  Its
     video box is sized to the video's shape on HyperSpin's screen: the
-    largest box of that shape on the 1024x768 canvas, centred, with
+    largest box of that shape on the 1024x768 canvas, centered, with
     ``forceaspect="both"`` (:mod:`video_box`), so a 4:3 video on a 16:9
     screen plays 4:3 with dark sides instead of a third too wide.  *screen*
     is ``(width, height)``; None reads ``[Resolution]`` from HyperSpin's
@@ -2228,14 +2256,14 @@ def repath_pclauncher_system_ini(
             continue
         if current_section and re.match(r"(?i)^Application\s*=", stripped):
             old_path = stripped.split("=", 1)[1]
-            normalised = old_path.replace("/", "\\")
-            idx = normalised.lower().find(delimiter.lower())
+            normalized = old_path.replace("/", "\\")
+            idx = normalized.lower().find(delimiter.lower())
             if idx == -1:
                 section_skipped[current_section] = old_path
                 continue
-            suffix = normalised[idx + len(delimiter):]
+            suffix = normalized[idx + len(delimiter):]
             new_path = new_rom_path.rstrip("\\") + "\\" + suffix
-            if normalised != new_path:
+            if normalized != new_path:
                 section_changes[current_section] = (old_path, new_path)
 
     changes = [

@@ -731,7 +731,7 @@ def _bitmap_header(width: int, height: int):
             ("biPlanes", w.WORD), ("biBitCount", w.WORD), ("biCompression", w.DWORD),
             ("biSizeImage", w.DWORD), ("biXPelsPerMeter", w.LONG), ("biYPelsPerMeter", w.LONG),
             ("biClrUsed", w.DWORD), ("biClrImportant", w.DWORD),
-            ("bmiColors", w.DWORD),  # one RGBQUAD: BITMAPINFO with no colour table
+            ("bmiColors", w.DWORD),  # one RGBQUAD: BITMAPINFO with no color table
         ]
 
     hdr = BITMAPINFOHEADER()
@@ -1024,7 +1024,7 @@ class InputWatcher:
     pressing a mouse button, in whatever window: ``used`` then says which.
 
     Raw Input on a message-only window of its own thread, not a hook, so it
-    can't slow the game's input down.  Game pads aren't watched: an analogue
+    can't slow the game's input down.  Game pads aren't watched: an analog
     stick is never quite still."""
 
     def __init__(self) -> None:

@@ -240,7 +240,7 @@ def test_is_plain_theme():
     sized = video_box.theme_with_box(template, video_box.box_for(4 / 3, HD))
     assert video_box.is_plain_theme(template, template)
     assert video_box.is_plain_theme(sized, template)
-    # A box moved off centre is someone's own theme.
+    # A box moved off center is someone's own theme.
     xml = zipfile.ZipFile(io.BytesIO(sized)).read("Theme.xml")
     at = xml.index(b"<video")
     moved = io.BytesIO()

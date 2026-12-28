@@ -103,7 +103,7 @@ def test_pause_off_counts_both_its_keys(config, led_dir):
 
 
 def test_lighting_dark_select_puts_its_key_back(config, led_dir):
-    # Already Green: a flip and a key, no colour change.
+    # Already Green: a flip and a key, no color change.
     result = _set(config, {"select": "Green"}, dry_run=False, backup=False)
     assert _counts(result) == (1, 0, 1, 0)
     assert 'alwaysActive="1" color="Green" inputCodes="KEYCODE_ENTER"' in _control(led_dir, "UI_SELECT")
@@ -116,7 +116,7 @@ def test_pause_off_then_on_again(config, led_dir):
     assert 'inputCodes="KEYCODE_SLASH|KEYCODE_P|KEY_MAMEPAUSE"' in _control(led_dir, "UI_PAUSE")
 
 
-def test_recolouring_a_lit_control_changes_no_key(config):
+def test_recoloring_a_lit_control_changes_no_key(config):
     result = _set(config, {"exit": "Red"})
     assert _counts(result) == (0, 1, 0, 0)
     assert result.keycode_changes == 0

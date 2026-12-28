@@ -28,7 +28,7 @@ CATEGORY_CONFIG_GUI = "config-gui"    # HyperHQ, RocketLauncherUI — config edi
 CATEGORY_INPUT = "input"              # Joystick / keyboard mappers + drivers
 CATEGORY_LIGHTGUN = "lightgun"        # Sinden, DemulShooter, Arcade Guns
 CATEGORY_SHADER = "shader"            # SweetFX / ReShade
-CATEGORY_UNKNOWN = "unknown"          # Found something we don't recognise
+CATEGORY_UNKNOWN = "unknown"          # Found something we don't recognize
 
 CATEGORY_ORDER = [
     CATEGORY_ROM_TOOL,
@@ -43,7 +43,7 @@ CATEGORY_ORDER = [
 
 @dataclass(frozen=True)
 class ToolEntry:
-    """A single tool the auditor knows how to recognise."""
+    """A single tool the auditor knows how to recognize."""
     name: str
     category: str
     # Executable basenames (case-insensitive) that identify this tool.
@@ -269,7 +269,7 @@ class ToolFinding:
 
 @dataclass
 class UnknownExecutable:
-    """An executable found in a scanned location that we don't recognise."""
+    """An executable found in a scanned location that we don't recognize."""
     path: Path
 
 
@@ -445,5 +445,5 @@ def category_label(category: str) -> str:
         CATEGORY_FRONTEND: "Frontend",
         CATEGORY_CONFIG_GUI: "Config GUIs",
         CATEGORY_SHADER: "Shaders / visual",
-        CATEGORY_UNKNOWN: "Unrecognised executables",
+        CATEGORY_UNKNOWN: "Unrecognized executables",
     }.get(category, category)

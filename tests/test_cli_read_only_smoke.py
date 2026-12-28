@@ -11,7 +11,7 @@ flag, wrong _cfg() plumbing) gets caught at PR time instead of by
 someone running `spindoctor doctor` on a fresh cab.
 
 Pinned-but-thin: the assertions only check exit code and that the
-command emitted *something*. Per-command behaviour belongs in the
+command emitted *something*. Per-command behavior belongs in the
 dedicated unit-test files (test_audit.py, test_health.py, …); this
 file's job is to guarantee the CLI plumbing for each command stays
 unbroken.
@@ -450,7 +450,7 @@ def test_write_audit_csv_includes_download_log_columns(tmp_path):
 
 def test_raise_if_tgdb_error_raises_on_non_200_code():
     """_raise_if_tgdb_error must raise MetadataError when the TGDB JSON body
-    contains a non-200 'code' field — TGDB's in-band auth/error signalling."""
+    contains a non-200 'code' field — TGDB's in-band auth/error signaling."""
     from spindoctor.scraper import MetadataError, _raise_if_tgdb_error
 
     try:

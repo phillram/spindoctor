@@ -2,7 +2,7 @@
 
 With a bezel image, RocketLauncher's ``BezelStart()`` turns the module's
 ``Fullscreen`` off, so the emulator runs in a window.  A module that calls
-``BezelStart("fixResMode")`` gets no resize: RocketLauncher centres the window
+``BezelStart("fixResMode")`` gets no resize: RocketLauncher centers the window
 at the emulator's own size and shrinks the bezel around it.  ZiNc's renderer
 draws only 640x480, so a Zinc wheel with bezels on plays in a small window in
 the middle of the screen.  Each test builds a small HyperSpin + RocketLauncher

@@ -37,8 +37,9 @@ from ._utils import move_no_replace, numbered_path_key, unique_path
 from ._undo import begin_step, complete_step, finish_undo, undo_entries
 from typing import Iterable, Optional
 
-from .audit import keeps_title_case, scan_roms
+from .audit import disc_parts_among, find_system_roms, keeps_title_case
 from .config import CONFIG_DIR, Config
+from .discs import sheet_parts
 from .romutils import normalize, parse_variant, piece_of_game
 
 
@@ -184,7 +185,15 @@ def curate_system(
     if keeps_title_case(system_name):
         return []
     prefs = preferences if preferences is not None else list(DEFAULT_REGION_PREFERENCES)
-    roms = scan_roms(system_name, Path(config.roms_dir))
+    # Where RocketLauncher looks (its Rom_Path and Rom_Extension), as audit does.
+    # A game kept in its own subfolder (<name>\\<name>.cue) is left alone: moving
+    # the one file would strand the rest of the folder.
+    roms = {key: info for key, info in find_system_roms(system_name, config).roms.items()
+            if info.path.parent.name.lower() != info.name.lower()}
+    # Tracks and discs a sheet or playlist names are parts of that game, not
+    # versions of their own (see spindoctor.audit.disc_parts_among).
+    parts = disc_parts_among([info.path for info in roms.values()])
+    roms = {key: info for key, info in roms.items() if info.path not in parts}
     if not roms:
         return []
 
@@ -231,6 +240,14 @@ def curate_system(
             if prefer_no_proto and _is_prototype(info):
                 note = f"prototype/demo/beta; {note}"
             reasons[path.name] = f"retire — {note}"
+        # A disc game goes with its tracks (an .m3u with its discs), unless the
+        # kept game uses the same file.
+        kept_parts = set(sheet_parts(keep_path))
+        for sheet in list(retire):
+            for part in sheet_parts(sheet):
+                if part not in retire and part != keep_path and part not in kept_parts:
+                    retire.append(part)
+                    reasons[part.name] = f"retire — part of {sheet.name}"
 
         out.append(CurationGroup(
             title=f"{title} ({piece})" if piece else title,
@@ -262,7 +279,7 @@ def apply_curation(
 ) -> tuple[CurationResult, Optional[Path]]:
     """Execute the retire actions for *groups*.
 
-    ``action`` is ``"archive"`` (move to ``<roms_dir>/<system>/_retired/``) or
+    ``action`` is ``"archive"`` (move to a ``_retired`` folder beside each file) or
     ``"delete"`` (unlink permanently — no undo possible). Returns a
     :class:`CurationResult` and the manifest path (None if nothing was applied
     or action is delete).
@@ -272,8 +289,6 @@ def apply_curation(
 
     result = CurationResult()
     entries: list[dict] = []
-    roms_root = Path(config.roms_dir)
-    retired_dir = roms_root / system_name / RETIRED_SUBFOLDER
 
     out_dir = manifest_dir or CURATION_DIR
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -294,8 +309,9 @@ def apply_curation(
                         result.skipped.append((path, f"delete failed: {e}"))
                     continue
 
-                # archive
-                dest = retired_dir / path.name
+                # archive, beside the file: a ROM folder RocketLauncher uses may
+                # be anywhere (another drive), not under roms_dir
+                dest = path.parent / RETIRED_SUBFOLDER / path.name
                 if dest.exists():
                     result.skipped.append((path, f"target exists: {dest}"))
                     continue
@@ -305,7 +321,7 @@ def apply_curation(
                 }
                 begin_step(manifest_path, data, "moves", entry)
                 try:
-                    retired_dir.mkdir(parents=True, exist_ok=True)
+                    dest.parent.mkdir(parents=True, exist_ok=True)
                     shutil.move(str(path), str(dest))
                 except OSError as e:
                     result.skipped.append((path, f"move failed: {e}"))

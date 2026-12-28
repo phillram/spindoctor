@@ -19,8 +19,9 @@ CLI examples use `spindoctor` (pip); Windows binaries use `spindoctor-cli`.
 | Put several programs on one wheel | [Combined wheels](combined-wheels.md) |
 | List a multi-disc game once and change discs | [Multi-disc games](multi-disc-games.md) |
 | Tour consoles while idle | [Idle tour](idle-tour.md) |
-| Keep HyperSpin running all day (white screen with a grey "!") | [HyperSpin watchdog](hyperspin-watchdog.md) |
+| Keep HyperSpin running all day (white screen with a gray "!") | [HyperSpin watchdog](hyperspin-watchdog.md) |
 | Show or skip consoles' start-up logos | [Start-up logos](start-up-logos.md) |
+| Make LEDBlinky button animations and check them for flashing | [LED animations](led-animations.md) |
 | Keep archived games unpacked after their first start | [Unpacked games](xbox.md#unpacked-games), [games kept unpacked](xbox.md#games-kept-unpacked) |
 | Run Xbox games | [Cxbx-Reloaded](xbox.md) |
 | Run old, vertical and ported PC games on Windows 10 | [PC games](pc-games.md) |
@@ -38,7 +39,7 @@ CLI examples use `spindoctor` (pip); Windows binaries use `spindoctor-cli`.
 | Run home-computer games from a panel (Apple II, SAM Coupe, Commodore 64, Camputers Lynx, Sharp X68000) | [Home-computer wheels](computer-wheels.md) |
 | Configure guns or controllers | [Light guns](lightgun.md), [DS4Windows example](controller-input.md), [PS4 pads with HidHide](ps4-pads.md) |
 | Start pinball programs | [Future Pinball, Visual Pinball X and Pinball Arcade](pinball.md) |
-| Show Vectrex games' colour overlays | [Vectrex overlays in MESS](vectrex-overlays.md) |
+| Show Vectrex games' color overlays | [Vectrex overlays in MESS](vectrex-overlays.md) |
 | Diagnose failures | [Troubleshooting](troubleshooting.md), [files and storage](spindoctor-files.md) |
 | Share diagnostics safely | [Privacy](privacy.md) |
 | Understand cabinet formats | [Cabinet integration reference](cabinet-architecture-reference.md) |

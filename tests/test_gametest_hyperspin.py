@@ -1,6 +1,6 @@
 """``spindoctor test --with-hyperspin``: HyperSpin's startup, intro skip and exit.
 
-A fake HyperSpin (:class:`tests.gametest_helpers.HyperSpinBehaviour`) writes
+A fake HyperSpin (:class:`tests.gametest_helpers.HyperSpinBehavior`) writes
 ``log.txt`` as the real one does and reacts to the keys SpinDoctor sends, so
 each test checks the PowerShell tester's verdict for one startup.
 """
@@ -14,13 +14,13 @@ import pytest
 from spindoctor import _testrun, gametest, gametest_hyperspin
 
 from tests.gametest_helpers import (
-    WORKER_PID, FakeWindows, GameBehaviour, HyperSpinBehaviour, build_cabinet,
+    WORKER_PID, FakeWindows, GameBehavior, HyperSpinBehavior, build_cabinet,
 )
 
 
 def _start(tmp_path, hs=None, **overrides):
     cfg = build_cabinet(tmp_path)
-    fake = FakeWindows(Path(cfg.rocketlauncher_dir), hyperspin=hs or HyperSpinBehaviour())
+    fake = FakeWindows(Path(cfg.rocketlauncher_dir), hyperspin=hs or HyperSpinBehavior())
     kw = dict(hyperspin_timeout=60)
     kw.update(overrides)
     settings = gametest.RunSettings(**kw)
@@ -44,7 +44,7 @@ def test_the_intro_is_skipped_and_the_main_menu_loads(tmp_path):
 
 
 def test_play_intro_sends_no_key(tmp_path):
-    cfg, fake, settings, run_dir, journal = _start(tmp_path, HyperSpinBehaviour(intro_seconds=8))
+    cfg, fake, settings, run_dir, journal = _start(tmp_path, HyperSpinBehavior(intro_seconds=8))
     res = gametest_hyperspin.start_and_check(cfg, settings, fake, run_dir, journal, play_intro=True)
     assert res["status"] == "PASS" and "intro" not in res["reason"]
     assert fake.typed == []
@@ -52,7 +52,7 @@ def test_play_intro_sends_no_key(tmp_path):
 
 def test_hyperspin_ignoring_the_key_is_noted(tmp_path):
     cfg, fake, settings, run_dir, journal = _start(
-        tmp_path, HyperSpinBehaviour(intro_seconds=30, reacts_to_keys=False))
+        tmp_path, HyperSpinBehavior(intro_seconds=30, reacts_to_keys=False))
     res = gametest_hyperspin.start_and_check(cfg, settings, fake, run_dir, journal)
     assert res["status"] == "PASS"
     assert res["reason"].endswith("(HyperSpin ignored the key press meant to skip its intro video)")
@@ -60,7 +60,7 @@ def test_hyperspin_ignoring_the_key_is_noted(tmp_path):
 
 
 def test_an_error_dialog_fails_and_hyperspin_is_closed(tmp_path):
-    cfg, fake, settings, run_dir, journal = _start(tmp_path, HyperSpinBehaviour(popup=(2, "Error")))
+    cfg, fake, settings, run_dir, journal = _start(tmp_path, HyperSpinBehavior(popup=(2, "Error")))
     res = gametest_hyperspin.start_and_check(cfg, settings, fake, run_dir, journal)
     assert (res["status"], res["reason"]) == ("FAIL", "HyperSpin showed a pop-up: 'Error'")
     assert "HyperSpin.exe" in fake.terminated
@@ -69,20 +69,20 @@ def test_an_error_dialog_fails_and_hyperspin_is_closed(tmp_path):
 
 def test_not_loading_in_time_fails(tmp_path):
     cfg, fake, settings, run_dir, journal = _start(
-        tmp_path, HyperSpinBehaviour(intro_seconds=999, reacts_to_keys=False), hyperspin_timeout=20)
+        tmp_path, HyperSpinBehavior(intro_seconds=999, reacts_to_keys=False), hyperspin_timeout=20)
     res = gametest_hyperspin.start_and_check(cfg, settings, fake, run_dir, journal)
     assert res["reason"].startswith("HyperSpin didn't finish loading the Main Menu within 20 seconds")
     assert res["status"] == "FAIL" and "HyperSpin.exe" in fake.terminated
 
 
 def test_hyperspin_closing_by_itself_fails(tmp_path):
-    cfg, fake, settings, run_dir, journal = _start(tmp_path, HyperSpinBehaviour(quits_after=2))
+    cfg, fake, settings, run_dir, journal = _start(tmp_path, HyperSpinBehavior(quits_after=2))
     res = gametest_hyperspin.start_and_check(cfg, settings, fake, run_dir, journal)
     assert (res["status"], res["reason"]) == ("FAIL", "HyperSpin closed by itself 2 seconds after opening")
 
 
 def test_log_errors_warn_unless_ignored(tmp_path):
-    hs = HyperSpinBehaviour(intro=False, log_lines=("Error intializing joysticks",))
+    hs = HyperSpinBehavior(intro=False, log_lines=("Error intializing joysticks",))
     cfg, fake, settings, run_dir, journal = _start(tmp_path, hs)
     res = gametest_hyperspin.start_and_check(cfg, settings, fake, run_dir, journal)
     assert res["status"] == "WARN" and res["reason"].endswith("but its log has 1 error line(s)")
@@ -102,7 +102,7 @@ def _hyperspin_joysticks(cfg, text):
 
 
 def test_the_joystick_line_is_harmless_while_hyperspins_joysticks_are_off(tmp_path):
-    hs = HyperSpinBehaviour(log_lines=(_JOY_LINE,))
+    hs = HyperSpinBehavior(log_lines=(_JOY_LINE,))
     cfg, fake, settings, run_dir, journal = _start(tmp_path, hs)
     _hyperspin_joysticks(cfg, "[P1 Joystick]\nEnabled=false\nJoy=0\n\n[p2 joystick]\nEnabled = False\nJoy=1\n")
     res = gametest_hyperspin.start_and_check(cfg, settings, fake, run_dir, journal)
@@ -112,7 +112,7 @@ def test_the_joystick_line_is_harmless_while_hyperspins_joysticks_are_off(tmp_pa
 
 
 def test_other_error_lines_still_warn_while_the_joysticks_are_off(tmp_path):
-    hs = HyperSpinBehaviour(intro=False, log_lines=(_JOY_LINE, "Error loading theme"))
+    hs = HyperSpinBehavior(intro=False, log_lines=(_JOY_LINE, "Error loading theme"))
     cfg, fake, settings, run_dir, journal = _start(tmp_path, hs)
     _hyperspin_joysticks(cfg, "[P1 Joystick]\nEnabled=false\n[P2 Joystick]\nEnabled=false\n")
     res = gametest_hyperspin.start_and_check(cfg, settings, fake, run_dir, journal)
@@ -121,7 +121,7 @@ def test_other_error_lines_still_warn_while_the_joysticks_are_off(tmp_path):
 
 
 def test_the_joystick_line_warns_with_a_hint_when_hyperspin_reads_a_joystick(tmp_path):
-    hs = HyperSpinBehaviour(log_lines=(_JOY_LINE,))
+    hs = HyperSpinBehavior(log_lines=(_JOY_LINE,))
     cfg, fake, settings, run_dir, journal = _start(tmp_path, hs)
     _hyperspin_joysticks(cfg, "[P1 Joystick]\nEnabled=true\n[P2 Joystick]\nEnabled=false\n")
     res = gametest_hyperspin.start_and_check(cfg, settings, fake, run_dir, journal)
@@ -138,7 +138,7 @@ def test_the_joystick_line_warns_with_a_hint_when_hyperspin_reads_a_joystick(tmp
 
 def test_the_joystick_line_warns_when_its_settings_are_unknown(tmp_path):
     # Only P1 is known to be off: the line stays, without a hint (nothing says a joystick is on).
-    hs = HyperSpinBehaviour(intro=False, log_lines=(_JOY_LINE,))
+    hs = HyperSpinBehavior(intro=False, log_lines=(_JOY_LINE,))
     cfg, fake, settings, run_dir, journal = _start(tmp_path, hs)
     _hyperspin_joysticks(cfg, "[P1 Joystick]\nEnabled=false\n")
     res = gametest_hyperspin.start_and_check(cfg, settings, fake, run_dir, journal)
@@ -194,7 +194,7 @@ def test_closing_goes_through_the_exit_menu(tmp_path):
 
 
 def test_a_stuck_exit_menu_closes_the_window_and_tells_ledblinky(tmp_path):
-    cfg, fake, settings, run_dir, journal = _start(tmp_path, HyperSpinBehaviour(intro=False))
+    cfg, fake, settings, run_dir, journal = _start(tmp_path, HyperSpinBehavior(intro=False))
     quit_ledblinky = _exit_settings(cfg, more=_LEDBLINKY)
     gametest_hyperspin.start_and_check(cfg, settings, fake, run_dir, journal)
     fake.hyperspin.reacts_to_keys = False
@@ -280,7 +280,7 @@ def test_closing_hyperspin_that_is_gone(tmp_path):
 
 def test_a_run_with_hyperspin_opens_judges_and_closes_it(tmp_path, home):
     cfg, fake, settings, _run_dir, _journal = _start(tmp_path)
-    fake.behaviours = [GameBehaviour()]
+    fake.behaviors = [GameBehavior()]
     seen = []
     plan = gametest.Plan(games=[gametest.PlannedGame("NES", "Alpha")])
     summary = gametest.run_plan(cfg, plan, settings, fake, with_hyperspin=True, on_hyperspin=seen.append)
@@ -295,7 +295,7 @@ def test_a_run_with_hyperspin_opens_judges_and_closes_it(tmp_path, home):
 def test_a_run_never_opens_an_exit_menu_that_shuts_the_pc_down(tmp_path, home):
     cfg, fake, settings, _run_dir, _journal = _start(tmp_path)
     _exit_settings(cfg, action="shutdown")
-    fake.behaviours = [GameBehaviour()]
+    fake.behaviors = [GameBehavior()]
     plan = gametest.Plan(games=[gametest.PlannedGame("NES", "Alpha")])
     summary = gametest.run_plan(cfg, plan, settings, fake, with_hyperspin=True)
     assert summary.counts["PASS"] == 1

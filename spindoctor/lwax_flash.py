@@ -139,9 +139,9 @@ def _worst_window(times: Sequence[float], loop_ms: float, window_ms: float) -> i
 
 
 def decode_lwax(xml_text: str, controllers: Sequence[LwaxController]) -> "Tuple[List[int], List[List[Tuple[int, int, int]]]]":
-    """Frame durations and the colour every wired control shows in each frame.
+    """Frame durations and the color every wired control shows in each frame.
 
-    Controls are in label order (sorted). A single-colour port lights all three
+    Controls are in label order (sorted). A single-color port lights all three
     channels. Works on raw and editor-signed files (both carry ``Id=``).
     """
     labels = sorted({p.label for c in controllers for p in c.ports if p.label})

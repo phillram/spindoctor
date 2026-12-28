@@ -289,7 +289,7 @@ def collect_play_records(
                   f"{len(data_files)} system file(s)")
         elif data_files:
             _note(f"Data/Statistics/: found {len(data_files)} system file(s) "
-                  f"but 0 parseable records (files may be empty or unrecognised format)")
+                  f"but 0 parseable records (files may be empty or unrecognized format)")
 
     # Fallback: parse the aggregate Global Statistics.ini if no per-game data
     # was found anywhere.  This gives us at most 10 recently-played entries
@@ -386,11 +386,12 @@ def clear_wheel_artifacts(
       * All files under ``Media/<target_system>/``
       * All ``*.ini`` files under
         ``<RocketLauncher>/Modules/PCLauncher/<target_system>/``
+      * SpinDoctor's one-launch sections in the wheel's ``Games.ini``
 
     RocketLauncher's own ``Statistics.ini`` files are *never* touched —
     the synthetic wheels are derived from those; clearing the wheel just
     removes what SpinDoctor wrote.  HyperSpin's ``Settings/<system>.ini``
-    is likewise left intact as it may contain user customisations.
+    is likewise left intact as it may contain user customizations.
 
     When *dry_run* is ``True`` (the default) no files are changed; the
     returned summary describes what *would* be removed.
@@ -457,6 +458,12 @@ def clear_wheel_artifacts(
                     ini_dir.rmdir()
                 except OSError:
                     pass
+        if not dry_run:
+            from .one_launch import remove_one_launch_sections
+            try:
+                remove_one_launch_sections(target_system, rl)
+            except (OSError, UnicodeError) as exc:
+                summary.errors.append(f"one-launch sections for {target_system}: {exc}")
 
     return summary
 

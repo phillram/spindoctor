@@ -195,7 +195,7 @@ def _lit(group, panel):
                    for k in (c.get("inputCodes") or "").split("|") if k in panel})
 
 
-# ── key normalisation ─────────────────────────────────────────────────────────
+# ── key normalization ─────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("name,expected", [
     ("a", "KEYCODE_A"), ("num1", "KEYCODE_1"), ("keypad4", "KEYCODE_4PAD"),

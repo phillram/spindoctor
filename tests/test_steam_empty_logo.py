@@ -45,10 +45,10 @@ def _onebit_all_transparent() -> bytes:
     return buf.getvalue()
 
 
-def _logo(colour=(255, 255, 255, 255), box=(40, 120, 600, 240), size=(640, 360)) -> bytes:
+def _logo(color=(255, 255, 255, 255), box=(40, 120, 600, 240), size=(640, 360)) -> bytes:
     """A transparent picture with one solid block standing in for lettering."""
     img = Image.new("RGBA", size, (0, 0, 0, 0))
-    img.paste(Image.new("RGBA", (box[2] - box[0], box[3] - box[1]), colour), box[:2])
+    img.paste(Image.new("RGBA", (box[2] - box[0], box[3] - box[1]), color), box[:2])
     return _png(img)
 
 
@@ -62,7 +62,7 @@ def _dots(count: int, size=(1000, 100), alpha=255) -> bytes:
 
 GOOD = _logo()
 EMPTY = _onebit_all_transparent()
-BLACK = _logo(colour=(0, 0, 0, 255))
+BLACK = _logo(color=(0, 0, 0, 255))
 
 
 # ── _logo_trouble ────────────────────────────────────────────────────────────
@@ -95,7 +95,7 @@ def test_the_empty_limit_is_two_per_thousand_visible_pixels():
 
 @pytest.mark.parametrize("data", [
     GOOD,
-    _logo(colour=(200, 40, 40, 255)),
+    _logo(color=(200, 40, 40, 255)),
     # A small logo on a big picture still shows.
     _logo(box=(500, 300, 780, 360), size=(1280, 720)),
     # An opaque picture (a banner) is no clear logo, but nothing is wrong with it.
@@ -107,11 +107,11 @@ def test_a_visible_logo_is_fine(data):
     assert _logo_trouble(data) == ""
 
 
-@pytest.mark.parametrize("colour", [(0, 0, 0, 255), (20, 20, 20, 255), (0, 0, 0, 200)])
-def test_black_lettering_is_dark(colour):
+@pytest.mark.parametrize("color", [(0, 0, 0, 255), (20, 20, 20, 255), (0, 0, 0, 200)])
+def test_black_lettering_is_dark(color):
     from spindoctor.scraper import _logo_trouble
 
-    assert _logo_trouble(_logo(colour=colour)) == "dark"
+    assert _logo_trouble(_logo(color=color)) == "dark"
 
 
 def test_black_lettering_with_a_light_outline_is_fine():
@@ -124,7 +124,7 @@ def test_black_lettering_with_a_light_outline_is_fine():
 
 
 def test_a_dark_logo_whose_faint_edge_is_light_is_still_dark():
-    """Only solid pixels (half opaque or more) count for the colour."""
+    """Only solid pixels (half opaque or more) count for the color."""
     from spindoctor.scraper import _logo_trouble
 
     img = Image.new("RGBA", (640, 360), (0, 0, 0, 0))

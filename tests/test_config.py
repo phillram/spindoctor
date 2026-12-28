@@ -102,7 +102,7 @@ def test_lightgun_off_preserves_other_override_keys():
     assert cfg.system_overrides["Sinden"] == {"emulator": "Sinden.exe"}
 
 
-# ─── serialisation ───────────────────────────────────────────────────────────
+# ─── serialization ───────────────────────────────────────────────────────────
 
 
 def test_from_dict_filters_unknown_keys():
@@ -271,6 +271,26 @@ def test_save_config_clears_override_cache(isolated_config):
 
 
 # ─── get_rom_extensions ──────────────────────────────────────────────────────
+
+
+def test_systems_spindoctor_doesnt_name_get_es_des_extensions(isolated_config):
+    # Real cabinet wheels that used to fall back to the generic guess.
+    assert ".sfc" in config_mod.get_rom_extensions("Nintendo Super Famicom")
+    assert ".dim" in config_mod.get_rom_extensions("Sharp x68000")
+    assert ".a52" in config_mod.get_rom_extensions("Atari 5200")
+    assert ".mgt" in config_mod.get_rom_extensions("MGT Sam Coupe")
+    assert ".wad" in config_mod.get_rom_extensions("Doom")
+
+
+def test_spindoctors_own_table_wins_over_es_de(isolated_config):
+    # ES-DE's Game Boy entry also lists Super Game Boy files (.sfc); ours doesn't.
+    assert config_mod.get_rom_extensions("Nintendo Game Boy") == [".gb", ".zip", ".7z"]
+    assert config_mod.get_rom_extensions("Sega Saturn") == config_mod.ROM_EXTENSIONS["saturn"]
+
+
+def test_es_de_names_match_whole_words_only(isolated_config):
+    # "electron" (Acorn Electron) is inside "Electronic", but not a word of it.
+    assert config_mod.get_rom_extensions("Handheld Electronic") == config_mod.ROM_EXTENSIONS["default"]
 
 
 def test_get_rom_extensions_exact_lookup(isolated_config):

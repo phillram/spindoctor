@@ -28,6 +28,15 @@ Pip console scripts and source wrappers call the same implementations.
 `_net` HTTP sessions; `_compat` platform differences; `_errors` error messages;
 `_singleton` the GUI lock. Keep domain policy out of generic helpers.
 
+LED animations: `lwax` parses input maps and holds the generic builders,
+`lwax_patterns` the batch effects and the example panel's layout groups
+(`LEFT_RIGHT_ORDER`, `RADIAL_RINGS`), `lwax_cute` the cute patterns, their
+themes and panel positions (`PANEL_POS`), and `lwax_flash` the flash scorer.
+Keep one copy of each layout. A new colorway is a new `CuteTheme`, not new
+code. Tests pin the built-in themes and the older batch files byte for byte
+because signed copies are installed on cabinets: add themes or families
+rather than changing an existing one's colors, seed or timing.
+
 ## Shared pipelines
 
 Favorites and ranked wheels share `favorites._write_synthetic_wheel`. Selection,

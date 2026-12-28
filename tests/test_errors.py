@@ -76,7 +76,7 @@ def test_path_too_long_mentions_260_chars():
 
 
 def test_unknown_falls_back_to_str_exc():
-    """An OSError with no recognised errno still produces something
+    """An OSError with no recognized errno still produces something
     informative — we don't lose the OS's own message."""
     # errno 999 doesn't exist on any platform.
     e = OSError(999, "some weird filesystem driver said no")

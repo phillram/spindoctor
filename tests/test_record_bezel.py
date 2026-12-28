@@ -331,7 +331,7 @@ def _made(tmp_path, source, name, seconds=4) -> Path:
 @real
 def test_real_takes_with_a_bezel(tmp_path):
     tools = clips.Tools(_FFMPEG, shutil.which("ffprobe"))
-    # Lit colour bars down both sides of the 4:3 middle, which is black.
+    # Lit color bars down both sides of the 4:3 middle, which is black.
     black = _made(tmp_path, "smptebars=s=1280x720:r=30[b];color=black:s=960x720:r=30[g];[b][g]overlay=160:0",
                   "black.mkv")
     assert not tools.analyze(black, "full").is_black

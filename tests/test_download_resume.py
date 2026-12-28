@@ -287,7 +287,7 @@ def test_url_extension_does_not_override_destination(tmp_path, monkeypatch):
     HyperSpin locates media by exact filename (GameName.png, GameName.mp4,
     etc.).  If the CDN serves a JPEG at a .jpg URL but the slot expects .png,
     saving as .jpg means HyperSpin silently ignores the file.  The downloader
-    must always honour the path returned by media_path(), regardless of what
+    must always honor the path returned by media_path(), regardless of what
     the URL path ends with.  Regression guard: the old _MEDIA_EXTS override
     block was removed in PR #350 for this reason.
     """
@@ -420,12 +420,12 @@ def test_os_replace_failure_when_dest_absent_leaves_no_dest(tmp_path, monkeypatc
     assert r.success is False
 
 
-# ─── extension normalisation + PNG conversion ─────────────────────────────────
+# ─── extension normalization + PNG conversion ─────────────────────────────────
 
 
-def test_uppercase_dest_extension_normalised_to_lowercase(tmp_path, monkeypatch):
+def test_uppercase_dest_extension_normalized_to_lowercase(tmp_path, monkeypatch):
     """A destination path with an uppercase extension (e.g. .PNG) must be
-    normalised to lowercase before the file is written.  HyperSpin filename
+    normalized to lowercase before the file is written.  HyperSpin filename
     lookups are case-sensitive on Linux and the canonical extension is .png.
     """
     from pathlib import Path as _Path
@@ -438,7 +438,7 @@ def test_uppercase_dest_extension_normalised_to_lowercase(tmp_path, monkeypatch)
 
     monkeypatch.setattr(dl._session, "get", fake_get)
     # Monkeypatch _convert_to_png_inplace to a no-op so we're only testing
-    # the extension normalisation, not the conversion.
+    # the extension normalization, not the conversion.
     monkeypatch.setattr("spindoctor.media._convert_to_png_inplace", lambda _p: None)
 
     r = dl.download_to_path(dest, "https://cdn/img.png", label="1942", media_type="wheel")

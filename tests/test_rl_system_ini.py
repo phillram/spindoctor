@@ -114,7 +114,7 @@ def test_folder_layout_preserves_default_emulator(tmp_path):
     existing Emulators.ini.
 
     This is the primary root cause of the post-migration breakage: systems
-    whose emulator SpinDoctor doesn't recognise (e.g. SSF for Sega Saturn,
+    whose emulator SpinDoctor doesn't recognize (e.g. SSF for Sega Saturn,
     Mednafen for TurboGrafx-16, NullDC for Dreamcast) had Default_Emulator
     overwritten with the fallback 'RetroArch'.  RocketLauncher then searched
     for RetroArch's Emu_Path, found a bare [RetroArch] section added by

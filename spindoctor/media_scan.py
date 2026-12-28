@@ -77,7 +77,7 @@ _FOLDER_HINTS: dict[str, str] = {
 }
 _FOLDER_HINTS.update({parts[-1].lower(): kind for kind, parts in MEDIA_DIR_MAP.items()})
 
-# Extensions we recognise as media. Anything else is ignored entirely.
+# Extensions we recognize as media. Anything else is ignored entirely.
 _IMAGE_EXTS = set(MEDIA_SEARCH_EXTENSIONS["wheel"])
 _VIDEO_EXTS = set(MEDIA_SEARCH_EXTENSIONS["video"])
 _SOUND_EXTS = set(MEDIA_SEARCH_EXTENSIONS["sound"])
@@ -155,8 +155,8 @@ def scan_local_media(
 ) -> list[LocalMediaFile]:
     """Walk *source_dir* and return one ``LocalMediaFile`` per media file.
 
-    Files whose extension isn't recognised at all are silently skipped
-    (they're not media). Files we recognise but can't classify are
+    Files whose extension isn't recognized at all are silently skipped
+    (they're not media). Files we recognize but can't classify are
     returned with ``media_type=None`` so the caller can bucket them as
     ``unknown_type``.
     """

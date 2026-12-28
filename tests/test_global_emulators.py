@@ -22,7 +22,7 @@ def test_creates_ini_with_known_emulators(tmp_path):
     assert "Emu_Path=" in text
     assert "Rom_Extension=" in text
     # Must NOT use the old wrong key names — Emulator_Application_Path /
-    # Emulator_Extension are SpinDoctor inventions that RL does not recognise,
+    # Emulator_Extension are SpinDoctor inventions that RL does not recognize,
     # and using them produces the 'Could not find an Emu_path' error on launch.
     assert "Emulator_Application_Path=" not in text
     assert "Emulator_Path=" not in text
