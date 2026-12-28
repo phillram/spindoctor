@@ -3,8 +3,9 @@ name: Real cabinet (weekly)
 # Every button and Console preset, run against a stripped copy of the owner's
 # real cabinet (private repo phillram/spindoctor-cabinet, read with a read-only
 # deploy key). Pins what each command changes and fails on previews that write
-# to the cabinet. It runs weekly and by hand ("Run workflow" on any branch),
-# never on pushes, pull requests or releases. The buttons and presets are split
+# to the cabinet. It runs weekly and by hand ("Run workflow", or a push to a
+# real-cabinet-check/<name> branch), never on other pushes, pull requests or
+# releases. The buttons and presets are split
 # into four parts (by a hash of their names), each on its own machine at once.
 #
 # A weekly run on main that fails opens an issue labeled real-cabinet (or
@@ -15,6 +16,10 @@ on:
   schedule:
     - cron: '0 8 * * 6'   # Saturdays 08:00 UTC
   workflow_dispatch: {}
+  # "Run workflow" needs this file on main; pushing any commit to a branch
+  # named real-cabinet-check/<name> runs it from that commit instead.
+  push:
+    branches: ['real-cabinet-check/**']
 
 permissions:
   contents: read
