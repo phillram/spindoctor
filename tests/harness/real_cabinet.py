@@ -391,6 +391,16 @@ def _refresh(snap: Snapshot, root: Path, rels: List[str]) -> None:
             snap[rel] = (st.st_size, st.st_mtime_ns)
 
 
+def _inside(rel: str, folders: set) -> bool:
+    """Some parent folder of *rel* is in *folders*."""
+    parent = rel.rpartition("/")[0]
+    while parent:
+        if parent in folders:
+            return True
+        parent = parent.rpartition("/")[0]
+    return False
+
+
 def changes_between(before: Snapshot, after: Snapshot) -> List[Tuple[str, str]]:
     """``[(kind, path)]`` with kind added / modified / deleted, folders included."""
     out = []
@@ -588,15 +598,17 @@ class RevertingSandbox(Sandbox):
 
     def _damage(self, area: str, live: Path, kind: str, rel: str) -> List[str]:
         """What a command broke in a file it wrote (``file_checks``), judged against the template."""
-        path = live / rel
-        if kind == "deleted" or not path.is_file():
+        if kind == "deleted":
             return []
-        pristine = self._template(area) / rel
         in_cabinet = area == "e" or (area == "root" and rel.startswith(("Arcade/", "E/")))
         # SpinDoctor's own folder on E: (the cabinet config's backups, output, audits).
         own = (area == "e" and rel.startswith("spindoctor/")) or (area == "root" and rel.startswith("E/spindoctor/"))
         if kind == "added" and (own or not in_cabinet):
             return []  # a copy (backup, migration, report) of whatever the source held
+        path = live / rel
+        if not path.is_file():
+            return []
+        pristine = self._template(area) / rel
         before = pristine.read_bytes() if kind == "modified" and pristine.is_file() else None
         try:
             return damage(path.name, before, path.read_bytes())
@@ -623,14 +635,19 @@ class RevertingSandbox(Sandbox):
                              else kind, prefix + rel) for kind, rel in found]
                 damaged += ["{}: {}".format(prefix + rel, problem)
                             for kind, rel in found for problem in self._damage(area, live, kind, rel)]
+                # A new folder goes whole (a backup is ~500,000 files): nothing in it
+                # is removed or re-read on its own.
+                new_folders = {rel for kind, rel in found if kind == "added" and (live / rel).is_dir()
+                               and not (live / rel).is_symlink()}
+                todo = [(kind, rel) for kind, rel in found if not _inside(rel, new_folders)]
                 # Additions go first: a case-only rename (Controls.ini replaced as
                 # controls.ini) is one file on Windows, so putting the old name
                 # back and then removing the "added" one would delete it.
                 # Deepest first, so added folders go after their files.
-                for kind, rel in sorted(found, key=lambda c: (c[0] != "added", -c[1].count("/"))):
+                for kind, rel in sorted(todo, key=lambda c: (c[0] != "added", -c[1].count("/"))):
                     self._restore(slot, area, kind, rel)
                 # Only what was put back changed: re-read those, not the whole cabinet.
-                _refresh(slot["snap"][area], live, [rel for _kind, rel in found])
+                _refresh(slot["snap"][area], live, [rel for _kind, rel in todo])
                 watcher = slot.get("watch", {}).get(area)
                 if watcher is not None:
                     watcher.settle()  # the notices of putting it back
