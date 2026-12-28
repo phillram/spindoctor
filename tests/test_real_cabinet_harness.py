@@ -408,3 +408,46 @@ def test_the_private_details_list_only_the_lines_that_differ():
         "- [apply] added Staging/a.ini", "- [apply] deleted E/b.zip", "- [apply] exit 0",
         "- [apply] outcome command", "- [apply] run spindoctor migrate",
         "+ [apply] exit ", "+ [apply] outcome validation", '+ [apply] validation: "Pick a folder first"']
+
+
+def _part_file(tmp_path, i, n, buttons, presets, seconds):
+    import json
+
+    path = tmp_path / "part{}.json".format(i)
+    path.write_text(json.dumps({
+        "buttons": buttons, "presets": presets, "crashes": {}, "outputs": {"x": "tail"},
+        "preview_writes": {}, "damaged_files": {}, "environment": "ffmpeg=no",
+        "seconds": seconds, "phases": {"part {}/{}".format(i, n): {"run the commands": 1.0}}}), encoding="utf-8")
+    return path
+
+
+def test_ci_parts_merge_into_the_baseline_and_its_times(tmp_path):
+    import json
+
+    from tests.harness.baseline import baseline_text, merge_into
+
+    a = _part_file(tmp_path, 0, 2, {"B / one": {"dry": {"outcome": "command"}}}, {"doctor": {"run": "d", "exit": 0}},
+                   {"B / one": 2.0, "doctor": 30.5})
+    b = _part_file(tmp_path, 1, 2, {"B / two": {"dry": {"outcome": "validation"}}}, {}, {"B / two": 1.0})
+    out = tmp_path / "out"
+    merge_into(out, [a, b])
+    written = json.loads((out / "baseline.json").read_text(encoding="utf-8"))
+    assert sorted(written["buttons"]) == ["B / one", "B / two"] and list(written["presets"]) == ["doctor"]
+    assert "outputs" not in written and "seconds" not in written and "phases" not in written
+    assert written["environment"] == "ffmpeg=no"
+    assert json.loads((out / "seconds.json").read_text(encoding="utf-8")) == {"B / one": 2.0, "B / two": 1.0,
+                                                                                "doctor": 30.5}
+    # The same text --write produces from one whole observation.
+    whole = dict(written, outputs={}, seconds={}, phases={"whole": {}})
+    assert (out / "baseline.json").read_text(encoding="utf-8") == baseline_text(whole)[0]
+
+
+def test_merging_ci_parts_refuses_a_missing_or_repeated_part(tmp_path):
+    from tests.harness.baseline import merge_into
+
+    a = _part_file(tmp_path, 0, 3, {}, {}, {})
+    b = _part_file(tmp_path, 1, 3, {}, {}, {})
+    with pytest.raises(SystemExit, match="every part"):
+        merge_into(tmp_path / "out", [a, b])
+    with pytest.raises(SystemExit, match="every part"):
+        merge_into(tmp_path / "out", [a, a, b])

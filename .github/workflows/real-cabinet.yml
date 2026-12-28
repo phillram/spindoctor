@@ -12,6 +12,13 @@ name: Real cabinet (weekly)
 # run's summary and kept as an artifact, for refreshing seconds.json:
 #   python -m tests.harness.baseline --seconds-from timings-part-*.json
 #
+# A rebaseline run (by hand with "rebaseline" checked, or a push to a
+# real-cabinet-check/<name> branch holding .github/real-cabinet-rebaseline)
+# records what every button and preset does instead of comparing, and the
+# "New baseline" job writes baseline.json and seconds.json for the whole run to
+# the private repo phillram/spindoctor-ci-results (baselines/<run>-<attempt>/).
+# Review the difference, then commit them to the private cabinet repository.
+#
 # A weekly run on main that fails opens an issue labeled real-cabinet (or
 # comments on the open one); a passing run closes it. The issue carries only a
 # link to the run, and the run's log names only the commands that differ:
@@ -19,7 +26,12 @@ name: Real cabinet (weekly)
 on:
   schedule:
     - cron: '0 8 * * 6'   # Saturdays 08:00 UTC
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      rebaseline:
+        description: "Record a new baseline instead of comparing (it goes to the private results repository for review)"
+        type: boolean
+        default: false
   # "Run workflow" needs this file on main; pushing any commit to a branch
   # named real-cabinet-check/<name> runs it from that commit instead.
   push:
@@ -43,6 +55,18 @@ jobs:
         part: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Compare or record a new baseline
+        id: mode
+        shell: bash
+        env:
+          ASKED: ${{ inputs.rebaseline }}
+        run: |
+          if [ "$ASKED" = "true" ] || { [ "$GITHUB_EVENT_NAME" = push ] && [ -f .github/real-cabinet-rebaseline ]; }; then
+            echo "rebaseline=true" >> "$GITHUB_OUTPUT"; echo "Recording a new baseline"
+          else
+            echo "rebaseline=false" >> "$GITHUB_OUTPUT"; echo "Comparing with the baseline"
+          fi
 
       # The cabinet runs the frozen EXE, so the commands run through one built
       # the release way (Python 3.8 + PyInstaller 5), plus the harness guard hook.
@@ -128,6 +152,7 @@ jobs:
           "Real-time protection now on: $((Get-MpComputerStatus).RealTimeProtectionEnabled)"
 
       - name: Run against the real cabinet
+        if: steps.mode.outputs.rebaseline != 'true'
         env:
           SPINDOCTOR_CABINET: ${{ github.workspace }}\cabinet
           # The workspace is on D:; ROM stand-ins go on C:, as the cabinet has Arcade on D: and ROMs on E:.
@@ -147,10 +172,34 @@ jobs:
         # captured output is never shown.
         run: pytest -q tests/test_real_cabinet.py --durations=15 --show-capture=no
 
+      # Everything this part saw goes only to observed-part-N.json, which is
+      # pushed to the private results repository; the timings file keeps only
+      # names and seconds, as in a normal run.
+      - name: Record what the real cabinet does (rebaseline)
+        if: steps.mode.outputs.rebaseline == 'true'
+        env:
+          SPINDOCTOR_CABINET: ${{ github.workspace }}\cabinet
+          SPINDOCTOR_CABINET_E_ROOT: C:\cabinet-e
+          SPINDOCTOR_EXE_DIR: ${{ github.workspace }}\dist
+          SPINDOCTOR_CABINET_SHARD: ${{ matrix.part }}/8
+          OBSERVED: ${{ runner.temp }}\observed-part-${{ matrix.part }}.json
+          TIMINGS: ${{ runner.temp }}\timings-part-${{ matrix.part }}.json
+          # Its whole output can name cabinet files, so it goes only to the
+          # details file (pushed privately if this fails); the public log gets
+          # the progress lines and counts.
+          LOG: ${{ runner.temp }}\details-part-${{ matrix.part }}.txt
+        shell: bash
+        run: |
+          set +o pipefail
+          python -m tests.harness.baseline --real --json-out "$OBSERVED" 2>&1 | tee "$LOG" | grep --line-buffered -E '^\[harness|^[0-9]+ buttons, '
+          status=${PIPESTATUS[0]}
+          [ "$status" = 0 ] || { echo "the baseline run failed ($status); its output is in the private results repository"; exit "$status"; }
+          python -c "import json,sys; d=json.load(open(sys.argv[1],encoding='utf-8')); json.dump({'seconds':d['seconds'],'phases':d['phases']},open(sys.argv[2],'w',encoding='utf-8'))" "$OBSERVED" "$TIMINGS"
+
       # The details never go into this public log: they are pushed, unprinted,
       # to the private repo phillram/spindoctor-ci-results (write deploy key).
       - name: Check out the private results repository
-        if: failure()
+        if: failure() || steps.mode.outputs.rebaseline == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: phillram/spindoctor-ci-results
@@ -178,6 +227,26 @@ jobs:
           git commit -q -m "Run $GITHUB_RUN_ID part $PART/8"
           for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break; sleep $((i * 5)); done
           echo "Details: phillram/spindoctor-ci-results, $DEST/part-$PART.txt"
+
+      - name: Keep this part's results privately (rebaseline)
+        if: success() && steps.mode.outputs.rebaseline == 'true'
+        shell: bash
+        env:
+          OBSERVED: ${{ runner.temp }}/observed-part-${{ matrix.part }}.json
+          DEST: baselines/${{ github.run_id }}-${{ github.run_attempt }}
+          PART: ${{ matrix.part }}
+          GIT_AUTHOR_NAME: phillram
+          GIT_AUTHOR_EMAIL: 14913130+phillram@users.noreply.github.com
+          GIT_COMMITTER_NAME: phillram
+          GIT_COMMITTER_EMAIL: 14913130+phillram@users.noreply.github.com
+        run: |
+          mkdir -p "ci-results/$DEST"
+          cp "$OBSERVED" "ci-results/$DEST/part-$PART.json"
+          cd ci-results
+          git add "$DEST/part-$PART.json"
+          git commit -q -m "Baseline run $GITHUB_RUN_ID part $PART/8"
+          for i in 1 2 3 4 5 6; do git pull -q --rebase && git push -q && exit 0; sleep $((i * 5)); done
+          exit 1
 
       - name: Slowest buttons and presets
         if: always()
@@ -209,6 +278,60 @@ jobs:
           path: ${{ runner.temp }}\timings-part-${{ matrix.part }}.json
           if-no-files-found: ignore
           retention-days: 30
+
+  baseline:
+    # A rebaseline run: merge the eight parts into one baseline in the private
+    # results repository. Prints only counts.
+    name: New baseline
+    needs: real-cabinet
+    if: always() && needs.real-cabinet.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Compare or record a new baseline
+        id: mode
+        shell: bash
+        env:
+          ASKED: ${{ inputs.rebaseline }}
+        run: |
+          if [ "$ASKED" = "true" ] || { [ "$GITHUB_EVENT_NAME" = push ] && [ -f .github/real-cabinet-rebaseline ]; }; then
+            echo "rebaseline=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "rebaseline=false" >> "$GITHUB_OUTPUT"; echo "Not a rebaseline run: nothing to do"
+          fi
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        if: steps.mode.outputs.rebaseline == 'true'
+        with:
+          python-version: '3.12'
+
+      - name: Check out the private results repository
+        if: steps.mode.outputs.rebaseline == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: phillram/spindoctor-ci-results
+          ssh-key: ${{ secrets.CI_RESULTS_KEY }}
+          path: ci-results
+
+      - name: Merge the parts into baseline.json and seconds.json
+        if: steps.mode.outputs.rebaseline == 'true'
+        env:
+          DEST: baselines/${{ github.run_id }}-${{ github.run_attempt }}
+          GIT_AUTHOR_NAME: phillram
+          GIT_AUTHOR_EMAIL: 14913130+phillram@users.noreply.github.com
+          GIT_COMMITTER_NAME: phillram
+          GIT_COMMITTER_EMAIL: 14913130+phillram@users.noreply.github.com
+        run: |
+          pip install -q -e .
+          python -m tests.harness.baseline --merge-into "ci-results/$DEST" ci-results/$DEST/part-*.json
+          cd ci-results
+          { echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "commit: $GITHUB_SHA ($GITHUB_REF_NAME)"; } > "$DEST/README.txt"
+          git add "$DEST/baseline.json" "$DEST/seconds.json" "$DEST/README.txt"
+          git commit -q -m "New baseline from run $GITHUB_RUN_ID"
+          git push -q
+          echo "Review phillram/spindoctor-ci-results $DEST/baseline.json, then commit it with seconds.json to the cabinet repository."
 
   report:
     # Weekly runs on main only: a branch run by hand is watched by whoever started it.
