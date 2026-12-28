@@ -549,6 +549,7 @@ def main() -> None:  # python -m tests.harness.baseline [--real] [--write] [--pa
     import time
 
     t0 = time.monotonic()
+    os.environ.setdefault("SPINDOCTOR_HARNESS_PROGRESS", "1")  # say how far along it is (parts inherit it)
     real = "--real" in sys.argv
     parts = int(sys.argv[sys.argv.index("--parts") + 1]) if "--parts" in sys.argv else 1
     if shard_from_env() is not None and ("--write" in sys.argv or parts > 1):

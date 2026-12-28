@@ -245,6 +245,32 @@ class Sandbox:
             return Run(binary, args, None, out + "\n[harness] timed out after {}s".format(timeout), work)
 
     def run_many(self, commands: Iterable[Tuple[str, Sequence[str]]], workers: int = 8) -> List[Run]:
+        """Run *commands*; with ``SPINDOCTOR_HARNESS_PROGRESS=1``, say on stderr
+        how many are done and when the rest should be (command names only)."""
+        import os
+        import threading
+        import time
+
         commands = list(commands)
+        progress = os.environ.get("SPINDOCTOR_HARNESS_PROGRESS") == "1"
+        part = os.environ.get("SPINDOCTOR_CABINET_SHARD", "")
+        state = {"done": 0, "t0": time.monotonic(), "said": 0.0}
+        lock = threading.Lock()
+
+        def one(c):
+            run = self.run(c[0], c[1])
+            if progress:
+                with lock:
+                    state["done"] += 1
+                    now = time.monotonic()
+                    if now - state["said"] >= 60 or state["done"] == len(commands):
+                        state["said"] = now
+                        spent = now - state["t0"]
+                        left = spent / state["done"] * (len(commands) - state["done"])
+                        sys.stderr.write("[harness{}] {}/{} commands, {:.0f} min in, about {:.0f} min left\n".format(
+                            " part " + part if part else "", state["done"], len(commands), spent / 60, left / 60))
+                        sys.stderr.flush()
+            return run
+
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            return list(pool.map(lambda c: self.run(c[0], c[1]), commands))
+            return list(pool.map(one, commands))

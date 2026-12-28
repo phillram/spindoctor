@@ -17,6 +17,7 @@ import os
 import queue
 import re
 import shutil
+import sys
 import tempfile
 import threading
 from dataclasses import dataclass
@@ -335,7 +336,9 @@ Snapshot = Dict[str, Optional[Tuple[int, int]]]
 def snapshot(root: Path) -> Snapshot:
     """``{relative path: (size, mtime_ns) or None for folders}`` for everything under *root*."""
     out: Snapshot = {}
-    stack = [root]
+    base = os.path.join(str(root), "")
+    cut = len(base)  # entry paths start with *base*: slicing beats os.path.relpath 2:1 here
+    stack = [base]
     while stack:
         folder = stack.pop()
         try:
@@ -343,10 +346,10 @@ def snapshot(root: Path) -> Snapshot:
         except OSError:
             continue
         for entry in entries:
-            rel = os.path.relpath(entry.path, root).replace("\\", "/")
+            rel = entry.path[cut:].replace("\\", "/")
             if entry.is_dir(follow_symlinks=False):
                 out[rel] = None
-                stack.append(Path(entry.path))
+                stack.append(entry.path)
             else:
                 st = entry.stat(follow_symlinks=False)
                 out[rel] = (st.st_size, st.st_mtime_ns)
@@ -465,7 +468,34 @@ class RevertingSandbox(Sandbox):
                 self._relocate_one(path, slot)
         rename_listxml_cache(home, self.template_home, root)
         slot["snap"] = {area: snapshot(slot[area]) for area in self._areas(slot)}
+        from . import change_watch
+
+        slot["watch"] = {area: change_watch.start(str(slot[area])) for area in self._areas(slot)}
+        for watcher in slot["watch"].values():
+            if watcher is not None:
+                watcher.settle()
         return slot
+
+    def _found(self, slot: dict, area: str) -> List[Tuple[str, str]]:
+        """What the last command changed in *area*: from Windows' change notices
+        when there were no lost ones, else by scanning the whole copy."""
+        from . import change_watch
+
+        live, before = slot[area], slot["snap"][area]
+        watcher = slot.get("watch", {}).get(area)
+        if watcher is None:
+            return changes_between(before, snapshot(live))
+        names, lost = watcher.settle()
+        if lost:
+            return changes_between(before, snapshot(live))
+        found = change_watch.changes_at(before, str(live), names)
+        if os.environ.get("SPINDOCTOR_HARNESS_CHECK_WATCH") == "1":
+            scanned = changes_between(before, snapshot(live))
+            if scanned != found:
+                sys.stderr.write("[harness] change notices missed {} / added {} in {}\n".format(
+                    sorted(set(scanned) - set(found))[:5], sorted(set(found) - set(scanned))[:5], area))
+                return scanned
+        return found
 
     @staticmethod
     def _areas(slot: dict) -> List[str]:
@@ -587,7 +617,7 @@ class RevertingSandbox(Sandbox):
             for area in self._areas(slot):
                 prefix = prefixes[area]
                 live = slot[area]
-                found = changes_between(slot["snap"][area], snapshot(live))
+                found = self._found(slot, area)
                 # Same bytes, new date: an undo that put a file back, or a save that changed nothing.
                 changes += [("rewritten" if kind == "modified" and self._same_as_template(slot, area, rel)
                              else kind, prefix + rel) for kind, rel in found]
@@ -601,6 +631,9 @@ class RevertingSandbox(Sandbox):
                     self._restore(slot, area, kind, rel)
                 # Only what was put back changed: re-read those, not the whole cabinet.
                 _refresh(slot["snap"][area], live, [rel for _kind, rel in found])
+                watcher = slot.get("watch", {}).get(area)
+                if watcher is not None:
+                    watcher.settle()  # the notices of putting it back
             run.changes = changes
             run.damaged = damaged
             # How to read this run's paths as template paths (lines, output).
@@ -613,6 +646,10 @@ class RevertingSandbox(Sandbox):
         return super().run_many(commands, workers=workers or self.workers)
 
     def cleanup(self):
+        while not self._slots.empty():
+            for watcher in self._slots.get_nowait().get("watch", {}).values():
+                if watcher is not None:
+                    watcher.close()
         super().cleanup()
         if self.e_base is not None:
             shutil.rmtree(self.e_base, ignore_errors=True)
