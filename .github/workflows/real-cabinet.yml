@@ -135,6 +135,11 @@ jobs:
           SPINDOCTOR_EXE_DIR: ${{ github.workspace }}\dist
           SPINDOCTOR_CABINET_SHARD: ${{ matrix.part }}/8
           SPINDOCTOR_HARNESS_TIMINGS: ${{ runner.temp }}\timings-part-${{ matrix.part }}.json
+          # Only on a real-cabinet-check/<name> branch: when it has
+          # .github/real-cabinet-only.txt, run just the buttons and presets it
+          # names (one per line), to try a fix in minutes. Weekly and by-hand
+          # runs always run everything.
+          SPINDOCTOR_CABINET_ONLY: ${{ github.event_name == 'push' && format('{0}\.github\real-cabinet-only.txt', github.workspace) || '' }}
         # The log is public: the tests name only the commands that differ, and
         # captured output is never shown.
         run: pytest -q tests/test_real_cabinet.py --durations=15 --show-capture=no

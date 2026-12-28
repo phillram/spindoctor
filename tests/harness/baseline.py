@@ -348,13 +348,36 @@ def plan_for(part: Part) -> Plan:
     return plan_parts(seconds, part[1]) if seconds else None
 
 
+ONLY_ENV = "SPINDOCTOR_CABINET_ONLY"
+_ONLY_CACHE: Dict[str, Tuple[str, set]] = {}
+
+
+def only_from_env() -> Optional[set]:
+    """``SPINDOCTOR_CABINET_ONLY=<file>``: run and check only the buttons and
+    presets the file names, one per line (``#`` starts a comment), to try a fix
+    in minutes instead of a full run. ``None`` (everything) when unset or the
+    file doesn't exist."""
+    raw = os.environ.get(ONLY_ENV, "").strip()
+    if not raw or not Path(raw).is_file():
+        return None
+    text = Path(raw).read_text(encoding="utf-8")
+    if _ONLY_CACHE.get(raw, (None,))[0] != text:
+        names = [line.split("#", 1)[0].strip() for line in text.splitlines()]
+        _ONLY_CACHE[raw] = (text, {part_key(n) for n in names if n})
+    return _ONLY_CACHE[raw][1]
+
+
 def in_part(key: str, part: Part, plan: Plan = None) -> bool:
     """Whether the button or preset *key* is in *part*: by *plan* (the recorded
     times, :func:`plan_for`) when it has the key, else by a hash of its name,
-    so each always lands in the same part."""
+    so each always lands in the same part. With :func:`only_from_env`, only
+    the keys it names are in any part."""
+    only = only_from_env()
+    key = part_key(key)
+    if only is not None and key not in only:
+        return False
     if part is None:
         return True
-    key = part_key(key)
     if plan is not None and key in plan:
         return plan[key] == part[0]
     return zlib.crc32(key.encode("utf-8")) % part[1] == part[0]
@@ -362,7 +385,7 @@ def in_part(key: str, part: Part, plan: Plan = None) -> bool:
 
 def restrict(data: dict, part: Part, plan: Plan = None) -> dict:
     """*data* (a baseline) cut down to what *part* runs."""
-    if part is None:
+    if part is None and only_from_env() is None:
         return data
     out = dict(data)
     out["buttons"] = {k: v for k, v in data.get("buttons", {}).items() if in_part(k, part, plan)}
@@ -746,6 +769,8 @@ def main() -> None:  # python -m tests.harness.baseline [--real] [--write] [--pa
     parts = int(sys.argv[sys.argv.index("--parts") + 1]) if "--parts" in sys.argv else 1
     if shard_from_env() is not None and ("--write" in sys.argv or parts > 1):
         raise SystemExit("unset {}: the baseline holds every button and preset".format(SHARD_ENV))
+    if only_from_env() is not None and "--write" in sys.argv:
+        raise SystemExit("unset {}: the baseline holds every button and preset".format(ONLY_ENV))
     part = shard_from_env()
     data = (_collect_in_parts(parts, real) if parts > 1
             else collect(progress=None, real=real, part=part, plan=plan_for(part) if real else None))

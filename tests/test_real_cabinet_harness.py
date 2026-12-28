@@ -373,3 +373,24 @@ def test_a_changed_entry_says_what_kind_of_difference_it_is():
                           entry(run="spindoctor migrate --target <CAB>/staging"))
     assert run == ["command line: 1 only in the baseline, 1 only now: letter case only (depth 1)"]
     assert "Wheel" not in "".join(case) and "log" not in "".join(dated)
+
+
+def test_only_the_named_buttons_and_presets_run_when_asked(monkeypatch, tmp_path):
+    from tests.harness.baseline import in_part, restrict
+
+    only = tmp_path / "only.txt"
+    only.write_text("# trying a fix\nmigrate --target <PATH> --apply   # the plain one\nHome / Doctor / Run\n",
+                    encoding="utf-8")
+    data = {"buttons": {"Home / Doctor / Run": {}, "Home / Doctor / Run #2": {}, "Media / Fetch": {}},
+            "presets": {"migrate --target <PATH> --apply": {"run": "a"}, "doctor": {"run": "b"}},
+            "preview_writes": {}, "damaged_files": {"a": ["x"], "b": ["y"]}}
+    monkeypatch.setenv("SPINDOCTOR_CABINET_ONLY", str(only))
+    whole = restrict(data, None)
+    assert sorted(whole["buttons"]) == ["Home / Doctor / Run", "Home / Doctor / Run #2"]
+    assert list(whole["presets"]) == ["migrate --target <PATH> --apply"]
+    assert whole["damaged_files"] == {"a": ["x"]}
+    assert not any(in_part("doctor", (i, 3)) for i in range(3))
+    assert sum(in_part("migrate --target <PATH> --apply", (i, 3)) for i in range(3)) == 1
+    # A file that isn't there (no selection on the branch) means everything.
+    monkeypatch.setenv("SPINDOCTOR_CABINET_ONLY", str(tmp_path / "missing.txt"))
+    assert restrict(data, None) is data and in_part("doctor", (0, 1))
