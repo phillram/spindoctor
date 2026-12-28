@@ -5953,6 +5953,12 @@ class _SpinDoctorGUI:
             )
         return proceed
 
+    def _run_rl_settings_restore(self) -> None:
+        """`rl-settings --restore`: with Apply changes off it checks
+        RocketLauncher.ini and says what it would put back; on, it writes."""
+        self._run_cli("spindoctor", ["rl-settings", "--restore"]
+                      + (["--apply"] if self._global_apply_var.get() else []))
+
     def _run_preflight(self) -> None:
         """One-button "is the cabinet ready for guests?" health check.
 
@@ -6075,6 +6081,17 @@ class _SpinDoctorGUI:
         self.ttk.Button(health_row, text="Check installed tools",
                         command=lambda: self._run_cli("spindoctor", ["tools-audit"])
                         ).pack(side="left", padx=6)
+        # RocketLauncher.ini applies to every system; when the health check
+        # finds it damaged, this puts back the copy a wheel rebuild saved.
+        rl_row = self.ttk.Frame(health_lf)
+        rl_row.pack(anchor="w", padx=6, pady=(0, 6))
+        self.ttk.Button(rl_row, text="Restore RocketLauncher settings",
+                        command=self._run_rl_settings_restore,
+                        ).pack(side="left")
+        self.ttk.Label(
+            rl_row, text="Puts back the good copy of RocketLauncher.ini saved at the last wheel rebuild.",
+            foreground=_FG_DIM,
+        ).pack(side="left", padx=6)
 
         # ── Step 2 — Audit a system ──────────────────────────────────────────
         audit_lf = self.ttk.LabelFrame(frame, text="Audit a system")

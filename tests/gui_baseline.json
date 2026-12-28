@@ -225,27 +225,11 @@
   "Custom Wheels / Idle Tour settings / Save settings": {
    "apply": {
     "outcome": "validation",
-    "validation": "Install Idle Tour first (check it, then Install Tools-menu helpers): that writes its settings file."
+    "validation": "Install Idle Tour first (check it, then Add to HyperSpin's startup): that writes its settings file."
    },
    "dry": {
     "outcome": "validation",
-    "validation": "Install Idle Tour first (check it, then Install Tools-menu helpers): that writes its settings file."
-   }
-  },
-  "Custom Wheels / Idle Tour settings / Save settings [filled]": {
-   "apply": {
-    "filled": [
-     "checked refresh-favorites"
-    ],
-    "outcome": "validation",
-    "validation": "Install Idle Tour first (check it, then Install Tools-menu helpers): that writes its settings file."
-   },
-   "dry": {
-    "filled": [
-     "checked refresh-favorites"
-    ],
-    "outcome": "validation",
-    "validation": "Install Idle Tour first (check it, then Install Tools-menu helpers): that writes its settings file."
+    "validation": "Install Idle Tour first (check it, then Add to HyperSpin's startup): that writes its settings file."
    }
   },
   "Custom Wheels / Import HyperSpin favorites (optional) / Sync favorites from HyperSpin": {
@@ -749,6 +733,26 @@
      {
       "exit": 0,
       "run": "spindoctor audit --all"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / Cabinet health check / Restore RocketLauncher settings": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor rl-settings --restore --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor rl-settings --restore"
      }
     ],
     "outcome": "command"

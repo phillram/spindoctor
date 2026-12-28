@@ -660,6 +660,30 @@ def test_build_sort_wheels_follows_apply_changes(monkeypatch, apply_on):
         app.root.destroy()
 
 
+@pytest.mark.parametrize("apply_on", [False, True])
+def test_restore_rocketlauncher_settings_button_follows_apply_changes(monkeypatch, apply_on):
+    """rl-settings had no GUI path: Diagnostics has it now, previewing with Apply changes off."""
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._select_page("Diagnostics")
+        calls = []
+        monkeypatch.setattr(app, "_run_cli", lambda _bin, args, **_k: calls.append(list(args)))
+        app._global_apply_var.set(apply_on)
+
+        def buttons(widget):
+            for child in widget.winfo_children():
+                if child.winfo_class() == "TButton":
+                    yield child
+                yield from buttons(child)
+
+        page = app.root.nametowidget(app._nb.select())
+        [button] = [b for b in buttons(page) if b.cget("text") == "Restore RocketLauncher settings"]
+        button.invoke()
+        assert calls == [["rl-settings", "--restore"] + ["--apply"] * apply_on]
+    finally:
+        app.root.destroy()
+
+
 def test_only_commands_with_a_dry_run_get_the_dry_run_banner():
     """Save override wrote the setting and then said "nothing was written"."""
     import click
