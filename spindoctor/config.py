@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sys
 from dataclasses import asdict, dataclass, field
@@ -275,7 +276,7 @@ class Config:
     # Last picked subset of systems for the Metadata & Media tab's
     # multi-system fetch-meta selector. Restored on next launch.
     gui_meta_subset: list[str] = field(default_factory=list)
-    # Fetch-meta preferences (non-destructive — Apply tick is not here).
+    # Fetch-meta preferences (non-destructive — the Apply checkbox is not here).
     gui_meta_auto_best: bool = True
     gui_meta_all_games: bool = False
     gui_meta_no_cache: bool = False
@@ -568,11 +569,22 @@ def save_config(config: Config) -> None:
 
 
 def get_rom_extensions(system_name: str) -> list[str]:
+    """SpinDoctor's ROM extension list for a system folder named *system_name*.
+
+    RocketLauncher's own ``Rom_Extension`` for the system says what the cabinet
+    launches and wins where it is set (see :func:`spindoctor.audit.find_system_roms`);
+    this is the fallback. Order: the user's ``system_overrides`` entry, then
+    SpinDoctor's table (exact or contained name), then the ES-DE list
+    (``_rom_extensions_esde``) for systems SpinDoctor's table doesn't name,
+    then an abbreviation of one of SpinDoctor's keys, then the broad default.
+    """
     # User override wins
     ovr = get_system_overrides().get(system_name, {})
     if isinstance(ovr.get("rom_extensions"), list) and ovr["rom_extensions"]:
         return [str(e) if str(e).startswith(".") else f".{e}"
                 for e in ovr["rom_extensions"]]
+
+    from ._rom_extensions_esde import ESDE_ROM_EXTENSIONS
 
     key = system_name.lower().replace(" ", "")
     # Exact match first
@@ -584,6 +596,17 @@ def get_rom_extensions(system_name: str) -> list[str]:
     contained = [k for k in ROM_EXTENSIONS if k != "default" and k in key]
     if contained:
         return ROM_EXTENSIONS[max(contained, key=lambda k: (len(k), k))]
+    # Systems SpinDoctor's table doesn't name: ES-DE's list, the same way.
+    alnum = re.sub(r"[^a-z0-9]", "", key)
+    if alnum in ESDE_ROM_EXTENSIONS:
+        return ESDE_ROM_EXTENSIONS[alnum]
+    # Whole words only ("Super Famicom" in "Nintendo Super Famicom"), so
+    # "Handheld Electronic" never reads as ES-DE's "electron".
+    words = [w for w in re.split(r"[^a-z0-9]+", system_name.lower()) if w]
+    runs = {"".join(words[i:j]) for i in range(len(words)) for j in range(i + 1, len(words) + 1)}
+    contained = [k for k in ESDE_ROM_EXTENSIONS if k in runs]
+    if contained:
+        return ESDE_ROM_EXTENSIONS[max(contained, key=lambda k: (len(k), k))]
     # Otherwise the folder name may be an abbreviation contained in a key
     # (e.g. "ST" → "atarist"): pick the SHORTEST matching key so a 2-char
     # abbreviation isn't swallowed by an unrelated long key that merely

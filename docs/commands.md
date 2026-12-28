@@ -9,11 +9,11 @@ Windows binary users substitute `spindoctor-cli` for `spindoctor`.
 - Cabinet writers generally preview until `--apply`. Preview can still populate
   caches or write explicitly requested reports; it is not a filesystem sandbox.
 - Settings and list commands can save immediately, including `config`, `ignore`,
-  `match`, `fav add/remove/sync` (`fav add/remove` also edit a wheel's own
-  `favorites.txt`) and `emulator-title set`. Check their help.
-- `install-tools` writes helper files even without `--apply`; the flag gates
-  cabinet registration. Undo, restore, scheduling and live Toolkit actions have
-  command-specific gates, not one universal Apply policy.
+  `match`, `fav sync` and `emulator-title set`. Check their help. `fav add`,
+  `fav remove` and `install-tools` preview until `--apply`, like other cabinet
+  writers.
+- Undo, restore, scheduling and live Toolkit actions have command-specific
+  gates, not one universal Apply policy.
 - Toolkit shutdown/restart, exit-to-Windows, resolution and LED-board reset are
   **live actions**, not dry runs. Shutdown/restart force-close Windows apps.
 - `curate --action delete`, orphan-media deletion, scrub and cleanup can remove
@@ -179,11 +179,11 @@ Manage favorites: each wheel's own list and the cross-system Favorites wheel.
 
 Options: `--help`.
 
-- `fav add SYSTEM_NAME ROM_NAME`: Add a favorite to the game's own wheel, the Favorites wheel or both. Options: `--wheel`, `--display-name`, `--help`.
+- `fav add SYSTEM_NAME ROM_NAME`: Add a favorite to the game's own wheel, the Favorites wheel or both. Options: `--wheel`, `--display-name`, `--apply`, `--help`.
 - `fav clear`: Empty the favorites store and remove the synthetic Favorites wheel. Options: `--apply`, `--help`.
 - `fav list`: List every entry in the favorites store. Options: `--help`.
 - `fav rebuild`: Regenerate the Favorites HyperSpin system + media + launchers. Options: `--media-mode`, `--apply`, `--verbose/-v`, `--help`.
-- `fav remove SYSTEM_NAME ROM_NAME`: Remove a favorite from the game's own wheel and the Favorites wheel. Options: `--wheel`, `--help`.
+- `fav remove SYSTEM_NAME ROM_NAME`: Remove a favorite from the game's own wheel and the Favorites wheel. Options: `--wheel`, `--apply`, `--help`.
 - `fav sync`: Pull HyperSpin's per-system favorites into the cross-system store. Options: `--verbose/-v`, `--help`.
 
 ## `fetch-media`

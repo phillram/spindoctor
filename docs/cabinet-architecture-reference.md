@@ -290,7 +290,7 @@ These are manual integration checks, not promises that migration rewrites them.
 | Daphne Singe | Module expects matching `.singe` and `.txt`; script-relative assets depend on the emulator working directory. Action Max and ALG layouts differ. |
 | ALG Singe | `SingePathUpdate`/`ForcePathUpdate` can perform a one-time path rewrite; inspect both loaded scripts and their `dofile` dependencies, then disable forced rewriting. Preserve writable game configs/high scores. |
 | Hypseus Singe | Its free 3.0.2 Windows build shows a nag screen before the game, it rewrites Daphne's video index files, and its key file takes SDL3 key names: [Hypseus Singe](#daphne-video-files-and-hypseus-singe). |
-| Sega Model 2 1.1a | Each game's controls are a binary `CFG\<set>.input`; ticked "analog input" boxes make driving games ignore keys. `EMULATOR.INI` `HoldGears`: [Model 2 key files](#sega-model-2-driving-games-that-ignore-keys). |
+| Sega Model 2 1.1a | Each game's controls are a binary `CFG\<set>.input`; checked "analog input" boxes make driving games ignore keys. `EMULATOR.INI` `HoldGears`: [Model 2 key files](#sega-model-2-driving-games-that-ignore-keys). |
 | Supermodel (Model 3) | 0.4 builds ran, but didn't start through RocketLauncher's SuperModel module: [Supermodel 0.4](#supermodel-04-builds). |
 | ZiNc | Its Namco System 11 player loads `c:\pr1data.8k`; without it those games crash at start: [ZiNc](#zinc-namco-system-11-games). With a bezel it plays in a small window ([troubleshooting](troubleshooting.md#library-and-launch-routing)). |
 | Dolphin | Use a module compatible with the installed wx/Qt generation. Verify actual window title/class, fullscreen and focus. RVZ is already compressed and must be permitted in effective `Rom_Extension`. |
@@ -364,13 +364,13 @@ program), so `rompath` in `mame.ini` isn't used.
 
 Model 2 Emulator 1.1a keeps each game's controls in a binary `CFG\<set>.input` beside the
 program, written from **Game > Configure Controls...**. In that list, a box beside each
-analog control (steering, gas, brake) turns on analog input. While it is ticked, that
+analog control (steering, gas, brake) turns on analog input. While it is checked, that
 control reads only the joystick axis it names and ignores keys, even keys bound to it: on
 a keyboard panel a driving game takes Start and Coin but doesn't steer, speed up or brake.
 
-- **To fix it,** untick the boxes in **Configure Controls...**, or, with the emulator
+- **To fix it,** uncheck the boxes in **Configure Controls...**, or, with the emulator
   closed, set the file's last 8 bytes to `00`: they are the boxes, one byte per analog
-  control, `01` for ticked. In Daytona USA, for one, Left and Right then steer, and Up and
+  control, `01` for checked. In Daytona USA, for one, Left and Right then steer, and Up and
   Down are gas and brake.
 - **The file** has one 32-bit little-endian word per input, in an order that depends on the
   game (the files are 68 to 104 bytes). A key is its DirectInput scan code (`0x13` R,

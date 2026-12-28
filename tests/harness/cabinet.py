@@ -71,6 +71,7 @@ class Cabinet:
         return {
             "png": self.hyperspin / "Media" / "MAME" / "Images" / "Wheel" / "pacman.png",
             "video": self.root / "Intros" / "Intro One.mp4",
+            "video2": self.root / "Intros" / "Disabled" / "Intro Two.mp4",
             "xml": self.hyperspin / "Databases" / "MAME" / "MAME.xml",
             "dat": self.root / "DATs" / "MAME.dat",
             "csv": self.root / "Lists" / "games.csv",
@@ -266,7 +267,14 @@ def _integrated_settings(cab: Cabinet) -> None:
 
 def write_config(cab: Cabinet, **overrides) -> None:
     """Point SpinDoctor's config at *cab* (the caller must have re-homed HOME)."""
-    from spindoctor.config import Config, save_config
+    from spindoctor.config import save_config
+
+    save_config(config_for(cab, **overrides))
+
+
+def config_for(cab: Cabinet, **overrides):
+    """The config that points at *cab*, without saving it."""
+    from spindoctor.config import Config
 
     values = dict(
         roms_dir=str(cab.roms),
@@ -285,4 +293,4 @@ def write_config(cab: Cabinet, **overrides) -> None:
         screenscraper_devpassword="",
     )
     values.update(overrides)
-    save_config(Config(**values))
+    return Config(**values)

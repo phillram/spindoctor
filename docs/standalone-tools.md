@@ -19,7 +19,8 @@ spindoctor-stats build-wheel --limit 25 --apply
 
 Favorites sorts by display title and imports HyperSpin favorites during rebuild.
 `spindoctor-fav add` / `remove` take the same `--wheel own|favorites|both` as
-`spindoctor fav add` / `remove` (add: the game's own wheel by default).
+`spindoctor fav add` / `remove` (add: the game's own wheel by default), and
+preview until `--apply`.
 Recent sorts by last played; Most Played ranks total time with play count as a
 tiebreaker. Recent/Most Played read RocketLauncher statistics. Play counts are
 real plays: RocketLauncher saves them two low (-1 after one play), so 2 is
@@ -48,7 +49,7 @@ embedded workers. Prefer generated wrappers for binary installations.
 ## Wiring into HyperSpin Tools menu
 
 ```text
-spindoctor install-tools --tool refresh-all
+spindoctor install-tools --tool refresh-all --apply
 spindoctor install-tools --tool refresh-all --add-to-system Toolkit --apply
 spindoctor uninstall-tools --tool refresh-all --add-to-system Toolkit --apply
 ```
@@ -73,7 +74,7 @@ In the GUI it's **Custom Wheels → Cabinet tools for HyperSpin**. Each tool is
 listed with what it does and where it is installed (refreshed after each
 install or uninstall, or with **Check status**):
 
-- **Wheel entries**: pick the wheel (Toolkit by default), tick the tools and
+- **Wheel entries**: pick the wheel (Toolkit by default), check the tools and
   click **Install into Toolkit wheel** or **Uninstall from Toolkit wheel**;
   the buttons name the wheel picked and follow **Apply changes** (off: a
   preview). **Or for HyperHQ's Tools menu** writes the same tools as `.bat`

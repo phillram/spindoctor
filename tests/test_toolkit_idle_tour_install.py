@@ -242,13 +242,13 @@ def test_backup_is_a_sidecar_beside_the_file_or_in_backup_dir(cabinet, tmp_path)
 
 # ── install-tools / uninstall-tools ──────────────────────────────────────────
 
-def test_install_without_apply_writes_the_helper_and_previews_the_entry(cabinet):
+def test_install_without_apply_writes_nothing_and_previews_the_entry(cabinet):
     before = cabinet["ini"].read_bytes()
     result = _run("install-tools", "--tool", "idle-tour")
     assert result.exit_code == 0, result.output
-    assert sorted(p.name for p in cabinet["menu"].iterdir()) == ["Idle Tour settings.ini", "Idle Tour.bat"]
-    assert (cabinet["menu"] / SETTINGS_FILE).read_bytes() == DEFAULT_SETTINGS_TEXT.encode("utf-8")
+    assert not cabinet["menu"].exists() or not any(cabinet["menu"].iterdir())
     assert cabinet["ini"].read_bytes() == before
+    assert "Would write 1 helper(s)" in result.output and "would write" in result.output
     assert "[DRY RUN]" in result.output and "Would add [Startup] entry 3" in result.output
     assert "HyperHQ" not in result.output       # not a Tools-menu helper
 
@@ -271,10 +271,11 @@ def test_install_with_apply_adds_the_entry_after_a_backup(cabinet):
 
 
 def test_install_keeps_settings_edited_since(cabinet):
-    assert _run("install-tools", "--tool", "idle-tour").exit_code == 0
+    assert _run("install-tools", "--tool", "idle-tour", "--apply").exit_code == 0
+    assert (cabinet["menu"] / SETTINGS_FILE).read_bytes() == DEFAULT_SETTINGS_TEXT.encode("utf-8")
     settings = cabinet["menu"] / SETTINGS_FILE
     settings.write_text("[IdleTour]\nGamesPerConsole=9\n", encoding="utf-8")
-    result = _run("install-tools", "--tool", "idle-tour")
+    result = _run("install-tools", "--tool", "idle-tour", "--apply")
     assert "kept the settings already there" in result.output
     assert settings.read_text(encoding="utf-8") == "[IdleTour]\nGamesPerConsole=9\n"
 
@@ -396,7 +397,9 @@ def test_doctor_warns_when_idle_mode_or_ledblinky_calls_are_off(cabinet):
 
 
 def test_doctor_warns_when_the_helper_isnt_in_the_startup_script(cabinet):
-    assert _run("install-tools", "--tool", "idle-tour").exit_code == 0     # no --apply
+    before = cabinet["ini"].read_bytes()
+    assert _run("install-tools", "--tool", "idle-tour", "--apply").exit_code == 0
+    cabinet["ini"].write_bytes(before)      # installed, but the script doesn't start it
     row = _rows(_check())["Startup Script"]
     assert row.status == Status.WARN and "doesn't start Idle Tour.bat" in row.detail
     assert row.fix == "spindoctor install-tools --tool idle-tour --apply"
@@ -455,7 +458,7 @@ def test_doctor_notes_a_tour_switched_off(cabinet):
 
 
 def test_doctor_warns_when_nothing_starts_the_helper(cabinet):
-    assert _run("install-tools", "--tool", "idle-tour").exit_code == 0
+    assert _run("install-tools", "--tool", "idle-tour", "--apply").exit_code == 0
     cabinet["settings"].write_text("[AttractMode]\nActive=true\n[LEDBlinky]\nActive=true\n", encoding="utf-8")
     row = _rows(_check())["Startup Script"]
     assert row.status == Status.WARN and "nothing starts it" in row.detail
@@ -490,7 +493,7 @@ def test_settings_are_found_beside_the_bat_the_startup_script_starts(cabinet, tm
 def test_settings_command_shows_the_installed_settings(cabinet):
     missing = _run("toolkit", "idle-tour-settings")
     assert missing.exit_code == 1 and "Install the tour first" in missing.output
-    assert _run("install-tools", "--tool", "idle-tour").exit_code == 0
+    assert _run("install-tools", "--tool", "idle-tour", "--apply").exit_code == 0
     result = _run("toolkit", "idle-tour-settings")
     assert result.exit_code == 0, result.output
     assert re.search(r"GamesPerConsole\s+5\b", result.output)
@@ -499,7 +502,7 @@ def test_settings_command_shows_the_installed_settings(cabinet):
 
 
 def test_settings_command_changes_only_the_keys_given(cabinet):
-    assert _run("install-tools", "--tool", "idle-tour").exit_code == 0
+    assert _run("install-tools", "--tool", "idle-tour", "--apply").exit_code == 0
     path = cabinet["menu"] / SETTINGS_FILE
     before = path.read_bytes()
     args = ("toolkit", "idle-tour-settings", "--consoles-on-main-menu", "1", "--games-per-console", "10",
@@ -536,7 +539,7 @@ def test_settings_command_changes_only_the_keys_given(cabinet):
 
 
 def test_settings_command_switches_repeated_videos(cabinet):
-    assert _run("install-tools", "--tool", "idle-tour").exit_code == 0
+    assert _run("install-tools", "--tool", "idle-tour", "--apply").exit_code == 0
     path = cabinet["menu"] / SETTINGS_FILE
     before = path.read_bytes()
     assert before.count(b"\r\nSkipRepeatVideos=1\r\n") == 1
@@ -551,7 +554,7 @@ def test_settings_command_switches_repeated_videos(cabinet):
 
 
 def test_settings_command_sets_the_repeat_seconds_and_the_step_back(cabinet):
-    assert _run("install-tools", "--tool", "idle-tour").exit_code == 0
+    assert _run("install-tools", "--tool", "idle-tour", "--apply").exit_code == 0
     path = cabinet["menu"] / SETTINGS_FILE
     before = path.read_bytes()
     shown = _run("toolkit", "idle-tour-settings").output
@@ -606,11 +609,11 @@ def test_gui_passes_apply_for_the_idle_tour_when_apply_is_ticked(monkeypatch):
         app._run_install_startup_tools()
         app._tools_pick_vars["idle-tour"].set(False)
         app._tools_pick_vars["refresh-all"].set(True)
-        app._run_install_tools()                 # the Tools menu: no --apply needed
+        app._run_install_tools()                 # the Tools menu follows Apply changes too
         assert ran == [
             ["install-tools", "--tool", "idle-tour"],
             ["install-tools", "--tool", "idle-tour", "--apply"],
-            ["install-tools", "--tool", "refresh-all"],
+            ["install-tools", "--tool", "refresh-all", "--apply"],
         ]
         # "Install into wheel" leaves the Idle Tour out instead of failing.
         prompts = []
@@ -629,7 +632,7 @@ def test_gui_passes_apply_for_the_idle_tour_when_apply_is_ticked(monkeypatch):
 def test_gui_settings_form_loads_and_saves_the_idle_tour_settings(cabinet, monkeypatch):
     from tests.test_gui import _build_gui_for_test
 
-    assert _run("install-tools", "--tool", "idle-tour").exit_code == 0
+    assert _run("install-tools", "--tool", "idle-tour", "--apply").exit_code == 0
     path = cabinet["menu"] / SETTINGS_FILE
     it.change_settings(path, games_per_console=10, skip=("Toolkit", "Favorites"))
     menu = cabinet["hs"] / "Databases" / "Main Menu"
