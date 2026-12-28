@@ -48,8 +48,7 @@ from .lwax import (
 from .lwax_cute import CUTE_PATTERNS, CUTE_THEMES, build_cute
 
 # --------------------------------------------------------------------------- #
-# This cabinet's layout groups -- copied verbatim from
-# .claude/skills/lwax-animation/SKILL.md (single source of truth).
+# The example cabinet's layout groups. Keep this the only copy.
 # --------------------------------------------------------------------------- #
 LEFT_RIGHT_ORDER = [
     ["P1START", "P1COIN", "P1B1", "P1B5"],

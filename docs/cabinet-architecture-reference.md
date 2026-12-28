@@ -841,7 +841,8 @@ Generated files are **unsigned**. Open them in LEDBlinky's Animation Editor and
 use **Animation → Save As** to obtain a valid signature. Renaming/editing XML
 does not sign it.
 
-`ledblinky lwax` offers fade, batch, cute, calibration and flash-check commands.
+`ledblinky lwax` offers fade, batch, cute, calibration and flash-check commands
+(also on the GUI's LEDBlinky page; how-to in [LED animations](led-animations.md)).
 The cute set has **20 smooth patterns and 100 built-in themes**, with
 `--color/--color2/--color3` and `--seed` for variants. It uses the example panel's
 physical coordinates and rejects unknown controls. Batch includes the cute

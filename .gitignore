@@ -21,8 +21,7 @@ env/
 *.bak
 
 # Tooling
-.claude/*
-!.claude/skills/
+.claude/
 .pytest_cache/
 
 .DS_Store

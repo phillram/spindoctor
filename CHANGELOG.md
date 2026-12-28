@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **The LEDBlinky page makes every kind of LED animation SpinDoctor can build.** LED animations (.lwax) offered only the pattern library and a fade; the cute animations, the button map test and the flash check were Console-only. It now has a **Cute theme** picker with the theme's colors and seed filled in (change any of them to make a new colorway, then **Make cute animation**), **Make fade** with a file name, **Make test animation** for the button map test, and **Flash check folder** with **Check**, which runs whether or not Apply changes is on. The help text says where each goes and that new files need signing. The new [LED animations](docs/led-animations.md) guide covers making, flash-checking, signing and installing them. `ledblinky lwax cute --list --json` lists the patterns and themes with their colors for the picker.
+- **`ledblinky lwax fade` prints its flash check rating,** as `cute` already did. It also finds the input map the way the other `lwax` commands do (the LEDBlinky folder, a copy in Downloads, or the built-in example) instead of insisting on `ledblinky_dir`, and an input map with no wired controls is an error instead of a file that lights nothing.
+
 ### Changed
 
 - **The GUI, messages, help and docs use US English.** Checkboxes are checked and unchecked instead of ticked and unticked, and spellings such as color, center, gray and canceled replace the UK ones. Released entries in this file keep their wording.
