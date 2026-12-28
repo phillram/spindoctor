@@ -12,6 +12,7 @@ Run from a checkout with dependencies installed.
 | `generate_command_reference.py` | Compact Click-derived command index; `--check` detects drift |
 | `generate_lwax_patterns.py` | Generate the unsigned LED animation library |
 | `check_changelog_unreleased.py` | One unreleased changelog section, no hard-wrapped entries |
+| `gen_rom_extensions.py` | Regenerate `spindoctor/_rom_extensions_esde.py` from ES-DE's `es_systems.xml` and `LICENSE` |
 | `gen_theme_zips.py`, `make_icon.py` | Developer asset generation |
 
 Windows binaries embed wheel workers rather than shipping separate helper EXEs.

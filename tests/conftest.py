@@ -64,6 +64,19 @@ _real_getaddrinfo = socket.getaddrinfo
 
 
 @pytest.fixture(autouse=True)
+def _fresh_listxml_memos(monkeypatch):
+    """Each test starts with no parsed MAME lists, as a new process does.
+
+    The memos key a build by name, size and date, so two tests' fake
+    ``mame.exe`` written in one clock tick would share a parse.
+    """
+    from spindoctor import coin_start, ledblinky
+
+    monkeypatch.setattr(ledblinky, "_listxml_memo", {})
+    monkeypatch.setattr(coin_start, "_DRIVERS_READ", {})
+
+
+@pytest.fixture(autouse=True)
 def _no_real_network(monkeypatch):
     """Fail any test that resolves a non-loopback host.
 

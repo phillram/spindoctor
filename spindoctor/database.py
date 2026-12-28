@@ -7,7 +7,9 @@ comments and doctypes. Both parsers preserve comments inside the root.
 """
 from __future__ import annotations
 
+import codecs
 import html
+import io
 import os
 import re
 import shutil
@@ -131,6 +133,30 @@ class GameEntry:
         return missing
 
 
+class DatabaseParseError(ValueError):
+    """A wheel's database exists but can't be read (empty, cut short, not XML)."""
+
+
+def unreadable_databases(systems, databases_dir: Path) -> "dict[str, str]":
+    """``{system: reason}`` for each of *systems* whose database exists but can't be read.
+
+    Commands over every wheel skip these with a warning instead of stopping at
+    the first one; a wheel with no database at all is left to its command.
+    """
+    out = {}
+    for name in systems:
+        xml_path = find_database(name, databases_dir)
+        if xml_path is None or not xml_path.is_file():
+            continue
+        try:
+            HyperspinDatabase(name, xml_path).load()
+        except DatabaseParseError as exc:
+            out[name] = str(exc)
+        except OSError as exc:
+            out[name] = f"Can't read {xml_path}: {exc}"
+    return out
+
+
 class DuplicateGameNameError(ValueError):
     """A database with duplicate game names cannot be saved without loss."""
 
@@ -239,10 +265,10 @@ class HyperspinDatabase:
                 self._loaded_order.append(name)
                 self._loaded_keys[name] = _entry_key(self._games[name])
         except ET.ParseError as e:
-            raise ValueError(f"Failed to parse {self.xml_path}: {e}") from e
+            raise DatabaseParseError(f"Failed to parse {self.xml_path}: {e}") from e
         except Exception as e:  # noqa: BLE001 - re-raise non-parse errors
             if LET is not None and isinstance(e, LET.XMLSyntaxError):
-                raise ValueError(f"Failed to parse {self.xml_path}: {e}") from e
+                raise DatabaseParseError(f"Failed to parse {self.xml_path}: {e}") from e
             raise
         self._loaded = True
 
@@ -637,7 +663,8 @@ class HyperspinDatabase:
         # HyperSpin's native Main Menu.xml has no XML declaration; emitting
         # one is tolerated by some skins but ships strictly without it.
         want_decl = not self._enabled_as_attribute
-        _write_xml_tree(self._tree, target, want_decl=want_decl, tmp_dir=tmp_dir)
+        _write_xml_tree(self._tree, target, want_decl=want_decl, tmp_dir=tmp_dir,
+                        like=target if Path(target).exists() else self.xml_path)
 
     # Build a brand-new tree from scratch.  Used the first time a DB is created.
     def _write_fresh(self, target: Path,
@@ -675,9 +702,25 @@ class HyperspinDatabase:
 # ─── helpers ───────────────────────────────────────────────────────────────────
 
 
+def _file_style(path: Optional[Path]) -> tuple:
+    """(UTF-8 BOM?, CRLF?) of an existing file, so a rewrite can keep them."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(65536)
+    except (OSError, TypeError):
+        return False, False
+    return head.startswith(codecs.BOM_UTF8), b"\r\n" in head
+
+
 def _write_xml_tree(tree, target: Path, *, want_decl: bool = True,
-                    tmp_dir: Optional[Path] = None) -> None:
-    """Serialize either XML backend without changing its declaration policy."""
+                    tmp_dir: Optional[Path] = None, like: Optional[Path] = None) -> None:
+    """Serialize either XML backend without changing its declaration policy.
+
+    With *like* (the file being replaced), the result keeps that file's UTF-8
+    BOM and CRLF line endings: HyperSpin databases are usually CRLF, and a
+    rewrite that turned them into LF or dropped the BOM changed every line
+    for tools that compare or read them.
+    """
     LET = _lxml_etree()
     if LET is not None and isinstance(tree, LET._ElementTree):
         xml_bytes = LET.tostring(
@@ -686,14 +729,19 @@ def _write_xml_tree(tree, target: Path, *, want_decl: bool = True,
             xml_declaration=want_decl,
             encoding="UTF-8" if want_decl else None,
         )
-        _atomic_write_bytes(target, xml_bytes, tmp_dir=tmp_dir)
     else:
         et_indent(tree)
-        def _et_write(f):
-            if want_decl:
-                f.write(b'<?xml version="1.0"?>\n')
-            tree.write(f, encoding="utf-8", xml_declaration=False)
-        _atomic_write_via_tree(target, _et_write, tmp_dir=tmp_dir)
+        buf = io.BytesIO()
+        if want_decl:
+            buf.write(b'<?xml version="1.0"?>\n')
+        tree.write(buf, encoding="utf-8", xml_declaration=False)
+        xml_bytes = buf.getvalue()
+    bom, crlf = _file_style(like)
+    if crlf:
+        xml_bytes = xml_bytes.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    if bom and not xml_bytes.startswith(codecs.BOM_UTF8):
+        xml_bytes = codecs.BOM_UTF8 + xml_bytes
+    _atomic_write_bytes(target, xml_bytes, tmp_dir=tmp_dir)
 
 
 def find_database(system_name: str, databases_dir: Path) -> Optional[Path]:

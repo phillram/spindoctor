@@ -166,7 +166,9 @@ def test_newer_mame_binary_invalidates_cache_and_memo(mame):
 
 
 def test_different_mame_binaries_get_different_cache_files(mame, tmp_path):
-    gun_exe = _make_exe(tmp_path / "Emulators" / "MAME (gun)" / "mame.exe")
+    # A different build: copies with the same name, size and date share one parse,
+    # and two files written in one clock tick would look like copies.
+    gun_exe = _make_exe(tmp_path / "Emulators" / "MAME (gun)" / "mame.exe", age_s=7200)
     gun_cfg = Config(roms_dir=mame.cfg.roms_dir, hyperspin_dir=mame.cfg.hyperspin_dir,
                      mame_executable=str(gun_exe))
     main_path = ledblinky.listxml_cache_path(str(mame.exe))
@@ -212,6 +214,21 @@ def test_audit_of_several_mame_systems_runs_listxml_once(mame):
         assert [e.has_mame_input for e in result.entries] == [True]
     assert len(mame.calls) == 1
     assert len(_files(mame.cache_dir)) == 1
+
+
+def test_audit_gives_a_game_started_under_another_name_that_roms_controls(mame, tmp_path):
+    """The MAME module starts pacmanxbox as pacman (MameRomName)."""
+    rl = tmp_path / "RocketLauncher"
+    (rl / "Modules" / "MAME").mkdir(parents=True)
+    (rl / "Modules" / "MAME" / "MAME.ini").write_text(
+        "[PacmanXbox]\nMameRomName=pacman\n", encoding="utf-8")
+    mame.cfg.rocketlauncher_dir = str(rl)
+    (mame.cfg.databases_dir / "MAME").mkdir(parents=True)
+    (mame.cfg.databases_dir / "MAME" / "MAME.xml").write_text(
+        '<menu><game name="PacmanXbox"/><game name="nosuchgame"/></menu>', encoding="utf-8")
+    os.makedirs(os.path.join(mame.cfg.roms_dir, "MAME"))
+    result = audit_system("MAME", mame.cfg, check_media_flag=False, fuzzy=False)
+    assert {e.rom_name: e.has_mame_input for e in result.entries} == {"PacmanXbox": True, "nosuchgame": None}
 
 
 def _led_cabinet(mame):
@@ -277,6 +294,23 @@ def test_failed_run_is_not_memoized(mame):
     mame.fail = False
     assert "pacman" in ledblinky.load_listxml_for_system(mame.cfg, "MAME")
     assert len(mame.calls) == 2
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError("missing"), PermissionError("blocked"), OSError("bad executable")])
+def test_mame_launch_failure_warns_without_caching(mame, monkeypatch, error):
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(ledblinky.subprocess, "run", fail)
+    with pytest.raises(RuntimeError, match="Failed to run MAME") as exc:
+        ledblinky.run_mame_listxml(str(mame.exe))
+    assert exc.value.__cause__ is error
+    warnings = []
+    assert ledblinky.load_listxml_for_system(mame.cfg, "MAME", warnings=warnings) == {}
+    assert len(warnings) == 1
+    assert str(error) in warnings[0]
+    assert not ledblinky._listxml_memo
+    assert _files(mame.cache_dir) == []
 
 
 def test_unwritable_cache_still_returns_data_and_leaves_no_temp_file(mame, monkeypatch):

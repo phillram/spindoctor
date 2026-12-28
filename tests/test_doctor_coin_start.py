@@ -433,6 +433,24 @@ def test_controller_matches_cached_source_and_ancestors(tmp_path, monkeypatch, s
     assert any("not validated" in limit for limit in inputs.limits)
 
 
+def test_ledblinky_and_coin_start_parse_a_builds_list_once(tmp_path, monkeypatch):
+    import os
+    from spindoctor import ledblinky
+
+    folder = _mame(tmp_path / "MAME", ini="ctrlr arcade\n")
+    cache = _write(tmp_path / "cache.xml",
+                   '<mame><machine name="outrun" sourcefile="sega/drivers.cpp" cloneof="parent"/>'
+                   '<machine name="parent"/></mame>')
+    monkeypatch.setattr(ledblinky, "listxml_cache_path", lambda exe: cache)
+    assert "outrun" in ledblinky.load_listxml_for_program(Config(), str(folder / "mame64.exe"))
+    # Read once: a second read of the (now unreadable) file would find no drivers.
+    stamp = cache.stat()
+    cache.write_text("not xml")
+    os.utime(cache, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    _write(folder / "ctrlr" / "arcade.cfg", _cfg_xml("drivers.cpp", {"COIN1": "JOYCODE_1_BUTTON9"}))
+    assert check_game(MameInputs(folder, "mame64.exe"), "outrun") is not None
+
+
 @pytest.mark.parametrize("stale", [False, True])
 def test_doctor_discloses_missing_or_stale_controller_metadata(tmp_path, monkeypatch, stale):
     import os

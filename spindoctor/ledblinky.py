@@ -34,6 +34,7 @@ This module covers two related concerns:
 from __future__ import annotations
 
 import hashlib
+import itertools
 import os
 import random as _random
 import re
@@ -65,10 +66,10 @@ _CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
 LISTXML_CACHE_DIR = CONFIG_DIR / "mame_listxml_cache"
 
-# Parsed -listxml for the most recently loaded MAME binary, keyed by
-# (resolved exe path, exe mtime), so one ``audit --all`` parses the dump once
-# instead of once per MAME-ish system. One entry only: a full parse is tens
-# of MB. The lock keeps two threads from running MAME for the same dump.
+# Parsed -listxml per MAME build (name, size and date of the program), so one
+# ``audit --all`` parses each dump once instead of once per MAME-ish system,
+# and copies of one build in several emulator folders share it. The lock keeps
+# two threads from running MAME for the same dump.
 _listxml_memo: dict = {}
 _listxml_lock = threading.Lock()
 
@@ -86,6 +87,7 @@ class ControlInfo:
     has_input: bool = False
     raw_input: list[dict] = field(default_factory=list)
     cloneof: str = ""   # parent ROM, from the machine's ``cloneof`` attribute
+    sourcefile: str = ""   # driver source, from the machine's ``sourcefile`` attribute
 
 
 @dataclass
@@ -183,8 +185,10 @@ def run_mame_listxml(
             cmd, capture_output=True, check=False, timeout=300,
             creationflags=_CREATE_NO_WINDOW,
         )
-    except (FileNotFoundError, subprocess.TimeoutExpired) as e:
-        raise RuntimeError(f"Failed to run MAME: {e}") from e
+    except (OSError, subprocess.TimeoutExpired) as e:
+        # OSError covers more than a missing file: access denied, "not a valid
+        # Win32 application" and "requires elevation" all stop MAME starting.
+        raise RuntimeError(f"Failed to run MAME ({mame_executable}): {e}") from e
 
     if proc.returncode != 0 and not proc.stdout:
         raise RuntimeError(
@@ -255,7 +259,13 @@ def parse_listxml(
     *,
     warnings: "list[str] | None" = None,
 ) -> dict[str, ControlInfo]:
-    """Parse MAME ``-listxml`` output into ``{rom_name: ControlInfo}``."""
+    """Parse MAME ``-listxml`` output into ``{rom_name: ControlInfo}``.
+
+    Builds before 0.162 (HBMAME 0.160, MESS 0.160) write ``<game>`` for
+    ``<machine>``, and builds before about 0.171 give the button count once,
+    on ``<input buttons=…>``, with no ``player`` per control: those controls
+    are given to each of the game's players, with that button count, as
+    newer builds list them."""
     if not xml_bytes:
         return {}
     try:
@@ -270,7 +280,7 @@ def parse_listxml(
         return {}
 
     out: dict[str, ControlInfo] = {}
-    for machine in root.iter("machine"):
+    for machine in itertools.chain(root.iter("machine"), root.iter("game")):
         name = machine.get("name") or ""
         if not name:
             continue
@@ -279,6 +289,7 @@ def parse_listxml(
             rom_name=name,
             description=(desc_el.text or "") if desc_el is not None else "",
             cloneof=machine.get("cloneof") or "",
+            sourcefile=machine.get("sourcefile") or "",
         )
         input_el = machine.find("input")
         if input_el is not None:
@@ -287,8 +298,13 @@ def parse_listxml(
                 info.num_players = int(input_el.get("players") or "1")
             except ValueError:
                 info.num_players = 1
-            buttons = 0
-            for ctrl in input_el.findall("control"):
+            try:
+                buttons = int(input_el.get("buttons") or "0")
+            except ValueError:
+                buttons = 0
+            controls = input_el.findall("control")
+            old_style = not any(c.get("player") or c.get("buttons") for c in controls)
+            for ctrl in controls:
                 ctype = (ctrl.get("type") or "").strip()
                 if ctype:
                     info.control_types.append(ctype)
@@ -297,50 +313,172 @@ def parse_listxml(
                 except ValueError:
                     btns = 0
                 buttons = max(buttons, btns)
-                info.raw_input.append({
-                    "type": ctype,
-                    "player": ctrl.get("player") or "",
-                    "buttons": ctrl.get("buttons") or "",
-                    "ways": ctrl.get("ways") or "",
-                })
+                if not old_style:
+                    info.raw_input.append({
+                        "type": ctype,
+                        "player": ctrl.get("player") or "",
+                        "buttons": ctrl.get("buttons") or "",
+                        "ways": ctrl.get("ways") or "",
+                    })
+            if old_style and (controls or buttons):
+                per_game = str(buttons) if buttons else ""
+                for player in range(1, max(info.num_players, 1) + 1):
+                    for ctrl in controls or [None]:
+                        info.raw_input.append({
+                            "type": (ctrl.get("type") or "").strip() if ctrl is not None else "",
+                            "player": str(player),
+                            "buttons": per_game,
+                            "ways": (ctrl.get("ways") or "") if ctrl is not None else "",
+                        })
             info.num_buttons = buttons
         out[name] = info
     return out
 
 
-def load_listxml_for_system(
+def _uses_rl_mame_builds(config: Config, system_name: str) -> bool:
+    """RocketLauncher picks the MAME build for *system_name*'s games (not a
+    MESS console wheel, whose games are software for one machine)."""
+    if not (system_name and config.rocketlauncher_dir and Path(config.rocketlauncher_dir).is_dir()):
+        return False
+    from .ledblinky_profiles import MESS_DRIVERS, MESS_PER_GAME_DRIVER
+
+    return system_name not in MESS_DRIVERS and system_name not in MESS_PER_GAME_DRIVER
+
+
+def _mame_launcher_program(rl, emulator: str, system_name: str) -> str:
+    """The program of RocketLauncher emulator *emulator* (as *system_name*
+    reads it) when it is a MAME, HBMAME or Zinc build that exists, else ""."""
+    from .ledblinky_library import _MAME_NAMED_EXES
+
+    launcher = rl.launcher(emulator.strip(), system_name)
+    if launcher and launcher.folder is not None and launcher.exe.lower().startswith(_MAME_NAMED_EXES):
+        program = os.path.normpath(str(launcher.folder / launcher.exe))
+        if os.path.isfile(program):
+            return program
+    return ""
+
+
+def mame_program_for(config: Config, system_name: str, rl=None, game: str = "") -> str:
+    """The MAME-family program *system_name*'s games run on, or *game*'s.
+
+    A wheel whose RocketLauncher default emulator is a MAME, HBMAME or Zinc
+    program (``MAME (237)\\mame64.exe``, ``HBMAME\\hbmame64.exe``) gets that
+    program; anything else, or no RocketLauncher, gets ``mame_executable``.
+    With *game*, its own ``Emulator=`` (and ``System=``) in the wheel's
+    ``Games.ini`` comes first, as RocketLauncher reads it (a Golden Tee
+    game on its own MAME 0.165). Each build knows its own games, so checking
+    an HBMAME wheel against MAME's list would miss them. *rl* is a shared
+    :class:`~spindoctor.ledblinky_profiles.RocketLauncherIndex`.
+    """
+    main = config.mame_executable or ""
+    if not _uses_rl_mame_builds(config, system_name):
+        return main
+    from .ledblinky_profiles import RocketLauncherIndex
+
+    rl = rl or RocketLauncherIndex(config)
+    if game:
+        emulator, other = rl.game_override(system_name, game)
+        reads = other.strip() or system_name
+        emulator = emulator.strip() or (rl.default_emulator(reads) if other.strip() else "")
+        if emulator:
+            program = _mame_launcher_program(rl, emulator, reads)
+            if program:
+                return program
+    return _mame_launcher_program(rl, rl.default_emulator(system_name), system_name) or main
+
+
+def mame_game_programs(config: Config, system_name: str, rl=None) -> dict[str, str]:
+    """Games of *system_name* that ``Games.ini`` runs on another MAME-family
+    build than the wheel's: game name -> program."""
+    if not _uses_rl_mame_builds(config, system_name):
+        return {}
+    from .ledblinky_profiles import RocketLauncherIndex
+
+    rl = rl or RocketLauncherIndex(config)
+    wheel = _resolved_mame_path(mame_program_for(config, system_name, rl))
+    out: dict[str, str] = {}
+    for game in rl.game_overrides(system_name):
+        program = mame_program_for(config, system_name, rl, game)
+        if program and _resolved_mame_path(program) != wheel:
+            out[game] = program
+    return out
+
+
+def mame_programs(config: Config) -> list[str]:
+    """Every MAME-family program a wheel runs on: ``mame_executable`` first,
+    then each other program a wheel's default emulator uses, then the builds
+    single games run on (``Games.ini`` ``Emulator=``)."""
+    out = [config.mame_executable] if config.mame_executable else []
+    if not (config.rocketlauncher_dir and Path(config.rocketlauncher_dir).is_dir() and config.hyperspin_dir):
+        return out
+    from .ledblinky_profiles import RocketLauncherIndex
+
+    rl = RocketLauncherIndex(config)
+    try:
+        wheels = sorted(p.name for p in config.databases_dir.iterdir() if p.is_dir())
+    except OSError:
+        return out
+    seen = {_resolved_mame_path(p) for p in out}
+    for wheel in wheels:
+        program = mame_program_for(config, wheel, rl)
+        if program and _resolved_mame_path(program) not in seen:
+            seen.add(_resolved_mame_path(program))
+            out.append(program)
+    for wheel in wheels:
+        for program in sorted(set(mame_game_programs(config, wheel, rl).values())):
+            if _resolved_mame_path(program) not in seen:
+                seen.add(_resolved_mame_path(program))
+                out.append(program)
+    return out
+
+
+_LISTXML_BUILD_RE = re.compile(rb"<\w+ build=\"([^\"]*)\"")
+
+
+def _cached_listxml_build(program: str) -> bytes:
+    """The ``build="…"`` its cached ``-listxml`` names (after MAME's DTD,
+    in the first few KB), or b"" without a cache."""
+    try:
+        with open(listxml_cache_path(program), "rb") as fh:
+            match = _LISTXML_BUILD_RE.search(fh.read(65536))
+    except OSError:
+        return b""
+    return match.group(1) if match else b""
+
+
+def _program_identity(program: str):
+    """Copies of one MAME build in several emulator folders (same name, size,
+    date and cached build) are parsed once. The build its cached list names
+    keeps two builds apart that happen to share the rest."""
+    resolved = _resolved_mame_path(program)
+    try:
+        st = os.stat(resolved)
+    except OSError:
+        return (resolved, None)
+    return (os.path.basename(resolved), st.st_size, st.st_mtime_ns, _cached_listxml_build(program))
+
+
+def load_listxml_for_program(
     config: Config,
-    system_name: str,
+    program: str,
+    system_name: str = "MAME",
     *,
     warnings: "list[str] | None" = None,
 ) -> dict[str, ControlInfo]:
-    """Cached wrapper around ``run_mame_listxml`` + ``parse_listxml``.
-
-    The dump depends only on ``config.mame_executable``, so *system_name* is
-    used in messages only. Every system shares the cache file from
-    :func:`listxml_cache_path`, and the parsed result is kept in memory while
-    the binary's mtime is unchanged, so ``audit --all`` runs and parses
-    ``-listxml`` at most once. Callers must not modify the returned dict.
-
-    Returns an empty dict (silently) if MAME is not configured.
-    """
-    if not config.mame_executable:
+    """``-listxml`` of *program*, parsed: from the cache (one file per program,
+    see :func:`listxml_cache_path`) when it is newer than the program, else by
+    running it. *system_name* is for messages. Parsed results stay in memory
+    for the run, shared between copies of one build. Callers must not modify
+    the returned dict; ``{}`` when *program* is empty or fails."""
+    if not program:
         return {}
-    resolved = _resolved_mame_path(config.mame_executable)
-    try:
-        mtime = os.stat(resolved).st_mtime
-    except OSError:
-        mtime = None
-    key = (resolved, mtime)
+    key = _program_identity(program)
     with _listxml_lock:
         memo = _listxml_memo.get(key)
         if memo is not None:
             return memo
         try:
-            xml_bytes = run_mame_listxml(
-                config.mame_executable,
-                cache_path=listxml_cache_path(config.mame_executable),
-            )
+            xml_bytes = run_mame_listxml(program, cache_path=listxml_cache_path(program))
         except RuntimeError as exc:
             if warnings is not None:
                 warnings.append(
@@ -350,11 +488,85 @@ def load_listxml_for_system(
             return {}
         info = parse_listxml(xml_bytes, warnings=warnings)
         # Failures and empty dumps aren't kept, so the next call retries
-        # and reports them again.
+        # and reports them again. Keyed by the build just written.
         if info:
-            _listxml_memo.clear()
+            _listxml_memo[_program_identity(program)] = info
+        return info
+
+
+def load_cached_listxml(program: str) -> dict[str, ControlInfo]:
+    """*program*'s parsed ``-listxml`` from its fresh cache, or ``{}``; never
+    runs MAME. Shares the parsed lists :func:`load_listxml_for_program` keeps,
+    so a run reads each build's list once."""
+    if not program:
+        return {}
+    key = _program_identity(program)
+    with _listxml_lock:
+        memo = _listxml_memo.get(key)
+        if memo is not None:
+            return memo
+        cache = listxml_cache_path(program)
+        mame = Path(_resolved_mame_path(program))
+        try:
+            if not cache.exists() or (mame.exists() and cache.stat().st_mtime < mame.stat().st_mtime):
+                return {}
+            info = parse_listxml(cache.read_bytes())
+        except OSError:
+            return {}
+        if info:
             _listxml_memo[key] = info
         return info
+
+
+def load_listxml_for_system(
+    config: Config,
+    system_name: str,
+    *,
+    warnings: "list[str] | None" = None,
+) -> dict[str, ControlInfo]:
+    """MAME's data for the games of *system_name*: the ``-listxml`` of the
+    program that wheel runs on (:func:`mame_program_for`), else of
+    ``mame_executable``. A game ``Games.ini`` runs on another build gets
+    that build's entry (and its parent's, if the wheel's build lacks it).
+    Returns an empty dict (silently) if MAME is not configured. Callers must
+    not modify the returned dict.
+    """
+    from .ledblinky_profiles import RocketLauncherIndex
+
+    rl = RocketLauncherIndex(config) if _uses_rl_mame_builds(config, system_name) else None
+    base = load_listxml_for_program(config, mame_program_for(config, system_name, rl),
+                                    system_name, warnings=warnings)
+    per_game = mame_game_programs(config, system_name, rl) if rl is not None else {}
+    if not per_game:
+        return base
+    merged = dict(base)
+    for game, program in per_game.items():
+        other = load_listxml_for_program(config, program, system_name, warnings=warnings)
+        info = other.get(game) or other.get(game.lower())
+        if info is None:
+            continue
+        merged[info.rom_name] = info
+        if info.cloneof and info.cloneof not in merged and info.cloneof in other:
+            merged[info.cloneof] = other[info.cloneof]
+    return merged
+
+
+def load_listxml_all(
+    config: Config,
+    *,
+    warnings: "list[str] | None" = None,
+) -> dict[str, ControlInfo]:
+    """MAME's data for every wheel: the ``-listxml`` of each program in
+    :func:`mame_programs`, merged. Where two builds both know a game,
+    ``mame_executable``'s entry wins, then the first wheel's program."""
+    programs = mame_programs(config)
+    if len(programs) <= 1:
+        return load_listxml_for_program(config, programs[0] if programs else "", warnings=warnings)
+    merged: dict[str, ControlInfo] = {}
+    for program in programs:
+        for name, info in load_listxml_for_program(config, program, warnings=warnings).items():
+            merged.setdefault(name, info)
+    return merged
 
 
 # ─── synthesis from -listxml ───────────────────────────────────────────────────
@@ -580,8 +792,8 @@ def generate_for_roms(
         )
 
     src_base = Path(config.ledblinky_dir) if config.ledblinky_dir else None
-    src_controls = (src_base / CONTROLS_INI_NAME) if src_base else None
-    src_colors = (src_base / COLORS_INI_NAME) if src_base else None
+    src_controls = ledblinky_file(src_base, CONTROLS_INI_NAME) if src_base else None
+    src_colors = ledblinky_file(src_base, COLORS_INI_NAME) if src_base else None
 
     live_controls = _library.RawIni.load(src_controls)
     live_colors = _library.RawIni.load(src_colors)
@@ -610,7 +822,7 @@ def generate_for_roms(
             )
 
     if listxml is None:
-        listxml = load_listxml_for_system(config, "MAME", warnings=result.warnings)
+        listxml = load_listxml_all(config, warnings=result.warnings)
 
     def synth_controls(rom: str, info: ControlInfo, nl: str) -> str:
         return _library.render_section(rom, synth_controls_section(info).lines, nl)
@@ -663,8 +875,8 @@ def generate_for_roms(
     result.colors_from_library = counts["colors_lib"]
     result.added = [rom for rom in rom_list if rom.lower() in added]
 
-    result.controls_path = base / CONTROLS_INI_NAME
-    result.colors_path = base / COLORS_INI_NAME
+    result.controls_path = ledblinky_file(base, CONTROLS_INI_NAME)
+    result.colors_path = ledblinky_file(base, COLORS_INI_NAME)
     if dry_run:
         return result
 
@@ -759,7 +971,7 @@ def inspect_rom(config: Config, rom_name: str) -> dict:
     base = Path(config.ledblinky_dir)
 
     # Colors.ini
-    colors_path = base / COLORS_INI_NAME
+    colors_path = ledblinky_file(base, COLORS_INI_NAME)
     result["colors_ini_path"] = colors_path
     if colors_path.exists():
         sections = parse_existing_colors_ini(colors_path)
@@ -785,7 +997,7 @@ def inspect_rom(config: Config, rom_name: str) -> dict:
         result["warnings"].append(f"Colors.ini not found at {colors_path}.")
 
     # controls.ini
-    controls_path = base / CONTROLS_INI_NAME
+    controls_path = ledblinky_file(base, CONTROLS_INI_NAME)
     result["controls_ini_path"] = controls_path
     if controls_path.exists():
         sections = parse_existing_controls_ini(controls_path)
@@ -871,7 +1083,7 @@ def inspect_rom(config: Config, rom_name: str) -> dict:
         )
 
     # MAME listxml
-    listxml = load_listxml_for_system(config, "MAME", warnings=result["warnings"])
+    listxml = load_listxml_all(config, warnings=result["warnings"])
     info = listxml.get(rom_name)
     if info:
         result["listxml"] = {
@@ -911,7 +1123,7 @@ def audit_coverage(
     live_controls, live_colors = live if live is not None else _library.load_live_inis(config)
     lib = library if library is not None else _library.Library()
     if listxml is None:
-        listxml = load_listxml_for_system(config, "MAME")
+        listxml = load_listxml_all(config)
 
     rows: list[CoverageRow] = []
     for rom in rom_names:
@@ -968,6 +1180,24 @@ CONTROLS_XML_NAME = "LEDBlinkyControls.xml"   # XML control database
 CONTROLS_INI_NAME = "controls.ini"            # per-ROM button layout (lowercase — LedBlinky's own casing)
 COLORS_INI_NAME   = "Colors.ini"              # per-ROM named colors  (capital C — LedBlinky's own casing)
 # COLOR_RGB_NAME is defined further down, near its related functions.
+
+
+def ledblinky_file(folder, name: str) -> Path:
+    """*folder*'s file *name* as it is really spelled there (a cabinet's
+    ``Controls.ini``), else *folder* / *name*. Writing through it keeps the
+    cabinet's file name: Windows would otherwise rename ``Controls.ini`` to
+    ``controls.ini`` on replace, and a case-sensitive disk would get a second
+    file."""
+    folder = Path(folder)
+    low = name.lower()
+    try:
+        with os.scandir(folder) as entries:
+            found = [e.name for e in entries if e.name.lower() == low and e.is_file()]
+    except OSError:
+        found = []
+    if name in found or not found:
+        return folder / name
+    return folder / sorted(found)[0]
 
 
 # ─── path helpers ─────────────────────────────────────────────────────────────
@@ -1759,16 +1989,22 @@ def apply_color_rename(
     ]
 
     # ── 2. Pre-compute replacements (safe, no writes yet) ────────────────────
-    colors_ini_path = base / COLORS_INI_NAME
-    new_colors_ini_text, colors_ini_count = _replace_color_in_colors_ini(
-        colors_ini_path, old_name, new_name
-    )
+    # A recolor that keeps the name changes only Color-RGB.ini: the other two
+    # files refer to colors by name, so "renaming" Red to Red would rewrite
+    # (and back up) every reference for nothing.
+    colors_ini_path = ledblinky_file(base, COLORS_INI_NAME)
+    controls_xml_path = base / CONTROLS_XML_NAME
+    new_colors_ini_text, colors_ini_count = "", 0
+    new_controls_xml_text, controls_xml_count = "", 0
+    if new_name != old_name:
+        new_colors_ini_text, colors_ini_count = _replace_color_in_colors_ini(
+            colors_ini_path, old_name, new_name
+        )
+        new_controls_xml_text, controls_xml_count = _replace_color_in_controls_xml(
+            controls_xml_path, old_name, new_name
+        )
     result.colors_ini_replacements = colors_ini_count
 
-    controls_xml_path = base / CONTROLS_XML_NAME
-    new_controls_xml_text, controls_xml_count = _replace_color_in_controls_xml(
-        controls_xml_path, old_name, new_name
-    )
     result.controls_xml_replacements = controls_xml_count
 
     if dry_run:
@@ -1995,7 +2231,7 @@ def normalize_colors_ini(
         )
     base = Path(config.ledblinky_dir)
 
-    colors_ini_path = base / COLORS_INI_NAME
+    colors_ini_path = ledblinky_file(base, COLORS_INI_NAME)
     result.colors_ini_path = colors_ini_path
     if not colors_ini_path.exists():
         raise ValueError(f"Colors.ini not found at {colors_ini_path}")
@@ -2427,7 +2663,7 @@ def fill_default_colors(
             "Run: spindoctor config set databases_dir <path>"
         )
 
-    colors_ini_path = Path(config.ledblinky_dir) / COLORS_INI_NAME
+    colors_ini_path = ledblinky_file(config.ledblinky_dir, COLORS_INI_NAME)
     result.colors_ini_path = colors_ini_path
     if not colors_ini_path.exists():
         raise ValueError(f"Colors.ini not found at {colors_ini_path}")
@@ -3459,7 +3695,7 @@ def servostik_four_way_games(config: Config, systems: Iterable[str]) -> "dict[st
                  if g.upper() != "DEFAULT" and primary in SERVOSTIK_4WAY_CONTROLS]
         if is_mame_named(system):
             if controls is None:
-                controls = read_ini_sections(base / CONTROLS_INI_NAME)
+                controls = read_ini_sections(ledblinky_file(base, CONTROLS_INI_NAME))
             have = {g.lower() for g in groups}
             for game in _wheel_game_names(config, system) or []:
                 entry = controls.get(game.lower())
@@ -3752,7 +3988,7 @@ def patch_admin_button_colors(
     if not button_colors:
         raise ValueError("button_colors must not be empty.")
 
-    colors_ini_path = Path(config.ledblinky_dir) / COLORS_INI_NAME
+    colors_ini_path = ledblinky_file(config.ledblinky_dir, COLORS_INI_NAME)
     if not colors_ini_path.exists():
         raise ValueError(f"Colors.ini not found at {colors_ini_path}")
     result.colors_ini_path = colors_ini_path
@@ -3894,7 +4130,7 @@ def randomize_entry_colors(
             "Run: spindoctor config set ledblinky_dir <path>"
         )
 
-    colors_ini_path = Path(config.ledblinky_dir) / COLORS_INI_NAME
+    colors_ini_path = ledblinky_file(config.ledblinky_dir, COLORS_INI_NAME)
     result.colors_ini_path = colors_ini_path
     if not colors_ini_path.exists():
         raise ValueError(f"Colors.ini not found at {colors_ini_path}")
@@ -4062,8 +4298,8 @@ def sync_player_colors(
         )
 
     base = Path(config.ledblinky_dir)
-    controls_ini_path = base / CONTROLS_INI_NAME
-    colors_ini_path = base / COLORS_INI_NAME
+    controls_ini_path = ledblinky_file(base, CONTROLS_INI_NAME)
+    colors_ini_path = ledblinky_file(base, COLORS_INI_NAME)
     result.colors_ini_path = colors_ini_path
 
     if not controls_ini_path.exists():
@@ -4429,7 +4665,7 @@ def unify_colors(
 
     led_dir = Path(config.ledblinky_dir)
     xml_path = led_dir / CONTROLS_XML_NAME
-    ini_path = led_dir / COLORS_INI_NAME
+    ini_path = ledblinky_file(led_dir, COLORS_INI_NAME)
     if not xml_path.exists() and not ini_path.exists():
         raise ValueError(f"Neither {CONTROLS_XML_NAME} nor {COLORS_INI_NAME} found in {led_dir}")
 

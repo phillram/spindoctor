@@ -1,0 +1,249 @@
+name: Real cabinet (weekly)
+
+# Every button and Console preset, run against a stripped copy of the owner's
+# real cabinet (private repo phillram/spindoctor-cabinet, read with a read-only
+# deploy key). Pins what each command changes and fails on previews that write
+# to the cabinet. It runs weekly and by hand ("Run workflow", or a push to a
+# real-cabinet-check/<name> branch), never on other pushes, pull requests or
+# releases. The buttons and presets are split into eight parts, each on its own
+# machine at once, by how long each took last time (seconds.json in the private
+# repo; anything new by a hash of its name), so the parts take about as long.
+# Each part's times (button and preset names and seconds only) are shown in the
+# run's summary and kept as an artifact, for refreshing seconds.json:
+#   python -m tests.harness.baseline --seconds-from timings-part-*.json
+#
+# A weekly run on main that fails opens an issue labeled real-cabinet (or
+# comments on the open one); a passing run closes it. The issue carries only a
+# link to the run, and the run's log names only the commands that differ:
+# nothing from the cabinet itself goes into this public repository.
+on:
+  schedule:
+    - cron: '0 8 * * 6'   # Saturdays 08:00 UTC
+  workflow_dispatch: {}
+  # "Run workflow" needs this file on main; pushing any commit to a branch
+  # named real-cabinet-check/<name> runs it from that commit instead.
+  push:
+    branches: ['real-cabinet-check/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-cabinet-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  real-cabinet:
+    name: Real cabinet (Windows) part ${{ matrix.part }}/8
+    runs-on: windows-2022
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      # The cabinet runs the frozen EXE, so the commands run through one built
+      # the release way (Python 3.8 + PyInstaller 5), plus the harness guard hook.
+      - name: Set up Python 3.8 (EXE build)
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.8.10'
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            build/requirements-build.txt
+
+      - name: Build test EXEs
+        shell: bash
+        env:
+          SPINDOCTOR_BUILD_RUNTIME_HOOK: ${{ github.workspace }}\tests\harness\frozen_guard_hook.py
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          pip install -e .[all]
+          pip install -r build/requirements-build.txt
+          python build/build_windows.py
+          ./dist/spindoctor-cli.exe --version
+
+      - name: Check out the private cabinet
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: phillram/spindoctor-cabinet
+          ssh-key: ${{ secrets.CABINET_DEPLOY_KEY }}
+          path: cabinet
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .[all]
+          pip install pytest
+
+      - name: Set TCL_LIBRARY (Windows)
+        if: runner.os == 'Windows'
+        shell: python
+        run: |
+          import os, pathlib
+          prefix = pathlib.Path(__import__('sys').prefix)
+          candidates = sorted(
+              list(dict.fromkeys([*prefix.glob("tcl/tcl8*"), *prefix.glob("tcl8*")])),
+              key=lambda p: p.name, reverse=True,
+          )
+          found = None
+          for candidate in candidates:
+              for sub in (candidate, candidate / "library"):
+                  init = sub / "init.tcl"
+                  try:
+                      if init.exists() and init.stat().st_size > 0:
+                          found = sub
+                          break
+                  except OSError:
+                      pass
+              if found:
+                  break
+          if found:
+              with open(os.environ["GITHUB_ENV"], "a") as f:
+                  f.write(f"TCL_LIBRARY={found.as_posix()}\n")
+              print(f"TCL_LIBRARY={found.as_posix()}")
+          else:
+              print("WARNING: init.tcl not found — Tk tests may fail")
+
+      # Copying and checking ~475,000 small files per cabinet copy is what takes
+      # the time; real-time scanning of a throwaway runner only slows that down.
+      - name: Stop Windows Defender scanning the test files
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          "Real-time protection was on: $((Get-MpComputerStatus).RealTimeProtectionEnabled)"
+          Set-MpPreference -DisableRealtimeMonitoring $true
+          Add-MpPreference -ExclusionPath "${{ github.workspace }}", "C:\cabinet-e", "$env:TEMP", "${{ runner.temp }}"
+          "Real-time protection now on: $((Get-MpComputerStatus).RealTimeProtectionEnabled)"
+
+      - name: Run against the real cabinet
+        env:
+          SPINDOCTOR_CABINET: ${{ github.workspace }}\cabinet
+          # The workspace is on D:; ROM stand-ins go on C:, as the cabinet has Arcade on D: and ROMs on E:.
+          SPINDOCTOR_CABINET_E_ROOT: C:\cabinet-e
+          SPINDOCTOR_EXE_DIR: ${{ github.workspace }}\dist
+          SPINDOCTOR_CABINET_SHARD: ${{ matrix.part }}/8
+          SPINDOCTOR_HARNESS_TIMINGS: ${{ runner.temp }}\timings-part-${{ matrix.part }}.json
+          # A failure's full details (cabinet file names) go only to this file,
+          # which the next steps push to the private results repository.
+          SPINDOCTOR_HARNESS_DETAILS: ${{ runner.temp }}\details-part-${{ matrix.part }}.txt
+          # Only on a real-cabinet-check/<name> branch: when it has
+          # .github/real-cabinet-only.txt, run just the buttons and presets it
+          # names (one per line), to try a fix in minutes. Weekly and by-hand
+          # runs always run everything.
+          SPINDOCTOR_CABINET_ONLY: ${{ github.event_name == 'push' && format('{0}\.github\real-cabinet-only.txt', github.workspace) || '' }}
+        # The log is public: the tests name only the commands that differ, and
+        # captured output is never shown.
+        run: pytest -q tests/test_real_cabinet.py --durations=15 --show-capture=no
+
+      # The details never go into this public log: they are pushed, unprinted,
+      # to the private repo phillram/spindoctor-ci-results (write deploy key).
+      - name: Check out the private results repository
+        if: failure()
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: phillram/spindoctor-ci-results
+          ssh-key: ${{ secrets.CI_RESULTS_KEY }}
+          path: ci-results
+
+      - name: Keep the failure's details privately
+        if: failure()
+        shell: bash
+        env:
+          DETAILS: ${{ runner.temp }}/details-part-${{ matrix.part }}.txt
+          DEST: runs/${{ github.run_id }}-${{ github.run_attempt }}
+          PART: ${{ matrix.part }}
+          GIT_AUTHOR_NAME: phillram
+          GIT_AUTHOR_EMAIL: 14913130+phillram@users.noreply.github.com
+          GIT_COMMITTER_NAME: phillram
+          GIT_COMMITTER_EMAIL: 14913130+phillram@users.noreply.github.com
+        run: |
+          [ -f "$DETAILS" ] || { echo "no details written"; exit 0; }
+          mkdir -p "ci-results/$DEST"
+          { echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "commit: $GITHUB_SHA ($GITHUB_REF_NAME), part $PART/8"; echo; cat "$DETAILS"; } > "ci-results/$DEST/part-$PART.txt"
+          cd ci-results
+          git add "$DEST/part-$PART.txt"
+          git commit -q -m "Run $GITHUB_RUN_ID part $PART/8"
+          for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break; sleep $((i * 5)); done
+          echo "Details: phillram/spindoctor-ci-results, $DEST/part-$PART.txt"
+
+      - name: Slowest buttons and presets
+        if: always()
+        shell: python
+        env:
+          TIMINGS: ${{ runner.temp }}\timings-part-${{ matrix.part }}.json
+        run: |
+          import json, os, pathlib
+          path = pathlib.Path(os.environ["TIMINGS"])
+          if not path.is_file():
+              raise SystemExit("no timings (the run stopped before the commands ran)")
+          data = json.loads(path.read_text(encoding="utf-8"))
+          lines = ["### Part ${{ matrix.part }}/8", ""]
+          for name, steps in data["phases"].items():
+              lines += ["{}: ".format(name) + ", ".join("{} {:.0f} min".format(k, v / 60) for k, v in steps.items()), ""]
+          lines += ["| seconds | button or preset |", "|---:|---|"]
+          slowest = sorted(data["seconds"].items(), key=lambda kv: -kv[1])[:20]
+          lines += ["| {:.0f} | {} |".format(s, k.replace("|", "\\|")) for k, s in slowest]
+          text = "\n".join(lines) + "\n"
+          print(text)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write(text)
+
+      - name: Keep the timings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: timings-part-${{ matrix.part }}
+          path: ${{ runner.temp }}\timings-part-${{ matrix.part }}.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  report:
+    # Weekly runs on main only: a branch run by hand is watched by whoever started it.
+    name: Open or close the real-cabinet issue
+    needs: real-cabinet
+    if: always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RESULT: ${{ needs.real-cabinet.result }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Report
+        shell: bash
+        run: |
+          gh label create real-cabinet --color B60205 \
+            --description "The weekly real-cabinet test failed" 2>/dev/null || true
+          open=$(gh issue list --label real-cabinet --state open --json number --jq '.[0].number // empty')
+          if [ "$RESULT" = success ]; then
+            [ -n "$open" ] && gh issue close "$open" --comment "The weekly real-cabinet test passes again: $RUN_URL"
+            exit 0
+          fi
+          body="The weekly real-cabinet test ended with **$RESULT**: $RUN_URL
+
+          The log names only the commands that differ; the cabinet's files and output stay out of this public repository. The full details are in the private repository phillram/spindoctor-ci-results under runs/$GITHUB_RUN_ID-*.
+
+          - Run \`tests/test_real_cabinet.py\` locally against the private cabinet to see the details.
+          - A bug: fix it here.
+          - An intended change: run \`python -m tests.harness.baseline --real --write\`, review \`git diff baseline.json\` in the private cabinet repository, and commit it there.
+          - Cancelled or timed out: the run took longer than its limit; check the run's timing."
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "$body"
+          else
+            gh issue create --title "Weekly real-cabinet test failed" --label real-cabinet --body "$body"
+          fi

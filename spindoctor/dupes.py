@@ -20,8 +20,8 @@ from typing import Iterable, Optional
 
 from . import archives
 from ._utils import hash_stream
-from .audit import scan_roms
-from .config import Config, get_rom_extensions, get_system_overrides
+from .audit import scan_roms, system_rom_files
+from .config import Config, get_system_overrides
 from .romheaders import file_header_length
 from .romutils import normalize, piece_of_game
 
@@ -112,20 +112,15 @@ def _content_hash(path: Path) -> tuple[Optional[str], Optional[str]]:
 
 
 def _title_files(system_name: str, config: Config) -> Iterable[tuple[str, Path]]:
-    """Keep discovery's title policy, but retain sibling ROM formats too."""
-    roms = scan_roms(system_name, Path(config.roms_dir))
-    for info in roms.values():
-        yield info.name, info.path
-    # Recursive PC discovery deliberately chooses one launcher per install
-    # folder. Do not turn its helper executables into additional games.
-    if not roms or get_system_overrides().get(system_name, {}).get("recursive_scan"):
+    """Every game file of the system, every format of a game included, found
+    where RocketLauncher looks (see :func:`spindoctor.audit.system_rom_files`)."""
+    if get_system_overrides().get(system_name, {}).get("recursive_scan"):
+        # PC libraries: one launcher per install folder, titled after the folder.
+        for info in scan_roms(system_name, Path(config.roms_dir)).values():
+            yield info.name, info.path
         return
-    selected = {info.path for info in roms.values()}
-    extensions = get_rom_extensions(system_name)
-    for path in (Path(config.roms_dir) / system_name).iterdir():
-        if (path not in selected and path.stem in roms
-                and path.suffix.lower() in extensions and path.is_file()):
-            yield path.stem, path
+    for path in system_rom_files(system_name, config):
+        yield path.stem, path
 
 
 def find_duplicates_in_system(
@@ -158,7 +153,7 @@ def find_duplicates_in_system(
 
     if by_content:
         # Walk all files (recursive) — some duplicates may live in nested
-        # folders that scan_roms() skips when recursive_scan isn't set.
+        # folders that the title scan skips when recursive_scan isn't set.
         roms_dir = Path(config.roms_dir) / system_name
         if roms_dir.exists():
             by_size: dict[int, list[Path]] = defaultdict(list)
