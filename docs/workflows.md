@@ -58,6 +58,8 @@ closed, then run the two rebuilds above. `scrub-restore` puts the backed-up
 files back. In the GUI it's **Custom Wheels → Reset wheel data (scrub)**:
 Play statistics of "Every game except these", with the games' names.
 
+![Reset wheel data (scrub): what to clear, which games, the backup folder, and Restore](screenshots/07-custom-wheels-reset.png)
+
 ## Weekly maintenance
 
 1. Back up settings and databases.
@@ -176,6 +178,8 @@ settings are copied over the current ones instead.
 `--use-current-paths` uses the paths configured on the destination PC.
 Keep the backup outside the source tree.
 
+![The Backup & Restore page](screenshots/13-backup-restore.png)
+
 ## Migration
 
 **Same drive letters on a new PC:** point configuration at the existing folders;
@@ -196,6 +200,8 @@ Emulators, RocketLauncher or LEDBlinky inside the HyperSpin folder, moves with
 it and keeps its place there. Settings that point into a moved folder, such as
 the MAME program and the startup video, follow too; the plan lists each one. Do not remove originals
 until launch checks pass.
+
+![The Migration page, with its numbered steps](screenshots/14-migration.png)
 
 **New PC:** create a backup, configure destination paths there, then preview
 `backup restore --use-current-paths`. Include settings deliberately, since they
@@ -306,6 +312,8 @@ HyperSpin's `Media` and `Databases` are never looked in: games don't write
 there, and another program may add wheel media or lists during a run.
 Use **Stop after this game** for a clean end. After a crash/forced stop, run
 `spindoctor test --recover`; ranked-wheel rebuilds refuse unfinished runs.
+
+![The Test games page](screenshots/11-test-games.png)
 
 ## Managing intro videos
 

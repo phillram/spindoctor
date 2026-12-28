@@ -46,6 +46,9 @@ HyperSpin and quits when HyperSpin closes, so it needs no `[Exit]` entry.
 `--self-test` shows what it sees now: the memory in use and the limit,
 HyperSpin's log, and what it would do. It restarts nothing.
 
+In the GUI it's **Custom Wheels → Cabinet tools for HyperSpin → Start with
+HyperSpin** ([what it looks like](standalone-tools.md#wiring-into-hyperspin-tools-menu)).
+
 How it decides when to check and when to restart:
 
 - **Checking memory.** It measures HyperSpin's address space every 30 minutes.

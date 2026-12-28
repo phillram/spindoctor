@@ -18,6 +18,27 @@ from unittest.mock import patch
 from xml.sax.saxutils import escape
 
 
+def _prepare_emulators(emulators: Path) -> None:
+    """Fill the "Console start-up logos" list: file names only, no real program or BIOS."""
+    placeholder = "Sample file for documentation screenshots.\n"
+    for name, text in (
+        ("RetroArch/retroarch.exe", placeholder),
+        ("RetroArch/cores/gambatte_libretro.dll", placeholder),
+        ("RetroArch/cores/genesis_plus_gx_libretro.dll", placeholder),
+        ("RetroArch/system/gb_bios.bin", placeholder),
+        ("RetroArch/system/bios_MD.bin", placeholder),
+        ("RetroArch/config/Gambatte/Gambatte.opt", 'gambatte_gb_bootloader = "enabled"\n'),
+        ("RetroArch/config/Genesis Plus GX/Genesis Plus GX.opt",
+         'genesis_plus_gx_bios = "disabled"\n'),
+        ("Flycast/flycast.exe", placeholder),
+        ("Flycast/emu.cfg", "[config]\n"),
+        ("Flycast/data/dc_boot.bin", placeholder),
+    ):
+        path = emulators / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
 def _prepare_sample(root: Path) -> None:
     """Create original sample titles and empty folders, not real ROMs."""
     from spindoctor.config import Config, save_config
@@ -58,6 +79,7 @@ def _prepare_sample(root: Path) -> None:
         (cabinet / "HyperSpin" / "Media" / system).mkdir(parents=True)
     for title in titles:
         (cabinet / "ROMs" / "PC Games" / title).mkdir()
+    _prepare_emulators(cabinet / "Emulators")
     cfg = Config(
         roms_dir=str(cabinet / "ROMs"),
         hyperspin_dir=str(cabinet / "HyperSpin"),
@@ -75,10 +97,30 @@ def _prepare_sample(root: Path) -> None:
         screenscraper_devpassword="",
         ui_scale=1.25,
         output_visible=False,
-        gui_window_geometry="1680x1080+40+40",
     )
     save_config(cfg)
     assert Path.home() == root
+
+
+# Every display gives the same images: 150 % display scaling, whatever this PC
+# uses, and a window that may be larger than the screen (see _grab_window).
+DISPLAY_SCALE = 1.5
+WINDOW = (2520, 1590)
+
+# Boxes below the fold that a guide shows on their own: file name suffix, page,
+# first box and last box (cropped from the top of one to the bottom of the other).
+SECTIONS = (
+    ("wheel-start", "Systems", "Where wheels start", "Where wheels start"),
+    ("cabinet-tools", "Custom Wheels",
+     "Cabinet tools for HyperSpin (optional)", "Start with HyperSpin"),
+    ("idle-tour", "Custom Wheels", "Idle Tour settings", "Idle Tour settings"),
+    ("auto-refresh", "Custom Wheels",
+     "Auto-refresh on cabinet startup", "Auto-refresh on cabinet startup"),
+    ("reset", "Custom Wheels", "Reset wheel data (scrub)", "Reset wheel data (scrub)"),
+    ("start-up-logos", "Intro Video", "Console start-up logos", "Console start-up logos"),
+    ("wheel-pictures", "Generate Media", "2. Wheel pictures", "2. Wheel pictures"),
+    ("put-in", "Generate Media", "6. Put it in", "6. Put it in"),
+)
 
 
 def _pump(root, seconds: float) -> None:
@@ -88,12 +130,123 @@ def _pump(root, seconds: float) -> None:
         time.sleep(0.02)
 
 
-def _capture(output: Path) -> None:
+def _resize(root, width: int, height: int) -> None:
+    for _ in range(3):  # the first try can miss the height of the menu bar
+        root.geometry("{}x{}+0+0".format(width, height))
+        _pump(root, 0.3)
+        if (root.winfo_width(), root.winfo_height()) == (width, height):
+            return
+    raise RuntimeError("Windows did not give the window {}x{}, but {}x{}".format(
+        width, height, root.winfo_width(), root.winfo_height()))
+
+
+def _grab_window(root):
+    """The window's content as an image, also where it's larger than the screen.
+
+    Windows paints only what is on the screen, so the window is moved around
+    and the parts that are visible each time are put together.
+    """
+    from PIL import Image, ImageGrab
+
+    # Pillow's HWND capture targets this window, not the desktop.
+    hwnd = int(root.wm_frame(), 0)
+    if not hwnd:
+        raise RuntimeError("Tk returned no application window handle")
+    width, height = root.winfo_width(), root.winfo_height()
+    screen_w, screen_h = root.winfo_screenwidth(), root.winfo_screenheight()
+    image = Image.new("RGB", (width, height))
+    top = 0
+    while top < height:
+        left = 0
+        while left < width:
+            # Offset from the frame's position to the content's, then put the
+            # content's (left, top) in the screen's top left corner.
+            frame_x = root.winfo_rootx() - root.winfo_x()
+            frame_y = root.winfo_rooty() - root.winfo_y()
+            root.geometry("+{}+{}".format(-left - frame_x, -top - frame_y))
+            _pump(root, 0.25)
+            x, y = root.winfo_rootx(), root.winfo_rooty()
+            right, bottom = min(width, screen_w - x), min(height, screen_h - y)
+            if -x > left or -y > top or right <= left or bottom <= top:
+                raise RuntimeError("The window did not move to where it was sent")
+            part = ImageGrab.grab(window=hwnd)
+            if part.size != (width, height):
+                raise RuntimeError("Capture is {}x{}, but the window is {}x{}".format(
+                    *part.size, width, height))
+            box = (left, top, right, bottom)
+            image.paste(part.crop(box), box)
+            left = right
+        top = bottom
+    return image
+
+
+def _find_box(parent, title: str):
+    """The mapped LabelFrame called *title* under *parent*."""
+    for child in parent.winfo_children():
+        if child.winfo_class() == "TLabelframe" and str(child.cget("text")) == title:
+            return child
+        found = _find_box(child, title)
+        if found is not None:
+            return found
+    return None
+
+
+def _grab_section(app, first: str, last: str):
+    """The current page from the top of box *first* to the bottom of box *last*."""
+    page = app.root.nametowidget(app._nb.select())
+    canvas = next(c for c in page.winfo_children()
+                  if getattr(c, "_spindoctor_scroll_canvas", False))
+    boxes = [_find_box(page, title) for title in (first, last)]
+    if None in boxes:
+        raise RuntimeError("No such box on the page: {} / {}".format(first, last))
+
+    def span():
+        return boxes[0].winfo_rooty(), boxes[1].winfo_rooty() + boxes[1].winfo_height()
+
+    # Make the window tall enough to show the whole section at once.
+    top, bottom = span()
+    missing = bottom - top + 20 - canvas.winfo_height()
+    if missing > 0:
+        _resize(app.root, app.root.winfo_width(), app.root.winfo_height() + missing)
+    region = float(canvas.cget("scrollregion").split()[3])
+    offset = span()[0] - canvas.winfo_rooty() + canvas.canvasy(0)
+    canvas.yview_moveto(max(0.0, offset - 10) / region)
+    _pump(app.root, 0.2)
+    image = _grab_window(app.root)
+    top, bottom = span()
+    x, y = app.root.winfo_rootx(), app.root.winfo_rooty()
+    left = boxes[0].winfo_rootx()
+    crop = (left - x - 8, top - y - 8,
+            left + boxes[0].winfo_width() - x + 8, bottom - y + 8)
+    if top < canvas.winfo_rooty() or bottom > canvas.winfo_rooty() + canvas.winfo_height():
+        raise RuntimeError("{} is not fully in view".format(first))
+    return image.crop(crop)
+
+
+def _save(image, path: Path) -> None:
+    """Save *image*, refusing one with an unpainted (white) row or column."""
+    white = (255, 255, 255)
+    pixels = image.load()
+    width, height = image.size
+    if any(all(pixels[x, y] == white for x in range(0, width, 7)) for y in range(height)) \
+            or any(all(pixels[x, y] == white for y in range(0, height, 7)) for x in range(width)):
+        raise RuntimeError("{} has a blank strip".format(path.name))
+    image.save(path, optimize=True)
+    print("{}: {}x{}".format(path.name, width, height))
+
+
+def _capture(output: Path, pages: list[str]) -> None:
     import tkinter as tk
     from tkinter import filedialog, messagebox, scrolledtext, ttk
 
-    from PIL import ImageGrab
     from spindoctor import gui
+
+    # Without this, a display scaled in Windows gives stretched, blurry text.
+    gui._enable_windows_dpi_awareness()
+    # The app reads the display's scaling here instead of from Tk.
+    probe = tk.Tk()
+    gui._DISPLAY_TK_SCALING[str(probe.winfo_screen())] = DISPLAY_SCALE * 96 / 72
+    probe.destroy()
 
     def unexpected_dialog(title, message, **kwargs):
         raise RuntimeError("Unexpected GUI dialog: {}: {}".format(title, message))
@@ -122,8 +275,12 @@ def _capture(output: Path) -> None:
             patch.object(messagebox, "showinfo", unexpected_dialog):
         app = gui._SpinDoctorGUI(tk, ttk, filedialog, messagebox, scrolledtext)
         try:
-            _pump(app.root, 0.4)
+            # No clicks or tooltips from the real mouse pointer while it's open.
+            app.root.attributes("-disabled", True)
+            app.root.maxsize(WINDOW[0], 10000)
+            _resize(app.root, *WINDOW)
             app._build_all_pages()  # pages build on first visit; the calls below need theirs now
+            app._refresh_systems()  # as the sidebar's refresh button; fills Migration's list
             app._mm_refresh()
             app._on_games_system_change()
             app._gwm_load()
@@ -140,7 +297,12 @@ def _capture(output: Path) -> None:
             app._logs_tree.selection_set(rows[0])
             app._logs_tree.event_generate("<<TreeviewSelect>>")
             app.root.lift()
+            unknown = set(pages) - set(app._tab_base_names)
+            if unknown:
+                raise RuntimeError("No such page: " + ", ".join(sorted(unknown)))
             for index, label in enumerate(app._tab_base_names):
+                if pages and label not in pages:
+                    continue
                 app._nb.select(index)
                 show_output = label in ("Diagnostics", "Console")
                 if app._output_visible != show_output:
@@ -151,18 +313,12 @@ def _capture(output: Path) -> None:
                     _pump(app.root, 0.1)
                 slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")
                 filename = "{:02d}-{}.png".format(index + 1, slug)
-                # Pillow's HWND capture targets this window, not the desktop.
-                hwnd = int(app.root.wm_frame(), 0)
-                if not hwnd:
-                    raise RuntimeError("Tk returned no application window handle")
-                image = ImageGrab.grab(window=hwnd)
-                if not (
-                    app.root.winfo_width() <= image.width <= app.root.winfo_width() + 50
-                    and app.root.winfo_height() <= image.height <= app.root.winfo_height() + 100
-                ):
-                    raise RuntimeError("Capture dimensions do not match the application")
-                image.save(output / filename, optimize=True)
-                print("{}: {}x{}".format(filename, image.width, image.height))
+                _save(_grab_window(app.root), output / filename)
+                for suffix, page, first, last in SECTIONS:
+                    if page == label:
+                        image = _grab_section(app, first, last)
+                        _save(image, output / "{}-{}.png".format(filename[:-4], suffix))
+                        _resize(app.root, *WINDOW)
         finally:
             if app._proc is not None and app._proc.poll() is None:
                 app._proc.terminate()
@@ -173,6 +329,8 @@ def _capture(output: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path("docs/screenshots"))
+    parser.add_argument("--page", action="append", default=[], metavar="NAME",
+                        help="Capture only this page (repeatable), to try a change out")
     args = parser.parse_args()
     if sys.platform != "win32":
         parser.error("Window-only capture currently requires Windows")
@@ -197,7 +355,7 @@ def main() -> None:
             os.environ["PYTHONPATH"] = str(repo) + os.pathsep + os.environ.get("PYTHONPATH", "")
             os.chdir(root)
             _prepare_sample(root)
-            _capture(output)
+            _capture(output, args.page)
         finally:
             os.chdir(old_cwd)
             for key, value in previous.items():

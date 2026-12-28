@@ -50,7 +50,7 @@ python -m pytest -q tests/test_documentation.py
 
 The generator inspects Click definitions without executing command callbacks.
 Documentation tests check the generated index, local links and all GUI screenshot
-references. Regenerate every page image with the
+references. Regenerate every image with the
 [isolated Windows capture script](gui.md#refreshing-screenshots) after GUI changes.
 
 For packaging, use the [standalone EXE smoke harness](../build/README.md).

@@ -47,6 +47,8 @@ spindoctor boot-intros off melonds-ds --game-files --apply
   named below the list. The Apply switch decides between a preview and writing, as
   everywhere else.
 
+![Console start-up logos: three emulators, two with the logo on and one with it off](screenshots/08-intro-video-start-up-logos.png)
+
 Emulators are found from the `Emu_Path` of every section in RocketLauncher's
 `Global Emulators.ini` and the wheels' own `Emulators.ini`, as `doctor` reads them.
 With no RocketLauncher entries, the folders one level under `emulators_dir`.

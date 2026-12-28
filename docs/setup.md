@@ -16,6 +16,8 @@ Open `spindoctor.exe` (binary) or `spindoctor-gui` (source).
 In **Setup**, enter your existing folders and save. **Run first-run wizard**
 offers a shorter guided setup; it is opt-in.
 
+![The Setup page, filled in for a sample cabinet](screenshots/01-setup.png)
+
 - `roms_dir`: library root, normally containing one folder per system.
 - `hyperspin_dir`: folder containing `Databases`, `Media` and `Settings`.
 - `rocketlauncher_dir` and `emulators_dir`: needed for launcher integration.
