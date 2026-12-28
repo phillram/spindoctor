@@ -386,6 +386,7 @@ def clear_wheel_artifacts(
       * All files under ``Media/<target_system>/``
       * All ``*.ini`` files under
         ``<RocketLauncher>/Modules/PCLauncher/<target_system>/``
+      * SpinDoctor's one-launch sections in the wheel's ``Games.ini``
 
     RocketLauncher's own ``Statistics.ini`` files are *never* touched —
     the synthetic wheels are derived from those; clearing the wheel just
@@ -457,6 +458,12 @@ def clear_wheel_artifacts(
                     ini_dir.rmdir()
                 except OSError:
                     pass
+        if not dry_run:
+            from .one_launch import remove_one_launch_sections
+            try:
+                remove_one_launch_sections(target_system, rl)
+            except (OSError, UnicodeError) as exc:
+                summary.errors.append(f"one-launch sections for {target_system}: {exc}")
 
     return summary
 
