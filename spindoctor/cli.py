@@ -11486,6 +11486,82 @@ def wheel_start(systems, all_wheels, mode, apply_changes):
         sys.exit(1)
 
 
+# ─── rl-settings ──────────────────────────────────────────────────────────────
+
+@cli.command("rl-settings")
+@click.option("--restore", is_flag=True,
+              help="Put the saved good copy back.")
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="With --restore: write it. Without it, shows what would change.")
+def rl_settings_cmd(restore, apply_changes):
+    """Check RocketLauncher's main settings file, or restore a good copy.
+
+    \b
+    Settings\\RocketLauncher.ini applies to every system, so when it is damaged
+    no game starts. Rebuilding Favorites, Recently Played or Most Played saves
+    a copy of it while it is in order. --restore puts that copy back and keeps
+    the file it replaces. Close HyperSpin first.
+    \b
+    Examples:
+      spindoctor rl-settings
+      spindoctor rl-settings --restore --apply
+    """
+    from . import rl_settings as rs
+    from .wheel_start import hyperspin_running
+
+    if apply_changes and not restore:
+        raise click.UsageError("--apply goes with --restore.")
+    config = _cfg()
+    if not config.rocketlauncher_dir:
+        err_console.print("[red]rocketlauncher_dir is not set.[/red] Run: "
+                          "spindoctor config set rocketlauncher_dir <path>")
+        sys.exit(1)
+    path = rs.settings_path(config.rocketlauncher_dir)
+    copy = rs.good_copy_path(config.rocketlauncher_dir)
+    console.print(escape(str(path)), highlight=False)
+    try:
+        lines = rs.check(config).lines()
+    except OSError as exc:
+        lines = [f"can't read it: {exc}"]
+    for line in lines:
+        console.print(f"  [red]✗[/red] {escape(line)}", highlight=False)
+    if not lines:
+        console.print("  [green]✓[/green] in order")
+    if copy.exists():
+        saved = datetime.fromtimestamp(copy.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+        console.print(f"  [dim]good copy: {escape(str(copy))} (saved {saved})[/dim]", highlight=False)
+    else:
+        console.print("  [dim]no good copy yet: rebuilding Favorites, Recently Played or "
+                      "Most Played saves one[/dim]")
+    if not restore:
+        if lines and copy.exists():
+            console.print("Put the good copy back with: spindoctor rl-settings --restore --apply")
+        if lines:
+            sys.exit(1)
+        return
+    if not copy.exists():
+        err_console.print("[red]There is no good copy to restore.[/red]")
+        sys.exit(1)
+    if not lines:
+        console.print("Nothing to restore.")
+        return
+    if not apply_changes:
+        console.print("[yellow]Dry run:[/yellow] nothing written. Re-run with --apply.")
+        return
+    if hyperspin_running():
+        err_console.print("[red]HyperSpin is running.[/red] Close it first: RocketLauncher "
+                          "writes this file at every launch.")
+        sys.exit(1)
+    try:
+        kept = rs.restore(config)
+    except OSError as exc:
+        err_console.print(f"[red]Not restored:[/red] {escape(str(exc))}", highlight=False)
+        sys.exit(1)
+    console.print("[green]✓[/green] Restored the good copy.")
+    if kept:
+        console.print(f"[dim]The replaced file is kept at {escape(str(kept))}[/dim]", highlight=False)
+
+
 # ─── doctor ───────────────────────────────────────────────────────────────────
 
 @cli.command("doctor")

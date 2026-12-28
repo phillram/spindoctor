@@ -465,6 +465,10 @@ def check_rocketlauncher_settings(config: Config) -> Check:
     * **7-Zip** — RocketLauncher checks ``7z_Path`` at the start of every
       launch, whether or not 7z is enabled, so a stale path stops them all.
     * **Logging** — ``Logging_Level`` 4 (debug) and up slows every launch.
+    * **Settings file** — damage to the file itself, or RocketLauncherUI as
+      the front end of a HyperSpin cabinet (:mod:`spindoctor.rl_settings`).
+    * **Shortcut wheel statistics** — Favorites, Recently Played and Most
+      Played run two RocketLaunchers, which must not both save statistics.
 
     Diagnosis only: these are the user's RocketLauncher settings, so each
     finding names the file and key to edit.
@@ -515,6 +519,11 @@ def check_rocketlauncher_settings(config: Config) -> Check:
     ))
     parent.children.append(_check_rl_7z_path(settings, rl_ini, rl_dir))
     parent.children.append(_check_rl_logging(settings, rl_ini))
+    parent.children.append(_check_rl_settings_file(config))
+    shortcuts = _check_shortcut_wheel_statistics(
+        config, _read_rl_settings_ini(inis.get("global rocketlauncher.ini")), system_dirs)
+    if shortcuts is not None:
+        parent.children.append(shortcuts)
     parent.status = _worst(c.status for c in parent.children)
     return parent
 
@@ -628,6 +637,61 @@ def _check_rl_logging(settings: dict[str, dict[str, str]], rl_ini: Path) -> Chec
             fix=f"Set Logging_Level=3 under [Logging] in {rl_ini} once you're done troubleshooting",
         )
     return Check(name=name, status=Status.OK, detail=f"Logging_Level={level}")
+
+
+def _check_rl_settings_file(config: Config) -> Check:
+    from . import rl_settings
+
+    name = "Settings file"
+    try:
+        problems = rl_settings.check(config)
+    except OSError as e:
+        return Check(name=name, status=Status.WARN, detail=f"can't read RocketLauncher.ini: {e}")
+    if not problems:
+        return Check(name=name, status=Status.OK, detail="in order")
+    if rl_settings.good_copy_path(config.rocketlauncher_dir).exists():
+        fix = "Close HyperSpin, then run: spindoctor rl-settings --restore --apply"
+    elif problems.damage:
+        fix = ("Restore Settings\\RocketLauncher.ini from a backup "
+               "(SpinDoctor has no good copy of it yet)")
+    else:
+        fix = ("Set Default_Plugin=HyperSpin and Default_Front_End_Path to HyperSpin.exe under "
+               "[Settings] in Settings\\RocketLauncher.ini")
+    return Check(name=name, status=Status.FAIL if problems.damage else Status.WARN,
+                 detail="; ".join(problems.lines()), fix=fix)
+
+
+def _check_shortcut_wheel_statistics(
+    config: Config, global_settings: dict[str, dict[str, str]], system_dirs: list[Path],
+) -> Optional[Check]:
+    """None when the cabinet has no shortcut wheels."""
+    from ._wheels import synthetic_names
+
+    wanted = {n.lower() for n in synthetic_names(config)}
+    wheels = [d for d in system_dirs if d.name.lower() in wanted]
+    if not wheels:
+        return None
+
+    def value(settings: dict[str, dict[str, str]], default: str) -> str:
+        return settings.get("statistics", {}).get("statistics_enabled", default).lower()
+
+    # With no global switch, count statistics as on.
+    global_on = value(global_settings, "true") == "true"
+    on = []
+    for d in wheels:
+        own = value(_read_rl_settings_ini(d / "RocketLauncher.ini"), "use_global")
+        if own == "true" or (own == "use_global" and global_on):
+            on.append(d.name)
+    name = "Shortcut wheel statistics"
+    if not on:
+        return Check(name=name, status=Status.OK, detail="off")
+    return Check(
+        name=name, status=Status.WARN,
+        detail=(f"on for {', '.join(sorted(on, key=str.lower))}: their games run in a second "
+                "RocketLauncher, and both save statistics at the same moment, which can damage files"),
+        fix=("Rebuild these wheels, or set Statistics_Enabled=false under [Statistics] in "
+             "Settings\\<wheel>\\RocketLauncher.ini"),
+    )
 
 
 def _read_rl_settings_ini(path: Optional[Path]) -> dict[str, dict[str, str]]:
