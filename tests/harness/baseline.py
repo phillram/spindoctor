@@ -768,6 +768,40 @@ def _collect_in_parts(n: int, real: bool) -> dict:
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def baseline_text(data: dict) -> Tuple[str, Dict[str, float], dict]:
+    """*data* (an observation) as ``baseline.json`` text, plus the ``seconds``
+    and ``phases`` it held, which the baseline file doesn't keep."""
+    import json
+
+    data = dict(data)
+    data.pop("outputs", None)
+    seconds, phases = data.pop("seconds", {}), data.pop("phases", {})
+    data.setdefault("environment", environment_note())
+    return json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + "\n", seconds, phases
+
+
+def merge_into(folder: Path, files: List[Path]) -> dict:
+    """``baseline.json`` and ``seconds.json`` in *folder* from every part's
+    ``--json-out`` file: CI regenerates the baseline this way, each part on its
+    own machine. Refuses an incomplete set (a part missing)."""
+    import json
+
+    parts = [json.loads(Path(f).read_text(encoding="utf-8")) for f in files]
+    names = sorted(name for data in parts for name in data.get("phases", {}))
+    found = [tuple(int(x) for x in name[len("part "):].split("/")) for name in names if name.startswith("part ")]
+    sizes = {n for _i, n in found}
+    complete = len(sizes) == 1 and sorted(i for i, _n in found) == list(range(next(iter(sizes))))
+    if names != ["whole"] and (not complete or len(found) != len(names)):
+        raise SystemExit("need every part's file once, got: {}".format(", ".join(names) or "none"))
+    data = merge_parts(parts)
+    text, seconds, _phases = baseline_text(data)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "baseline.json").write_text(text, encoding="utf-8")
+    (folder / "seconds.json").write_text(
+        json.dumps(seconds, indent=1, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
+    return data
+
+
 def write_seconds(seconds: Dict[str, float]) -> Path:
     """``seconds.json`` beside the private baseline, which :func:`plan_for` splits the parts by."""
     import json
@@ -779,7 +813,8 @@ def write_seconds(seconds: Dict[str, float]) -> Path:
     return target
 
 
-def main() -> None:  # python -m tests.harness.baseline [--real] [--write] [--parts N] | --seconds-from FILE...
+def main() -> None:  # python -m tests.harness.baseline [--real] [--write] [--parts N] [--json-out FILE]
+    #                       | --seconds-from FILE... | --merge-into FOLDER FILE...
     import json
     import sys
     import time
@@ -792,23 +827,26 @@ def main() -> None:  # python -m tests.harness.baseline [--real] [--write] [--pa
             seconds.update(json.loads(Path(arg).read_text(encoding="utf-8")).get("seconds", {}))
         print("wrote", write_seconds(seconds))
         return
+    if "--merge-into" in sys.argv:
+        i = sys.argv.index("--merge-into")
+        data = merge_into(Path(sys.argv[i + 1]), [Path(a) for a in sys.argv[i + 2:]])
+        print("{} buttons, {} presets, {} crashes".format(len(data["buttons"]), len(data["presets"]), len(data["crashes"])))
+        return
     os.environ.setdefault("SPINDOCTOR_HARNESS_PROGRESS", "1")  # say how far along it is (parts inherit it)
     real = "--real" in sys.argv
     parts = int(sys.argv[sys.argv.index("--parts") + 1]) if "--parts" in sys.argv else 1
     if shard_from_env() is not None and ("--write" in sys.argv or parts > 1):
         raise SystemExit("unset {}: the baseline holds every button and preset".format(SHARD_ENV))
-    if only_from_env() is not None and "--write" in sys.argv:
+    if only_from_env() is not None and ("--write" in sys.argv or "--json-out" in sys.argv):
         raise SystemExit("unset {}: the baseline holds every button and preset".format(ONLY_ENV))
     part = shard_from_env()
     data = (_collect_in_parts(parts, real) if parts > 1
             else collect(progress=None, real=real, part=part, plan=plan_for(part) if real else None))
-    if "--json-out" in sys.argv:  # one part, for _collect_in_parts: everything it observed
+    if "--json-out" in sys.argv:  # one part (for _collect_in_parts, or CI's rebaseline): everything it observed
+        data["environment"] = environment_note()
         Path(sys.argv[sys.argv.index("--json-out") + 1]).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         return
-    data.pop("outputs", None)
-    seconds, phases = data.pop("seconds", {}), data.pop("phases", {})
-    data["environment"] = environment_note()
-    text = json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+    text, seconds, phases = baseline_text(data)
     if "--write" in sys.argv:
         target = BASELINE
         if real:
