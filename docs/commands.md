@@ -517,6 +517,13 @@ Generate a read-only audit report without making any changes.
 Options: `--system/-s`, `--all`, `--format`, `--output/-o`, `--no-media`, `--no-fuzzy`, `--help`.
 
 
+## `rl-settings`
+
+Check RocketLauncher's main settings file, or restore a good copy.
+
+Options: `--restore`, `--apply`, `--help`.
+
+
 ## `scrub`
 
 Destructively reset cabinet data. Requires --apply.

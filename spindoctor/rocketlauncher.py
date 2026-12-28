@@ -890,6 +890,34 @@ def generate_synthetic_system_ini(
     return ini_path
 
 
+def turn_off_wheel_statistics(system_name: str, rocketlauncher_dir: Path) -> Optional[Path]:
+    """Set ``Statistics_Enabled=false`` for a wheel of shortcuts to other systems.
+
+    A game on such a wheel (Favorites, Recently Played, Most Played) runs in a
+    second RocketLauncher.  Both close when the game does and both save play
+    statistics, the global file included, at the same moment.  On a real
+    cabinet that left statistics files run into each other.  The
+    second one still counts the play under the game's own system, and
+    SpinDoctor never reads the wheel's own counts.
+
+    Only that key of ``Settings/<system>/RocketLauncher.ini`` changes;
+    RocketLauncher fills in any other key itself.  Returns the file's path if
+    it was written, None if statistics were off already.
+    """
+    path = rocketlauncher_dir / "Settings" / system_name / "RocketLauncher.ini"
+    if _rl_ini_value(path, "Statistics", "Statistics_Enabled").lower() == "false":
+        return None
+    exists = path.exists()
+    text, _ = set_pclauncher_keys(read_editable_text(path) if exists else "",
+                                  "Statistics", {"Statistics_Enabled": "false"})
+    if exists:
+        write_windows_text(path, text)
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_bytes(path, text.encode("ascii"))
+    return path
+
+
 # ─── HyperSpin system settings INI ───────────────────────────────────────────
 
 # Minimal HyperSpin system settings template.  ``hyperlaunch=true`` in

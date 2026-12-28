@@ -3,7 +3,8 @@
 A HyperSpin wheel can list games that run in different programs, such as three
 pinball programs on one `Pinball` wheel. RocketLauncher does the routing, with a
 line per game in the wheel's `Games.ini`. Nothing here is done by SpinDoctor; it
-is a layout SpinDoctor reads.
+is a layout SpinDoctor reads. (It does write `System=` sections for
+[Favorites, Recently Played and Most Played](standalone-tools.md#one-rocketlauncher-per-game).)
 
 | | `Emulator=` (recommended) | `System=` |
 |---|---|---|
@@ -104,6 +105,9 @@ and logs `Switching systemName to Pinball Arcade`:
 | Play statistics | `Data\Statistics\<System>.ini` |
 | Game details and art for the loading and Pause screens | `Databases\<System>\<System>.xml`, `Media\<System>` |
 
+- **The other system's own `Games.ini` isn't read.** Copy a game's `Emulator=`
+  from it into the wheel's section, or the game starts on that system's
+  `Default_Emulator`.
 - **User Functions named after the wheel don't run.** Don't use `System=` on a
   wheel that depends on its own, such as a light-gun wheel that sets up the guns.
 - **The old wheel can't go completely.** Keep its RocketLauncher settings, key

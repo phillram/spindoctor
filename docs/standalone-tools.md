@@ -45,6 +45,31 @@ start "" /B /WAIT "C:\SpinDoctor\spindoctor.exe" --run-tool spindoctor-fav rebui
 The checkout's convenience `.bat` files call pip helper names on PATH, not the
 embedded workers. Prefer generated wrappers for binary installations.
 
+### One RocketLauncher per game
+
+A game on these wheels starts as if from its own wheel: the rebuild gives it a
+`System=` section in `RocketLauncher\Settings\<Wheel>\Games.ini`, and
+RocketLauncher then uses that system's emulator, settings, key profile, User
+Functions and statistics ([how `System=` works](combined-wheels.md#with-system)).
+The game's `Emulator=` in its own wheel's `Games.ini` is copied, since
+RocketLauncher doesn't read that file after the switch. Rebuild after changing it.
+
+These games still start through PCLauncher and a second RocketLauncher:
+
+- games renamed on the wheel because two systems share the name;
+- names with `]`, `=` or letters outside plain ASCII, which RocketLauncher may
+  not find in the file;
+- games whose system has no `Default_Emulator` in its `Emulators.ini`.
+
+The rebuild says how many games start each way. SpinDoctor rewrites only the part
+between its two marker comments. Your own sections outside them stay and win, so
+to keep one game on two launches add its section there with a blank `System=`:
+
+```ini
+[Example Game]
+System=
+```
+
 ## Wiring into HyperSpin Tools menu
 
 ```text
