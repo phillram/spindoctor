@@ -626,14 +626,18 @@ def _write_synthetic_wheel(
     # per entry drawn from it. Ranked builders pass their pre-validation cache.
     if src_cache is None:
         src_cache = {}
-    for entry in entries:
+    # HyperSpin sorts a game wheel by <description> whatever the XML order,
+    # so a ranked wheel's titles start with their zero-padded place.
+    rank_width = max(2, len(str(len(entries))))
+    for rank, entry in enumerate(entries, 1):
         target_name = target_names[f"{entry.system}::{entry.rom_name}"]
         source_db = _safe_load(entry.system, config, src_cache)
         source_game = _source_game(source_db, entry.system, entry.rom_name)
         base_desc = entry.display_name or (source_game.description if source_game else entry.rom_name)
+        place = f"{rank:0{rank_width}d}. " if preserve_order else ""
         merged = GameEntry(
             name=target_name,
-            description=f"{base_desc} ({entry.system})",
+            description=f"{place}{base_desc} ({entry.system})",
             cloneof=source_game.cloneof if source_game else "",
             crc=source_game.crc if source_game else "",
             manufacturer=source_game.manufacturer if source_game else "",
