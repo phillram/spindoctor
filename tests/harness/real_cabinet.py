@@ -20,6 +20,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Dict, List, Optional, Tuple
@@ -452,8 +453,15 @@ class RevertingSandbox(Sandbox):
         self._made = 0
         self._lock = threading.Lock()
         self._local = threading.local()
+        self.slot_seconds: List[float] = []  # making each worker's copy
 
     def _make_slot(self) -> dict:
+        started = time.monotonic()
+        slot = self._make_slot_at()
+        self.slot_seconds.append(time.monotonic() - started)
+        return slot
+
+    def _make_slot_at(self) -> dict:
         with self._lock:
             self._made += 1
             n = self._made
@@ -634,6 +642,7 @@ class RevertingSandbox(Sandbox):
         except queue.Empty:
             slot = self._make_slot()
         self._local.slot = slot
+        started = time.monotonic()
         try:
             run = super().run(binary, args, timeout)
             changes, damaged = [], []
@@ -680,6 +689,7 @@ class RevertingSandbox(Sandbox):
             run.damaged = damaged
             # How to read this run's paths as template paths (lines, output).
             run.unrelocate = [(new, old) for old, new in self._pairs(slot)]
+            run.seconds = time.monotonic() - started
             return run
         finally:
             self._slots.put(slot)

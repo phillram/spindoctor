@@ -82,6 +82,7 @@ class Run:
     exit_code: Optional[int]
     output: str
     workdir: Path
+    seconds: float = 0.0  # how long it took, putting the cabinet back included (not making a copy)
 
     @property
     def line(self) -> str:
@@ -258,7 +259,10 @@ class Sandbox:
         lock = threading.Lock()
 
         def one(c):
+            started = time.monotonic()
             run = self.run(c[0], c[1])
+            if not run.seconds:
+                run.seconds = time.monotonic() - started
             if progress:
                 with lock:
                     state["done"] += 1

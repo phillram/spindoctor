@@ -590,12 +590,11 @@ class GuiDriver:
             filled.append("checked {}".format(helper.key))
         return filled
 
-    def press_all(self, system: Optional[str] = None, progress=None, keep=None) -> List[Press]:
-        """Press every button; with *keep*, only those whose key it accepts."""
+    def press_all(self, system: Optional[str] = None, progress=None) -> List[Press]:
+        """Press every button, in order. Never skip some: a press can depend on
+        what earlier ones left in the GUI (a folder filled in, a box checked)."""
         results = []
         for page, widget in self.buttons():
-            if keep is not None and not keep(" / ".join(p for p in (page, _section(widget), _label(widget)) if p)):
-                continue
             if progress is not None:
                 progress("{} / {}".format(page, _label(widget)))
             try:

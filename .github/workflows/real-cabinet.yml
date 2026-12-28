@@ -5,8 +5,12 @@ name: Real cabinet (weekly)
 # deploy key). Pins what each command changes and fails on previews that write
 # to the cabinet. It runs weekly and by hand ("Run workflow", or a push to a
 # real-cabinet-check/<name> branch), never on other pushes, pull requests or
-# releases. The buttons and presets are split
-# into four parts (by a hash of their names), each on its own machine at once.
+# releases. The buttons and presets are split into six parts, each on its own
+# machine at once, by how long each took last time (seconds.json in the private
+# repo; anything new by a hash of its name), so the parts take about as long.
+# Each part's times (button and preset names and seconds only) are shown in the
+# run's summary and kept as an artifact, for refreshing seconds.json:
+#   python -m tests.harness.baseline --seconds-from timings-part-*.json
 #
 # A weekly run on main that fails opens an issue labeled real-cabinet (or
 # comments on the open one); a passing run closes it. The issue carries only a
@@ -30,13 +34,13 @@ concurrency:
 
 jobs:
   real-cabinet:
-    name: Real cabinet (Windows) part ${{ matrix.part }}/4
+    name: Real cabinet (Windows) part ${{ matrix.part }}/6
     runs-on: windows-2022
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2, 3]
+        part: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
@@ -118,10 +122,42 @@ jobs:
           # The workspace is on D:; ROM stand-ins go on C:, as the cabinet has Arcade on D: and ROMs on E:.
           SPINDOCTOR_CABINET_E_ROOT: C:\cabinet-e
           SPINDOCTOR_EXE_DIR: ${{ github.workspace }}\dist
-          SPINDOCTOR_CABINET_SHARD: ${{ matrix.part }}/4
+          SPINDOCTOR_CABINET_SHARD: ${{ matrix.part }}/6
+          SPINDOCTOR_HARNESS_TIMINGS: ${{ runner.temp }}\timings-part-${{ matrix.part }}.json
         # The log is public: the tests name only the commands that differ, and
         # captured output is never shown.
         run: pytest -q tests/test_real_cabinet.py --durations=15 --show-capture=no
+
+      - name: Slowest buttons and presets
+        if: always()
+        shell: python
+        env:
+          TIMINGS: ${{ runner.temp }}\timings-part-${{ matrix.part }}.json
+        run: |
+          import json, os, pathlib
+          path = pathlib.Path(os.environ["TIMINGS"])
+          if not path.is_file():
+              raise SystemExit("no timings (the run stopped before the commands ran)")
+          data = json.loads(path.read_text(encoding="utf-8"))
+          lines = ["### Part ${{ matrix.part }}/6", ""]
+          for name, steps in data["phases"].items():
+              lines += ["{}: ".format(name) + ", ".join("{} {:.0f} min".format(k, v / 60) for k, v in steps.items()), ""]
+          lines += ["| seconds | button or preset |", "|---:|---|"]
+          slowest = sorted(data["seconds"].items(), key=lambda kv: -kv[1])[:20]
+          lines += ["| {:.0f} | {} |".format(s, k.replace("|", "\\|")) for k, s in slowest]
+          text = "\n".join(lines) + "\n"
+          print(text)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write(text)
+
+      - name: Keep the timings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: timings-part-${{ matrix.part }}
+          path: ${{ runner.temp }}\timings-part-${{ matrix.part }}.json
+          if-no-files-found: ignore
+          retention-days: 30
 
   report:
     # Weekly runs on main only: a branch run by hand is watched by whoever started it.

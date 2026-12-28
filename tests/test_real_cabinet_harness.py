@@ -296,3 +296,38 @@ def test_a_buttons_filled_in_press_stays_in_its_part():
         part = next((i, n) for i in range(n) if in_part("Media / Fetch / Fetch media", (i, n)))
         assert in_part("Media / Fetch / Fetch media [filled]", part)
         assert in_part("Media / Fetch / Fetch media [filled] #2", part)
+
+
+def test_parts_split_by_recorded_times_take_about_as_long():
+    from tests.harness.baseline import in_part, plan_parts
+
+    seconds = {"migrate --apply": 600.0, "backup create": 500.0, "audit --all": 300.0, "doctor": 200.0}
+    seconds.update({"button {}".format(i): 10.0 for i in range(40)})
+    plan = plan_parts(seconds, 3)
+    load = [sum(s for k, s in seconds.items() if plan[k] == i) for i in range(3)]
+    assert max(load) - min(load) <= 10.0
+    assert len({plan["migrate --apply"], plan["backup create"], plan["audit --all"]}) == 3
+    # Every key in exactly one part; repeats and filled-in presses go with their button.
+    for key in list(seconds) + ["button 3 #2", "button 3 [filled]"]:
+        assert sum(in_part(key, (i, 3), plan) for i in range(3)) == 1
+    assert in_part("button 3 [filled] #2", (plan["button 3"], 3), plan)
+    # A button with no recorded time still lands in one part, by its name.
+    assert sum(in_part("new button", (i, 3), plan) for i in range(3)) == 1
+
+
+def test_the_split_by_times_is_the_same_on_every_machine():
+    from tests.harness.baseline import plan_parts
+
+    seconds = {"b": 5.0, "a": 5.0, "c": 5.0, "d": 1.0}
+    assert plan_parts(seconds, 2) == plan_parts(dict(reversed(list(seconds.items()))), 2)
+
+
+def test_without_recorded_times_the_parts_split_by_name(monkeypatch, tmp_path):
+    from tests.harness import baseline
+
+    (tmp_path / "Arcade").mkdir()
+    monkeypatch.setenv("SPINDOCTOR_CABINET", str(tmp_path))
+    assert baseline.plan_for((0, 4)) is None
+    assert baseline.plan_for(None) is None
+    (tmp_path / "seconds.json").write_text('{"doctor": 12.5, "fav rebuild": 3}', encoding="utf-8")
+    assert sorted(baseline.plan_for((0, 2)).items()) == [("doctor", 0), ("fav rebuild", 1)]

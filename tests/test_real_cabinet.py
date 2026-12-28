@@ -1,9 +1,8 @@
 """Every button and Console preset, run against the owner's real cabinet.
 
 The cabinet is a private, stripped copy (see ``tests/harness/real_cabinet.py``);
-CI checks it out and sets ``SPINDOCTOR_CABINET`` for every release, and when
-the CI workflow is run by hand; it takes hours, so pushes and pull requests skip
-it. Without it these tests skip, and the synthetic-cabinet contract tests run.
+the weekly workflow (``.github/workflows/real-cabinet.yml``) checks it out and
+sets ``SPINDOCTOR_CABINET``; pushes, pull requests and releases skip it. Without it these tests skip, and the synthetic-cabinet contract tests run.
 
 Beyond the synthetic contract (no crash, no exception, nothing cut off), this
 pins what each command *changes* in the cabinet, so a release that changes a
@@ -28,7 +27,12 @@ After an intended change, regenerate the private baseline and review it::
     git -C %SPINDOCTOR_CABINET% diff baseline.json
 
 ``SPINDOCTOR_CABINET_SHARD=i/n`` runs and checks only part *i* of *n*, so CI
-runs the parts on separate machines at once.
+runs the parts on separate machines at once. The parts are split by how long
+each button and preset took (``seconds.json`` in the private cabinet repo), so
+they take about as long; ``SPINDOCTOR_HARNESS_TIMINGS=<file>`` writes this
+part's times (names and seconds only) for refreshing it::
+
+    python -m tests.harness.baseline --seconds-from timings-*.json
 
 GitHub's logs for this public repository are public, so there a failure names
 only the commands that differ, never the cabinet's files or output: run these
@@ -39,6 +43,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -54,6 +59,9 @@ pytestmark = [
 ]
 
 
+_TIMINGS_ENV = "SPINDOCTOR_HARNESS_TIMINGS"
+
+
 @pytest.fixture(scope="module")
 def observed():
     from tests.harness import baseline
@@ -63,7 +71,13 @@ def observed():
         probe.destroy()
     except tk.TclError as exc:  # pragma: no cover - no display
         pytest.skip("no display for Tk: {}".format(exc))
-    return baseline.collect(real=True, part=baseline.shard_from_env())
+    part = baseline.shard_from_env()
+    data = baseline.collect(real=True, part=part, plan=baseline.plan_for(part))
+    timings = os.environ.get(_TIMINGS_ENV)
+    if timings:  # names and seconds only: CI prints the slowest and keeps the file
+        Path(timings).write_text(json.dumps({"seconds": data["seconds"], "phases": data["phases"]},
+                                            indent=1, ensure_ascii=False), encoding="utf-8")
+    return data
 
 
 @pytest.fixture(scope="module")
@@ -73,7 +87,8 @@ def pinned():
         pytest.fail("the cabinet checkout has no baseline.json; run python -m tests.harness.baseline --real --write")
     from tests.harness import baseline
 
-    return baseline.restrict(json.loads(path.read_text(encoding="utf-8")), baseline.shard_from_env())
+    part = baseline.shard_from_env()
+    return baseline.restrict(json.loads(path.read_text(encoding="utf-8")), part, baseline.plan_for(part))
 
 
 _PUBLIC_LOG = bool(os.environ.get("GITHUB_ACTIONS"))
