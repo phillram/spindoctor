@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import json
 
 import pytest
 from click import unstyle
@@ -223,6 +224,43 @@ def test_cli_list_names_every_pattern_and_theme(cli_config):
     for key in CUTE_PATTERNS:
         assert key in result.output
     assert "cute_koi_moonlight" in result.output
+
+
+def test_cli_list_json_gives_the_gui_every_theme_and_its_colors(cli_config):
+    result = CliRunner().invoke(cli, ["ledblinky", "lwax", "cute", "--list", "--json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)
+    assert [p["key"] for p in data["patterns"]] == list(CUTE_PATTERNS)
+    assert len(data["themes"]) == len(CUTE_THEMES)
+    koi = next(p for p in data["patterns"] if p["key"] == "koi_pond")
+    assert [s and s["flag"] for s in koi["slots"]] == ["--color", "--color2", "--color3"]
+    assert koi["slots"][0]["min"] == koi["slots"][0]["max"] == 4
+    theme = next(t for t in data["themes"] if t["name"] == "cute_koi_pond")
+    assert [len(c) for c in theme["colors"]] == [4, 4, 2]
+    assert all(len(h) == 6 for slot in theme["colors"] for h in slot)
+
+
+def test_cli_json_needs_list(cli_config):
+    result = CliRunner().invoke(cli, ["ledblinky", "lwax", "cute", "--theme", "cute_koi_pond", "--json"])
+    assert result.exit_code == 1
+    assert "--json only works with --list" in unstyle(result.output)
+
+
+def test_cli_fade_prints_its_flash_check(cli_config):
+    result = CliRunner().invoke(cli, ["ledblinky", "lwax", "fade", "--color", "FF0000", "--color", "0000FF"])
+    assert result.exit_code == 0, result.output
+    assert "Flash check  : Smooth" in unstyle(result.output)
+
+
+def test_cli_fade_refuses_a_map_with_no_wired_controls(home, tmp_path):
+    lb = tmp_path / "LEDBlinky"
+    lb.mkdir()
+    (lb / "LEDBlinkyInputMap.xml").write_text('<?xml version="1.0"?><dat></dat>', encoding="utf-8")
+    save_config(Config(output_dir=str(tmp_path / "out"), ledblinky_dir=str(lb)))
+    result = CliRunner().invoke(cli, ["ledblinky", "lwax", "fade", "--color", "FF0000", "--color", "0000FF"])
+    assert result.exit_code == 1
+    assert "no wired controls" in unstyle(result.output)
+    assert result.exception is None or isinstance(result.exception, SystemExit)
 
 
 def test_cli_dry_run_writes_nothing(cli_config):
