@@ -380,30 +380,61 @@ _AREAS = ("Arcade", "E", "Staging", "Output", "Backups", "Temp")
 
 
 def _changes_by_area(entry: dict) -> dict:
-    """{(state, exit codes or kind, area): (files, lines)} for a button or preset
-    entry: how its changes look without naming a file."""
+    """{(state, kind, area): [change lines]} for a button or preset entry, with
+    (state, "exit", codes), (state, "outcome", outcome) and (state, "run", "")
+    holding what isn't a change. For :func:`shape_of_change`; nothing here is printed."""
     out: dict = {}
     states = entry.items() if "changes" not in entry and "run" not in entry else [("", entry)]
     for state, value in states:
         if not isinstance(value, dict):
             continue
         commands = value.get("commands", [value] if "run" in value else [])
-        exits = ",".join(str(c.get("exit")) for c in commands)
-        out[(state, "exit", exits)] = (0, 0)
-        out[(state, "outcome", value.get("outcome", ""))] = (0, 0)
+        out[(state, "exit", ",".join(str(c.get("exit")) for c in commands))] = []
+        out[(state, "outcome", value.get("outcome", ""))] = []
+        out[(state, "run", "")] = [c.get("run", "") for c in commands]
         for cmd in commands:
             for line in cmd.get("changes", []):
                 kind, _, path = line.partition(" ")
                 head = path.split("/", 1)[0]
                 area = "~" if path.startswith("~/") else head if head in _AREAS else "other"
-                m = re.search(r" \((\d+) files\)$", path)
-                files, lines = out.get((state, kind, area), (0, 0))
-                out[(state, kind, area)] = (files + (int(m.group(1)) if m else 1), lines + 1)
+                out.setdefault((state, kind, area), []).append(line)
     return out
 
 
+def _files(lines: List[str]) -> int:
+    return sum(int(m.group(1)) if m else 1 for m in (re.search(r" \((\d+) files\)$", l) for l in lines))
+
+
+def _how_lines_differ(was: List[str], now: List[str]) -> str:
+    """What sets two lists of lines apart, without showing them."""
+    only_was = sorted(set(was) - set(now))
+    only_now = sorted(set(now) - set(was))
+    if not only_was and not only_now:
+        return "the same lines in another order" if was != now else ""
+    def same(f):
+        return sorted(map(f, only_was)) == sorted(map(f, only_now))
+    if not only_was or not only_now:
+        why = "lines missing" if only_was else "lines added"
+    elif same(str.lower):
+        why = "letter case only"
+    elif same(lambda l: re.sub(r" \(\d+ files\)$", "", l)):
+        why = "how many files per folder"
+    elif same(lambda l: re.sub(r"\d+", "#", l)):
+        why = "digits only (dates, numbers)"
+    elif same(lambda l: l.replace("\\", "/")):
+        why = "slashes only"
+    elif same(lambda l: re.sub(r"[^/]+", "x", l)):
+        why = "names (same depths)"
+    else:
+        why = "names and depths"
+    depth = sorted({l.count("/") for l in only_was + only_now})
+    return "{} only in the baseline, {} only now: {} (depth {})".format(
+        len(only_was), len(only_now), why, ",".join(map(str, depth)))
+
+
 def shape_of_change(old: dict, new: dict) -> list:
-    """How a changed button or preset differs, in counts only: safe for a public log."""
+    """How a changed button or preset differs, in counts and kinds of
+    difference only (never a name): safe for a public log."""
     a, b = _changes_by_area(old), _changes_by_area(new)
     lines = []
     for key in sorted(set(a) | set(b)):
@@ -413,10 +444,19 @@ def shape_of_change(old: dict, new: dict) -> list:
             if (key in a) != (key in b):
                 lines.append("{}{} {}: {}".format(where, kind, area or "-", "baseline" if key in a else "now"))
             continue
-        if a.get(key) != b.get(key):
-            (fa, la), (fb, lb) = a.get(key, (0, 0)), b.get(key, (0, 0))
-            lines.append("{}{} {}: {} files in {} lines, now {} in {}".format(where, kind, area, fa, la, fb, lb))
-    return lines or ["same counts; the lines differ"]
+        was, now = a.get(key, []), b.get(key, [])
+        if was == now:
+            continue
+        if kind == "run":
+            lines.append("{}command line: {}".format(where, _how_lines_differ(was, now)))
+            continue
+        how = _how_lines_differ(was, now)
+        lines.append("{}{} {}: {} files in {} lines, now {} in {}{}".format(
+            where, kind, area, _files(was), len(was), _files(now), len(now), "; " + how if how else ""))
+    for field in sorted(set(old) | set(new)):  # anything else in a preset entry
+        if field not in ("changes", "exit", "run", "dry", "apply") and old.get(field) != new.get(field):
+            lines.append("{} differs".format(field))
+    return lines or ["no difference found in changes, exit codes or command lines"]
 
 
 def collect(work: Optional[Path] = None, presets: bool = True, progress=None, real: bool = False,

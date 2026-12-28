@@ -345,10 +345,31 @@ def test_a_changed_entry_is_described_by_counts_without_names():
     lines = shape_of_change(was, now)
     text = "\n".join(lines)
     assert "Secret" not in text and "secret" not in text and "Hidden" not in text
-    assert "added Staging: 120 files in 1 lines, now 100 in 1" in lines
-    assert "deleted E: 1 files in 1 lines, now 0 in 0" in lines
-    assert "added other: 0 files in 0 lines, now 1 in 1" in lines
+    assert "added Staging: 120 files in 1 lines, now 100 in 1; 1 only in the baseline, 1 only now: " \
+           "how many files per folder (depth 3)" in lines
+    assert "deleted E: 1 files in 1 lines, now 0 in 0; 1 only in the baseline, 0 only now: " \
+           "lines missing (depth 2)" in lines
+    assert any(line.startswith("added other: 0 files in 0 lines, now 1 in 1") for line in lines)
     assert "exit 0: baseline" in lines and "exit 1: now" in lines
     button = {"apply": {"outcome": "command", "commands": [dict(was)]}}
     assert any(line.startswith("[apply] added Staging") for line in
                shape_of_change(button, {"apply": {"outcome": "validation"}}))
+
+
+def test_a_changed_entry_says_what_kind_of_difference_it_is():
+    from tests.harness.baseline import shape_of_change
+
+    def entry(*changes, run="spindoctor migrate --target <CAB>/Staging"):
+        return {"run": run, "exit": 0, "changes": list(changes)}
+
+    case = shape_of_change(entry("added Staging/Games/Wheel/x.ini"), entry("added Staging/games/Wheel/x.ini"))
+    assert case == ["added Staging: 1 files in 1 lines, now 1 in 1; 1 only in the baseline, 1 only now: "
+                    "letter case only (depth 3)"]
+    dated = shape_of_change(entry("added Staging/log-20261227.txt"), entry("added Staging/log-20261228.txt"))
+    assert dated[0].endswith("digits only (dates, numbers) (depth 1)")
+    renamed = shape_of_change(entry("added Staging/a/b.ini"), entry("added Staging/c/d.ini"))
+    assert renamed[0].endswith("names (same depths) (depth 2)")
+    run = shape_of_change(entry(run="spindoctor migrate --target <CAB>/Staging"),
+                          entry(run="spindoctor migrate --target <CAB>/staging"))
+    assert run == ["command line: 1 only in the baseline, 1 only now: letter case only (depth 1)"]
+    assert "Wheel" not in "".join(case) and "log" not in "".join(dated)
