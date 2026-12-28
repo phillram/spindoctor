@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "dist"
@@ -78,6 +79,18 @@ def run(label, argv, env, expect=0, needle=None, cwd=None):
     return out
 
 
+def move_exe(source, target):
+    """Rename an EXE that just ran: Windows can hold the file a moment after it exits."""
+    deadline = time.monotonic() + 30
+    while True:
+        try:
+            return source.rename(target)
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.25)
+
+
 def check_media(hs, label, wheel):
     video = hs / "Media" / "Main Menu" / "Video" / f"{wheel}.mp4"
     ok = video.exists() and video.read_bytes() == (ASSETS / f"video_{wheel}.mp4").read_bytes()
@@ -119,13 +132,13 @@ for name in ("spindoctor-cli", "spindoctor"):
         run(f"{name}: cabinet helper", helper, env)
         moved = hs.parent / "moved" / "renamed.exe"
         moved.parent.mkdir()
-        exe.rename(moved)
+        move_exe(exe, moved)
         try:
             run(f"{name}: cabinet helper with its EXE gone", helper, env, expect=2, needle="Open it once")
             run(f"{name}: open the moved EXE", [moved, "--version"], env, needle="version")
             run(f"{name}: cabinet helper finds the moved EXE", helper, env)
         finally:
-            moved.rename(exe)
+            move_exe(moved, exe)
     if name == "spindoctor":
         label = "spindoctor: window stays open"
         gui = subprocess.Popen([str(exe)], env=env)
