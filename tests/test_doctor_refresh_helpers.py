@@ -84,7 +84,7 @@ def test_v3_helpers_whose_exe_is_gone_warn_with_install_tools_as_the_fix(tmp_pat
     assert row.status == WARN
     assert "4 of 4 helper(s)" in row.detail
     assert str(old) in row.detail and "no longer exists" in row.detail
-    assert row.fix == f"spindoctor install-tools {PICK}"
+    assert row.fix == f"spindoctor install-tools {PICK} --apply"
 
 
 def test_v3_helpers_whose_exe_exists_are_ok(tmp_path):

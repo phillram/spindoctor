@@ -11,9 +11,10 @@ files.  Nothing here touches the disk.
 from __future__ import annotations
 
 import re
+import sys
 from typing import Callable, Iterable, NamedTuple, Optional, Sequence
 
-from ._runtime import tool_command_text, windowless_tool_command_text
+from ._runtime import WORKER_FLAG, helper_exe_lines, windowless_exe
 
 
 class Helper(NamedTuple):
@@ -42,12 +43,23 @@ def _normalize(value: str) -> str:
 # The .bat bodies are built when they are written, not at import, so that
 # ``sys.executable`` names the frozen GUI or CLI the user actually ran.
 
+def _find_exe(exe: Callable[[], str] = lambda: sys.executable, *, hidden: bool = False) -> str:
+    """Lines that find SpinDoctor; none on a source install (commands on PATH)."""
+    return helper_exe_lines(exe(), hidden=hidden) if getattr(sys, "frozen", False) else ""
+
+
+def _command(tool: str) -> str:
+    """How a helper runs *tool*, after :func:`_find_exe`."""
+    return f"%SPINDOCTOR_EXE% {WORKER_FLAG} {tool}" if getattr(sys, "frozen", False) else tool
+
+
 def _refresh_one(tool: str, args: str, comment: str) -> Callable[[], str]:
     def body() -> str:
         return (
             "@echo off\r\n"
             f"REM {comment}\r\n"
-            f'start "" /B /WAIT {tool_command_text(tool)} {args}\r\n'
+            f"{_find_exe()}"
+            f'start "" /B /WAIT {_command(tool)} {args}\r\n'
             "if errorlevel 1 pause\r\n"
             "exit\r\n"
         )
@@ -55,13 +67,14 @@ def _refresh_one(tool: str, args: str, comment: str) -> Callable[[], str]:
 
 
 def _refresh_all() -> str:
-    fav = tool_command_text("spindoctor-fav")
-    recent = tool_command_text("spindoctor-recent")
-    stats = tool_command_text("spindoctor-stats")
+    fav = _command("spindoctor-fav")
+    recent = _command("spindoctor-recent")
+    stats = _command("spindoctor-stats")
     return (
         "@echo off\r\n"
         "REM Refresh all three wheels. Pause on ANY step's failure so a\r\n"
         "REM silent fail-and-close doesn't hide which wheel didn't rebuild.\r\n"
+        f"{_find_exe()}"
         f'start "" /B /WAIT {fav} rebuild --apply\r\n'
         "if errorlevel 1 (echo. & echo Favorites step failed. & pause & exit /b 1)\r\n"
         f'start "" /B /WAIT {recent} rebuild --apply\r\n'
@@ -83,7 +96,8 @@ def _toolkit(command: str, comment: str) -> Callable[[], str]:
         return (
             "@echo off\r\n"
             f"REM {comment}\r\n"
-            f'start "" {windowless_tool_command_text("spindoctor")} toolkit {command}\r\n'
+            f"{_find_exe(windowless_exe)}"
+            f'start "" {_command("spindoctor")} toolkit {command}\r\n'
             "exit\r\n"
         )
     return body
@@ -101,7 +115,8 @@ def _idle_tour() -> str:
         "REM Idle Tour: started with HyperSpin by its Startup Script; while HyperSpin's\r\n"
         "REM own idle mode runs, it opens random consoles and goes back to the main menu.\r\n"
         "REM Settings: Idle Tour settings.ini in this folder.\r\n"
-        f'{tool_command_text("spindoctor")} toolkit idle-tour --settings "%~dp0Idle Tour settings.ini"\r\n'
+        f"{_find_exe(hidden=True)}"
+        f'{_command("spindoctor")} toolkit idle-tour --settings "%~dp0Idle Tour settings.ini"\r\n'
         "exit\r\n"
     )
 
@@ -114,7 +129,8 @@ def _hyperspin_watchdog() -> str:
         "REM HyperSpin Watchdog: started with HyperSpin by its Startup Script; restarts\r\n"
         "REM HyperSpin at a quiet moment before its memory runs out (white screen, gray \"!\").\r\n"
         "REM Settings: HyperSpin Watchdog settings.ini in this folder.\r\n"
-        f'{tool_command_text("spindoctor")} toolkit hyperspin-watchdog '
+        f"{_find_exe(hidden=True)}"
+        f'{_command("spindoctor")} toolkit hyperspin-watchdog '
         '--settings "%~dp0HyperSpin Watchdog settings.ini"\r\n'
         "exit\r\n"
     )

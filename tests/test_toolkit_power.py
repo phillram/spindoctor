@@ -240,7 +240,7 @@ def test_shut_down_helper_starts_the_command_without_waiting(monkeypatch):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "executable", r"C:\Apps\spindoctor.exe")
     body = th.find("shut-down-cabinet").body()
-    assert 'start "" "C:\\Apps\\spindoctor.exe" --run-tool spindoctor toolkit shutdown\r\n' in body
+    assert 'start "" %SPINDOCTOR_EXE% --run-tool spindoctor toolkit shutdown\r\n' in body
     assert "/WAIT" not in body
     assert body.endswith("exit\r\n") and body.count("\n") == body.count("\r\n")
 
@@ -260,7 +260,7 @@ def test_doctor_checks_the_shut_down_helper(tmp_path, monkeypatch):
     exe.unlink()
     row = health.check_refresh_helpers(cfg).children[0]
     assert row.status == health.Status.WARN
-    assert row.fix == "spindoctor install-tools --tool shut-down-cabinet"
+    assert row.fix == "spindoctor install-tools --tool shut-down-cabinet --apply"
 
 
 # ── the CLI ──────────────────────────────────────────────────────────────────

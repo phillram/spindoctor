@@ -46,7 +46,7 @@ from .database import load_database
 from .rocketlauncher import list_exe_candidates
 from ._utils import format_bytes as _format_bytes_util
 from ._runtime import (
-    TOOL_MODULES, WORKER_FLAG, dispatch_worker, ensure_worker_stdio,
+    TOOL_MODULES, WORKER_FLAG, dispatch_worker, ensure_worker_stdio, remember_exe,
     frozen_tool_command, stop_worker,
 )
 
@@ -1370,6 +1370,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             )
         return 1
 
+    remember_exe()
     try:
         app = _SpinDoctorGUI(tk, ttk, filedialog, messagebox, scrolledtext)
         app.mainloop()

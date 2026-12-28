@@ -33,25 +33,19 @@ def _frozen_at(monkeypatch, folder, exe, *, beside=()):
     monkeypatch.setattr(sys, "executable", str(folder / exe))
 
 
-def test_windowless_command_moves_from_the_console_exe_to_the_one_beside_it(monkeypatch, tmp_path):
-    _frozen_at(monkeypatch, tmp_path / "SpinDoctor", "spindoctor-cli.exe", beside=["spindoctor.exe"])
-    gui = tmp_path / "SpinDoctor" / "spindoctor.exe"
-    assert _runtime.windowless_tool_command_text("spindoctor") == f'"{gui}" --run-tool spindoctor'
+def test_windowless_exe_is_the_one_beside_the_console_exe(monkeypatch, tmp_path):
+    folder = tmp_path / "SpinDoctor"
+    _frozen_at(monkeypatch, folder, "spindoctor-cli.exe", beside=["spindoctor.exe"])
+    assert _runtime.windowless_exe() == str(folder / "spindoctor.exe")
     # tool_command_text itself still names the EXE that is running.
-    assert _runtime.tool_command_text("spindoctor") == f'"{gui.parent / "spindoctor-cli.exe"}" --run-tool spindoctor'
+    assert _runtime.tool_command_text("spindoctor") == f'"{folder / "spindoctor-cli.exe"}" --run-tool spindoctor'
 
 
-def test_windowless_command_keeps_the_console_exe_when_it_is_alone(monkeypatch, tmp_path):
+def test_windowless_exe_is_the_running_one_otherwise(monkeypatch, tmp_path):
     _frozen_at(monkeypatch, tmp_path / "Only CLI", "spindoctor-cli.exe")
-    assert _runtime.windowless_tool_command_text("spindoctor") == _runtime.tool_command_text("spindoctor")
-
-
-def test_windowless_command_from_the_windowless_exe_or_a_source_install(monkeypatch, tmp_path):
+    assert _runtime.windowless_exe() == sys.executable
     _frozen_at(monkeypatch, tmp_path / "SpinDoctor", "spindoctor.exe", beside=["spindoctor-cli.exe"])
-    assert _runtime.windowless_tool_command_text("spindoctor") == (
-        f'"{tmp_path / "SpinDoctor" / "spindoctor.exe"}" --run-tool spindoctor')
-    monkeypatch.setattr(sys, "frozen", False, raising=False)
-    assert _runtime.windowless_tool_command_text("spindoctor") == "spindoctor"
+    assert _runtime.windowless_exe() == sys.executable
 
 
 def test_wheel_helpers_from_the_console_exe_start_the_windowless_one(monkeypatch, tmp_path):
@@ -59,20 +53,20 @@ def test_wheel_helpers_from_the_console_exe_start_the_windowless_one(monkeypatch
 
     folder = tmp_path / "SpinDoctor"
     _frozen_at(monkeypatch, folder, "spindoctor-cli.exe", beside=["spindoctor.exe"])
-    started = [h for h in th.WHEEL_HELPERS if 'start "" "' in h.body() and "/B" not in h.body()]
+    started = [h for h in th.WHEEL_HELPERS if 'start "" %' in h.body() and "/B" not in h.body()]
     assert {"restart-button-lights", "reset-button-lights", "shut-down-cabinet"} <= {h.key for h in started}
     for helper in started:
-        assert f'start "" "{folder / "spindoctor.exe"}" --run-tool spindoctor toolkit ' in helper.body(), helper.name
+        assert f'set SPINDOCTOR_EXE="{folder / "spindoctor.exe"}"\r\n' in helper.body(), helper.name
+        assert 'start "" %SPINDOCTOR_EXE% --run-tool spindoctor toolkit ' in helper.body(), helper.name
     # The Refresh helpers run in the .bat's own console (start /B /WAIT), and the
     # startup helpers in the Startup Script's hidden one: those keep the EXE that ran.
-    cli_exe = f'"{folder / "spindoctor-cli.exe"}" --run-tool'
+    cli_exe = f'set SPINDOCTOR_EXE="{folder / "spindoctor-cli.exe"}"\r\n'
     for helper in th.HELPERS:
         if helper not in started:
             assert cli_exe in helper.body(), helper.name
 
 
-@pytest.mark.parametrize("func", [_runtime.frozen_tool_command, _runtime.tool_command_text,
-                                  _runtime.windowless_tool_command_text])
+@pytest.mark.parametrize("func", [_runtime.frozen_tool_command, _runtime.tool_command_text])
 def test_unknown_tool_rejected(func):
     with pytest.raises(ValueError):
         func("calc.exe")
@@ -157,7 +151,8 @@ def test_install_tools_bats_wait_for_embedded_workers(monkeypatch):
     monkeypatch.setattr(sys, "executable", r"C:\Apps\spindoctor-gui.exe")
     bats = cli_mod._make_install_tools_bats()
     body = bats["Refresh All.bat"]
-    assert 'start "" /B /WAIT "C:\\Apps\\spindoctor-gui.exe" --run-tool spindoctor-fav rebuild --apply' in body
+    assert 'set SPINDOCTOR_EXE="C:\\Apps\\spindoctor-gui.exe"\r\n' in body
+    assert 'start "" /B /WAIT %SPINDOCTOR_EXE% --run-tool spindoctor-fav rebuild --apply' in body
     assert "--run-tool spindoctor-stats build-wheel --apply" in body
     assert "spindoctor-fav.exe" not in "".join(bats.values())
 
