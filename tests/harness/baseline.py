@@ -3,7 +3,7 @@
 ``collect()`` builds two copies of the synthetic cabinet: the GUI works on
 one, and every command it sends runs for real (sandboxed, see
 ``cli_runner``) against a fresh copy of the other. The result is one plain
-dict, normalised so it is the same on every machine, that
+dict, normalized so it is the same on every machine, that
 ``tests/gui_baseline.json`` pins:
 
 * per button (``Page / Section / Label``) and Apply state: what happened
@@ -214,7 +214,7 @@ def shlex_quote(arg: str) -> str:
     return '"{}"'.format(arg) if " " in arg else arg
 
 
-class _Normaliser:
+class _Normalizer:
     def __init__(self, pairs: List[Tuple[str, str]]):
         # Longest first so a cabinet path wins over the HOME it sits in.
         self.pairs = sorted(pairs, key=lambda p: -len(p[0]))
@@ -266,7 +266,7 @@ def _point_config_at(folder: Path):
 _PREVIEW_MAY_WRITE = ("Output/", "Staging/", "Temp/", "Backups/", "~/", "E/spindoctor/")
 
 
-def _summarise_changes(changes: List[str], limit: int = 40) -> List[str]:
+def _summarize_changes(changes: List[str], limit: int = 40) -> List[str]:
     """Long change lists become per-folder counts, so a command that writes
     thousands of files keeps the baseline readable (and still pinned).
 
@@ -512,7 +512,7 @@ def lines_of_change(old: dict, new: dict) -> List[str]:
 
 def collect(work: Optional[Path] = None, presets: bool = True, progress=None, real: bool = False,
             part: Part = None, plan: Plan = None) -> dict:
-    """Press everything, run everything, return the normalised observation.
+    """Press everything, run everything, return the normalized observation.
 
     With *real*, the cabinet is the owner's (``real_cabinet``), each command's
     file changes are recorded, and previews that change the cabinet are listed
@@ -572,7 +572,7 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
         config_mod.reset_override_cache()
 
     if real:
-        from .real_cabinet import RevertingSandbox, normalise_change, normalise_damage
+        from .real_cabinet import RevertingSandbox, normalize_change, normalize_damage
 
         # SPINDOCTOR_CABINET_WORKERS: more cabinet copies at once on a machine with the cores and disk.
         workers = int(os.environ.get(WORKERS_ENV) or max(2, min(6, (os.cpu_count() or 4) - 1)))
@@ -627,7 +627,7 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
 
         # A cabinet's E:\ on another drive reads as <CAB>/E, as when it sits inside the copy.
         edrives = [(str(c.e_dir), "<CAB>\\E") for c in (gui_cab, template) if getattr(c, "e_dir", None)]
-        norm = _Normaliser(edrives + [
+        norm = _Normalizer(edrives + [
             (str(gui_cab.root), "<CAB>"), (str(template.root), "<CAB>"),
             (str(work / "gui" / "captured"), "<CAPTURE>"), (str(gui_home), "<HOME>"), (str(tpl_home), "<HOME>"),
             (str(box.base), "<SANDBOX>"), (tempfile.gettempdir(), "<TEMP>"),
@@ -655,10 +655,10 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
             line = run_line(run)
             entry = {"run": line, "exit": run.exit_code}
             if real:
-                changes = [normalise_change(k, r) for k, r in getattr(run, "changes", [])
+                changes = [normalize_change(k, r) for k, r in getattr(run, "changes", [])
                            if not r.startswith("~/.spindoctor/logs")]
-                entry["changes"] = _summarise_changes(changes)
-                broken = sorted({normalise_damage(d) for d in getattr(run, "damaged", [])})
+                entry["changes"] = _summarize_changes(changes)
+                broken = sorted({normalize_damage(d) for d in getattr(run, "damaged", [])})
                 if broken:
                     damaged[line] = broken
             if run.crashed or run.exit_code != 0:

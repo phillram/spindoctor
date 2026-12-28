@@ -502,7 +502,8 @@ class GuiDriver:
 
     def fill_section(self, widget, message: str) -> List[str]:
         """Fill what a validation message asks for in the button's section:
-        empty entries and comboboxes, and one check box when it asks for a tick."""
+        empty entries and comboboxes, and one checkbox when it asks for one checked (older
+        messages said "tick", so that word still counts)."""
         frame = _section_frame(widget) or widget.master
         filled = []
         undo = self._undo = []

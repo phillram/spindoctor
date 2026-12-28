@@ -423,17 +423,17 @@ _SAME_SECOND = re.compile(r"(<TS>)_\d{1,3}(?=\.)")
 _TEMP_FILE = re.compile(r"^(~/AppData/Local/Temp/)[^/]+")
 
 
-def normalise_change(kind: str, rel: str) -> str:
+def normalize_change(kind: str, rel: str) -> str:
     """One stable line per change: timestamps in names become <TS>, and
     temporary files (random names) become <TMP>."""
     rel = _TEMP_FILE.sub(r"\1<TMP>", rel)
     return "{} {}".format(kind, _SAME_SECOND.sub(r"\1", _STAMP.sub("<TS>", rel)))
 
 
-def normalise_damage(line: str) -> str:
-    """``normalise_change`` for a ``path: problem`` line."""
+def normalize_damage(line: str) -> str:
+    """``normalize_change`` for a ``path: problem`` line."""
     rel, _, problem = line.partition(": ")
-    return "{}: {}".format(normalise_change("", rel).strip(), problem)
+    return "{}: {}".format(normalize_change("", rel).strip(), problem)
 
 
 class RevertingSandbox(Sandbox):
