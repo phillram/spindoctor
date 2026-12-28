@@ -229,7 +229,7 @@ def _classify_archive(
 
 
 def _classify_archive_inner(path: Path, index: dict[str, dict]) -> VerifyEntry:
-    """Inner-content matching for archives — the original PR #16 behaviour."""
+    """Inner-content matching for archives — the original PR #16 behavior."""
     info = archives.extract_inner_hash(path)
     if info is None:
         # Defensive — caller already gated on archive_kind, so this only fires

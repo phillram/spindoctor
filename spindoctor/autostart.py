@@ -97,6 +97,14 @@ def _run_schtasks(args: Sequence[str]) -> subprocess.CompletedProcess:
     messages to stderr while emitting "SUCCESS" to stdout, so merging
     them keeps the user-facing message coherent.
     """
+    try:
+        return _start_schtasks(args)
+    except OSError as exc:
+        # schtasks.exe missing (stripped Windows image) or blocked by policy.
+        raise RuntimeError(f"Could not run schtasks.exe: {exc}") from exc
+
+
+def _start_schtasks(args: Sequence[str]) -> subprocess.CompletedProcess:
     return subprocess.run(  # noqa: S603 — args are constants, not user-supplied
         ["schtasks.exe", *args],
         capture_output=True,

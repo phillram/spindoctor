@@ -26,6 +26,14 @@ from pathlib import Path
 
 import pytest
 
+# Python 3.8 runs the `ver` command through subprocess the first time anything
+# asks platform which Windows this is (tkinterdnd2 asks while Tk starts). GUI
+# tests stub subprocess.Popen, so whichever of them asked first failed, by test
+# order. Ask once now, before any test can stub it; platform caches the answer.
+import platform  # noqa: E402
+
+platform.uname()
+
 # Rich treats even FORCE_COLOR=0 as enabling terminal styles. CLI assertions
 # expect plain captured text, independent of the invoking terminal's settings.
 os.environ.pop("FORCE_COLOR", None)
@@ -53,6 +61,19 @@ def _remove_fake_home():
 
 _LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 _real_getaddrinfo = socket.getaddrinfo
+
+
+@pytest.fixture(autouse=True)
+def _fresh_listxml_memos(monkeypatch):
+    """Each test starts with no parsed MAME lists, as a new process does.
+
+    The memos key a build by name, size and date, so two tests' fake
+    ``mame.exe`` written in one clock tick would share a parse.
+    """
+    from spindoctor import coin_start, ledblinky
+
+    monkeypatch.setattr(ledblinky, "_listxml_memo", {})
+    monkeypatch.setattr(coin_start, "_DRIVERS_READ", {})
 
 
 @pytest.fixture(autouse=True)

@@ -21,7 +21,7 @@ from typing import Iterable, Optional
 
 from .audit import RomPathIndex, find_system_roms, scan_roms
 from .config import Config, get_systems
-from .database import load_database
+from .database import load_database, DatabaseParseError
 from .medialink import _read_hs_video_dir
 from ._utils import win_safe_stem
 
@@ -116,8 +116,13 @@ def find_orphan_media(system_name: str, config: Config, use: Optional[MediaUse] 
         if not d.exists() or not d.is_dir():
             continue
         borrowed: set[str] = set()
-        for wheel in use.video_users(d) if subdir == "Video" else ():
-            borrowed.update(win_safe_stem(name).casefold() for name in _wheel_names(wheel, config))
+        try:
+            for wheel in use.video_users(d) if subdir == "Video" else ():
+                borrowed.update(win_safe_stem(name).casefold() for name in _wheel_names(wheel, config))
+        except DatabaseParseError:
+            # Another wheel plays videos from here but its list can't be read:
+            # its videos would look orphaned (and --apply deletes orphans).
+            continue
         for f in d.iterdir():
             if not f.is_file() or f.suffix.lower() not in exts:
                 continue

@@ -420,7 +420,7 @@ def test_runner_reads_the_list_and_writes_nothing_into_mames_folder(tmp_path, mo
     assert set(fake.cfgs_seen[0]) == {"default.cfg", "toutrun.cfg"}
     assert fake.cfgs_seen[0]["toutrun.cfg"] == '<mameconfig><system name="toutrun"/></mameconfig>'
     assert _snapshot(tmp_path / "MAME") == before
-    assert not work.exists()          # deleted afterwards
+    assert not work.exists()          # deleted afterward
     assert list((tmp_path / "work").iterdir()) == []
 
 

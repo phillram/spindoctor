@@ -327,7 +327,7 @@ def test_generate_takes_a_missing_entry_from_the_library_first(cab):
     assert b"[galaga]\r\nnumPlayers=1\r\nP1_BUTTON1=Fire (kept)\r\n\r\n" in cab.controls.read_bytes()
 
 
-def test_generate_overwrite_resynthesises_in_place(cab):
+def test_generate_overwrite_resynthesizes_in_place(cab):
     _run("generate", "--overwrite", "--apply")
     entry = ll.RawIni.load(cab.controls).entries()["pacman"]
     assert "Hand edit" not in entry and "P1_JOYSTICK=1" in entry
@@ -532,7 +532,7 @@ def test_prune_loads_parent_data_like_generate(cab, monkeypatch, cache_state):
 
 
 def test_prune_refuses_unavailable_mame_parent_data(cab, monkeypatch):
-    monkeypatch.setattr(ledblinky, "load_listxml_for_system", lambda *args: {})
+    monkeypatch.setattr(ledblinky, "load_listxml_all", lambda *args, **kwargs: {})
     with pytest.raises(ValueError, match="parent data is unavailable"):
         ll.prune_entries(cab.cfg, dry_run=False)
     assert cab.controls.read_bytes() == CONTROLS
@@ -557,7 +557,7 @@ def test_audit_reports_covered_available_and_no_data(cab):
     out = _run("audit", "--report", str(report))
     assert "Covered (controls.ini + Colors.ini) 1" in out
     assert "Missing, in SpinDoctor's library 1" in out
-    assert "Missing, would synthesise from -listxml 4" in out
+    assert "Missing, would synthesize from -listxml 4" in out
     assert "No data: game has no input 1" in out
     assert "2 of 3 in controls.ini, 2 of 4 in Colors.ini" in out
     rows = report.read_text(encoding="utf-8").splitlines()
@@ -655,7 +655,7 @@ def _gui_stub(all_roms=False, apply=False):
         _run_cli=lambda binary, args: calls.append(args), calls=calls)
 
 
-def test_gui_buttons_use_the_wheel_scope_unless_all_roms_is_ticked():
+def test_gui_buttons_use_the_wheel_scope_unless_all_roms_is_checked():
     stub = _gui_stub()
     gui._SpinDoctorGUI._run_led_generate(stub)
     gui._SpinDoctorGUI._run_led_audit(stub)
@@ -693,3 +693,144 @@ def test_community_discovery_uses_numeric_oldest_and_checks_content(tmp_path):
     for counter, content in ((10, "P1NumButtons=10"), (2, "P1NumButtons=2"), (1, "unrelated")):
         (tmp_path / f"controls.ini.20260101_120000_{counter}.bak").write_bytes(content.encode())
     assert ll.find_community_controls(tmp_path).name.endswith("_2.bak")
+
+
+# ── each wheel's own MAME build ───────────────────────────────────────────────
+
+
+def _hbmame_wheel(cab):
+    """An HBMAME wheel launched by RocketLauncher's HBMAME emulator, whose
+    -listxml (cached) knows kof98ae, which MAME's doesn't."""
+    exe = cab.hs / "Emulators" / "HBMAME" / "hbmame64.exe"  # ..\Emulators from RocketLauncher
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ hbmame")
+    old = time.time() - 3600
+    os.utime(str(exe), (old, old))
+    ledblinky.listxml_cache_path(str(exe)).write_bytes(
+        ("<mame>" + _machine("kof98ae", buttons=4) + _machine("pacman", players=1, buttons=3) + "</mame>")
+        .encode("utf-8"))
+    settings = cab.hs / "RocketLauncher" / "Settings"
+    with open(settings / "Global Emulators.ini", "a", encoding="utf-8") as fh:
+        fh.write("[HBMAME]\nEmu_Path=..\\Emulators\\HBMAME\\hbmame64.exe\n")
+    _write(settings / "HBMAME" / "Emulators.ini", "[ROMS]\nDefault_Emulator=HBMAME\n")
+    _db(cab.hs, "HBMAME", [("kof98ae", "")])
+    return exe
+
+
+def test_a_wheel_on_another_mame_build_uses_that_builds_list(cab):
+    exe = _hbmame_wheel(cab)
+    assert Path(ledblinky.mame_program_for(cab.cfg, "HBMAME")) == exe
+    assert ledblinky.mame_program_for(cab.cfg, "MAME") == cab.cfg.mame_executable
+    # Consoles on RetroArch (or MESS) keep mame_executable.
+    assert ledblinky.mame_program_for(cab.cfg, "Nintendo Entertainment System") == cab.cfg.mame_executable
+    assert "kof98ae" in ledblinky.load_listxml_for_system(cab.cfg, "HBMAME")
+    assert "kof98ae" not in ledblinky.load_listxml_for_system(cab.cfg, "MAME")
+
+
+def test_every_wheels_build_is_merged_and_mames_entry_wins(cab):
+    _hbmame_wheel(cab)
+    merged = ledblinky.load_listxml_all(cab.cfg)
+    assert {"kof98ae", "pacman", "sf2ce"} <= set(merged)
+    assert merged["pacman"].num_buttons == 0  # MAME's pacman, not HBMAME's 3-button one
+
+
+def _golden_tee_build(cab):
+    """MAME (Golden Tee): a MAME 0.165 two MAME-wheel games run on through
+    Games.ini. Its list knows gt2k, and a 5-button pacman."""
+    exe = cab.hs / "Emulators" / "MAME (Golden Tee)" / "mame64.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ golden tee")
+    old = time.time() - 3600
+    os.utime(str(exe), (old, old))
+    ledblinky.listxml_cache_path(str(exe)).write_bytes(
+        ("<mame>" + _machine("gt2k", players=4, buttons=3) + _machine("gt2kp", cloneof="gt2k")
+         + _machine("pacman", players=1, buttons=5) + "</mame>").encode("utf-8"))
+    settings = cab.hs / "RocketLauncher" / "Settings"
+    with open(settings / "Global Emulators.ini", "a", encoding="utf-8") as fh:
+        fh.write("[MAME (Golden Tee)]\nEmu_Path=..\\Emulators\\MAME (Golden Tee)\\mame64.exe\n")
+    # As on a real cabinet, one value has a trailing space.
+    _write(settings / "MAME" / "Games.ini",
+           "[gt2kp]\nEmulator=MAME (Golden Tee)\n[pacman]\nEmulator=MAME (Golden Tee) \n")
+    _db(cab.hs, "MAME", [("pacman", ""), ("galaga", ""), ("gt2kp", "gt2k")])
+    return exe
+
+
+def test_a_game_on_its_own_mame_build_uses_that_builds_entry(cab):
+    exe = _golden_tee_build(cab)
+    main = cab.cfg.mame_executable
+    assert Path(ledblinky.mame_program_for(cab.cfg, "MAME", game="gt2kp")) == exe
+    assert Path(ledblinky.mame_program_for(cab.cfg, "MAME", game="PACMAN")) == exe
+    assert ledblinky.mame_program_for(cab.cfg, "MAME", game="galaga") == main
+    assert ledblinky.mame_program_for(cab.cfg, "MAME") == main
+    assert {k: Path(v) for k, v in ledblinky.mame_game_programs(cab.cfg, "MAME").items()} == {
+        "gt2kp": exe, "pacman": exe}
+
+    wheel = ledblinky.load_listxml_for_system(cab.cfg, "MAME")
+    assert wheel["pacman"].num_buttons == 5  # Golden Tee build's pacman: that's what launches
+    assert wheel["gt2kp"].cloneof == "gt2k" and "gt2k" in wheel  # and its parent
+    assert "galaga" in wheel  # the rest from the wheel's build
+    # Other wheels are untouched.
+    assert ledblinky.load_listxml_for_system(cab.cfg, "Capcom Play System II")["pacman"].num_buttons == 0
+
+
+def test_every_build_a_game_runs_on_is_merged(cab):
+    exe = _golden_tee_build(cab)
+    assert [Path(p) for p in ledblinky.mame_programs(cab.cfg)] == [Path(cab.cfg.mame_executable), exe]
+    merged = ledblinky.load_listxml_all(cab.cfg)
+    assert {"gt2k", "gt2kp", "galaga"} <= set(merged)
+    assert merged["pacman"].num_buttons == 0  # mame_executable's entry still wins
+
+
+def test_a_game_on_another_systems_settings_uses_that_systems_build(cab):
+    """Games.ini System=HBMAME (no Emulator=): RocketLauncher launches the game
+    with HBMAME's default emulator."""
+    exe = _hbmame_wheel(cab)
+    _write(cab.hs / "RocketLauncher" / "Settings" / "Capcom Play System II" / "Games.ini",
+           "[kof98ae]\nSystem=HBMAME\n")
+    assert Path(ledblinky.mame_program_for(cab.cfg, "Capcom Play System II", game="kof98ae")) == exe
+    assert "kof98ae" in ledblinky.load_listxml_for_system(cab.cfg, "Capcom Play System II")
+
+
+def test_a_console_wheel_keeps_mame_executable_whatever_games_ini_says(cab):
+    _golden_tee_build(cab)
+    _write(cab.hs / "RocketLauncher" / "Settings" / "Colecovision" / "Games.ini",
+           "[cosmofighter]\nEmulator=MAME (Golden Tee)\n")
+    if "Colecovision" not in lp.MESS_DRIVERS:
+        pytest.skip("Colecovision isn't a MESS wheel here")
+    assert ledblinky.mame_game_programs(cab.cfg, "Colecovision") == {}
+
+
+def test_two_builds_alike_on_disk_keep_their_own_lists(cab, tmp_path):
+    """Same file name, size and date (copied placeholders, a restored backup):
+    the build each cached list names keeps them apart."""
+    stamp = time.time() - 3600
+    programs = []
+    for folder, build, game in (("HBMAME", "0.160", "androdud"), ("HBMAME (214)", "0.214", "kof98ae")):
+        exe = tmp_path / "Builds" / folder / "hbmame64.exe"
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b"MZ")
+        os.utime(str(exe), (stamp, stamp))
+        ledblinky.listxml_cache_path(str(exe)).write_bytes(
+            f'<?xml version="1.0"?><mame build="{build}">{_machine(game)}</mame>'.encode("utf-8"))
+        programs.append(str(exe))
+    old, new = (set(ledblinky.load_listxml_for_program(cab.cfg, p)) for p in programs)
+    assert old == {"androdud"} and new == {"kof98ae"}
+
+
+def test_generate_lights_games_only_another_mame_build_knows(cab):
+    _hbmame_wheel(cab)
+    _run("generate", "--apply")
+    assert "kof98ae" in _names(cab.controls.read_bytes())
+
+
+@pytest.mark.parametrize("command", [("generate", "--apply"), ("prune", "--apply")])
+def test_writers_keep_the_cabinets_controls_ini_name(cab, command):
+    """LEDBlinky ships Controls.ini; replacing it must not rename it to
+    controls.ini (Windows) or add a second file (case-sensitive disks)."""
+    shipped = cab.led / "Controls.ini"
+    os.replace(cab.controls, cab.led / "tmp-name")
+    os.replace(cab.led / "tmp-name", shipped)
+    _run(*command)
+    names = [p.name for p in cab.led.iterdir() if p.name.lower() == "controls.ini"]
+    assert names == ["Controls.ini"]
+    assert ledblinky.ledblinky_file(cab.led, ledblinky.CONTROLS_INI_NAME).name == "Controls.ini"

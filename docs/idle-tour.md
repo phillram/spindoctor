@@ -22,14 +22,14 @@ Close HyperSpin before editing settings; it writes them on exit.
 ## Installing it
 
 ```text
-spindoctor install-tools --tool idle-tour
 spindoctor install-tools --tool idle-tour --apply
 spindoctor toolkit idle-tour --self-test
 spindoctor doctor
 ```
 
-The first command writes `Idle Tour.bat` and a missing `Idle Tour settings.ini`;
-Apply adds it to the Startup Script's numbered `[Startup]` list after a backup.
+The first command writes `Idle Tour.bat` and a missing `Idle Tour settings.ini`,
+and adds it to the Startup Script's numbered `[Startup]` list after a backup.
+Without `--apply` it only shows what it would do.
 Existing settings survive reinstall. Number entries contiguously: the script
 stops at the first gap, and installation refuses to reactivate hidden later
 entries accidentally. `--add-to-system` is not supported for idle tour.
@@ -63,6 +63,8 @@ Edit supported counts/limits/skip settings through **Custom Wheels → Idle Tour
 settings** or `toolkit idle-tour-settings --help` (which also sets
 `ReturnSpinMs`); preview before Apply.
 Other keys are edited in the INI. Restart the tour/HyperSpin to reload.
+
+![Idle Tour settings, at their defaults](screenshots/07-custom-wheels-idle-tour.png)
 
 ## Timing and safety
 

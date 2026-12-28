@@ -27,7 +27,7 @@ point the emulator's `Emu_Path` at `FPLoader.exe`, and don't rename it.
   and `SwitchToPrevBall = "P"` change the ball. Set the ones your panel sends to
   `9999`, the value BAM uses for an action with no key. Keep one menu key that isn't
   on the panel (`Menu = 192` is the key below Esc).
-- **An update replaces `bam.cfg`,** so set those keys again afterwards.
+- **An update replaces `bam.cfg`,** so set those keys again afterward.
 - **Test a copy with care.** Once Future Pinball's type library is registered for
   your Windows user, each start of the program registers it again for the folder it
   runs from. After trying a copy, start the real one once, so table scripts don't

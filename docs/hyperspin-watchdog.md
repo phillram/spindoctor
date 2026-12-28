@@ -2,7 +2,7 @@
 
 HyperSpin 1.5 is a 32-bit program, and its built-in Flash player draws every
 screen. Each wheel, theme and video leaves a little memory behind. After hours
-of idle mode, Flash can't get more: the screen turns white with a grey circle
+of idle mode, Flash can't get more: the screen turns white with a gray circle
 and a white "!", and no control gets past it. HyperSpin still counts as
 "responding", so nothing else notices. Only starting HyperSpin again gives the
 memory back. Going in and out of wheels or games doesn't, because HyperSpin
@@ -33,18 +33,21 @@ names another copy.
 ## The watchdog
 
 ```text
-spindoctor install-tools --tool hyperspin-watchdog
 spindoctor install-tools --tool hyperspin-watchdog --apply
 spindoctor toolkit hyperspin-watchdog --self-test
 ```
 
 Installing works as it does for the [idle tour](idle-tour.md). The first
 command writes `HyperSpin Watchdog.bat` and, if missing,
-`HyperSpin Watchdog settings.ini`. Apply adds the .bat to the `[Startup]` list
-of HyperSpin's Startup Script, after a backup. The watchdog then starts with
+`HyperSpin Watchdog settings.ini`, and adds the .bat to the `[Startup]` list
+of HyperSpin's Startup Script, after a backup. Without `--apply` it only shows
+what it would do. The watchdog then starts with
 HyperSpin and quits when HyperSpin closes, so it needs no `[Exit]` entry.
 `--self-test` shows what it sees now: the memory in use and the limit,
 HyperSpin's log, and what it would do. It restarts nothing.
+
+In the GUI it's **Custom Wheels → Cabinet tools for HyperSpin → Start with
+HyperSpin** ([what it looks like](standalone-tools.md#wiring-into-hyperspin-tools-menu)).
 
 How it decides when to check and when to restart:
 
@@ -53,7 +56,7 @@ How it decides when to check and when to restart:
   and checks again at half that time. The checks come closer together as the
   line nears, but never more often than once a minute. Between checks it waits
   on HyperSpin's process and uses no CPU. HyperSpin's first 10 minutes don't
-  count towards the growth. Until it has 20 minutes of growth to go on, it
+  count toward the growth. Until it has 20 minutes of growth to go on, it
   assumes 300 MB an hour.
 - **Restarting.** Past 75% it restarts HyperSpin right after one of HyperSpin's
   own idle spins lands, when nobody is using the controls. Past 85% it doesn't

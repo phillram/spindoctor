@@ -30,7 +30,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
-from . import __app_name__, __version__
+from . import __app_name__, __version__, one_launch
 from .config import CONFIG_DIR, Config, load_config
 from .database import GameEntry, HyperspinDatabase, load_database
 from ._text import read_windows_text_with_encoding
@@ -41,6 +41,7 @@ from .rocketlauncher import (
     ensure_rl_game_exe,
     generate_synthetic_system_ini,
     add_missing_wheel_click,
+    turn_off_wheel_statistics,
     install_bundled_system_assets,
     write_hyperspin_system_ini,
     write_pclauncher_system_ini,
@@ -309,7 +310,7 @@ def sync_native(
         if xml_has_fav:
             for game in db.games().values():
                 # HyperSpin stores the flag as a ``favorite="1"`` attribute,
-                # which the loader keeps in ``extra_attrs`` (not a modelled
+                # which the loader keeps in ``extra_attrs`` (not a modeled
                 # field), so read it from there.
                 if game.extra_attrs.get("favorite", "") == "1":
                     if _import_favorite(sys_name, game.name, game.description):
@@ -551,6 +552,23 @@ def rebuild(
     )
 
 
+def _keep_rl_settings_copy(config: Config) -> None:
+    """Save a good copy of RocketLauncher.ini, or say that it is damaged.
+    Neither ever fails the rebuild."""
+    from . import rl_settings
+
+    try:
+        problems = rl_settings.keep_good_copy(config)
+    except FileNotFoundError:
+        return
+    except OSError as e:
+        print(f"WARNING: no copy of RocketLauncher.ini saved: {e}", file=sys.stderr)
+        return
+    if problems:
+        print("WARNING: RocketLauncher.ini needs attention: " + "; ".join(problems.lines())
+              + ". Run: spindoctor rl-settings", file=sys.stderr)
+
+
 def _write_synthetic_wheel(
     config: Config,
     target_system: str,
@@ -604,7 +622,7 @@ def _write_synthetic_wheel(
     # prior positions, defeating the requested alphabetical or ranked order.
     db.reset_games()
 
-    # Memoise source DBs so each source system is parsed once, not once
+    # Memoize source DBs so each source system is parsed once, not once
     # per entry drawn from it. Ranked builders pass their pre-validation cache.
     if src_cache is None:
         src_cache = {}
@@ -709,6 +727,13 @@ def _write_synthetic_wheel(
             extra_window_titles=config.emulator_window_titles or None,
         )
         summary.system_ini_path = generate_synthetic_system_ini(target_system, rl_dir)
+        try:
+            if turn_off_wheel_statistics(target_system, rl_dir):
+                print(f"[{target_system}] turned RocketLauncher's statistics off for this wheel "
+                      "(plays still count under each game's own system).", flush=True)
+        except OSError as e:
+            summary.media_errors.append(f"RocketLauncher statistics for {target_system}: {e}")
+        _keep_rl_settings_copy(config)
         # Remove stale per-game INIs AFTER writing new ones.
         existing_ini_dir = rl_dir / "Modules" / "PCLauncher" / target_system
         if existing_ini_dir.exists():
@@ -723,11 +748,13 @@ def _write_synthetic_wheel(
                     except OSError as e:
                         summary.media_errors.append(f"cleanup {ini.name}: {e}")
         print(f"[{target_system}] PCLauncher INIs done.", flush=True)
+        summary.media_errors.extend(
+            one_launch.update_wheel(target_system, pclauncher_entries, rl_dir))
 
     # ── 4. HyperSpin system settings INI ────────────────────────────────────
     # HyperSpin requires Settings/<system>.ini to open a sub-wheel.  Without
     # it the wheel reports "Cannot find <system>.ini" on selection.  We only
-    # write when the file is absent so user customisations are never clobbered.
+    # write when the file is absent so user customizations are never clobbered.
     hs_dir = Path(config.hyperspin_dir)
     if not output_dir:
         write_hyperspin_system_ini(target_system, hs_dir)
@@ -900,7 +927,7 @@ def _find_favorites_txt(sys_dir: Path) -> "Optional[Path]":
     """Return the ``favorites.txt`` file in *sys_dir* if one exists.
 
     The search is **case-insensitive** so both ``favorites.txt`` and
-    ``Favorites.txt`` (or any other capitalisation) are found correctly
+    ``Favorites.txt`` (or any other capitalization) are found correctly
     regardless of the host filesystem's case rules.
     """
     try:
@@ -957,7 +984,7 @@ def _safe_load(
     config: Config,
     cache: "Optional[dict[str, Optional[HyperspinDatabase]]]" = None,
 ) -> Optional[HyperspinDatabase]:
-    """Load a source system's database, optionally memoising the result.
+    """Load a source system's database, optionally memoizing the result.
 
     When *cache* is supplied, each system's parsed database (or the
     ``None`` sentinel recorded for an unreadable one) is reused on
@@ -1092,17 +1119,21 @@ def _list_newline(text: str) -> str:
     return "\r\n"
 
 
-def _add_to_wheel_list(sys_dir: Path, name: str, tmp_dir: Optional[Path]) -> tuple[Path, bool, bool]:
+def _add_to_wheel_list(
+    sys_dir: Path, name: str, tmp_dir: Optional[Path], dry_run: bool = False,
+) -> tuple[Path, bool, bool]:
     """Append *name* to the wheel's favorites.txt, keeping every byte already there.
 
     Returns ``(path, changed, created)``.  An existing list is found in any
     case (``Favorites.txt``); a new one is ``favorites.txt``, UTF-8 without a
-    BOM (plain ASCII, as HyperSpin writes it, for ASCII names).
+    BOM (plain ASCII, as HyperSpin writes it, for ASCII names).  With
+    *dry_run*, nothing is written and the result says what would change.
     """
     path = _find_favorites_txt(sys_dir)
     if path is None:
         path = sys_dir / "favorites.txt"
-        atomic_write_bytes(path, (name + "\r\n").encode("utf-8"), tmp_dir)
+        if not dry_run:
+            atomic_write_bytes(path, (name + "\r\n").encode("utf-8"), tmp_dir)
         return path, True, True
     data, text, encoding = _read_wheel_list(path)
     body = text.lstrip("﻿")
@@ -1118,11 +1149,14 @@ def _add_to_wheel_list(sys_dir: Path, name: str, tmp_dir: Optional[Path]) -> tup
         raise WheelFavoritesError(
             f"'{name}' can't be written in {path.name}'s {encoding} encoding; left as it is."
         )
-    atomic_write_bytes(path, data + extra, tmp_dir)
+    if not dry_run:
+        atomic_write_bytes(path, data + extra, tmp_dir)
     return path, True, False
 
 
-def _remove_from_wheel_list(sys_dir: Path, name: str, tmp_dir: Optional[Path]) -> tuple[Optional[Path], bool]:
+def _remove_from_wheel_list(
+    sys_dir: Path, name: str, tmp_dir: Optional[Path], dry_run: bool = False,
+) -> tuple[Optional[Path], bool]:
     """Drop every line naming *name* (any case); the other lines stay byte for byte.
 
     A list left with no names becomes an empty file, as HyperSpin leaves it.
@@ -1140,7 +1174,8 @@ def _remove_from_wheel_list(sys_dir: Path, name: str, tmp_dir: Optional[Path]) -
         return path, False
     rest = "".join(kept)
     payload = (bom + rest).encode(encoding, errors="surrogateescape") if rest.strip() else b""
-    atomic_write_bytes(path, payload, tmp_dir)
+    if not dry_run:
+        atomic_write_bytes(path, payload, tmp_dir)
     return path, True
 
 
@@ -1165,7 +1200,7 @@ def _other_wheel_marks(
 
 def add_favorite(
     store: FavoriteStore, config: Config, system: str, rom_name: str, *,
-    wheel: str = WHEEL_OWN, display_name: Optional[str] = None,
+    wheel: str = WHEEL_OWN, display_name: Optional[str] = None, dry_run: bool = False,
 ) -> FavoriteChange:
     """Make *rom_name* a favorite on its own wheel, the Favorites wheel or both.
 
@@ -1173,7 +1208,9 @@ def add_favorite(
     game; its database's spelling of the name is the one written.  The wheel's
     favorites.txt is written here; a changed *store* is left for the caller to
     save.  Raises :class:`WheelFavoritesError` before writing anything when
-    the wheel or the game isn't there.
+    the wheel or the game isn't there.  With *dry_run*, the wheel's list is
+    left alone and the change says what would happen (the caller shouldn't
+    save the store either).
     """
     if wheel not in WHEEL_CHOICES:
         raise ValueError(f"wheel must be one of {WHEEL_CHOICES}, not {wheel!r}")
@@ -1195,7 +1232,7 @@ def add_favorite(
         if display_name is None:
             display_name = game.description or None
         change.wheel_list, change.wheel_changed, change.wheel_created = _add_to_wheel_list(
-            sys_dir, game.name, config.effective_atomic_tmp_dir,
+            sys_dir, game.name, config.effective_atomic_tmp_dir, dry_run,
         )
     if wheel != WHEEL_OWN:
         change.store_changed = add(store, system, change.rom_name, display_name)
@@ -1204,13 +1241,14 @@ def add_favorite(
 
 def remove_favorite(
     store: FavoriteStore, config: Config, system: str, rom_name: str, *,
-    wheel: str = WHEEL_BOTH,
+    wheel: str = WHEEL_BOTH, dry_run: bool = False,
 ) -> FavoriteChange:
     """Take *rom_name* off its own wheel's list, the Favorites wheel or both.
 
     Notes say where the game is still marked, so the next rebuild would put
     it back on the Favorites wheel (or leave it there).  A changed *store* is
-    left for the caller to save.
+    left for the caller to save.  With *dry_run*, the wheel's list is left
+    alone and the change says what would happen.
     """
     if wheel not in WHEEL_CHOICES:
         raise ValueError(f"wheel must be one of {WHEEL_CHOICES}, not {wheel!r}")
@@ -1235,7 +1273,7 @@ def remove_favorite(
             name = game.name
     if wheel != WHEEL_FAVORITES and sys_dir is not None:
         change.wheel_list, change.wheel_changed = _remove_from_wheel_list(
-            sys_dir, name, config.effective_atomic_tmp_dir,
+            sys_dir, name, config.effective_atomic_tmp_dir, dry_run,
         )
     if wheel != WHEEL_OWN:
         for candidate in dict.fromkeys((rom_name, name)):
@@ -1318,6 +1356,8 @@ def _build_parser() -> argparse.ArgumentParser:
                        help="own: the game's own wheel (default); favorites: "
                             "the Favorites wheel; both.")
     p_add.add_argument("--display-name", default=None)
+    p_add.add_argument("--apply", action="store_true",
+                       help="Save the favorite (default: dry-run preview).")
 
     p_rem = sub.add_parser("remove", help="Remove a favorite")
     p_rem.add_argument("system")
@@ -1325,6 +1365,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_rem.add_argument("--wheel", choices=WHEEL_CHOICES, default=WHEEL_BOTH,
                        help="own: the game's own wheel; favorites: the "
                             "Favorites wheel; both (default).")
+    p_rem.add_argument("--apply", action="store_true",
+                       help="Remove the favorite (default: dry-run preview).")
 
     sub.add_parser("list", help="List current favorites")
     p_sync = sub.add_parser("sync", help="Merge per-system HyperSpin favorites into the store")
@@ -1396,17 +1438,20 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     if args.cmd in ("add", "remove"):
         removing = args.cmd == "remove"
+        if not args.apply:
+            print("[DRY RUN] No favorites will be changed. Re-run with --apply to commit.")
         try:
             if removing:
                 change = remove_favorite(store, config, args.system, args.rom_name,
-                                         wheel=args.wheel)
+                                         wheel=args.wheel, dry_run=not args.apply)
             else:
                 change = add_favorite(store, config, args.system, args.rom_name,
-                                      wheel=args.wheel, display_name=args.display_name)
+                                      wheel=args.wheel, display_name=args.display_name,
+                                      dry_run=not args.apply)
         except WheelFavoritesError as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 1
-        if change.store_changed:
+        if change.store_changed and args.apply:
             save_store(store, tmp_dir=_tmp_dir)
             # Drop mirrored media on removal so we don't leave orphans
             if removing and config.hyperspin_dir:

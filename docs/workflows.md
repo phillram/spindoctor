@@ -36,13 +36,14 @@ Or use **Custom Wheels → Refresh selected**, install a Refresh All helper,
 or enable startup refresh. Rebuilds are not automatically scheduled by
 installing SpinDoctor. [Helper setup](standalone-tools.md).
 
-`fav add SYSTEM GAME` puts the game on its own wheel's HyperSpin favorites
-list at once: `Databases/<System>/favorites.txt`, what the Favorites button
+`fav add SYSTEM GAME --apply` puts the game on its own wheel's HyperSpin
+favorites list: `Databases/<System>/favorites.txt`, what the Favorites button
 inside that wheel shows. The game must be on the wheel; the list keeps its
 bytes and line breaks, and a new one is CRLF. `--wheel favorites` puts it on
 the cross-system Favorites wheel only, `--wheel both` on both. `fav remove`
 takes it off both unless `--wheel own` or `--wheel favorites` says which, and
-says where HyperSpin still marks it. `fav sync` saves the favorites store
+says where HyperSpin still marks it. Both preview without `--apply`; in the
+GUI they follow Apply changes. `fav sync` saves the favorites store
 immediately. Rebuild to publish the Favorites wheel to HyperSpin; every
 rebuild also imports each wheel's own favorites, so a game on its wheel's list
 reaches the Favorites wheel then too. Recent/Most Played read RocketLauncher
@@ -57,6 +58,8 @@ rebuilt, and `Global Statistics.ini` follows. Run it with RocketLauncher
 closed, then run the two rebuilds above. `scrub-restore` puts the backed-up
 files back. In the GUI it's **Custom Wheels → Reset wheel data (scrub)**:
 Play statistics of "Every game except these", with the games' names.
+
+![Reset wheel data (scrub): what to clear, which games, the backup folder, and Restore](screenshots/07-custom-wheels-reset.png)
 
 ## Weekly maintenance
 
@@ -176,6 +179,8 @@ settings are copied over the current ones instead.
 `--use-current-paths` uses the paths configured on the destination PC.
 Keep the backup outside the source tree.
 
+![The Backup & Restore page](screenshots/13-backup-restore.png)
+
 ## Migration
 
 **Same drive letters on a new PC:** point configuration at the existing folders;
@@ -196,6 +201,8 @@ Emulators, RocketLauncher or LEDBlinky inside the HyperSpin folder, moves with
 it and keeps its place there. Settings that point into a moved folder, such as
 the MAME program and the startup video, follow too; the plan lists each one. Do not remove originals
 until launch checks pass.
+
+![The Migration page, with its numbered steps](screenshots/14-migration.png)
 
 **New PC:** create a backup, configure destination paths there, then preview
 `backup restore --use-current-paths`. Include settings deliberately, since they
@@ -306,6 +313,8 @@ HyperSpin's `Media` and `Databases` are never looked in: games don't write
 there, and another program may add wheel media or lists during a run.
 Use **Stop after this game** for a clean end. After a crash/forced stop, run
 `spindoctor test --recover`; ranked-wheel rebuilds refuse unfinished runs.
+
+![The Test games page](screenshots/11-test-games.png)
 
 ## Managing intro videos
 

@@ -3,6 +3,8 @@
 `generate-media` makes the wheel pictures, videos and screenshots a wheel is
 missing, on the PC. The GUI's **Generate Media** page runs the same commands.
 
+![The Generate Media page, with its numbered steps](screenshots/12-generate-media.png)
+
 It needs no internet: no scraper account, artwork service or AI. Titles are
 drawn with a font Windows already has, and videos are recorded from the games.
 Recording and placeholder clips need ffmpeg and ffprobe, next to SpinDoctor's
@@ -53,7 +55,7 @@ title or placeholder, a video over a still, then the newest. So it doesn't
 matter which batch was made first, and one `undo` takes them all out again.
 
 To skip the look first, `--put-in` on `wheel-pictures`, `record`,
-`placeholders`, `menu-video` or `launch-screens` puts the batch in as soon as it is made, the same way (GUI: tick
+`placeholders`, `menu-video` or `launch-screens` puts the batch in as soon as it is made, the same way (GUI: check
 **Put each new batch in when it's made**). A long recording then ends with the
 videos on the wheel. The batch stays in staging, and `undo` takes it out.
 
@@ -61,10 +63,15 @@ So each step is its own choice: without `--apply` a run only plans (what, and
 for `record` how long) and changes nothing; `--apply` makes into staging;
 `--apply --put-in` also puts it in. Only missing media is made and filled by
 default. `--overwrite` on `wheel-pictures`, `record`, `menu-video`,
-`launch-screens` or `put-in` also takes games that already have media and replaces it (GUI: tick **Replace
+`launch-screens` or `put-in` also takes games that already have media and replaces it (GUI: check **Replace
 media the games already have**): `wheel-pictures -g "Sega*" --overwrite` draws
 those games' titles again whatever they have. The old files are kept, and
 `undo` puts them back. Placeholders never replace media, even with it.
+
+In the GUI all of this is **6. Put it in**. With **Apply changes** off, its
+buttons read **Show what goes in** and **Show all waiting** and only preview.
+
+![Put it in: the batch, the buttons to look at it, put it in and undo it, and two checkboxes](screenshots/12-generate-media-put-in.png)
 
 A video for a game that has a still in the video's place (`<game>.png` in its
 `Video` folder) goes in as `<game>.mp4`. With `--overwrite` it replaces the
@@ -169,6 +176,8 @@ a color button for the color dialog), and an effect with its glow color; and
 see a preview of the wheel's name or any text before anything is made. The
 preview's background (dark and light, dark, light, or a checkerboard) is only
 for looking: the picture is see-through and shows the theme behind it.
+
+![Wheel pictures: style, font, colors, effect and a preview of a sample title](screenshots/12-generate-media-wheel-pictures.png)
 
 With `wheels_only=true`, a game without a picture isn't on its wheel, and
 appears as soon as it gets one. Such games are left out unless you pass
@@ -410,10 +419,10 @@ parts has media: record the first disk on its own (`--game`) first, and the
 next run copies its video to the others.
 
 The plan names each copy ("uses ... (Disk 1)'s video") and its size. Copies
-don't count towards `--count`, and a run of copies alone launches nothing, so it
+don't count toward `--count`, and a run of copies alone launches nothing, so it
 needs no ffmpeg, no quiet PC and no Windows. `--overwrite` copies the first
 part's media over a later part's own. `--no-copy` launches every part as before
-(GUI: untick **Later disks and sides get the first one's video**). `list`
+(GUI: uncheck **Later disks and sides get the first one's video**). `list`
 counts these games as From disk, `--details` names the part copied, and
 `--json` / `--csv` carry it as `from_part`.
 
@@ -555,7 +564,7 @@ spindoctor generate-media tidy --all --apply
 ```
 
 Undo an import made with an older SpinDoctor before you tidy, if you still mean
-to: afterwards its placeholder would come back unlisted, as real media.
+to: afterward its placeholder would come back unlisted, as real media.
 
 ## Limits
 

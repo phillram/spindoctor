@@ -39,7 +39,9 @@ saves core paths and runs a health check. It does not install cabinet software.
 
 Screenshots show the actual current GUI with synthetic data, dark theme and
 125% UI scale. They contain no real cabinet inventory or scraper credentials.
-Long pages scroll; a screenshot shows only the visible viewport.
+Long pages scroll: a page's screenshot shows its top, and boxes further down have
+their own here or in the guide for that task. **View → Show help text** is off in
+them, as on a new installation; it adds an explanation to most boxes.
 
 ### Setup
 
@@ -65,17 +67,20 @@ game for selected/all wheels. Close HyperSpin before writing those settings.
 
 ![Systems](screenshots/03-systems.png)
 
+![Where wheels start: each wheel with the game it starts on](screenshots/03-systems-wheel-start.png)
+
 ### Games
 
-Reorder/remove database entries, batch-edit metadata, rename/clone games, scan
-new PC installations (PC systems only) and fix a PCLauncher's executable.
+Reorder/remove database entries, rename/clone games, scan new PC installations
+(PC systems only) and fix a PCLauncher's executable.
 
 ![Games](screenshots/04-games.png)
 
 ### Metadata & Media
 
 Refresh metadata/artwork for one system, all systems or a saved subset; import
-local media, sync databases and generate configs. Per-game overrides pin provider
+local media, sync databases, batch-edit metadata, fill theme zips and generate
+configs. Per-game overrides pin provider
 IDs or Steam App IDs; ambiguous matches can be skipped rather than auto-picked.
 
 ![Metadata and Media](screenshots/05-metadata-media.png)
@@ -106,10 +111,16 @@ on the main menu and skipped wheels.
 
 ![Custom Wheels](screenshots/07-custom-wheels.png)
 
+![Cabinet tools for HyperSpin: wheel entries, the Tools menu folder and the tools that start with HyperSpin](screenshots/07-custom-wheels-cabinet-tools.png)
+
+Further down: [Idle Tour settings](idle-tour.md#settings),
+[Auto-refresh on cabinet startup](standalone-tools.md#wiring-into-windows-startup)
+and [Reset wheel data](workflows.md#daily-wheel-refresh).
+
 ### Intro Video
 
-Manage the enabled pool, add videos, retire/restore selections, swap the current
-intro and register/remove its Windows-logon task. **Console start-up logos** lists
+Manage the enabled pool, add videos, retire/restore selections, convert videos
+HyperSpin can't play, swap the current intro and register/remove its Windows-logon task. **Console start-up logos** lists
 the emulators whose console start-up logo can be turned on and off now (their boot
 ROM or BIOS is there), with each logo's current state, and switches the selected
 rows or all of them ([start-up logos](start-up-logos.md)). An emulator still
@@ -120,8 +131,10 @@ missing its file is only named below the list.
 ### LEDBlinky
 
 Set up controls, generate/audit/prune profiles, adjust colors and brightness,
-and manage lighting behavior. Advanced animation commands are also in Console.
-Generated LWAX files need signing in LEDBlinky's Animation Editor.
+and manage lighting behavior. **LED animations (.lwax)** makes animations
+(cute themes and your own colorways of them, fades, a button map test, the
+pattern library) and rates any animation for flashing. New animations need
+signing in LEDBlinky's Animation Editor: see [LED animations](led-animations.md).
 
 ![LEDBlinky](screenshots/09-ledblinky.png)
 
@@ -212,3 +225,10 @@ The script isolates HOME/configuration in a temporary synthetic cabinet, disable
 update/task probes, runs only a sample `systems` command, and captures the app
 window rather than the desktop. Replace all page images together and remove
 obsolete filenames when pages change. Never capture a real cabinet for these docs.
+
+The images come out the same on any screen: the app is drawn as on a display at
+150% scaling, in a window that may be larger than the screen, which the script
+moves around and captures in parts. Leave the PC alone for the minute it takes.
+`SECTIONS` in the script lists the boxes that get an image of their own.
+`--page "Custom Wheels" --output <folder>` captures only that page, to try a
+change out.

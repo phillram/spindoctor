@@ -33,7 +33,7 @@ def generated(controllers, tmp_path_factory):
 
 
 # Families whose builders use only exact arithmetic (no sin/cos/atan2/hypot),
-# so their bytes don't depend on the platform's maths library.
+# so their bytes don't depend on the platform's math library.
 _EXACT_FAMILIES = {
     "fade", "sweep", "rain", "confetti", "scroll", "fill", "drain", "checker", "radial", "cyclone",
     "race", "heartbeat", "strobe", "marquee", "bounce", "rowblink", "pulse", "breathe", "candle", "twinkle",
@@ -161,7 +161,7 @@ def test_file_names_are_clean_and_unique(generated):
 
 def test_palette_stays_globally_unique(generated):
     _out_dir, _written, palette_used = generated
-    # Every fixed-colour variant consumed a distinct palette colour; must fit.
+    # Every fixed-color variant consumed a distinct palette color; must fit.
     assert 0 < palette_used <= len(lwax_patterns.MASTER_PALETTE)
     palette = lwax_patterns.Palette(lwax_patterns.MASTER_PALETTE)
     consumed = palette.take_n(palette_used)
@@ -191,9 +191,9 @@ def test_one_rainbow_variant_per_effect_family(generated):
 
 def test_calibration_lights_only_requested_controls(controllers):
     anim, legend = lwax_patterns.build_calibration(controllers)
-    # Default is the admin row — 6 controls, each a distinct legend colour.
+    # Default is the admin row — 6 controls, each a distinct legend color.
     assert [label for label, _c in legend] == lwax_patterns.ADMIN_LABELS
-    assert len({c for _l, c in legend}) == len(legend)  # distinct colour names
+    assert len({c for _l, c in legend}) == len(legend)  # distinct color names
 
     # Exactly the admin labels are lit; everything else is off.
     resolved = anim._resolved_colors()[-1]

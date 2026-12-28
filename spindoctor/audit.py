@@ -55,7 +55,7 @@ _EXT_RANK = {".exe": 0, ".lnk": 1, ".bat": 2, ".url": 3}
 def _pick_best_from_group(candidates: list[Path], folder: str = "") -> Optional[Path]:
     """Return the best game-launch file from a list in the same install folder.
 
-    Prefers real .exe files over shortcuts, and deprioritises known installer /
+    Prefers real .exe files over shortcuts, and deprioritizes known installer /
     helper names (setup, uninstall, config, redist, crash-reporter, etc.).  Then
     a program named like *folder*, the game's folder, comes first.  Skips .url
     files that point to a website.
@@ -165,7 +165,7 @@ class SystemAuditResult:
     entries: list[GameAuditEntry] = field(default_factory=list)
     fuzzy_matches: list[FuzzyMatchEntry] = field(default_factory=list)
     # Populated when MAME -listxml enrichment was requested but failed
-    # (mame_executable misconfigured, MAME crashed, system not recognised
+    # (mame_executable misconfigured, MAME crashed, system not recognized
     # by the installed MAME, etc.). Without surfacing this, every ROM
     # silently reports "no control data" — indistinguishable from a real
     # MAME entry that genuinely lacks input mappings.
@@ -204,6 +204,40 @@ class SystemAuditResult:
     @property
     def matched(self) -> list[GameAuditEntry]:
         return [e for e in self.entries if e.rom_exists and e.in_database]
+
+
+def _disc_part_names(folder: Path, names: Iterable[str], suffixes: Iterable[str]) -> set[str]:
+    """Lower-cased names among *names* (files in *folder*) that a launchable disc
+    sheet or playlist there is made of: tracks of a ``.cue``, discs of an
+    ``.m3u``. They belong to that game and are never games of their own, so a
+    ``.bin`` track isn't listed, curated or reported as a duplicate by itself.
+    Only sheets with an extension in *suffixes* (what can be launched) count."""
+    from .discs import SHEET_EXTENSIONS, sheet_parts
+
+    launchable = {x.lower() for x in suffixes}
+    parts: set[str] = set()
+    for name in names:
+        ext = os.path.splitext(name)[1].lower()
+        if ext in SHEET_EXTENSIONS and ext in launchable:
+            parts.update(p.name.lower() for p in sheet_parts(folder / name))
+    return parts
+
+
+def disc_parts_among(paths: Iterable[Path]) -> set[Path]:
+    """Of *paths*, the ones a sheet or playlist among them is made of (tracks of
+    a ``.cue``, discs of an ``.m3u``): parts of that game, not games."""
+    from .discs import SHEET_EXTENSIONS, sheet_parts
+
+    paths = list(paths)
+    wanted = {os.path.normcase(str(p)): p for p in paths}
+    parts: set[Path] = set()
+    for p in paths:
+        if p.suffix.lower() in SHEET_EXTENSIONS:
+            for part in sheet_parts(p):
+                hit = wanted.get(os.path.normcase(str(part)))
+                if hit is not None:
+                    parts.add(hit)
+    return parts
 
 
 def scan_roms(system_name: str, roms_dir: Path) -> dict[str, RomFileInfo]:
@@ -390,6 +424,71 @@ def find_system_roms(
         if found is not None:
             return found
     return SystemRoms(roms=scan_roms(system_name, Path(config.roms_dir)))
+
+
+def system_rom_files(system_name: str, config: Config,
+                     rom_index: Optional[RomPathIndex] = None) -> list[Path]:
+    """Every file of *system_name* that RocketLauncher could launch, every format
+    of a game included (``Game.zip`` and ``Game.7z`` both), for ``find-dupes``.
+
+    Looks where :func:`find_system_roms` looks: the system's own ``Rom_Path``
+    folders with its ``Rom_Extension`` list (folders shared with other wheels
+    are left to the wheel named like them), else ``<roms_dir>/<system>`` with
+    SpinDoctor's extension list. Never listed as games of their own: tracks
+    and discs a launchable sheet or playlist names, the data beside a
+    ``.ccd`` / ``.mds``, and a ``.txt`` beside a same-named game file (a
+    readme or an OpenBOR note, where the ``.txt`` isn't what launches).
+    """
+    if get_system_overrides().get(system_name, {}).get("recursive_scan"):
+        return [info.path for info in scan_roms(system_name, Path(config.roms_dir)).values()]
+    index = rom_index if rom_index is not None else RomPathIndex(config)
+    look = index.look
+    own = look.source(system_name) if look is not None else None
+    folders: list[Path] = []
+    for _el, folder in own.folders if own is not None else ():
+        if folder is not None and folder not in folders:
+            folders.append(folder)
+    out: list[Path] = []
+    if look is not None and own is not None and own.exts and folders:
+        suffixes = [f".{ext}".lower() for ext in own.exts]
+        for folder in folders:
+            others = [s for s in index.users(folder) if s.lower() != system_name.lower()]
+            if others and folder.name.lower() != system_name.lower():
+                continue
+            listed = look.listing(folder)
+            if listed is not None:
+                out += _launchable(folder, list(listed[0].values()), suffixes)
+        return out
+    folder = Path(config.roms_dir) / system_name
+    try:
+        names = [e.name for e in os.scandir(folder) if e.is_file()]
+    except OSError:
+        return []
+    return _launchable(folder, names, [x.lower() for x in get_rom_extensions(system_name)])
+
+
+def _launchable(folder: Path, names: list[str], suffixes: list[str]) -> list[Path]:
+    """*names* in *folder* that are games: see :func:`system_rom_files`."""
+    from .discs import SHEET_EXTENSIONS
+
+    parts = _disc_part_names(folder, names, suffixes)
+    by_stem: dict[str, list[str]] = defaultdict(list)
+    for name in names:
+        low = name.lower()
+        if low in parts:
+            continue
+        ext = next((x for x in suffixes if low.endswith(x) and len(low) > len(x)), None)
+        if ext is not None:
+            by_stem[low[:-len(ext)]].append(name)
+    out: list[Path] = []
+    for group in by_stem.values():
+        exts = {os.path.splitext(n)[1].lower() for n in group}
+        if exts & set(SHEET_EXTENSIONS):  # Game.cue beside Game.bin: the sheet is the game
+            group = [n for n in group if os.path.splitext(n)[1].lower() in SHEET_EXTENSIONS]
+        elif ".txt" in exts and len(exts) > 1:
+            group = [n for n in group if not n.lower().endswith(".txt")]
+        out += [folder / n for n in group]
+    return out
 
 
 def _scan_rom_paths(
@@ -583,13 +682,26 @@ def audit_system(
 
     # Optional: load MAME -listxml input data when configured + system is arcade-ish.
     listxml_lookup: dict[str, bool] = {}
-    if check_mame_controls and config.mame_executable and _is_mame_system(system_name):
+    program = ""
+    if check_mame_controls:
+        from .ledblinky import mame_program_for
+        program = mame_program_for(config, system_name)
+    # MAME-named wheels, and wheels RocketLauncher runs on another MAME build
+    # (HBMAME, MAME 0.237 for handhelds): each checked against its own build.
+    if program and (_is_mame_system(system_name) or program != config.mame_executable):
         try:
             from .ledblinky import load_listxml_for_system
+            # The wheel's build, and each game Games.ini runs on another one.
             info_map = load_listxml_for_system(config, system_name)
             listxml_lookup = {
                 name: info.has_input for name, info in info_map.items()
             }
+            # A game the MAME module starts under another name (MameRomName:
+            # the 4-player ...xbox hacks) has that ROM's controls.
+            from .ledblinky_library import mame_rom_names
+            for alias, real in mame_rom_names(config).items():
+                if alias not in listxml_lookup and real in listxml_lookup:
+                    listxml_lookup[alias] = listxml_lookup[real]
         except Exception as exc:  # noqa: BLE001 — surface via result
             # Capture the failure so callers can report it; without
             # this, every ROM gets a misleading "no control data" tag.
@@ -647,7 +759,7 @@ def audit_system(
 
         controls_state: Optional[bool] = None
         if listxml_lookup:
-            controls_state = listxml_lookup.get(name)
+            controls_state = listxml_lookup.get(name, listxml_lookup.get(low))
 
         entry = GameAuditEntry(
             rom_name=name,

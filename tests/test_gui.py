@@ -1,7 +1,7 @@
 """GUI logic tests use bare instances and explicit, narrow collaborators.
 
 Real Tk remains for construction, layout, event/trace wiring, font metrics,
-scrolling and Text-widget behaviour. CI supplies xvfb on Linux.
+scrolling and Text-widget behavior. CI supplies xvfb on Linux.
 """
 from __future__ import annotations
 
@@ -253,7 +253,7 @@ def test_confirm_versions_warns_and_cancels_on_mismatch(monkeypatch):
         fake, ["spindoctor-recent", "spindoctor-stats"])
     assert ok is False
     assert any("2.9.0" in m for m in fake._asked)
-    assert any("cancelled" in msg.lower() for msg in fake._appended)
+    assert any("canceled" in msg.lower() for msg in fake._appended)
 
 
 def test_confirm_versions_warns_when_version_undeterminable(monkeypatch):
@@ -280,7 +280,7 @@ def test_backup_components_match_cli_components():
 
 def test_migrate_components_match_cli_components():
     """Keep the GUI's checkbox list in sync with `migrate.ALL_COMPONENTS`,
-    or `--include` will reference components the CLI doesn't recognise."""
+    or `--include` will reference components the CLI doesn't recognize."""
     from spindoctor import migrate as migrate_mod
     gui_keys = tuple(key for key, _desc in gui._MIGRATE_COMPONENTS)
     assert gui_keys == migrate_mod.ALL_COMPONENTS
@@ -312,7 +312,7 @@ def test_undo_buttons_ask_before_moving_files(method, command, answer):
 def test_custom_command_presets_first_is_help():
     # The Custom Command tab uses the first entry as its default value
     # (mirroring the previous hard-coded "--help"), so a regression here
-    # would silently change the GUI's startup behaviour.
+    # would silently change the GUI's startup behavior.
     assert gui._CUSTOM_COMMAND_PRESETS[0] == "--help"
 
 
@@ -590,7 +590,7 @@ def test_presets_give_everything_their_command_needs():
     # lightgun detect scans for hardware — diagnostic, not a write preview.
     ("lightgun", "detect"),
 ])
-def test_read_only_invocations_are_recognised(args):
+def test_read_only_invocations_are_recognized(args):
     """Read-only commands must NOT get the DRY RUN banner.
 
     Regressions here either drown the user in fake "preview" banners
@@ -660,6 +660,30 @@ def test_build_sort_wheels_follows_apply_changes(monkeypatch, apply_on):
         app.root.destroy()
 
 
+@pytest.mark.parametrize("apply_on", [False, True])
+def test_restore_rocketlauncher_settings_button_follows_apply_changes(monkeypatch, apply_on):
+    """rl-settings had no GUI path: Diagnostics has it now, previewing with Apply changes off."""
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._select_page("Diagnostics")
+        calls = []
+        monkeypatch.setattr(app, "_run_cli", lambda _bin, args, **_k: calls.append(list(args)))
+        app._global_apply_var.set(apply_on)
+
+        def buttons(widget):
+            for child in widget.winfo_children():
+                if child.winfo_class() == "TButton":
+                    yield child
+                yield from buttons(child)
+
+        page = app.root.nametowidget(app._nb.select())
+        [button] = [b for b in buttons(page) if b.cget("text") == "Restore RocketLauncher settings"]
+        button.invoke()
+        assert calls == [["rl-settings", "--restore"] + ["--apply"] * apply_on]
+    finally:
+        app.root.destroy()
+
+
 def test_only_commands_with_a_dry_run_get_the_dry_run_banner():
     """Save override wrote the setting and then said "nothing was written"."""
     import click
@@ -673,12 +697,12 @@ def test_only_commands_with_a_dry_run_get_the_dry_run_banner():
         else:
             yield path, command
 
-    mislabelled = [
+    mislabeled = [
         " ".join(path) for path, command in leaves(cli)
         if not any("--apply" in p.opts for p in command.params)
         and not gui._is_read_only_invocation(path)
     ]
-    assert mislabelled == []
+    assert mislabeled == []
 
 
 # ─── Custom Command Console: Windows quote handling ────────────────────────────
@@ -836,7 +860,7 @@ def test_open_path_uses_platform_specific_command(monkeypatch, tmp_path):
 def test_open_path_warns_on_missing(monkeypatch, tmp_path):
     """If the path doesn't exist, no OS call should fire — the user
     gets a status-bar validation flash instead. Saves us from confusing
-    'silently nothing happened' behaviour on Windows when a stale config
+    'silently nothing happened' behavior on Windows when a stale config
     points at an unmounted drive."""
     captured: dict = {}
 
@@ -1087,12 +1111,12 @@ def _keep_tcl_alive():
 
     On Windows, destroying the last live tk.Tk() root causes _tkinter to call
     Tcl_Finalize().  A subsequent tk.Tk() call then fails because Tcl cannot
-    be re-initialised in the same process (confirmed: smoke test destroys its
-    root, GC finalises the TkApp, Tcl is finalised, menu test's tk.Tk() then
+    be re-initialized in the same process (confirmed: smoke test destroys its
+    root, GC finalizes the TkApp, Tcl is finalized, menu test's tk.Tk() then
     raises TclError — 1 failed, 135 passed on windows-2022 / Python 3.12).
     Keeping one hidden root alive for the entire module means individual tests
     can freely create and destroy their own roots without triggering
-    finalisation.  Does nothing if tkinter or Tk itself is unavailable.
+    finalization.  Does nothing if tkinter or Tk itself is unavailable.
     """
     try:
         import tkinter as tk
@@ -1309,7 +1333,7 @@ def test_gui_menu_commands_are_safe_to_invoke(monkeypatch):
     # if that thread fires after the test destroys ``root`` it leaks
     # a thread-level exception. The dedicated
     # ``test_manual_update_check_does_not_block_main_thread`` already
-    # covers the behaviour — here we only need the menu command to
+    # covers the behavior — here we only need the menu command to
     # resolve without blowing up.
     monkeypatch.setattr(gui._SpinDoctorGUI,
                         "_manual_update_check", lambda self: None)
@@ -1393,7 +1417,7 @@ def test_manual_update_check_does_not_block_main_thread():
     # can run without a real Tk root.
     class _Root:
         def after(self, _delay, func, *args):
-            # Run the marshalled callback inline so the worker's
+            # Run the marshaled callback inline so the worker's
             # "hop back to the main thread" path completes promptly —
             # we're testing that the *outer* call doesn't block, not
             # the after-marshal mechanics.
@@ -1417,6 +1441,8 @@ def test_manual_update_check_does_not_block_main_thread():
     stub.messagebox = _Messagebox
     stub._set_status = lambda _msg: None
     stub._open_url = lambda _u: None
+    # Run the worker's hand-off to the Tk thread inline.
+    stub._call_on_tk = lambda fn, *args: fn(*args)
     # The worker hits one of these after ``check_for_update`` returns;
     # provide no-op stubs so the worker thread doesn't raise on exit.
     stub._on_manual_update_result = lambda _r: worker_done.set()
@@ -1458,7 +1484,7 @@ def test_gui_survives_missing_keysym_in_bind_all(monkeypatch):
     ``TclError: bad event type or keysym "grave"``, crashing startup
     before the main window appeared.
 
-    Windows CI runs Python 3.12 (a newer Tk that *does* recognise
+    Windows CI runs Python 3.12 (a newer Tk that *does* recognize
     ``grave``), so the smoke test above passes on Windows even though
     the frozen 3.8 build is broken. This test patches ``bind_all`` to
     reject any "grave-ish" keysym and asserts the GUI still constructs
@@ -1822,7 +1848,7 @@ def test_run_preflight_dispatches_three_step_chain(monkeypatch):
 
     Mock `_run_cli` so the actual subprocesses never fire — we only
     want to verify that the chain *would* invoke the three commands in
-    the documented order and the summariser runs at the end.
+    the documented order and the summarizer runs at the end.
     """
     app = object.__new__(gui._SpinDoctorGUI)
     app._proc = None
@@ -1839,20 +1865,20 @@ def test_run_preflight_dispatches_three_step_chain(monkeypatch):
 
     summaries: list[list[tuple[str, int]]] = []
 
-    def fake_summarise(results):
+    def fake_summarize(results):
         summaries.append(list(results))
-        # Suppress the messagebox the real summariser opens.
+        # Suppress the messagebox the real summarizer opens.
 
     monkeypatch.setattr(app, "_run_cli", fake_run_cli)
-    monkeypatch.setattr(app, "_summarise_preflight", fake_summarise)
+    monkeypatch.setattr(app, "_summarize_preflight", fake_summarize)
     app._run_preflight()
 
     # The three documented steps, in order:
     assert [c[1][0] for c in calls] == ["doctor", "tools-audit", "audit"]
     # Final step should be `audit --all`.
     assert calls[-1] == ("spindoctor", ("audit", "--all"))
-    # Summariser received one (name, exit_code) tuple per step.
-    assert summaries, "summariser never ran"
+    # Summarizer received one (name, exit_code) tuple per step.
+    assert summaries, "summarizer never ran"
     assert [r[0] for r in summaries[-1]] == [
         "doctor", "tools-audit", "audit --all",
     ]
@@ -2148,23 +2174,14 @@ def test_main_menu_hide_and_save_writes_enabled_attribute(monkeypatch, tmp_path)
                 break
         app._mm_toggle_visible()
 
-        # Save synchronously: monkeypatch threading.Thread so the worker
-        # runs inline on the main thread for the test.
+        # Save synchronously through the background-work boundary.
         captured: list = []
 
-        class _InlineThread:
-            def __init__(self, target=None, daemon=None, **_kw):
-                self._target = target
+        def inline(work, on_done, on_error):
+            captured.append("started")
+            _run_now(work, on_done, on_error)
 
-            def start(self):
-                captured.append("started")
-                self._target()
-
-        monkeypatch.setattr("spindoctor.gui.threading.Thread", _InlineThread)
-        # No after() — the success callback fires immediately too.
-        monkeypatch.setattr(
-            app.root, "after", lambda _ms, fn, *args: fn(*args),
-        )
+        monkeypatch.setattr(app, "_run_background", inline)
 
         app._mm_save_order()
         assert captured == ["started"]
@@ -2236,7 +2253,7 @@ def test_main_menu_save_migrates_legacy_enabled_child(monkeypatch, tmp_path):
             app.messagebox, "askyesno", lambda *_a, **_k: True,
         )
 
-        # Legacy child element should still be honoured on load.
+        # Legacy child element should still be honored on load.
         app._mm_refresh()
         sony_idx = next(
             i for i, d in enumerate(app._mm_data)
@@ -2244,17 +2261,6 @@ def test_main_menu_save_migrates_legacy_enabled_child(monkeypatch, tmp_path):
         )
         assert app._mm_data[sony_idx]["enabled"] == "No"
 
-        class _InlineThread:
-            def __init__(self, target=None, **_kw):
-                self._target = target
-
-            def start(self):
-                self._target()
-
-        monkeypatch.setattr("spindoctor.gui.threading.Thread", _InlineThread)
-        monkeypatch.setattr(
-            app.root, "after", lambda _ms, fn, *args: fn(*args),
-        )
         app._mm_save_order()
 
         re_root = ET.parse(xml_path).getroot()
@@ -2493,6 +2499,28 @@ def test_introvideo_autorun_status_never_reads_enabled_on_failed_enable(monkeypa
     assert "enabled" not in label.text.lower()
 
 
+@pytest.mark.parametrize("kind", ["autorefresh", "introvideo"])
+def test_autorun_status_reports_scheduler_launch_failure(monkeypatch, kind):
+    from spindoctor import introvideo
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("Could not run schtasks.exe: blocked")
+
+    monkeypatch.setattr(autostart_mod, "task_exists", fail)
+    monkeypatch.setattr(introvideo, "autorun_status", fail)
+    app = object.__new__(gui._SpinDoctorGUI)
+    label = _StubStatusLabel()
+    app._run_background = _run_now
+    if kind == "autorefresh":
+        app._autorefresh_status_label = label
+        app._refresh_autorefresh_status()
+    else:
+        app._introvideo_autorun_status_label = label
+        app._refresh_introvideo_autorun_status()
+    assert label.text == "Status: unknown (Could not run schtasks.exe: blocked)"
+    assert label.style == "Warn.TLabel"
+
+
 # ─── PR E: pc-rename arity fix + friendly schtasks errors ────────────────────
 
 
@@ -2507,9 +2535,12 @@ def test_run_pc_rename_passes_single_positional_arg(monkeypatch):
     app._global_apply_var.set(False)   # global apply replaced per-tab _systems_apply_var
     ran: list[list[str]] = []
     monkeypatch.setattr(app, "_run_cli", lambda binary, args: ran.append(args))
+    monkeypatch.setattr(app, "_cli_json", Mock(return_value=["PC Games"]))
+    monkeypatch.setattr(app, "_run_background", lambda work, done, error: done(work()))
 
     app._run_pc_rename()
 
+    app._cli_json.assert_called_once_with(["systems", "--pc-only", "--json"])
     assert len(ran) == 1
     argv = ran[0]
     # Command must be add-pc-system (not pc-rename) so the XML database
@@ -2545,6 +2576,52 @@ def test_run_pc_rename_validates_system_picked(monkeypatch):
 
     assert ran == []
     assert flashed and "system" in flashed[0].lower()
+
+
+@pytest.mark.parametrize("apply", [False, True])
+@pytest.mark.parametrize("failure", [None, RuntimeError("settings unavailable")])
+def test_pc_scan_rejects_non_pc_or_unreadable_systems(monkeypatch, apply, failure):
+    app = object.__new__(gui._SpinDoctorGUI)
+    app._systems_old_var = _Value("Nintendo Entertainment System")
+    app._global_apply_var = _Value(apply)
+    app._run_cli = Mock()
+    app._flash_validation = Mock()
+    app._cli_json = Mock(return_value=["PC Games"], side_effect=failure)
+
+    def background(work, done, error):
+        try:
+            result = work()
+        except Exception as exc:
+            error(exc)
+        else:
+            done(result)
+
+    monkeypatch.setattr(app, "_run_background", background)
+    app._run_pc_rename()
+    app._run_cli.assert_not_called()
+    app._flash_validation.assert_called_once()
+    message = app._flash_validation.call_args[0][0]
+    assert ("settings unavailable" if failure else "Sync DB to ROMs") in message
+
+
+@pytest.mark.parametrize("apply", [False, True])
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_pc_scan_captures_selection_and_flags_before_background_check(apply, overwrite):
+    app = object.__new__(gui._SpinDoctorGUI)
+    app._systems_old_var = _Value("PC Games")
+    app._global_apply_var = _Value(apply)
+    app._pc_overwrite_var = _Value(overwrite)
+    app._run_cli = Mock()
+    app._run_background = Mock()
+    app._run_pc_rename()
+    app._systems_old_var.set("Nintendo Entertainment System")
+    app._global_apply_var.set(not apply)
+    app._pc_overwrite_var.set(not overwrite)
+    app._run_background.call_args[0][1](["PC Games"])
+    args = app._run_cli.call_args[0][1]
+    assert args[1] == "PC Games"
+    assert ("--apply" in args) == apply
+    assert ("--overwrite-pclauncher" in args) == overwrite
 
 
 @pytest.mark.parametrize("rom,tail", [("Ace of Aces (USA)", ["--game", "Ace of Aces (USA)"]), ("", ["--all"])])
@@ -2842,7 +2919,7 @@ def test_save_log_checkbox_defaults_off(monkeypatch):
 
 
 def test_maybe_save_run_log_noop_when_unchecked(monkeypatch, tmp_path):
-    """Nothing should be written to disk when Save Log isn't ticked."""
+    """Nothing should be written to disk when Save Log isn't checked."""
     from spindoctor import config as cfg_mod
 
     app = object.__new__(gui._SpinDoctorGUI)
@@ -2861,7 +2938,7 @@ def test_maybe_save_run_log_noop_when_unchecked(monkeypatch, tmp_path):
 
 
 def test_maybe_save_run_log_writes_exact_output_when_checked(monkeypatch, tmp_path):
-    """Ticking Save Log must back up the run's full output text into output_dir."""
+    """Checking Save Log must back up the run's full output text into output_dir."""
     from spindoctor import config as cfg_mod
 
     app = object.__new__(gui._SpinDoctorGUI)
@@ -3456,8 +3533,6 @@ def test_write_always_commands_are_classified_not_dry_run():
     a command that writes immediately — the banner would be a lie
     (the original uninstall-tools bug class)."""
     for args in (
-        ("fav", "add", "MAME", "pacman"),
-        ("fav", "remove", "MAME", "pacman"),
         ("fav", "sync"),
         ("ignore", "add", "MAME", "pacman"),
         ("ignore", "remove", "MAME", "pacman"),
@@ -3470,6 +3545,12 @@ def test_write_always_commands_are_classified_not_dry_run():
         ("config", "verify-credentials"),
     ):
         assert gui._is_read_only_invocation(args), args
+
+
+def test_fav_add_and_remove_preview_like_other_cabinet_writers():
+    """They take --apply now, so the GUI must show its DRY RUN banner for them."""
+    assert not gui._is_read_only_invocation(("fav", "add", "MAME", "pacman"))
+    assert not gui._is_read_only_invocation(("fav", "remove", "MAME", "pacman"))
 
 
 def test_three_token_read_only_commands_match():
@@ -3724,7 +3805,7 @@ def test_gated_commands_not_classified_read_only():
 # twice (PR #349 — _fmt_duration scope bug; originally the same silent-freeze
 # failure mode each time) because Tk swallows exceptions inside root.after()
 # callbacks.  The guard wrapper in _on_steam_scan_done now makes failures
-# visible; these tests pin both the happy path and the guard behaviour.
+# visible; these tests pin both the happy path and the guard behavior.
 
 
 def _make_steam_meta(name="Hades", video_cands=None, snap_cands=None,
@@ -3812,7 +3893,7 @@ def test_scan_steam_passes_the_clients_notes_on(monkeypatch):
     app._gameovr_selection = lambda: ("PC Games", "Phonopolis")
     app._steam_url_var = _Value("1206070")
     app._set_status = Mock()
-    app.root = SimpleNamespace(after=lambda _ms, fn: fn())
+    app._call_on_tk = lambda fn, *args: fn(*args)
     monkeypatch.setattr(gui.threading, "Thread",
                         lambda target, daemon=None: SimpleNamespace(start=target))
     meta = _make_steam_meta(name="Phonopolis")
@@ -3913,7 +3994,7 @@ def test_led_restore_button_can_replace_the_ledblinky_folder(monkeypatch, tmp_pa
 
 
 def test_gwm_remove_passes_remove_pclauncher_when_checked(monkeypatch):
-    """Remove Game with 'Also remove PCLauncher INI' ticked appends
+    """Remove Game with 'Also remove PCLauncher INI' checked appends
     --remove-pclauncher to the game remove argv."""
     app = object.__new__(gui._SpinDoctorGUI)
     app._gwm_tree = SimpleNamespace(selection=lambda: ("1",))
@@ -3943,7 +4024,7 @@ def test_gwm_remove_passes_remove_pclauncher_when_checked(monkeypatch):
 
 
 def test_gwm_remove_no_pclauncher_flag_when_unchecked(monkeypatch):
-    """Remove Game with 'Also remove PCLauncher INI' unticked must NOT
+    """Remove Game with 'Also remove PCLauncher INI' unchecked must NOT
     send --remove-pclauncher — non-PC systems would receive a spurious flag."""
     app = object.__new__(gui._SpinDoctorGUI)
     app._gwm_tree = SimpleNamespace(selection=lambda: ("1",))
@@ -3968,7 +4049,7 @@ def test_gwm_remove_no_pclauncher_flag_when_unchecked(monkeypatch):
 
 
 def test_gwm_remove_dry_run_shows_pclauncher_note(monkeypatch):
-    """Dry-run path mentions PCLauncher INI removal when checkbox is ticked."""
+    """Dry-run path mentions PCLauncher INI removal when checkbox is checked."""
     app = object.__new__(gui._SpinDoctorGUI)
     app._gwm_tree = SimpleNamespace(selection=lambda: ("1",))
     app._global_apply_var = _Value(False)
@@ -4419,7 +4500,7 @@ def test_run_cli_reports_whether_it_started(monkeypatch):
     monkeypatch.setattr(gui.subprocess, "Popen",
                         lambda *_a, **_k: launched.append(1) or _FakeProc())
     assert app._run_cli("spindoctor", ["doctor"]) is True
-    # An exited-but-unfinalised proc (done marker not yet processed)
+    # An exited-but-unfinalized proc (done marker not yet processed)
     # still blocks the next launch: no Popen, "Busy" dialog shown.
     assert app._run_cli("spindoctor", ["doctor"]) is False
     assert busy == ["Busy"]
@@ -4457,6 +4538,7 @@ def test_gui_output_drain_yields_and_preserves_completion_order():
         _append_output=output.append,
         _on_proc_done=lambda marker: done.append("".join(output)),
         _check_stuck_proc=lambda: stuck_checks.append(True),
+        _run_tk_calls=lambda: None,
         root=SimpleNamespace(after=lambda delay, callback: scheduled.append(delay)),
     )
     app._drain_queue = lambda: gui._SpinDoctorGUI._drain_queue(app)
@@ -4763,7 +4845,7 @@ def test_generate_media_launch_screens(monkeypatch, tmp_path):
     app._gm_browse_launch_picture()
     assert app._gm_launch_picture_var.get() == str(Path("C:/Pictures/screen.png"))
     app.filedialog.askdirectory.return_value = ""
-    app._gm_browse_launch_folder()                                   # cancelled: kept
+    app._gm_browse_launch_folder()                                   # canceled: kept
     assert app._gm_launch_picture_var.get() == str(Path("C:/Pictures/screen.png"))
     app._global_apply_var.set(False)
     app._gm_launch_screens()
@@ -4848,7 +4930,7 @@ def test_generate_media_color_dialog_is_tks_own():
     assert app._gm_ask_color("#ffffff", "Top letter color") == "#123456"
     assert calls == [("tk_chooseColor", "-initialcolor", "#ffffff", "-title", "Top letter color", "-parent", ".")]
     Root.tk.call = staticmethod(lambda *args: "")
-    assert app._gm_ask_color("#ffffff", "Glow color") == ""          # cancelled
+    assert app._gm_ask_color("#ffffff", "Glow color") == ""          # canceled
 
 
 def test_generate_media_title_designer_previews_and_lists_fonts(monkeypatch, tmp_path):
@@ -5400,9 +5482,17 @@ def test_sidebar_scrolls_to_keyboard_focus_at_different_scales(monkeypatch, scal
         app.root.geometry("960x540")
         app.root.update()
         canvas = app._nav_canvas
+        if not canvas.winfo_ismapped():
+            # This platform's fonts make the page too big for the window, and
+            # pack leaves the sidebar out (Windows at 2.0).
+            pytest.skip("the sidebar doesn't fit a 960x540 window at this scale here")
         canvas.yview_moveto(0)
         button = app._nav_buttons["Console"]
-        button.focus_force()
+        # The FocusIn Tk sends when the button takes the keyboard focus, without
+        # asking the window manager: Windows won't hand a test window the focus
+        # while another program has it, and focus_force crashed Tk under Xvfb.
+        monkeypatch.setattr(button, "focus_get", lambda: button)
+        button.event_generate("<FocusIn>")
         app.root.update()
         assert canvas.winfo_height() > button.winfo_height()
         assert button.winfo_rooty() >= canvas.winfo_rooty()
@@ -5499,9 +5589,29 @@ def test_fav_add_sends_the_picked_wheel(monkeypatch, label, wheel):
         app._fav_rom_var.set("Doom II")
         run = Mock()
         monkeypatch.setattr(app, "_run_cli", run)
+        app._global_apply_var.set(False)
         app._fav_add()
         run.assert_called_once_with(
             "spindoctor", ["fav", "add", "Doom", "Doom II", "--wheel", wheel])
+    finally:
+        app.root.destroy()
+
+
+@pytest.mark.parametrize("apply_on", [False, True])
+def test_fav_buttons_follow_apply_changes(monkeypatch, apply_on):
+    """Manage favorites Add/Remove only save with Apply changes on."""
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._fav_system_var.set("Doom")
+        app._fav_rom_var.set("Doom II")
+        app._global_apply_var.set(apply_on)
+        monkeypatch.setattr(app.messagebox, "askyesno", lambda *a, **k: True)
+        run = Mock()
+        monkeypatch.setattr(app, "_run_cli", run)
+        app._fav_add()
+        app._fav_remove()
+        flags = [("--apply" in call.args[1]) for call in run.call_args_list]
+        assert flags == [apply_on, apply_on]
     finally:
         app.root.destroy()
 
@@ -5517,6 +5627,7 @@ def test_fav_remove_takes_the_game_off_both_lists(monkeypatch):
                             lambda title, msg: asks.append(msg) or True)
         run = Mock()
         monkeypatch.setattr(app, "_run_cli", run)
+        app._global_apply_var.set(False)
         app._fav_remove()
         assert "Doom wheel's favorites" in asks[0]
         run.assert_called_once_with(
@@ -5572,7 +5683,7 @@ def test_diagnostics_preview_asks_for_a_folder_and_sends_it(monkeypatch, tmp_pat
 
     app.filedialog.askdirectory.return_value = ""
     app._run_preview(done)
-    app._run_cli.assert_not_called()                     # cancelled: nothing runs
+    app._run_cli.assert_not_called()                     # canceled: nothing runs
 
     out = tmp_path / "Preview"
     app.filedialog.askdirectory.return_value = str(out)
@@ -5709,16 +5820,10 @@ def test_main_menu_save_never_overlaps_another_write(monkeypatch, tmp_path):
         monkeypatch.setattr(app.messagebox, "showinfo", busy)
         app._mm_refresh()
         workers = []
+        def hold(work, on_done, on_error):
+            workers.append(lambda: _run_now(work, on_done, on_error))
 
-        class _HeldThread:
-            def __init__(self, target=None, daemon=None, **_kw):
-                workers.append(target)
-
-            def start(self):
-                pass
-
-        monkeypatch.setattr("spindoctor.gui.threading.Thread", _HeldThread)
-        monkeypatch.setattr(app.root, "after", lambda _ms, fn, *args: fn(*args))
+        monkeypatch.setattr(app, "_run_background", hold)
 
         # Another command is running: nothing starts.
         app._proc = Mock()
@@ -5739,4 +5844,307 @@ def test_main_menu_save_never_overlaps_another_write(monkeypatch, tmp_path):
         assert len(workers) == 2
     finally:
         app._proc = None
+        app.root.destroy()
+
+
+def _capture_background_on_real_thread(monkeypatch, app):
+    """Run work on a real thread; hold completion until the test delivers it."""
+    import threading
+
+    completions = []
+
+    def run(work, on_done, on_error):
+        result = []
+
+        def worker():
+            try:
+                result.append((True, work()))
+            except Exception as exc:
+                result.append((False, exc))
+
+        thread = threading.Thread(target=worker, daemon=True)
+        thread.start()
+        thread.join(timeout=5)
+        assert not thread.is_alive(), "background work touched Tk or failed to finish"
+        ok, value = result[0]
+        completions.append(lambda: (on_done if ok else on_error)(value))
+
+    monkeypatch.setattr(app, "_run_background", run)
+    return completions
+
+
+@pytest.mark.parametrize("failure", [None, "locked", "invalid"])
+def test_main_menu_save_delivers_worker_result_on_tk_thread(monkeypatch, tmp_path, failure):
+    import errno
+    from spindoctor import config, mainmenu
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        hs = tmp_path / "HyperSpin"
+        xml = hs / "Databases" / "Main Menu" / "Main Menu.xml"
+        xml.parent.mkdir(parents=True)
+        xml.write_text('<menu><game name="MAME"/><game name="NES"/></menu>', encoding="utf-8")
+        cfg = config.Config(hyperspin_dir=str(hs), backup_before_modify=False)
+        monkeypatch.setattr(gui, "load_config", lambda: cfg)
+        monkeypatch.setattr(app.messagebox, "askyesno", lambda *a, **k: True)
+        app._mm_refresh()
+        if failure:
+            def fail(*args, **kwargs):
+                if failure == "locked":
+                    raise PermissionError(errno.EACCES, "locked", str(xml))
+                raise ValueError("invalid menu")
+            monkeypatch.setattr(mainmenu, "save_main_menu", fail)
+        completions = _capture_background_on_real_thread(monkeypatch, app)
+        app._mm_save_order()
+        assert app._mm_save_running
+        assert len(completions) == 1
+        record = app._run_history[-1]
+        assert record.exit_code is None
+        completions.pop()()
+        assert not app._mm_save_running
+        assert record.exit_code == (1 if failure else 0)
+        if failure:
+            expected = "permission denied" if failure == "locked" else "invalid menu"
+            assert expected in "".join(record.output).lower()
+    finally:
+        app.root.destroy()
+
+
+@pytest.mark.parametrize("failure", [False, True])
+@pytest.mark.parametrize("close_early", [False, True])
+def test_curate_preview_worker_handles_completion_and_closed_window(monkeypatch, failure, close_early):
+    from spindoctor import curate
+
+    app, tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._curate_all_var.set(False)
+        app._curate_system_var.set("NES")
+
+        def scan(*args, **kwargs):
+            if failure:
+                raise ValueError("scan failed")
+            return []
+
+        monkeypatch.setattr(curate, "curate_system", scan)
+        completions = _capture_background_on_real_thread(monkeypatch, app)
+        app._show_curate_preview()
+        assert len(completions) == 1
+        win = next(w for w in app.root.winfo_children() if hasattr(w, "_status_var"))
+        if close_early:
+            win.destroy()
+        completions.pop()()
+        if not close_early:
+            label = next(w for w in win.winfo_children() if w.winfo_class() == "TLabel")
+            assert str(label.cget("textvariable")) == str(win._status_var)
+            text = win._status_var.get()
+            assert ("Error scanning NES: scan failed" if failure else "No multi-variant titles") in text
+    finally:
+        app.root.destroy()
+
+
+def test_worker_callbacks_run_on_the_tk_thread_in_order():
+    """Workers hand results over with _call_on_tk; root.after from a worker
+    thread raises "main thread is not in main loop" or crashes Tcl."""
+    import queue
+    import threading
+    from types import SimpleNamespace
+
+    from spindoctor import gui
+
+    ran, errors = [], []
+    app = SimpleNamespace(_tk_calls=queue.Queue(), _append_output=errors.append)
+    app._call_on_tk = lambda fn, *a: gui._SpinDoctorGUI._call_on_tk(app, fn, *a)
+
+    def worker():
+        app._call_on_tk(ran.append, (threading.current_thread().name, 1))
+        app._call_on_tk(lambda: 1 / 0)
+        app._call_on_tk(ran.append, (threading.current_thread().name, 2))
+
+    t = threading.Thread(target=worker, name="worker")
+    t.start()
+    t.join()
+    assert ran == []
+    gui._SpinDoctorGUI._run_tk_calls(app)
+    assert ran == [("worker", 1), ("worker", 2)]
+    assert errors and "ZeroDivisionError" in errors[0]
+
+
+@pytest.mark.parametrize("apply_on, expect_apply", [(False, False), (True, True)])
+def test_repath_apply_button_follows_apply_changes(apply_on, expect_apply):
+    """Step 6's Apply button rewrote the INIs even with Apply changes off."""
+    from types import SimpleNamespace
+
+    from spindoctor import gui
+
+    sent, flashed = [], []
+    app = SimpleNamespace(
+        _repath_system_var=SimpleNamespace(get=lambda: "NES"),
+        _repath_path_var=SimpleNamespace(get=lambda: r"E:\Games\NES"),
+        _global_apply_var=SimpleNamespace(get=lambda: apply_on),
+        _flash_validation=flashed.append, _flash_status=flashed.append,
+        _run_cli=lambda binary, args: sent.append(args),
+    )
+    gui._SpinDoctorGUI._run_repath_system(app, apply=True)
+    assert sent == [["repath-system", "NES", "--rom-path", r"E:\Games\NES"] + (["--apply"] if expect_apply else [])]
+    assert bool(flashed) is not expect_apply
+
+
+# ─── LED animations (.lwax) ───────────────────────────────────────────────────
+
+_CUTE_JSON = {
+    "patterns": [
+        {"key": "koi_pond", "family": "Koi pond", "uses_seed": False, "slots": [
+            {"flag": "--color", "meaning": "first fish", "count": "exactly 2", "min": 2, "max": 2},
+            {"flag": "--color2", "meaning": "second fish", "count": "exactly 2", "min": 2, "max": 2},
+            None,
+        ]},
+        {"key": "firefly_meadow", "family": "Firefly meadow", "uses_seed": True, "slots": [
+            {"flag": "--color", "meaning": "glow colors", "count": "1 or more", "min": 1, "max": None},
+            None, None,
+        ]},
+    ],
+    "themes": [
+        {"name": "cute_koi_pond", "title": "Original", "blurb": "Two fish.", "pattern": "koi_pond",
+         "colors": [["FF0000", "00FF00"], ["0000FF", "FFFFFF"], []], "seed": 0},
+        {"name": "cute_firefly_meadow", "title": "Original", "blurb": "", "pattern": "firefly_meadow",
+         "colors": [["FFD400"], [], []], "seed": 7},
+    ],
+}
+
+
+def _lwax_gui(monkeypatch):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    app._select_page("LEDBlinky")
+    asked = []
+
+    def fake_json(args):
+        asked.append(list(args))
+        return _CUTE_JSON
+
+    monkeypatch.setattr(app, "_cli_json", fake_json)
+    calls = []
+    monkeypatch.setattr(app, "_run_cli", lambda _bin, args, **_k: calls.append(list(args)))
+    warnings = []
+    monkeypatch.setattr(app, "_flash_validation", warnings.append)
+    app._load_led_cute_themes()
+    assert asked == [["ledblinky", "lwax", "cute", "--list", "--json"]]
+    return app, calls, warnings
+
+
+def _pick_cute(app, name):
+    text = next(t for t, theme in app._led_cute_themes.items() if theme["name"] == name)
+    app._led_cute_theme_var.set(text)
+    app._on_led_cute_theme_selected()
+
+
+@pytest.mark.parametrize("apply_on", [False, True])
+def test_cute_theme_as_listed_sends_only_the_theme(monkeypatch, apply_on):
+    app, calls, _w = _lwax_gui(monkeypatch)
+    try:
+        app._global_apply_var.set(apply_on)
+        _pick_cute(app, "cute_koi_pond")
+        assert app._led_cute_slot_vars[0].get() == "FF0000, 00FF00"
+        assert app._led_cute_slot_vars[2].get() == ""
+        app._run_led_lwax_cute()
+        assert calls == [["ledblinky", "lwax", "cute", "--theme", "cute_koi_pond"] + ["--apply"] * apply_on]
+    finally:
+        app.root.destroy()
+
+
+def test_cute_sends_only_the_changed_slot_seed_and_name(monkeypatch):
+    app, calls, _w = _lwax_gui(monkeypatch)
+    try:
+        _pick_cute(app, "cute_koi_pond")
+        app._led_cute_slot_vars[1].set("#ff9fff d435ff")
+        app._led_cute_name_var.set("koi_mine")
+        app._run_led_lwax_cute()
+        _pick_cute(app, "cute_firefly_meadow")
+        assert app._led_cute_seed_var.get() == "7"
+        app._led_cute_seed_var.set("42")
+        app._run_led_lwax_cute()
+        assert calls == [
+            ["ledblinky", "lwax", "cute", "--theme", "cute_koi_pond",
+             "--color2", "FF9FFF", "--color2", "D435FF", "--name", "koi_mine"],
+            ["ledblinky", "lwax", "cute", "--theme", "cute_firefly_meadow", "--seed", "42", "--name", "koi_mine"],
+        ]
+    finally:
+        app.root.destroy()
+
+
+@pytest.mark.parametrize("slot, value, seed", [
+    (0, "FF0000", None),       # koi needs exactly 2
+    (0, "FF00", None),         # not hex RRGGBB
+    (0, "", None),
+])
+def test_cute_bad_input_sends_nothing(monkeypatch, slot, value, seed):
+    app, calls, warnings = _lwax_gui(monkeypatch)
+    try:
+        _pick_cute(app, "cute_koi_pond")
+        app._led_cute_slot_vars[slot].set(value)
+        app._run_led_lwax_cute()
+        assert calls == [] and warnings
+    finally:
+        app.root.destroy()
+
+
+def test_cute_bad_seed_sends_nothing(monkeypatch):
+    app, calls, warnings = _lwax_gui(monkeypatch)
+    try:
+        _pick_cute(app, "cute_firefly_meadow")
+        app._led_cute_seed_var.set("lots")
+        app._run_led_lwax_cute()
+        assert calls == [] and warnings == ["Seed must be a whole number."]
+    finally:
+        app.root.destroy()
+
+
+@pytest.mark.parametrize("apply_on", [False, True])
+def test_lwax_fade_and_calibrate_follow_apply(monkeypatch, apply_on):
+    app, calls, _w = _lwax_gui(monkeypatch)
+    try:
+        app._global_apply_var.set(apply_on)
+        app._led_lwax_fade_var.set("ff0000, 0000ff")
+        app._led_lwax_fade_name_var.set("red_blue")
+        app._run_led_lwax_fade()
+        app._led_lwax_cal_labels_var.set(" P1B1, P1B2 ,")
+        app._run_led_lwax_calibrate()
+        app._led_lwax_cal_labels_var.set("")
+        app._run_led_lwax_calibrate()
+        tail = ["--apply"] * apply_on
+        assert calls == [
+            ["ledblinky", "lwax", "fade", "--color", "FF0000", "--color", "0000FF", "--name", "red_blue"] + tail,
+            ["ledblinky", "lwax", "calibrate", "--labels", "P1B1,P1B2"] + tail,
+            ["ledblinky", "lwax", "calibrate"] + tail,
+        ]
+    finally:
+        app.root.destroy()
+
+
+def test_lwax_flash_check_is_read_only_and_needs_a_path(monkeypatch, tmp_path):
+    app, calls, warnings = _lwax_gui(monkeypatch)
+    try:
+        app._global_apply_var.set(True)
+        app._run_led_lwax_flash_check()
+        app._led_lwax_check_var.set(str(tmp_path / "missing"))
+        app._run_led_lwax_flash_check()
+        app._led_lwax_check_var.set(str(tmp_path))
+        app._run_led_lwax_flash_check()
+        assert len(warnings) == 2
+        assert calls == [["ledblinky", "lwax", "flash-check", str(tmp_path)]]
+        assert gui._is_read_only_invocation(("ledblinky", "lwax", "flash-check"))
+    finally:
+        app.root.destroy()
+
+
+def test_cute_press_before_themes_load_loads_them_first(monkeypatch):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._select_page("LEDBlinky")
+        monkeypatch.setattr(app, "_cli_json", lambda args: _CUTE_JSON)
+        calls = []
+        monkeypatch.setattr(app, "_run_cli", lambda _bin, args, **_k: calls.append(list(args)))
+        assert app._led_cute_data is None
+        app._run_led_lwax_cute()
+        assert calls == [["ledblinky", "lwax", "cute", "--theme", "cute_koi_pond"]]
+    finally:
         app.root.destroy()

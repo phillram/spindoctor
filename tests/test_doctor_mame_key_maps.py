@@ -175,7 +175,7 @@ def test_minor_version_is_what_follows_0_dot():
 
 # ── the reader ────────────────────────────────────────────────────────────────
 
-def test_reader_honours_cfg_directory_and_counts_ports(tmp_path):
+def test_reader_honors_cfg_directory_and_counts_ports(tmp_path):
     folder = _mame(tmp_path / "MAME", ini="cfg_directory cfg2\r\n")
     _write(folder / "cfg2" / "default.cfg", _map(KEYS_ONLY))
     maps = read_key_maps(folder, "mame64.exe")

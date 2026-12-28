@@ -59,7 +59,7 @@ def test_a_dark_scenes_strip_at_the_top_keeps_the_whole_screen(still_height, gam
 
 
 @pytest.mark.parametrize("top", [60, 160, 300, 476])
-def test_a_strip_off_centre_keeps_the_whole_screen(top):
+def test_a_strip_off_center_keeps_the_whole_screen(top):
     # Bars of 160 left and right are the screen's; the rows above and below the
     # strip aren't the same, so they are the game's own, dark at the time.
     assert _auto((960, 244, 160, top)) == GAME

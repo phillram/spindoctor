@@ -196,7 +196,7 @@ What `7zCleanUp()` deletes depends on two settings:
 
 | Settings | `7zCleanUp()` deletes |
 |---|---|
-| `7z_Games_to_Keep=N` in `Settings\RocketLauncher.ini` | Every folder in the wheel's `7z_Extract_Path` but the N newest, even when the game wasn't unpacked. A cancelled unpack is the newest, so with `1` it is the one kept. |
+| `7z_Games_to_Keep=N` in `Settings\RocketLauncher.ini` | Every folder in the wheel's `7z_Extract_Path` but the N newest, even when the game wasn't unpacked. A canceled unpack is the newest, so with `1` it is the one kept. |
 | No `7z_Games_to_Keep`, `7z_Delete_Temp=true` | The game's unpacked folder. |
 | No `7z_Games_to_Keep`, `7z_Delete_Temp=false` | Nothing. |
 
@@ -222,7 +222,7 @@ module's own setting reads, still cleans up with `7z_Games_to_Keep`, and a line 
 before the module's own `7zCleanUp()` covers that call only.
 
 With both, no clean-up deletes anything on that wheel, the module's own `7zCleanUp()`
-included. A cancelled first unpack leaves a short folder, which the size check unpacks
+included. A canceled first unpack leaves a short folder, which the size check unpacks
 again at the next start.
 
 ### A kept game loses its name

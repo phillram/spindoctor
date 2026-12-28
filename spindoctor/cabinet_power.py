@@ -112,7 +112,7 @@ def _to_desktop(ctx: _Context) -> int:
     HyperSpin hides the taskbar and shows it again only on its own exit, not
     after an outside ``WM_CLOSE``; a fresh Explorer draws it again.  Only the
     countdown should take time, so the screen goes first, and LEDBlinky's quit
-    animation is waited for afterwards, with no window.
+    animation is waited for afterward, with no window.
     """
     ctx.screen.close()
     ctx.log(f"{ctx.mode}: restarting Explorer")
@@ -149,7 +149,7 @@ def run(mode: str, config, *, seconds: int = 5, screen=None, ops=None,
         log: Optional[Callable[[str], None]] = None) -> int:
     """Count down, close HyperSpin, then do *mode*'s action.
 
-    Returns 0 when it went ahead or was cancelled, 1 when Windows refused.
+    Returns 0 when it went ahead or was canceled, 1 when Windows refused.
     *screen*, *ops* and *log* default to the real window, Windows and the log
     file.
     """
@@ -163,7 +163,7 @@ def run(mode: str, config, *, seconds: int = 5, screen=None, ops=None,
     log(f"{mode}: countdown started ({seconds} s)")
     try:
         if not screen.count(action.verb, seconds):
-            log(f"{mode}: cancelled with Esc")
+            log(f"{mode}: canceled with Esc")
             screen.close()
             ops.activate(HYPERSPIN)
             return 0
@@ -298,7 +298,7 @@ def restart_ledblinky(config, *, ops=None, log: Optional[Callable[[str], None]] 
 
     LEDBlinky looks for its PAC-LED64 boards once, when it starts.  After a USB
     drop-out it goes on with what it found then, and a board that came back
-    can stay on its last colours while the rest of the panel animates, until
+    can stay on its last colors while the rest of the panel animates, until
     LEDBlinky is started again.  This is ``toolkit restart-button-lights``:
 
     1. Every LEDBlinky.exe is ended at once, a copy HyperSpin started to pass

@@ -162,6 +162,20 @@ def test_games_in_roms_subfolder_names_it_in_the_fix(tmp_path):
     assert "separate several folders with |" in row.fix
 
 
+def test_games_there_as_an_unlisted_type_name_the_types_to_add(tmp_path):
+    """The files are in Rom_Path, but as types Rom_Extension doesn't list."""
+    games = ["Akumajou Dracula", "Cho Ren Sha 68k", "Gradius"]
+    cfg, rl = _cabinet(tmp_path, {"Sharp x68000": games})
+    folder = tmp_path / "Games" / "Sharp x68000"
+    _touch(folder, "Akumajou Dracula.dim", "Cho Ren Sha 68k.dim", "Gradius.hdm")
+    ini = _emulators_ini(rl, "Sharp x68000", folder, emulator="XM6", rom_ext="zip")
+
+    row = _rows(_wheel(cfg, "Sharp x68000"), "Games")[0]
+    assert row.detail.startswith("3/3 games not found in Rom_Path")
+    assert ("2 of the games are there as .dim (e.g. Akumajou Dracula.dim), which Rom_Extension "
+            f"doesn't list: add dim|hdm to Rom_Extension in [XM6] in {ini}") in row.fix
+
+
 def test_multi_path_rom_path_searches_every_folder(tmp_path):
     games = ["Ape Escape (USA)", "Final Fantasy VII (USA) (Disc 1)"]
     cfg, rl = _cabinet(tmp_path, {"Sony Playstation": games})
@@ -667,3 +681,103 @@ def test_placeholder_hint_asks_for_txt_extension_when_missing(tmp_path):
     cfg, _mame = _four_player_cabinet(tmp_path, extensions="zip|7z")
     row = _rows(_wheel(cfg, "4-Player Games"), "Games")[0]
     assert "add txt to Rom_Extension" in row.fix
+
+
+# ─── doctor --apply: add the missing file types to Rom_Extension ─────────────
+
+
+def _x68000(tmp_path, **cfg_overrides):
+    games = ["Akumajou Dracula", "Cho Ren Sha 68k", "Gradius"]
+    cfg, rl = _cabinet(tmp_path, {"Sharp x68000": games})
+    cfg.backup_dir = str(tmp_path / "backups")
+    for key, value in cfg_overrides.items():
+        setattr(cfg, key, value)
+    folder = tmp_path / "Games" / "Sharp x68000"
+    _touch(folder, "Akumajou Dracula.dim", "Cho Ren Sha 68k.dim", "Gradius.hdm")
+    return cfg, rl, folder
+
+
+def test_apply_adds_known_types_to_the_section_rl_reads(tmp_path):
+    cfg, rl, folder = _x68000(tmp_path)
+    ini = rl / "Settings" / "Sharp x68000" / "Emulators.ini"
+    ini.parent.mkdir(parents=True)
+    original = (f"; Pérez's setup\r\n[ROMS]\r\nDefault_Emulator=XM6\r\nRom_Path={folder}\r\n"
+                "[XM6]\r\nRom_Extension=zip\r\nEmu_Path=..\\XM6\\XM6.exe\r\n").encode("cp1252")
+    ini.write_bytes(original)
+
+    applied = []
+    node = next(c for c in health.check_rom_paths(cfg, True, applied).children
+                if c.name == "Sharp x68000")
+    row = _rows(node, "Games")[0]
+    assert row.fix.startswith(f"Added dim|hdm to Rom_Extension in [XM6] in {ini}")
+    # Only the value changed: same encoding, CRLF, comment and other keys.
+    assert ini.read_bytes() == original.replace(b"Rom_Extension=zip", b"Rom_Extension=zip|dim|hdm")
+    assert len(applied) == 1 and applied[0].startswith("added dim|hdm to Rom_Extension")
+    backups = list((tmp_path / "backups" / "RocketLauncher" / "Sharp x68000").iterdir())
+    assert len(backups) == 1 and backups[0].read_bytes() == original
+    # RocketLauncher finds every game now.
+    assert not _rows(_wheel(cfg, "Sharp x68000"), "Games")
+
+
+def test_without_apply_nothing_is_written(tmp_path):
+    cfg, rl, folder = _x68000(tmp_path)
+    ini = _emulators_ini(rl, "Sharp x68000", folder, emulator="XM6", rom_ext="zip")
+    before = ini.read_bytes()
+    applied = []
+    health.check_rom_paths(cfg, False, applied)
+    assert ini.read_bytes() == before and applied == []
+    assert not (tmp_path / "backups").exists()
+
+
+def test_apply_skips_types_the_system_is_not_known_to_use(tmp_path):
+    """A .txt beside the games is not an X68000 game type: left for the user."""
+    games = ["Akumajou Dracula", "Gradius"]
+    cfg, rl = _cabinet(tmp_path, {"Sharp x68000": games})
+    folder = tmp_path / "Games" / "Sharp x68000"
+    _touch(folder, "Akumajou Dracula.txt", "Gradius.txt")
+    ini = _emulators_ini(rl, "Sharp x68000", folder, emulator="XM6", rom_ext="zip")
+    before = ini.read_bytes()
+    applied = []
+    row = _rows(next(c for c in health.check_rom_paths(cfg, True, applied).children
+                     if c.name == "Sharp x68000"), "Games")[0]
+    assert ini.read_bytes() == before and applied == []
+    assert f"add txt to Rom_Extension in [XM6] in {ini}" in row.fix
+
+
+def test_apply_to_a_shared_global_section_needs_every_reader_to_know_the_type(tmp_path):
+    """[Shared] in Global Emulators.ini is read by NES too, which doesn't use .dim."""
+    games = ["Akumajou Dracula", "Gradius"]
+    cfg, rl = _cabinet(tmp_path, {"Sharp x68000": games, "Nintendo Entertainment System": ["Contra"]})
+    x68 = tmp_path / "Games" / "Sharp x68000"
+    nes = tmp_path / "Games" / "Nintendo Entertainment System"
+    _touch(x68, "Akumajou Dracula.dim", "Gradius.dim")
+    _touch(nes, "Contra.zip")
+    _emulators_ini(rl, "Sharp x68000", x68, emulator="Shared")
+    _emulators_ini(rl, "Nintendo Entertainment System", nes, emulator="Shared")
+    _global_emulators(rl, "[Shared]\nRom_Extension=zip\n")
+    gini = rl / "Settings" / "Global Emulators.ini"
+    applied = []
+    row = _rows(next(c for c in health.check_rom_paths(cfg, True, applied).children
+                     if c.name == "Sharp x68000"), "Games")[0]
+    assert gini.read_text() == "[Shared]\nRom_Extension=zip\n" and applied == []
+    assert "add dim to Rom_Extension in [Shared]" in row.fix
+
+
+def test_apply_to_a_global_section_only_x68000_reads(tmp_path):
+    cfg, rl, folder = _x68000(tmp_path, backup_before_modify=False)
+    _emulators_ini(rl, "Sharp x68000", folder, emulator="XM6")
+    _global_emulators(rl, "[XM6]\nRom_Extension=zip\nEmu_Path=x.exe\n")
+    applied = []
+    health.check_rom_paths(cfg, True, applied)
+    gini = rl / "Settings" / "Global Emulators.ini"
+    assert gini.read_text() == "[XM6]\nRom_Extension=zip|dim|hdm\nEmu_Path=x.exe\n"
+    assert applied == [f"added dim|hdm to Rom_Extension in [XM6] in {gini}"]
+    assert not (tmp_path / "backups").exists()
+
+
+def test_doctor_apply_runs_the_rom_extension_fix(tmp_path):
+    cfg, rl, folder = _x68000(tmp_path)
+    ini = _emulators_ini(rl, "Sharp x68000", folder, emulator="XM6", rom_ext="zip")
+    report = health.run_health_checks(cfg, fix=True)
+    assert "Rom_Extension=zip|dim|hdm" in ini.read_text()
+    assert any(f.startswith("added dim|hdm to Rom_Extension") for f in report.fixes_applied)

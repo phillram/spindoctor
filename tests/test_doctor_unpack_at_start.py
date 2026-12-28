@@ -529,7 +529,7 @@ def test_keep_line_below_startmodule_is_a_warn(tmp_path):
         "the module's code, so the module's line overrides 7z_Games_to_Keep only from where it stands")
 
 
-def test_keep_line_after_7z_also_misses_a_cancelled_unpack(tmp_path):
+def test_keep_line_after_7z_also_misses_a_canceled_unpack(tmp_path):
     detail = _only(_run(_kept_cabinet(tmp_path, KEPT_AFTER_7Z_MODULE))).detail
     assert ("(ScriptError() in Lib\\Shared.ahk) or a key that interrupts the fade-in while 7-Zip unpacks "
             "(Fade_Interrupt_Key, in Lib\\Fade.ahk) still runs 7zCleanUp() with 7z_Games_to_Keep=1") in detail

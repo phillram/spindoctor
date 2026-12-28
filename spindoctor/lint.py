@@ -145,7 +145,7 @@ def _check_todos(path: Path, source: str) -> list[Finding]:
 
 
 def _function_signatures(tree: ast.AST) -> list[tuple[ast.FunctionDef, str]]:
-    """Return (node, normalised_body_hash) for every def in *tree*."""
+    """Return (node, normalized_body_hash) for every def in *tree*."""
     out: list[tuple[ast.FunctionDef, str]] = []
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):

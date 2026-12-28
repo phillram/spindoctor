@@ -32,7 +32,7 @@ N editions may need media components.
 Verify virtual-drive executable/drive-letter settings, fonts, emulator portable
 configs, Bluetooth pairing and startup tasks. Restart after driver changes.
 Do not copy random DLL fixes or disable security controls as a blanket remedy.
-Old PC games that ask for 16-bit colour need Windows' colour compatibility layers,
+Old PC games that ask for 16-bit color need Windows' color compatibility layers,
 not a Windows XP mode, which can start them with administrator rights that
 RocketLauncher can't close: [old PC games](pc-games.md#old-games-windows-compatibility-settings).
 

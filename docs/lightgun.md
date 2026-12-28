@@ -11,6 +11,8 @@ spindoctor lightgun audit
 spindoctor lightgun configure --system "Sega Naomi"
 ```
 
+![The Lightgun page](screenshots/10-lightgun.png)
+
 Detection with Apply tracks discovered wiring in system overrides.
 Configuration previews until `--apply`. Set `demulshooter_path` if discovery
 misses your copy; detection recognizes a Sinden installation by `Lightgun.exe`
@@ -80,7 +82,7 @@ Each gun is two USB devices behind a small hub inside the gun:
 
 | Part | USB ID | Windows lists it as |
 |---|---|---|
-| Gun | VID `16C0`, PID by firmware colour: `0F01` blue, `0F02` red, `0F38` black, `0F39` player 2 | "USB Serial Device (COMn)", plus an HID mouse and an HID keyboard |
+| Gun | VID `16C0`, PID by firmware color: `0F01` blue, `0F02` red, `0F38` black, `0F39` player 2 | "USB Serial Device (COMn)", plus an HID mouse and an HID keyboard |
 | Camera | VID `16D0` | a camera named `SindenCam…` |
 
 - **COM ports.** Sinden's settings pick a gun by its firmware (USB ID), not by
@@ -114,7 +116,7 @@ gun B:
 | 4 | Player 2 (`0F39`) |
 | 5 | Auto |
 
-- **Auto goes by firmware colour** (black is A, player 2 is B), not by which gun
+- **Auto goes by firmware color** (black is A, player 2 is B), not by which gun
   was plugged in first. A number wins over Auto: `A = 4`, `B = 1` swaps the
   players. Two guns with the same firmware share one USB ID, so these settings
   can't tell them apart.

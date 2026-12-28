@@ -19,7 +19,8 @@ spindoctor-stats build-wheel --limit 25 --apply
 
 Favorites sorts by display title and imports HyperSpin favorites during rebuild.
 `spindoctor-fav add` / `remove` take the same `--wheel own|favorites|both` as
-`spindoctor fav add` / `remove` (add: the game's own wheel by default).
+`spindoctor fav add` / `remove` (add: the game's own wheel by default), and
+preview until `--apply`.
 Recent sorts by last played; Most Played ranks total time with play count as a
 tiebreaker. Recent/Most Played read RocketLauncher statistics. Play counts are
 real plays: RocketLauncher saves them two low (-1 after one play), so 2 is
@@ -45,10 +46,35 @@ start "" /B /WAIT "C:\SpinDoctor\spindoctor.exe" --run-tool spindoctor-fav rebui
 The checkout's convenience `.bat` files call pip helper names on PATH, not the
 embedded workers. Prefer generated wrappers for binary installations.
 
+### One RocketLauncher per game
+
+A game on these wheels starts as if from its own wheel: the rebuild gives it a
+`System=` section in `RocketLauncher\Settings\<Wheel>\Games.ini`, and
+RocketLauncher then uses that system's emulator, settings, key profile, User
+Functions and statistics ([how `System=` works](combined-wheels.md#with-system)).
+The game's `Emulator=` in its own wheel's `Games.ini` is copied, since
+RocketLauncher doesn't read that file after the switch. Rebuild after changing it.
+
+These games still start through PCLauncher and a second RocketLauncher:
+
+- games renamed on the wheel because two systems share the name;
+- names with `]`, `=` or letters outside plain ASCII, which RocketLauncher may
+  not find in the file;
+- games whose system has no `Default_Emulator` in its `Emulators.ini`.
+
+The rebuild says how many games start each way. SpinDoctor rewrites only the part
+between its two marker comments. Your own sections outside them stay and win, so
+to keep one game on two launches add its section there with a blank `System=`:
+
+```ini
+[Example Game]
+System=
+```
+
 ## Wiring into HyperSpin Tools menu
 
 ```text
-spindoctor install-tools --tool refresh-all
+spindoctor install-tools --tool refresh-all --apply
 spindoctor install-tools --tool refresh-all --add-to-system Toolkit --apply
 spindoctor uninstall-tools --tool refresh-all --add-to-system Toolkit --apply
 ```
@@ -73,13 +99,15 @@ In the GUI it's **Custom Wheels → Cabinet tools for HyperSpin**. Each tool is
 listed with what it does and where it is installed (refreshed after each
 install or uninstall, or with **Check status**):
 
-- **Wheel entries**: pick the wheel (Toolkit by default), tick the tools and
+- **Wheel entries**: pick the wheel (Toolkit by default), check the tools and
   click **Install into Toolkit wheel** or **Uninstall from Toolkit wheel**;
   the buttons name the wheel picked and follow **Apply changes** (off: a
   preview). **Or for HyperHQ's Tools menu** writes the same tools as `.bat`
   files to a folder instead.
 - **Start with HyperSpin**: `idle-tour` and `hyperspin-watchdog`, with
   **Add to HyperSpin's startup** and **Remove from HyperSpin's startup**.
+
+![Cabinet tools for HyperSpin, with the Toolkit wheel picked and nothing installed yet](screenshots/07-custom-wheels-cabinet-tools.png)
 
 Helpers run through the EXE that wrote them. The cabinet helpers below
 (`shut-down-cabinet` to `set-windows-resolution`) start their command and
@@ -99,7 +127,7 @@ with `HideConsole=true` and no `AppWaitExe` it stops with an error instead.
 | `shut-down-cabinet`, `restart-cabinet` | Cancelable countdown, close frontend, shut down/restart Windows |
 | `exit-to-windows` | Close frontend and restore desktop/taskbar |
 | `reset-button-lights` | Clear PAC-LED64 onboard flash speeds |
-| `restart-button-lights` | End and restart LEDBlinky, for buttons frozen on one colour after a USB drop-out |
+| `restart-button-lights` | End and restart LEDBlinky, for buttons frozen on one color after a USB drop-out |
 | `set-windows-resolution` | Restore primary display to HyperSpin's configured resolution |
 | `idle-tour` | Start alongside HyperSpin, not from a wheel/menu |
 | `hyperspin-watchdog` | Start alongside HyperSpin; restart it before its memory runs out ([details](hyperspin-watchdog.md)) |
@@ -113,9 +141,11 @@ taskbar. Resolution changes are saved. LED reset needs the compatible
 ## Wiring into Windows startup
 
 In **Custom Wheels → Auto-refresh on cabinet startup**, enable the logon task
-with a delay, or disable/check it. Generated BAT/VBS shims run embedded workers
+with a delay, or disable it; **Status** says which it is. Generated BAT/VBS shims run embedded workers
 hidden at low priority. Task Scheduler permissions depend on local policy.
 The intro-video task is separate.
+
+![Auto-refresh on cabinet startup: the delay, the status and the buttons for auto-run](screenshots/07-custom-wheels-auto-refresh.png)
 
 After moving the EXE or upgrading from older releases, regenerate installed
 helpers. Both tasks run the EXE by absolute path: opening the GUI points them

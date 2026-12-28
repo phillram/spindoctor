@@ -95,7 +95,7 @@ def _safe_iterdir(d: Path) -> Iterable[Path]:
 def _collect_files(directory: Path, scope: str, bucket: str) -> list[ThemeAsset]:
     """Return one :class:`ThemeAsset` per overlay-extension file in *directory*.
 
-    Recursive — many cabinets organise Special A art into per-game
+    Recursive — many cabinets organize Special A art into per-game
     sub-folders, and we want those too. Skips dotfiles and anything
     without an :data:`_OVERLAY_EXTS` extension.
     """

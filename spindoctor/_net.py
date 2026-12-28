@@ -1,6 +1,6 @@
 """Networking helpers shared by scraper / media / credential-verify paths.
 
-Centralises the TLS 1.2 floor for outbound HTTPS so every `requests.Session`
+Centralizes the TLS 1.2 floor for outbound HTTPS so every `requests.Session`
 SpinDoctor builds negotiates the same minimum protocol version regardless
 of which OpenSSL the host happens to ship. Without this the Win7-cabinet
 frozen build (Python 3.8.10, OpenSSL 1.0.2u) can negotiate TLS 1.0/1.1

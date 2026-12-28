@@ -2,7 +2,7 @@
 
 On a real cabinet LaunchBox's wheel logo for Final Fantasy Crystal Chronicles -
 Echoes of Time (Wii) was a whole 1135x660 PNG with one bad checksum, on its
-colour profile (``iCCP``). Pillow refused the file ("cannot identify image
+color profile (``iCCP``). Pillow refused the file ("cannot identify image
 file"), so the PNG check and the wheel fitting were skipped: the 560 KB
 original stayed in the slot and the run still said ``Failed: 0``. Such a file
 is now read without the damaged optional chunks and fitted as usual; a file

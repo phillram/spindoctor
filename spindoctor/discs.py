@@ -507,6 +507,54 @@ def _playlist_map(playlists: Iterable[Path], launchable: Optional[set[str]] = No
     return listed
 
 
+SHEET_EXTENSIONS = (".cue", ".gdi", ".m3u", ".ccd", ".mds")
+# CloneCD and Alcohol 120% sheets name no files: their data sits beside them
+# under the same name.
+_SIBLING_DATA = {".ccd": (".img", ".sub"), ".mds": (".mdf",)}
+
+
+def sheet_parts(sheet: Path) -> list[Path]:
+    """The files a disc sheet or playlist is made of: the tracks a ``.cue`` or
+    ``.gdi`` names, the discs an ``.m3u`` lists, or the same-named data files of
+    a ``.ccd`` / ``.mds``. Only files in the sheet's own folder that exist; an
+    unreadable sheet has none.
+
+    These are parts of the sheet's game, never games of their own: listing,
+    curating or de-duplicating them as separate games breaks the disc.
+    """
+    ext = sheet.suffix.lower()
+    names: list[str] = []
+    if ext in _SIBLING_DATA:
+        names = [sheet.stem + data_ext for data_ext in _SIBLING_DATA[ext]]
+    else:
+        try:
+            text = read_windows_text(sheet)
+        except OSError:
+            return []
+        if ext == ".cue":
+            for line in text.splitlines():
+                match = _CUE_LINE_RE.match(line)
+                if match is not None and match.group(1).upper() == "FILE":
+                    names.append(_split_file_arg(match.group(2))[0])
+        elif ext == ".gdi":
+            for line in text.splitlines()[1:]:
+                match = _GDI_TRACK_RE.match(line.strip())
+                if match is not None:
+                    names.append(match.group(5) if match.group(5) is not None else match.group(6))
+        elif ext == ".m3u":
+            names = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    out: list[Path] = []
+    folder = os.path.normcase(str(sheet.parent))
+    for name in names:
+        if not name:
+            continue
+        target = _sheet_target(sheet, name)
+        if (os.path.normcase(str(target.parent)) == folder and target.is_file()
+                and target.name.lower() != sheet.name.lower() and target not in out):
+            out.append(target)
+    return out
+
+
 def _m3u_files(folder: Path) -> list[Path]:
     try:
         with os.scandir(folder) as it:

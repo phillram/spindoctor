@@ -50,7 +50,7 @@ def test_task_exists_raises_not_supported_off_windows():
 def _force_windows(monkeypatch):
     """Pretend we're on Windows so the platform guard short-circuits.
 
-    Used in every Windows-behaviour test so the same suite runs the same
+    Used in every Windows-behavior test so the same suite runs the same
     code path on macOS/Linux CI runners — schtasks.exe itself is mocked.
     """
     monkeypatch.setattr(autostart.sys, "platform", "win32")
@@ -195,6 +195,25 @@ def test_run_schtasks_decodes_oem_output(monkeypatch):
 
 
 # ─── friendly schtasks error interpretation (PR E polish) ────────────────────
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError("missing"), PermissionError("blocked"), OSError("bad executable")])
+@pytest.mark.parametrize("operation", ["query", "create", "delete"])
+def test_schtasks_launch_failure_is_a_runtime_error(monkeypatch, error, operation):
+    _force_windows(monkeypatch)
+
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(autostart.subprocess, "run", fail)
+    operations = {
+        "query": autostart.task_exists,
+        "create": lambda: autostart.create_logon_task("cmd.exe /c echo hi"),
+        "delete": autostart.delete_logon_task,
+    }
+    with pytest.raises(RuntimeError, match="Could not run schtasks.exe") as exc:
+        operations[operation]()
+    assert exc.value.__cause__ is error
 
 
 def test_interpret_schtasks_access_denied_suggests_admin():

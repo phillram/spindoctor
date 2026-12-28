@@ -60,7 +60,7 @@ are never overwritten. Use the default option when one shared fallback suffices.
 HyperSpin stretches a theme's 1024×768 canvas to the screen, and with
 `forceaspect="both"` the video fills its `<video>` box. So each blank theme's
 box is sized to its video's shape on the screen: the largest box of that shape,
-centred. On a 1920×1080 screen a 4:3 video gets a 768×768 box (1440×1080 pixels,
+centered. On a 1920×1080 screen a 4:3 video gets a 768×768 box (1440×1080 pixels,
 dark sides), a vertical arcade game's 3:4 one 432×768, and a 16:9 video the whole
 canvas. The screen is `[Resolution]` in HyperSpin's `Settings\Settings.ini`, or
 `--screen 1920x1080`. A frame at a TV's or monitor's own pixel grid (an arcade
