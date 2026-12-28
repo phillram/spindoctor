@@ -6,7 +6,7 @@ or in a corner.  HyperSpin's own size is ``Settings\\Settings.ini``
 ``[Resolution] Width`` / ``Height``.  :func:`set_resolution` sets the primary
 display to it with ``ChangeDisplaySettingsExW``, after testing the mode
 (``CDS_TEST``), and saves it (``CDS_UPDATEREGISTRY``) so it sticks after a
-restart.  Colour depth and refresh rate are left to Windows.  No bundled
+restart.  Color depth and refresh rate are left to Windows.  No bundled
 resolution tool is needed.
 """
 from __future__ import annotations

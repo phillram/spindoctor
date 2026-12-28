@@ -1,6 +1,6 @@
 ---
 name: lwax-animation
-description: Build, flash-check and sign LEDBlinky .lwax animations using the configured input map. Use for LED animation, fade, pattern, colourway and "too flashy" requests, or Missing Signature troubleshooting.
+description: Build, flash-check and sign LEDBlinky .lwax animations using the configured input map. Use for LED animation, fade, pattern, colorway and "too flashy" requests, or Missing Signature troubleshooting.
 ---
 
 # LEDBlinky animation workflow
@@ -16,7 +16,7 @@ format notes live in the
 - `spindoctor ledblinky lwax fade` builds a uniform color-cycle fade.
 - `spindoctor ledblinky lwax batch` generates the pattern library.
 - `spindoctor ledblinky lwax cute` builds one smooth `cute_*` pattern, or a new
-  colourway of one (`--list` shows the patterns and their colour slots).
+  colorway of one (`--list` shows the patterns and their color slots).
 - `spindoctor ledblinky lwax flash-check` scores files Strobe / Fast blink /
   Borderline / Fast motion / Smooth. Read-only; run it on anything new.
 - `spindoctor ledblinky lwax calibrate` creates a button-mapping aid.
@@ -46,7 +46,7 @@ files and custom work elsewhere.
   take `fade_reset_frames` for a flash-free, faded reset).
 - Batch effects and example layout groups: `spindoctor/lwax_patterns.py`.
 - Cute patterns, their 100 themes and the physical panel coordinates they use
-  (`PANEL_POS`): `spindoctor/lwax_cute.py`. A new colourway is a `CuteTheme`
+  (`PANEL_POS`): `spindoctor/lwax_cute.py`. A new colorway is a `CuteTheme`
   (`p1` main palette, `p2`/`p3` backgrounds or second palette, `seed`), not new code.
 - Flash scorer: `spindoctor/lwax_flash.py` (`score_animation`, `score_lwax`).
 - Source-checkout wrapper: `scripts/generate_lwax_patterns.py`.

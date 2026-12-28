@@ -375,7 +375,7 @@ def _apply_edit_plan(
         "changes": manifest_changes,
         "games": manifest_entries,
     })
-    # Recovery must exist before replacing the database, not afterwards.
+    # Recovery must exist before replacing the database, not afterward.
     _tmp = config.effective_atomic_tmp_dir
     if output_dir is not None:
         target = output_dir / "Databases" / system / f"{system}.xml"

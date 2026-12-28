@@ -6,7 +6,7 @@ and are **not shipped** in the pip package (`pyproject.toml` package-data globs 
 
 ## Emulator modules (reference copies)
 
-These AHK files are historical reference copies of customised RocketLauncher modules,
+These AHK files are historical reference copies of customized RocketLauncher modules,
 not evidence of any user's current installation. Example paths correspond to the
 [cabinet reference](../../../docs/cabinet-architecture-reference.md).
 

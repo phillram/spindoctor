@@ -19,18 +19,18 @@ from spindoctor import _testrun, gametest, gametest_cleanup
 from spindoctor.cli import cli
 from spindoctor.config import save_config
 
-from tests.gametest_helpers import FakeWindows, GameBehaviour, build_cabinet
+from tests.gametest_helpers import FakeWindows, GameBehavior, build_cabinet
 
 SAVE = "emu/saves/Alpha.srm"
 BEZEL = "rl/Settings/NES/Alpha/Bezel.ini"
 FAST = dict(game_seconds=5, launch_timeout=20, close_timeout=5, cooldown=0)
 
 
-def _run(tmp_path, *behaviours, mode=None, games=("Alpha",), **cfg_changes):
+def _run(tmp_path, *behaviors, mode=None, games=("Alpha",), **cfg_changes):
     cfg = build_cabinet(tmp_path)
     for k, v in cfg_changes.items():
         setattr(cfg, k, v)
-    fake = FakeWindows(Path(cfg.rocketlauncher_dir), list(behaviours))
+    fake = FakeWindows(Path(cfg.rocketlauncher_dir), list(behaviors))
     plan = gametest.Plan(games=[gametest.PlannedGame("NES", g) for g in games])
     summary = gametest.run_plan(cfg, plan, gametest.RunSettings(**FAST), fake, cleanup=mode)
     return cfg, fake, summary
@@ -41,7 +41,7 @@ def _rows(summary):
 
 
 def test_report_mode_lists_new_files_and_leaves_them(tmp_path, home):
-    cfg, fake, summary = _run(tmp_path, GameBehaviour(creates=(SAVE, BEZEL)))
+    cfg, fake, summary = _run(tmp_path, GameBehavior(creates=(SAVE, BEZEL)))
     rows = _rows(summary)
     assert sorted((r["Action"], Path(r["Path"]).name) for r in rows) == [
         ("found", "Alpha.srm"), ("found", "Bezel.ini"), ("found folder", "Alpha")]
@@ -57,7 +57,7 @@ def test_report_mode_lists_new_files_and_leaves_them(tmp_path, home):
 
 def test_remove_mode_backs_up_then_deletes(tmp_path, home):
     backups = tmp_path / "backups"
-    cfg, fake, summary = _run(tmp_path, GameBehaviour(creates=(SAVE, BEZEL)), mode="remove",
+    cfg, fake, summary = _run(tmp_path, GameBehavior(creates=(SAVE, BEZEL)), mode="remove",
                               backup_dir=str(backups))
     assert not (tmp_path / SAVE).exists() and not (tmp_path / BEZEL).parent.exists()
     base = backups / "test-cleanup" / summary.run_dir.name
@@ -73,19 +73,19 @@ def test_remove_mode_backs_up_then_deletes(tmp_path, home):
 
 
 def test_without_backup_dir_the_backup_goes_to_the_run_folder(tmp_path, home):
-    _cfg, _fake, summary = _run(tmp_path, GameBehaviour(creates=(SAVE,)), mode="remove")
+    _cfg, _fake, summary = _run(tmp_path, GameBehavior(creates=(SAVE,)), mode="remove")
     assert (summary.run_dir / "cleanup-backup" / "emu" / "saves" / "Alpha.srm").is_file()
 
 
 def test_a_file_that_existed_is_never_touched(tmp_path, home):
     old = "emu/saves/Old Game.srm"
-    _cfg, fake, summary = _run(tmp_path, GameBehaviour(creates=(old,)), mode="remove")
+    _cfg, fake, summary = _run(tmp_path, GameBehavior(creates=(old,)), mode="remove")
     assert (tmp_path / old).read_text(encoding="utf-8") == "data"  # the game's own change stays
     assert _rows(summary) == []
 
 
 def test_a_file_made_again_after_removal_is_removed_again(tmp_path, home):
-    _cfg, _fake, summary = _run(tmp_path, GameBehaviour(creates=(SAVE,)), GameBehaviour(creates=(SAVE,)),
+    _cfg, _fake, summary = _run(tmp_path, GameBehavior(creates=(SAVE,)), GameBehavior(creates=(SAVE,)),
                                 mode="remove", games=("Alpha", "Bravo"))
     rows = _rows(summary)
     assert [(r["After"], r["Action"]) for r in rows] == [("NES > Alpha", "removed"), ("NES > Bravo", "removed")]
@@ -95,7 +95,7 @@ def test_skip_folders_and_running_programs_are_left_alone(tmp_path, home):
     cfg = build_cabinet(tmp_path)
     cfg.test_cleanup_skip = [str(tmp_path / "emu" / "saves")]
     fake = FakeWindows(Path(cfg.rocketlauncher_dir),
-                       [GameBehaviour(creates=(SAVE, "emu/tools/ds4/profile.xml", BEZEL))])
+                       [GameBehavior(creates=(SAVE, "emu/tools/ds4/profile.xml", BEZEL))])
     tool = fake.add_proc("DS4Windows.exe", 100)
     fake.image_paths[tool] = str(tmp_path / "emu" / "tools" / "ds4" / "DS4Windows.exe")
     (tmp_path / "emu" / "tools" / "ds4").mkdir(parents=True)
@@ -118,7 +118,7 @@ def test_the_7z_extract_folder_is_skipped(tmp_path):
 
 def test_an_overflow_makes_the_next_cleanup_list_everything(tmp_path, home):
     cfg = build_cabinet(tmp_path)
-    fake = FakeWindows(Path(cfg.rocketlauncher_dir), [GameBehaviour()])
+    fake = FakeWindows(Path(cfg.rocketlauncher_dir), [GameBehavior()])
 
     def unseen_write(f):
         if f.current and f.t - f.current["t0"] > 4 and not (tmp_path / SAVE).exists():
@@ -135,7 +135,7 @@ def test_an_overflow_makes_the_next_cleanup_list_everything(tmp_path, home):
 
 def test_a_missed_file_is_caught_at_the_end(tmp_path, home):
     cfg = build_cabinet(tmp_path)
-    fake = FakeWindows(Path(cfg.rocketlauncher_dir), [GameBehaviour()])
+    fake = FakeWindows(Path(cfg.rocketlauncher_dir), [GameBehavior()])
     fake.on_sleep = lambda f: (tmp_path / SAVE).write_text("quiet", encoding="utf-8") if f.current else None
     plan = gametest.Plan(games=[gametest.PlannedGame("NES", "Alpha")])
     summary = gametest.run_plan(cfg, plan, gametest.RunSettings(**FAST), fake)
@@ -172,7 +172,7 @@ def test_the_end_of_run_check_keeps_what_the_watchers_saw(tmp_path, home, monkey
 
 def test_without_a_watcher_every_cleanup_lists_the_folders(tmp_path, home):
     cfg = build_cabinet(tmp_path)
-    fake = FakeWindows(Path(cfg.rocketlauncher_dir), [GameBehaviour(creates=(SAVE,))])
+    fake = FakeWindows(Path(cfg.rocketlauncher_dir), [GameBehavior(creates=(SAVE,))])
 
     def no_watcher(root):
         raise OSError("no ReadDirectoryChangesW here")
@@ -184,7 +184,7 @@ def test_without_a_watcher_every_cleanup_lists_the_folders(tmp_path, home):
 
 
 def test_off_mode_does_nothing(tmp_path, home):
-    _cfg, fake, summary = _run(tmp_path, GameBehaviour(creates=(SAVE,)), mode="off")
+    _cfg, fake, summary = _run(tmp_path, GameBehavior(creates=(SAVE,)), mode="off")
     assert not (summary.run_dir / "baseline.bin").exists() and not (summary.run_dir / "cleanup.csv").exists()
     assert "cleanup" not in gametest.read_run(summary.run_dir) and fake.watchers == []
 

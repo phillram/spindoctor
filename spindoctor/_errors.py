@@ -10,7 +10,7 @@ to look up Windows error code 32.
 This module wraps an ``OSError`` (or ``PermissionError`` / ``FileNotFoundError`` /
 ``IsADirectoryError`` etc., which all subclass it) and returns a sentence
 the user can act on. Falls back to the str(exc) message when the pattern
-doesn't match anything we recognise — never raises, never lies.
+doesn't match anything we recognize — never raises, never lies.
 
 Usage::
 

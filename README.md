@@ -35,7 +35,7 @@ review previews before enabling it. Settings and lists can save immediately,
 and Toolkit power/display/hardware actions are live. Not every write has undo.
 See the [safety model](docs/commands.md#safety).
 
-![Current GUI, using synthetic sample data](docs/screenshots/02-diagnostics.png)
+![SpinDoctor's Diagnostics page, with a made-up sample cabinet](docs/screenshots/02-diagnostics.png)
 
 ## CLI
 

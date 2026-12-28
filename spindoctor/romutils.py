@@ -29,7 +29,7 @@ _ANY_BRACKETS = re.compile(r'\s*\[[^\]]*\]')
 _PUNCT = re.compile(r"[''`\-\.\,\:\;\!\?]+")
 _SPACE = re.compile(r'[\s_]+')
 
-# Tags that signal a patched/modified ROM — used for labelling, not stripping
+# Tags that signal a patched/modified ROM — used for labeling, not stripping
 _PATCH_TAGS = re.compile(
     r'\b(patch(?:ed)?|hack|translation|translated|fixed|trainer|bootleg|pirate|'
     r'unlicensed|proto(?:type)?|demo|sample|promo|beta|alpha)\b',

@@ -64,6 +64,8 @@ settings** or `toolkit idle-tour-settings --help` (which also sets
 `ReturnSpinMs`); preview before Apply.
 Other keys are edited in the INI. Restart the tour/HyperSpin to reload.
 
+![Idle Tour settings, at their defaults](screenshots/07-custom-wheels-idle-tour.png)
+
 ## Timing and safety
 
 The tour reads HyperSpin's live wheel/LEDBlinky log events and MP4/FLV durations

@@ -3,7 +3,7 @@
 Builds visual previews of a system's media so users can sanity-check what
 their HyperSpin library looks like without opening every PNG in turn.
 
-Two output flavours:
+Two output flavors:
 
 * **Contact sheet** — a grid of every wheel with the game name underneath.
   Comes in two formats:

@@ -581,7 +581,7 @@ def fix_videos(config, scan: Scan, ffmpeg: str, ffprobe: str, manifest_dir: Opti
     (:func:`clear_flags`), a silent one's sound converted to AAC, its flag
     cleared too if set (:func:`convert_sound`).  Each is fixed into a temp
     folder, then put over the original with ``media-scan``'s import (the
-    original backed up first, the manifest labelled :data:`LABEL`, so
+    original backed up first, the manifest labeled :data:`LABEL`, so
     :func:`undo_last_fix` or ``media-scan --undo`` puts them back)."""
     from .media_scan import LocalMediaFile, MediaScanReport, ScanMatch, import_media
 

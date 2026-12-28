@@ -718,7 +718,7 @@ def test_a_main_theme_with_no_video_box_warns(tmp_path):
                            "though 3 games that use it have one")
     assert node.fix == (f"Add a <video> box to Theme.xml in {theme}, the videos' shape on screen "
                         "(w x 1.875 : h x 1.406 = video width : height; its videos are 4:3), "
-                        'with forceaspect="both"; x and y are the box\'s centre on the 1024x768 canvas. '
+                        'with forceaspect="both"; x and y are the box\'s center on the 1024x768 canvas. '
                         "Or use a theme made for this system")
     assert chk.detail == "1 wheel theme has no video box, so 3 videos or stills aren't shown"
 

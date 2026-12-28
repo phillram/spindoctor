@@ -385,7 +385,7 @@ def plan_stats_clear(rl_dir: Path, selection: StatsSelection) -> StatsClearPlan:
     keep = _Patterns(selection.keep_games)
 
     files = sorted(stat_files(Path(rl_dir)), key=lambda p: str(p).casefold())
-    left: list = []  # (system, game block) still there afterwards, every wheel
+    left: list = []  # (system, game block) still there afterward, every wheel
     totals: dict = {}  # system -> total after the change
     changed_totals: dict = {}
     survivors = _Survivors()

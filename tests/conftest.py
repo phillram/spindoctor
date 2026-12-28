@@ -26,6 +26,14 @@ from pathlib import Path
 
 import pytest
 
+# Python 3.8 runs the `ver` command through subprocess the first time anything
+# asks platform which Windows this is (tkinterdnd2 asks while Tk starts). GUI
+# tests stub subprocess.Popen, so whichever of them asked first failed, by test
+# order. Ask once now, before any test can stub it; platform caches the answer.
+import platform  # noqa: E402
+
+platform.uname()
+
 # Rich treats even FORCE_COLOR=0 as enabling terminal styles. CLI assertions
 # expect plain captured text, independent of the invoking terminal's settings.
 os.environ.pop("FORCE_COLOR", None)

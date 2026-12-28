@@ -43,7 +43,7 @@ def _cfg(roms, hs):
     return cfg
 
 
-def test_collect_stats_summarises_per_system(isolated_config, tmp_path):
+def test_collect_stats_summarizes_per_system(isolated_config, tmp_path):
     roms, hs = _build_layout(tmp_path)
     cfg = _cfg(roms, hs)
 

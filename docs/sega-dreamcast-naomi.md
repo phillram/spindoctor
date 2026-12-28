@@ -118,7 +118,7 @@ A module can do the change for a button press:
   button state.
 - The menu can open with nothing or its first button selected, so don't count Tabs:
   read the window's pixels (`PrintWindow`) and press Space only when the wanted button or
-  disc shows the selection colour (66, 150, 250). The title changes to the new disc's name.
+  disc shows the selection color (66, 150, 250). The title changes to the new disc's name.
 
 ## Naomi and Atomiswave sets
 
@@ -171,13 +171,13 @@ The module starts a game with `-run=<system> -rom=<set>`.
 ### The small window in Demul 0.5.7
 
 For its windowed full screen (`GlobalMax=true`, or a game's `Max=true`, in
-`Demul (v0.5.7).ini`) the 0.5.7 module maximises Demul's window, then writes a window size
+`Demul (v0.5.7).ini`) the 0.5.7 module maximizes Demul's window, then writes a window size
 it never works out: a blank one. With the gpuDXv3 plugin the blank goes into `wWidth` and
 `wHeight`, and Naomi and Atomiswave games play in a small window at the top left of the
 screen.
 
 - Set `GlobalPlugin=gpuDX11` under `[Settings]` in that INI. The DX11 plugin draws into the
-  maximised window: the game shows 4:3, centred, at about 91 % of the screen's height (the
+  maximized window: the game shows 4:3, centered, at about 91 % of the screen's height (the
   rest is the plugin's own margin).
 - True full screen (`Max=fullscreen`) and a fixed window size squeezed the picture or
   crashed instead.

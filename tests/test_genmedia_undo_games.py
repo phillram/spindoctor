@@ -202,7 +202,7 @@ def test_a_whole_undo_names_files_already_taken_out_by_hand(cabinet):
 
 def test_a_place_a_later_import_filled_is_left_alone(cabinet):
     _s, put_in = _put_in(cabinet, "recordings", [("Charlie", "Charlie", "video", "recorded", ".mp4", b"a take")])
-    # A video imported over it afterwards, with media-scan (not a put-in).
+    # A video imported over it afterward, with media-scan (not a put-in).
     clip = _file(cabinet.media_dir.parent / "pack" / "Charlie.mp4", b"a scraped video")
     report = media_scan.MediaScanReport(source_dir=clip.parent)
     report.matched.append(media_scan.ScanMatch(

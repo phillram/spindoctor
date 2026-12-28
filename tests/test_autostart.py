@@ -50,7 +50,7 @@ def test_task_exists_raises_not_supported_off_windows():
 def _force_windows(monkeypatch):
     """Pretend we're on Windows so the platform guard short-circuits.
 
-    Used in every Windows-behaviour test so the same suite runs the same
+    Used in every Windows-behavior test so the same suite runs the same
     code path on macOS/Linux CI runners — schtasks.exe itself is mocked.
     """
     monkeypatch.setattr(autostart.sys, "platform", "win32")

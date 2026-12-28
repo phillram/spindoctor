@@ -2,7 +2,7 @@
 
 The same `format_bytes` shape used to live three times (in `backup.py`,
 `migrate.py`, and as `format_size` in `cleanup.py`) with subtly
-different floor / decimal behaviour. These tests pin the unified
+different floor / decimal behavior. These tests pin the unified
 implementation so a future refactor can't regress the bucketing.
 """
 from __future__ import annotations

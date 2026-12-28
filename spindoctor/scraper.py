@@ -50,7 +50,7 @@ _SECRET_QUERY_RE = re.compile(
 
 # Historical placeholder devid values shipped by SpinDoctor that were
 # never registered with ScreenScraper. ``verify_screenscraper`` uses
-# this set to recognise a 403 caused by missing dev credentials so the
+# this set to recognize a 403 caused by missing dev credentials so the
 # error message can say where developer credentials come from rather than
 # leave them suspecting their own user/password. ScreenScraper refuses
 # them even on calls that need no user login (``systemesListe.php``
@@ -117,7 +117,7 @@ def _as_dict(value: object) -> dict:
 def _raise_if_ss_error(data: dict) -> None:
     """Raise MetadataError if the ScreenScraper JSON body signals an API-level
     error (quota exceeded, auth failure, server issue).  SS returns HTTP 200
-    even for these conditions; the error is signalled via an ``"erreur"`` key
+    even for these conditions; the error is signaled via an ``"erreur"`` key
     at the top level or inside ``response``."""
     data = _as_dict(data)
     err = data.get("erreur") or _as_dict(data.get("response")).get("erreur")
@@ -2897,7 +2897,7 @@ def build_client(
 # ─── parsers ──────────────────────────────────────────────────────────────────
 
 def _metadata_from_dict(entry: dict) -> GameMetadata:
-    """Reconstruct GameMetadata from a JSON-serialised dict, including candidates."""
+    """Reconstruct GameMetadata from a JSON-serialized dict, including candidates."""
     candidates_raw = entry.get("media_candidates") or {}
     candidates: dict[str, list[MediaCandidate]] = {}
     for slot, items in candidates_raw.items():

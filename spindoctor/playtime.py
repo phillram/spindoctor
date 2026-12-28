@@ -430,7 +430,7 @@ def load_all_playtime(
                   f"{len(data_files)} system file(s)")
         elif data_files:
             _note(f"Data/Statistics/: found {len(data_files)} system file(s) "
-                  f"but 0 parseable records (files may be empty or unrecognised format)")
+                  f"but 0 parseable records (files may be empty or unrecognized format)")
 
     # Fallback: use the aggregate Global Statistics.ini when no per-game data
     # was found anywhere (top-10 summaries are better than a blank wheel).
@@ -454,7 +454,7 @@ def load_all_playtime(
             else:
                 _note(
                     "Data/Statistics/Global Statistics.ini exists but contains "
-                    "no recognisable playtime data."
+                    "no recognizable playtime data."
                 )
         else:
             _note(
@@ -580,19 +580,19 @@ def export_json(stats: Iterable[PlayStat], path: Path) -> Path:
     """Dump all stats + per-system roll-up to *path* as JSON."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    materialised = list(stats)
+    materialized = list(stats)
 
     payload = {
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "totals": {
-            "total_seconds": total_seconds(materialised),
-            "total_sessions": total_sessions(materialised),
+            "total_seconds": total_seconds(materialized),
+            "total_sessions": total_sessions(materialized),
             "unique_games": sum(
-                1 for s in materialised
+                1 for s in materialized
                 if s.times_played > 0 or s.total_seconds > 0
             ),
         },
-        "per_system": [asdict(s) for s in aggregate_by_system(materialised)],
+        "per_system": [asdict(s) for s in aggregate_by_system(materialized)],
         "stats": [
             {
                 **asdict(s),
@@ -601,7 +601,7 @@ def export_json(stats: Iterable[PlayStat], path: Path) -> Path:
                     if s.last_played else None
                 ),
             }
-            for s in materialised
+            for s in materialized
         ],
     }
     path.write_text(json.dumps(payload, indent=2), encoding="utf-8")

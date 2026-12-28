@@ -10,7 +10,7 @@ files hold what the wheels need, and SpinDoctor keeps the rest:
   names, and their parents (``cloneof``).
 * ``ledblinky generate`` (:func:`spindoctor.ledblinky.generate_for_roms`)
   adds an entry only for a game that has none, from the library when it
-  holds one, else synthesised from MAME ``-listxml``. Existing entries are
+  holds one, else synthesized from MAME ``-listxml``. Existing entries are
   never changed.
 * :func:`prune_entries` removes the entries for games in no wheel, after
   saving them to the library.
@@ -19,7 +19,7 @@ The library (:class:`Library`, ``~/.spindoctor/ledblinky_library``) is
 SpinDoctor's own store, outside ``ledblinky_dir``, so LEDBlinky never loads
 it. It holds every entry pruned from the live files, exactly as it was, and a
 copy of the community controls.dat file ``ledblinky profiles`` reads.
-Anything else is synthesised from ``-listxml`` when it's needed.
+Anything else is synthesized from ``-listxml`` when it's needed.
 
 Files are edited in place: sections are inserted or removed and every other
 byte stays as it was. They are read with ``surrogateescape`` so bytes that
@@ -676,7 +676,7 @@ def prune_entries(
     entries. Removed entries are saved to the library first, exactly as they
     were, so ``ledblinky generate`` can put them back; if that save fails,
     the live files aren't touched. The live files are backed up (``_backup``,
-    honouring ``backup_dir``) unless *backup* is False.
+    honoring ``backup_dir``) unless *backup* is False.
     """
     if not config.ledblinky_dir:
         raise ValueError(

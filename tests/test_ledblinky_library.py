@@ -327,7 +327,7 @@ def test_generate_takes_a_missing_entry_from_the_library_first(cab):
     assert b"[galaga]\r\nnumPlayers=1\r\nP1_BUTTON1=Fire (kept)\r\n\r\n" in cab.controls.read_bytes()
 
 
-def test_generate_overwrite_resynthesises_in_place(cab):
+def test_generate_overwrite_resynthesizes_in_place(cab):
     _run("generate", "--overwrite", "--apply")
     entry = ll.RawIni.load(cab.controls).entries()["pacman"]
     assert "Hand edit" not in entry and "P1_JOYSTICK=1" in entry
@@ -557,7 +557,7 @@ def test_audit_reports_covered_available_and_no_data(cab):
     out = _run("audit", "--report", str(report))
     assert "Covered (controls.ini + Colors.ini) 1" in out
     assert "Missing, in SpinDoctor's library 1" in out
-    assert "Missing, would synthesise from -listxml 4" in out
+    assert "Missing, would synthesize from -listxml 4" in out
     assert "No data: game has no input 1" in out
     assert "2 of 3 in controls.ini, 2 of 4 in Colors.ini" in out
     rows = report.read_text(encoding="utf-8").splitlines()
@@ -655,7 +655,7 @@ def _gui_stub(all_roms=False, apply=False):
         _run_cli=lambda binary, args: calls.append(args), calls=calls)
 
 
-def test_gui_buttons_use_the_wheel_scope_unless_all_roms_is_ticked():
+def test_gui_buttons_use_the_wheel_scope_unless_all_roms_is_checked():
     stub = _gui_stub()
     gui._SpinDoctorGUI._run_led_generate(stub)
     gui._SpinDoctorGUI._run_led_audit(stub)
