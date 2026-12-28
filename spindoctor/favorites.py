@@ -40,6 +40,7 @@ from .medialink import MirrorSourceIndex, LinkMode, apply_plan, plan_mirror, rem
 from .rocketlauncher import (
     ensure_rl_game_exe,
     generate_synthetic_system_ini,
+    turn_off_wheel_statistics,
     install_bundled_system_assets,
     write_hyperspin_system_ini,
     write_pclauncher_system_ini,
@@ -550,6 +551,23 @@ def rebuild(
     )
 
 
+def _keep_rl_settings_copy(config: Config) -> None:
+    """Save a good copy of RocketLauncher.ini, or say that it is damaged.
+    Neither ever fails the rebuild."""
+    from . import rl_settings
+
+    try:
+        problems = rl_settings.keep_good_copy(config)
+    except FileNotFoundError:
+        return
+    except OSError as e:
+        print(f"WARNING: no copy of RocketLauncher.ini saved: {e}", file=sys.stderr)
+        return
+    if problems:
+        print("WARNING: RocketLauncher.ini needs attention: " + "; ".join(problems.lines())
+              + ". Run: spindoctor rl-settings", file=sys.stderr)
+
+
 def _write_synthetic_wheel(
     config: Config,
     target_system: str,
@@ -708,6 +726,13 @@ def _write_synthetic_wheel(
             extra_window_titles=config.emulator_window_titles or None,
         )
         summary.system_ini_path = generate_synthetic_system_ini(target_system, rl_dir)
+        try:
+            if turn_off_wheel_statistics(target_system, rl_dir):
+                print(f"[{target_system}] turned RocketLauncher's statistics off for this wheel "
+                      "(plays still count under each game's own system).", flush=True)
+        except OSError as e:
+            summary.media_errors.append(f"RocketLauncher statistics for {target_system}: {e}")
+        _keep_rl_settings_copy(config)
         # Remove stale per-game INIs AFTER writing new ones.
         existing_ini_dir = rl_dir / "Modules" / "PCLauncher" / target_system
         if existing_ini_dir.exists():
