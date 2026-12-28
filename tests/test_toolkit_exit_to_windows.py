@@ -118,7 +118,7 @@ def test_exit_helper_starts_the_command_without_waiting(monkeypatch):
     helper = th.find("Exit To Windows")
     assert helper.key == "exit-to-windows"
     body = helper.body()
-    assert 'start "" "C:\\Apps\\spindoctor.exe" --run-tool spindoctor toolkit exit-to-windows\r\n' in body
+    assert 'start "" %SPINDOCTOR_EXE% --run-tool spindoctor toolkit exit-to-windows\r\n' in body
     assert "/WAIT" not in body
 
 

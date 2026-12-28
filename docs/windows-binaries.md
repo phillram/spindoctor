@@ -59,9 +59,11 @@ For a windowed GUI EXE in a `.bat`, use `start "" /B /WAIT` to wait for completi
 Close SpinDoctor and its workers, replace the EXE, then reopen it. Settings live
 in `%USERPROFILE%\.spindoctor`, not beside the program.
 
-After moving the EXE or upgrading from v2, regenerate `install-tools` helpers
-with the same selections, re-enable startup wheel refresh, and reinstall intro
-autorun if used. These embed absolute EXE paths. `doctor` flags stale helpers.
+After moving or renaming the EXE, open it once: cabinet tools whose EXE is gone
+then run it from there ([how](standalone-tools.md)). Tools installed by 3.12.0 or
+older name one EXE only, so install them once more with the same selections;
+`doctor` flags the ones that need it. After upgrading from v2, also re-enable
+startup wheel refresh, and reinstall intro autorun if used.
 Opening the GUI points the wheel refresh and intro autorun tasks at itself when
 the EXE they ran is gone, as after the 3.4.0 rename of `spindoctor-gui.exe`.
 

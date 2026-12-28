@@ -243,7 +243,7 @@ def test_helper_starts_the_command_without_waiting(monkeypatch):
     monkeypatch.setattr(sys, "executable", r"C:\Apps\spindoctor.exe")
     helper = th.find("reset-button-lights")
     assert helper.name == "Reset Button Lights"
-    assert 'start "" "C:\\Apps\\spindoctor.exe" --run-tool spindoctor toolkit reset-button-lights\r\n' in helper.body()
+    assert 'start "" %SPINDOCTOR_EXE% --run-tool spindoctor toolkit reset-button-lights\r\n' in helper.body()
 
 
 # ── Windows only: the real script, stopped before any board is touched ──────

@@ -427,7 +427,7 @@ def test_doctor_warns_when_the_bat_runs_a_spindoctor_thats_gone(cabinet, tmp_pat
         f'"{gone}" --run-tool spindoctor toolkit idle-tour\r\n', encoding="utf-8")
     row = _rows(_check())["Startup Script"]
     assert row.status == Status.WARN and f"runs {gone}, which no longer exists" in row.detail
-    assert row.fix == "spindoctor install-tools --tool idle-tour"
+    assert row.fix == "spindoctor install-tools --tool idle-tour --apply"
 
 
 def test_doctor_reads_a_relative_working_dir_from_the_scripts_folder(cabinet):

@@ -261,7 +261,7 @@ def test_doctor_fix_names_the_helpers_in_that_folder(tmp_path):
     assert chk.name == "SpinDoctor helpers"
     row = chk.children[0]
     # The legacy Refresh Both comes back as the helper that replaced it.
-    assert row.fix == "spindoctor install-tools --tool refresh-most-played,refresh-all"
+    assert row.fix == "spindoctor install-tools --tool refresh-most-played,refresh-all --apply"
     assert _picks_are_valid(row.fix)
 
 
