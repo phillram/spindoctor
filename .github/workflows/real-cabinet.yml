@@ -5,7 +5,7 @@ name: Real cabinet (weekly)
 # deploy key). Pins what each command changes and fails on previews that write
 # to the cabinet. It runs weekly and by hand ("Run workflow", or a push to a
 # real-cabinet-check/<name> branch), never on other pushes, pull requests or
-# releases. The buttons and presets are split into six parts, each on its own
+# releases. The buttons and presets are split into eight parts, each on its own
 # machine at once, by how long each took last time (seconds.json in the private
 # repo; anything new by a hash of its name), so the parts take about as long.
 # Each part's times (button and preset names and seconds only) are shown in the
@@ -34,13 +34,13 @@ concurrency:
 
 jobs:
   real-cabinet:
-    name: Real cabinet (Windows) part ${{ matrix.part }}/6
+    name: Real cabinet (Windows) part ${{ matrix.part }}/8
     runs-on: windows-2022
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2, 3, 4, 5]
+        part: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
@@ -116,13 +116,24 @@ jobs:
           else:
               print("WARNING: init.tcl not found — Tk tests may fail")
 
+      # Copying and checking ~475,000 small files per cabinet copy is what takes
+      # the time; real-time scanning of a throwaway runner only slows that down.
+      - name: Stop Windows Defender scanning the test files
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          "Real-time protection was on: $((Get-MpComputerStatus).RealTimeProtectionEnabled)"
+          Set-MpPreference -DisableRealtimeMonitoring $true
+          Add-MpPreference -ExclusionPath "${{ github.workspace }}", "C:\cabinet-e", "$env:TEMP", "${{ runner.temp }}"
+          "Real-time protection now on: $((Get-MpComputerStatus).RealTimeProtectionEnabled)"
+
       - name: Run against the real cabinet
         env:
           SPINDOCTOR_CABINET: ${{ github.workspace }}\cabinet
           # The workspace is on D:; ROM stand-ins go on C:, as the cabinet has Arcade on D: and ROMs on E:.
           SPINDOCTOR_CABINET_E_ROOT: C:\cabinet-e
           SPINDOCTOR_EXE_DIR: ${{ github.workspace }}\dist
-          SPINDOCTOR_CABINET_SHARD: ${{ matrix.part }}/6
+          SPINDOCTOR_CABINET_SHARD: ${{ matrix.part }}/8
           SPINDOCTOR_HARNESS_TIMINGS: ${{ runner.temp }}\timings-part-${{ matrix.part }}.json
         # The log is public: the tests name only the commands that differ, and
         # captured output is never shown.
@@ -139,7 +150,7 @@ jobs:
           if not path.is_file():
               raise SystemExit("no timings (the run stopped before the commands ran)")
           data = json.loads(path.read_text(encoding="utf-8"))
-          lines = ["### Part ${{ matrix.part }}/6", ""]
+          lines = ["### Part ${{ matrix.part }}/8", ""]
           for name, steps in data["phases"].items():
               lines += ["{}: ".format(name) + ", ".join("{} {:.0f} min".format(k, v / 60) for k, v in steps.items()), ""]
           lines += ["| seconds | button or preset |", "|---:|---|"]

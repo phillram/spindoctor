@@ -331,3 +331,24 @@ def test_without_recorded_times_the_parts_split_by_name(monkeypatch, tmp_path):
     assert baseline.plan_for(None) is None
     (tmp_path / "seconds.json").write_text('{"doctor": 12.5, "fav rebuild": 3}', encoding="utf-8")
     assert sorted(baseline.plan_for((0, 2)).items()) == [("doctor", 0), ("fav rebuild", 1)]
+
+
+def test_a_changed_entry_is_described_by_counts_without_names():
+    from tests.harness.baseline import shape_of_change
+
+    was = {"run": "spindoctor migrate", "exit": 0,
+           "changes": ["added Staging/Games/Secret Wheel/ (120 files)", "deleted E/Roms/secret.zip",
+                       "modified ~/.spindoctor/config.json"]}
+    now = {"run": "spindoctor migrate", "exit": 1,
+           "changes": ["added Staging/Games/Secret Wheel/ (100 files)", "modified ~/.spindoctor/config.json",
+                       "added Hidden Name/x.ini"]}
+    lines = shape_of_change(was, now)
+    text = "\n".join(lines)
+    assert "Secret" not in text and "secret" not in text and "Hidden" not in text
+    assert "added Staging: 120 files in 1 lines, now 100 in 1" in lines
+    assert "deleted E: 1 files in 1 lines, now 0 in 0" in lines
+    assert "added other: 0 files in 0 lines, now 1 in 1" in lines
+    assert "exit 0: baseline" in lines and "exit 1: now" in lines
+    button = {"apply": {"outcome": "command", "commands": [dict(was)]}}
+    assert any(line.startswith("[apply] added Staging") for line in
+               shape_of_change(button, {"apply": {"outcome": "validation"}}))

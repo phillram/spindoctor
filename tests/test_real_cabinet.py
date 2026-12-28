@@ -47,7 +47,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.harness import real_cabinet
+from tests.harness import baseline, real_cabinet
 
 tk = pytest.importorskip("tkinter")
 
@@ -186,7 +186,8 @@ def _diff(old: dict, new: dict, label: str, keys: list):
         elif old[key] != new[key]:
             lines.append("CHANGED {} {}\n   was: {}\n   now: {}".format(
                 label, key, json.dumps(old[key], ensure_ascii=False), json.dumps(new[key], ensure_ascii=False)))
-            keys.append("CHANGED {} {}".format(label, key))
+            keys.append("CHANGED {} {}\n{}".format(label, key, "\n".join(
+                "      " + line for line in baseline.shape_of_change(old[key], new[key]))))
     return lines
 
 

@@ -375,6 +375,50 @@ def restrict(data: dict, part: Part, plan: Plan = None) -> dict:
     return out
 
 
+# Top-level folders as the harness names them (never the cabinet's own names).
+_AREAS = ("Arcade", "E", "Staging", "Output", "Backups", "Temp")
+
+
+def _changes_by_area(entry: dict) -> dict:
+    """{(state, exit codes or kind, area): (files, lines)} for a button or preset
+    entry: how its changes look without naming a file."""
+    out: dict = {}
+    states = entry.items() if "changes" not in entry and "run" not in entry else [("", entry)]
+    for state, value in states:
+        if not isinstance(value, dict):
+            continue
+        commands = value.get("commands", [value] if "run" in value else [])
+        exits = ",".join(str(c.get("exit")) for c in commands)
+        out[(state, "exit", exits)] = (0, 0)
+        out[(state, "outcome", value.get("outcome", ""))] = (0, 0)
+        for cmd in commands:
+            for line in cmd.get("changes", []):
+                kind, _, path = line.partition(" ")
+                head = path.split("/", 1)[0]
+                area = "~" if path.startswith("~/") else head if head in _AREAS else "other"
+                m = re.search(r" \((\d+) files\)$", path)
+                files, lines = out.get((state, kind, area), (0, 0))
+                out[(state, kind, area)] = (files + (int(m.group(1)) if m else 1), lines + 1)
+    return out
+
+
+def shape_of_change(old: dict, new: dict) -> list:
+    """How a changed button or preset differs, in counts only: safe for a public log."""
+    a, b = _changes_by_area(old), _changes_by_area(new)
+    lines = []
+    for key in sorted(set(a) | set(b)):
+        state, kind, area = key
+        where = "[{}] ".format(state) if state else ""
+        if kind in ("exit", "outcome"):
+            if (key in a) != (key in b):
+                lines.append("{}{} {}: {}".format(where, kind, area or "-", "baseline" if key in a else "now"))
+            continue
+        if a.get(key) != b.get(key):
+            (fa, la), (fb, lb) = a.get(key, (0, 0)), b.get(key, (0, 0))
+            lines.append("{}{} {}: {} files in {} lines, now {} in {}".format(where, kind, area, fa, la, fb, lb))
+    return lines or ["same counts; the lines differ"]
+
+
 def collect(work: Optional[Path] = None, presets: bool = True, progress=None, real: bool = False,
             part: Part = None, plan: Plan = None) -> dict:
     """Press everything, run everything, return the normalised observation.

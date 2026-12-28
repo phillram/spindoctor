@@ -636,7 +636,7 @@ class RevertingSandbox(Sandbox):
         except OSError:
             return []
 
-    def run(self, binary, args, timeout: int = 1800) -> Run:
+    def run(self, binary, args, timeout: int = 3600) -> Run:
         try:
             slot = self._slots.get_nowait()
         except queue.Empty:
