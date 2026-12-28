@@ -482,6 +482,34 @@ def shape_of_change(old: dict, new: dict) -> list:
     return lines or ["no difference found in changes, exit codes or command lines"]
 
 
+def lines_of_change(old: dict, new: dict) -> List[str]:
+    """The lines that set a changed button or preset apart: ``- `` only in the
+    baseline, ``+ `` only now. Names cabinet files: never for a public log."""
+    import json
+
+    def flat(entry: dict) -> List[str]:
+        out = []
+        for (state, kind, area), lines in _changes_by_area(entry).items():
+            tag = "[{}] ".format(state) if state else ""
+            if kind in ("exit", "outcome"):
+                out.append("{}{} {}".format(tag, kind, area))
+            elif kind == "run":
+                out += ["{}run {}".format(tag, line) for line in lines]
+            else:
+                out += [tag + line for line in lines]
+        states = entry.items() if "changes" not in entry and "run" not in entry else [("", entry)]
+        for state, value in states:
+            tag = "[{}] ".format(state) if state else ""
+            for field, item in sorted(value.items()) if isinstance(value, dict) else ():
+                if field not in ("commands", "outcome", "changes", "exit", "run"):
+                    out.append("{}{}: {}".format(tag, field, json.dumps(item, ensure_ascii=False, sort_keys=True)))
+        return out
+
+    a, b = flat(old), flat(new)
+    return (["- " + line for line in sorted(set(a) - set(b))]
+            + ["+ " + line for line in sorted(set(b) - set(a))])
+
+
 def collect(work: Optional[Path] = None, presets: bool = True, progress=None, real: bool = False,
             part: Part = None, plan: Plan = None) -> dict:
     """Press everything, run everything, return the normalised observation.

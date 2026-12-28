@@ -135,6 +135,9 @@ jobs:
           SPINDOCTOR_EXE_DIR: ${{ github.workspace }}\dist
           SPINDOCTOR_CABINET_SHARD: ${{ matrix.part }}/8
           SPINDOCTOR_HARNESS_TIMINGS: ${{ runner.temp }}\timings-part-${{ matrix.part }}.json
+          # A failure's full details (cabinet file names) go only to this file,
+          # which the next steps push to the private results repository.
+          SPINDOCTOR_HARNESS_DETAILS: ${{ runner.temp }}\details-part-${{ matrix.part }}.txt
           # Only on a real-cabinet-check/<name> branch: when it has
           # .github/real-cabinet-only.txt, run just the buttons and presets it
           # names (one per line), to try a fix in minutes. Weekly and by-hand
@@ -143,6 +146,38 @@ jobs:
         # The log is public: the tests name only the commands that differ, and
         # captured output is never shown.
         run: pytest -q tests/test_real_cabinet.py --durations=15 --show-capture=no
+
+      # The details never go into this public log: they are pushed, unprinted,
+      # to the private repo phillram/spindoctor-ci-results (write deploy key).
+      - name: Check out the private results repository
+        if: failure()
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: phillram/spindoctor-ci-results
+          ssh-key: ${{ secrets.CI_RESULTS_KEY }}
+          path: ci-results
+
+      - name: Keep the failure's details privately
+        if: failure()
+        shell: bash
+        env:
+          DETAILS: ${{ runner.temp }}/details-part-${{ matrix.part }}.txt
+          DEST: runs/${{ github.run_id }}-${{ github.run_attempt }}
+          PART: ${{ matrix.part }}
+          GIT_AUTHOR_NAME: phillram
+          GIT_AUTHOR_EMAIL: 14913130+phillram@users.noreply.github.com
+          GIT_COMMITTER_NAME: phillram
+          GIT_COMMITTER_EMAIL: 14913130+phillram@users.noreply.github.com
+        run: |
+          [ -f "$DETAILS" ] || { echo "no details written"; exit 0; }
+          mkdir -p "ci-results/$DEST"
+          { echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "commit: $GITHUB_SHA ($GITHUB_REF_NAME), part $PART/8"; echo; cat "$DETAILS"; } > "ci-results/$DEST/part-$PART.txt"
+          cd ci-results
+          git add "$DEST/part-$PART.txt"
+          git commit -q -m "Run $GITHUB_RUN_ID part $PART/8"
+          for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break; sleep $((i * 5)); done
+          echo "Details: phillram/spindoctor-ci-results, $DEST/part-$PART.txt"
 
       - name: Slowest buttons and presets
         if: always()
@@ -201,7 +236,7 @@ jobs:
           fi
           body="The weekly real-cabinet test ended with **$RESULT**: $RUN_URL
 
-          The log names only the commands that differ; the cabinet's files and output stay out of this public repository.
+          The log names only the commands that differ; the cabinet's files and output stay out of this public repository. The full details are in the private repository phillram/spindoctor-ci-results under runs/$GITHUB_RUN_ID-*.
 
           - Run \`tests/test_real_cabinet.py\` locally against the private cabinet to see the details.
           - A bug: fix it here.

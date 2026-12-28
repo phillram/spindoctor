@@ -94,14 +94,25 @@ def pinned():
 _PUBLIC_LOG = bool(os.environ.get("GITHUB_ACTIONS"))
 
 
+_DETAILS_ENV = "SPINDOCTOR_HARNESS_DETAILS"
+
+
 def _fail(header: str, problems: list, keys: list) -> None:
     """Fail with *problems* in full, or on GitHub with only *keys* (command and
-    button names, all public in this repository's own source)."""
+    button names, all public in this repository's own source).
+
+    With ``SPINDOCTOR_HARNESS_DETAILS=<file>``, *problems* in full are also
+    added to that file; CI pushes it to the private results repository."""
     if not problems:
         return
+    details = os.environ.get(_DETAILS_ENV)
+    if details:
+        with open(details, "a", encoding="utf-8") as f:
+            f.write("{}\n{}\n\n".format(header, "\n".join(problems)))
     if _PUBLIC_LOG:
-        pytest.fail("{}\n{}\n\nThe cabinet's files and output are kept out of this public log; run "
-                    "tests/test_real_cabinet.py locally against the private cabinet to see them."
+        pytest.fail("{}\n{}\n\nThe cabinet's files and output are kept out of this public log: CI pushes "
+                    "the details to the private results repository, or run tests/test_real_cabinet.py "
+                    "locally against the private cabinet to see them."
                     .format(header, "\n".join("  " + k for k in sorted(set(keys)))), pytrace=False)
     pytest.fail("{}\n{}".format(header, "\n".join(problems)), pytrace=False)
 
@@ -184,8 +195,8 @@ def _diff(old: dict, new: dict, label: str, keys: list):
             lines.append("GONE {} {}".format(label, key))
             keys.append(lines[-1])
         elif old[key] != new[key]:
-            lines.append("CHANGED {} {}\n   was: {}\n   now: {}".format(
-                label, key, json.dumps(old[key], ensure_ascii=False), json.dumps(new[key], ensure_ascii=False)))
+            lines.append("CHANGED {} {}\n{}".format(
+                label, key, "\n".join("   " + line for line in baseline.lines_of_change(old[key], new[key]))))
             keys.append("CHANGED {} {}\n{}".format(label, key, "\n".join(
                 "      " + line for line in baseline.shape_of_change(old[key], new[key]))))
     return lines

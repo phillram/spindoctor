@@ -394,3 +394,17 @@ def test_only_the_named_buttons_and_presets_run_when_asked(monkeypatch, tmp_path
     # A file that isn't there (no selection on the branch) means everything.
     monkeypatch.setenv("SPINDOCTOR_CABINET_ONLY", str(tmp_path / "missing.txt"))
     assert restrict(data, None) is data and in_part("doctor", (0, 1))
+
+
+def test_the_private_details_list_only_the_lines_that_differ():
+    from tests.harness.baseline import lines_of_change
+
+    was = {"run": "spindoctor migrate", "exit": 0, "changes": ["added Staging/a.ini", "deleted E/b.zip"]}
+    now = {"run": "spindoctor migrate", "exit": 1, "changes": ["added Staging/A.ini", "deleted E/b.zip"]}
+    assert lines_of_change(was, now) == ["- added Staging/a.ini", "- exit 0", "+ added Staging/A.ini", "+ exit 1"]
+    button = {"apply": {"outcome": "command", "commands": [was]}}
+    other = {"apply": {"outcome": "validation", "validation": "Pick a folder first"}}
+    assert lines_of_change(button, other) == [
+        "- [apply] added Staging/a.ini", "- [apply] deleted E/b.zip", "- [apply] exit 0",
+        "- [apply] outcome command", "- [apply] run spindoctor migrate",
+        "+ [apply] exit ", "+ [apply] outcome validation", '+ [apply] validation: "Pick a folder first"']
