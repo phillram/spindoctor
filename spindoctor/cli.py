@@ -11074,7 +11074,9 @@ def mainmenu_add(system, apply, output_dir):
         SKIP_GENERATE_CONFIG,
         fill_default_theme,
         generate_synthetic_system_ini,
+        add_missing_wheel_click,
         install_bundled_system_assets,
+        lacks_wheel_click,
         write_hyperspin_system_ini,
     )
     config = _checked_cfg()
@@ -11125,6 +11127,16 @@ def mainmenu_add(system, apply, output_dir):
             console.print(f"  [green]✓[/green] HyperSpin settings: {written}")
     elif not hs_ini_path.exists():
         console.print(f"  [yellow]would write[/yellow] HyperSpin settings: {hs_ini_path}")
+    # An INI an older version wrote has no wheel-click setting. Recompiled has
+    # no rebuild, so adding it again is what repairs it.
+    try:
+        if apply:
+            if add_missing_wheel_click(system, Path(hs_dir)) is not None:
+                console.print(f"  [green]✓[/green] wheel click turned on: {hs_ini_path}")
+        elif lacks_wheel_click(system, Path(hs_dir)):
+            console.print(f"  [yellow]would turn on[/yellow] wheel click: {hs_ini_path}")
+    except (OSError, UnicodeError) as e:
+        console.print(f"  [yellow]wheel click setting not changed:[/yellow] {e}")
 
     # ── Default console theme ─────────────────────────────────────────────────
     # HyperSpin falls back to Media/<system>/Themes/default.zip for any game
