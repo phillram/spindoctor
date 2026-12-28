@@ -40,6 +40,7 @@ from .medialink import MirrorSourceIndex, LinkMode, apply_plan, plan_mirror, rem
 from .rocketlauncher import (
     ensure_rl_game_exe,
     generate_synthetic_system_ini,
+    add_missing_wheel_click,
     install_bundled_system_assets,
     write_hyperspin_system_ini,
     write_pclauncher_system_ini,
@@ -730,6 +731,10 @@ def _write_synthetic_wheel(
     hs_dir = Path(config.hyperspin_dir)
     if not output_dir:
         write_hyperspin_system_ini(target_system, hs_dir)
+        try:
+            add_missing_wheel_click(target_system, hs_dir)
+        except (OSError, UnicodeError) as e:
+            summary.media_errors.append(f"wheel click setting: {e}")
     elif not (hs_dir / "Settings" / f"{target_system}.ini").exists():
         write_hyperspin_system_ini(target_system, Path(output_dir))
 

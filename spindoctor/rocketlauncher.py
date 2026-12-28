@@ -900,12 +900,19 @@ def generate_synthetic_system_ini(
 # ``parents_only=false`` prevents the wheel from hiding games that are
 # not flagged as "parent" ROMs in the database (most synthetic-wheel
 # entries are not tagged that way).
+#
+# ``[sounds]`` holds the values HyperHQ gives every wheel.  ``Wheel Click.mp3``
+# alone isn't enough: ``wheel_click`` is the setting that turns it on.
 _HYPERSPIN_SYSTEM_INI_TEMPLATE = (
     "[exe info]\n"
     "hyperlaunch=true\n"
     "\n"
     "[filters]\n"
     "parents_only=false\n"
+    "\n"
+    "[sounds]\n"
+    "game_sounds=false\n"
+    "wheel_click=true\n"
 )
 
 
@@ -931,6 +938,54 @@ def write_hyperspin_system_ini(
     settings_dir.mkdir(parents=True, exist_ok=True)
     ini_path.write_text(_HYPERSPIN_SYSTEM_INI_TEMPLATE, encoding="utf-8")
     return ini_path
+
+
+def lacks_wheel_click(system_name: str, hyperspin_dir: Path) -> bool:
+    """Whether *system_name* is one of SpinDoctor's own wheels and its HyperSpin
+    settings INI exists without a ``wheel_click`` setting."""
+    ini_path = hyperspin_dir / "Settings" / f"{system_name}.ini"
+    return (system_name in _NAVIGATE_SOUND_ASSETS and ini_path.is_file()
+            and _with_wheel_click(read_editable_text(ini_path)) is not None)
+
+
+def add_missing_wheel_click(system_name: str, hyperspin_dir: Path) -> Optional[Path]:
+    """Turn the wheel click on in an INI an older SpinDoctor wrote without it.
+
+    Only for SpinDoctor's own wheels, and only when ``[sounds]`` has no
+    ``wheel_click`` at all: a value that is there, on or off, is the user's.
+    Nothing else in the file changes.  Returns the path changed, or ``None``.
+    Raises ``OSError`` or ``UnicodeError`` when the file can't be read or written.
+    """
+    if not lacks_wheel_click(system_name, hyperspin_dir):
+        return None
+    ini_path = hyperspin_dir / "Settings" / f"{system_name}.ini"
+    write_windows_text(ini_path, _with_wheel_click(read_editable_text(ini_path)))
+    return ini_path
+
+
+def _with_wheel_click(text: str) -> Optional[str]:
+    """*text* with ``wheel_click=true`` in ``[sounds]``; None if it has the key."""
+    lines = text.splitlines(keepends=True)
+    eol = "\n" if "\n" in text and "\r\n" not in text else "\r\n"
+    header: Optional[int] = None
+    in_sounds = False
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith("[") and "]" in stripped:
+            in_sounds = stripped[1:stripped.index("]")].strip().lower() == "sounds"
+            if in_sounds and header is None:
+                header = i
+        elif in_sounds and stripped.partition("=")[0].strip().lower() == "wheel_click":
+            return None
+    if lines and not lines[-1].endswith(("\n", "\r")):
+        lines[-1] += eol
+    if header is not None:
+        lines.insert(header + 1, f"wheel_click=true{eol}")
+    else:
+        if lines and lines[-1].strip():
+            lines.append(eol)
+        lines.append(f"[sounds]{eol}game_sounds=false{eol}wheel_click=true{eol}")
+    return "".join(lines)
 
 
 # ─── Bundled synthetic-wheel media assets ────────────────────────────────────

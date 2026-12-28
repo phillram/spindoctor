@@ -17,6 +17,11 @@ and `Wheel Click.mp3` inside the system's `Sound`. Missing HyperSpin
 `Settings/<System>.ini` is also created where supported.
 Existing custom assets are preserved, not replaced.
 
+The click also needs `wheel_click=true` under `[sounds]` in that INI. Versions up
+to 3.12.0 left it out. A rebuild (for Recompiled,
+`mainmenu add Recompiled --apply`) now adds it when it is missing. To keep a wheel
+silent, set `wheel_click=false`; that is left alone.
+
 ## Mirrored game media
 
 Wheel builders mirror from the original system; fetch missing artwork there,
