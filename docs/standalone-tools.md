@@ -34,7 +34,7 @@ LEDBlinky profile to the wheel, as the main CLI commands do: LEDBlinky looks a
 game up under the wheel it was started from
 ([LEDBlinky troubleshooting](troubleshooting.md#ledblinky)).
 
-Windows v3 ships no separate helper EXEs. Either standalone EXE embeds them:
+Current Windows releases ship no separate helper EXEs. Either standalone EXE embeds them:
 
 ```text
 spindoctor-cli.exe --run-tool spindoctor-fav rebuild --apply

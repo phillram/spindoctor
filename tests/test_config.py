@@ -111,6 +111,18 @@ def test_from_dict_filters_unknown_keys():
     assert not hasattr(cfg, "_unknown_key")
 
 
+def test_from_dict_accepts_retired_gui_system_selection():
+    cfg = Config.from_dict({
+        "gui_last_systems": {"Games": "NES"},
+        "gui_last_active_page": "Games",
+        "system_overrides": {"NES": {"rom_path": "/games/nes"}},
+    })
+    saved = cfg.to_dict()
+    assert "gui_last_systems" not in saved
+    assert saved["gui_last_active_page"] == "Games"
+    assert saved["system_overrides"] == {"NES": {"rom_path": "/games/nes"}}
+
+
 def test_to_dict_round_trip():
     cfg = Config(roms_dir="/r", hyperspin_dir="/h", match_threshold=0.42)
     rebuilt = Config.from_dict(cfg.to_dict())

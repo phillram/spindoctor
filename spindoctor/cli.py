@@ -528,7 +528,7 @@ def config_set(key: str, value: str):
             )
             sys.exit(1)
     if isinstance(current, dict):
-        # Mappings (system_overrides, gui_last_systems, …) have their own
+        # Mappings (system_overrides, game_overrides, …) have their own
         # commands; a plain string here would replace the whole mapping.
         err_console.print(
             f"[red]{key} is a mapping and can't be set with config set.[/red] "

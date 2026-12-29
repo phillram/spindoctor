@@ -3,8 +3,8 @@
 build/ has no __init__.py (it's a standalone build script, not part of the
 installed package), so the module is loaded directly from its file path.
 
-The ~129 MB `spindoctor/assets/archive/` directory (deprecated originals)
-must never be bundled. Both default targets are independent one-file EXEs.
+Reference subdirectories must never be bundled. Both default targets are
+independent one-file EXEs.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ def bw(tmp_path, monkeypatch):
     (assets / "navigate_sound.mp3").write_bytes(b"shared")
     (assets / "theme_blank.zip").write_bytes(b"shared")
 
-    # The deprecated-originals folder that must never be bundled by any EXE,
+    # A reference folder that must never be bundled by any EXE,
     # on either build path. A directory whose name matches no media pattern
     # must still be skipped: it once leaked into the Win10 build.
     archive = assets / "archive"

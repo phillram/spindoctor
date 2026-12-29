@@ -10,10 +10,8 @@ from __future__ import annotations
 import codecs
 import html
 import io
-import os
 import re
 import shutil
-import tempfile
 import warnings
 import xml.etree.ElementTree as ET
 from bisect import bisect_right
@@ -26,8 +24,7 @@ from xml.sax.saxutils import escape as _xml_escape
 from ._compat import et_indent
 from ._text import read_windows_text_with_encoding
 from ._utils import (
-    ATOMIC_TMP_PREFIX, atomic_write_bytes as _atomic_write_bytes, export_safe_stem,
-    resolve_atomic_tmp_dir, unique_path,
+    atomic_write_bytes as _atomic_write_bytes, export_safe_stem, unique_path,
 )
 
 # lxml is imported lazily so PyInstaller can exclude it from the lightweight
@@ -59,26 +56,6 @@ _FIELD_ORDER = (
 )
 
 _LXML_WARNED = False
-
-
-def _atomic_write_via_tree(target: Path, tree_write_fn,
-                           tmp_dir: Optional[Path] = None) -> None:
-    """Call *tree_write_fn(file_obj)* into a temp file, then rename atomically.
-
-    *tmp_dir* has the same semantics as in :func:`_atomic_write_bytes`.
-    """
-    write_dir = resolve_atomic_tmp_dir(target, tmp_dir)
-    fd, tmp = tempfile.mkstemp(dir=write_dir, prefix=ATOMIC_TMP_PREFIX, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "wb") as f:
-            tree_write_fn(f)
-        os.replace(tmp, target)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
 
 
 def _warn_no_lxml_once() -> None:

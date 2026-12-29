@@ -263,12 +263,6 @@ class Config:
     # The last page by name ("" = use gui_last_active_tab, which counts pages
     # in the order before the Test games page, as older versions read it).
     gui_last_active_page: str = ""
-    # Last-selected system per tab, keyed by tab label. Saved when the
-    # user changes a combobox; restored on the next launch so cabinet
-    # owners who live in a few systems don't re-pick every session.
-    # Apply checkboxes are deliberately NOT persisted — they control
-    # destructive ops and must always be re-armed by the user.
-    gui_last_systems: dict[str, str] = field(default_factory=dict)
     # User-chosen ScreenScraper region preferences for the Curate tab.
     # Restored on next launch; empty list falls back to top-level
     # region_preferences. Action mode (archive/delete) is NOT persisted.

@@ -2,7 +2,7 @@
 
 A handful of stdlib niceties we rely on (``ET.indent``, ``ast.unparse``)
 landed in 3.9. The Windows binaries are still built against 3.8.10 — see
-the note in setup.py — so these shims keep the same call sites working
+the note in pyproject.toml — so these shims keep the same call sites working
 on both versions without scattering try/excepts through the codebase.
 """
 from __future__ import annotations

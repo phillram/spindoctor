@@ -9,9 +9,9 @@ command-specific; do not delete manifests to silence errors.
 
 | Symptom | Check / action |
 |---|---|
-| EXE flashes and closes | v3 `spindoctor.exe` is GUI; run `spindoctor-cli.exe` in a terminal. Old releases used different names. |
+| EXE flashes and closes | `spindoctor.exe` is GUI; run `spindoctor-cli.exe` in a terminal. Old releases used different names. |
 | Command not found | Activate your Python environment, check Scripts/PATH, or use `python -m spindoctor.cli`. |
-| GUI says worker/binary missing | Replace an old/mixed install with the current self-contained EXE. No helper EXEs are required in v3. |
+| GUI says worker/binary missing | Replace an old/mixed install with the current self-contained EXE. No helper EXEs are required. |
 | Win7 API/entry-point error | Use Win7 download and SP1, not the modern bootloader. |
 | SmartScreen/quarantine | Verify release origin and checksum. Do not disable protection globally. |
 | TLS/SSL failure | Check clock, trusted certificates, proxy and current compatible release. Do not bypass certificate verification. |
