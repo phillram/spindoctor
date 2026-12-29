@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **`doctor` and the LEDBlinky commands are faster on a big cabinet.** MAME's game lists are read about ten times faster, as only the parts SpinDoctor uses (each game's name, description and controls) are parsed, and `doctor` reads each wheel's games once instead of once per check. On a copy of a real cabinet, `doctor` went from 104 to 63 seconds and `ledblinky generate` and `ledblinky audit` from about 40 to 6, with the same results.
 - **`audit --detailed` and `inspect` show each game as aligned lines instead of drawn tables, and a whole-cabinet detailed audit is about six times faster.** Each game has a line with its name and wheel, one with its database details, one with its size on disk and how much media it has, then a line for the ROM and one for each media type: ✓ with the size, picture size or length, file type, date and path, or ✗ missing with where the file should go (and when only a SpinDoctor placeholder is there). Drawing two tables for each of tens of thousands of games took most of the time: on a copy of a real cabinet, `audit --all --detailed` went from about 11 minutes to under 2. Lines are no longer wrapped, so paths stay on one line and line up under each other.
 
 ## [4.0.0] - 2026-12-28

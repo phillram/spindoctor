@@ -254,6 +254,25 @@ def listxml_cache_path(mame_executable: str) -> Path:
     return LISTXML_CACHE_DIR / f"{stem}-{digest}.xml"
 
 
+# What parse_listxml reads of a -listxml: each machine's start and end tags,
+# its description and its input with the controls. Picked out before parsing,
+# the rest (ROMs, chips, DIP switches, slots...: most of the file) costs
+# nothing to build. A "<" can't appear unescaped in text or attributes.
+_LISTXML_READ = re.compile(
+    rb"<(?:machine|game)\b[^>]*>|</(?:machine|game)>|<description>[^<]*</description>"
+    rb"|<input\b[^>]*/>|<input\b[^>]*>.*?</input>",
+    re.S,
+)
+_XML_DECLARATION = re.compile(rb"\s*<\?xml[^>]*\?>")
+
+
+def _listxml_read_parts(xml_bytes: bytes) -> bytes:
+    """*xml_bytes* with only what parse_listxml reads, in one ``<mame>``."""
+    head = _XML_DECLARATION.match(xml_bytes)
+    return ((head.group(0) if head else b"") + b"<mame>"
+            + b"".join(_LISTXML_READ.findall(xml_bytes)) + b"</mame>")
+
+
 def parse_listxml(
     xml_bytes: bytes,
     *,
@@ -269,7 +288,10 @@ def parse_listxml(
     if not xml_bytes:
         return {}
     try:
-        root = ET.fromstring(xml_bytes)
+        try:
+            root = ET.fromstring(_listxml_read_parts(xml_bytes))
+        except ET.ParseError:
+            root = ET.fromstring(xml_bytes)  # as written, so the error is the file's own
     except ET.ParseError as exc:
         if warnings is not None:
             warnings.append(

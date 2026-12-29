@@ -472,6 +472,15 @@ class RevertingSandbox(Sandbox):
         self.slot_seconds.append(time.monotonic() - started)
         return slot
 
+    def _relocated_rels(self) -> Optional[List[str]]:
+        """The template's files that hold cabinet paths (relative, "/"), as
+        materialize listed them; None without a list (then every file is checked)."""
+        if not hasattr(self, "_relocated_cache"):
+            listing = _relocated_list(self.template_root)
+            self._relocated_cache = ([r.strip() for r in listing.read_text(encoding="utf-8").splitlines() if r.strip()]
+                                     if listing.is_file() else None)
+        return self._relocated_cache
+
     def _make_slot_at(self) -> dict:
         with self._lock:
             self._made += 1
@@ -482,11 +491,8 @@ class RevertingSandbox(Sandbox):
         copy_tree(self.template_root, root)
         shutil.copytree(self.template_home, home, ignore=shutil.ignore_patterns(self.template_root.name),
                         copy_function=_copy_or_link)
-        listing = _relocated_list(self.template_root)
-        if listing.is_file():
-            paths = [root / r for r in listing.read_text(encoding="utf-8").splitlines() if r.strip()]
-        else:
-            paths = list(root.rglob("*"))
+        rels = self._relocated_rels()
+        paths = [root / r for r in rels] if rels is not None else list(root.rglob("*"))
         edrive = None
         if self.template_e is not None:
             edrive = self.e_base / "slot{:02d}".format(n) / "E"
@@ -637,6 +643,17 @@ class RevertingSandbox(Sandbox):
             self._set_aside(slot, area, live)
         live.parent.mkdir(parents=True, exist_ok=True)
         copy_tree(self._template(area) / rel, live, symlinks=True)  # migrate moves ~200,000 files
+        rels = self._relocated_rels() if area == "root" else None
+        if rels is not None:
+            # Only the files the copy's own paths were written into, as when it was made
+            # (the rest can't hold them): reading every text file back took about a minute.
+            inside = rel.rstrip("/") + "/"
+            for r in rels:
+                if r.startswith(inside):
+                    path = slot[area] / r
+                    if path.is_file():
+                        self._relocate_one(path, slot)
+            return
         for folder, _dirs, files in os.walk(live):
             for name in files:
                 if os.path.splitext(name)[1].lower() in TEXT_EXT:
