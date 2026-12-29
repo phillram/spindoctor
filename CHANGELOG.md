@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Choose which intro video HyperSpin plays.** The swap only picked at random. Select a video on the Intro Video page and click **Use selected**, or run `introvideo swap "<FILENAME>"`. **Swap now**, `introvideo swap` with no name and the login auto-run still pick at random, so disable auto-run to keep your choice past the next login.
+
 ### Changed
 
 - **`doctor` and the LEDBlinky commands are faster on a big cabinet.** MAME's game lists are read about ten times faster, as only the parts SpinDoctor uses (each game's name, description and controls) are parsed, and `doctor` reads each wheel's games once instead of once per check. On a copy of a real cabinet, `doctor` went from 104 to 63 seconds and `ledblinky generate` and `ledblinky audit` from about 40 to 6, with the same results.

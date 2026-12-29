@@ -3625,11 +3625,12 @@ def introvideo_restore(filenames, apply_changes):
 
 
 @introvideo_group.command("swap")
+@click.argument("filename", required=False)
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Copy the picked video over intro_video_target. Without "
                    "this flag, only a preview pick is printed.")
-def introvideo_swap(apply_changes):
-    """Pick a random enabled video HyperSpin can play and copy it over intro_video_target.
+def introvideo_swap(filename, apply_changes):
+    """Copy a random enabled video HyperSpin can play, or the one you name, over intro_video_target.
 
     \b
     A live scan + a fresh random pick every run — the same thing the
@@ -3637,14 +3638,25 @@ def introvideo_swap(apply_changes):
     for testing the swap by hand without waiting for a reboot. Videos
     HyperSpin can't play (anything but an MP4 with H.264 video and AAC
     sound, or an FLV, told by the file's bytes) are skipped and named.
+
+    \b
+    Give the FILENAME of an enabled video ('introvideo list' shows them) to
+    use that one instead of a random pick. It stays until the next swap, so
+    with the logon task installed the next logon replaces it; run
+    'introvideo uninstall-autorun --apply' to keep it.
+
+    \b
+    Examples:
+      spindoctor introvideo swap --apply
+      spindoctor introvideo swap "Capcom Intro.mp4" --apply
     """
     from .introvideo import IntroVideoError, swap_video
 
     config = _cfg()
     try:
-        result = swap_video(config, apply=apply_changes)
+        result = swap_video(config, filename, apply=apply_changes)
     except IntroVideoError as exc:
-        err_console.print(f"[red]{exc}[/red]")
+        err_console.print(f"[red]{escape(str(exc))}[/red]")
         sys.exit(1)
 
     for name, problem in result.skipped:
@@ -3659,7 +3671,7 @@ def introvideo_swap(apply_changes):
         return
 
     verb = "Would copy" if not apply_changes else "[green]✓[/green] Copied"
-    console.print(f"{verb} [cyan]{result.picked}[/cyan] → {result.target}")
+    console.print(f"{verb} [cyan]{escape(result.picked)}[/cyan] → {escape(str(result.target))}")
     if not apply_changes:
         console.print("[dim]Re-run with --apply to commit.[/dim]")
 

@@ -1129,6 +1129,8 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "introvideo restore <FILENAME> --apply",
     "introvideo swap",
     "introvideo swap --apply",
+    "introvideo swap <FILENAME>",
+    "introvideo swap <FILENAME> --apply",
     "introvideo convert",
     "introvideo convert --apply",
     "introvideo install-autorun",
@@ -15673,7 +15675,7 @@ class _SpinDoctorGUI:
         frame = self.ttk.Frame(parent, padding=12)
         self._help_text(
             frame,
-            text="The pool folder on Setup contains enabled intro videos. Add copies videos in; Remove moves them to Disabled; Restore enables them again. Use Ctrl/Shift to select several. Swap now replaces the intro target with a random enabled video.",
+            text="The pool folder on Setup contains enabled intro videos. Add copies videos in; Remove moves them to Disabled; Restore enables them again. Use Ctrl/Shift to select several. Use selected makes the video selected in the list the intro; Swap now picks a random enabled one. Auto-run picks a random one too, so disable it to keep the video you chose.",
         ).pack(fill="x", pady=(0, 10))
 
         cfg = load_config()
@@ -15732,6 +15734,10 @@ class _SpinDoctorGUI:
         self.ttk.Button(
             btn_row, text="Restore selected",
             command=self._introvideo_restore,
+        ).pack(side="left", padx=(6, 0))
+        self.ttk.Button(
+            btn_row, text="Use selected",
+            command=self._introvideo_use_selected,
         ).pack(side="left", padx=(6, 0))
         self.ttk.Button(
             btn_row, text="Swap now",
@@ -16012,6 +16018,25 @@ class _SpinDoctorGUI:
             "spindoctor", args,
             on_complete=lambda _rc: self._refresh_introvideo_list(),
         )
+
+    def _introvideo_use_selected(self) -> None:
+        """Copy the one selected video over the target file, instead of
+        the random pick "Swap now" makes."""
+        tree = getattr(self, "_introvideo_tree", None)
+        if tree is None:
+            return
+        videos = getattr(self, "_introvideo_videos", {})
+        picked = [videos[iid] for iid in tree.selection() if iid in videos]
+        if len(picked) != 1:
+            self._flash_validation("Pick one video in the list first.")
+            return
+        if not picked[0].enabled:
+            self._flash_validation("That video is disabled. Click Restore selected first.")
+            return
+        args = ["introvideo", "swap", picked[0].filename]
+        if self._global_apply_var.get():
+            args.append("--apply")
+        self._run_cli("spindoctor", args)
 
     def _introvideo_swap(self) -> None:
         """Manually trigger one swap right now — pick a random enabled

@@ -314,7 +314,7 @@ Options: `--help`.
 - `introvideo list`: List every intro video — enabled (in rotation) or disabled — and whether HyperSpin can play it. Options: `--help`.
 - `introvideo remove FILENAMES`: Take one or more videos out of rotation (moved to Disabled\, never deleted). Options: `--apply`, `--help`.
 - `introvideo restore FILENAMES`: Put one or more disabled videos back into rotation. Options: `--apply`, `--help`.
-- `introvideo swap`: Pick a random enabled video HyperSpin can play and copy it over intro_video_target. Options: `--apply`, `--help`.
+- `introvideo swap FILENAME`: Copy a random enabled video HyperSpin can play, or the one you name, over intro_video_target. Options: `--apply`, `--help`.
 - `introvideo uninstall-autorun`: Remove the Windows logon task registered by 'install-autorun'. Options: `--apply`, `--help`.
 
 ## `launchbox-db`
