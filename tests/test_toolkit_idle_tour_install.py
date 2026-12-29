@@ -493,6 +493,7 @@ def test_settings_are_found_beside_the_bat_the_startup_script_starts(cabinet, tm
 def test_settings_command_shows_the_installed_settings(cabinet):
     missing = _run("toolkit", "idle-tour-settings")
     assert missing.exit_code == 1 and "Install the tour first" in missing.output
+    assert "install-tools --tool idle-tour --apply" in " ".join(missing.output.split())
     assert _run("install-tools", "--tool", "idle-tour", "--apply").exit_code == 0
     result = _run("toolkit", "idle-tour-settings")
     assert result.exit_code == 0, result.output
