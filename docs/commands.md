@@ -619,7 +619,7 @@ Options: `--help`.
 - `toolkit hyperspin-4gb`: Let HyperSpin use 4 GB of memory instead of 2 GB. Options: `--exe`, `--off`, `--apply`, `--help`.
 - `toolkit hyperspin-watchdog`: Restart HyperSpin at a quiet moment before its memory runs out. Options: `--settings`, `--self-test`, `--help`.
 - `toolkit idle-tour`: Make HyperSpin's idle mode visit random consoles. Options: `--settings`, `--self-test`, `--help`.
-- `toolkit idle-tour-settings`: Show or change the idle tour's settings. Options: `--settings`, `--enabled/--disabled`, `--games-per-console`, `--console-minutes`, `--consoles-on-main-menu`, `--main-menu-minutes`, `--tour-max-minutes`, `--no-video-seconds`, `--skip-repeat-videos/--play-repeat-videos`, `--repeat-seconds`, `--return-spin-min`, `--return-spin-max`, `--return-spin-ms`, `--skip`, `--help`.
+- `toolkit idle-tour-settings`: Show or change the idle tour's settings. Options: `--settings`, `--enabled/--disabled`, `--games-per-console`, `--console-minutes`, `--consoles-on-main-menu`, `--main-menu-minutes`, `--tour-max-minutes`, `--no-video-seconds`, `--skip-repeat-videos/--play-repeat-videos`, `--repeat-seconds`, `--return-spin-min`, `--return-spin-max`, `--return-spin-ms`, `--stall-minutes`, `--skip`, `--help`.
 - `toolkit reset-button-lights`: Stop Ultimarc PAC-LED64 boards flashing on their own. Options: `--dll`, `--no-note`, `--help`.
 - `toolkit restart`: Close HyperSpin, then restart Windows, after a countdown. Options: `--seconds`, `--help`.
 - `toolkit restart-button-lights`: Restart LEDBlinky, for buttons frozen on one color. Options: `--no-note`, `--help`.

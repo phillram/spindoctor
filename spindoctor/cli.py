@@ -1475,93 +1475,62 @@ def _write_tools_audit_csv(result, path: Path) -> None:
 
 # ─── detailed file display helpers ───────────────────────────────────────────
 
-def _print_game_detail(report, *, verbose_path: bool = True) -> None:
-    """Print a rich per-game file-detail panel to the console."""
-    # ── DB info header ────────────────────────────────────────────────────────
-    db_lines: list[str] = []
-    if report.db_description:
-        db_lines.append(f"[bold]{report.db_description}[/bold]")
-    meta_parts = []
-    if report.db_year:
-        meta_parts.append(f"Year [cyan]{report.db_year}[/cyan]")
-    if report.db_manufacturer:
-        meta_parts.append(f"Publisher [cyan]{report.db_manufacturer}[/cyan]")
-    if report.db_genre:
-        meta_parts.append(f"Genre [cyan]{report.db_genre}[/cyan]")
-    if report.db_rating:
-        meta_parts.append(f"Rating [cyan]{report.db_rating}[/cyan]")
-    if meta_parts:
-        db_lines.append("  ·  ".join(meta_parts))
-    db_lines.append(
-        f"Total on-disk: [green]{report.total_size_human}[/green]  ·  "
-        f"Media present: [green]{len(report.present_media())}[/green]/"
-        f"{len(report.media)}  ·  "
-        f"Missing: [red]{len(report.missing_media())}[/red]"
-    )
+_DETAIL_TYPE_WIDTH = max(12, max(len(t) for t in MEDIA_TYPES) + 2)
 
-    header = "\n".join(db_lines) if db_lines else "(no DB entry)"
-    console.print(Panel(header, title=f"[bold cyan]{report.game_name}[/bold cyan]  "
-                                      f"[dim]{report.system_name}[/dim]",
-                        border_style="blue", padding=(0, 1)))
 
-    # ── ROM file ──────────────────────────────────────────────────────────────
-    rom = report.rom
-    rom_tbl = Table(box=box.SIMPLE, show_header=True, padding=(0, 1))
-    rom_tbl.add_column("", width=3)
-    rom_tbl.add_column("File", style="cyan")
-    rom_tbl.add_column("Size", justify="right")
-    rom_tbl.add_column("Ext", style="dim")
-    rom_tbl.add_column("Modified", style="dim")
-    rom_tbl.add_column("Path", style="dim", no_wrap=False)
+def _detail_line(out, label: str, detail, verbose_path: bool, *, missing_note: str = "") -> None:
+    """One aligned file line: label, ✓/✗, size, dimensions/length, type, date, path."""
+    from rich.text import Text
 
-    if rom and rom.exists:
-        path_str = str(rom.path) if verbose_path else rom.path.name
-        rom_tbl.add_row("[green]✓[/green]", rom.path.name, rom.size_human,
-                        rom.extension, rom.modified_str, path_str)
+    line = Text("  ")
+    line.append(label.ljust(_DETAIL_TYPE_WIDTH), "cyan")
+    if detail is not None and detail.exists:
+        line.append("✓  ", "green")
+        line.append(f"{detail.size_human:>10}  {detail.detail_str:<16} ")
+        line.append(f"{detail.extension:<6}  {detail.modified_str:<16}  ", "dim")
+        line.append(str(detail.path) if verbose_path else detail.path.name, "dim")
     else:
-        expected = str(rom.path) if rom else "—"
-        rom_tbl.add_row("[red]✗[/red]", "[dim]not found[/dim]", "—", "—", "—",
-                        f"[dim]{expected}[/dim]")
+        line.append("✗  ", "red")
+        line.append("missing".ljust(55), "red")  # the width of the size..date columns
+        expected = str(detail.path) if detail is not None else "—"
+        if detail is not None and not verbose_path:
+            expected = detail.path.name
+        line.append(expected + missing_note, "dim")
+    out.append(line)
 
-    console.print("[bold]ROM[/bold]")
-    console.print(rom_tbl)
 
-    # ── media files ───────────────────────────────────────────────────────────
-    media_tbl = Table(box=box.SIMPLE, show_header=True, padding=(0, 1))
-    media_tbl.add_column("Type", style="cyan", width=12)
-    media_tbl.add_column("", width=3)
-    media_tbl.add_column("Size", justify="right", width=10)
-    media_tbl.add_column("Dim / Length", width=16)
-    media_tbl.add_column("Ext", style="dim", width=6)
-    media_tbl.add_column("Modified", style="dim", width=17)
-    media_tbl.add_column("Path", style="dim", no_wrap=False)
+def _print_game_detail(report, *, verbose_path: bool = True) -> None:
+    """Print one game's files as aligned lines: what's there, what's missing.
 
+    Plain lines instead of drawn tables: a detailed audit prints tens of
+    thousands of games, and laying out two tables each took most of its time."""
+    from rich.text import Text
+
+    lines: list = []
+    head = Text()
+    head.append(report.game_name, "bold cyan")
+    head.append(f"  {report.system_name}", "dim")
+    lines.append(head)
+    about = [p for p in (
+        report.db_description,
+        f"Year {report.db_year}" if report.db_year else "",
+        f"Publisher {report.db_manufacturer}" if report.db_manufacturer else "",
+        f"Genre {report.db_genre}" if report.db_genre else "",
+        f"Rating {report.db_rating}" if report.db_rating else "",
+    ) if p]
+    lines.append(Text("  " + (" · ".join(about) if about else "(no database entry)")))
+    totals = Text("  On disk ")
+    totals.append(report.total_size_human, "green")
+    totals.append(f" · Media {len(report.present_media())}/{len(report.media)} · Missing ")
+    totals.append(str(len(report.missing_media())), "red" if report.missing_media() else "green")
+    lines.append(totals)
+
+    _detail_line(lines, "ROM", report.rom if report.rom else None, verbose_path)
     for mt in MEDIA_TYPES:
         detail = report.media.get(mt)
-        if detail and detail.exists:
-            path_str = str(detail.path) if verbose_path else detail.path.name
-            media_tbl.add_row(
-                mt,
-                "[green]✓[/green]",
-                detail.size_human,
-                detail.detail_str,
-                detail.extension,
-                detail.modified_str,
-                path_str,
-            )
-        else:
-            expected = str(detail.path) if detail else "—"
-            if detail and detail.placeholder:
-                expected += "  (only a SpinDoctor placeholder)"
-            media_tbl.add_row(
-                mt,
-                "[red]✗[/red]",
-                "—", "—", "—", "—",
-                f"[dim]{expected}[/dim]",
-            )
-
-    console.print("[bold]MEDIA[/bold]")
-    console.print(media_tbl)
+        note = "  (only a SpinDoctor placeholder)" if detail is not None and detail.placeholder else ""
+        _detail_line(lines, mt, detail, verbose_path, missing_note=note)
+    console.print(Text("\n").join(lines), soft_wrap=True)
 
 
 def _print_detailed_section(
@@ -5790,7 +5759,6 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
       • shut-down-cabinet       → spindoctor toolkit shutdown
       • restart-cabinet         → spindoctor toolkit restart
       • exit-to-windows         → spindoctor toolkit exit-to-windows
-      • reset-button-lights     → spindoctor toolkit reset-button-lights
       • restart-button-lights   → spindoctor toolkit restart-button-lights
       • set-windows-resolution  → spindoctor toolkit set-resolution
       • idle-tour               → spindoctor toolkit idle-tour (starts with HyperSpin)
@@ -5914,7 +5882,7 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
         console.print(
             f"Would write {len(bats)} helper(s) to [cyan]{out}[/cyan]: " + ", ".join(bats)
         )
-        for _stale_stem in th.LEGACY_NAMES:
+        for _stale_stem in th.replaced_by(h.name for h in picked):
             for _suffix in (".bat", ".ini"):
                 if (out / f"{_stale_stem}{_suffix}").is_file():
                     console.print(f"[yellow]would remove[/yellow] stale {_stale_stem}{_suffix}")
@@ -5940,7 +5908,7 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
     # without this cleanup the old bat stays on disk and appears as a
     # confusing duplicate in the HyperSpin Tools menu.  Current helpers that
     # weren't picked this time are left alone.
-    for _stale_stem in th.LEGACY_NAMES:
+    for _stale_stem in th.replaced_by(h.name for h in picked):
         for _suffix in (".bat", ".ini"):
             _stale_path = out / f"{_stale_stem}{_suffix}"
             if _stale_path.is_file():
@@ -6007,7 +5975,7 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
     # "Refresh Both" was renamed to "Refresh All" in v2.4.27; purge the old
     # entry so it doesn't remain visible in the HyperSpin wheel.
     removed_db: list[str] = []
-    for _stale_stem in th.LEGACY_NAMES:
+    for _stale_stem in th.replaced_by(h.name for h in picked):
         if _stale_stem in db.games():
             db.remove_game(_stale_stem)
             removed_db.append(_stale_stem)
@@ -6024,7 +5992,10 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
 
     # Wheel art for the entries, from SpinDoctor's bundled logos; art that's
     # already there (the wheel's own) is kept.
-    from .rocketlauncher import install_toolkit_wheel_art
+    from .rocketlauncher import install_toolkit_wheel_art, remove_toolkit_wheel_art
+    for h in th.merged_into(h.name for h in picked):
+        if h.name in removed_db:
+            remove_toolkit_wheel_art(Path(config.hyperspin_dir), add_to_system, h, apply=True)
     art = [install_toolkit_wheel_art(Path(config.hyperspin_dir), add_to_system, h) for h in picked]
     new_art = [p for p, status in art if status == "installed"]
     kept_art = [p for p, status in art if status == "skipped"]
@@ -6152,7 +6123,8 @@ def uninstall_tools(tools, add_to_system, apply_changes):
     picked = _picked_helpers(tools, required=False)
     # Stems to remove, in a stable order: the picked helpers, or every name
     # install-tools has ever written.
-    stems = ([h.name for h in picked] if picked
+    stems = ([h.name for h in picked]
+             + [h.name for h in th.merged_into(h.name for h in picked)] if picked
              else [h.name for h in th.HELPERS] + list(th.LEGACY_NAMES))
     config = _cfg()
     verb = "removed" if apply_changes else "would remove"
@@ -6266,7 +6238,8 @@ def uninstall_tools(tools, add_to_system, apply_changes):
                 from .rocketlauncher import remove_toolkit_wheel_art
                 art = [remove_toolkit_wheel_art(Path(config.hyperspin_dir), add_to_system, h,
                                                 apply=apply_changes)
-                       for h in (th.find(s) for s in present_entries) if h is not None]
+                       for h in (*th.HELPERS, *th.merged_into(th.MERGED.values()))
+                       if h.name in present_entries]
                 art = [p for p in art if p is not None]
                 if art:
                     console.print(
@@ -6588,6 +6561,8 @@ def toolkit_idle_tour(settings_path, self_test):
     it began, or right after an idle spin lands, never presses Exit on the
     main menu (that opens HyperSpin's exit menu), and does nothing while a
     game runs, while HyperSpin isn't in front, or once someone uses a control.
+    If nothing has moved for 6 minutes (StallMinutes) and the video is over,
+    it presses Down once, so it can't stand still on one item for good.
     A pause with nobody touching a control keeps the console's count and its
     played videos. When HyperSpin reads a joystick itself ([P1 Joystick]
     Enabled=true), which Windows doesn't see, it changes wheels only right
@@ -6793,12 +6768,16 @@ def _idle_tour_repeat_seconds(ctx, param, value):
 @click.option("--return-spin-ms", type=click.IntRange(0, 60_000), default=None,
               help="Back on the main menu: milliseconds every step must fit in, from the main "
                    "menu coming back (no new press in the last 800).")
+@click.option("--stall-minutes", type=click.FloatRange(0, 1440), default=None,
+              help="Safety net: minutes with nothing moving before it presses Down once, so the "
+                   "tour can't stand still on one item (0 = off).")
 @click.option("--skip", default=None,
               help='Main-menu consoles it never opens, separated by | ("" for none).')
 def toolkit_idle_tour_settings(settings_path, enabled, games_per_console, console_minutes,
                                consoles_on_main_menu, main_menu_minutes, tour_max_minutes,
                                no_video_seconds, skip_repeat_videos, repeat_seconds,
-                               return_spin_min, return_spin_max, return_spin_ms, skip):
+                               return_spin_min, return_spin_max, return_spin_ms,
+                               stall_minutes, skip):
     """Show or change the idle tour's settings.
 
     \b
@@ -6830,6 +6809,7 @@ def toolkit_idle_tour_settings(settings_path, enabled, games_per_console, consol
         ("no_video_seconds", no_video_seconds), ("skip_repeat_videos", skip_repeat_videos),
         ("repeat_seconds", repeat_seconds), ("return_spin_min", return_spin_min),
         ("return_spin_max", return_spin_max), ("return_spin_ms", return_spin_ms),
+        ("stall_minutes", stall_minutes),
         ("skip", skip)) if value is not None}
     console.print(f"Idle tour settings: [cyan]{escape(str(path))}[/cyan]", highlight=False)
     if changes:
