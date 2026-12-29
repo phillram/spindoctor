@@ -5,11 +5,11 @@ scheduling. All tools share `.spindoctor/config.json`.
 
 ## Wheel builders
 
-| Main CLI | Pip helper | Source wrapper |
-|---|---|---|
-| `spindoctor fav` | `spindoctor-fav` | `scripts/spindoctor-fav.py` |
-| `spindoctor recent` | `spindoctor-recent` | `scripts/spindoctor-recent.py` |
-| `spindoctor stats-report` | `spindoctor-stats` | `scripts/spindoctor-stats.py` |
+| Main CLI | Pip helper |
+|---|---|
+| `spindoctor fav` | `spindoctor-fav` |
+| `spindoctor recent` | `spindoctor-recent` |
+| `spindoctor stats-report` | `spindoctor-stats` |
 
 ```text
 spindoctor-fav rebuild --apply
@@ -45,9 +45,6 @@ A `.bat` invoking the windowed GUI must wait:
 ```bat
 start "" /B /WAIT "C:\SpinDoctor\spindoctor.exe" --run-tool spindoctor-fav rebuild --apply
 ```
-
-The checkout's convenience `.bat` files call pip helper names on PATH, not the
-embedded workers. Prefer generated wrappers for binary installations.
 
 ### One RocketLauncher per game
 

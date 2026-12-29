@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Removed
+
+- **`spindoctor lint` is gone.** It only checked SpinDoctor's own source code, did nothing in the Windows programs (they don't include the source) and overlapped Ruff, which the project already runs. To check your settings and databases, use `spindoctor doctor`.
+- **Leftover developer scripts and build options are gone.** `scripts/spindoctor-fav.py`, `spindoctor-recent.py` and `spindoctor-stats.py` (use `spindoctor fav`, `recent` and `stats-report`, or the pip commands `spindoctor-fav`, `spindoctor-recent` and `spindoctor-stats`), the four `scripts/Refresh *.bat` files (`install-tools` writes the ones your cabinet uses), `scripts/generate_lwax_patterns.py` (use `spindoctor ledblinky lwax batch --apply`) and `build_windows.py --legacy-tools`, which built the separate helper EXEs that releases stopped shipping in 3.0.
 ### Changed
 
 - **`doctor` and the LEDBlinky commands are faster on a big cabinet.** MAME's game lists are read about ten times faster, as only the parts SpinDoctor uses (each game's name, description and controls) are parsed, and `doctor` reads each wheel's games once instead of once per check. On a copy of a real cabinet, `doctor` went from 104 to 63 seconds and `ledblinky generate` and `ledblinky audit` from about 40 to 6, with the same results.

@@ -31,7 +31,6 @@ GUI_SOURCE = Path(__file__).resolve().parents[1] / "spindoctor" / "gui.py"
 
 # CLI commands no GUI button sends yet.
 GUI_GAPS = {
-    "lint",  # GUI button removed in #795: it only checks SpinDoctor's own source. Keep the CLI or drop it?
     "backup sidecar list", "backup sidecar restore", "boot-intros list",
     "boot-intros off", "boot-intros on", "check-videos", "cleanup categories",
     "config game-override list", "config init", "config set", "config system clear", "emulator-title list", "emulator-title remove", "emulator-title set", "fav clear",

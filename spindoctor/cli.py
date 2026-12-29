@@ -1791,7 +1791,7 @@ def _write_inspect_csv(reports, path) -> None:
         console.print(buf.getvalue())
 
 
-# ─── find-dupes / find-misplaced / lint ──────────────────────────────────────
+# ─── find-dupes / find-misplaced ─────────────────────────────────────────────
 
 @cli.command("find-dupes")
 @_system_options
@@ -2174,61 +2174,6 @@ def curate(system, all_systems, regions, include_proto, prefer_revision,
             f"Run [cyan]spindoctor curate --undo[/cyan] to revert."
         )
 
-
-@cli.command("lint")
-@click.option("--source", default=None,
-              help="Source root to scan (default: spindoctor package directory).")
-@click.option("--category", "-c", multiple=True,
-              help="Limit output to one or more categories: unused-import, "
-                   "dead-code, bare-except, todo, duplicate-body.")
-def lint_cmd(source, category):
-    """Static-analysis pass over the SpinDoctor codebase itself.
-
-    Reports unused imports, bare except clauses, TODO/FIXME markers, and
-    near-duplicate function bodies. Useful as a pre-commit sanity check.
-    Needs the source code: the Windows programs don't include it.
-    `spindoctor doctor` checks your settings and databases.
-    """
-    from . import __file__ as pkg_init
-    from .lint import lint_tree
-
-    root = Path(source).resolve() if source else Path(pkg_init).resolve().parent
-    report = lint_tree(root)
-    if not report.files_scanned:
-        # The Windows programs carry no .py files, so there is nothing to scan.
-        err_console.print(
-            f"[red]No Python files under[/red] {escape(str(root))}\n"
-            "lint checks SpinDoctor's own source code. Run it from a source checkout, or "
-            "point --source at one. To check your settings and databases, run "
-            "[cyan]spindoctor doctor[/cyan]."
-        )
-        sys.exit(1)
-
-    wanted = set(category) if category else None
-    grouped = report.by_category()
-    shown = 0
-    for cat in sorted(grouped):
-        if wanted and cat not in wanted:
-            continue
-        items = grouped[cat]
-        console.print(Panel(f" {cat} — {len(items)} ", style="bold blue"))
-        tbl = Table(box=box.SIMPLE)
-        tbl.add_column("File", style="cyan")
-        tbl.add_column("Line", justify="right")
-        tbl.add_column("Detail")
-        for f in items:
-            try:
-                rel = f.path.relative_to(root)
-            except ValueError:
-                rel = f.path
-            tbl.add_row(str(rel), str(f.line), escape(f.detail))
-        console.print(tbl)
-        shown += len(items)
-
-    console.print(
-        f"\n[dim]scanned {report.files_scanned} file(s); "
-        f"{shown} finding(s) shown of {len(report.findings)} total.[/dim]"
-    )
 
 
 # ─── find-orphan-media / check-discs / verify / stats ────────────────────────
@@ -14732,8 +14677,8 @@ def ledblinky_lwax_batch(output_dir, apply_changes):
     solid-color library and two color-cycle files. Every fixed-color variant
     uses a globally unique color. The fixed-color fill and drain files also
     get flash-free *_soft twins, and the 100 smooth cute_* files (20 patterns,
-    5 colorways each; see `lwax cute`) are included. Same deterministic
-    output as `python scripts/generate_lwax_patterns.py`.
+    5 colorways each; see `lwax cute`) are included. The output is
+    deterministic.
 
     \b
     spindoctor ledblinky lwax batch            :: preview (writes nothing)

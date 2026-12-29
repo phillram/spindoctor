@@ -44,9 +44,8 @@ do not remove that folder while they run.
 
 ## Wiring into HyperSpin
 
-Use [install-tools](standalone-tools.md), not the source checkout's `.bat` files,
-to generate wrappers pointing at your EXE. Embedded wheel workers can also be
-called directly:
+Use [install-tools](standalone-tools.md) to generate `.bat` helpers pointing at
+your EXE. Embedded wheel workers can also be called directly:
 
 ```text
 spindoctor-cli.exe --run-tool spindoctor-fav rebuild --apply

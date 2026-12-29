@@ -833,7 +833,7 @@ _READ_ONLY_COMMANDS: frozenset[str] = frozenset({
     "--help", "--version",
     "tools-audit", "systems", "report", "preview",
     "audit", "inspect", "find-dupes",
-    "check-discs", "check-archive-ext", "verify", "lint", "stats",
+    "check-discs", "check-archive-ext", "verify", "stats",
     "find-global", "theme-scan", "theme-pack-create", "diff",
     "stats-report", "self-doctor",
     "cleanup categories", "cleanup audit",

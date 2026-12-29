@@ -9,8 +9,7 @@ independent EXE with runtime, workers and deployment media:
 | `spindoctor-cli.exe` | `spindoctor._runtime:cli_main`, console |
 
 Both dispatch embedded workers via `--run-tool`. No shared runtime directory
-or helper EXEs are required. `--legacy-tools` optionally builds the old
-Favorites/Recent/Stats EXEs for external scripts.
+or helper EXEs are required.
 
 ## Build and smoke-test
 

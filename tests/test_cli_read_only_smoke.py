@@ -21,7 +21,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from click import unstyle
 from click.testing import CliRunner
 
 from spindoctor.cli import cli
@@ -97,49 +96,6 @@ def test_find_dupes_cross_systems_exits_clean(tmp_path, config_home):
     result = runner.invoke(cli, ["find-dupes", "--all", "--cross-systems"])
     assert result.exit_code == 0, result.output
 
-
-# ─── lint ────────────────────────────────────────────────────────────────────
-
-
-def test_lint_source_reports_findings(tmp_path):
-    """Exercise the real scanner without rescanning the entire package."""
-    source = tmp_path / "source"
-    source.mkdir()
-    (source / "example.py").write_text("import os\n# TODO: implement feature\n", encoding="utf-8")
-    result = CliRunner().invoke(cli, ["lint", "--source", str(source)])
-    assert result.exit_code == 0, result.output
-    assert "example.py" in result.output
-    assert "unused-import" in result.output
-    assert "todo" in result.output
-    assert "scanned 1 file(s)" in unstyle(result.output)
-    assert "2 finding(s) shown of 2 total" in unstyle(result.output)
-
-
-def test_lint_default_root_is_package(monkeypatch):
-    import spindoctor
-    import spindoctor.lint as lint_mod
-
-    roots = []
-
-    def scan(root):
-        roots.append(root)
-        return lint_mod.LintReport(files_scanned=1)
-
-    monkeypatch.setattr(lint_mod, "lint_tree", scan)
-    result = CliRunner().invoke(cli, ["lint"])
-    assert result.exit_code == 0, result.output
-    assert roots == [Path(spindoctor.__file__).resolve().parent]
-    assert "scanned 1 file(s)" in unstyle(result.output)
-
-
-def test_lint_without_source_code_says_so(tmp_path):
-    """The Windows programs have no .py files: lint said "scanned 0 file(s); 0 finding(s)"
-    and passed, as if everything had been checked."""
-    result = CliRunner().invoke(cli, ["lint", "--source", str(tmp_path)])
-    assert result.exit_code == 1, result.output
-    text = " ".join(unstyle(result.output).split())
-    assert "No Python files under" in text
-    assert "spindoctor doctor" in text
 
 
 # ─── find-orphan-media (dry-run is the default) ──────────────────────────────

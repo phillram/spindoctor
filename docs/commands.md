@@ -376,13 +376,6 @@ Options: `--help`.
 - `lightgun configure`: Wire DemulShooter pre/post-launch hooks into a system's RL INI. Options: `--system/-s`, `--target`, `--extra-args`, `--apply`, `--verbose`, `--help`.
 - `lightgun detect`: Detect installed lightgun gear and pre-wired systems. Options: `--apply`, `--verbose`, `--help`.
 
-## `lint`
-
-Static-analysis pass over the SpinDoctor codebase itself.
-
-Options: `--source`, `--category/-c`, `--help`.
-
-
 ## `mainmenu`
 
 Inspect and edit the HyperSpin Main Menu (top-level system wheel).
