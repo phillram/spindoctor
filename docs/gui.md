@@ -107,7 +107,7 @@ and startup buttons only preview ([details](standalone-tools.md#wiring-into-hype
 HyperSpin favorites (the default), the Favorites wheel, or both. Remove takes
 it off both.
 The Idle Tour settings section controls limits, repeated videos, the step back
-on the main menu and skipped wheels.
+on the main menu, the safety net and skipped wheels.
 
 ![Custom Wheels](screenshots/07-custom-wheels.png)
 

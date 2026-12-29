@@ -335,6 +335,12 @@ with a copy, and picks only videos HyperSpin can play: an FLV, or an MP4 with
 H.264 video and AAC sound, judged by the file's contents, not its name. `list`
 shows why it skips any other, such as an MKV renamed `.mp4`.
 
+Swap picks at random. To use one video, name it: `spindoctor introvideo swap
+"Capcom Intro.mp4"`, or select it on the GUI's Intro Video page and click
+**Use selected**. It has to be enabled and one HyperSpin can play. It stays
+until the next swap: auto-run picks at random at every login, so turn it off
+(`introvideo uninstall-autorun`, or **Disable auto-run**) to keep your choice.
+
 `spindoctor introvideo convert` shows how each video HyperSpin can't play would
 become `<name>.mp4`, and `--apply` converts them with ffmpeg (the GUI's
 **Convert unplayable** button does the same):

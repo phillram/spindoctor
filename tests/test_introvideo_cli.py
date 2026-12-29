@@ -133,6 +133,28 @@ def test_introvideo_swap_dry_run_then_apply(cabinet):
     assert cabinet["target"].read_bytes() == (cabinet["pool_dir"] / "Existing.mp4").read_bytes()
 
 
+def test_introvideo_swap_named_video(cabinet):
+    chosen = mp4(MAIN) + b"\0\0\0\x08free"
+    (cabinet["pool_dir"] / "Chosen [1].mp4").write_bytes(chosen)
+    runner = CliRunner()
+
+    dry = runner.invoke(cli, ["introvideo", "swap", "Chosen [1].mp4"])
+    assert dry.exit_code == 0, dry.output
+    assert "Would copy Chosen [1].mp4" in dry.output
+    assert not cabinet["target"].exists()
+
+    applied = runner.invoke(cli, ["introvideo", "swap", "Chosen [1].mp4", "--apply"])
+    assert applied.exit_code == 0, applied.output
+    assert cabinet["target"].read_bytes() == chosen
+
+
+def test_introvideo_swap_unknown_name_fails(cabinet):
+    result = CliRunner().invoke(cli, ["introvideo", "swap", "Nope.mp4", "--apply"])
+    assert result.exit_code == 1
+    assert "Nope.mp4 is not a video in" in " ".join(result.output.split())
+    assert not cabinet["target"].exists()
+
+
 def test_introvideo_swap_empty_pool_reports_noop(cabinet):
     (cabinet["pool_dir"] / "Existing.mp4").unlink()
     runner = CliRunner()

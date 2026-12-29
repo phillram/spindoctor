@@ -11,7 +11,8 @@ actually on disk.
 ``swap_video`` performs the actual boot-video swap: a live scan of the pool
 root, a uniform random pick, and a copy over ``config.intro_video_target``
 (the file HyperSpin itself reads, e.g. ``Intro.mp4``). It's re-randomized
-on every call — no persisted order to shuffle or go stale.
+on every call — no persisted order to shuffle or go stale. Given a filename,
+it copies that enabled video instead of picking one.
 
 The copy is byte for byte, so the swap picks only videos HyperSpin 1.5's
 Flash player can play: an MP4 (MP4 / M4V / MOV) with H.264 video and AAC
@@ -977,11 +978,39 @@ def restore_video(config: Config, filename: str, *, apply: bool = False) -> Rest
 
 # ── the swap itself ──────────────────────────────────────────────────────────
 
+def _named_video(pool: Path, enabled: "list[str]", filename: str) -> str:
+    """The enabled video called *filename* (any case), as it is on disk.
+    Raises :class:`IntroVideoError` when there is none, or HyperSpin can't
+    play it."""
+    name = next((n for n in enabled if n.lower() == filename.lower()), None)
+    if name is None:
+        if any(n.lower() == filename.lower() for n in _list_dir_videos(_disabled_dir(pool))):
+            raise IntroVideoError(
+                f"{filename} is disabled — put it back in the pool first: "
+                f'spindoctor introvideo restore "{filename}" --apply'
+            )
+        raise IntroVideoError(
+            f"{filename} is not a video in {pool} — 'spindoctor introvideo list' shows the names."
+        )
+    problem = _pool_problem(pool / name)
+    if problem is not None:
+        raise IntroVideoError(
+            f"HyperSpin can't play {name} ({problem}). Convert it into an MP4 it plays: "
+            f'spindoctor introvideo convert "{name}" --apply'
+        )
+    return name
+
+
 def swap_video(
-    config: Config, *, apply: bool = False, rng: "Optional[random.Random]" = None,
+    config: Config, filename: Optional[str] = None, *, apply: bool = False,
+    rng: "Optional[random.Random]" = None,
 ) -> SwapResult:
     """Pick a random enabled video HyperSpin can play and copy it over
-    ``intro_video_target``.
+    ``intro_video_target``; with *filename*, copy that enabled video.
+
+    A *filename* that isn't an enabled pool video, or that HyperSpin can't
+    play, raises :class:`IntroVideoError` and leaves the target as it is:
+    the caller asked for that video, so no other is put in its place.
 
     A live directory scan every call — no persisted order, nothing to go
     stale. Videos HyperSpin can't play (:func:`intro_problem`: an MKV,
@@ -1007,7 +1036,10 @@ def swap_video(
     target = _target_file(config)
     candidates: "list[str]" = []
     skipped: "list[tuple[str, str]]" = []
-    for name in sorted(_list_dir_videos(pool).keys()):
+    names = sorted(_list_dir_videos(pool).keys())
+    if filename is not None:
+        names = [_named_video(pool, names, filename)]
+    for name in names:
         problem = _pool_problem(pool / name)
         if problem is None:
             candidates.append(name)

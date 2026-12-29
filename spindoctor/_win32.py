@@ -1136,7 +1136,9 @@ def start_process(args: list[str], cwd: str) -> subprocess.Popen:
     """Start a program the way HyperSpin does.  Its standard handles are
     ``NUL``, so a launched emulator never holds on to the GUI's output pipe."""
     _require()
-    return subprocess.Popen(args, cwd=cwd, close_fds=True, stdin=subprocess.DEVNULL,
+    from ._runtime import outside_env
+
+    return subprocess.Popen(args, cwd=cwd, close_fds=True, env=outside_env(), stdin=subprocess.DEVNULL,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
