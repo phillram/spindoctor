@@ -1,10 +1,10 @@
 """`toolkit idle-tour`: the safety net (``StallMinutes``).
 
 HyperSpin doesn't always spin by itself after a key sent by a program, so a
-tour that has let go of its plan (a key HyperSpin took late or dropped, a log
-line it never wrote) would leave the wheel on one item until someone used a
-control.  After ``StallMinutes`` with nothing moving the tour presses Down
-once.  The fake HyperSpin is test_toolkit_idle_tour.py's.
+tour that has let go of its plan (a key HyperSpin dropped or took far too
+late, a log line it never wrote) would leave the wheel on one item until
+someone used a control.  After ``StallMinutes`` with nothing moving the tour
+presses Down once.  The fake HyperSpin is test_toolkit_idle_tour.py's.
 """
 from __future__ import annotations
 
@@ -88,15 +88,15 @@ def _late_downs(fake, first_ms=3000, second_ms=1700):
 # ── the freeze it is for ──────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("stall_minutes", [6, 0])
-def test_a_late_second_down_no_longer_leaves_the_wheel_standing_still(tmp_path, stall_minutes):
-    # 2026-12-20 on a real cabinet: a Down showed nothing for 1.5 s and was
-    # pressed again; HyperSpin took both, the second line came a moment after
-    # the first, and the tour dropped its plan as if HyperSpin had moved on.
+def test_a_down_answered_far_too_late_doesnt_leave_the_wheel_standing_still(tmp_path, stall_minutes):
+    # A Down showed nothing for 1.5 s and was pressed again; HyperSpin took
+    # both, but the second line comes too long after the key to be taken for
+    # its answer (test_toolkit_idle_tour_late.py), and the tour drops its plan.
     tour, fake, lines = _console_tour(tmp_path, stall_minutes=stall_minutes)
     _stand_still(fake)
     fake.video(WHEEL, "Game 1", 10)
     tour.step_at = fake.now + 1000                    # as after a Down of its own
-    _late_downs(fake)
+    _late_downs(fake, second_ms=it.LATE_MS + 1500)
     _drive(tour, fake, 20)
     assert len(_downs(fake)) == 2 and fake.selection == "Game 3"
     assert tour.step_at is None and tour.act_at is None      # no plan left
