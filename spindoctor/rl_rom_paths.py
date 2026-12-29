@@ -13,6 +13,7 @@ modules do (:meth:`_RomLookup.module_setting`).
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -135,6 +136,7 @@ class _RomLookup:
         self._rl_inis: dict[str, dict[str, dict[str, str]]] = {}
         self._mame_names: Optional[dict[str, str]] = None
         self._by_ext: dict[str, dict[str, Path]] = {}
+        self._modules_dir: Optional[Path] = None
 
     def system(self, system: str) -> Optional[tuple[Path, str, dict[str, dict[str, str]]]]:
         """``(settings file, Rom_Path section, parsed file)`` for *system*: folder
@@ -432,10 +434,13 @@ class _RomLookup:
 
     def modules_dir(self) -> Path:
         """RL's Modules folder: ``Modules_Path`` in ``Settings/RocketLauncher.ini``
-        (relative to the RocketLauncher folder), else ``Modules``."""
-        raw = self._rl_ini(self.settings_dir / "RocketLauncher.ini").get("settings", {}).get("modules_path", "")
-        folder = _resolve_rom_path(raw.strip().strip('"'), self.rl_dir) if raw.strip() else None
-        return folder if folder is not None else self.rl_dir / "Modules"
+        (relative to the RocketLauncher folder), else ``Modules``. Worked out
+        once per run, like the file it comes from: every game asks."""
+        if self._modules_dir is None:
+            raw = self._rl_ini(self.settings_dir / "RocketLauncher.ini").get("settings", {}).get("modules_path", "")
+            folder = _resolve_rom_path(raw.strip().strip('"'), self.rl_dir) if raw.strip() else None
+            self._modules_dir = folder if folder is not None else self.rl_dir / "Modules"
+        return self._modules_dir
 
     def emulator_problems(self, src: _RomSource, game: str) -> list[tuple[str, str]]:
         """``(problem, fix)`` pairs for what RL needs besides the ROM to launch
@@ -516,14 +521,34 @@ class _RomLookup:
         return self._mame_names
 
 
+_WHEEL_GAMES: dict[tuple, tuple[list[str], dict[str, str]]] = {}
+
+
 def _wheel_games(system: str, databases_dir: Path) -> tuple[list[str], dict[str, str]]:
     """The wheel's database names, plus ``{name: raw name}`` for names whose XML
-    ``name`` attribute has leading or trailing spaces (:func:`_raw_game_names`)."""
-    try:
-        games = list(load_database(system, databases_dir).games().keys())
-    except Exception:  # noqa: BLE001 — DB integrity is check_databases' job
-        return [], {}
-    return games, (_raw_game_names(system, databases_dir) if games else {})
+    ``name`` attribute has leading or trailing spaces (:func:`_raw_game_names`).
+
+    Parsed once per database file and content: about ten health checks ask
+    for every wheel. Keyed on the bytes, not the date, which FAT and exFAT
+    drives keep to 2 seconds. Each caller gets its own copy."""
+    key = None
+    xml_path = find_database(system, databases_dir)
+    if xml_path is not None:
+        try:
+            with open(xml_path, "rb") as fh:
+                key = (os.path.normcase(str(xml_path)), hashlib.blake2b(fh.read(), digest_size=16).digest())
+        except OSError:
+            pass
+    found = _WHEEL_GAMES.get(key) if key is not None else None
+    if found is None:
+        try:
+            games = list(load_database(system, databases_dir).games().keys())
+        except Exception:  # noqa: BLE001 — DB integrity is check_databases' job
+            return [], {}
+        found = (games, (_raw_game_names(system, databases_dir) if games else {}))
+        if key is not None:
+            _WHEEL_GAMES[key] = found
+    return list(found[0]), dict(found[1])
 
 
 def _raw_game_names(system: str, databases_dir: Path) -> dict[str, str]:

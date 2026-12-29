@@ -791,3 +791,27 @@ def test_doctor_apply_runs_the_rom_extension_fix(tmp_path):
     report = health.run_health_checks(cfg, fix=True)
     assert "Rom_Extension=zip|dim|hdm" in ini.read_text()
     assert any(f.startswith("added dim|hdm to Rom_Extension") for f in report.fixes_applied)
+
+
+def test_wheel_games_are_read_again_after_an_edit_on_a_coarse_clock(tmp_path, monkeypatch):
+    """The names are kept per database content, so an edit of the same size that
+    keeps the file's date (as FAT and exFAT round it) is still seen."""
+    from spindoctor import rl_rom_paths
+
+    monkeypatch.setattr(rl_rom_paths, "_WHEEL_GAMES", {})
+    loads = []
+    real_load = rl_rom_paths.load_database
+    monkeypatch.setattr(rl_rom_paths, "load_database", lambda *a: loads.append(a) or real_load(*a))
+    db = _write(tmp_path / "Databases" / "NES" / "NES.xml",
+                '<menu><game name="Alpha"/><game name="Gamma "/></menu>')
+    assert rl_rom_paths._wheel_games("NES", tmp_path / "Databases") == (["Alpha", "Gamma"], {"Gamma": "Gamma "})
+    games, raw = rl_rom_paths._wheel_games("NES", tmp_path / "Databases")
+    assert len(loads) == 1
+    games.append("changed by a caller")
+    raw.clear()
+    assert rl_rom_paths._wheel_games("NES", tmp_path / "Databases") == (["Alpha", "Gamma"], {"Gamma": "Gamma "})
+    stamp = os.stat(db)
+    db.write_text('<menu><game name="Bravo"/><game name="Delta "/></menu>', encoding="utf-8")
+    os.utime(db, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert rl_rom_paths._wheel_games("NES", tmp_path / "Databases") == (["Bravo", "Delta"], {"Delta": "Delta "})
+    assert len(loads) == 2
