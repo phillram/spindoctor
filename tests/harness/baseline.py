@@ -12,8 +12,7 @@ dict, normalized so it is the same on every machine, that
   windows opened and any of their buttons cut off;
 * per Console preset: its exit code.
 
-A crash (Python traceback) is never pinned: the test fails on it unless it
-is listed in ``known_bugs.py``.
+A crash (Python traceback) is never pinned: the test fails on every crash.
 """
 from __future__ import annotations
 

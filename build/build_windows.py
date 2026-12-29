@@ -90,7 +90,7 @@ def _bundle_asset(path: Path, exe_name: str) -> bool:
 
 
 def iter_bundle_assets(name: str) -> list[Path]:
-    """Only top-level files: never recurse into deprecated assets/archive/."""
+    """Only top-level files: never bundle reference subdirectories."""
     if not ASSETS_DIR.exists():
         return []
     return [

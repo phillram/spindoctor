@@ -24,7 +24,6 @@ import pytest
 tk = pytest.importorskip("tkinter")
 
 from tests.harness import baseline  # noqa: E402
-from tests.harness.known_bugs import KNOWN_CRASHES  # noqa: E402
 
 pytestmark = pytest.mark.filterwarnings("error::pytest.PytestUnhandledThreadExceptionWarning")
 
@@ -41,11 +40,8 @@ def observed():
 
 def test_no_command_crashes(observed):
     crashed = observed["crashes"]
-    new = {line: tail for line, tail in crashed.items() if line not in KNOWN_CRASHES}
-    fixed = sorted(line for line in KNOWN_CRASHES if line not in crashed)
     problems = ["CRASH  {}\n{}".format(line, "\n".join("       " + t for t in tail.splitlines()))
-                for line, tail in sorted(new.items())]
-    problems += ["FIXED  {} (remove it from tests/harness/known_bugs.py)".format(line) for line in fixed]
+                for line, tail in sorted(crashed.items())]
     assert not problems, "\n".join(problems)
 
 

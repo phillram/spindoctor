@@ -5,7 +5,7 @@ CLI/standalone workers as subprocesses. Click (`cli.py`) owns command parsing,
 progress, orchestration and command-specific Apply policy. Domain modules own
 the library operations. There is no background server.
 
-Frozen v3 EXEs embed all workers and media, dispatching `--run-tool`.
+Frozen EXEs embed all workers and media, dispatching `--run-tool`.
 Pip console scripts and source wrappers call the same implementations.
 
 ## Module map

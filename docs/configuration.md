@@ -120,7 +120,7 @@ See [launch tests](workflows.md#launch-tests) before enabling cleanup removal.
 `ui_scale` defaults to `1.0` (range 0.6–2.0), `output_visible` to `true`.
 `gui_window_geometry`, `gui_window_dpi_scale`, `gui_window_maximized` and
 `gui_last_active_page` are managed automatically. `gui_last_active_tab` is a
-legacy fallback; `gui_last_systems` is reserved, not a restored system selector.
+legacy fallback. The unused `gui_last_systems` key in older configs is ignored.
 
 `gui_meta_subset`, `gui_meta_auto_best`, `gui_meta_all_games`, `gui_meta_no_cache`
 and `gui_curate_regions` retain form preferences. Apply is never persisted.
