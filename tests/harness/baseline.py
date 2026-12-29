@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from .cabinet import Cabinet, build_cabinet, write_config
-from .cli_runner import Run, Sandbox
+from .cli_runner import Run, Sandbox, discard
 
 SYSTEM = "Nintendo Entertainment System"
 BASELINE = Path(__file__).resolve().parents[1] / "gui_baseline.json"
@@ -284,6 +284,33 @@ def _summarize_changes(changes: List[str], limit: int = 40) -> List[str]:
     return ["{} ({} files)".format(k, n) for k, n in sorted(counts.items())]
 
 
+# At most this many differing commands are run again in new copies (see collect).
+RECHECK_LIMIT = 10
+
+
+def recheck(first: dict, pinned: dict, again) -> Tuple[List[str], Dict[str, List[str]]]:
+    """Buttons and presets in *first* that differ from *pinned* run their
+    commands again (``again(command indexes)`` returns the entries rebuilt from
+    new copies of the cabinet). A rebuilt entry that matches *pinned* replaces
+    the first one. Returns the names that matched that way and, for each, how
+    its first result differed (``lines_of_change``: cabinet files, private).
+
+    Only entries in both are compared: a new or removed button is a real change.
+    More than ``RECHECK_LIMIT`` commands at once is too: nothing runs again."""
+    differ = [(kind, k) for kind in ("buttons", "presets") for k, v in first[kind].items()
+              if k in pinned.get(kind, {}) and pinned[kind][k] != v]
+    commands = sorted({i for kind, key in differ for i in first["commands"].get((kind, key), [])})
+    if not commands or len(commands) > RECHECK_LIMIT:
+        return [], {}
+    second = again(commands)
+    matched, first_try = [], {}
+    for kind, key in differ:
+        if second[kind][key] == pinned[kind][key]:
+            first_try[key] = lines_of_change(pinned[kind][key], first[kind][key])
+            first[kind][key] = second[kind][key]
+            matched.append(key)
+    return sorted(matched), first_try
+
 SHARD_ENV = "SPINDOCTOR_CABINET_SHARD"
 WORKERS_ENV = "SPINDOCTOR_CABINET_WORKERS"
 Part = Optional[Tuple[int, int]]
@@ -511,7 +538,7 @@ def lines_of_change(old: dict, new: dict) -> List[str]:
 
 
 def collect(work: Optional[Path] = None, presets: bool = True, progress=None, real: bool = False,
-            part: Part = None, plan: Plan = None) -> dict:
+            part: Part = None, plan: Plan = None, pinned: Optional[dict] = None) -> dict:
     """Press everything, run everything, return the normalized observation.
 
     With *real*, the cabinet is the owner's (``real_cabinet``), each command's
@@ -521,7 +548,14 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
     pressed, as a button can depend on what the ones before it left.
 
     ``seconds`` says how long each button and preset took and ``phases`` how
-    long each step did (names and times only, safe for a public log)."""
+    long each step did (names and times only, safe for a public log).
+
+    With *pinned* (the baseline), a button or preset whose result differs runs
+    its commands again, each in a new copy of the cabinet. If that matches the
+    baseline, the first result was the test's own doing (something left in a
+    reused copy), not SpinDoctor's: the match is kept and the name listed under
+    ``rechecked``. SpinDoctor does the same thing every time, so a real change
+    differs again and is reported. The GUI press itself isn't repeated."""
     import time
 
     from spindoctor import config as config_mod
@@ -633,9 +667,11 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
             (str(box.base), "<SANDBOX>"), (tempfile.gettempdir(), "<TEMP>"),
         ])
 
+        def command_index(binary, args) -> int:
+            return index[(binary, tuple(to_template(a) for a in args))]
+
         def run_for(binary, args) -> Run:
-            args = [to_template(a) for a in args]
-            return runs[index[(binary, tuple(args))]]
+            return runs[command_index(binary, args)]
 
         def unrelocate(run: Run, text: str) -> str:
             """A run's paths as template paths: its cabinet copy, HOME and E: copy."""
@@ -647,60 +683,93 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
         def run_line(run: Run) -> str:
             return norm(unrelocate(run, run.line))
 
-        crashes: Dict[str, str] = {}
-        outputs: Dict[str, str] = {}
-        damaged: Dict[str, List[str]] = {}
+        def build(chosen: List[Run]) -> dict:
+            """The entries for *chosen* runs (one per command, as *runs*)."""
 
-        def describe(run: Run) -> dict:
-            line = run_line(run)
-            entry = {"run": line, "exit": run.exit_code}
-            if real:
-                changes = [normalize_change(k, r) for k, r in getattr(run, "changes", [])
-                           if not r.startswith(("~/.spindoctor/logs", "~/.spindoctor/spindoctor-path.txt"))]
-                entry["changes"] = _summarize_changes(changes)
-                broken = sorted({normalize_damage(d) for d in getattr(run, "damaged", [])})
-                if broken:
-                    damaged[line] = broken
-            if run.crashed or run.exit_code != 0:
-                tail = norm(unrelocate(run, run.output))
-                tail = "\n".join(tail.strip().splitlines()[-6:])
-                outputs[line] = tail
-                if run.crashed:
-                    crashes[line] = tail
-            return entry
+            def pick(binary, args) -> Run:
+                return chosen[command_index(binary, args)]
 
-        preview_writes: Dict[str, List[str]] = {}
-        buttons: Dict[str, dict] = {}
-        seen: Dict[Tuple[bool, str], int] = {}
-        for apply_on, press in presses:
-            n = seen[(apply_on, press.key)] = seen.get((apply_on, press.key), 0) + 1
-            key = press.key if n == 1 else "{} #{}".format(press.key, n)
-            entry = {"outcome": press.outcome()}
-            if press.filled:
-                entry["filled"] = [norm(f) for f in press.filled]
-            if press.commands:
-                entry["commands"] = [describe(run_for(b, a)) for b, a in press.commands]
-                if real and not apply_on:
-                    wrote = [c for cmd in entry["commands"] for c in cmd.get("changes", [])
-                             if not c.split(" ", 1)[1].startswith(_PREVIEW_MAY_WRITE)]
-                    if wrote:
-                        preview_writes[key] = wrote
-            if press.validations:
-                entry["validation"] = norm(press.validations[0])
-            if press.errors:
-                entry["errors"] = [norm(e) for e in press.errors]
-            if press.exception:
-                entry["exception"] = norm(press.exception.strip().splitlines()[-1])
-            if press.windows:
-                entry["windows"] = [w.title for w in press.windows]
-                clipped = sorted({b for w in press.windows for b in w.clipped})
-                if clipped:
-                    entry["clipped"] = clipped
-            buttons.setdefault(key, {})["apply" if apply_on else "dry"] = entry
+            crashes: Dict[str, str] = {}
+            outputs: Dict[str, str] = {}
+            damaged: Dict[str, List[str]] = {}
 
-        preset_out = {}
-        for text, argv in preset_runs:
-            preset_out[text] = describe(run_for(*_preset_key(argv)))
+            def describe(run: Run) -> dict:
+                line = run_line(run)
+                entry = {"run": line, "exit": run.exit_code}
+                if real:
+                    changes = [normalize_change(k, r) for k, r in getattr(run, "changes", [])
+                               if not r.startswith(("~/.spindoctor/logs", "~/.spindoctor/spindoctor-path.txt"))]
+                    entry["changes"] = _summarize_changes(changes)
+                    broken = sorted({normalize_damage(d) for d in getattr(run, "damaged", [])})
+                    if broken:
+                        damaged[line] = broken
+                if run.crashed or run.exit_code != 0:
+                    tail = norm(unrelocate(run, run.output))
+                    tail = "\n".join(tail.strip().splitlines()[-6:])
+                    outputs[line] = tail
+                    if run.crashed:
+                        crashes[line] = tail
+                return entry
+
+            preview_writes: Dict[str, List[str]] = {}
+            commands_of: Dict[Tuple[str, str], List[int]] = {}  # (kind, key) -> its commands
+            buttons: Dict[str, dict] = {}
+            seen: Dict[Tuple[bool, str], int] = {}
+            for apply_on, press in presses:
+                n = seen[(apply_on, press.key)] = seen.get((apply_on, press.key), 0) + 1
+                key = press.key if n == 1 else "{} #{}".format(press.key, n)
+                entry = {"outcome": press.outcome()}
+                if press.filled:
+                    entry["filled"] = [norm(f) for f in press.filled]
+                if press.commands:
+                    commands_of.setdefault(("buttons", key), []).extend(command_index(b, a) for b, a in press.commands)
+                    entry["commands"] = [describe(pick(b, a)) for b, a in press.commands]
+                    if real and not apply_on:
+                        wrote = [c for cmd in entry["commands"] for c in cmd.get("changes", [])
+                                 if not c.split(" ", 1)[1].startswith(_PREVIEW_MAY_WRITE)]
+                        if wrote:
+                            preview_writes[key] = wrote
+                if press.validations:
+                    entry["validation"] = norm(press.validations[0])
+                if press.errors:
+                    entry["errors"] = [norm(e) for e in press.errors]
+                if press.exception:
+                    entry["exception"] = norm(press.exception.strip().splitlines()[-1])
+                if press.windows:
+                    entry["windows"] = [w.title for w in press.windows]
+                    clipped = sorted({b for w in press.windows for b in w.clipped})
+                    if clipped:
+                        entry["clipped"] = clipped
+                buttons.setdefault(key, {})["apply" if apply_on else "dry"] = entry
+
+            preset_out = {}
+            for text, argv in preset_runs:
+                commands_of[("presets", text)] = [command_index(*_preset_key(argv))]
+                preset_out[text] = describe(pick(*_preset_key(argv)))
+            return {"buttons": buttons, "presets": preset_out, "crashes": crashes, "outputs": outputs,
+                    "preview_writes": preview_writes, "damaged": damaged,
+                    "commands": commands_of}
+
+        first = build(runs)
+        rechecked: List[str] = []
+        first_try: Dict[str, List[str]] = {}
+        if pinned is not None and real:
+            def again_in_new_copies(commands: List[int]) -> dict:
+                from concurrent.futures import ThreadPoolExecutor
+
+                started = time.monotonic()
+                retried = list(runs)
+                with ThreadPoolExecutor(max_workers=max(1, box.workers)) as pool:
+                    fresh = list(pool.map(lambda i: box.run(to_run[i][0], list(to_run[i][1]), fresh=True), commands))
+                for i, run in zip(commands, fresh):
+                    retried[i] = run
+                phases["run differing commands again in new copies"] = time.monotonic() - started
+                return build(retried)
+
+            rechecked, first_try = recheck(first, pinned, again_in_new_copies)
+        buttons, preset_out = first["buttons"], first["presets"]
+        crashes, outputs = first["crashes"], first["outputs"]
+        preview_writes, damaged = first["preview_writes"], first["damaged"]
         # How long each took: its commands, putting the cabinet back included.
         seconds: Dict[str, float] = {}
         for _apply, press in presses:
@@ -717,14 +786,17 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
         if real:
             result["preview_writes"] = preview_writes
             result["damaged_files"] = damaged
+        if pinned is not None:
+            result["rechecked"] = sorted(rechecked)
+            result["first_try"] = first_try
         return result
     finally:
         box.cleanup()
         for cab in (template, gui_cab):
             if getattr(cab, "e_dir", None):  # E: copies on the other drive
-                shutil.rmtree(cab.e_dir.parent, ignore_errors=True)
+                discard(cab.e_dir.parent)
         if work.name.startswith("sd-baseline-"):
-            shutil.rmtree(work, ignore_errors=True)
+            discard(work)
 
 
 def environment_note() -> str:

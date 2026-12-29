@@ -26,8 +26,9 @@ from pathlib import Path, PureWindowsPath
 from typing import Dict, List, Optional, Tuple
 
 from .cabinet import _png
-from .cli_runner import Run, Sandbox
+from .cli_runner import Run, Sandbox, discard
 from .file_checks import damage
+from spindoctor._utils import copy_tree
 
 CABINET_ENV = "SPINDOCTOR_CABINET"
 # A folder on another drive for the ROM stand-ins, as the cabinet keeps Arcade on
@@ -165,7 +166,7 @@ def materialize(dest: Path) -> RealCabinet:
     if src is None:
         raise RuntimeError("{} is not set to a cabinet checkout".format(CABINET_ENV))
     dest.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(src / "Arcade", dest / "Arcade")
+    copy_tree(src / "Arcade", dest / "Arcade")  # ~200,000 small files: several at once
     other = e_root()
     edrive = Path(tempfile.mkdtemp(prefix="cabinet-e-", dir=other)) / "E" if other else dest / "E"
     shutil.copytree(src / "E", edrive)
@@ -424,6 +425,10 @@ _TEMP_FILE = re.compile(r"^(~/AppData/Local/Temp/)[^/]+")
 # rl-settings keeps its good copy in a folder named after a hash of the
 # RocketLauncher folder's path, which differs for every copy of the cabinet.
 _PATH_HASH = re.compile(r"^(~/\.spindoctor/rocketlauncher-settings/)[0-9a-f]{12}(?=/|$)")
+# A cached -listxml is named <program>-<8 hex digits of the program's path>.xml,
+# so it differs in every copy too; left alone, a mostly-digit hash read as a
+# timestamp and two caches could count as one (a 13-file folder in 2% of copies).
+_LISTXML_HASH = re.compile(r"(mame_listxml_cache/[^/]+-)[0-9a-f]{8}(?=\.xml$)")
 
 
 def normalize_change(kind: str, rel: str) -> str:
@@ -432,6 +437,7 @@ def normalize_change(kind: str, rel: str) -> str:
     hash of a cabinet path become <PATH-HASH>."""
     rel = _TEMP_FILE.sub(r"\1<TMP>", rel)
     rel = _PATH_HASH.sub(r"\1<PATH-HASH>", rel)
+    rel = _LISTXML_HASH.sub(r"\1<PATH-HASH>", rel)
     return "{} {}".format(kind, _SAME_SECOND.sub(r"\1", _STAMP.sub("<TS>", rel)))
 
 
@@ -473,7 +479,7 @@ class RevertingSandbox(Sandbox):
         work = self.base / "slot{:02d}".format(n)
         root = work / self.template_root.name
         home = work / "home"
-        shutil.copytree(self.template_root, root)
+        copy_tree(self.template_root, root)
         shutil.copytree(self.template_home, home, ignore=shutil.ignore_patterns(self.template_root.name),
                         copy_function=_copy_or_link)
         listing = _relocated_list(self.template_root)
@@ -591,7 +597,7 @@ class RevertingSandbox(Sandbox):
         pristine = self._template(area) / rel
         if kind == "added":
             if live.is_dir() and not live.is_symlink():
-                shutil.rmtree(live, ignore_errors=True)
+                self._set_aside(slot, area, live)
             elif live.exists() or live.is_symlink():
                 live.unlink()
             return
@@ -609,14 +615,28 @@ class RevertingSandbox(Sandbox):
         shutil.copy2(pristine, live)
         self._relocate_one(live, slot)
 
+    @staticmethod
+    def _set_aside(slot: dict, area: str, folder: Path) -> None:
+        """Take a folder out of the copy at once: moved beside it (outside what
+        is watched) and deleted with the rest at cleanup. Deleting a backup's
+        ~500,000 files one by one took over two minutes a time."""
+        import uuid
+
+        trash = Path(slot[area]).parent / ".harness-trash"
+        try:
+            trash.mkdir(exist_ok=True)
+            os.rename(str(folder), str(trash / uuid.uuid4().hex))
+        except OSError:
+            shutil.rmtree(folder, ignore_errors=True)
+
     def _restore_folder(self, slot: dict, area: str, rel: str) -> None:
         """Copy a removed folder back from the template in one go, pointing its
         text files at this copy as when the copy was made."""
         live = slot[area] / rel
         if live.is_dir() and not live.is_symlink():
-            shutil.rmtree(live, ignore_errors=True)
+            self._set_aside(slot, area, live)
         live.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(self._template(area) / rel, live, symlinks=True)
+        copy_tree(self._template(area) / rel, live, symlinks=True)  # migrate moves ~200,000 files
         for folder, _dirs, files in os.walk(live):
             for name in files:
                 if os.path.splitext(name)[1].lower() in TEXT_EXT:
@@ -641,11 +661,16 @@ class RevertingSandbox(Sandbox):
         except OSError:
             return []
 
-    def run(self, binary, args, timeout: int = 3600) -> Run:
-        try:
-            slot = self._slots.get_nowait()
-        except queue.Empty:
+    def run(self, binary, args, timeout: int = 3600, fresh: bool = False) -> Run:
+        """Run in a copy from the pool (put back afterwards), or with *fresh*
+        in a new copy used once, so nothing an earlier command left can matter."""
+        if fresh:
             slot = self._make_slot()
+        else:
+            try:
+                slot = self._slots.get_nowait()
+            except queue.Empty:
+                slot = self._make_slot()
         self._local.slot = slot
         started = time.monotonic()
         try:
@@ -697,7 +722,18 @@ class RevertingSandbox(Sandbox):
             run.seconds = time.monotonic() - started
             return run
         finally:
-            self._slots.put(slot)
+            if fresh:
+                self._drop_slot(slot)
+            else:
+                self._slots.put(slot)
+
+    def _drop_slot(self, slot: dict) -> None:
+        for watcher in slot.get("watch", {}).values():
+            if watcher is not None:
+                watcher.close()
+        discard(slot["work"])
+        if slot.get("e") is not None:
+            discard(Path(slot["e"]).parent)
 
     def run_many(self, commands, workers: Optional[int] = None) -> List[Run]:
         return super().run_many(commands, workers=workers or self.workers)
@@ -709,7 +745,7 @@ class RevertingSandbox(Sandbox):
                     watcher.close()
         super().cleanup()
         if self.e_base is not None:
-            shutil.rmtree(self.e_base, ignore_errors=True)
+            discard(self.e_base)
 
 
 WORK_ENV = "SPINDOCTOR_CABINET_WORK"

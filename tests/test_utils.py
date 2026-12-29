@@ -111,20 +111,122 @@ def test_dir_size_handles_files_trees_and_missing_paths(tmp_path):
 
 
 def test_dir_size_skips_unreadable_files(tmp_path, monkeypatch):
-    from pathlib import Path
+    import os
 
     unreadable = tmp_path / "unreadable"
     unreadable.write_bytes(b"123")
     (tmp_path / "readable").write_bytes(b"4567")
-    original_stat = Path.stat
+    real_scandir = os.scandir
 
-    def stat(path, *args, **kwargs):
-        if path == unreadable:
-            raise PermissionError("test permission error")
-        return original_stat(path, *args, **kwargs)
+    class Entry:
+        def __init__(self, entry):
+            self._entry = entry
+            self.name, self.path = entry.name, entry.path
 
-    monkeypatch.setattr(Path, "stat", stat)
+        def is_dir(self, **kwargs):
+            return self._entry.is_dir(**kwargs)
+
+        def is_symlink(self):
+            return self._entry.is_symlink()
+
+        def stat(self, **kwargs):
+            if self.name == "unreadable":
+                raise PermissionError("test permission error")
+            return self._entry.stat(**kwargs)
+
+    class Listing:
+        def __init__(self, path):
+            self._it = real_scandir(path)
+
+        def __enter__(self):
+            return (Entry(e) for e in self._it)
+
+        def __exit__(self, *exc):
+            self._it.close()
+
+    monkeypatch.setattr(_utils.os, "scandir", Listing)
     assert dir_size(tmp_path) == 4
+
+
+def _tree(root):
+    """{relative path: bytes or None for a folder} under *root*."""
+    return {p.relative_to(root).as_posix(): (p.read_bytes() if p.is_file() else None)
+            for p in sorted(root.rglob("*"))}
+
+
+def _sample_tree(root):
+    for rel in ["a.txt", "Media/x/1.png", "Media/x/2.png", "Media/y/deep/3.png", "skip.lock", "Media/z.lock"]:
+        _write_bytes(root / rel, rel.encode())
+    (root / "Empty" / "Inner").mkdir(parents=True)
+    for i in range(700):  # more than one batch of files
+        _write_bytes(root / "Many" / "f{:03d}.ini".format(i), str(i).encode())
+
+
+def test_copy_tree_copies_what_copytree_copies(tmp_path):
+    import os
+
+    src = tmp_path / "src"
+    _sample_tree(src)
+    os.utime(src / "a.txt", (1_000_000_000, 1_000_000_000))
+    shutil.copytree(src, tmp_path / "expected")
+    assert _utils.copy_tree(src, tmp_path / "got", workers=3) == str(tmp_path / "got")
+    assert _tree(tmp_path / "got") == _tree(tmp_path / "expected")
+    assert (tmp_path / "got" / "a.txt").stat().st_mtime == 1_000_000_000  # copy2 keeps dates
+
+
+def test_copy_tree_ignore_and_existing_destination_match_copytree(tmp_path):
+    src = tmp_path / "src"
+    _sample_tree(src)
+    ignore = shutil.ignore_patterns("*.lock")
+    shutil.copytree(src, tmp_path / "expected", ignore=ignore)
+    _utils.copy_tree(src, tmp_path / "got", ignore=ignore)
+    assert _tree(tmp_path / "got") == _tree(tmp_path / "expected")
+    assert "skip.lock" not in _tree(tmp_path / "got")
+
+    with pytest.raises(FileExistsError):
+        _utils.copy_tree(src, tmp_path / "got")
+    _write_bytes(tmp_path / "got" / "a.txt", b"old")
+    _write_bytes(tmp_path / "got" / "kept.txt", b"mine")
+    _utils.copy_tree(src, tmp_path / "got", dirs_exist_ok=True)
+    assert (tmp_path / "got" / "a.txt").read_bytes() == b"a.txt"
+    assert (tmp_path / "got" / "kept.txt").read_bytes() == b"mine"
+
+
+def test_copy_tree_copies_the_rest_and_names_every_file_it_could_not(tmp_path, monkeypatch):
+    src = tmp_path / "src"
+    _sample_tree(src)
+    real_copy2 = shutil.copy2
+
+    def copy2(a, b, **kwargs):
+        if a.endswith(("1.png", "f500.ini")):
+            raise PermissionError("in use")
+        return real_copy2(a, b, **kwargs)
+
+    monkeypatch.setattr(_utils.shutil, "copy2", copy2)
+    with pytest.raises(shutil.Error) as caught:
+        _utils.copy_tree(src, tmp_path / "got")
+    failed = sorted(Path(e[0]).name for e in caught.value.args[0])
+    assert failed == ["1.png", "f500.ini"]
+    assert (tmp_path / "got" / "Media" / "x" / "2.png").is_file()
+    assert len(list((tmp_path / "got" / "Many").iterdir())) == 699
+
+
+def test_copy_tree_stops_handing_out_files_when_interrupted(tmp_path, monkeypatch):
+    src = tmp_path / "src"
+    _sample_tree(src)
+    real_copy2 = shutil.copy2
+    copied = []
+
+    def copy2(a, b, **kwargs):
+        if len(copied) == 50:
+            raise KeyboardInterrupt
+        copied.append(a)
+        return real_copy2(a, b, **kwargs)
+
+    monkeypatch.setattr(_utils.shutil, "copy2", copy2)
+    with pytest.raises(KeyboardInterrupt):
+        _utils.copy_tree(src, tmp_path / "got", workers=1)
+    assert len(list((tmp_path / "got").rglob("*.*"))) < 700
 
 
 def test_dir_size_legacy_aliases_share_one_implementation():
@@ -205,3 +307,21 @@ def test_atomic_writer_uses_identifiable_temp_names(tmp_path, monkeypatch, confi
     assert len(seen) == 1
     assert target.read_bytes() == b"complete"
     assert not seen[0].exists()
+
+
+def test_copy_tree_can_copy_links_as_links(tmp_path):
+    import os
+
+    src = tmp_path / "src"
+    _write_bytes(src / "real" / "f.txt", b"x")
+    try:
+        os.symlink(src / "real" / "f.txt", src / "link.txt")
+        os.symlink(src / "real", src / "linkdir", target_is_directory=True)
+    except OSError:
+        pytest.skip("this account can't make symlinks")
+    _utils.copy_tree(src, tmp_path / "links", symlinks=True)
+    assert os.path.islink(tmp_path / "links" / "link.txt")
+    assert os.path.islink(tmp_path / "links" / "linkdir")
+    _utils.copy_tree(src, tmp_path / "followed")
+    assert not os.path.islink(tmp_path / "followed" / "link.txt")
+    assert (tmp_path / "followed" / "linkdir" / "f.txt").read_bytes() == b"x"

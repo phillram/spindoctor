@@ -479,7 +479,7 @@ def test_failed_restore_puts_the_current_folder_back(isolated_config, tmp_path, 
     def broken_copy(_src, dest, **_kwargs):
         _write_bytes(Path(dest) / "Settings.ini", b"half")
         raise OSError("the backup drive was unplugged")
-    monkeypatch.setattr(shutil, "copytree", broken_copy)
+    monkeypatch.setattr(backup, "copy_tree", broken_copy)
 
     with pytest.raises(OSError, match="unplugged"):
         backup.apply_restore(plan, overwrite=True)

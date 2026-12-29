@@ -46,6 +46,53 @@ class _SafeWriter:
         setattr(object.__getattribute__(self, "_w"), name, value)
 
 
+class ConsoleStream:
+    """``sys.stdout`` (or ``sys.stderr``) for a rich Console, looked up at each
+    write, that hides its file number when it isn't a console.
+
+    On Windows, rich can't tell what a pipe supports, so it keeps its old
+    console mode, and in that mode it writes every styled piece of text on its
+    own, with a flush and a console call each, whenever the file is the real
+    stdout or stderr. The GUI reads every command through a pipe, so a long
+    report took minutes to write. Without a file number rich writes the same
+    text in large pieces; what it draws is unchanged (same width, same
+    characters). A real console keeps the file number, and its colors.
+    """
+
+    def __init__(self, name: str) -> None:
+        object.__setattr__(self, "_name", name)
+
+    def _target(self):
+        stream = getattr(sys, object.__getattribute__(self, "_name"))
+        # A rich Live display swaps in a proxy that writes back to the console.
+        return getattr(stream, "rich_proxied_file", stream)
+
+    def write(self, s: str) -> int:
+        return self._target().write(s)
+
+    def flush(self) -> None:
+        self._target().flush()
+
+    def isatty(self) -> bool:
+        try:
+            return bool(self._target().isatty())
+        except (AttributeError, ValueError, OSError):
+            return False
+
+    def __getattr__(self, name: str) -> object:
+        if name == "rich_proxied_file":
+            raise AttributeError(name)
+        if name == "fileno" and not self.isatty():
+            raise AttributeError(name)
+        return getattr(self._target(), name)
+
+
+def console_file(name: str = "stdout") -> Optional[ConsoleStream]:
+    """The ``file`` for a rich Console on *name*: see :class:`ConsoleStream`.
+    ``None`` (rich's own choice) off Windows, where rich doesn't do this."""
+    return ConsoleStream(name) if sys.platform == "win32" else None
+
+
 def enable_windows_utf8_console() -> None:
     """Switch the process's stdio to UTF-8 on Windows; no-op elsewhere.
 
