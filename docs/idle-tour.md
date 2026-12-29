@@ -108,6 +108,14 @@ a minute after HyperSpin's own idle `Time`. It stays off after a real control wa
 used, once the tour limit is reached, and with native joystick input enabled.
 A settings file from before this key uses the default.
 
+HyperSpin has a second, invisible window. When that one has the keyboard,
+HyperSpin still counts as the front window and keeps spinning, but every key goes
+nowhere. The tour checks before each key: it gives the keyboard back to
+HyperSpin's main window, waits half a second and then presses ("HyperSpin's
+keyboard was on ..." in the log). If that doesn't work it presses nothing and
+says so once. When a wheel doesn't open or close after a key, the log names the
+window that had the keyboard.
+
 It sends no input during games, spins, popups, lost focus or detected real input.
 Exit is sent only inside a console, and Up only on the main menu. With native
 joystick input enabled, it uses landing-only transitions and sends no Down or
