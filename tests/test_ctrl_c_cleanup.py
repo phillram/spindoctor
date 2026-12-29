@@ -53,22 +53,22 @@ def test_backup_keyboard_interrupt_removes_partial_dest(
     backup_target.mkdir(parents=True, exist_ok=True)
     plan = plan_backup(cfg, backup_target, ["roms"])
 
-    real_copytree = shutil.copytree
+    real_copytree = backup_mod.copy_tree
 
     def boom(src, dest, *a, **kw):
-        # Mimic shutil.copytree's mid-flight failure: create the dest
+        # Mimic copy_tree's mid-flight failure: create the dest
         # then raise KeyboardInterrupt. Without the cleanup hook in
         # backup.apply_backup, this dest would be left dangling.
         Path(dest).mkdir(parents=True, exist_ok=True)
         (Path(dest) / "partial.zip").write_bytes(b"half")
         raise KeyboardInterrupt()
 
-    monkeypatch.setattr(shutil, "copytree", boom)
+    monkeypatch.setattr(backup_mod, "copy_tree", boom)
     try:
         with pytest.raises(KeyboardInterrupt):
             apply_backup(plan, cfg)
     finally:
-        monkeypatch.setattr(shutil, "copytree", real_copytree)
+        monkeypatch.setattr(backup_mod, "copy_tree", real_copytree)
 
     # The half-written component dest must be gone.
     leftover = list(Path(plan.backup_root).rglob("partial.zip"))
@@ -100,19 +100,19 @@ def test_migrate_keyboard_interrupt_keep_source_removes_partial_dest(
         ],
     )
 
-    real_copytree = shutil.copytree
+    real_copytree = migrate_mod.copy_tree
 
     def boom(src, dest, *a, **kw):
         Path(dest).mkdir(parents=True, exist_ok=True)
         (Path(dest) / "partial.zip").write_bytes(b"half")
         raise KeyboardInterrupt()
 
-    monkeypatch.setattr(shutil, "copytree", boom)
+    monkeypatch.setattr(migrate_mod, "copy_tree", boom)
     try:
         with pytest.raises(KeyboardInterrupt):
             apply_migration(plan, keep_source=True, update_config=False)
     finally:
-        monkeypatch.setattr(shutil, "copytree", real_copytree)
+        monkeypatch.setattr(migrate_mod, "copy_tree", real_copytree)
 
     assert not dest_root.exists() or not any(dest_root.iterdir()), (
         f"partial migration dest not cleaned up: {list(dest_root.rglob('*'))}"
@@ -205,7 +205,7 @@ def test_backup_keyboard_interrupt_writes_partial_manifest(
     backup_target.mkdir(parents=True, exist_ok=True)
     plan = plan_backup(cfg, backup_target, ["settings", "roms"])
 
-    real_copytree = shutil.copytree
+    real_copytree = backup_mod.copy_tree
     call_count = {"n": 0}
 
     def flaky(src, dest, *a, **kw):
@@ -217,12 +217,12 @@ def test_backup_keyboard_interrupt_writes_partial_manifest(
         Path(dest).mkdir(parents=True, exist_ok=True)
         raise KeyboardInterrupt()
 
-    monkeypatch.setattr(shutil, "copytree", flaky)
+    monkeypatch.setattr(backup_mod, "copy_tree", flaky)
     try:
         with pytest.raises(KeyboardInterrupt):
             apply_backup(plan, cfg)
     finally:
-        monkeypatch.setattr(shutil, "copytree", real_copytree)
+        monkeypatch.setattr(backup_mod, "copy_tree", real_copytree)
 
     manifests = list(Path(plan.backup_root).rglob("manifest.json"))
     assert len(manifests) == 1, f"expected partial manifest, got {manifests}"

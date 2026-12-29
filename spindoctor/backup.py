@@ -30,7 +30,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Optional
 
-from ._utils import dir_size as _dir_size
+from ._utils import copy_tree, dir_size as _dir_size
 
 # Byte-formatting and free-space helpers live in `_utils` so they can
 # be shared across backup / migrate / cleanup without three copies of
@@ -373,8 +373,8 @@ def apply_backup(
 
             current_dest = dest
             if src.is_dir():
-                shutil.copytree(str(src), str(dest),
-                                ignore=shutil.ignore_patterns("*.lock") if item.component == "settings" else None)
+                copy_tree(src, dest,
+                          ignore=shutil.ignore_patterns("*.lock") if item.component == "settings" else None)
             else:
                 shutil.copy2(str(src), str(dest))
             current_dest = None
@@ -592,7 +592,7 @@ def apply_restore(
         if item.component == "settings" and src.is_dir() and dest.is_dir() and overwrite:
             # The running GUI holds gui.lock open. Never remove its directory,
             # and never copy a lock from an older backup over the live lock.
-            shutil.copytree(src, dest, dirs_exist_ok=True, ignore=shutil.ignore_patterns("*.lock"))
+            copy_tree(src, dest, dirs_exist_ok=True, ignore=shutil.ignore_patterns("*.lock"))
             restored += 1
             if progress_cb:
                 progress_cb(item, "done")
@@ -623,8 +623,8 @@ def apply_restore(
         try:
             dest.parent.mkdir(parents=True, exist_ok=True)
             if src.is_dir():
-                shutil.copytree(str(src), str(dest),
-                                ignore=shutil.ignore_patterns("*.lock") if item.component == "settings" else None)
+                copy_tree(src, dest,
+                          ignore=shutil.ignore_patterns("*.lock") if item.component == "settings" else None)
             else:
                 shutil.copy2(str(src), str(dest))
         except BaseException:
