@@ -5798,7 +5798,7 @@ class _SpinDoctorGUI:
         # System dropdown depends on roms_dir/hyperspin_dir; refresh it.
         self._refresh_systems(cfg=cfg)
 
-    # ── Wheels tab (LEGACY — content merged into _build_tools_tab) ──────────────
+    # ── Favorites controls (Custom Wheels page) ──────────────────────────────────
 
     def _fav_add(self) -> None:
         sys_ = self._fav_system_var.get().strip()

@@ -914,9 +914,6 @@ def add_videos(
     return results
 
 
-def add_video(config: Config, source: Path, *, apply: bool = False) -> AddResult:
-    return add_videos(config, [source], apply=apply)[0]
-
 
 def remove_videos(
     config: Config, filenames: "list[str]", *, apply: bool = False,
@@ -944,9 +941,6 @@ def remove_videos(
     return results
 
 
-def remove_video(config: Config, filename: str, *, apply: bool = False) -> RemoveResult:
-    return remove_videos(config, [filename], apply=apply)[0]
-
 
 def restore_videos(
     config: Config, filenames: "list[str]", *, apply: bool = False,
@@ -970,9 +964,6 @@ def restore_videos(
         results.append(RestoreResult(filename=filename, moved=True))
     return results
 
-
-def restore_video(config: Config, filename: str, *, apply: bool = False) -> RestoreResult:
-    return restore_videos(config, [filename], apply=apply)[0]
 
 
 # ── the swap itself ──────────────────────────────────────────────────────────

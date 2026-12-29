@@ -18,7 +18,6 @@ from spindoctor.config import Config
 from spindoctor.database import GameEntry, HyperspinDatabase
 from spindoctor.edit import (
     EditChange, apply_batch_edit, apply_rename, build_filter,
-    find_latest_edit_manifest, find_latest_rename_manifest,
     find_matching_games, list_edit_manifests, list_rename_manifests,
     parse_filter_clause, parse_year_range, plan_batch_edit, plan_rename,
     undo_batch_edit, undo_rename,
@@ -182,7 +181,6 @@ def test_list_edit_manifests_after_apply(isolated_config, tmp_path):
     apply_batch_edit(cfg, "nes", games, [EditChange("rating", "4", "set")])
     manifests = list_edit_manifests()
     assert len(manifests) == 1
-    assert find_latest_edit_manifest() == manifests[-1]
 
 
 # ─── rename ───────────────────────────────────────────────────────────────────
@@ -297,7 +295,6 @@ def test_list_rename_manifests_after_apply(isolated_config, tmp_path):
     apply_rename(plan, cfg)
     manifests = list_rename_manifests()
     assert len(manifests) == 1
-    assert find_latest_rename_manifest() == manifests[-1]
 
 
 # ─── _rewrite_pclauncher_section ──────────────────────────────────────────────

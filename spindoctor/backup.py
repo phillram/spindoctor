@@ -473,11 +473,6 @@ def list_backups(target: Path) -> list[Path]:
     return sorted(out, key=numbered_path_key)
 
 
-def find_latest_backup(target: Path) -> Optional[Path]:
-    backups = list_backups(target)
-    return backups[-1] if backups else None
-
-
 # ─── restore ──────────────────────────────────────────────────────────────────
 
 

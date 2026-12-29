@@ -7,6 +7,12 @@ import pytest
 from spindoctor import romutils
 
 
+def find_best_match(query, candidates, threshold=0.80):
+    return romutils._find_best_normalized_match(
+        romutils.normalize(query), ((name, romutils.normalize(name)) for name in candidates), threshold,
+    )
+
+
 def reference_match(query, candidates, threshold):
     best = None
     for name in candidates:
@@ -22,8 +28,8 @@ def test_matching_agrees_with_reference(threshold):
     names = ["", "Mario (USA)", "Mario", "tide", "diet", "a" * 210 + "b"]
     names += ["".join(rng.choices("abcde _-123", k=rng.randrange(1, 35))) for _ in range(80)]
     for query in ["", "mario", "diet", "tide", "a" * 210 + "c", *names[10:30]]:
-        assert romutils.find_best_match(query, names, threshold) == reference_match(query, names, threshold)
-    assert romutils.find_best_match("game", [], threshold) is None
+        assert find_best_match(query, names, threshold) == reference_match(query, names, threshold)
+    assert find_best_match("game", [], threshold) is None
 
 
 def test_matching_skips_candidates_that_cannot_beat_best(monkeypatch):
@@ -33,13 +39,12 @@ def test_matching_skips_candidates_that_cannot_beat_best(monkeypatch):
             scored.append(self.b)
             return super().ratio()
     monkeypatch.setattr(romutils, "SequenceMatcher", CountingMatcher)
-    assert romutils.find_best_match("mario", ["maria", "zzzzz", "x"]) == ("maria", 0.8)
+    assert find_best_match("mario", ["maria", "zzzzz", "x"]) == ("maria", 0.8)
     assert scored == ["maria"]
 
 
 def test_fuzzy_match_short_circuits_first_normalized_exact_match(config_home, monkeypatch):
-    from spindoctor import romutils
     def fail(*args, **kwargs):
         pytest.fail("an exact match should not need fuzzy scoring")
     monkeypatch.setattr(romutils, "SequenceMatcher", fail)
-    assert romutils.find_best_match("Mario", ["Mario (USA)", "Mario"]) == ("Mario (USA)", 1.0)
+    assert find_best_match("Mario", ["Mario (USA)", "Mario"]) == ("Mario (USA)", 1.0)

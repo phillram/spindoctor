@@ -601,16 +601,6 @@ def list_rename_manifests() -> list[Path]:
     return sorted(RENAME_DIR.glob(f"{RENAME_MANIFEST_PREFIX}*.json"), key=numbered_path_key)
 
 
-def find_latest_edit_manifest() -> Optional[Path]:
-    manifests = list_edit_manifests()
-    return manifests[-1] if manifests else None
-
-
-def find_latest_rename_manifest() -> Optional[Path]:
-    manifests = list_rename_manifests()
-    return manifests[-1] if manifests else None
-
-
 def edit_manifest_summary(path: Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))

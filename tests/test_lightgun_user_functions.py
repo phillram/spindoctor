@@ -21,7 +21,7 @@ from spindoctor.config import Config, save_config
 from spindoctor.lightgun import (
     LightgunInstall,
     audit_system_wiring,
-    detect_lightgun_systems,
+    detect_lightgun_wiring,
     plan_wire_system,
 )
 
@@ -236,7 +236,7 @@ def test_detect_lists_systems_wired_via_user_functions(tmp_path):
     _write(uf / "Driving Games.ahk", _ahk("Run, JoyToKey.exe", "; " + SINDEN_RUN))
     _write(uf / "American Laser Games.ahk", _ahk(SINDEN_RUN))
 
-    assert detect_lightgun_systems(cfg) == ["American Laser Games", "Gun Games", "MAME"]
+    assert list(detect_lightgun_wiring(cfg)) == ["American Laser Games", "Gun Games", "MAME"]
     wiring = lightgun.detect_lightgun_wiring(cfg)
     assert wiring["MAME"] == "Pre_Launch_App"
     assert wiring["Gun Games"] == f"User Functions: {UF}\\Emulators\\MAME (Gun Games).ahk"
@@ -355,7 +355,7 @@ def test_an_empty_pre_launch_app_does_not_take_the_next_line(tmp_path, hooks, ex
     status = audit_system_wiring("MAME", cfg)
     assert status.pre_launch == expected
     assert status.is_wired == (expected is not None)
-    assert detect_lightgun_systems(cfg) == ([] if expected is None else ["MAME"])
+    assert list(detect_lightgun_wiring(cfg)) == ([] if expected is None else ["MAME"])
     if expected is not None:
         assert status.target == "mame"
 
@@ -443,7 +443,7 @@ def test_run_must_launch_the_gun_not_merely_name_it(tmp_path, line):
     cfg, uf = _cabinet(tmp_path)
     _write(uf / "Gun Games.ahk", _ahk(line))
     assert not audit_system_wiring("Gun Games", cfg).wired_via_user_functions
-    assert detect_lightgun_systems(cfg) == []
+    assert list(detect_lightgun_wiring(cfg)) == []
     cfg.set_lightgun("Gun Games", True)
     assert _node(health.check_lightguns(cfg), "Gun Games").status == health.Status.FAIL
     plan = plan_wire_system("Gun Games", cfg, _install(tmp_path), target_override="mame")
@@ -465,7 +465,7 @@ def test_emulator_wiring_must_cover_default_and_game_overrides(
     assert node.status == expected
     if expected == health.Status.INFO:
         assert "other games may run with no gun" in node.detail
-    assert detect_lightgun_systems(cfg) == ["Gun Games"]
+    assert list(detect_lightgun_wiring(cfg)) == ["Gun Games"]
 
 
 def test_empty_post_launch_does_not_warn_about_replacing_the_next_key(tmp_path):

@@ -74,27 +74,6 @@ def test_et_indent_accepts_bare_element(monkeypatch):
     assert "\n  <game>" in out
 
 
-# ─── ast_unparse ──────────────────────────────────────────────────────────────
-
-
-def test_ast_unparse_native_path():
-    node = ast.parse("x = 1 + 2", mode="exec")
-    out = _compat.ast_unparse(node)
-    # Either native unparse or ast.dump — both are non-empty strings
-    # and stable within a single interpreter run, which is all this
-    # polyfill promises.
-    assert isinstance(out, str) and out
-
-
-def test_ast_unparse_fallback(monkeypatch):
-    monkeypatch.delattr(ast, "unparse", raising=False)
-    node = ast.parse("x = 1", mode="exec")
-    out = _compat.ast_unparse(node)
-    # Fallback uses ast.dump — output should contain the literal node names.
-    assert "Module" in out
-    assert "Assign" in out
-
-
 # ─── enable_windows_utf8_console ──────────────────────────────────────────────
 
 

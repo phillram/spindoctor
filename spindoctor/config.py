@@ -463,14 +463,6 @@ class Config:
             if not ovr:
                 self.system_overrides.pop(system_name, None)
 
-    def get_ignore_list(self, system_name: Optional[str] = None) -> list[str]:
-        if system_name:
-            return list(self.ignore_lists.get(system_name, []))
-        all_names: list[str] = []
-        for lst in self.ignore_lists.values():
-            all_names.extend(lst)
-        return all_names
-
     # ── serialization ──────────────────────────────────────────────────────────
 
     def to_dict(self) -> dict:

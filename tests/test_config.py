@@ -1,7 +1,7 @@
 """Tests for spindoctor.config.
 
 Exercises the dataclass-level helpers (is_valid, is_ignored, add_ignore,
-remove_ignore, get_ignore_list, set_lightgun, lightgun_systems) and the
+remove_ignore, set_lightgun, lightgun_systems) and the
 module-level functions (load_config, save_config, get_system_overrides,
 reset_override_cache, get_rom_extensions, get_systems).
 
@@ -73,13 +73,6 @@ def test_remove_ignore_returns_false_when_missing():
     cfg.add_ignore("alpha", "NES")
     assert cfg.remove_ignore("alpha", "NES") is True
     assert cfg.remove_ignore("alpha", "NES") is False  # already gone
-
-
-def test_get_ignore_list_per_system_and_global():
-    cfg = Config(ignore_lists={"NES": ["a"], "SNES": ["b", "c"]})
-    assert cfg.get_ignore_list("NES") == ["a"]
-    assert cfg.get_ignore_list("SNES") == ["b", "c"]
-    assert sorted(cfg.get_ignore_list()) == ["a", "b", "c"]
 
 
 # ─── lightgun helpers ────────────────────────────────────────────────────────

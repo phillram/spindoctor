@@ -192,10 +192,6 @@ def _save_media_cache(system_name: str, cache: dict[str, str]) -> None:
     _cache.save(MEDIA_CACHE_DIR, system_name, cache)
 
 
-def clear_media_cache(system_name: Optional[str] = None) -> int:
-    return _cache.clear(MEDIA_CACHE_DIR, system_name)
-
-
 def pick_media(
     item_name: str,
     media_type: str,

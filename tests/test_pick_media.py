@@ -54,13 +54,3 @@ def test_pick_skip_records_sentinel(tmp_path, monkeypatch):
     assert chosen is None
     cache = json.loads(matcher._media_cache_path("MAME").read_text(encoding="utf-8"))
     assert cache["Game::wheel"] == matcher.SKIP_SENTINEL
-
-
-def test_clear_media_cache(tmp_path, monkeypatch):
-    _patch_cache_dir(tmp_path, monkeypatch)
-    p = matcher._media_cache_path("MAME")
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text("{}", encoding="utf-8")
-    n = matcher.clear_media_cache("MAME")
-    assert n == 1
-    assert not p.exists()

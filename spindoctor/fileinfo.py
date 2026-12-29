@@ -299,32 +299,6 @@ def scan_game(
     return report
 
 
-def scan_system(
-    system_name: str,
-    roms_base: Path,
-    media_base: Path,
-    db_games: "dict[str, GameEntry]",
-    game_names: Optional[list[str]] = None,
-    media_types: Optional[list[str]] = None,
-) -> list[GameFileReport]:
-    """Scan all (or a subset of) games in a system."""
-    names = game_names or sorted(db_games.keys())
-    standins = PlaceholderIndex()
-    cfg = replace(load_config(), roms_dir=str(roms_base))
-    roms = find_system_roms(system_name, cfg, names)
-    return [
-        scan_game(
-            name, system_name, roms_base, media_base,
-            db_entry=db_games.get(name),
-            media_types=media_types,
-            standins=standins,
-            config=cfg,
-            roms=roms,
-        )
-        for name in names
-    ]
-
-
 # ─── image helpers ────────────────────────────────────────────────────────────
 
 def _png_dimensions(path: Path) -> tuple[int, int]:

@@ -17,14 +17,12 @@ from spindoctor.introvideo import (
     IntroVideoError,
     SWAP_BAT_FILENAME,
     SWAP_RETRY_ATTEMPTS,
-    add_video,
     add_videos,
     autorun_status,
     install_autorun,
     list_videos,
-    remove_video,
     remove_videos,
-    restore_video,
+    restore_videos,
     swap_video,
     uninstall_autorun,
 )
@@ -64,7 +62,7 @@ def test_list_videos_shows_enabled(layout):
 
 def test_list_videos_shows_disabled_separately(layout):
     cfg, pool_dir, _target = layout
-    remove_video(cfg, "Capcom Intro.mp4", apply=True)
+    remove_videos(cfg, ["Capcom Intro.mp4"], apply=True)[0]
     videos = list_videos(cfg)
     names = {v.filename: v.enabled for v in videos}
     assert names == {"Capcom Intro.mp4": False, "FF16 Victory Theme.mp4": True}
@@ -74,7 +72,7 @@ def test_add_video_dry_run_does_not_copy(layout, tmp_path):
     cfg, pool_dir, _target = layout
     source = tmp_path / "new.mp4"
     source.write_bytes(b"new")
-    result = add_video(cfg, source, apply=False)
+    result = add_videos(cfg, [source], apply=False)[0]
     assert result.copied is True  # preview: "would copy"
     assert not (pool_dir / "new.mp4").exists()
 
@@ -83,7 +81,7 @@ def test_add_video_apply_copies(layout, tmp_path):
     cfg, pool_dir, _target = layout
     source = tmp_path / "new.mp4"
     source.write_bytes(b"new")
-    result = add_video(cfg, source, apply=True)
+    result = add_videos(cfg, [source], apply=True)[0]
     assert result.copied is True
     assert (pool_dir / "new.mp4").read_bytes() == b"new"
 
@@ -92,7 +90,7 @@ def test_add_video_never_overwrites_existing(layout, tmp_path):
     cfg, pool_dir, _target = layout
     source = tmp_path / "Capcom Intro.mp4"
     source.write_bytes(b"different bytes")
-    result = add_video(cfg, source, apply=True)
+    result = add_videos(cfg, [source], apply=True)[0]
     assert result.already_present is True
     assert result.copied is False
     assert (pool_dir / "Capcom Intro.mp4").read_bytes() == CAPCOM
@@ -101,7 +99,7 @@ def test_add_video_never_overwrites_existing(layout, tmp_path):
 def test_add_video_missing_source_raises(layout, tmp_path):
     cfg, _pool_dir, _target = layout
     with pytest.raises(IntroVideoError):
-        add_video(cfg, tmp_path / "nope.mp4", apply=True)
+        add_videos(cfg, [tmp_path / "nope.mp4"], apply=True)[0]
 
 
 def test_add_videos_batch_validates_all_before_copying(layout, tmp_path):
@@ -115,7 +113,7 @@ def test_add_videos_batch_validates_all_before_copying(layout, tmp_path):
 
 def test_remove_video_dry_run_does_not_move(layout):
     cfg, pool_dir, _target = layout
-    result = remove_video(cfg, "Capcom Intro.mp4", apply=False)
+    result = remove_videos(cfg, ["Capcom Intro.mp4"], apply=False)[0]
     assert result.moved is True  # preview: "would move"
     assert (pool_dir / "Capcom Intro.mp4").exists()
     assert not (pool_dir / "Disabled" / "Capcom Intro.mp4").exists()
@@ -123,7 +121,7 @@ def test_remove_video_dry_run_does_not_move(layout):
 
 def test_remove_video_apply_moves_to_disabled(layout):
     cfg, pool_dir, _target = layout
-    result = remove_video(cfg, "Capcom Intro.mp4", apply=True)
+    result = remove_videos(cfg, ["Capcom Intro.mp4"], apply=True)[0]
     assert result.moved is True
     assert not (pool_dir / "Capcom Intro.mp4").exists()
     assert (pool_dir / "Disabled" / "Capcom Intro.mp4").read_bytes() == CAPCOM
@@ -131,22 +129,22 @@ def test_remove_video_apply_moves_to_disabled(layout):
 
 def test_remove_video_not_found(layout):
     cfg, _pool_dir, _target = layout
-    result = remove_video(cfg, "Ghost.mp4", apply=True)
+    result = remove_videos(cfg, ["Ghost.mp4"], apply=True)[0]
     assert result.moved is False
     assert result.reason == "not_found"
 
 
 def test_remove_video_case_insensitive(layout):
     cfg, pool_dir, _target = layout
-    result = remove_video(cfg, "capcom intro.mp4", apply=True)
+    result = remove_videos(cfg, ["capcom intro.mp4"], apply=True)[0]
     assert result.moved is True
     assert (pool_dir / "Disabled" / "Capcom Intro.mp4").exists()
 
 
 def test_restore_video_moves_back(layout):
     cfg, pool_dir, _target = layout
-    remove_video(cfg, "Capcom Intro.mp4", apply=True)
-    result = restore_video(cfg, "Capcom Intro.mp4", apply=True)
+    remove_videos(cfg, ["Capcom Intro.mp4"], apply=True)[0]
+    result = restore_videos(cfg, ["Capcom Intro.mp4"], apply=True)[0]
     assert result.moved is True
     assert (pool_dir / "Capcom Intro.mp4").exists()
     assert not (pool_dir / "Disabled" / "Capcom Intro.mp4").exists()
@@ -154,7 +152,7 @@ def test_restore_video_moves_back(layout):
 
 def test_restore_video_not_found(layout):
     cfg, _pool_dir, _target = layout
-    result = restore_video(cfg, "Ghost.mp4", apply=True)
+    result = restore_videos(cfg, ["Ghost.mp4"], apply=True)[0]
     assert result.moved is False
     assert result.reason == "not_found"
 
@@ -170,10 +168,10 @@ def test_remove_never_deletes_the_file(layout):
 
 def test_restore_conflict_when_pool_already_has_same_name(layout):
     cfg, pool_dir, _target = layout
-    remove_video(cfg, "Capcom Intro.mp4", apply=True)
+    remove_videos(cfg, ["Capcom Intro.mp4"], apply=True)[0]
     # A different file lands back in the pool under the same name.
     (pool_dir / "Capcom Intro.mp4").write_bytes(b"conflict")
-    result = restore_video(cfg, "Capcom Intro.mp4", apply=True)
+    result = restore_videos(cfg, ["Capcom Intro.mp4"], apply=True)[0]
     assert result.moved is False
     assert result.reason == "conflict"
     # Neither copy was touched.
@@ -216,7 +214,7 @@ def test_swap_video_apply_copies_picked_file(layout):
 
 def test_swap_video_only_considers_enabled_videos(layout):
     cfg, pool_dir, target = layout
-    remove_video(cfg, "Capcom Intro.mp4", apply=True)
+    remove_videos(cfg, ["Capcom Intro.mp4"], apply=True)[0]
     result = swap_video(cfg, apply=True, rng=random.Random(1))
     assert result.picked == "FF16 Victory Theme.mp4"
     assert result.pool_size == 1
