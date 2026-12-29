@@ -13,6 +13,7 @@ modules do (:meth:`_RomLookup.module_setting`).
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -520,14 +521,34 @@ class _RomLookup:
         return self._mame_names
 
 
+_WHEEL_GAMES: dict[tuple, tuple[list[str], dict[str, str]]] = {}
+
+
 def _wheel_games(system: str, databases_dir: Path) -> tuple[list[str], dict[str, str]]:
     """The wheel's database names, plus ``{name: raw name}`` for names whose XML
-    ``name`` attribute has leading or trailing spaces (:func:`_raw_game_names`)."""
-    try:
-        games = list(load_database(system, databases_dir).games().keys())
-    except Exception:  # noqa: BLE001 — DB integrity is check_databases' job
-        return [], {}
-    return games, (_raw_game_names(system, databases_dir) if games else {})
+    ``name`` attribute has leading or trailing spaces (:func:`_raw_game_names`).
+
+    Parsed once per database file and content: about ten health checks ask
+    for every wheel. Keyed on the bytes, not the date, which FAT and exFAT
+    drives keep to 2 seconds. Each caller gets its own copy."""
+    key = None
+    xml_path = find_database(system, databases_dir)
+    if xml_path is not None:
+        try:
+            with open(xml_path, "rb") as fh:
+                key = (os.path.normcase(str(xml_path)), hashlib.blake2b(fh.read(), digest_size=16).digest())
+        except OSError:
+            pass
+    found = _WHEEL_GAMES.get(key) if key is not None else None
+    if found is None:
+        try:
+            games = list(load_database(system, databases_dir).games().keys())
+        except Exception:  # noqa: BLE001 — DB integrity is check_databases' job
+            return [], {}
+        found = (games, (_raw_game_names(system, databases_dir) if games else {}))
+        if key is not None:
+            _WHEEL_GAMES[key] = found
+    return list(found[0]), dict(found[1])
 
 
 def _raw_game_names(system: str, databases_dir: Path) -> dict[str, str]:
