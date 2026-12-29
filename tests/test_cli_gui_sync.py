@@ -55,7 +55,8 @@ ALLOWED_IMPORTS = {
     ":__app_name__", ":__version__", ":update_check",
     "_errors:humanize_oserror", "_utils:format_bytes", "_utils:numbered_path_key",
     "_runtime:TOOL_MODULES", "_runtime:WORKER_FLAG", "_runtime:dispatch_worker", "_runtime:ensure_worker_stdio",
-    "_runtime:frozen_tool_command", "_runtime:missing_exe_guard", "_runtime:stop_worker",
+    "_runtime:frozen_tool_command", "_runtime:missing_exe_guard", "_runtime:remember_exe",
+    "_runtime:stop_worker",
     "_runtime:tool_command_text", "_singleton:SingletonLock", "_singleton:default_lock_path",
     # The GUI's own settings (window size, UI scale) live in the config file.
     "config:CONFIG_DIR", "config:CONFIG_FILE", "config:Config", "config:load_config", "config:save_config",

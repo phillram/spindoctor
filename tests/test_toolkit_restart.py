@@ -48,7 +48,7 @@ def test_restart_helper_starts_toolkit_restart_without_waiting(monkeypatch):
     helper = th.find("Restart Cabinet")
     assert helper.key == "restart-cabinet"
     body = helper.body()
-    assert 'start "" "C:\\Apps\\spindoctor.exe" --run-tool spindoctor toolkit restart\r\n' in body
+    assert 'start "" %SPINDOCTOR_EXE% --run-tool spindoctor toolkit restart\r\n' in body
     assert "/WAIT" not in body
 
 

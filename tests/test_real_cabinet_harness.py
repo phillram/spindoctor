@@ -20,6 +20,19 @@ def test_a_numbered_name_without_a_timestamp_keeps_its_number():
         "modified Arcade/Databases/MAME/MAME_2.xml"
 
 
+def test_rocketlauncher_settings_copies_read_the_same_from_any_copy_of_the_cabinet(tmp_path):
+    from spindoctor import rl_settings
+
+    lines = set()
+    for copy in ("slot01", "slot02"):
+        kept = rl_settings.good_copy_path(tmp_path / copy / "Arcade" / "RocketLauncher")
+        rel = "~/.spindoctor/rocketlauncher-settings/{}/{}".format(kept.parent.name, kept.name)
+        lines.add(normalize_change("added", rel))
+        lines.add(normalize_change("added", "~/.spindoctor/rocketlauncher-settings/" + kept.parent.name))
+    assert lines == {"added ~/.spindoctor/rocketlauncher-settings/<PATH-HASH>/RocketLauncher.ini",
+                     "added ~/.spindoctor/rocketlauncher-settings/<PATH-HASH>"}
+
+
 def test_names_that_normalize_alike_count_once():
     changes = ["added Backups/b-<TS>/x.ini"] * 3 + ["added Backups/b-<TS>/y.ini"]
     assert _summarize_changes(changes) == ["added Backups/b-<TS>/x.ini", "added Backups/b-<TS>/y.ini"]

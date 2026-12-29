@@ -656,7 +656,7 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
             entry = {"run": line, "exit": run.exit_code}
             if real:
                 changes = [normalize_change(k, r) for k, r in getattr(run, "changes", [])
-                           if not r.startswith("~/.spindoctor/logs")]
+                           if not r.startswith(("~/.spindoctor/logs", "~/.spindoctor/spindoctor-path.txt"))]
                 entry["changes"] = _summarize_changes(changes)
                 broken = sorted({normalize_damage(d) for d in getattr(run, "damaged", [])})
                 if broken:

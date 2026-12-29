@@ -427,7 +427,7 @@ def test_doctor_warns_when_the_bat_runs_a_spindoctor_thats_gone(cabinet, tmp_pat
         f'"{gone}" --run-tool spindoctor toolkit idle-tour\r\n', encoding="utf-8")
     row = _rows(_check())["Startup Script"]
     assert row.status == Status.WARN and f"runs {gone}, which no longer exists" in row.detail
-    assert row.fix == "spindoctor install-tools --tool idle-tour"
+    assert row.fix == "spindoctor install-tools --tool idle-tour --apply"
 
 
 def test_doctor_reads_a_relative_working_dir_from_the_scripts_folder(cabinet):
@@ -493,6 +493,7 @@ def test_settings_are_found_beside_the_bat_the_startup_script_starts(cabinet, tm
 def test_settings_command_shows_the_installed_settings(cabinet):
     missing = _run("toolkit", "idle-tour-settings")
     assert missing.exit_code == 1 and "Install the tour first" in missing.output
+    assert "install-tools --tool idle-tour --apply" in " ".join(missing.output.split())
     assert _run("install-tools", "--tool", "idle-tour", "--apply").exit_code == 0
     result = _run("toolkit", "idle-tour-settings")
     assert result.exit_code == 0, result.output

@@ -15,6 +15,7 @@ import pytest
 
 from spindoctor import health
 from spindoctor.config import Config
+from spindoctor.rl_rom_paths import _RomLookup
 
 OK = health.Status.OK
 WARN = health.Status.WARN
@@ -162,8 +163,17 @@ def test_games_in_roms_subfolder_names_it_in_the_fix(tmp_path):
     assert "separate several folders with |" in row.fix
 
 
-def test_games_there_as_an_unlisted_type_name_the_types_to_add(tmp_path):
-    """The files are in Rom_Path, but as types Rom_Extension doesn't list."""
+@pytest.mark.parametrize("backwards", [False, True])
+def test_games_there_as_an_unlisted_type_name_the_types_to_add(tmp_path, monkeypatch, backwards):
+    """The files are in Rom_Path, but as types Rom_Extension doesn't list. The
+    example is the same whatever order the disk lists them in (Linux: any)."""
+    real_listing = _RomLookup.listing
+
+    def listing(self, folder):
+        found = real_listing(self, folder)
+        return found and tuple(dict(sorted(names.items(), reverse=backwards)) for names in found)
+
+    monkeypatch.setattr(_RomLookup, "listing", listing)
     games = ["Akumajou Dracula", "Cho Ren Sha 68k", "Gradius"]
     cfg, rl = _cabinet(tmp_path, {"Sharp x68000": games})
     folder = tmp_path / "Games" / "Sharp x68000"

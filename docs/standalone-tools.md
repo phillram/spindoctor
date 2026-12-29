@@ -92,9 +92,8 @@ uses its first `Rom_Path` when available, otherwise its PCLauncher folder, and
 adds database/module routing and missing bundled wheel art with `--apply`.
 **Without `--apply` a wheel install only previews and writes nothing**, the
 `.bat` files included (3.12.0 and older wrote them anyway; `doctor` points out
-any left with no wheel entry). For the Tools menu the helper files are written
-straight away, and for `idle-tour` and `hyperspin-watchdog` only the Startup
-Script entry waits for `--apply`.
+any left with no wheel entry). The same goes for the Tools menu, `idle-tour`
+and `hyperspin-watchdog`.
 Existing custom art is preserved; uninstall only removes art still matching
 SpinDoctor's bytes.
 
@@ -112,7 +111,13 @@ install or uninstall, or with **Check status**):
 
 ![Cabinet tools for HyperSpin, with the Toolkit wheel picked and nothing installed yet](screenshots/07-custom-wheels-cabinet-tools.png)
 
-Helpers run through the EXE that wrote them. The cabinet helpers below
+Helpers run through the EXE that wrote them. If you move or rename it, open
+SpinDoctor once from its new place: the helpers then run it from there. The GUI
+and CLI save where they are in `.spindoctor\spindoctor-path.txt` when they
+start, and a helper looks there only when its own EXE is gone. Until then it
+says to open SpinDoctor once; `idle-tour` and `hyperspin-watchdog` have no
+window, so they just don't start. Helpers installed by 3.12.0 or older need
+installing once more to get this. The cabinet helpers below
 (`shut-down-cabinet` to `set-windows-resolution`) start their command and
 return, and from `spindoctor-cli.exe` that start would open a console window
 in front of HyperSpin. So when `spindoctor-cli.exe` writes them and

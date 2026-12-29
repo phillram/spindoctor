@@ -5,12 +5,15 @@ import os
 import subprocess
 import sys
 import traceback
+from pathlib import Path
 from typing import Optional, Sequence
 
 
 WORKER_FLAG = "--run-tool"
 GUI_EXE = "spindoctor.exe"      # windowed: no console window of its own
 CLI_EXE = "spindoctor-cli.exe"  # console program: ``start`` opens a console for it
+EXE_PATH_FILE = "spindoctor-path.txt"  # in ~/.spindoctor: the EXE opened last
+_CMD_ENCODING = "oem" if sys.platform == "win32" else "utf-8"
 TOOL_MODULES = {
     "spindoctor": "spindoctor.cli",
     "spindoctor-fav": "spindoctor.favorites",
@@ -35,22 +38,83 @@ def tool_command_text(name: str) -> str:
     return name
 
 
-def windowless_tool_command_text(name: str) -> str:
-    """:func:`tool_command_text`, run by the windowless EXE when there is one.
+def windowless_exe() -> str:
+    """The running EXE, or the windowless one beside it when that is the console EXE.
 
     For a ``.bat`` that ``start``s a command in a process of its own: from
     the console EXE, ``start`` opens a console window for it, in front of
-    HyperSpin.  When ``spindoctor-cli.exe`` wrote the ``.bat`` and
-    ``spindoctor.exe`` is beside it, the command runs in that instead: the
-    same commands, with no window.
+    HyperSpin.  ``spindoctor.exe`` beside ``spindoctor-cli.exe`` has the same
+    commands and no window.
     """
-    text = tool_command_text(name)
     exe = sys.executable
-    if getattr(sys, "frozen", False) and os.path.basename(exe).lower() == CLI_EXE:
+    if os.path.basename(exe).lower() == CLI_EXE:
         gui = os.path.join(os.path.dirname(exe), GUI_EXE)
         if os.path.isfile(gui):
-            return f'"{gui}" {WORKER_FLAG} {name}'
-    return text
+            return gui
+    return exe
+
+
+def _exe_path_file() -> Path:
+    return Path.home() / ".spindoctor" / EXE_PATH_FILE
+
+
+def remember_exe() -> None:
+    """Save where this EXE is, for cabinet helpers whose own EXE is gone.
+
+    Called when the GUI or CLI starts (not for embedded workers). Written only
+    when it changes, in the code page ``cmd.exe`` reads it with. Best effort:
+    a helper that finds nothing here says what to do.
+    """
+    if not getattr(sys, "frozen", False):
+        return
+    from ._utils import atomic_write_bytes
+
+    try:
+        data = (windowless_exe() + "\r\n").encode(_CMD_ENCODING)
+        path = _exe_path_file()
+        if path.is_file() and path.read_bytes() == data:
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_bytes(path, data)
+    except (OSError, ValueError):
+        pass
+
+
+def remembered_exe() -> Optional[str]:
+    """The EXE :func:`remember_exe` saved, if it is still there."""
+    try:
+        exe = _exe_path_file().read_bytes().decode(_CMD_ENCODING).strip()
+    except (OSError, ValueError):
+        return None
+    return exe if exe and os.path.isfile(exe) else None
+
+
+def helper_exe_lines(exe: str, *, hidden: bool = False) -> str:
+    """``.bat`` lines that set ``%SPINDOCTOR_EXE%`` (quoted) for a cabinet helper.
+
+    The EXE that wrote the helper while it exists, so two installs side by
+    side don't take helpers from each other; once it is moved or renamed, the
+    one :func:`remember_exe` saved last. With neither, the helper says so and
+    ends with exit code 2 (file not found); a *hidden* one only ends, as
+    nobody could press a key in its console.
+    """
+    saved = f'"%USERPROFILE%\\.spindoctor\\{EXE_PATH_FILE}"'
+    problem = "" if hidden else (
+        "echo SpinDoctor was moved or renamed. Open it once, then try this again.\r\n"
+        "pause\r\n"
+    )
+    return (
+        f'set SPINDOCTOR_EXE="{exe}"\r\n'
+        "if exist %SPINDOCTOR_EXE% goto run\r\n"
+        "REM Moved or renamed: use the place SpinDoctor was last opened from.\r\n"
+        "set SPINDOCTOR_LAST=\r\n"
+        f"if exist {saved} set /p SPINDOCTOR_LAST=<{saved}\r\n"
+        'set SPINDOCTOR_EXE="%SPINDOCTOR_LAST%"\r\n'
+        "if exist %SPINDOCTOR_EXE% goto run\r\n"
+        f"{problem}"
+        "exit /b 2\r\n"
+        ":run\r\n"
+    )
 
 
 def missing_exe_guard() -> str:
@@ -236,4 +300,5 @@ def cli_main(argv: Optional[Sequence[str]] = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if args[:1] == [WORKER_FLAG]:
         return dispatch_worker(args[1:])
+    remember_exe()
     return run_tool("spindoctor", args)
