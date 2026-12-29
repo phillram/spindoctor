@@ -18,7 +18,7 @@ GUI access. The EXE's folder is not the configuration directory.
 | `media_pick_cache/`, `pc_titles_cache/` | Media/title choices; deleting re-prompts |
 | `mame_listxml_cache/` | Shared per-MAME controls dump; safe to regenerate |
 | `ledblinky_library/` | Preserved custom/pruned controls and colors, **not disposable cache** |
-| `spindoctor-path.txt` | Where SpinDoctor was last opened from, for cabinet helpers whose EXE was moved; rewritten at each start |
+| `spindoctor-path.txt` | Where SpinDoctor was last opened from, for cabinet helpers whose EXE was moved; updated at each start, never in backups |
 | `gui.lock` | OS-backed single-instance lock; remaining file after a crash is harmless |
 
 Metadata-cache filenames hash the full source/system/game identity to avoid
