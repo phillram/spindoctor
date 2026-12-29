@@ -661,11 +661,16 @@ class RevertingSandbox(Sandbox):
         except OSError:
             return []
 
-    def run(self, binary, args, timeout: int = 3600) -> Run:
-        try:
-            slot = self._slots.get_nowait()
-        except queue.Empty:
+    def run(self, binary, args, timeout: int = 3600, fresh: bool = False) -> Run:
+        """Run in a copy from the pool (put back afterwards), or with *fresh*
+        in a new copy used once, so nothing an earlier command left can matter."""
+        if fresh:
             slot = self._make_slot()
+        else:
+            try:
+                slot = self._slots.get_nowait()
+            except queue.Empty:
+                slot = self._make_slot()
         self._local.slot = slot
         started = time.monotonic()
         try:
@@ -717,7 +722,18 @@ class RevertingSandbox(Sandbox):
             run.seconds = time.monotonic() - started
             return run
         finally:
-            self._slots.put(slot)
+            if fresh:
+                self._drop_slot(slot)
+            else:
+                self._slots.put(slot)
+
+    def _drop_slot(self, slot: dict) -> None:
+        for watcher in slot.get("watch", {}).values():
+            if watcher is not None:
+                watcher.close()
+        discard(slot["work"])
+        if slot.get("e") is not None:
+            discard(Path(slot["e"]).parent)
 
     def run_many(self, commands, workers: Optional[int] = None) -> List[Run]:
         return super().run_many(commands, workers=workers or self.workers)

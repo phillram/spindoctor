@@ -198,16 +198,19 @@ jobs:
 
       # The details never go into this public log: they are pushed, unprinted,
       # to the private repo phillram/spindoctor-ci-results (write deploy key).
+      # Details exist after a failure, or when something differed at first and
+      # matched when run again in a new copy of the cabinet.
       - name: Check out the private results repository
-        if: failure() || steps.mode.outputs.rebaseline == 'true'
+        if: always()
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: phillram/spindoctor-ci-results
           ssh-key: ${{ secrets.CI_RESULTS_KEY }}
           path: ci-results
 
-      - name: Keep the failure's details privately
-        if: failure()
+      - name: Keep the details privately
+        # A rebaseline's log goes there only when it failed.
+        if: failure() || (success() && steps.mode.outputs.rebaseline != 'true')
         shell: bash
         env:
           DETAILS: ${{ runner.temp }}/details-part-${{ matrix.part }}.txt
@@ -262,6 +265,10 @@ jobs:
           lines = ["### Part ${{ matrix.part }}/8", ""]
           for name, steps in data["phases"].items():
               lines += ["{}: ".format(name) + ", ".join("{} {:.0f} min".format(k, v / 60) for k, v in steps.items()), ""]
+          again = data.get("rechecked", [])
+          if again:
+              lines += ["Differed at first, matched when run again in a new copy of the cabinet "
+                        "(details in the private results repository): " + ", ".join(again), ""]
           lines += ["| seconds | button or preset |", "|---:|---|"]
           slowest = sorted(data["seconds"].items(), key=lambda kv: -kv[1])[:20]
           lines += ["| {:.0f} | {} |".format(s, k.replace("|", "\\|")) for k, s in slowest]

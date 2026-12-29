@@ -60,10 +60,14 @@ pytestmark = [
 
 
 _TIMINGS_ENV = "SPINDOCTOR_HARNESS_TIMINGS"
+_DETAILS_ENV = "SPINDOCTOR_HARNESS_DETAILS"
 
 
 @pytest.fixture(scope="module")
-def observed():
+def observed(pinned):
+    """What the cabinet does now. A result that differs from *pinned* is run
+    again in a new copy of the cabinet first (``baseline.collect``), so a
+    leftover in a reused copy isn't reported as SpinDoctor's."""
     from tests.harness import baseline
 
     try:
@@ -72,11 +76,19 @@ def observed():
     except tk.TclError as exc:  # pragma: no cover - no display
         pytest.skip("no display for Tk: {}".format(exc))
     part = baseline.shard_from_env()
-    data = baseline.collect(real=True, part=part, plan=baseline.plan_for(part))
+    data = baseline.collect(real=True, part=part, plan=baseline.plan_for(part), pinned=pinned)
     timings = os.environ.get(_TIMINGS_ENV)
     if timings:  # names and seconds only: CI prints the slowest and keeps the file
-        Path(timings).write_text(json.dumps({"seconds": data["seconds"], "phases": data["phases"]},
+        Path(timings).write_text(json.dumps({"seconds": data["seconds"], "phases": data["phases"],
+                                             "rechecked": data["rechecked"]},
                                             indent=1, ensure_ascii=False), encoding="utf-8")
+    details = os.environ.get(_DETAILS_ENV)
+    if details and data["first_try"]:  # private: CI pushes it to the results repository
+        with open(details, "a", encoding="utf-8") as f:
+            f.write("Differed at first, matched when run again in a new copy of the cabinet:\n")
+            for key, lines in sorted(data["first_try"].items()):
+                f.write("{}\n{}\n".format(key, "\n".join("   " + line for line in lines)))
+            f.write("\n")
     return data
 
 
@@ -92,9 +104,6 @@ def pinned():
 
 
 _PUBLIC_LOG = bool(os.environ.get("GITHUB_ACTIONS"))
-
-
-_DETAILS_ENV = "SPINDOCTOR_HARNESS_DETAILS"
 
 
 def _fail(header: str, problems: list, keys: list) -> None:

@@ -477,3 +477,58 @@ def test_listxml_caches_read_the_same_from_any_copy_of_the_cabinet():
     # Hashes that are mostly digits no longer read as timestamps.
     assert normalize_change("added", "~/.spindoctor/mame_listxml_cache/mame64-12345678.xml") == \
         "added ~/.spindoctor/mame_listxml_cache/mame64-<PATH-HASH>.xml"
+
+
+def _observation(buttons=None, presets=None, commands=None):
+    return {"buttons": buttons or {}, "presets": presets or {}, "commands": commands or {}}
+
+
+def test_recheck_keeps_a_match_from_a_new_copy_and_says_what_differed_first():
+    from tests.harness.baseline import recheck
+
+    pinned = _observation(presets={"backup info": {"run": "spindoctor backup info", "exit": 0, "changes": ["added X/ (14 files)"]},
+                                   "doctor": {"exit": 0, "changes": []}})
+    first = _observation(presets={"backup info": {"run": "spindoctor backup info", "exit": 0, "changes": ["added X/ (13 files)"]},
+                                  "doctor": {"exit": 0, "changes": []}},
+                         commands={("presets", "backup info"): [4], ("presets", "doctor"): [7]})
+    asked = []
+
+    def again(commands):
+        asked.append(commands)
+        return _observation(presets={"backup info": {"run": "spindoctor backup info", "exit": 0, "changes": ["added X/ (14 files)"]},
+                                     "doctor": {"exit": 0, "changes": []}})
+
+    matched, first_try = recheck(first, pinned, again)
+    assert asked == [[4]]  # only the one that differed runs again
+    assert matched == ["backup info"]
+    assert first["presets"]["backup info"] == pinned["presets"]["backup info"]
+    assert first_try["backup info"] == ["- added X/ (14 files)", "+ added X/ (13 files)"]
+
+
+def test_recheck_reports_a_change_that_happens_again():
+    from tests.harness.baseline import recheck
+
+    pinned = _observation(buttons={"Wheels / Build": {"apply": {"exit": 0}}})
+    first = _observation(buttons={"Wheels / Build": {"apply": {"exit": 1}}},
+                         commands={("buttons", "Wheels / Build"): [2]})
+    matched, first_try = recheck(first, pinned, lambda commands: _observation(
+        buttons={"Wheels / Build": {"apply": {"exit": 1}}}))
+    assert (matched, first_try) == ([], {})
+    assert first["buttons"]["Wheels / Build"] == {"apply": {"exit": 1}}
+
+
+def test_recheck_leaves_new_buttons_and_many_changes_alone():
+    from tests.harness import baseline
+
+    def never(commands):
+        raise AssertionError("nothing should run again")
+
+    # A button the baseline doesn't have is a real change.
+    first = _observation(buttons={"New / Button": {"apply": {"exit": 0}}},
+                         commands={("buttons", "New / Button"): [0]})
+    assert baseline.recheck(first, _observation(), never) == ([], {})
+    # Too many at once is a real change too.
+    many = {"p{}".format(i): {"exit": 1} for i in range(baseline.RECHECK_LIMIT + 1)}
+    first = _observation(presets=many, commands={("presets", k): [i] for i, k in enumerate(many)})
+    pinned = _observation(presets={k: {"exit": 0} for k in many})
+    assert baseline.recheck(first, pinned, never) == ([], {})
