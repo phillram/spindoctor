@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
-- **`doctor` and the LEDBlinky commands are faster on a big cabinet.** MAME's game lists are read about four times faster, as the parts SpinDoctor never uses (ROMs, chips, DIP switches) are skipped, and `doctor` reads each wheel's games once instead of once per check. On a copy of a real cabinet, `doctor` went from 104 to 72 seconds and `ledblinky generate` and `ledblinky audit` from about 40 to under 20, with the same results.
+- **`doctor` and the LEDBlinky commands are faster on a big cabinet.** MAME's game lists are read about ten times faster, as only the parts SpinDoctor uses (each game's name, description and controls) are parsed, and `doctor` reads each wheel's games once instead of once per check. On a copy of a real cabinet, `doctor` went from 104 to 63 seconds and `ledblinky generate` and `ledblinky audit` from about 40 to 6, with the same results.
 
 ## [4.0.0] - 2026-12-28
 
