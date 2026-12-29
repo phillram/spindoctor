@@ -89,7 +89,7 @@ def resolve_cli_command(name: str) -> list[str]:
     2. **PATH lookup** — for users who installed the binaries via a package
        manager or symlinked them somewhere on ``PATH``, as long as the one
        found is this GUI's own version (:func:`_path_binary_matches`).
-       Another install's ``spindoctor`` left on ``PATH`` (an older v3 exe
+       Another install's ``spindoctor`` left on ``PATH`` (another release's EXE
        folder, say) would run other code, without the commands this GUI's
        buttons call.
     3. **Dev install** — fall back to ``sys.executable -m <module>``: the
@@ -251,15 +251,6 @@ _SIDEBAR_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Backup & move", ("Backup & Restore", "Migration")),
     ("Advanced", ("History", "Console")),
 )
-
-# Page order before "Test games" was added, for reading a gui_last_active_tab
-# index that an older version saved.
-_PAGES_BEFORE_TEST_GAMES = (
-    "Setup", "Diagnostics", "Systems", "Games", "Metadata & Media", "Maintenance",
-    "Custom Wheels", "Intro Video", "LEDBlinky", "Lightgun", "Backup & Restore",
-    "Migration", "History", "Console",
-)
-
 
 # Suffix appended to system names in all dropdowns when the system exists on
 # disk (roms_dir / databases_dir) but is absent from Main Menu.xml.  The GUI
@@ -1478,13 +1469,8 @@ class _SpinDoctorGUI:
         if getattr(_bootstrap_cfg, "gui_window_maximized", False):
             self.root.after_idle(lambda: _set_maximized(self.root))
         # Stash the persisted last-active page for _build_layout to read
-        # after the notebook is built: by name, or an older version's index
-        # (which always counts pages in the order before "Test games").
+        # after the notebook is built.
         self._restore_page = str(getattr(_bootstrap_cfg, "gui_last_active_page", "") or "")
-        if not self._restore_page:
-            idx = int(getattr(_bootstrap_cfg, "gui_last_active_tab", -1))
-            if 0 <= idx < len(_PAGES_BEFORE_TEST_GAMES):
-                self._restore_page = _PAGES_BEFORE_TEST_GAMES[idx]
 
         # Window icon — cosmetic, must never block startup.
         self._load_window_icon()
@@ -2223,7 +2209,7 @@ class _SpinDoctorGUI:
         # context on which tab to click. Auto-select the Setup tab so
         # the new user lands on the form that needs filling in. (Only
         # on a true fresh install: once any config has been saved we
-        # keep whatever tab was last active per `gui_last_active_tab`.)
+        # keep whatever tab was last active per `gui_last_active_page`.)
         try:
             if not CONFIG_FILE.exists():
                 setup_idx = self._tab_base_names.index("Setup")
@@ -5945,7 +5931,7 @@ class _SpinDoctorGUI:
             "example rendering Recently Played / Most Played alphabetically "
             "instead of by recency / play count. Update your source installation "
             "with `pip install -U spindoctor`, then refresh again. Standalone "
-            "v3 executables already include matching workers.\n\nRefresh anyway?",
+            "executables already include matching workers.\n\nRefresh anyway?",
         )
         if not proceed:
             self._append_output(
@@ -16577,22 +16563,17 @@ class _SpinDoctorGUI:
             page = self._tab_base_names[int(self._nb.index("current"))]
         except Exception:  # noqa: BLE001
             page = ""
-        # The index keeps counting pages as older versions do, so going back
-        # to one still opens the right page (or the default for a new one).
-        tab_idx = _PAGES_BEFORE_TEST_GAMES.index(page) if page in _PAGES_BEFORE_TEST_GAMES else -1
         cfg = load_config()
         dpi = round(getattr(self, "_dpi_scale", 1.0), 3)
         if (
             getattr(cfg, "gui_window_geometry", "") == geom
             and getattr(cfg, "gui_window_maximized", False) == maximized
-            and getattr(cfg, "gui_last_active_tab", -1) == tab_idx
             and getattr(cfg, "gui_last_active_page", "") == page
             and getattr(cfg, "gui_window_dpi_scale", 1.0) == dpi
         ):
             return
         cfg.gui_window_geometry = geom
         cfg.gui_window_maximized = maximized
-        cfg.gui_last_active_tab = tab_idx
         cfg.gui_last_active_page = page
         cfg.gui_window_dpi_scale = dpi
         save_config(cfg)

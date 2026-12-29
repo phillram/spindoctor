@@ -359,23 +359,23 @@ def test_get_systems_does_not_scan_cwd_when_unconfigured(tmp_path, monkeypatch):
 
 
 def test_gui_geometry_round_trips(isolated_config):
-    """Persisted window geometry / last-active tab survive a save+load
+    """Persisted window geometry / last-active page survive a save+load
     cycle so the next launch can restore them."""
     config_mod.save_config(Config(
         gui_window_geometry="1280x800+100+50",
-        gui_last_active_tab=4,
+        gui_last_active_page="Games",
     ))
     cfg = config_mod.load_config()
     assert cfg.gui_window_geometry == "1280x800+100+50"
-    assert cfg.gui_last_active_tab == 4
+    assert cfg.gui_last_active_page == "Games"
 
 
 def test_gui_geometry_defaults():
     """Fresh configs default to no saved geometry (empty string) and a
-    sentinel tab index of -1 ('don't restore anything')."""
+    blank last page ('don't restore anything')."""
     cfg = Config()
     assert cfg.gui_window_geometry == ""
-    assert cfg.gui_last_active_tab == -1
+    assert cfg.gui_last_active_page == ""
 
 
 # ─── atomic save_config ───────────────────────────────────────────────────────

@@ -57,7 +57,6 @@ audio. Automatic repair copies video and re-encodes audio to AAC when needed;
 | `region_preferences` | USA, World, Europe, Japan |
 | `strip_variant_tags_in_display_name` | `false` |
 
-Old configs using the previous metadata-source default migrate to `auto` once.
 Set an explicit source again afterward if needed. Credentials are saved locally,
 not encrypted; [protect settings and backups](privacy.md).
 
@@ -119,8 +118,8 @@ See [launch tests](workflows.md#launch-tests) before enabling cleanup removal.
 
 `ui_scale` defaults to `1.0` (range 0.6–2.0), `output_visible` to `true`.
 `gui_window_geometry`, `gui_window_dpi_scale`, `gui_window_maximized` and
-`gui_last_active_page` are managed automatically. `gui_last_active_tab` is a
-legacy fallback. The unused `gui_last_systems` key in older configs is ignored.
+`gui_last_active_page` are managed automatically. Unused keys in older configs,
+such as `gui_last_active_tab` and `gui_last_systems`, are ignored.
 
 `gui_meta_subset`, `gui_meta_auto_best`, `gui_meta_all_games`, `gui_meta_no_cache`
 and `gui_curate_regions` retain form preferences. Apply is never persisted.

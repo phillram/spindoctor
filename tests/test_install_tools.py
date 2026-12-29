@@ -268,62 +268,6 @@ def test_install_tools_add_to_system_overwrites_existing_entries(cabinet):
     assert "Default_Emulator=PCLauncher" in sys_ini.read_text(encoding="utf-8")
 
 
-# ─── stale-file cleanup tests ────────────────────────────────────────────────
-
-
-def test_install_tools_removes_stale_refresh_both_bat(cabinet):
-    """install-tools removes 'Refresh Both.bat' left by an older version."""
-    out_dir = (cabinet["rl"] / "Modules" / "HyperLaunch" / "Tools" / "spindoctor")
-    out_dir.mkdir(parents=True)
-    (out_dir / "Refresh Both.bat").write_text("@echo off\r\n", encoding="utf-8")
-    (out_dir / "Refresh Both.ini").write_text("[Settings]\r\n", encoding="utf-8")
-
-    runner = CliRunner()
-    result = runner.invoke(cli, ["install-tools", "--tool", REFRESH, "--apply"], catch_exceptions=False)
-    assert result.exit_code == 0, result.output
-
-    assert not (out_dir / "Refresh Both.bat").exists(), (
-        "Refresh Both.bat must be removed by install-tools migration"
-    )
-    assert not (out_dir / "Refresh Both.ini").exists()
-    assert (out_dir / "Refresh All.bat").exists(), "Refresh All.bat must still be written"
-
-
-def test_install_tools_add_to_system_removes_stale_refresh_both_db_entry(cabinet):
-    """install-tools --add-to-system removes the stale 'Refresh Both' DB entry."""
-    toolkit_dir = cabinet["hs"] / "Databases" / "Toolkit"
-    toolkit_dir.mkdir(parents=True)
-    db_path = toolkit_dir / "Toolkit.xml"
-
-    from spindoctor.database import GameEntry
-    db_init = HyperspinDatabase("Toolkit", db_path)
-    db_path.write_text(
-        '<?xml version="1.0" encoding="UTF-8"?>\n<menu></menu>\n',
-        encoding="utf-8",
-    )
-    db_init.load()
-    db_init.upsert_game(GameEntry(
-        name="Refresh Both", description="Refresh Both",
-        manufacturer="SpinDoctor", year="", genre="Tools",
-        players="1", enabled="Yes",
-    ))
-    db_init.save(backup=False)
-
-    runner = CliRunner()
-    result = runner.invoke(
-        cli, ["install-tools", "--tool", REFRESH, "--add-to-system", "Toolkit", "--apply"],
-        catch_exceptions=False,
-    )
-    assert result.exit_code == 0, result.output
-
-    db = HyperspinDatabase("Toolkit", db_path)
-    db.load()
-    assert "Refresh Both" not in db.games(), (
-        "'Refresh Both' DB entry must be removed by install-tools migration"
-    )
-    assert "Refresh All" in db.games(), "current 'Refresh All' entry must be present"
-
-
 # ─── uninstall-tools tests ────────────────────────────────────────────────────
 
 
@@ -344,7 +288,7 @@ def test_uninstall_tools_default_removes_bats_from_hyperlaunch_tools(cabinet):
     assert result.exit_code == 0, result.output
 
     for stem in ("Refresh Favorites", "Refresh Recently Played",
-                 "Refresh Most Played", "Refresh Both"):
+                 "Refresh Most Played", "Refresh All"):
         assert not (out_dir / f"{stem}.bat").exists(), (
             f"{stem}.bat should have been removed"
         )
@@ -394,7 +338,7 @@ def test_uninstall_tools_add_to_system_removes_bats_inis_and_db_entries(cabinet)
 
     # All SpinDoctor-written bats and INIs must be gone.
     for stem in ("Refresh Favorites", "Refresh Recently Played",
-                 "Refresh Most Played", "Refresh Both"):
+                 "Refresh Most Played", "Refresh All"):
         assert not (pcl_dir / f"{stem}.bat").exists(), (
             f"{stem}.bat should have been removed"
         )
@@ -406,61 +350,10 @@ def test_uninstall_tools_add_to_system_removes_bats_inis_and_db_entries(cabinet)
     db2 = HyperspinDatabase("Toolkit", db_path)
     db2.load()
     for name in ("Refresh Favorites", "Refresh Recently Played",
-                 "Refresh Most Played", "Refresh Both", "Refresh All"):
+                 "Refresh Most Played", "Refresh All"):
         assert name not in db2.games(), (
             f"<game name=\"{name}\"/> should have been removed from the DB"
         )
-
-
-def test_uninstall_tools_add_to_system_handles_legacy_refresh_both_files(cabinet):
-    """uninstall-tools removes 'Refresh Both' files even when 'Refresh All' was
-    also installed (or vice-versa). Verifies both current and renamed stems."""
-    toolkit_dir = cabinet["hs"] / "Databases" / "Toolkit"
-    toolkit_dir.mkdir(parents=True)
-    db_path = toolkit_dir / "Toolkit.xml"
-
-    # Seed the database with both the current name ("Refresh Both") and the
-    # renamed variant ("Refresh All") to simulate a cabinet that was partially
-    # migrated.
-    db_init = HyperspinDatabase("Toolkit", db_path)
-    db_path.write_text(
-        '<?xml version="1.0" encoding="UTF-8"?>\n<menu></menu>\n',
-        encoding="utf-8",
-    )
-    db_init.load()
-    from spindoctor.database import GameEntry
-    for name in ("Refresh Both", "Refresh All"):
-        db_init.upsert_game(GameEntry(
-            name=name, description=name,
-            manufacturer="SpinDoctor", year="", genre="Tools",
-            players="1", enabled="Yes",
-        ))
-    db_init.save(backup=False)
-
-    pcl_dir = cabinet["rl"] / "Modules" / "PCLauncher" / "Toolkit"
-    pcl_dir.mkdir(parents=True)
-    # Write both bat + ini on disk to simulate a mixed install.
-    for stem in ("Refresh Both", "Refresh All"):
-        (pcl_dir / f"{stem}.bat").write_text("@echo off\r\n", encoding="utf-8")
-        (pcl_dir / f"{stem}.ini").write_text("[Settings]\r\n", encoding="utf-8")
-
-    runner = CliRunner()
-    result = runner.invoke(
-        cli, ["uninstall-tools", "--add-to-system", "Toolkit", "--apply"],
-        catch_exceptions=False,
-    )
-    assert result.exit_code == 0, result.output
-
-    # Both files must have been removed.
-    for stem in ("Refresh Both", "Refresh All"):
-        assert not (pcl_dir / f"{stem}.bat").exists()
-        assert not (pcl_dir / f"{stem}.ini").exists()
-
-    # Both DB entries must be gone.
-    db2 = HyperspinDatabase("Toolkit", db_path)
-    db2.load()
-    assert "Refresh Both" not in db2.games()
-    assert "Refresh All" not in db2.games()
 
 
 def test_uninstall_tools_removes_files_from_existing_rom_path(cabinet):

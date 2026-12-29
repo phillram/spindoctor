@@ -31,8 +31,7 @@ old scripts/tasks can point to removed EXEs. Keep the new EXE in a stable path.
 ## Settings and behavior
 
 Configuration remains in `.spindoctor/config.json`; there is no required library
-reimport. New fields acquire defaults. Metadata source selection can migrate to
-`auto` once. The last GUI page is now saved by name with a legacy index fallback.
+reimport. New fields acquire defaults. The last GUI page is saved by name.
 Apply remains off on startup.
 
 Preview changes and read [safety exceptions](commands.md#safety).

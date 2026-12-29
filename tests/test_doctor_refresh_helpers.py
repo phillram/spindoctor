@@ -175,12 +175,6 @@ def test_other_bat_files_in_the_folder_are_not_read(tmp_path):
     assert chk.status == INFO and not chk.children
 
 
-def test_legacy_refresh_both_is_checked(tmp_path):
-    rl = tmp_path / "RocketLauncher"
-    _write(_tools_menu(rl) / "Refresh Both.bat", _v2_bat(tmp_path / "spindoctor-v2.4.0", "spindoctor-fav"))
-    assert _row(health.check_refresh_helpers(_cfg(rl)), "Tools menu").status == WARN
-
-
 # ── --add-to-system helpers (a Toolkit wheel) ───────────────────────────────
 
 def _toolkit(tmp_path, rom_path=None, wired=True, folder=None):

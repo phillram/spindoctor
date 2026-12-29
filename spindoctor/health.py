@@ -9421,9 +9421,8 @@ def check_refresh_helpers(config: Config) -> Check:
         name = hf.system or "Tools menu"
         where = f"{len(bats)} helper(s) in {hf.folder}"
         if missing:
-            # Re-run install-tools the way it was run: same helpers (a renamed
-            # one as its new name), same folder, same wheel.
-            names = {th.RENAMED.get(b.stem, b.stem) for b in bats}
+            # Re-run install-tools with the same helpers, folder and wheel.
+            names = {b.stem for b in bats}
             tools = th.tool_option([h for h in th.HELPERS if h.name in names])
             fix = "spindoctor install-tools " + tools
             if hf.system is not None:

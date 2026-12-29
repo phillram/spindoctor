@@ -179,15 +179,8 @@ HELPERS: tuple = (
 WHEEL_HELPERS: tuple = tuple(h for h in HELPERS if not h.startup)
 STARTUP_HELPERS: tuple = tuple(h for h in HELPERS if h.startup)
 
-#: Names older versions wrote and this one never does, with the helper that
-#: replaced each ("Refresh Both" became "Refresh All" in v2.4.27).  Removed
-#: on sight by install-tools and uninstall-tools.
-RENAMED: dict = {"Refresh Both": "Refresh All"}
-LEGACY_NAMES: tuple = tuple(RENAMED)
-
-#: Every name install-tools has ever written: its .bat/.ini stems, wheel
-#: entries and PCLauncher module INI sections.
-ALL_NAMES: frozenset = frozenset(h.name for h in HELPERS) | frozenset(LEGACY_NAMES)
+#: Names of the currently supported cabinet helpers.
+ALL_NAMES: frozenset = frozenset(h.name for h in HELPERS)
 
 
 def find(value: str) -> Optional[Helper]:

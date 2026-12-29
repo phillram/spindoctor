@@ -762,7 +762,7 @@ def test_messages_name_pages_that_exist():
     import ast
     import re
 
-    pages = {*gui._PAGES_BEFORE_TEST_GAMES, "Test games", "Generate Media"}
+    pages = set(_PAGE_ORDER)
     named = re.compile(r"\b(?:the|or|GUI's|GUI:) ([A-Z][A-Za-z]+(?: (?:& )?[A-Z][A-Za-z]+)*)(?:'s)? tabs?\b")
     wrong = []
     for source in Path(gui.__file__).parent.glob("*.py"):
@@ -4552,8 +4552,6 @@ def _test_page_app(monkeypatch, tmp_path, **cfg_values):
 
 def test_test_games_sidebar_group_and_writing_summary():
     # The construction smoke already pins the actual 16-page order.
-    assert gui._PAGES_BEFORE_TEST_GAMES == tuple(
-        page for page in _PAGE_ORDER if page not in ("Test games", "Generate Media"))
     assert ("Wheels & cabinet", ("Custom Wheels", "Intro Video", "LEDBlinky", "Lightgun",
                                  "Test games", "Generate Media")) in gui._SIDEBAR_GROUPS
     assert "Nothing on this page changes files" not in gui._PAGE_SUMMARIES["Test games"]
@@ -4701,18 +4699,18 @@ def test_test_games_shows_the_last_run_and_the_recover_banner(monkeypatch, tmp_p
         app.root.destroy()
 
 
-def test_last_page_is_saved_by_name_and_old_indexes_still_work(monkeypatch, tmp_path):
+def test_last_page_is_saved_and_restored_by_name(monkeypatch, tmp_path):
     saved = []
-    app, cfg = _test_page_app(monkeypatch, tmp_path, gui_last_active_tab=10)  # 3.1.0: Backup & Restore
+    app, cfg = _test_page_app(monkeypatch, tmp_path, gui_last_active_page="Backup & Restore")
     monkeypatch.setattr(gui, "save_config", saved.append)
     try:
         assert app._tab_base_names[app._nb.index("current")] == "Backup & Restore"
         app._select_page("Test games")
         app._save_gui_state()
-        assert saved and cfg.gui_last_active_page == "Test games" and cfg.gui_last_active_tab == -1
+        assert saved and cfg.gui_last_active_page == "Test games"
         app._select_page("Migration")
         app._save_gui_state()
-        assert cfg.gui_last_active_page == "Migration" and cfg.gui_last_active_tab == 11
+        assert cfg.gui_last_active_page == "Migration"
     finally:
         app.root.destroy()
 

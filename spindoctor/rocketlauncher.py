@@ -20,7 +20,6 @@ from ._text import (
     read_windows_text_with_encoding as _read_windows_text_with_encoding,
     write_windows_text,
 )
-from .toolkit_helpers import LEGACY_NAMES as _TOOLKIT_LEGACY_NAMES
 
 
 # System names that generate-config must never overwrite.
@@ -2867,7 +2866,7 @@ def write_toolkit_module_ini(
     ``FadeTitle`` or ``AppWaitExe`` is needed; PCLauncher will track the
     ``cmd.exe`` PID of the running batch.
 
-    Only the sections for *tool_entries* (and legacy SpinDoctor names) are
+    Only the sections for *tool_entries* are
     replaced; they go at the end.  Everything else, including helpers an
     earlier run installed and this one didn't pick, stays byte for byte,
     in the file's own encoding and newlines.
@@ -2875,7 +2874,7 @@ def write_toolkit_module_ini(
     module_ini = rocketlauncher_dir / "Modules" / "PCLauncher" / f"{system_name}.ini"
     base = read_editable_text(module_ini) if module_ini.exists() else ""
     newline = "\n" if base and "\r\n" not in base else "\r\n"
-    replaced = [name for name, _bat in tool_entries] + list(_TOOLKIT_LEGACY_NAMES)
+    replaced = [name for name, _bat in tool_entries]
     base, _found = strip_toolkit_sections(base, replaced)
     if base and not base.endswith("\n"):
         base += newline

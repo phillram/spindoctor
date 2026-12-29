@@ -369,8 +369,6 @@ def config_show():
 
     sensitive = {"screenscraper_pass", "thegamesdb_key"}
     for key, val in config.to_dict().items():
-        if key == "metadata_source_migrated":
-            continue  # internal one-time migration marker
         if key == "ignore_lists":
             n = sum(len(v) for v in val.values())
             tbl.add_row(key, f"[dim]{n} entries across {len(val)} system(s)[/dim]")
@@ -479,7 +477,6 @@ def config_set(key: str, value: str):
     config = _cfg()
     if not hasattr(config, key) or key in (
         "ignore_lists", "databases_dir", "media_dir", "ledblinky_default_colors",
-        "metadata_source_migrated",
     ):
         err_console.print(f"[red]Unknown config key:[/red] {key}")
         sys.exit(1)
@@ -5729,7 +5726,6 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
       spindoctor install-tools --tool idle-tour --apply
       spindoctor install-tools --tool hyperspin-watchdog --apply
     """
-    from . import toolkit_helpers as th
     from ._utils import atomic_write_bytes
 
     picked = _picked_helpers(tools, required=True)
@@ -5816,10 +5812,6 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
         console.print(
             f"Would write {len(bats)} helper(s) to [cyan]{out}[/cyan]: " + ", ".join(bats)
         )
-        for _stale_stem in th.LEGACY_NAMES:
-            for _suffix in (".bat", ".ini"):
-                if (out / f"{_stale_stem}{_suffix}").is_file():
-                    console.print(f"[yellow]would remove[/yellow] stale {_stale_stem}{_suffix}")
         if startup:
             _install_startup_helpers(config, out, startup, apply_changes)
         return
@@ -5836,26 +5828,6 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
         f"[green]+[/green] wrote {len(written_bats)} helper(s) to "
         f"[cyan]{out}[/cyan]: " + ", ".join(p.name for p in written_bats)
     )
-
-    # Remove stale files from tools that have been renamed or removed in
-    # this version.  "Refresh Both" was renamed to "Refresh All" in v2.4.27;
-    # without this cleanup the old bat stays on disk and appears as a
-    # confusing duplicate in the HyperSpin Tools menu.  Current helpers that
-    # weren't picked this time are left alone.
-    for _stale_stem in th.LEGACY_NAMES:
-        for _suffix in (".bat", ".ini"):
-            _stale_path = out / f"{_stale_stem}{_suffix}"
-            if _stale_path.is_file():
-                try:
-                    _stale_path.unlink()
-                    console.print(
-                        f"[yellow]-[/yellow] removed stale {_stale_path.name}"
-                    )
-                except OSError as _exc:
-                    err_console.print(
-                        f"[yellow]warning:[/yellow] could not remove "
-                        f"{_stale_path.name}: {_exc}"
-                    )
 
     if not add_to_system:
         if len(startup) < len(picked):
@@ -5905,15 +5877,6 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
             _install_tools_pclauncher_ini(bat_path), encoding="utf-8"
         )
 
-    # Remove stale database entries for tools that have been renamed.
-    # "Refresh Both" was renamed to "Refresh All" in v2.4.27; purge the old
-    # entry so it doesn't remain visible in the HyperSpin wheel.
-    removed_db: list[str] = []
-    for _stale_stem in th.LEGACY_NAMES:
-        if _stale_stem in db.games():
-            db.remove_game(_stale_stem)
-            removed_db.append(_stale_stem)
-
     _bak_dir = Path(config.backup_dir) if getattr(config, "backup_dir", "") else None
     db.save(backup_dir=_bak_dir, tmp_dir=config.effective_atomic_tmp_dir)
     console.print(
@@ -5921,8 +5884,6 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
         f"[cyan]{db_path}[/cyan]: "
         + ", ".join(f"[bold]{n}[/bold]" for n in added_entries)
     )
-    for _stale in removed_db:
-        console.print(f"[yellow]-[/yellow] removed stale DB entry [bold]{_stale!r}[/bold]")
 
     # Wheel art for the entries, from SpinDoctor's bundled logos; art that's
     # already there (the wheel's own) is kept.
@@ -5997,8 +5958,7 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
 @click.option("--tool", "tools", multiple=True, metavar="NAME",
               help="Remove only this helper (same names as install-tools "
                    "--tool; repeat it or separate names with commas). "
-                   "Without it, every SpinDoctor helper is removed, "
-                   "including names older versions wrote.")
+                   "Without it, every SpinDoctor helper is removed.")
 @click.option("--add-to-system", "add_to_system", default=None,
               help="HyperSpin system whose PCLauncher folder and database "
                    "XML should be cleaned. Mirrors the --add-to-system flag "
@@ -6052,10 +6012,8 @@ def uninstall_tools(tools, add_to_system, apply_changes):
     from . import toolkit_helpers as th
 
     picked = _picked_helpers(tools, required=False)
-    # Stems to remove, in a stable order: the picked helpers, or every name
-    # install-tools has ever written.
-    stems = ([h.name for h in picked] if picked
-             else [h.name for h in th.HELPERS] + list(th.LEGACY_NAMES))
+    # Stems to remove, in helper-list order.
+    stems = [h.name for h in (picked or th.HELPERS)]
     config = _cfg()
     verb = "removed" if apply_changes else "would remove"
 
