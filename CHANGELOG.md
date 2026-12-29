@@ -6,9 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **Restart Button Lights replaces Reset Button Lights.** The two cabinet tools overlapped: Restart already reset the LED boards' flash speeds, as Reset did, and also restarted LEDBlinky. There is now one, for buttons that keep blinking and for buttons frozen on one color. Installing it removes SpinDoctor's Reset Button Lights from the same wheel or folder; one you leave installed keeps working, and `--tool reset-button-lights` now means `restart-button-lights`. The `toolkit reset-button-lights` command stays, for a reset without restarting LEDBlinky.
+- **`doctor` and the LEDBlinky commands are faster on a big cabinet.** MAME's game lists are read about ten times faster, as only the parts SpinDoctor uses (each game's name, description and controls) are parsed, and `doctor` reads each wheel's games once instead of once per check. On a copy of a real cabinet, `doctor` went from 104 to 63 seconds and `ledblinky generate` and `ledblinky audit` from about 40 to 6, with the same results.
+- **`audit --detailed` and `inspect` show each game as aligned lines instead of drawn tables, and a whole-cabinet detailed audit is about six times faster.** Each game has a line with its name and wheel, one with its database details, one with its size on disk and how much media it has, then a line for the ROM and one for each media type: ✓ with the size, picture size or length, file type, date and path, or ✗ missing with where the file should go (and when only a SpinDoctor placeholder is there). Drawing two tables for each of tens of thousands of games took most of the time: on a copy of a real cabinet, `audit --all --detailed` went from about 11 minutes to under 2. Lines are no longer wrapped, so paths stay on one line and line up under each other.
+
 ### Fixed
 
 - **Idle Tour no longer stands still on one game for good.** HyperSpin doesn't always spin by itself after a key the tour pressed, so when it took a key late or dropped one, the tour had nothing left to wait for and the wheel stayed there until someone used a control. Now, when nothing has moved for 6 minutes and the video is over, the tour presses Down once and carries on. **Nothing moves: Down after** on the Custom Wheels page, `StallMinutes` in its settings file or `toolkit idle-tour-settings --stall-minutes` changes the time; 0 turns it off. Existing settings files get the 6 minutes without a reinstall.
+- **Migration's Systems filter lists the systems as soon as the page opens.** It stayed empty until the sidebar's refresh button was pressed. Refreshing the systems no longer clears what is selected in it.
+- **No more "Failed to load Python DLL" when HyperSpin starts after Exit To Windows.** Exit To Windows restarted Explorer with settings meant only for SpinDoctor's own processes, naming its temporary folder. That folder was gone a moment later, so everything started from Explorer after that, the Idle Tour, the HyperSpin Watchdog, the other cabinet tools and SpinDoctor itself, stopped with the error until the next sign-in. HyperSpin restarted by the watchdog got the same settings. Programs SpinDoctor starts no longer get them, and the `.bat` helpers clear them; install your cabinet tools again to get the new helpers.
 
 ## [4.0.0] - 2026-12-28
 
