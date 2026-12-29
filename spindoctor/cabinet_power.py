@@ -567,8 +567,10 @@ class WindowsOps:
 
     def start(self, exe: str, args=()) -> None:
         """Start *exe* with *args* from its own folder, detached from this process."""
+        from ._runtime import outside_env
+
         subprocess.Popen(
-            [exe, *args], cwd=os.path.dirname(exe) or None, close_fds=True,
+            [exe, *args], cwd=os.path.dirname(exe) or None, close_fds=True, env=outside_env(),
             creationflags=0x00000008 | 0x00000200,  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
         )
 

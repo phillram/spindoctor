@@ -69,7 +69,7 @@ def test_every_helper_has_a_unique_name_and_key():
     assert names[:4] == list(REFRESH)
     assert th.find("Refresh All").key == "refresh-all"
     assert all(h.summary and h.body for h in th.HELPERS)
-    assert th.ALL_NAMES == set(names) | {"Refresh Both"}
+    assert th.ALL_NAMES == set(names) | {"Refresh Both", "Reset Button Lights"}
     assert not set(th.LEGACY_NAMES) & set(names)
 
 

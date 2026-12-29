@@ -74,6 +74,36 @@ def test_mixed_selection_sends_only_matching_videos(app, monkeypatch, operation,
     assert len(app._introvideo_videos) == 3
 
 
+@pytest.mark.parametrize("apply", [False, True])
+def test_use_selected_swaps_in_that_video(app, monkeypatch, apply):
+    monkeypatch.setattr(introvideo, "list_videos", lambda cfg: [
+        introvideo.VideoStatus("Intro One.mp4", True, 1024),
+        introvideo.VideoStatus("Intro Two.mp4", True, 1024),
+    ])
+    app._refresh_introvideo_list()
+    app._introvideo_tree.selection_set(app._introvideo_tree.get_children()[1])
+    app._global_apply_var.set(apply)
+    app._introvideo_use_selected()
+    app._run_cli.assert_called_once_with(
+        "spindoctor", ["introvideo", "swap", "Intro Two.mp4"] + (["--apply"] if apply else []))
+    app._flash_validation.assert_not_called()
+
+
+@pytest.mark.parametrize("rows", [[], [0, 1], [2]], ids=["none", "several", "disabled"])
+def test_use_selected_needs_one_enabled_video(app, monkeypatch, rows):
+    monkeypatch.setattr(introvideo, "list_videos", lambda cfg: [
+        introvideo.VideoStatus("Intro One.mp4", True, 1024),
+        introvideo.VideoStatus("Intro Two.mp4", True, 1024),
+        introvideo.VideoStatus("Off.mp4", False, 1024),
+    ])
+    app._refresh_introvideo_list()
+    items = app._introvideo_tree.get_children()
+    app._introvideo_tree.selection_set([items[i] for i in rows])
+    app._introvideo_use_selected()
+    app._run_cli.assert_not_called()
+    app._flash_validation.assert_called_once()
+
+
 def test_refresh_clears_previous_video_identities(app, monkeypatch):
     monkeypatch.setattr(introvideo, "list_videos",
                         lambda cfg: [introvideo.VideoStatus("Intro.mp4", True, 1024)])

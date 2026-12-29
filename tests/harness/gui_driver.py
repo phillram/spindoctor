@@ -449,10 +449,10 @@ class GuiDriver:
         if page == "Games" and press.label in ("Scan and add new games", "Apply fix"):
             self.select_system(self._pc_system())
         self._pick_rows(self.root)
-        if page == "Intro Video" and press.label in ("Remove selected", "Restore selected"):
+        if page == "Intro Video" and press.label in ("Remove selected", "Restore selected", "Use selected"):
             # Pick the state the action operates on, not an arbitrary first row.
             tree = self.app._introvideo_tree
-            enabled = press.label == "Remove selected"
+            enabled = press.label != "Restore selected"
             tree.selection_set([iid for iid, video in self.app._introvideo_videos.items()
                                 if video.enabled == enabled])
         before = set(map(str, self._toplevels()))

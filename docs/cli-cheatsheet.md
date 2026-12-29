@@ -112,6 +112,7 @@ spindoctor toolkit hyperspin-watchdog --self-test
 spindoctor introvideo list
 spindoctor introvideo convert
 spindoctor introvideo swap
+spindoctor introvideo swap "Capcom Intro.mp4"
 ```
 
 `fav add`, `fav remove` and `install-tools` preview until `--apply`; `fav sync`

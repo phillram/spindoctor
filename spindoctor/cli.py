@@ -3539,11 +3539,12 @@ def introvideo_restore(filenames, apply_changes):
 
 
 @introvideo_group.command("swap")
+@click.argument("filename", required=False)
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Copy the picked video over intro_video_target. Without "
                    "this flag, only a preview pick is printed.")
-def introvideo_swap(apply_changes):
-    """Pick a random enabled video HyperSpin can play and copy it over intro_video_target.
+def introvideo_swap(filename, apply_changes):
+    """Copy a random enabled video HyperSpin can play, or the one you name, over intro_video_target.
 
     \b
     A live scan + a fresh random pick every run — the same thing the
@@ -3551,14 +3552,25 @@ def introvideo_swap(apply_changes):
     for testing the swap by hand without waiting for a reboot. Videos
     HyperSpin can't play (anything but an MP4 with H.264 video and AAC
     sound, or an FLV, told by the file's bytes) are skipped and named.
+
+    \b
+    Give the FILENAME of an enabled video ('introvideo list' shows them) to
+    use that one instead of a random pick. It stays until the next swap, so
+    with the logon task installed the next logon replaces it; run
+    'introvideo uninstall-autorun --apply' to keep it.
+
+    \b
+    Examples:
+      spindoctor introvideo swap --apply
+      spindoctor introvideo swap "Capcom Intro.mp4" --apply
     """
     from .introvideo import IntroVideoError, swap_video
 
     config = _cfg()
     try:
-        result = swap_video(config, apply=apply_changes)
+        result = swap_video(config, filename, apply=apply_changes)
     except IntroVideoError as exc:
-        err_console.print(f"[red]{exc}[/red]")
+        err_console.print(f"[red]{escape(str(exc))}[/red]")
         sys.exit(1)
 
     for name, problem in result.skipped:
@@ -3573,7 +3585,7 @@ def introvideo_swap(apply_changes):
         return
 
     verb = "Would copy" if not apply_changes else "[green]✓[/green] Copied"
-    console.print(f"{verb} [cyan]{result.picked}[/cyan] → {result.target}")
+    console.print(f"{verb} [cyan]{escape(result.picked)}[/cyan] → {escape(str(result.target))}")
     if not apply_changes:
         console.print("[dim]Re-run with --apply to commit.[/dim]")
 
@@ -3686,8 +3698,8 @@ def introvideo_convert(filenames, max_size, apply_changes):
         f"(CRF {CONVERT_CRF}), {fitted}. Each original moves to Disabled\\, never deleted."
     )
     if not apply_changes:
-        console.print("[dim]Re-run with --apply to convert. Re-encoding takes a while: "
-                      "ffmpeg runs at below-normal priority.[/dim]")
+        console.print("[dim]Re-run with --apply to convert. Re-encoding takes a while and uses most of "
+                      "the processor: convert when nobody is playing.[/dim]")
         return
 
     failed = 0
@@ -5692,7 +5704,6 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
       • shut-down-cabinet       → spindoctor toolkit shutdown
       • restart-cabinet         → spindoctor toolkit restart
       • exit-to-windows         → spindoctor toolkit exit-to-windows
-      • reset-button-lights     → spindoctor toolkit reset-button-lights
       • restart-button-lights   → spindoctor toolkit restart-button-lights
       • set-windows-resolution  → spindoctor toolkit set-resolution
       • idle-tour               → spindoctor toolkit idle-tour (starts with HyperSpin)
@@ -5816,7 +5827,7 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
         console.print(
             f"Would write {len(bats)} helper(s) to [cyan]{out}[/cyan]: " + ", ".join(bats)
         )
-        for _stale_stem in th.LEGACY_NAMES:
+        for _stale_stem in th.replaced_by(h.name for h in picked):
             for _suffix in (".bat", ".ini"):
                 if (out / f"{_stale_stem}{_suffix}").is_file():
                     console.print(f"[yellow]would remove[/yellow] stale {_stale_stem}{_suffix}")
@@ -5842,7 +5853,7 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
     # without this cleanup the old bat stays on disk and appears as a
     # confusing duplicate in the HyperSpin Tools menu.  Current helpers that
     # weren't picked this time are left alone.
-    for _stale_stem in th.LEGACY_NAMES:
+    for _stale_stem in th.replaced_by(h.name for h in picked):
         for _suffix in (".bat", ".ini"):
             _stale_path = out / f"{_stale_stem}{_suffix}"
             if _stale_path.is_file():
@@ -5909,7 +5920,7 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
     # "Refresh Both" was renamed to "Refresh All" in v2.4.27; purge the old
     # entry so it doesn't remain visible in the HyperSpin wheel.
     removed_db: list[str] = []
-    for _stale_stem in th.LEGACY_NAMES:
+    for _stale_stem in th.replaced_by(h.name for h in picked):
         if _stale_stem in db.games():
             db.remove_game(_stale_stem)
             removed_db.append(_stale_stem)
@@ -5926,7 +5937,10 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
 
     # Wheel art for the entries, from SpinDoctor's bundled logos; art that's
     # already there (the wheel's own) is kept.
-    from .rocketlauncher import install_toolkit_wheel_art
+    from .rocketlauncher import install_toolkit_wheel_art, remove_toolkit_wheel_art
+    for h in th.merged_into(h.name for h in picked):
+        if h.name in removed_db:
+            remove_toolkit_wheel_art(Path(config.hyperspin_dir), add_to_system, h, apply=True)
     art = [install_toolkit_wheel_art(Path(config.hyperspin_dir), add_to_system, h) for h in picked]
     new_art = [p for p, status in art if status == "installed"]
     kept_art = [p for p, status in art if status == "skipped"]
@@ -6054,7 +6068,8 @@ def uninstall_tools(tools, add_to_system, apply_changes):
     picked = _picked_helpers(tools, required=False)
     # Stems to remove, in a stable order: the picked helpers, or every name
     # install-tools has ever written.
-    stems = ([h.name for h in picked] if picked
+    stems = ([h.name for h in picked]
+             + [h.name for h in th.merged_into(h.name for h in picked)] if picked
              else [h.name for h in th.HELPERS] + list(th.LEGACY_NAMES))
     config = _cfg()
     verb = "removed" if apply_changes else "would remove"
@@ -6168,7 +6183,8 @@ def uninstall_tools(tools, add_to_system, apply_changes):
                 from .rocketlauncher import remove_toolkit_wheel_art
                 art = [remove_toolkit_wheel_art(Path(config.hyperspin_dir), add_to_system, h,
                                                 apply=apply_changes)
-                       for h in (th.find(s) for s in present_entries) if h is not None]
+                       for h in (*th.HELPERS, *th.merged_into(th.MERGED.values()))
+                       if h.name in present_entries]
                 art = [p for p in art if p is not None]
                 if art:
                     console.print(
@@ -6490,6 +6506,8 @@ def toolkit_idle_tour(settings_path, self_test):
     it began, or right after an idle spin lands, never presses Exit on the
     main menu (that opens HyperSpin's exit menu), and does nothing while a
     game runs, while HyperSpin isn't in front, or once someone uses a control.
+    If nothing has moved for 6 minutes (StallMinutes) and the video is over,
+    it presses Down once, so it can't stand still on one item for good.
     A pause with nobody touching a control keeps the console's count and its
     played videos. When HyperSpin reads a joystick itself ([P1 Joystick]
     Enabled=true), which Windows doesn't see, it changes wheels only right
@@ -6695,12 +6713,16 @@ def _idle_tour_repeat_seconds(ctx, param, value):
 @click.option("--return-spin-ms", type=click.IntRange(0, 60_000), default=None,
               help="Back on the main menu: milliseconds every step must fit in, from the main "
                    "menu coming back (no new press in the last 800).")
+@click.option("--stall-minutes", type=click.FloatRange(0, 1440), default=None,
+              help="Safety net: minutes with nothing moving before it presses Down once, so the "
+                   "tour can't stand still on one item (0 = off).")
 @click.option("--skip", default=None,
               help='Main-menu consoles it never opens, separated by | ("" for none).')
 def toolkit_idle_tour_settings(settings_path, enabled, games_per_console, console_minutes,
                                consoles_on_main_menu, main_menu_minutes, tour_max_minutes,
                                no_video_seconds, skip_repeat_videos, repeat_seconds,
-                               return_spin_min, return_spin_max, return_spin_ms, skip):
+                               return_spin_min, return_spin_max, return_spin_ms,
+                               stall_minutes, skip):
     """Show or change the idle tour's settings.
 
     \b
@@ -6732,6 +6754,7 @@ def toolkit_idle_tour_settings(settings_path, enabled, games_per_console, consol
         ("no_video_seconds", no_video_seconds), ("skip_repeat_videos", skip_repeat_videos),
         ("repeat_seconds", repeat_seconds), ("return_spin_min", return_spin_min),
         ("return_spin_max", return_spin_max), ("return_spin_ms", return_spin_ms),
+        ("stall_minutes", stall_minutes),
         ("skip", skip)) if value is not None}
     console.print(f"Idle tour settings: [cyan]{escape(str(path))}[/cyan]", highlight=False)
     if changes:
