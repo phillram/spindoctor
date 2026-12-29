@@ -1899,6 +1899,26 @@
     "outcome": "command"
    }
   },
+  "Intro Video / Videos / Use selected": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor introvideo swap \"Intro One.mp4\" --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor introvideo swap \"Intro One.mp4\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
   "Intro Video / Videos / ↻ Refresh": {
    "apply": {
     "outcome": "ui"
@@ -5066,6 +5086,14 @@
   "introvideo swap --apply": {
    "exit": 0,
    "run": "spindoctor introvideo swap --apply"
+  },
+  "introvideo swap <FILENAME>": {
+   "exit": 1,
+   "run": "spindoctor introvideo swap \"Intro One.mp4\""
+  },
+  "introvideo swap <FILENAME> --apply": {
+   "exit": 1,
+   "run": "spindoctor introvideo swap \"Intro One.mp4\" --apply"
   },
   "introvideo uninstall-autorun": {
    "exit": 1,

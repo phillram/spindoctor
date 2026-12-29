@@ -69,7 +69,11 @@ def test_every_helper_has_a_unique_name_and_key():
     assert names[:4] == list(REFRESH)
     assert th.find("Refresh All").key == "refresh-all"
     assert all(h.summary and h.body for h in th.HELPERS)
-    assert th.ALL_NAMES == set(names)
+    assert th.ALL_NAMES == set(names) | {"Reset Button Lights"}
+    assert "Refresh Both" not in th.ALL_NAMES
+    assert not set(th.MERGED) & set(names)
+    assert th.replaced_by(["Refresh All"]) == []
+    assert th.replaced_by(["Restart Button Lights"]) == ["Reset Button Lights"]
 
 
 def test_pick_takes_keys_names_commas_and_repeats_in_list_order():

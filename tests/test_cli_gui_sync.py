@@ -114,6 +114,9 @@ def _helper_commands():
     found = set()
     for helper in toolkit_helpers.HELPERS:
         found.update("toolkit " + m.group(1) for m in re.finditer(r"toolkit ([a-z0-9-]+)", helper.body()))
+    # A merged helper's command stays for the .bat files already installed; the
+    # GUI offers the helper that took over its work.
+    found.update("toolkit " + h.key for h in toolkit_helpers.merged_into(h.name for h in toolkit_helpers.HELPERS))
     return found
 
 

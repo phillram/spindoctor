@@ -4504,6 +4504,46 @@ def test_migration_list_ignores_the_system_filter(monkeypatch):
         app.root.destroy()
 
 
+def test_migration_list_is_filled_when_its_page_is_built(monkeypatch):
+    # The startup scan runs before the page exists, so building it has to
+    # fill the list from that scan.
+    build_all = gui._SpinDoctorGUI._build_all_pages
+    monkeypatch.setattr(gui._SpinDoctorGUI, "_build_all_pages", lambda _self: None)
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        assert not hasattr(app, "_migrate_systems_lb")
+        _fake_systems(monkeypatch, ["MAME", "Main Menu", "Orphan"], wheel=["MAME"])
+        app._refresh_systems()
+        build_all(app)
+        assert list(app._migrate_systems_lb.get(0, "end")) == [
+            "MAME", "Main Menu", "Orphan" + gui._NOT_IN_WHEEL_SUFFIX,
+        ]
+    finally:
+        app.root.destroy()
+
+
+def test_migration_list_keeps_the_selection_when_refilled(monkeypatch):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        lb = app._migrate_systems_lb
+
+        def selected():
+            return [lb.get(i) for i in lb.curselection()]
+
+        _fake_systems(monkeypatch, ["MAME", "NES", "Orphan"], wheel=["MAME", "NES"])
+        app._refresh_systems()
+        lb.selection_set(1, 2)
+        app._refresh_systems()
+        assert selected() == ["NES", "Orphan" + gui._NOT_IN_WHEEL_SUFFIX]
+        # Follows the system, not its position or its badge.
+        _fake_systems(monkeypatch, ["Atari 2600", "MAME", "NES", "Orphan"],
+                      wheel=["MAME", "Orphan"])
+        app._refresh_systems()
+        assert selected() == ["NES" + gui._NOT_IN_WHEEL_SUFFIX, "Orphan"]
+    finally:
+        app.root.destroy()
+
+
 def test_gui_output_drain_yields_and_preserves_completion_order():
     import queue
     from types import SimpleNamespace

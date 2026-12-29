@@ -195,6 +195,18 @@ def _fake_ffmpeg(monkeypatch, *outputs: bytes, fail: str = ""):
     return calls
 
 
+def test_ffmpeg_runs_at_normal_priority_without_a_window(monkeypatch):
+    # Below normal, other work on the cabinet left ffmpeg a sixth of the processor.
+    seen = {}
+
+    def run(cmd, **kwargs):
+        seen.update(kwargs)
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+    monkeypatch.setattr(iv.subprocess, "run", run)
+    assert iv._run_ffmpeg(["ffmpeg"], 600) is None
+    assert seen["creationflags"] == iv._CREATE_NO_WINDOW
+
+
 def _one_plan(cfg, monkeypatch, name="Bad Apple.mkv", found=(AV1_4K, OPUS)):
     _fake_probe(monkeypatch, {name: found})
     (plan,) = iv.plan_conversions(cfg, "ffprobe")
