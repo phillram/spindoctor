@@ -4883,7 +4883,7 @@ def _picked_helpers(tools, *, required: bool):
         console.print(f"  [cyan]{h.key.ljust(width)}[/cyan]  {h.name}: {h.summary}")
     console.print(
         "Example: [cyan]spindoctor install-tools --tool "
-        "refresh-favorites,refresh-recently-played[/cyan]"
+        "refresh-favorites,refresh-recently-played --apply[/cyan]"
     )
     sys.exit(2)
 
@@ -6804,7 +6804,7 @@ def toolkit_idle_tour_settings(settings_path, enabled, games_per_console, consol
     if not path.is_file():
         err_console.print(
             f"[red]No idle tour settings at[/red] {escape(str(path))}. Install the tour first "
-            "(spindoctor install-tools --tool idle-tour), or pass --settings.", highlight=False)
+            "(spindoctor install-tools --tool idle-tour --apply), or pass --settings.", highlight=False)
         sys.exit(1)
     changes = {name: value for name, value in (
         ("enabled", enabled), ("games_per_console", games_per_console),
