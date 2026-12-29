@@ -96,17 +96,34 @@ The console it stops on is console 1 of the main menu.
 A pause with nobody touching a control (a game run by another program, lost
 focus, a popup, a `PauseWhile` program) keeps the wheel's count and its played
 videos. Idle spins that land during the pause count, and an item's wait runs
-from when it landed. Real input still starts the count again.
+from when it landed. Real input still starts the count again. The tour presses
+nothing for 5 seconds after a pause, while HyperSpin catches up with having the
+front window back.
+
+HyperSpin sometimes takes a key late, after the tour has stopped waiting or has
+pressed it again. When the wheel moves within 10 seconds of a Down or Up of the
+tour's own that is still unanswered, the tour goes on from the item it moved to
+("HyperSpin answered a key late" in the log). An item replaced within 3 seconds
+that way isn't counted. Any other move without an idle spin is left alone: it may
+be a pad Windows can't see.
 
 A safety net keeps the tour from standing still on one item. HyperSpin doesn't
-always spin by itself after a key sent by a program, so a key it took late or
-dropped could leave the wheel there until someone used a control. When nothing
+always spin by itself after a key sent by a program, so a key it dropped, or took
+even later, could leave the wheel there until someone used a control. When nothing
 has been logged and the tour has pressed nothing for `StallMinutes`, and the
 video on screen is over, it presses Down once and carries on from there ("nothing
 has moved in ..." in the log). Pauses don't count, and it never comes sooner than
 a minute after HyperSpin's own idle `Time`. It stays off after a real control was
 used, once the tour limit is reached, and with native joystick input enabled.
 A settings file from before this key uses the default.
+
+HyperSpin has a second, invisible window. When that one has the keyboard,
+HyperSpin still counts as the front window and keeps spinning, but every key goes
+nowhere. The tour checks before each key: it gives the keyboard back to
+HyperSpin's main window, waits half a second and then presses ("HyperSpin's
+keyboard was on ..." in the log). If that doesn't work it presses nothing and
+says so once. When a wheel doesn't open or close after a key, the log names the
+window that had the keyboard.
 
 It sends no input during games, spins, popups, lost focus or detected real input.
 Exit is sent only inside a console, and Up only on the main menu. With native

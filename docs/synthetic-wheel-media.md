@@ -72,13 +72,19 @@ and stills share (25 read); games of another shape can get their own theme with
 `theme-fill` without `--default`. When the screen isn't known, or a video's size
 can't be read (AVI, MKV), the box fills the canvas as before.
 
+The video starts after half a second and takes a second to come in, behind the
+game list. HyperSpin fades the list out as the video comes in, so a video that
+starts at once takes the list away at once.
+
 Main Menu entries work the same way (`theme-fill --system "Main Menu"`), each by
 its own wheel's video, so a 640×480 Main Menu video from `generate-media
 menu-video` plays 4:3 with dark sides and needs no 16:9 remake for this theme.
 
 Blank themes from older builds fill the whole canvas, so on a 16:9 screen they
 play 4:3 videos a third too wide. `--refit` sizes their box again (and that of
-any blank theme whose video changed shape since), and touches no other theme:
+any blank theme whose video changed shape since), and touches no other theme.
+Blank themes from 4.0.0 and earlier also played the video at once and in front of
+the game list; `--refit` gives them the current timing and layer too:
 
 ```text
 spindoctor theme-fill --all --refit

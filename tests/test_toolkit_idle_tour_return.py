@@ -458,7 +458,7 @@ def test_an_item_that_landed_during_a_pause_keeps_its_time(tmp_path):
     tour, fake, lines = _no_video_tour(tmp_path, games_per_console=0)
     _in_console(tour, fake, ["Adventure", "Combat"])
     fake.video("Atari 2600", "Adventure", 10)
-    _away(fake, 27, 35)
+    _away(fake, 27, 32)
     _drive(tour, fake, 45)
     # Combat, with no video, lands at 30 s, during the pause: its Down comes
     # 8 s after that, not 8 s after the pause.

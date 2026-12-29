@@ -65,7 +65,7 @@ def test_a_video_beside_an_flv_of_its_name_is_left_out(tmp_path):
     assert scan.read == 5           # the three .flv, Cosmic Cart and Elvira
     assert [v.path.name for v in scan.black] == ["Black Knight.flv"]
     assert [(v.path.name, v.codec) for v in scan.silent] == [("Cosmic Cart.MP4", "MP3")]
-    assert [v.path.name for v in videoflags.find_black_videos(videoflags.video_folders(media)).unplayed] == [
+    assert [v.path.name for v in videoflags.find_videos(videoflags.video_folders(media)).unplayed] == [
         "Black Knight.mp4", "Dragon.mp4", "Marvel - A-Force.mp4"]
 
 

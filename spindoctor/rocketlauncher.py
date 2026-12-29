@@ -1530,8 +1530,8 @@ def fill_missing_themes(
     * ``"skipped"`` — theme zip already exists (with *refit*: and isn't a
       plain theme, or its box is already right or the video can't be read).
     * ``"dry_run"`` — would install but *dry_run* is True.
-    * ``"refitted"`` / ``"dry_run_refit"`` — a plain theme's box changed
-      (would change) to its video's shape.
+    * ``"refitted"`` / ``"dry_run_refit"`` — a plain theme's box or look was
+      (would be) updated.
     * ``"no_asset"`` — ``theme_blank.zip`` is missing from the package.
     * ``"not_a_game"`` — the video's name isn't a game in the database.
     """
@@ -1645,8 +1645,8 @@ def fill_default_theme(
     * ``"installed"`` — blank ``default.zip`` written.
     * ``"skipped"`` — ``default.zip`` already exists.
     * ``"dry_run"`` — would install but *dry_run* is True.
-    * ``"refitted"`` / ``"dry_run_refit"`` — a plain ``default.zip``'s box
-      changed (would change) to the videos' shape.
+    * ``"refitted"`` / ``"dry_run_refit"`` — a plain ``default.zip``'s box or
+      look was (would be) updated.
     * ``"no_asset"`` — ``theme_blank.zip`` is missing from the package.
     """
     dest = hyperspin_dir / "Media" / system_name / "Themes" / "default.zip"

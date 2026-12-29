@@ -19,13 +19,16 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 from .config import Config, get_rom_extensions, get_systems
 from .database import find_database, load_database
 # The RocketLauncher Rom_Path lookup behind check_rom_paths, shared with `audit`.
 from .rl_rom_paths import _RomLookup, _RomPick, _RomSource, _raw_game_names, _resolve_rom_path, _wheel_games
 from .rocketlauncher import _read_rl_ini, _read_windows_text
+
+if TYPE_CHECKING:
+    from .videoflags import Scan
 
 
 class Status(str, Enum):
@@ -5083,7 +5086,23 @@ def _unplayed_note(scan) -> str:
     return f"; {n:,} left out, as HyperSpin plays the .flv of the same name" if n else ""
 
 
-def check_black_videos(config: Config) -> Check:
+class _VideoScan:
+    """Every wheel's videos (:func:`spindoctor.videoflags.find_videos`),
+    read once per run for the three checks that judge them."""
+
+    def __init__(self, config: Config):
+        self.config = config
+        self._scan: Optional[Scan] = None
+
+    def read(self) -> Scan:
+        from .videoflags import find_videos, video_folders
+
+        if self._scan is None:
+            self._scan = find_videos(video_folders(Path(self.config.media_dir)))
+        return self._scan
+
+
+def check_black_videos(config: Config, videos: Optional[_VideoScan] = None) -> Check:
     """Videos HyperSpin shows black while their sound plays.
 
     HyperSpin's player shows an H.264 video black when its header sets
@@ -5095,12 +5114,10 @@ def check_black_videos(config: Config) -> Check:
     HyperSpin plays the ``.flv``.  ``check-videos --apply`` clears the flag
     without re-encoding.  Diagnosis only.
     """
-    from .videoflags import find_black_videos, video_folders
-
     name = "Black videos"
     if not config.hyperspin_dir or not Path(config.media_dir).is_dir():
         return Check(name=name, status=Status.INFO, detail="HyperSpin's Media folder not found; skipping")
-    scan = find_black_videos(video_folders(Path(config.media_dir)))
+    scan = (videos or _VideoScan(config)).read()
     if not scan.black:
         return Check(name=name, status=Status.OK,
                      detail=(f"{scan.read:,} video{'s' if scan.read != 1 else ''} read, none with the H.264 "
@@ -5123,7 +5140,50 @@ def check_black_videos(config: Config) -> Check:
     return parent
 
 
-def check_silent_videos(config: Config) -> Check:
+def check_video_formats(config: Config, videos: Optional[_VideoScan] = None) -> Check:
+    """Videos whose picture HyperSpin can't play: an MP4 that isn't H.264.
+
+    HyperSpin's Flash player plays no other picture in an MP4: MPEG-4 Part 2
+    (older clips), HEVC, AV1, VP9 and so on.  Every ``Media\\<wheel>\\Video``
+    folder, the Main Menu's too, is read (the first video track's codec,
+    from the MP4 / M4V / MOV headers, no ffmpeg): a WARN per wheel with such
+    videos, with their codecs, naming up to three.  A video beside an
+    ``.flv`` of its name is left out (counted): HyperSpin plays the ``.flv``.
+    ``check-videos --apply`` re-encodes them to H.264.  Diagnosis only.
+    """
+    name = "Video formats"
+    if not config.hyperspin_dir or not Path(config.media_dir).is_dir():
+        return Check(name=name, status=Status.INFO, detail="HyperSpin's Media folder not found; skipping")
+    scan = (videos or _VideoScan(config)).read()
+    if not scan.other:
+        return Check(name=name, status=Status.OK,
+                     detail=(f"{scan.read:,} video{'s' if scan.read != 1 else ''} read, none with a picture "
+                             f"HyperSpin can't play{_unplayed_note(scan)}"))
+    wheels = scan.other_by_wheel()
+    parent = Check(name=name, status=Status.WARN,
+                   detail=(f"{len(scan.other)} of {scan.read:,} videos have a picture HyperSpin can't play (it "
+                           f"isn't H.264), on {len(wheels)} wheel{'s' if len(wheels) != 1 else ''}"
+                           f"{_unplayed_note(scan)}"),
+                   fix="spindoctor check-videos --all --apply")
+    for system, found in wheels.items():
+        parent.children.append(Check(
+            name=system, status=Status.WARN, detail=f"{len(found)} HyperSpin can't play {_codecs_and_names(found)}",
+            fix=f'spindoctor check-videos -s "{system}" --apply'))
+    return parent
+
+
+def _codecs_and_names(videos: list) -> str:
+    """``(2 MP3, 1 AC-3): a.mp4, b.mp4, c.mp4 and 1 more`` for one wheel's
+    videos of a :class:`spindoctor.videoflags.Scan`."""
+    codecs: dict[str, int] = {}
+    for video in videos:
+        codecs[video.codec] = codecs.get(video.codec, 0) + 1
+    counts = ", ".join(f"{count} {codec}" for codec, count in codecs.items())
+    more = f" and {len(videos) - 3} more" if len(videos) > 3 else ""
+    return f"({counts}): {', '.join(video.path.name for video in videos[:3])}{more}"
+
+
+def check_silent_videos(config: Config, videos: Optional[_VideoScan] = None) -> Check:
     """Videos HyperSpin plays silent: an MP4 whose sound isn't AAC.
 
     HyperSpin's player plays MP3 sound inside an MP4 silent (on Windows 10
@@ -5136,12 +5196,10 @@ def check_silent_videos(config: Config) -> Check:
     ``check-videos --apply`` converts the sound to AAC, the picture copied.
     Diagnosis only.
     """
-    from .videoflags import find_videos, video_folders
-
     name = "Silent videos"
     if not config.hyperspin_dir or not Path(config.media_dir).is_dir():
         return Check(name=name, status=Status.INFO, detail="HyperSpin's Media folder not found; skipping")
-    scan = find_videos(video_folders(Path(config.media_dir)), black=False)
+    scan = (videos or _VideoScan(config)).read()
     if not scan.silent:
         return Check(name=name, status=Status.OK,
                      detail=(f"{scan.read:,} video{'s' if scan.read != 1 else ''} read, none with sound "
@@ -5152,16 +5210,9 @@ def check_silent_videos(config: Config) -> Check:
                    detail=(f"{n} of {scan.read:,} videos play silent in HyperSpin (their sound isn't AAC), "
                            f"on {len(wheels)} wheel{'s' if len(wheels) != 1 else ''}{_unplayed_note(scan)}"),
                    fix="spindoctor check-videos --all --apply")
-    for system, videos in wheels.items():
-        codecs: dict[str, int] = {}
-        for video in videos:
-            codecs[video.codec] = codecs.get(video.codec, 0) + 1
-        sounds = ", ".join(f"{count} {codec}" for codec, count in codecs.items())
-        files = [video.path.name for video in videos]
-        more = f" and {len(files) - 3} more" if len(files) > 3 else ""
+    for system, found in wheels.items():
         parent.children.append(Check(
-            name=system, status=Status.WARN,
-            detail=f"{len(files)} silent ({sounds}): {', '.join(files[:3])}{more}",
+            name=system, status=Status.WARN, detail=f"{len(found)} silent {_codecs_and_names(found)}",
             fix=f'spindoctor check-videos -s "{system}" --apply'))
     return parent
 
@@ -9757,8 +9808,10 @@ def run_health_checks(config: Config, fix: bool = False,
     _safe("Wheel art", lambda: check_wheel_art(config))
     _safe("Letter art", lambda: check_letter_art(config))
     _safe("Theme video shape", lambda: check_theme_video_shape(config))
-    _safe("Black videos", lambda: check_black_videos(config))
-    _safe("Silent videos", lambda: check_silent_videos(config))
+    videos = _VideoScan(config)
+    _safe("Black videos", lambda: check_black_videos(config, videos))
+    _safe("Video formats", lambda: check_video_formats(config, videos))
+    _safe("Silent videos", lambda: check_silent_videos(config, videos))
     _safe("Match cache", lambda: check_match_cache(config, fix, report.fixes_applied))
     _safe("Global Emulators.ini", lambda: check_global_emulators(config, fix, report.fixes_applied))
     _safe("RocketLauncher settings", lambda: check_rocketlauncher_settings(config))

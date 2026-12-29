@@ -223,6 +223,12 @@ def _number(value: float) -> bytes:
     return f"{value:.1f}".rstrip("0").rstrip(".").encode("ascii")
 
 
+def _get_attr(tag: bytes, name: bytes) -> Optional[bytes]:
+    """The value of attribute *name* in *tag* (``<video ...>``), or None."""
+    found = re.search(rb"\s" + re.escape(name) + rb'\s*=\s*"([^"]*)"', tag, re.IGNORECASE)
+    return found.group(1) if found else None
+
+
 def _set_attr(tag: bytes, name: bytes, value: bytes) -> bytes:
     """*tag* (``<video ...>``) with attribute *name* set to *value*, in
     place when it has one, else added after ``<video``."""
@@ -288,10 +294,32 @@ def same_theme(a: bytes, b: bytes) -> bool:
         return False
 
 
+#: The ``<video>`` settings blank themes had in builds up to 4.0.0: playing at
+#: once, in front of the game list.
+_OLD_LOOK = ((b"time", b"0"), (b"delay", b"0"), (b"below", b"false"))
+
+
+def _with_new_look(xml: bytes, plain: bytes) -> bytes:
+    """*xml* (a ``Theme.xml``) with the ``time``, ``delay`` and ``below`` of
+    *plain*'s ``<video>`` when it has all of :data:`_OLD_LOOK`; else *xml*."""
+    found, new = _VIDEO_TAG.search(xml), _VIDEO_TAG.search(plain)
+    if not found or not new:
+        return xml
+    tag = found.group(0)
+    if any(_get_attr(tag, name) != value for name, value in _OLD_LOOK):
+        return xml
+    for name, _value in _OLD_LOOK:
+        value = _get_attr(new.group(0), name)
+        if value is not None:
+            tag = _set_attr(tag, name, value)
+    return xml[:found.start()] + tag + xml[found.end():]
+
+
 def is_plain_theme(data: bytes, template: bytes) -> bool:
     """True when the theme zip *data* is *template* (the bundled plain
-    theme) or a copy :func:`theme_with_box` made of it, whatever its box:
-    the same entries, and the same bytes once the box is put back."""
+    theme) or a copy :func:`theme_with_box` made of it, whatever its box,
+    from this build or one up to 4.0.0 (:data:`_OLD_LOOK`): the same
+    entries, and the same bytes once the box and that look are put back."""
     if data == template:
         return True
     try:
@@ -302,7 +330,7 @@ def is_plain_theme(data: bytes, template: bytes) -> bool:
         return False
     for (info, mine), (_info, plain) in zip(ours, theirs):
         if info.filename.lower() == "theme.xml":
-            mine = _with_video_box(mine, *CANVAS)
+            mine = _with_video_box(_with_new_look(mine, plain), *CANVAS)
         if mine != plain:
             return False
     return True

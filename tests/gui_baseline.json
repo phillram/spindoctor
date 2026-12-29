@@ -232,6 +232,22 @@
     "validation": "Install Idle Tour first (check it, then Add to HyperSpin's startup): that writes its settings file."
    }
   },
+  "Custom Wheels / Idle Tour settings / Save settings [filled]": {
+   "apply": {
+    "filled": [
+     "checked MAME"
+    ],
+    "outcome": "validation",
+    "validation": "Install Idle Tour first (check it, then Add to HyperSpin's startup): that writes its settings file."
+   },
+   "dry": {
+    "filled": [
+     "checked MAME"
+    ],
+    "outcome": "validation",
+    "validation": "Install Idle Tour first (check it, then Add to HyperSpin's startup): that writes its settings file."
+   }
+  },
   "Custom Wheels / Import HyperSpin favorites (optional) / Sync favorites from HyperSpin": {
    "apply": {
     "commands": [
