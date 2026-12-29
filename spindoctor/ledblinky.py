@@ -254,6 +254,20 @@ def listxml_cache_path(mame_executable: str) -> Path:
     return LISTXML_CACHE_DIR / f"{stem}-{digest}.xml"
 
 
+# Parts of a -listxml machine that parse_listxml never reads (ROMs, chips, DIP
+# switches, slots...): most of the file. Cut out before parsing, they cost
+# nothing to build. A "<" can't appear unescaped in text or attributes, and
+# none of these holds a description, input or control.
+_LISTXML_UNREAD = (
+    rb"rom|disk|chip|display|sound|device_ref|sample|biosset|ramoption|softwarelist|feature"
+    rb"|driver|adjuster|dipswitch|dipvalue|diplocation|configuration|confsetting|conflocation"
+    rb"|condition|port|analog|slot|slotoption|device|instance|extension|year|manufacturer"
+)
+_LISTXML_UNREAD_EMPTY = re.compile(rb"<(?:" + _LISTXML_UNREAD + rb")\b[^>]*/>")
+# With the empty ones gone, each one left has an end tag, and none nests in itself.
+_LISTXML_UNREAD_PAIRED = re.compile(rb"<(" + _LISTXML_UNREAD + rb")\b[^>]*>.*?</\1>", re.S)
+
+
 def parse_listxml(
     xml_bytes: bytes,
     *,
@@ -269,7 +283,10 @@ def parse_listxml(
     if not xml_bytes:
         return {}
     try:
-        root = ET.fromstring(xml_bytes)
+        try:
+            root = ET.fromstring(_LISTXML_UNREAD_PAIRED.sub(b"", _LISTXML_UNREAD_EMPTY.sub(b"", xml_bytes)))
+        except ET.ParseError:
+            root = ET.fromstring(xml_bytes)  # as written, so the error is the file's own
     except ET.ParseError as exc:
         if warnings is not None:
             warnings.append(
