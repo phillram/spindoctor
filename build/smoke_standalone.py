@@ -110,6 +110,22 @@ for name in ("spindoctor-cli", "spindoctor"):
         f'start "" /B /WAIT "{exe}" --run-tool calc\r\n'
         "exit /b %errorlevel%\r\n", encoding="utf-8")
     run(f"{name}: bat waits + propagates exit", ["cmd", "/c", bat], env, expect=2, needle="version")
+    if name == "spindoctor-cli":
+        # A cabinet helper still works after the EXE is moved and opened once.
+        helpers = hs.parent / "helpers"
+        run(f"{name}: install a cabinet helper",
+            [exe, "install-tools", "--tool", "refresh-favorites", "--output-dir", helpers, "--apply"], env)
+        helper = ["cmd", "/c", helpers / "Refresh Favorites.bat"]
+        run(f"{name}: cabinet helper", helper, env)
+        moved = hs.parent / "moved" / "renamed.exe"
+        moved.parent.mkdir()
+        exe.rename(moved)
+        try:
+            run(f"{name}: cabinet helper with its EXE gone", helper, env, expect=2, needle="Open it once")
+            run(f"{name}: open the moved EXE", [moved, "--version"], env, needle="version")
+            run(f"{name}: cabinet helper finds the moved EXE", helper, env)
+        finally:
+            moved.rename(exe)
     if name == "spindoctor":
         label = "spindoctor: window stays open"
         gui = subprocess.Popen([str(exe)], env=env)

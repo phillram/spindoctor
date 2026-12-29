@@ -241,6 +241,12 @@ def test_uninstall_without_a_pick_still_removes_every_helper(cabinet):
     assert list(cabinet["menu"].iterdir()) == []
 
 
+def test_install_without_a_pick_shows_a_command_that_installs(cabinet):
+    result = _run("install-tools")
+    assert result.exit_code == 2
+    assert "refresh-favorites,refresh-recently-played --apply" in " ".join(result.output.split())
+
+
 def test_uninstall_unknown_helper_exits_2(cabinet):
     result = _run("uninstall-tools", "--tool", "refresh-everything", "--apply")
     assert result.exit_code == 2 and "refresh-everything" in result.output
@@ -261,7 +267,7 @@ def test_doctor_fix_names_the_helpers_in_that_folder(tmp_path):
     assert chk.name == "SpinDoctor helpers"
     row = chk.children[0]
     # The legacy Refresh Both comes back as the helper that replaced it.
-    assert row.fix == "spindoctor install-tools --tool refresh-most-played,refresh-all"
+    assert row.fix == "spindoctor install-tools --tool refresh-most-played,refresh-all --apply"
     assert _picks_are_valid(row.fix)
 
 

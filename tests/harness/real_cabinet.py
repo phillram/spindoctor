@@ -422,12 +422,22 @@ _SAME_SECOND = re.compile(r"(<TS>)_\d{1,3}(?=\.)")
 
 
 _TEMP_FILE = re.compile(r"^(~/AppData/Local/Temp/)[^/]+")
+# rl-settings keeps its good copy in a folder named after a hash of the
+# RocketLauncher folder's path, which differs for every copy of the cabinet.
+_PATH_HASH = re.compile(r"^(~/\.spindoctor/rocketlauncher-settings/)[0-9a-f]{12}(?=/|$)")
+# A cached -listxml is named <program>-<8 hex digits of the program's path>.xml,
+# so it differs in every copy too; left alone, a mostly-digit hash read as a
+# timestamp and two caches could count as one (a 13-file folder in 2% of copies).
+_LISTXML_HASH = re.compile(r"(mame_listxml_cache/[^/]+-)[0-9a-f]{8}(?=\.xml$)")
 
 
 def normalize_change(kind: str, rel: str) -> str:
     """One stable line per change: timestamps in names become <TS>, and
-    temporary files (random names) become <TMP>."""
+    temporary files (random names) become <TMP>, and folders named after a
+    hash of a cabinet path become <PATH-HASH>."""
     rel = _TEMP_FILE.sub(r"\1<TMP>", rel)
+    rel = _PATH_HASH.sub(r"\1<PATH-HASH>", rel)
+    rel = _LISTXML_HASH.sub(r"\1<PATH-HASH>", rel)
     return "{} {}".format(kind, _SAME_SECOND.sub(r"\1", _STAMP.sub("<TS>", rel)))
 
 

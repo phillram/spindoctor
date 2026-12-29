@@ -134,7 +134,7 @@ def test_helper_starts_the_command_without_waiting(monkeypatch):
     monkeypatch.setattr(sys, "executable", r"C:\Apps\spindoctor.exe")
     helper = th.find("set-windows-resolution")
     assert helper.name == "Set Windows Resolution"
-    assert 'start "" "C:\\Apps\\spindoctor.exe" --run-tool spindoctor toolkit set-resolution\r\n' in helper.body()
+    assert 'start "" %SPINDOCTOR_EXE% --run-tool spindoctor toolkit set-resolution\r\n' in helper.body()
 
 
 # ── Windows only: read the mode and test it, change nothing ─────────────────

@@ -3393,7 +3393,7 @@ def _missing_games_check(
         lst = look.listing(folder) if folder is not None else None
         if lst is None:
             continue
-        for low, real in lst[0].items():
+        for low, real in sorted(lst[0].items()):  # the same example whatever order the disk lists them in
             stem, dot, ext = low.rpartition(".")
             src = missing_low.get(stem) if dot else None
             if src is not None and ext and ext not in src.exts:
@@ -9350,6 +9350,22 @@ def _bat_programs(bat: Path) -> list[str]:
     return out
 
 
+def _helper_programs(bat: Path) -> list[str]:
+    """The programs a cabinet helper runs now: :func:`_bat_programs`, with one
+    that is gone replaced by the EXE the helper falls back to."""
+    from ._runtime import EXE_PATH_FILE, remembered_exe
+
+    programs = _bat_programs(bat)
+    try:
+        follows = EXE_PATH_FILE in _read_windows_text(bat)
+    except OSError:
+        follows = False
+    last = remembered_exe() if follows else None
+    if last is None:
+        return programs
+    return [last if "%" not in exe and _pc_app_exists(exe) is False else exe for exe in programs]
+
+
 def check_refresh_helpers(config: Config) -> Check:
     """Do the .bat helpers `install-tools` wrote still find SpinDoctor?
 
@@ -9358,8 +9374,9 @@ def check_refresh_helpers(config: Config) -> Check:
     Portable installs unzip each release into a new folder, so once the old
     one is gone every helper fails, from the Tools menu, a Toolkit wheel or a
     scheduled task, and the wheels stop refreshing while nothing else looks
-    wrong.  Re-running `install-tools` the same way, with the same helpers,
-    rewrites them.  Reads only the ``.bat`` files and RocketLauncher INIs;
+    wrong.  Helpers written since 4.0 then use the EXE opened last, so they
+    fail only when that one is gone too.  Re-running `install-tools` the same
+    way, with the same helpers, rewrites them.  Reads only the ``.bat`` files and RocketLauncher INIs;
     diagnosis only.
     """
     if not config.rocketlauncher_dir:
@@ -9388,7 +9405,7 @@ def check_refresh_helpers(config: Config) -> Check:
         broken = 0
         for bat in bats:
             bad = False
-            for exe in _bat_programs(bat):
+            for exe in _helper_programs(bat):
                 if "%" in exe:
                     continue  # an environment variable: can't be checked here
                 if not PureWindowsPath(exe).drive and not os.path.isabs(exe):
@@ -9421,6 +9438,8 @@ def check_refresh_helpers(config: Config) -> Check:
                     # and uninstall-tools looks in both.
                     fix = (f"{fix} to put them on the wheel, or remove them: "
                            f'spindoctor uninstall-tools {tools} --add-to-system "{hf.system}" --apply')
+            else:
+                fix += " --apply"
             if len(missing) == 1:
                 detail = f"{broken} of {where} run {missing[0]}, which no longer exists"
             else:
@@ -9490,7 +9509,7 @@ def check_idle_tour(config: Config) -> Check:
             folder = script.path.parent / folder
         target = Path(entry.target.strip().strip('"'))
         bat = target if target.is_absolute() else folder / target
-        gone = [exe for exe in (_bat_programs(bat) if bat.is_file() else [])
+        gone = [exe for exe in (_helper_programs(bat) if bat.is_file() else [])
                 if "%" not in exe and _pc_app_exists(exe) is False]
         if entry.number > last:
             parent.children.append(Check(
@@ -9508,6 +9527,7 @@ def check_idle_tour(config: Config) -> Check:
             if menu_bat is None or (os.path.normcase(str(bat.resolve()))
                                     != os.path.normcase(str(menu_bat.resolve()))):
                 fix += f' --output-dir "{bat.parent}"'
+            fix += " --apply"
             parent.children.append(Check(
                 name=row, status=Status.WARN,
                 detail=f"{bat.name} runs {gone[0]}, which no longer exists", fix=fix))
