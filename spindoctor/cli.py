@@ -5361,10 +5361,10 @@ def theme_pack_create(output_dir, target):
                    "box for (e.g. 1920x1080). Default: [Resolution] Width "
                    "and Height in HyperSpin's Settings\\Settings.ini.")
 @click.option("--refit", is_flag=True,
-              help="Also re-size the video box of plain themes an earlier "
-                   "theme-fill wrote (the bundled zip, unchanged but for "
-                   "its box) to their video's shape. Other themes are "
-                   "never touched.")
+              help="Also update the plain themes an earlier theme-fill "
+                   "wrote: the video box to their video's shape, and "
+                   "the timing and layer older builds gave it. Other "
+                   "themes are never touched.")
 @click.option("--apply", is_flag=True,
               help="Write the blank theme zips. Without this flag the "
                    "command lists what would be installed (dry-run).")
@@ -5390,7 +5390,8 @@ def theme_fill(system, all_systems, default_theme, screen_size, refit, apply, ve
     512x448, 720x480) counts as 4:3, except on handheld wheels.  The
     screen is HyperSpin's [Resolution] (or --screen); when it isn't known,
     or a video's size can't be read (AVI, MKV), the box fills the canvas.
-    --refit re-sizes the box of plain themes an earlier theme-fill wrote.
+    --refit updates plain themes an earlier theme-fill wrote: the box's size,
+    and the video's timing and layer from builds up to 4.0.0.
 
     \b
     With --default the command instead fills the console-level
@@ -5457,7 +5458,7 @@ def theme_fill(system, all_systems, default_theme, screen_size, refit, apply, ve
 
     def _refits(results: dict[str, str]) -> str:
         n = sum(1 for s in results.values() if s in ("refitted", "dry_run_refit"))
-        return f", {n} {'re-sized' if apply else 'would be re-sized'}" if n else ""
+        return f", {n} {'updated' if apply else 'would be updated'}" if n else ""
 
     def _box_text(box) -> str:
         if box is None:
@@ -5481,8 +5482,8 @@ def theme_fill(system, all_systems, default_theme, screen_size, refit, apply, ve
         _DEFAULT_MSG = {
             "installed": "[green]installed[/green]",
             "dry_run":   "[cyan]would install[/cyan]",
-            "refitted":  "[green]video box re-sized[/green]",
-            "dry_run_refit": "[cyan]would re-size its video box[/cyan]",
+            "refitted":  "[green]blank theme updated[/green]",
+            "dry_run_refit": "[cyan]would update its blank theme[/cyan]",
             "skipped":   "[dim]already present[/dim]",
             "no_asset":  "[red]theme_blank.zip missing from package[/red]",
         }
@@ -5515,7 +5516,7 @@ def theme_fill(system, all_systems, default_theme, screen_size, refit, apply, ve
                 would_n     += status == "dry_run"
                 skipped_n   += status == "skipped"
                 refit_n     += status in ("refitted", "dry_run_refit")
-            refit_text = f", {refit_n} {'re-sized' if apply else 'would be re-sized'}" if refit_n else ""
+            refit_text = f", {refit_n} {'updated' if apply else 'would be updated'}" if refit_n else ""
             console.print()
             if apply:
                 console.print(
@@ -5579,7 +5580,7 @@ def theme_fill(system, all_systems, default_theme, screen_size, refit, apply, ve
             total_would     += sum(1 for s in results.values() if s == "dry_run")
             total_skipped   += sum(1 for s in results.values() if s == "skipped")
             total_refit     += sum(1 for s in results.values() if s in ("refitted", "dry_run_refit"))
-        refit_text = f", {total_refit} {'re-sized' if apply else 'would be re-sized'}" if total_refit else ""
+        refit_text = f", {total_refit} {'updated' if apply else 'would be updated'}" if total_refit else ""
         console.print()
         if apply:
             console.print(f"[green]✓[/green] Total: {total_installed} installed, {total_skipped} already present"
