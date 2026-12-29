@@ -17481,6 +17481,41 @@ def backup_sidecar_restore(file, source, apply_changes):
 # ─── diff (compare backup to live tree) ──────────────────────────────────────
 
 
+def _diff_index(root: Path) -> dict:
+    """``{matching key: (relative path, (size, whole-second mtime))}`` for every
+    file under *root*. Keys match as paths do here (any letter case on
+    Windows); a linked folder isn't entered. A plain walk: a backup holds
+    hundreds of thousands of files, and a Path for each took most of a minute."""
+    import os
+
+    idx: dict = {}
+    pending = [("", os.fspath(root))]
+    while pending:
+        prefix, folder = pending.pop()
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    rel = prefix + entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            pending.append((rel + os.sep, entry.path))
+                        elif entry.is_file():
+                            st = entry.stat()
+                            idx[os.path.normcase(rel)] = (rel, (st.st_size, int(st.st_mtime)))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return idx
+
+
+def _diff_order(key: str) -> list:
+    """Sort as paths sort: folder by folder, then by name."""
+    import os
+
+    return key.split(os.sep)
+
+
 @cli.command("diff")
 @click.argument("backup_folder", type=click.Path(exists=True, file_okay=False))
 @click.option("--component", default=None,
@@ -17552,31 +17587,16 @@ def diff(backup_folder, component):
             console.print()
             continue
 
-        # Build index: relative path → (size, mtime) for both trees.
-        def _index(root: Path) -> dict:
-            idx: dict = {}
-            for p in root.rglob("*"):
-                if not p.is_file():
-                    continue
-                try:
-                    st = p.stat()
-                    idx[p.relative_to(root)] = (st.st_size, int(st.st_mtime))
-                except OSError:
-                    pass
-            return idx
-
-        live_idx = _index(live_root)
-        snap_idx = _index(snap_root)
+        live_idx = _diff_index(live_root)
+        snap_idx = _diff_index(snap_root)
 
         live_keys = set(live_idx)
         snap_keys = set(snap_idx)
 
-        added = sorted(live_keys - snap_keys)
-        deleted = sorted(snap_keys - live_keys)
-        modified = sorted(
-            k for k in live_keys & snap_keys
-            if live_idx[k] != snap_idx[k]
-        )
+        added = [live_idx[k][0] for k in sorted(live_keys - snap_keys, key=_diff_order)]
+        deleted = [snap_idx[k][0] for k in sorted(snap_keys - live_keys, key=_diff_order)]
+        modified = [live_idx[k][0] for k in sorted(live_keys & snap_keys, key=_diff_order)
+                    if live_idx[k][1] != snap_idx[k][1]]
 
         if not added and not deleted and not modified:
             console.print("  [green]No changes.[/green]")
