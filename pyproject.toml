@@ -148,7 +148,7 @@ filterwarnings = [
 [tool.bandit]
 # B324 (weak hash): SHA-1 / MD5 are used for *non-cryptographic* integrity
 #   checks — ROM verification against No-Intro DAT (the DATs themselves
-#   ship SHA-1), file dedupe, and lint duplicate-body detection. Switching
+#   ship SHA-1) and file dedupe. Switching
 #   to SHA-256 would break compatibility with ecosystem DATs.
 # B314 (XML without defusedxml): all XML inputs are local files the
 #   user controls (HyperSpin databases, RocketLauncher INIs, MAME

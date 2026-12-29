@@ -39,22 +39,20 @@ def test_every_helper_has_a_400x156_transparent_logo(helper):
 
 def test_no_logo_without_a_helper():
     # Helpers that start with HyperSpin are never wheel entries, so have none.
-    keys = {h.key for h in th.WHEEL_HELPERS}
+    # A merged helper's logo stays, to recognize (and remove) the copy on a wheel.
+    keys = {h.key for h in (*th.WHEEL_HELPERS, *th.merged_into(th.MERGED.values()))}
     strays = [p.name for p in ASSETS.glob("toolkit_*.png") if p.stem[len("toolkit_"):] not in keys]
     assert strays == []
 
 
-def test_builds_bundle_the_logos_with_the_gui_and_cli_only():
+def test_builds_bundle_the_logos():
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(
         "bw", Path(__file__).resolve().parent.parent / "build" / "build_windows.py")
     bw = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bw)
-    logo = ASSETS / "toolkit_refresh-favorites.png"
-    assert bw._bundle_asset(logo, "spindoctor") and bw._bundle_asset(logo, "spindoctor-cli")
-    assert not bw._bundle_asset(logo, "spindoctor-fav")  # the standalone wheel builders
-    assert not bw._bundle_asset(logo, "spindoctor-stats")
+    assert ASSETS / "toolkit_refresh-favorites.png" in bw.iter_bundle_assets()
 
 
 # ── install-tools / uninstall-tools ──────────────────────────────────────────

@@ -97,6 +97,15 @@ def test_v3_helpers_whose_exe_exists_are_ok(tmp_path):
     assert row.status == OK and str(exe) in row.detail and row.fix is None
 
 
+def test_merged_button_lights_helper_repair_installs_its_replacement(tmp_path):
+    rl = tmp_path / "RocketLauncher"
+    old = tmp_path / "gone" / "spindoctor.exe"
+    _write(_tools_menu(rl) / "Reset Button Lights.bat", _v3_bat(old, "spindoctor"))
+    row = _row(health.check_refresh_helpers(_cfg(rl)), "Tools menu")
+    assert row.status == WARN
+    assert row.fix == "spindoctor install-tools --tool restart-button-lights --apply"
+
+
 def test_v2_sibling_exe_helpers_from_a_removed_install_folder_warn(tmp_path):
     rl = tmp_path / "RocketLauncher"
     old = tmp_path / "spindoctor-win7-v2.10.1"  # never created: the folder is gone
@@ -173,12 +182,6 @@ def test_other_bat_files_in_the_folder_are_not_read(tmp_path):
     _write(_tools_menu(rl) / "My Script.bat", f'"{tmp_path / "gone.exe"}"\r\n')
     chk = health.check_refresh_helpers(_cfg(rl))
     assert chk.status == INFO and not chk.children
-
-
-def test_legacy_refresh_both_is_checked(tmp_path):
-    rl = tmp_path / "RocketLauncher"
-    _write(_tools_menu(rl) / "Refresh Both.bat", _v2_bat(tmp_path / "spindoctor-v2.4.0", "spindoctor-fav"))
-    assert _row(health.check_refresh_helpers(_cfg(rl)), "Tools menu").status == WARN
 
 
 # ── --add-to-system helpers (a Toolkit wheel) ───────────────────────────────

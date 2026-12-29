@@ -282,8 +282,7 @@ def test_atomic_edit_failure_leaves_live_bytes_and_no_temp_files(tmp_path, monke
 
 
 @pytest.mark.parametrize("configured", [False, True])
-@pytest.mark.parametrize("writer", ["bytes", "tree"])
-def test_atomic_writer_uses_identifiable_temp_names(tmp_path, monkeypatch, configured, writer):
+def test_atomic_writer_uses_identifiable_temp_names(tmp_path, monkeypatch, configured):
     target = tmp_path / "settings.json"
     scratch = tmp_path / "scratch" if configured else None
     seen = []
@@ -299,11 +298,7 @@ def test_atomic_writer_uses_identifiable_temp_names(tmp_path, monkeypatch, confi
         real_replace(source, dest)
 
     monkeypatch.setattr(_utils.os, "replace", replace)
-    if writer == "tree":
-        from spindoctor.database import _atomic_write_via_tree
-        _atomic_write_via_tree(target, lambda stream: stream.write(b"complete"), scratch)
-    else:
-        _utils.atomic_write_bytes(target, b"complete", scratch)
+    _utils.atomic_write_bytes(target, b"complete", scratch)
     assert len(seen) == 1
     assert target.read_bytes() == b"complete"
     assert not seen[0].exists()

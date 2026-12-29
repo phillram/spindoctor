@@ -5,11 +5,11 @@ scheduling. All tools share `.spindoctor/config.json`.
 
 ## Wheel builders
 
-| Main CLI | Pip helper | Source wrapper |
-|---|---|---|
-| `spindoctor fav` | `spindoctor-fav` | `scripts/spindoctor-fav.py` |
-| `spindoctor recent` | `spindoctor-recent` | `scripts/spindoctor-recent.py` |
-| `spindoctor stats-report` | `spindoctor-stats` | `scripts/spindoctor-stats.py` |
+| Main CLI | Pip helper |
+|---|---|
+| `spindoctor fav` | `spindoctor-fav` |
+| `spindoctor recent` | `spindoctor-recent` |
+| `spindoctor stats-report` | `spindoctor-stats` |
 
 ```text
 spindoctor-fav rebuild --apply
@@ -34,7 +34,7 @@ LEDBlinky profile to the wheel, as the main CLI commands do: LEDBlinky looks a
 game up under the wheel it was started from
 ([LEDBlinky troubleshooting](troubleshooting.md#ledblinky)).
 
-Windows v3 ships no separate helper EXEs. Either standalone EXE embeds them:
+Current Windows releases ship no separate helper EXEs. Either standalone EXE embeds them:
 
 ```text
 spindoctor-cli.exe --run-tool spindoctor-fav rebuild --apply
@@ -45,9 +45,6 @@ A `.bat` invoking the windowed GUI must wait:
 ```bat
 start "" /B /WAIT "C:\SpinDoctor\spindoctor.exe" --run-tool spindoctor-fav rebuild --apply
 ```
-
-The checkout's convenience `.bat` files call pip helper names on PATH, not the
-embedded workers. Prefer generated wrappers for binary installations.
 
 ### One RocketLauncher per game
 
@@ -134,8 +131,7 @@ with `HideConsole=true` and no `AppWaitExe` it stops with an error instead.
 | `refresh-all` | All three rebuilds |
 | `shut-down-cabinet`, `restart-cabinet` | Cancelable countdown, close frontend, shut down/restart Windows |
 | `exit-to-windows` | Close frontend and restore desktop/taskbar |
-| `reset-button-lights` | Clear PAC-LED64 onboard flash speeds |
-| `restart-button-lights` | End and restart LEDBlinky, for buttons frozen on one color after a USB drop-out |
+| `restart-button-lights` | Clear PAC-LED64 onboard flash speeds and restart LEDBlinky, for buttons that keep blinking or are frozen on one color. Replaces the old `reset-button-lights` helper |
 | `set-windows-resolution` | Restore primary display to HyperSpin's configured resolution |
 | `idle-tour` | Start alongside HyperSpin, not from a wheel/menu |
 | `hyperspin-watchdog` | Start alongside HyperSpin; restart it before its memory runs out ([details](hyperspin-watchdog.md)) |

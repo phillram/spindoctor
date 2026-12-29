@@ -10,7 +10,7 @@ import pytest
 from spindoctor import media_scan, placeholders
 from spindoctor.audit import MediaIndex, check_media
 from spindoctor.config import Config
-from spindoctor.fileinfo import find_media_file, scan_system
+from spindoctor.fileinfo import find_media_file, scan_game
 from spindoctor.media import MediaDownloader
 
 
@@ -111,7 +111,7 @@ def test_inspect_says_only_a_placeholder_is_there(tmp_path):
     _put(nes / "Video" / "Alpha.flv", b"a real video")
     detail = find_media_file("Alpha", "NES", "video", cfg.media_dir)
     assert detail.exists and not detail.placeholder and detail.path.suffix == ".flv"
-    report = scan_system("NES", tmp_path / "roms", cfg.media_dir, {}, ["Alpha"], ["video"])[0]
+    report = scan_game("Alpha", "NES", tmp_path / "roms", cfg.media_dir, media_types=["video"])
     assert report.media["video"].exists
 
 

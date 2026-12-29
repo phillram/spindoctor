@@ -3,8 +3,8 @@
 build/ has no __init__.py (it's a standalone build script, not part of the
 installed package), so the module is loaded directly from its file path.
 
-The ~129 MB `spindoctor/assets/archive/` directory (deprecated originals)
-must never be bundled. Both default targets are independent one-file EXEs.
+Reference subdirectories must never be bundled. Both default targets are
+independent one-file EXEs.
 """
 
 from __future__ import annotations
@@ -39,10 +39,9 @@ def bw(tmp_path, monkeypatch):
     (assets / "navigate_sound.mp3").write_bytes(b"shared")
     (assets / "theme_blank.zip").write_bytes(b"shared")
 
-    # The deprecated-originals folder that must never be bundled by any EXE,
+    # A reference folder that must never be bundled by any EXE,
     # on either build path. A directory whose name matches no media pattern
-    # falls through _bundle_asset()'s "not media -> always include" branch,
-    # which is exactly what let it leak into the Win10 build.
+    # must still be skipped: it once leaked into the Win10 build.
     archive = assets / "archive"
     archive.mkdir()
     (archive / "bg_Favorites.png").write_bytes(b"big original" * 1000)
@@ -55,44 +54,18 @@ def bw(tmp_path, monkeypatch):
 
 class TestIterBundleAssets:
 
-    @pytest.mark.parametrize(
-        "name", ["spindoctor-cli", "spindoctor", "spindoctor-fav",
-                 "spindoctor-recent", "spindoctor-stats"]
-    )
-    def test_never_bundles_the_archive_directory(self, bw, name):
-        bundled = bw.iter_bundle_assets(name)
-        assert all(p.is_file() for p in bundled), \
-            f"{name}: iter_bundle_assets returned a non-file entry"
+    def test_never_bundles_the_archive_directory(self, bw):
+        bundled = bw.iter_bundle_assets()
+        assert all(p.is_file() for p in bundled), "iter_bundle_assets returned a non-file entry"
         assert not any(p.name == "archive" for p in bundled), \
-            f"{name}: archive/ directory must never be bundled"
+            "archive/ directory must never be bundled"
 
-    def test_full_cli_gets_all_media(self, bw):
-        names = {p.name for p in bw.iter_bundle_assets("spindoctor-cli")}
+    def test_bundles_all_top_level_media(self, bw):
+        names = {p.name for p in bw.iter_bundle_assets()}
         assert names == {
             "icon.ico", "bg_Favorites.png", "bg_Recently_Played.png",
             "music_Favorites.mp3", "navigate_sound.mp3", "theme_blank.zip",
         }
-
-    def test_fav_gets_only_favorites_and_shared_media(self, bw):
-        names = {p.name for p in bw.iter_bundle_assets("spindoctor-fav")}
-        assert names == {
-            "icon.ico", "bg_Favorites.png", "music_Favorites.mp3",
-            "navigate_sound.mp3", "theme_blank.zip",
-        }
-
-    def test_recent_gets_only_recently_played_and_shared_media(self, bw):
-        names = {p.name for p in bw.iter_bundle_assets("spindoctor-recent")}
-        assert names == {
-            "icon.ico", "bg_Recently_Played.png",
-            "navigate_sound.mp3", "theme_blank.zip",
-        }
-
-    def test_stats_gets_only_most_played_and_shared_media(self, bw):
-        names = {p.name for p in bw.iter_bundle_assets("spindoctor-stats")}
-        assert names == {"icon.ico", "navigate_sound.mp3", "theme_blank.zip"}
-
-    def test_standalone_gui_embeds_all_media(self, bw):
-        assert bw.iter_bundle_assets("spindoctor") == bw.iter_bundle_assets("spindoctor-cli")
 
 
 class TestRunPyinstaller:
@@ -117,7 +90,7 @@ class TestRunPyinstaller:
         assert ("--windowed" if windowed else "--console") in cmd
         assert (bw.ASSETS_DIR / "archive").as_posix() not in text.replace("\\", "/")
         added = [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "--add-data"]
-        assert len(added) == len(bw.iter_bundle_assets(name))
+        assert len(added) == len(bw.iter_bundle_assets())
 
     def test_gui_bundles_embedded_workers(self, bw, monkeypatch, tmp_path):
         cmd = self._command(bw, monkeypatch, tmp_path, "spindoctor", True)

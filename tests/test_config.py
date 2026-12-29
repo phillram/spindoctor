@@ -1,7 +1,7 @@
 """Tests for spindoctor.config.
 
 Exercises the dataclass-level helpers (is_valid, is_ignored, add_ignore,
-remove_ignore, get_ignore_list, set_lightgun, lightgun_systems) and the
+remove_ignore, set_lightgun, lightgun_systems) and the
 module-level functions (load_config, save_config, get_system_overrides,
 reset_override_cache, get_rom_extensions, get_systems).
 
@@ -75,13 +75,6 @@ def test_remove_ignore_returns_false_when_missing():
     assert cfg.remove_ignore("alpha", "NES") is False  # already gone
 
 
-def test_get_ignore_list_per_system_and_global():
-    cfg = Config(ignore_lists={"NES": ["a"], "SNES": ["b", "c"]})
-    assert cfg.get_ignore_list("NES") == ["a"]
-    assert cfg.get_ignore_list("SNES") == ["b", "c"]
-    assert sorted(cfg.get_ignore_list()) == ["a", "b", "c"]
-
-
 # ─── lightgun helpers ────────────────────────────────────────────────────────
 
 
@@ -109,6 +102,18 @@ def test_from_dict_filters_unknown_keys():
     cfg = Config.from_dict({"roms_dir": "/tmp/x", "_unknown_key": True})
     assert cfg.roms_dir == "/tmp/x"
     assert not hasattr(cfg, "_unknown_key")
+
+
+def test_from_dict_accepts_retired_gui_system_selection():
+    cfg = Config.from_dict({
+        "gui_last_systems": {"Games": "NES"},
+        "gui_last_active_page": "Games",
+        "system_overrides": {"NES": {"rom_path": "/games/nes"}},
+    })
+    saved = cfg.to_dict()
+    assert "gui_last_systems" not in saved
+    assert saved["gui_last_active_page"] == "Games"
+    assert saved["system_overrides"] == {"NES": {"rom_path": "/games/nes"}}
 
 
 def test_to_dict_round_trip():
@@ -354,23 +359,23 @@ def test_get_systems_does_not_scan_cwd_when_unconfigured(tmp_path, monkeypatch):
 
 
 def test_gui_geometry_round_trips(isolated_config):
-    """Persisted window geometry / last-active tab survive a save+load
+    """Persisted window geometry / last-active page survive a save+load
     cycle so the next launch can restore them."""
     config_mod.save_config(Config(
         gui_window_geometry="1280x800+100+50",
-        gui_last_active_tab=4,
+        gui_last_active_page="Games",
     ))
     cfg = config_mod.load_config()
     assert cfg.gui_window_geometry == "1280x800+100+50"
-    assert cfg.gui_last_active_tab == 4
+    assert cfg.gui_last_active_page == "Games"
 
 
 def test_gui_geometry_defaults():
     """Fresh configs default to no saved geometry (empty string) and a
-    sentinel tab index of -1 ('don't restore anything')."""
+    blank last page ('don't restore anything')."""
     cfg = Config()
     assert cfg.gui_window_geometry == ""
-    assert cfg.gui_last_active_tab == -1
+    assert cfg.gui_last_active_page == ""
 
 
 # ─── atomic save_config ───────────────────────────────────────────────────────

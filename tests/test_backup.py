@@ -15,7 +15,7 @@ import pytest
 
 import spindoctor.backup as backup_mod
 from spindoctor.backup import (
-    apply_backup, apply_restore, find_latest_backup, list_backups,
+    apply_backup, apply_restore, list_backups,
     normalize_components, plan_backup, plan_restore, read_manifest,
 )
 from spindoctor.config import Config, save_config
@@ -158,7 +158,7 @@ def test_apply_refuses_existing_destination(isolated_config, tmp_path):
         apply_backup(plan, cfg)
 
 
-# ─── list_backups / find_latest_backup ────────────────────────────────────────
+# ─── list_backups ─────────────────────────────────────────────────────────────
 
 
 def test_list_backups_returns_only_manifest_dirs(isolated_config, tmp_path):
@@ -183,7 +183,6 @@ def test_list_backups_returns_only_manifest_dirs(isolated_config, tmp_path):
 
     found = list_backups(target)
     assert [b.name for b in found] == [p1.name, p2.name]
-    assert find_latest_backup(target).name == p2.name
 
 
 def test_list_backups_empty_target(tmp_path):
@@ -444,7 +443,6 @@ def test_latest_backup_uses_numeric_collision_counter(tmp_path):
         root.mkdir()
         (root / "manifest.json").write_text("{}")
     assert [p.name for p in backup.list_backups(tmp_path)] == names
-    assert backup.find_latest_backup(tmp_path).name == names[-1]
 
 
 def test_restore_overlap_reports_a_cli_error(tmp_path, monkeypatch):

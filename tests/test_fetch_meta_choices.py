@@ -19,11 +19,13 @@ def test_fetch_meta_respects_saved_choice_and_skip(
 ):
     cfg = build_nes_library(tmp_path)
     monkeypatch.setattr(matcher, "CACHE_DIR", tmp_path / "decisions")
-    matcher.save_cache("nes", {"mario": choice})
     candidates = [
         GameMetadata(name="First", source_id="first", year="2000", match_score=score),
         GameMetadata(name="Second", source_id="second", year="1999", match_score=.4),
     ]
+    if choice == "second":
+        choice = f"{candidates[1].source}:second"
+    matcher.save_cache("nes", {"mario": choice})
     monkeypatch.setattr(scraper, "build_client", lambda *args, **kwargs: SimpleNamespace(
         fetch_with_search=lambda *args, **kwargs: candidates,
     ))

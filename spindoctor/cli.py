@@ -369,8 +369,6 @@ def config_show():
 
     sensitive = {"screenscraper_pass", "thegamesdb_key"}
     for key, val in config.to_dict().items():
-        if key == "metadata_source_migrated":
-            continue  # internal one-time migration marker
         if key == "ignore_lists":
             n = sum(len(v) for v in val.values())
             tbl.add_row(key, f"[dim]{n} entries across {len(val)} system(s)[/dim]")
@@ -479,7 +477,6 @@ def config_set(key: str, value: str):
     config = _cfg()
     if not hasattr(config, key) or key in (
         "ignore_lists", "databases_dir", "media_dir", "ledblinky_default_colors",
-        "metadata_source_migrated",
     ):
         err_console.print(f"[red]Unknown config key:[/red] {key}")
         sys.exit(1)
@@ -528,7 +525,7 @@ def config_set(key: str, value: str):
             )
             sys.exit(1)
     if isinstance(current, dict):
-        # Mappings (system_overrides, gui_last_systems, …) have their own
+        # Mappings (system_overrides, game_overrides, …) have their own
         # commands; a plain string here would replace the whole mapping.
         err_console.print(
             f"[red]{key} is a mapping and can't be set with config set.[/red] "
@@ -1791,7 +1788,7 @@ def _write_inspect_csv(reports, path) -> None:
         console.print(buf.getvalue())
 
 
-# ─── find-dupes / find-misplaced / lint ──────────────────────────────────────
+# ─── find-dupes / find-misplaced ─────────────────────────────────────────────
 
 @cli.command("find-dupes")
 @_system_options
@@ -2174,61 +2171,6 @@ def curate(system, all_systems, regions, include_proto, prefer_revision,
             f"Run [cyan]spindoctor curate --undo[/cyan] to revert."
         )
 
-
-@cli.command("lint")
-@click.option("--source", default=None,
-              help="Source root to scan (default: spindoctor package directory).")
-@click.option("--category", "-c", multiple=True,
-              help="Limit output to one or more categories: unused-import, "
-                   "dead-code, bare-except, todo, duplicate-body.")
-def lint_cmd(source, category):
-    """Static-analysis pass over the SpinDoctor codebase itself.
-
-    Reports unused imports, bare except clauses, TODO/FIXME markers, and
-    near-duplicate function bodies. Useful as a pre-commit sanity check.
-    Needs the source code: the Windows programs don't include it.
-    `spindoctor doctor` checks your settings and databases.
-    """
-    from . import __file__ as pkg_init
-    from .lint import lint_tree
-
-    root = Path(source).resolve() if source else Path(pkg_init).resolve().parent
-    report = lint_tree(root)
-    if not report.files_scanned:
-        # The Windows programs carry no .py files, so there is nothing to scan.
-        err_console.print(
-            f"[red]No Python files under[/red] {escape(str(root))}\n"
-            "lint checks SpinDoctor's own source code. Run it from a source checkout, or "
-            "point --source at one. To check your settings and databases, run "
-            "[cyan]spindoctor doctor[/cyan]."
-        )
-        sys.exit(1)
-
-    wanted = set(category) if category else None
-    grouped = report.by_category()
-    shown = 0
-    for cat in sorted(grouped):
-        if wanted and cat not in wanted:
-            continue
-        items = grouped[cat]
-        console.print(Panel(f" {cat} — {len(items)} ", style="bold blue"))
-        tbl = Table(box=box.SIMPLE)
-        tbl.add_column("File", style="cyan")
-        tbl.add_column("Line", justify="right")
-        tbl.add_column("Detail")
-        for f in items:
-            try:
-                rel = f.path.relative_to(root)
-            except ValueError:
-                rel = f.path
-            tbl.add_row(str(rel), str(f.line), escape(f.detail))
-        console.print(tbl)
-        shown += len(items)
-
-    console.print(
-        f"\n[dim]scanned {report.files_scanned} file(s); "
-        f"{shown} finding(s) shown of {len(report.findings)} total.[/dim]"
-    )
 
 
 # ─── find-orphan-media / check-discs / verify / stats ────────────────────────
@@ -3594,11 +3536,12 @@ def introvideo_restore(filenames, apply_changes):
 
 
 @introvideo_group.command("swap")
+@click.argument("filename", required=False)
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Copy the picked video over intro_video_target. Without "
                    "this flag, only a preview pick is printed.")
-def introvideo_swap(apply_changes):
-    """Pick a random enabled video HyperSpin can play and copy it over intro_video_target.
+def introvideo_swap(filename, apply_changes):
+    """Copy a random enabled video HyperSpin can play, or the one you name, over intro_video_target.
 
     \b
     A live scan + a fresh random pick every run — the same thing the
@@ -3606,14 +3549,25 @@ def introvideo_swap(apply_changes):
     for testing the swap by hand without waiting for a reboot. Videos
     HyperSpin can't play (anything but an MP4 with H.264 video and AAC
     sound, or an FLV, told by the file's bytes) are skipped and named.
+
+    \b
+    Give the FILENAME of an enabled video ('introvideo list' shows them) to
+    use that one instead of a random pick. It stays until the next swap, so
+    with the logon task installed the next logon replaces it; run
+    'introvideo uninstall-autorun --apply' to keep it.
+
+    \b
+    Examples:
+      spindoctor introvideo swap --apply
+      spindoctor introvideo swap "Capcom Intro.mp4" --apply
     """
     from .introvideo import IntroVideoError, swap_video
 
     config = _cfg()
     try:
-        result = swap_video(config, apply=apply_changes)
+        result = swap_video(config, filename, apply=apply_changes)
     except IntroVideoError as exc:
-        err_console.print(f"[red]{exc}[/red]")
+        err_console.print(f"[red]{escape(str(exc))}[/red]")
         sys.exit(1)
 
     for name, problem in result.skipped:
@@ -3628,7 +3582,7 @@ def introvideo_swap(apply_changes):
         return
 
     verb = "Would copy" if not apply_changes else "[green]✓[/green] Copied"
-    console.print(f"{verb} [cyan]{result.picked}[/cyan] → {result.target}")
+    console.print(f"{verb} [cyan]{escape(result.picked)}[/cyan] → {escape(str(result.target))}")
     if not apply_changes:
         console.print("[dim]Re-run with --apply to commit.[/dim]")
 
@@ -3741,8 +3695,8 @@ def introvideo_convert(filenames, max_size, apply_changes):
         f"(CRF {CONVERT_CRF}), {fitted}. Each original moves to Disabled\\, never deleted."
     )
     if not apply_changes:
-        console.print("[dim]Re-run with --apply to convert. Re-encoding takes a while: "
-                      "ffmpeg runs at below-normal priority.[/dim]")
+        console.print("[dim]Re-run with --apply to convert. Re-encoding takes a while and uses most of "
+                      "the processor: convert when nobody is playing.[/dim]")
         return
 
     failed = 0
@@ -5747,7 +5701,6 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
       • shut-down-cabinet       → spindoctor toolkit shutdown
       • restart-cabinet         → spindoctor toolkit restart
       • exit-to-windows         → spindoctor toolkit exit-to-windows
-      • reset-button-lights     → spindoctor toolkit reset-button-lights
       • restart-button-lights   → spindoctor toolkit restart-button-lights
       • set-windows-resolution  → spindoctor toolkit set-resolution
       • idle-tour               → spindoctor toolkit idle-tour (starts with HyperSpin)
@@ -5871,7 +5824,7 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
         console.print(
             f"Would write {len(bats)} helper(s) to [cyan]{out}[/cyan]: " + ", ".join(bats)
         )
-        for _stale_stem in th.LEGACY_NAMES:
+        for _stale_stem in th.replaced_by(h.name for h in picked):
             for _suffix in (".bat", ".ini"):
                 if (out / f"{_stale_stem}{_suffix}").is_file():
                     console.print(f"[yellow]would remove[/yellow] stale {_stale_stem}{_suffix}")
@@ -5892,12 +5845,9 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
         f"[cyan]{out}[/cyan]: " + ", ".join(p.name for p in written_bats)
     )
 
-    # Remove stale files from tools that have been renamed or removed in
-    # this version.  "Refresh Both" was renamed to "Refresh All" in v2.4.27;
-    # without this cleanup the old bat stays on disk and appears as a
-    # confusing duplicate in the HyperSpin Tools menu.  Current helpers that
-    # weren't picked this time are left alone.
-    for _stale_stem in th.LEGACY_NAMES:
+    # Remove files for helpers taken over by one picked in this install.
+    # Other helpers are left working until their replacement is installed.
+    for _stale_stem in th.replaced_by(h.name for h in picked):
         for _suffix in (".bat", ".ini"):
             _stale_path = out / f"{_stale_stem}{_suffix}"
             if _stale_path.is_file():
@@ -5960,11 +5910,9 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
             _install_tools_pclauncher_ini(bat_path), encoding="utf-8"
         )
 
-    # Remove stale database entries for tools that have been renamed.
-    # "Refresh Both" was renamed to "Refresh All" in v2.4.27; purge the old
-    # entry so it doesn't remain visible in the HyperSpin wheel.
+    # Remove wheel entries for helpers taken over by the picked helpers.
     removed_db: list[str] = []
-    for _stale_stem in th.LEGACY_NAMES:
+    for _stale_stem in th.replaced_by(h.name for h in picked):
         if _stale_stem in db.games():
             db.remove_game(_stale_stem)
             removed_db.append(_stale_stem)
@@ -5976,12 +5924,13 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
         f"[cyan]{db_path}[/cyan]: "
         + ", ".join(f"[bold]{n}[/bold]" for n in added_entries)
     )
-    for _stale in removed_db:
-        console.print(f"[yellow]-[/yellow] removed stale DB entry [bold]{_stale!r}[/bold]")
 
     # Wheel art for the entries, from SpinDoctor's bundled logos; art that's
     # already there (the wheel's own) is kept.
-    from .rocketlauncher import install_toolkit_wheel_art
+    from .rocketlauncher import install_toolkit_wheel_art, remove_toolkit_wheel_art
+    for h in th.merged_into(h.name for h in picked):
+        if h.name in removed_db:
+            remove_toolkit_wheel_art(Path(config.hyperspin_dir), add_to_system, h, apply=True)
     art = [install_toolkit_wheel_art(Path(config.hyperspin_dir), add_to_system, h) for h in picked]
     new_art = [p for p, status in art if status == "installed"]
     kept_art = [p for p, status in art if status == "skipped"]
@@ -6052,8 +6001,7 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
 @click.option("--tool", "tools", multiple=True, metavar="NAME",
               help="Remove only this helper (same names as install-tools "
                    "--tool; repeat it or separate names with commas). "
-                   "Without it, every SpinDoctor helper is removed, "
-                   "including names older versions wrote.")
+                   "Without it, every SpinDoctor helper is removed.")
 @click.option("--add-to-system", "add_to_system", default=None,
               help="HyperSpin system whose PCLauncher folder and database "
                    "XML should be cleaned. Mirrors the --add-to-system flag "
@@ -6107,10 +6055,10 @@ def uninstall_tools(tools, add_to_system, apply_changes):
     from . import toolkit_helpers as th
 
     picked = _picked_helpers(tools, required=False)
-    # Stems to remove, in a stable order: the picked helpers, or every name
-    # install-tools has ever written.
-    stems = ([h.name for h in picked] if picked
-             else [h.name for h in th.HELPERS] + list(th.LEGACY_NAMES))
+    # Remove the picked helpers and those they took over, in stable order.
+    stems = ([h.name for h in picked]
+             + [h.name for h in th.merged_into(h.name for h in picked)] if picked
+             else [h.name for h in th.HELPERS] + list(th.MERGED))
     config = _cfg()
     verb = "removed" if apply_changes else "would remove"
 
@@ -6223,7 +6171,8 @@ def uninstall_tools(tools, add_to_system, apply_changes):
                 from .rocketlauncher import remove_toolkit_wheel_art
                 art = [remove_toolkit_wheel_art(Path(config.hyperspin_dir), add_to_system, h,
                                                 apply=apply_changes)
-                       for h in (th.find(s) for s in present_entries) if h is not None]
+                       for h in (*th.HELPERS, *th.merged_into(th.MERGED.values()))
+                       if h.name in present_entries]
                 art = [p for p in art if p is not None]
                 if art:
                     console.print(
@@ -6545,6 +6494,8 @@ def toolkit_idle_tour(settings_path, self_test):
     it began, or right after an idle spin lands, never presses Exit on the
     main menu (that opens HyperSpin's exit menu), and does nothing while a
     game runs, while HyperSpin isn't in front, or once someone uses a control.
+    If nothing has moved for 6 minutes (StallMinutes) and the video is over,
+    it presses Down once, so it can't stand still on one item for good.
     A pause with nobody touching a control keeps the console's count and its
     played videos. When HyperSpin reads a joystick itself ([P1 Joystick]
     Enabled=true), which Windows doesn't see, it changes wheels only right
@@ -6750,12 +6701,16 @@ def _idle_tour_repeat_seconds(ctx, param, value):
 @click.option("--return-spin-ms", type=click.IntRange(0, 60_000), default=None,
               help="Back on the main menu: milliseconds every step must fit in, from the main "
                    "menu coming back (no new press in the last 800).")
+@click.option("--stall-minutes", type=click.FloatRange(0, 1440), default=None,
+              help="Safety net: minutes with nothing moving before it presses Down once, so the "
+                   "tour can't stand still on one item (0 = off).")
 @click.option("--skip", default=None,
               help='Main-menu consoles it never opens, separated by | ("" for none).')
 def toolkit_idle_tour_settings(settings_path, enabled, games_per_console, console_minutes,
                                consoles_on_main_menu, main_menu_minutes, tour_max_minutes,
                                no_video_seconds, skip_repeat_videos, repeat_seconds,
-                               return_spin_min, return_spin_max, return_spin_ms, skip):
+                               return_spin_min, return_spin_max, return_spin_ms,
+                               stall_minutes, skip):
     """Show or change the idle tour's settings.
 
     \b
@@ -6787,6 +6742,7 @@ def toolkit_idle_tour_settings(settings_path, enabled, games_per_console, consol
         ("no_video_seconds", no_video_seconds), ("skip_repeat_videos", skip_repeat_videos),
         ("repeat_seconds", repeat_seconds), ("return_spin_min", return_spin_min),
         ("return_spin_max", return_spin_max), ("return_spin_ms", return_spin_ms),
+        ("stall_minutes", stall_minutes),
         ("skip", skip)) if value is not None}
     console.print(f"Idle tour settings: [cyan]{escape(str(path))}[/cyan]", highlight=False)
     if changes:
@@ -14732,8 +14688,8 @@ def ledblinky_lwax_batch(output_dir, apply_changes):
     solid-color library and two color-cycle files. Every fixed-color variant
     uses a globally unique color. The fixed-color fill and drain files also
     get flash-free *_soft twins, and the 100 smooth cute_* files (20 patterns,
-    5 colorways each; see `lwax cute`) are included. Same deterministic
-    output as `python scripts/generate_lwax_patterns.py`.
+    5 colorways each; see `lwax cute`) are included. The output is
+    deterministic.
 
     \b
     spindoctor ledblinky lwax batch            :: preview (writes nothing)

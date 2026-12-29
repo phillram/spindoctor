@@ -576,7 +576,6 @@ def test_presets_give_everything_their_command_needs():
     ("doctor",),
     ("audit", "--all"),
     ("find-dupes", "--all"),
-    ("lint",),
     ("preview",),
     # "mainmenu show" with no system arg just renders a table — read-only.
     # The variant "mainmenu show SYSTEM --apply" writes, but the GUI never
@@ -763,7 +762,7 @@ def test_messages_name_pages_that_exist():
     import ast
     import re
 
-    pages = {*gui._PAGES_BEFORE_TEST_GAMES, "Test games", "Generate Media"}
+    pages = set(_PAGE_ORDER)
     named = re.compile(r"\b(?:the|or|GUI's|GUI:) ([A-Z][A-Za-z]+(?: (?:& )?[A-Z][A-Za-z]+)*)(?:'s)? tabs?\b")
     wrong = []
     for source in Path(gui.__file__).parent.glob("*.py"):
@@ -2360,24 +2359,6 @@ def test_library_wide_scan_buttons_run_without_a_system(monkeypatch):
     finally:
         app.root.destroy()
 
-
-def test_lint_is_not_offered_as_a_library_check(monkeypatch):
-    """"Lint config + databases" ran `lint`, which only reads SpinDoctor's own source code."""
-    assert not any(p.split()[0] == "lint" for p in gui._CUSTOM_COMMAND_PRESETS)
-
-    app, _tk = _build_gui_for_test(monkeypatch)
-    try:
-        app._select_page("Diagnostics")
-
-        def labels(widget):
-            for child in widget.winfo_children():
-                if child.winfo_class() == "TButton":
-                    yield child.cget("text")
-                yield from labels(child)
-
-        assert not [text for text in labels(app.root) if "Lint" in text]
-    finally:
-        app.root.destroy()
 
 
 # ─── status-bar flash helpers (replaces routine showinfo popups) ─────────────
@@ -4523,6 +4504,46 @@ def test_migration_list_ignores_the_system_filter(monkeypatch):
         app.root.destroy()
 
 
+def test_migration_list_is_filled_when_its_page_is_built(monkeypatch):
+    # The startup scan runs before the page exists, so building it has to
+    # fill the list from that scan.
+    build_all = gui._SpinDoctorGUI._build_all_pages
+    monkeypatch.setattr(gui._SpinDoctorGUI, "_build_all_pages", lambda _self: None)
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        assert not hasattr(app, "_migrate_systems_lb")
+        _fake_systems(monkeypatch, ["MAME", "Main Menu", "Orphan"], wheel=["MAME"])
+        app._refresh_systems()
+        build_all(app)
+        assert list(app._migrate_systems_lb.get(0, "end")) == [
+            "MAME", "Main Menu", "Orphan" + gui._NOT_IN_WHEEL_SUFFIX,
+        ]
+    finally:
+        app.root.destroy()
+
+
+def test_migration_list_keeps_the_selection_when_refilled(monkeypatch):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        lb = app._migrate_systems_lb
+
+        def selected():
+            return [lb.get(i) for i in lb.curselection()]
+
+        _fake_systems(monkeypatch, ["MAME", "NES", "Orphan"], wheel=["MAME", "NES"])
+        app._refresh_systems()
+        lb.selection_set(1, 2)
+        app._refresh_systems()
+        assert selected() == ["NES", "Orphan" + gui._NOT_IN_WHEEL_SUFFIX]
+        # Follows the system, not its position or its badge.
+        _fake_systems(monkeypatch, ["Atari 2600", "MAME", "NES", "Orphan"],
+                      wheel=["MAME", "Orphan"])
+        app._refresh_systems()
+        assert selected() == ["NES" + gui._NOT_IN_WHEEL_SUFFIX, "Orphan"]
+    finally:
+        app.root.destroy()
+
+
 def test_gui_output_drain_yields_and_preserves_completion_order():
     import queue
     from types import SimpleNamespace
@@ -4571,8 +4592,6 @@ def _test_page_app(monkeypatch, tmp_path, **cfg_values):
 
 def test_test_games_sidebar_group_and_writing_summary():
     # The construction smoke already pins the actual 16-page order.
-    assert gui._PAGES_BEFORE_TEST_GAMES == tuple(
-        page for page in _PAGE_ORDER if page not in ("Test games", "Generate Media"))
     assert ("Wheels & cabinet", ("Custom Wheels", "Intro Video", "LEDBlinky", "Lightgun",
                                  "Test games", "Generate Media")) in gui._SIDEBAR_GROUPS
     assert "Nothing on this page changes files" not in gui._PAGE_SUMMARIES["Test games"]
@@ -4720,18 +4739,18 @@ def test_test_games_shows_the_last_run_and_the_recover_banner(monkeypatch, tmp_p
         app.root.destroy()
 
 
-def test_last_page_is_saved_by_name_and_old_indexes_still_work(monkeypatch, tmp_path):
+def test_last_page_is_saved_and_restored_by_name(monkeypatch, tmp_path):
     saved = []
-    app, cfg = _test_page_app(monkeypatch, tmp_path, gui_last_active_tab=10)  # 3.1.0: Backup & Restore
+    app, cfg = _test_page_app(monkeypatch, tmp_path, gui_last_active_page="Backup & Restore")
     monkeypatch.setattr(gui, "save_config", saved.append)
     try:
         assert app._tab_base_names[app._nb.index("current")] == "Backup & Restore"
         app._select_page("Test games")
         app._save_gui_state()
-        assert saved and cfg.gui_last_active_page == "Test games" and cfg.gui_last_active_tab == -1
+        assert saved and cfg.gui_last_active_page == "Test games"
         app._select_page("Migration")
         app._save_gui_state()
-        assert cfg.gui_last_active_page == "Migration" and cfg.gui_last_active_tab == 11
+        assert cfg.gui_last_active_page == "Migration"
     finally:
         app.root.destroy()
 

@@ -209,10 +209,6 @@ class Config:
     # auto: ScreenScraper first with TheGamesDB filling gaps when both are
     # configured, else whichever is.  Also screenscraper | thegamesdb | both.
     default_metadata_source: str = "auto"
-    # Set once a config written before "auto" existed has been migrated (see
-    # from_dict); keeps an explicit "screenscraper" chosen later from being
-    # turned back into "auto".
-    metadata_source_migrated: bool = True
 
     # Behavior
     backup_before_modify: bool = True
@@ -248,10 +244,10 @@ class Config:
     # preference survives restarts.
     output_visible: bool = True
     # Persisted Tk geometry string (e.g. "1280x800+120+60") and last
-    # active notebook tab index. Restored on the next launch so a
+    # active page name. Restored on the next launch so a
     # cabinet owner who lives in the Curate or Wheels tab doesn't have
     # to re-navigate every time. Empty string = "use the calculated
-    # default geometry"; a negative tab index disables restore.
+    # default geometry".
     gui_window_geometry: str = ""
     # DPI scale (physical / 96-DPI pixels) the geometry above was saved at,
     # so the window keeps its physical size if the display scale changes.
@@ -259,16 +255,8 @@ class Config:
     # which is what the 1.0 default means.
     gui_window_dpi_scale: float = 1.0
     gui_window_maximized: bool = False
-    gui_last_active_tab: int = -1
-    # The last page by name ("" = use gui_last_active_tab, which counts pages
-    # in the order before the Test games page, as older versions read it).
+    # The last page by name ("" = open the default page).
     gui_last_active_page: str = ""
-    # Last-selected system per tab, keyed by tab label. Saved when the
-    # user changes a combobox; restored on the next launch so cabinet
-    # owners who live in a few systems don't re-pick every session.
-    # Apply checkboxes are deliberately NOT persisted — they control
-    # destructive ops and must always be re-armed by the user.
-    gui_last_systems: dict[str, str] = field(default_factory=dict)
     # User-chosen ScreenScraper region preferences for the Curate tab.
     # Restored on next launch; empty list falls back to top-level
     # region_preferences. Action mode (archive/delete) is NOT persisted.
@@ -469,14 +457,6 @@ class Config:
             if not ovr:
                 self.system_overrides.pop(system_name, None)
 
-    def get_ignore_list(self, system_name: Optional[str] = None) -> list[str]:
-        if system_name:
-            return list(self.ignore_lists.get(system_name, []))
-        all_names: list[str] = []
-        for lst in self.ignore_lists.values():
-            all_names.extend(lst)
-        return all_names
-
     # ── serialization ──────────────────────────────────────────────────────────
 
     def to_dict(self) -> dict:
@@ -486,15 +466,6 @@ class Config:
     def from_dict(cls, data: dict) -> "Config":
         known = set(cls.__dataclass_fields__)
         values = {k: v for k, v in data.items() if k in known}
-        # Before "auto", every saved config held the old default
-        # "screenscraper", so TheGamesDB was never used unless --source both
-        # was passed, though the docs promised both sources whenever both
-        # are configured.  A saved "screenscraper" from then can't be told
-        # apart from a deliberate choice, so it becomes "auto" once.
-        if not values.get("metadata_source_migrated"):
-            if values.get("default_metadata_source", "screenscraper") == "screenscraper":
-                values["default_metadata_source"] = "auto"
-            values["metadata_source_migrated"] = True
         return cls(**values)
 
 

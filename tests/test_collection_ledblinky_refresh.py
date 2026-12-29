@@ -5,8 +5,8 @@ started from Favorites, Recently Played or Most Played lights nothing unless
 that wheel has profiles of its own. ``spindoctor fav rebuild``, ``recent
 rebuild`` and ``stats-report build-wheel`` copied each game's profile after a
 rebuild, but the standalone ``spindoctor-fav`` / ``-recent`` / ``-stats`` tools
-didn't, and they are what the GUI's auto-run task, the ``install-tools``
-Refresh helpers and the checkout's ``scripts/Refresh *.bat`` run. Now every
+didn't, and they are what the GUI's auto-run task and the ``install-tools``
+Refresh helpers run. Now every
 applied rebuild runs the same refresh. LEDBlinky's sync is mocked here;
 ``tests/test_ledblinky_profiles.py`` covers what it writes.
 """
@@ -28,7 +28,6 @@ from spindoctor import toolkit_helpers as th
 from spindoctor._runtime import TOOL_MODULES
 from spindoctor.config import Config, save_config
 
-REPO = Path(__file__).resolve().parents[1]
 ALL_THREE = ["Favorites", "Recently Played", "Most Played"]
 
 
@@ -233,11 +232,6 @@ def _helper(key):
     return text
 
 
-def _script(name):
-    def text(_tmp_path, _monkeypatch):
-        return (REPO / "scripts" / name).read_text(encoding="utf-8")
-    return text
-
 
 SCHEDULED = [
     pytest.param(_auto_run_bat, ALL_THREE, id="gui-auto-run-task"),
@@ -246,12 +240,7 @@ SCHEDULED = [
     pytest.param(_helper("refresh-recently-played"), ["Recently Played"],
                  id="helper-refresh-recently-played"),
     pytest.param(_helper("refresh-most-played"), ["Most Played"], id="helper-refresh-most-played"),
-    pytest.param(_script("Refresh All.bat"), ALL_THREE, id="script-refresh-all"),
-    pytest.param(_script("Refresh Favorites.bat"), ["Favorites"], id="script-refresh-favorites"),
-    pytest.param(_script("Refresh Recently Played.bat"), ["Recently Played"],
-                 id="script-refresh-recently-played"),
-    pytest.param(_script("Refresh Most Played.bat"), ["Most Played"],
-                 id="script-refresh-most-played"),
+
 ]
 
 

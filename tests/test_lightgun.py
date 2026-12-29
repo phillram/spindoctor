@@ -14,7 +14,7 @@ from spindoctor.lightgun import (
     apply_wire_plan,
     audit_system_wiring,
     detect_lightgun_install,
-    detect_lightgun_systems,
+    detect_lightgun_wiring,
     guess_demulshooter_target,
     plan_wire_system,
 )
@@ -263,7 +263,7 @@ def test_detect_lightgun_systems_lists_wired_systems(tmp_path):
         roms_dir=str(tmp_path), hyperspin_dir=str(tmp_path / "hs"),
         rocketlauncher_dir=str(rl),
     )
-    found = detect_lightgun_systems(cfg)
+    found = list(detect_lightgun_wiring(cfg))
     assert found == ["MAME", "Sega Naomi"]
 
 
@@ -347,7 +347,7 @@ def test_configure_folder_layout_adds_hooks_to_emulators_ini(tmp_path):
     status = audit_system_wiring("Sega Naomi", cfg)
     assert status.ini_path == emu_ini
     assert status.target == "demul07a"
-    assert detect_lightgun_systems(cfg) == ["Sega Naomi"]
+    assert list(detect_lightgun_wiring(cfg)) == ["Sega Naomi"]
 
 
 @pytest.mark.parametrize("hook, target", [

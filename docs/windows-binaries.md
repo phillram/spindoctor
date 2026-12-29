@@ -44,9 +44,8 @@ do not remove that folder while they run.
 
 ## Wiring into HyperSpin
 
-Use [install-tools](standalone-tools.md), not the source checkout's `.bat` files,
-to generate wrappers pointing at your EXE. Embedded wheel workers can also be
-called directly:
+Use [install-tools](standalone-tools.md) to generate `.bat` helpers pointing at
+your EXE. Embedded wheel workers can also be called directly:
 
 ```text
 spindoctor-cli.exe --run-tool spindoctor-fav rebuild --apply
@@ -70,7 +69,7 @@ the EXE they ran is gone, as after the 3.4.0 rename of `spindoctor-gui.exe`.
 ## Troubleshooting
 
 - **CLI flashes and closes:** run `spindoctor-cli.exe` in a terminal.
-  `spindoctor.exe` is the GUI in v3; older releases used different names.
+  `spindoctor.exe` is the GUI; older releases used different names.
 - **SmartScreen/antivirus:** releases are unsigned. Verify origin/checksum;
   do not disable protection globally or restore an unverified binary.
 - **Missing `api-ms-win-core-path` on Win7:** use the Win7 download and SP1.

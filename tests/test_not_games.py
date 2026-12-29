@@ -75,7 +75,6 @@ def home(tmp_path, monkeypatch, config_home_factory):
     ("shutdown_cabinet", "", False, True),          # a helper's name as a section name
     ("ShutDownCabinet", "", False, True),
     ("refresh-all", "", False, True),
-    ("x", "Refresh Both", False, True),             # the name older versions wrote
     ("exit", "Exit To Windows", False, True),
     ("x", "Restart PC", False, True),
     ("x", "Power off the cabinet", False, True),

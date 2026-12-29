@@ -335,6 +335,12 @@ with a copy, and picks only videos HyperSpin can play: an FLV, or an MP4 with
 H.264 video and AAC sound, judged by the file's contents, not its name. `list`
 shows why it skips any other, such as an MKV renamed `.mp4`.
 
+Swap picks at random. To use one video, name it: `spindoctor introvideo swap
+"Capcom Intro.mp4"`, or select it on the GUI's Intro Video page and click
+**Use selected**. It has to be enabled and one HyperSpin can play. It stays
+until the next swap: auto-run picks at random at every login, so turn it off
+(`introvideo uninstall-autorun`, or **Disable auto-run**) to keep your choice.
+
 `spindoctor introvideo convert` shows how each video HyperSpin can't play would
 become `<name>.mp4`, and `--apply` converts them with ffmpeg (the GUI's
 **Convert unplayable** button does the same):
@@ -349,8 +355,9 @@ become `<name>.mp4`, and `--apply` converts them with ffmpeg (the GUI's
 
 A converted file must read as one HyperSpin plays and be as long as the
 original, or nothing changes. The original then moves to `Disabled\`, never
-deleted (`restore` puts it back). Re-encoding takes a while, so ffmpeg runs at
-below-normal priority.
+deleted (`restore` puts it back). Re-encoding takes a while and uses most of the
+processor, so convert when nobody is playing. You can stop it at any time: a
+finished video stays converted, and the next run does the rest.
 
 Videos downloaded from YouTube are usually AV1 or VP9 with Opus sound. yt-dlp
 can fetch H.264 with AAC sound instead, which needs no conversion:

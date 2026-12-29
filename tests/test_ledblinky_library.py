@@ -49,7 +49,7 @@ LISTXML = ("<mame>"
 
 
 def _ini(*sections: bytes, header: bool = True) -> bytes:
-    """Sections joined the way SpinDoctor's emit_ini wrote them, with CRLF line ends."""
+    """Sections joined the way older SpinDoctor versions wrote them, with CRLF line ends."""
     head = (b"; Generated/merged by SpinDoctor.\r\n; 2026-06-09T22:48:21\r\n"
             b"; Existing community-maintained entries are preserved as-is.\r\n\r\n") if header else b""
     return head + b"\r\n".join(sections)

@@ -69,8 +69,11 @@ def test_every_helper_has_a_unique_name_and_key():
     assert names[:4] == list(REFRESH)
     assert th.find("Refresh All").key == "refresh-all"
     assert all(h.summary and h.body for h in th.HELPERS)
-    assert th.ALL_NAMES == set(names) | {"Refresh Both"}
-    assert not set(th.LEGACY_NAMES) & set(names)
+    assert th.ALL_NAMES == set(names) | {"Reset Button Lights"}
+    assert "Refresh Both" not in th.ALL_NAMES
+    assert not set(th.MERGED) & set(names)
+    assert th.replaced_by(["Refresh All"]) == []
+    assert th.replaced_by(["Restart Button Lights"]) == ["Reset Button Lights"]
 
 
 def test_pick_takes_keys_names_commas_and_repeats_in_list_order():
@@ -132,13 +135,6 @@ def test_helpers_not_picked_this_time_are_left_alone(cabinet):
     assert kept.read_bytes() == b"@echo off\r\nREM edited by hand\r\n"
 
 
-def test_a_legacy_refresh_both_bat_is_still_removed(cabinet):
-    cabinet["menu"].mkdir(parents=True)
-    (cabinet["menu"] / "Refresh Both.bat").write_text("@echo off\n", encoding="utf-8")
-    assert _run("install-tools", "--tool", "refresh-favorites", "--apply").exit_code == 0
-    assert not (cabinet["menu"] / "Refresh Both.bat").exists()
-
-
 def test_bat_files_end_lines_with_one_cr(cabinet):
     assert _run("install-tools", "--tool", "refresh-all,refresh-favorites", "--apply").exit_code == 0
     for bat in cabinet["menu"].iterdir():
@@ -189,15 +185,15 @@ def test_module_ini_keeps_everything_else_byte_for_byte(tmp_path):
     assert b"C:\\old\\Refresh All.bat" not in data
 
 
-def test_module_ini_keeps_lf_newlines_and_drops_legacy_sections(tmp_path):
+def test_module_ini_keeps_lf_newlines(tmp_path):
     rl = tmp_path / "rl"
     module = rl / "Modules" / "PCLauncher" / "Toolkit.ini"
     module.parent.mkdir(parents=True)
-    module.write_bytes(b"[Gun]\nApplication=gun.exe\n[Refresh Both]\nApplication=both.bat\n")
+    module.write_bytes(b"[Gun]\nApplication=gun.exe\n")
     bat = tmp_path / "Toolkit" / "Refresh Favorites.bat"
     write_toolkit_module_ini("Toolkit", [("Refresh Favorites", bat)], rl)
     text = module.read_bytes().decode("utf-8")
-    assert "\r" not in text and "Refresh Both" not in text
+    assert "\r" not in text
     assert text.startswith("[Gun]\nApplication=gun.exe\n[Refresh Favorites]\n")
 
 
@@ -236,7 +232,6 @@ def test_uninstall_tool_from_a_wheel_removes_only_that_helper(cabinet):
 
 def test_uninstall_without_a_pick_still_removes_every_helper(cabinet):
     assert _run("install-tools", "--tool", "refresh-all,refresh-favorites", "--apply").exit_code == 0
-    (cabinet["menu"] / "Refresh Both.bat").write_text("@echo off\n", encoding="utf-8")
     assert _run("uninstall-tools", "--apply").exit_code == 0
     assert list(cabinet["menu"].iterdir()) == []
 
@@ -259,14 +254,13 @@ def test_doctor_fix_names_the_helpers_in_that_folder(tmp_path):
     menu = rl / "Modules" / "HyperLaunch" / "Tools" / "spindoctor"
     menu.mkdir(parents=True)
     old = tmp_path / "old" / "spindoctor-gui.exe"
-    for stem in ("Refresh Most Played", "Refresh Both"):
+    for stem in ("Refresh Most Played", "Refresh All"):
         (menu / f"{stem}.bat").write_text(
             f'start "" /B /WAIT "{old}" --run-tool spindoctor-stats build-wheel --apply\r\n',
             encoding="utf-8")
     chk = health.check_refresh_helpers(Config(rocketlauncher_dir=str(rl)))
     assert chk.name == "SpinDoctor helpers"
     row = chk.children[0]
-    # The legacy Refresh Both comes back as the helper that replaced it.
     assert row.fix == "spindoctor install-tools --tool refresh-most-played,refresh-all --apply"
     assert _picks_are_valid(row.fix)
 

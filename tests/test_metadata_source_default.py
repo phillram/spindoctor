@@ -36,22 +36,10 @@ def test_explicit_screenscraper_stays_screenscraper_only():
     assert type(build_client(cfg, use_cache=False)) is ScreenScraperClient
 
 
-def test_old_saved_default_is_migrated_to_auto_once():
-    old = {"default_metadata_source": "screenscraper", **SS, **TGDB}
-    cfg = Config.from_dict(old)
-    assert cfg.default_metadata_source == "auto"
-    assert cfg.metadata_source_migrated is True
-    assert type(build_client(cfg, use_cache=False)) is CombinedMetadataClient
-
-
-def test_choice_made_after_migration_is_kept():
+def test_saved_source_is_kept_as_written():
     saved = {"default_metadata_source": "screenscraper", "metadata_source_migrated": True}
     assert Config.from_dict(saved).default_metadata_source == "screenscraper"
-
-
-def test_old_explicit_thegamesdb_is_not_migrated():
-    cfg = Config.from_dict({"default_metadata_source": "thegamesdb"})
-    assert cfg.default_metadata_source == "thegamesdb"
+    assert Config.from_dict({}).default_metadata_source == "auto"
 
 
 @pytest.fixture

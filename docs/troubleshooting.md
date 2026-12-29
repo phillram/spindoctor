@@ -9,9 +9,9 @@ command-specific; do not delete manifests to silence errors.
 
 | Symptom | Check / action |
 |---|---|
-| EXE flashes and closes | v3 `spindoctor.exe` is GUI; run `spindoctor-cli.exe` in a terminal. Old releases used different names. |
+| EXE flashes and closes | `spindoctor.exe` is GUI; run `spindoctor-cli.exe` in a terminal. Old releases used different names. |
 | Command not found | Activate your Python environment, check Scripts/PATH, or use `python -m spindoctor.cli`. |
-| GUI says worker/binary missing | Replace an old/mixed install with the current self-contained EXE. No helper EXEs are required in v3. |
+| GUI says worker/binary missing | Replace an old/mixed install with the current self-contained EXE. No helper EXEs are required. |
 | Win7 API/entry-point error | Use Win7 download and SP1, not the modern bootloader. |
 | SmartScreen/quarantine | Verify release origin and checksum. Do not disable protection globally. |
 | TLS/SSL failure | Check clock, trusted certificates, proxy and current compatible release. Do not bypass certificate verification. |
@@ -419,6 +419,10 @@ not an always-running SpinDoctor service.
   inspect `.spindoctor/toolkit.log`. The helper restarts the frontend on refusal.
 - **Exit leaves no taskbar:** Exit To Windows normally restarts Explorer;
   inspect its log before repeating. This affects open Explorer windows.
+- **"Failed to load Python DLL ... `_MEI` ..." when HyperSpin or SpinDoctor
+  starts:** SpinDoctor 4.0.0's Exit To Windows restarted Explorer with settings
+  that name a temporary folder already gone. Sign out of Windows and back in,
+  then update SpinDoctor and install the cabinet tools again.
 - **Wrong resolution after a game:** the resolution helper reads HyperSpin's
   configured dimensions and makes a live persistent primary-display change.
 - **White screen with a gray circle and a white "!" after hours of idle mode:**
@@ -433,6 +437,9 @@ not an always-running SpinDoctor service.
 - **Tour never changes consoles:** run `doctor` and
   `toolkit idle-tour --self-test`; confirm multi mode, idle mode, LEDBlinky log
   calls, contiguous startup entries, focus and skip/pause rules.
+- **Tour stands still on one game or console:** if the video is over, it presses
+  Down by itself after `StallMinutes` (6). Older versions stayed there until
+  someone used a control.
 - **Tour changes after a spin, not at video end:** duration was unavailable or
   native joystick safety requires landing-only behavior.
 - **Tour advances after seconds:** no usable video, so `NoVideoSeconds` applies.
@@ -709,7 +716,7 @@ set it up.
 | An animation you don't want keeps coming up at random | `<Random>` picks only files directly in LEDBlinky's `lwa` folder: move it into a subfolder (such as `lwa\archive`) to take it out of the rotation without deleting it. |
 | Generated LWAX has invalid signature | Open in Animation Editor, then Animation → Save As. |
 | Some animation buttons stay white | `LightFEControls=1` can override active frontend controls. |
-| One board blinks constantly | Possible onboard flash speeds; reset-button-lights is a live PAC-LED64 operation. |
+| One board blinks constantly | Possible onboard flash speeds; the Restart Button Lights helper clears them (a live PAC-LED64 operation). `toolkit reset-button-lights` does only that, without restarting LEDBlinky. |
 | Some buttons stay on one color while the rest of the panel animates | LEDBlinky looks for its boards only when it starts, so after a USB drop-out it can leave a board that came back on its last colors. Windows' System log shows the drop-out as the board's USB device arriving again (Kernel-PnP) while LEDBlinky ran. `toolkit restart-button-lights` (the Restart Button Lights helper) ends LEDBlinky, resets the flash speeds and starts it again, in about 5-10 s; restarting HyperSpin does the same. If it keeps happening, check the USB hub the boards hang off and its power supply. |
 | Controls/colors wrong | Check emulator/ROM names, file schema and the physical input map; run audit/profiles/calibration as appropriate. |
 | Games started from Favorites, Recently Played or Most Played light nothing | LEDBlinky looks a game up under the wheel it was started from, so these wheels need profiles of their own. Each `--apply` rebuild copies every game's profile from its own wheel when `ledblinky_dir` is set: `fav rebuild`, `recent rebuild`, `stats-report build-wheel`, the `spindoctor-fav` / `-recent` / `-stats` tools, the Refresh helpers and the GUI's auto-run task. SpinDoctor 3.10.0 and older did it from the main `spindoctor` commands only; rebuild the three wheels once after upgrading. |

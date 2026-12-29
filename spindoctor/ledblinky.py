@@ -706,20 +706,6 @@ def synth_colors_section(
 # ─── merge + emit ──────────────────────────────────────────────────────────────
 
 
-def emit_ini(sections: dict[str, IniSection], path: Path, header_lines: list[str]) -> None:
-    """Write sections to disk in stable (case-insensitive) order."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    out: list[str] = list(header_lines)
-    if header_lines:
-        out.append("")
-    for name in sorted(sections.keys(), key=str.lower):
-        section = sections[name]
-        out.append(f"[{name}]")
-        out.extend(section.lines)
-        out.append("")
-    _write_windows_text(path, "\n".join(out))
-
-
 def _backup(path: Path, backup_dir: Optional[Path] = None) -> Optional[Path]:
     """Create a timestamped backup of *path*.
 

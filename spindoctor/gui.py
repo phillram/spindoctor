@@ -89,7 +89,7 @@ def resolve_cli_command(name: str) -> list[str]:
     2. **PATH lookup** — for users who installed the binaries via a package
        manager or symlinked them somewhere on ``PATH``, as long as the one
        found is this GUI's own version (:func:`_path_binary_matches`).
-       Another install's ``spindoctor`` left on ``PATH`` (an older v3 exe
+       Another install's ``spindoctor`` left on ``PATH`` (another release's EXE
        folder, say) would run other code, without the commands this GUI's
        buttons call.
     3. **Dev install** — fall back to ``sys.executable -m <module>``: the
@@ -251,15 +251,6 @@ _SIDEBAR_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Backup & move", ("Backup & Restore", "Migration")),
     ("Advanced", ("History", "Console")),
 )
-
-# Page order before "Test games" was added, for reading a gui_last_active_tab
-# index that an older version saved.
-_PAGES_BEFORE_TEST_GAMES = (
-    "Setup", "Diagnostics", "Systems", "Games", "Metadata & Media", "Maintenance",
-    "Custom Wheels", "Intro Video", "LEDBlinky", "Lightgun", "Backup & Restore",
-    "Migration", "History", "Console",
-)
-
 
 # Suffix appended to system names in all dropdowns when the system exists on
 # disk (roms_dir / databases_dir) but is absent from Main Menu.xml.  The GUI
@@ -833,7 +824,7 @@ _READ_ONLY_COMMANDS: frozenset[str] = frozenset({
     "--help", "--version",
     "tools-audit", "systems", "report", "preview",
     "audit", "inspect", "find-dupes",
-    "check-discs", "check-archive-ext", "verify", "lint", "stats",
+    "check-discs", "check-archive-ext", "verify", "stats",
     "find-global", "theme-scan", "theme-pack-create", "diff",
     "stats-report", "self-doctor",
     "cleanup categories", "cleanup audit",
@@ -1129,6 +1120,8 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "introvideo restore <FILENAME> --apply",
     "introvideo swap",
     "introvideo swap --apply",
+    "introvideo swap <FILENAME>",
+    "introvideo swap <FILENAME> --apply",
     "introvideo convert",
     "introvideo convert --apply",
     "introvideo install-autorun",
@@ -1478,13 +1471,8 @@ class _SpinDoctorGUI:
         if getattr(_bootstrap_cfg, "gui_window_maximized", False):
             self.root.after_idle(lambda: _set_maximized(self.root))
         # Stash the persisted last-active page for _build_layout to read
-        # after the notebook is built: by name, or an older version's index
-        # (which always counts pages in the order before "Test games").
+        # after the notebook is built.
         self._restore_page = str(getattr(_bootstrap_cfg, "gui_last_active_page", "") or "")
-        if not self._restore_page:
-            idx = int(getattr(_bootstrap_cfg, "gui_last_active_tab", -1))
-            if 0 <= idx < len(_PAGES_BEFORE_TEST_GAMES):
-                self._restore_page = _PAGES_BEFORE_TEST_GAMES[idx]
 
         # Window icon — cosmetic, must never block startup.
         self._load_window_icon()
@@ -2223,7 +2211,7 @@ class _SpinDoctorGUI:
         # context on which tab to click. Auto-select the Setup tab so
         # the new user lands on the form that needs filling in. (Only
         # on a true fresh install: once any config has been saved we
-        # keep whatever tab was last active per `gui_last_active_tab`.)
+        # keep whatever tab was last active per `gui_last_active_page`.)
         try:
             if not CONFIG_FILE.exists():
                 setup_idx = self._tab_base_names.index("Setup")
@@ -5798,7 +5786,7 @@ class _SpinDoctorGUI:
         # System dropdown depends on roms_dir/hyperspin_dir; refresh it.
         self._refresh_systems(cfg=cfg)
 
-    # ── Wheels tab (LEGACY — content merged into _build_tools_tab) ──────────────
+    # ── Favorites controls (Custom Wheels page) ──────────────────────────────────
 
     def _fav_add(self) -> None:
         sys_ = self._fav_system_var.get().strip()
@@ -5945,7 +5933,7 @@ class _SpinDoctorGUI:
             "example rendering Recently Played / Most Played alphabetically "
             "instead of by recency / play count. Update your source installation "
             "with `pip install -U spindoctor`, then refresh again. Standalone "
-            "v3 executables already include matching workers.\n\nRefresh anyway?",
+            "executables already include matching workers.\n\nRefresh anyway?",
         )
         if not proceed:
             self._append_output(
@@ -6318,15 +6306,31 @@ class _SpinDoctorGUI:
             except Exception:  # noqa: BLE001
                 pass
         self._system_scan = (tuple(systems), frozenset(_wheel))
-        lb = getattr(self, "_migrate_systems_lb", None)
-        if lb is not None:
-            lb.delete(0, self.tk.END)
-            for name in systems:
-                display = name
-                if _wheel and name.lower() not in _wheel and name.lower() != "main menu":
-                    display += _NOT_IN_WHEEL_SUFFIX
-                lb.insert(self.tk.END, display)
+        self._fill_migrate_systems()
         self._apply_system_filter(notify=notify, initialize=True)
+
+    def _fill_migrate_systems(self) -> None:
+        """Fill Migration's systems list from the latest scan, keeping the selection."""
+        lb = getattr(self, "_migrate_systems_lb", None)
+        if lb is None:
+            return  # page not built yet; its builder calls this
+        systems, wheel = getattr(self, "_system_scan", ((), frozenset()))
+
+        # The badge can come or go between scans, so match on the bare name.
+        def _bare(name):
+            if name.endswith(_NOT_IN_WHEEL_SUFFIX):
+                return name[:-len(_NOT_IN_WHEEL_SUFFIX)]
+            return name
+
+        selected = {_bare(lb.get(i)) for i in lb.curselection()}
+        lb.delete(0, self.tk.END)
+        for i, name in enumerate(systems):
+            display = name
+            if wheel and name.lower() not in wheel and name.lower() != "main menu":
+                display += _NOT_IN_WHEEL_SUFFIX
+            lb.insert(self.tk.END, display)
+            if name in selected:
+                lb.selection_set(i)
 
     def _apply_system_filter(self, *, notify: bool = False, initialize: bool = False) -> None:
         systems, _wheel = getattr(self, "_system_scan", ((), frozenset()))
@@ -7110,6 +7114,8 @@ class _SpinDoctorGUI:
         migrate_lb_vsb = self._vertical_scrollbar(migrate_list_frame, self._migrate_systems_lb)
         self._migrate_systems_lb.grid(row=0, column=0, sticky="ew")
         migrate_lb_vsb.grid(row=0, column=1, sticky="ns")
+        # The startup scan ran before this page existed.
+        self._fill_migrate_systems()
         migrate_lb_btns = self.ttk.Frame(mig_frame)
         migrate_lb_btns.grid(
             row=_comp_row_end + 2, column=0, columnspan=4,
@@ -14922,6 +14928,7 @@ class _SpinDoctorGUI:
         ("no_video_seconds", "--no-video-seconds", "Seconds on an item with no video", 3600, False),
         ("return_spin_min", "--return-spin-min", "Fewest places stepped back on the main menu", 99, True),
         ("return_spin_max", "--return-spin-max", "Most places stepped back on the main menu", 99, True),
+        ("stall_minutes", "--stall-minutes", "Minutes with nothing moving", 1440, False),
     )
 
     def _build_idle_tour_settings(self, parent) -> None:
@@ -14931,7 +14938,7 @@ class _SpinDoctorGUI:
         lf.pack(fill="x", padx=6, pady=(2, 8))
         self._help_text(
             lf,
-            text="While HyperSpin's own idle mode runs, Idle Tour changes wheels as a video ends: back to the main menu after the games or minutes in a console, and into the console just shown after the consoles or minutes on the main menu, whichever comes first (0 switches one off). On a game or console with no video, where HyperSpin would wait its whole idle time, it presses Down after the seconds set (0 = wait), and with its box checked also on a video that has already played since it came into the wheel, after the repeated-video seconds, so one clip copied to many games plays once per visit. Back on the main menu, where HyperSpin shows the console just left again, it steps that many places on at once, to a random console it may open, instead of playing that console's video a second time (0 = no step). Checked consoles are never opened. It keeps touring for as long as HyperSpin runs; its key presses count as input to Windows, so to let Windows turn the screen off, set Stop touring after to a number of minutes. Save writes these values to Idle Tour settings.ini at once and leaves the rest of the file as it is; the tour reads them when HyperSpin starts.",
+            text="While HyperSpin's own idle mode runs, Idle Tour changes wheels as a video ends: back to the main menu after the games or minutes in a console, and into the console just shown after the consoles or minutes on the main menu, whichever comes first (0 switches one off). On a game or console with no video, where HyperSpin would wait its whole idle time, it presses Down after the seconds set (0 = wait), and with its box checked also on a video that has already played since it came into the wheel, after the repeated-video seconds, so one clip copied to many games plays once per visit. Back on the main menu, where HyperSpin shows the console just left again, it steps that many places on at once, to a random console it may open, instead of playing that console's video a second time (0 = no step). If nothing has moved for the minutes set and the video is over, it presses Down once, so it can't stand still on one item for good (0 = off). Checked consoles are never opened. It keeps touring for as long as HyperSpin runs; its key presses count as input to Windows, so to let Windows turn the screen off, set Stop touring after to a number of minutes. Save writes these values to Idle Tour settings.ini at once and leaves the rest of the file as it is; the tour reads them when HyperSpin starts.",
         ).pack(fill="x", padx=6, pady=(2, 4))
         self._idle_tour_file_label = self.ttk.Label(lf, text="", foreground=_FG_DIM)
         self._idle_tour_file_label.pack(anchor="w", padx=6, pady=(0, 2))
@@ -14976,6 +14983,8 @@ class _SpinDoctorGUI:
                    (("repeat_seconds", "seconds (empty = as with no video)"),))
         number_row(len(layout) + 3, "Back on the main menu, step",
                    (("return_spin_min", "to"), ("return_spin_max", "places on (0 = no step)")))
+        number_row(len(layout) + 4, "Nothing moves: Down after",
+                   (("stall_minutes", "minutes (0 = off)"),))
 
         self.ttk.Label(lf, text="Never open these consoles:").pack(anchor="w", padx=6, pady=(4, 0))
         skip_frame = self.ttk.Frame(lf)
@@ -15673,7 +15682,7 @@ class _SpinDoctorGUI:
         frame = self.ttk.Frame(parent, padding=12)
         self._help_text(
             frame,
-            text="The pool folder on Setup contains enabled intro videos. Add copies videos in; Remove moves them to Disabled; Restore enables them again. Use Ctrl/Shift to select several. Swap now replaces the intro target with a random enabled video.",
+            text="The pool folder on Setup contains enabled intro videos. Add copies videos in; Remove moves them to Disabled; Restore enables them again. Use Ctrl/Shift to select several. Use selected makes the video selected in the list the intro; Swap now picks a random enabled one. Auto-run picks a random one too, so disable it to keep the video you chose.",
         ).pack(fill="x", pady=(0, 10))
 
         cfg = load_config()
@@ -15732,6 +15741,10 @@ class _SpinDoctorGUI:
         self.ttk.Button(
             btn_row, text="Restore selected",
             command=self._introvideo_restore,
+        ).pack(side="left", padx=(6, 0))
+        self.ttk.Button(
+            btn_row, text="Use selected",
+            command=self._introvideo_use_selected,
         ).pack(side="left", padx=(6, 0))
         self.ttk.Button(
             btn_row, text="Swap now",
@@ -16012,6 +16025,25 @@ class _SpinDoctorGUI:
             "spindoctor", args,
             on_complete=lambda _rc: self._refresh_introvideo_list(),
         )
+
+    def _introvideo_use_selected(self) -> None:
+        """Copy the one selected video over the target file, instead of
+        the random pick "Swap now" makes."""
+        tree = getattr(self, "_introvideo_tree", None)
+        if tree is None:
+            return
+        videos = getattr(self, "_introvideo_videos", {})
+        picked = [videos[iid] for iid in tree.selection() if iid in videos]
+        if len(picked) != 1:
+            self._flash_validation("Pick one video in the list first.")
+            return
+        if not picked[0].enabled:
+            self._flash_validation("That video is disabled. Click Restore selected first.")
+            return
+        args = ["introvideo", "swap", picked[0].filename]
+        if self._global_apply_var.get():
+            args.append("--apply")
+        self._run_cli("spindoctor", args)
 
     def _introvideo_swap(self) -> None:
         """Manually trigger one swap right now — pick a random enabled
@@ -16577,22 +16609,17 @@ class _SpinDoctorGUI:
             page = self._tab_base_names[int(self._nb.index("current"))]
         except Exception:  # noqa: BLE001
             page = ""
-        # The index keeps counting pages as older versions do, so going back
-        # to one still opens the right page (or the default for a new one).
-        tab_idx = _PAGES_BEFORE_TEST_GAMES.index(page) if page in _PAGES_BEFORE_TEST_GAMES else -1
         cfg = load_config()
         dpi = round(getattr(self, "_dpi_scale", 1.0), 3)
         if (
             getattr(cfg, "gui_window_geometry", "") == geom
             and getattr(cfg, "gui_window_maximized", False) == maximized
-            and getattr(cfg, "gui_last_active_tab", -1) == tab_idx
             and getattr(cfg, "gui_last_active_page", "") == page
             and getattr(cfg, "gui_window_dpi_scale", 1.0) == dpi
         ):
             return
         cfg.gui_window_geometry = geom
         cfg.gui_window_maximized = maximized
-        cfg.gui_last_active_tab = tab_idx
         cfg.gui_last_active_page = page
         cfg.gui_window_dpi_scale = dpi
         save_config(cfg)

@@ -18,7 +18,6 @@ from spindoctor.ledblinky import (
     ColorEntry,
     _normalize_scale_entry,
     _patch_admin_buttons_in_text,
-    emit_ini,
     parse_ini_sections,
     parse_listxml,
     sync_player_colors,
@@ -255,27 +254,6 @@ def test_parse_ini_sections_preserves_lines(tmp_path):
     foo_body = "\n".join(sections["foo"].lines)
     assert "; user comment" in foo_body
     assert "P1_NUMBUTTONS=3" in foo_body
-
-
-def test_emit_ini_roundtrip(tmp_path):
-    src = tmp_path / "controls.ini"
-    src.write_text(
-        textwrap.dedent("""\
-            [foo]
-            description=Foo
-
-            [bar]
-            description=Bar
-        """),
-        encoding="utf-8",
-    )
-    sections = parse_ini_sections(src)
-    out = tmp_path / "out.ini"
-    emit_ini(sections, out, header_lines=["; generated"])
-    text = out.read_text(encoding="utf-8")
-    assert "[foo]" in text
-    assert "[bar]" in text
-    assert "description=Foo" in text
 
 
 def test_run_mame_listxml_hides_console_window(monkeypatch):

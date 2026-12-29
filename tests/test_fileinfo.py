@@ -6,7 +6,7 @@ Covers the pieces the audit flagged as untested:
 - video length without ffprobe: the MP4 movie header wherever it sits
   (incl. the 64-bit extended-size atom path)
 - scan_file / find_rom_file / find_media_file
-- scan_game / scan_system
+- scan_game
 - _has_ffprobe + reset_ffprobe_cache (process-wide flag handling)
 """
 from __future__ import annotations
@@ -386,7 +386,7 @@ def test_find_media_file_treats_theme_folder_as_present(tmp_path):
     assert d.extension == "<dir>"
 
 
-# ─── scan_game / scan_system ────────────────────────────────────────────────
+# ─── scan_game ──────────────────────────────────────────────────────────────
 
 
 def test_scan_game_attaches_db_entry(tmp_path):
@@ -407,20 +407,6 @@ def test_scan_game_attaches_db_entry(tmp_path):
     assert report.rom is not None and report.rom.exists is True
     # media[*] entries are FileDetail with exists=False for every media type
     assert all(not d.exists for d in report.media.values())
-
-
-def test_scan_system_iterates_all_games(tmp_path):
-    sysdir = tmp_path / "roms" / "NES"
-    sysdir.mkdir(parents=True)
-    (sysdir / "Mario.zip").write_bytes(b"x")
-    games = {
-        "Mario": GameEntry(name="Mario"),
-        "Luigi": GameEntry(name="Luigi"),
-    }
-    reports = fileinfo.scan_system(
-        "NES", tmp_path / "roms", tmp_path / "Media", games,
-    )
-    assert {r.game_name for r in reports} == {"Mario", "Luigi"}
 
 
 def test_game_file_report_missing_and_present_media(tmp_path):
@@ -521,22 +507,6 @@ def test_inspection_uses_saved_rocketlauncher_game_override(config_home, tmp_pat
     assert rom_row["exists"] == str(override_exists)
     if override_exists:
         assert rom_row["filename"] == "Mario.dat"
-
-
-def test_scan_system_reuses_one_authoritative_snapshot(tmp_path, monkeypatch):
-    calls = []
-    real_find = fileinfo.find_system_roms
-
-    def counting_find(*args, **kwargs):
-        calls.append(args[2])
-        return real_find(*args, **kwargs)
-
-    monkeypatch.setattr(fileinfo, "find_system_roms", counting_find)
-    games = {name: GameEntry(name=name) for name in ("Mario", "Luigi")}
-    reports = fileinfo.scan_system("NES", tmp_path / "roms", tmp_path / "Media", games)
-    assert len(reports) == 2
-    assert len(calls) == 1
-    assert set(calls[0]) == set(games)
 
 
 def test_empty_rom_snapshot_does_not_trigger_rediscovery(tmp_path, monkeypatch):

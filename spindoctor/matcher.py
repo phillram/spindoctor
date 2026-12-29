@@ -62,11 +62,6 @@ def cached_match(
         for candidate in candidates:
             if f"{candidate.source}:{candidate.source_id}" == cached_id:
                 return True, candidate
-        # Older versions stored bare IDs. Keep unambiguous old choices,
-        # but never guess between providers that happen to share an ID.
-        legacy = [c for c in candidates if str(c.source_id) == cached_id]
-        if legacy and len({c.source for c in legacy}) == 1:
-            return True, legacy[0]
     return False, None
 
 
@@ -190,10 +185,6 @@ def _load_media_cache(system_name: str) -> dict[str, str]:
 
 def _save_media_cache(system_name: str, cache: dict[str, str]) -> None:
     _cache.save(MEDIA_CACHE_DIR, system_name, cache)
-
-
-def clear_media_cache(system_name: Optional[str] = None) -> int:
-    return _cache.clear(MEDIA_CACHE_DIR, system_name)
 
 
 def pick_media(

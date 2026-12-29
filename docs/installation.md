@@ -42,9 +42,6 @@ From the checkout root, with dependencies installed:
 ```text
 python -m spindoctor.cli --help
 python -m spindoctor.gui
-python scripts/spindoctor-fav.py rebuild
-python scripts/spindoctor-recent.py rebuild
-python scripts/spindoctor-stats.py summary
 ```
 
 Use **Setup** or `spindoctor config init` next. See [first-time setup](setup.md).

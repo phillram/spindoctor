@@ -132,17 +132,6 @@ def similarity(a: str, b: str) -> float:
     return SequenceMatcher(None, na, nb).ratio()
 
 
-def find_best_match(
-    rom_name: str,
-    candidates: list[str],
-    threshold: float = 0.80,
-) -> Optional[tuple[str, float]]:
-    """Return (best_candidate, score) or None if nothing clears the threshold."""
-    return _find_best_normalized_match(
-        normalize(rom_name), ((name, normalize(name)) for name in candidates), threshold,
-    )
-
-
 def _find_best_normalized_match(
     norm_rom: str,
     candidates: Iterable[tuple[str, str]],

@@ -620,13 +620,6 @@ def detect_lightgun_wiring(config: Config) -> dict[str, str]:
     return dict(sorted(found.items()))
 
 
-def detect_lightgun_systems(config: Config) -> list[str]:
-    """Return system names already wired for light guns: a DemulShooter
-    ``Pre_Launch_App`` in their RL INI, or User Functions that start the gun
-    software (see :func:`detect_lightgun_wiring`)."""
-    return list(detect_lightgun_wiring(config))
-
-
 # ─── per-system configuration writer ──────────────────────────────────────────
 
 @dataclass

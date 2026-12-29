@@ -1,13 +1,12 @@
 """Stdlib polyfills for the Python 3.8 floor (Win 7 cabinet target).
 
-A handful of stdlib niceties we rely on (``ET.indent``, ``ast.unparse``)
+A handful of stdlib niceties we rely on (``ET.indent``)
 landed in 3.9. The Windows binaries are still built against 3.8.10 — see
-the note in setup.py — so these shims keep the same call sites working
+the note in pyproject.toml — so these shims keep the same call sites working
 on both versions without scattering try/excepts through the codebase.
 """
 from __future__ import annotations
 
-import ast
 import sys
 import xml.etree.ElementTree as ET
 from typing import Optional, Union
@@ -161,16 +160,3 @@ def et_indent(tree: Union[ET.ElementTree, ET.Element], space: str = "  ") -> Non
                 elem.tail = i
 
     _walk(root)
-
-
-def ast_unparse(node: ast.AST) -> str:
-    """Return source-equivalent text for *node* (``ast.unparse`` polyfill).
-
-    On Python <3.9 we fall back to ``ast.dump``. The exact output differs
-    from real ``unparse``, but every caller in this codebase only feeds the
-    result to a hash for equivalence comparison, so consistency within a
-    single interpreter run is all that matters.
-    """
-    if hasattr(ast, "unparse"):
-        return ast.unparse(node)
-    return ast.dump(node, annotate_fields=True, include_attributes=False)

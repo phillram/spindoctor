@@ -11,8 +11,8 @@ git diff --check
 Start with changed subsystems. For the Windows CI split:
 
 ```text
-python -m pytest -q -n auto --ignore=tests/test_gui.py --durations=15
-python -m pytest -q tests/test_gui.py --durations=15
+python -m pytest -q -n auto --ignore=tests/test_gui.py --ignore=tests/test_gui_cli_contract.py --ignore=tests/test_gui_introvideo_selection.py --durations=15
+python -m pytest -q tests/test_gui.py tests/test_gui_cli_contract.py tests/test_gui_introvideo_selection.py --durations=15
 ```
 
 For serial debugging: `python -m pytest -q --durations=15`.
