@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Idle Tour no longer stands still on one game for good.** HyperSpin doesn't always spin by itself after a key the tour pressed, so when it took a key late or dropped one, the tour had nothing left to wait for and the wheel stayed there until someone used a control. Now, when nothing has moved for 6 minutes and the video is over, the tour presses Down once and carries on. **Nothing moves: Down after** on the Custom Wheels page, `StallMinutes` in its settings file or `toolkit idle-tour-settings --stall-minutes` changes the time; 0 turns it off. Existing settings files get the 6 minutes without a reinstall.
+
 ## [4.0.0] - 2026-12-28
 
 Safer commands and real-cabinet fixes release. `organize`, `install-tools`, `fav add` and `fav remove` now only preview until you add `--apply`, so scripts that call them need updating. Games on Favorites, Recently Played and Most Played start with one RocketLauncher instead of two, the LEDBlinky page makes every kind of LED animation, cabinet tools keep working after you move or rename SpinDoctor, and testing against a real cabinet fixed `curate`, `add-pc-system`, `doctor`, MAME game lists and more. Backups, restores and `diff` are much faster, and long reports show up in the GUI in seconds instead of minutes. Once after updating, install your cabinet tools again and rebuild Favorites, Recently Played and Most Played.

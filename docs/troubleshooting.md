@@ -433,6 +433,9 @@ not an always-running SpinDoctor service.
 - **Tour never changes consoles:** run `doctor` and
   `toolkit idle-tour --self-test`; confirm multi mode, idle mode, LEDBlinky log
   calls, contiguous startup entries, focus and skip/pause rules.
+- **Tour stands still on one game or console:** if the video is over, it presses
+  Down by itself after `StallMinutes` (6). Older versions stayed there until
+  someone used a control.
 - **Tour changes after a spin, not at video end:** duration was unavailable or
   native joystick safety requires landing-only behavior.
 - **Tour advances after seconds:** no usable video, so `NoVideoSeconds` applies.

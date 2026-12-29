@@ -6576,6 +6576,8 @@ def toolkit_idle_tour(settings_path, self_test):
     it began, or right after an idle spin lands, never presses Exit on the
     main menu (that opens HyperSpin's exit menu), and does nothing while a
     game runs, while HyperSpin isn't in front, or once someone uses a control.
+    If nothing has moved for 6 minutes (StallMinutes) and the video is over,
+    it presses Down once, so it can't stand still on one item for good.
     A pause with nobody touching a control keeps the console's count and its
     played videos. When HyperSpin reads a joystick itself ([P1 Joystick]
     Enabled=true), which Windows doesn't see, it changes wheels only right
@@ -6781,12 +6783,16 @@ def _idle_tour_repeat_seconds(ctx, param, value):
 @click.option("--return-spin-ms", type=click.IntRange(0, 60_000), default=None,
               help="Back on the main menu: milliseconds every step must fit in, from the main "
                    "menu coming back (no new press in the last 800).")
+@click.option("--stall-minutes", type=click.FloatRange(0, 1440), default=None,
+              help="Safety net: minutes with nothing moving before it presses Down once, so the "
+                   "tour can't stand still on one item (0 = off).")
 @click.option("--skip", default=None,
               help='Main-menu consoles it never opens, separated by | ("" for none).')
 def toolkit_idle_tour_settings(settings_path, enabled, games_per_console, console_minutes,
                                consoles_on_main_menu, main_menu_minutes, tour_max_minutes,
                                no_video_seconds, skip_repeat_videos, repeat_seconds,
-                               return_spin_min, return_spin_max, return_spin_ms, skip):
+                               return_spin_min, return_spin_max, return_spin_ms,
+                               stall_minutes, skip):
     """Show or change the idle tour's settings.
 
     \b
@@ -6818,6 +6824,7 @@ def toolkit_idle_tour_settings(settings_path, enabled, games_per_console, consol
         ("no_video_seconds", no_video_seconds), ("skip_repeat_videos", skip_repeat_videos),
         ("repeat_seconds", repeat_seconds), ("return_spin_min", return_spin_min),
         ("return_spin_max", return_spin_max), ("return_spin_ms", return_spin_ms),
+        ("stall_minutes", stall_minutes),
         ("skip", skip)) if value is not None}
     console.print(f"Idle tour settings: [cyan]{escape(str(path))}[/cyan]", highlight=False)
     if changes:

@@ -14922,6 +14922,7 @@ class _SpinDoctorGUI:
         ("no_video_seconds", "--no-video-seconds", "Seconds on an item with no video", 3600, False),
         ("return_spin_min", "--return-spin-min", "Fewest places stepped back on the main menu", 99, True),
         ("return_spin_max", "--return-spin-max", "Most places stepped back on the main menu", 99, True),
+        ("stall_minutes", "--stall-minutes", "Minutes with nothing moving", 1440, False),
     )
 
     def _build_idle_tour_settings(self, parent) -> None:
@@ -14931,7 +14932,7 @@ class _SpinDoctorGUI:
         lf.pack(fill="x", padx=6, pady=(2, 8))
         self._help_text(
             lf,
-            text="While HyperSpin's own idle mode runs, Idle Tour changes wheels as a video ends: back to the main menu after the games or minutes in a console, and into the console just shown after the consoles or minutes on the main menu, whichever comes first (0 switches one off). On a game or console with no video, where HyperSpin would wait its whole idle time, it presses Down after the seconds set (0 = wait), and with its box checked also on a video that has already played since it came into the wheel, after the repeated-video seconds, so one clip copied to many games plays once per visit. Back on the main menu, where HyperSpin shows the console just left again, it steps that many places on at once, to a random console it may open, instead of playing that console's video a second time (0 = no step). Checked consoles are never opened. It keeps touring for as long as HyperSpin runs; its key presses count as input to Windows, so to let Windows turn the screen off, set Stop touring after to a number of minutes. Save writes these values to Idle Tour settings.ini at once and leaves the rest of the file as it is; the tour reads them when HyperSpin starts.",
+            text="While HyperSpin's own idle mode runs, Idle Tour changes wheels as a video ends: back to the main menu after the games or minutes in a console, and into the console just shown after the consoles or minutes on the main menu, whichever comes first (0 switches one off). On a game or console with no video, where HyperSpin would wait its whole idle time, it presses Down after the seconds set (0 = wait), and with its box checked also on a video that has already played since it came into the wheel, after the repeated-video seconds, so one clip copied to many games plays once per visit. Back on the main menu, where HyperSpin shows the console just left again, it steps that many places on at once, to a random console it may open, instead of playing that console's video a second time (0 = no step). If nothing has moved for the minutes set and the video is over, it presses Down once, so it can't stand still on one item for good (0 = off). Checked consoles are never opened. It keeps touring for as long as HyperSpin runs; its key presses count as input to Windows, so to let Windows turn the screen off, set Stop touring after to a number of minutes. Save writes these values to Idle Tour settings.ini at once and leaves the rest of the file as it is; the tour reads them when HyperSpin starts.",
         ).pack(fill="x", padx=6, pady=(2, 4))
         self._idle_tour_file_label = self.ttk.Label(lf, text="", foreground=_FG_DIM)
         self._idle_tour_file_label.pack(anchor="w", padx=6, pady=(0, 2))
@@ -14976,6 +14977,8 @@ class _SpinDoctorGUI:
                    (("repeat_seconds", "seconds (empty = as with no video)"),))
         number_row(len(layout) + 3, "Back on the main menu, step",
                    (("return_spin_min", "to"), ("return_spin_max", "places on (0 = no step)")))
+        number_row(len(layout) + 4, "Nothing moves: Down after",
+                   (("stall_minutes", "minutes (0 = off)"),))
 
         self.ttk.Label(lf, text="Never open these consoles:").pack(anchor="w", padx=6, pady=(4, 0))
         skip_frame = self.ttk.Frame(lf)
