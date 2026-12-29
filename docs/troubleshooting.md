@@ -419,6 +419,10 @@ not an always-running SpinDoctor service.
   inspect `.spindoctor/toolkit.log`. The helper restarts the frontend on refusal.
 - **Exit leaves no taskbar:** Exit To Windows normally restarts Explorer;
   inspect its log before repeating. This affects open Explorer windows.
+- **"Failed to load Python DLL ... `_MEI` ..." when HyperSpin or SpinDoctor
+  starts:** SpinDoctor 4.0.0's Exit To Windows restarted Explorer with settings
+  that name a temporary folder already gone. Sign out of Windows and back in,
+  then update SpinDoctor and install the cabinet tools again.
 - **Wrong resolution after a game:** the resolution helper reads HyperSpin's
   configured dimensions and makes a live persistent primary-display change.
 - **White screen with a gray circle and a white "!" after hours of idle mode:**

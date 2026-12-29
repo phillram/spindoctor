@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **No more "Failed to load Python DLL" when HyperSpin starts after Exit To Windows.** Exit To Windows restarted Explorer with settings meant only for SpinDoctor's own processes, naming its temporary folder. That folder was gone a moment later, so everything started from Explorer after that, the Idle Tour, the HyperSpin Watchdog, the other cabinet tools and SpinDoctor itself, stopped with the error until the next sign-in. HyperSpin restarted by the watchdog got the same settings. Programs SpinDoctor starts no longer get them, and the `.bat` helpers clear them; install your cabinet tools again to get the new helpers.
+
 ## [4.0.0] - 2026-12-28
 
 Safer commands and real-cabinet fixes release. `organize`, `install-tools`, `fav add` and `fav remove` now only preview until you add `--apply`, so scripts that call them need updating. Games on Favorites, Recently Played and Most Played start with one RocketLauncher instead of two, the LEDBlinky page makes every kind of LED animation, cabinet tools keep working after you move or rename SpinDoctor, and testing against a real cabinet fixed `curate`, `add-pc-system`, `doctor`, MAME game lists and more. Backups, restores and `diff` are much faster, and long reports show up in the GUI in seconds instead of minutes. Once after updating, install your cabinet tools again and rebuild Favorites, Recently Played and Most Played.

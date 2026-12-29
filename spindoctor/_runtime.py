@@ -22,6 +22,24 @@ TOOL_MODULES = {
 }
 
 
+#: How the names of the one-file EXE loader's private variables start. It sets
+#: them for its own child: the EXE, the temporary folder it unpacked itself to,
+#: and how deep the child is.
+_LOADER_PREFIXES = ("_PYI_", "_MEIPASS")
+
+
+def outside_env() -> "dict[str, str]":
+    """The environment for a program that isn't SpinDoctor and may outlive it.
+
+    Without the one-file loader's own variables. A SpinDoctor EXE that finds
+    them takes itself for a child of the one that set them, and loads Python
+    from that one's temporary folder. HyperSpin or Explorer started with them
+    hands them to every helper it starts later, when that folder is gone:
+    "Failed to load Python DLL".
+    """
+    return {k: v for k, v in os.environ.items() if not k.upper().startswith(_LOADER_PREFIXES)}
+
+
 def frozen_tool_command(name: str) -> list[str]:
     """Invoke a bundled worker, never a possibly stale sibling/PATH binary."""
     if name not in TOOL_MODULES:
@@ -96,7 +114,9 @@ def helper_exe_lines(exe: str, *, hidden: bool = False) -> str:
     side don't take helpers from each other; once it is moved or renamed, the
     one :func:`remember_exe` saved last. With neither, the helper says so and
     ends with exit code 2 (file not found); a *hidden* one only ends, as
-    nobody could press a key in its console.
+    nobody could press a key in its console. The one-file loader's variables
+    are cleared, in case HyperSpin or Explorer was started with them (see
+    :func:`outside_env`).
     """
     saved = f'"%USERPROFILE%\\.spindoctor\\{EXE_PATH_FILE}"'
     problem = "" if hidden else (
@@ -114,6 +134,10 @@ def helper_exe_lines(exe: str, *, hidden: bool = False) -> str:
         f"{problem}"
         "exit /b 2\r\n"
         ":run\r\n"
+        "REM Start fresh, not as part of a SpinDoctor that has closed since.\r\n"
+        "set _PYI_ARCHIVE_FILE=\r\n"
+        "set _PYI_APPLICATION_HOME_DIR=\r\n"
+        "set _PYI_PARENT_PROCESS_LEVEL=\r\n"
     )
 
 
