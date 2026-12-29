@@ -653,9 +653,13 @@ def test_gui_settings_form_loads_and_saves_the_idle_tour_settings(cabinet, monke
         assert (app._idle_tour_vars["return_spin_min"].get(), app._idle_tour_vars["return_spin_max"].get()) == (
             "2", "4")
         assert app._idle_tour_vars["stall_minutes"].get() == "6"
-        lb = app._idle_tour_skip_lb
-        assert list(lb.get(0, "end")) == ["MAME", "Toolkit", "Atari 2600", "Favorites"]
-        assert [lb.get(i) for i in lb.curselection()] == ["Toolkit", "Favorites"]
+        def checked():
+            return [name for name, var in app._idle_tour_skip_vars.items() if var.get()]
+
+        boxes = app._idle_tour_skip_rows.winfo_children()
+        assert [b.winfo_class() for b in boxes] == ["TCheckbutton"] * 4
+        assert [b.cget("text") for b in boxes] == ["MAME", "Toolkit", "Atari 2600", "Favorites"]
+        assert checked() == ["Toolkit", "Favorites"]
         assert str(path) in app._idle_tour_file_label.cget("text")
 
         ran = []
@@ -668,8 +672,8 @@ def test_gui_settings_form_loads_and_saves_the_idle_tour_settings(cabinet, monke
         app._idle_tour_vars["no_video_seconds"].set("0")
         app._idle_tour_vars["return_spin_max"].set("0")
         app._idle_tour_repeat_secs_var.set("3")
-        lb.selection_clear(0, "end")
-        lb.selection_set(2)
+        for box in boxes[1:]:                 # Toolkit and Favorites off, Atari 2600 on
+            box.invoke()
         assert app._idle_tour_repeats_var.get()                           # on by default
         app._idle_tour_repeats_var.set(False)
         app._save_idle_tour_settings()
@@ -691,8 +695,9 @@ def test_gui_settings_form_loads_and_saves_the_idle_tour_settings(cabinet, monke
         assert not app._idle_tour_repeats_var.get() and not it.read_settings(path).skip_repeat_videos
         assert app._idle_tour_repeat_secs_var.get() == "3" and it.read_settings(path).repeat_seconds == 3
         assert app._idle_tour_vars["return_spin_max"].get() == "0" and it.read_settings(path).return_spin_max == 0
-        assert [lb.get(i) for i in lb.curselection()] == ["Atari 2600"]
-        assert list(lb.get(0, "end")) == ["MAME", "Toolkit", "Atari 2600"]
+        assert checked() == ["Atari 2600"]
+        assert [b.cget("text") for b in app._idle_tour_skip_rows.winfo_children()] == [
+            "MAME", "Toolkit", "Atari 2600"]
 
         # Numbers the CLI would refuse are caught before anything runs.
         prompts = []
