@@ -255,6 +255,62 @@ def test_is_plain_theme():
     assert not video_box.is_plain_theme(b"not a zip", template)
 
 
+def _old_look(theme: bytes) -> bytes:
+    """*theme* as builds up to 4.0.0 wrote it: playing at once, in front of the list."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(theme)) as src, zipfile.ZipFile(out, "w") as dst:
+        xml = src.read("Theme.xml")
+        for new, old in ((b'time="1"', b'time="0"'), (b'delay="0.5"', b'delay="0"'),
+                         (b' below="true"', b' below="false"')):
+            assert xml.count(new) == 1
+            xml = xml.replace(new, old)
+        dst.writestr("Theme.xml", xml)
+    return out.getvalue()
+
+
+def test_blank_theme_leaves_the_game_list_readable(tmp_path):
+    # HyperSpin fades the game list out as the video comes in, and draws a
+    # below="false" video over it (both seen on HyperSpin 1.5.1).
+    hs = _cabinet(tmp_path, "SNES", {"Game.mp4": _mp4(640, 480)})
+    fill_missing_themes(hs, "SNES")
+    fill_default_theme(hs, "SNES")
+    for name in ("Game", "default"):
+        attrs = _attrs(hs / "Media" / "SNES" / "Themes" / f"{name}.zip")
+        assert (attrs["time"], attrs["delay"], attrs["below"]) == ("1", "0.5", "true")
+
+
+@pytest.mark.parametrize("name", ["Favorites", "Most_Played", "Recently_Played", "Recompiled"])
+def test_bundled_main_menu_themes_keep_the_video_behind_the_wheel(name):
+    assert _attrs(BUNDLED.with_name(f"theme_{name}.zip"))["below"] == "true"
+
+
+def test_is_plain_theme_knows_the_old_look():
+    template = BUNDLED.read_bytes()
+    sized = video_box.theme_with_box(template, video_box.box_for(4 / 3, HD))
+    assert video_box.is_plain_theme(_old_look(template), template)
+    assert video_box.is_plain_theme(_old_look(sized), template)
+    # Someone's own timing is their own theme.
+    mine = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(sized)) as src, zipfile.ZipFile(mine, "w") as dst:
+        dst.writestr("Theme.xml", src.read("Theme.xml").replace(b'time="1"', b'time="3"'))
+    assert not video_box.is_plain_theme(mine.getvalue(), template)
+
+
+def test_refit_updates_the_old_look_even_when_the_box_is_right(tmp_path):
+    hs = _cabinet(tmp_path, "SNES", {"Game.mp4": _mp4(640, 480)})
+    themes = hs / "Media" / "SNES" / "Themes"
+    sized = video_box.theme_with_box(BUNDLED.read_bytes(), video_box.box_for(4 / 3, HD))
+    for name in ("Game", "default"):
+        _write(themes / f"{name}.zip", _old_look(sized))
+    assert fill_missing_themes(hs, "SNES") == {"Game": "skipped"}
+    assert fill_missing_themes(hs, "SNES", refit=True) == {"Game": "refitted"}
+    assert fill_default_theme(hs, "SNES", refit=True) == "refitted"
+    for name in ("Game", "default"):
+        assert video_box.same_theme((themes / f"{name}.zip").read_bytes(), sized)
+    assert fill_missing_themes(hs, "SNES", refit=True) == {"Game": "skipped"}
+    assert fill_default_theme(hs, "SNES", refit=True) == "skipped"
+
+
 # ── fill_missing_themes ───────────────────────────────────────────────────────
 
 def test_a_4_3_video_gets_a_4_3_box_on_a_16_9_screen(tmp_path):
@@ -484,8 +540,8 @@ def test_command_default_and_refit(tmp_path, config_home):
     assert "would install, 4:3 box 768x768 (the usual shape of 2 video(s) or still(s) read)" in out
     _write(hs / "Media" / "Casino" / "Themes" / "default.zip", BUNDLED.read_bytes())
     out = " ".join(_run(hs, config_home, "--system", "Casino", "--default", "--refit", "--apply").output.split())
-    assert "default.zip: video box re-sized, 4:3 box 768x768" in out
+    assert "default.zip: blank theme updated, 4:3 box 768x768" in out
     hs2 = _cabinet(tmp_path / "mm", "Main Menu", {"Nintendo DSi.mp4": _mp4(640, 480)})
     _write(hs2 / "Media" / "Main Menu" / "Themes" / "Nintendo DSi.zip", BUNDLED.read_bytes())
     out = " ".join(_run(hs2, config_home, "--system", "Main Menu", "--refit", "--apply").output.split())
-    assert "0 theme(s) installed, 0 already present, 1 re-sized; video boxes: 1 4:3." in out
+    assert "0 theme(s) installed, 0 already present, 1 updated; video boxes: 1 4:3." in out
