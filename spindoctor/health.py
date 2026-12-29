@@ -3393,7 +3393,7 @@ def _missing_games_check(
         lst = look.listing(folder) if folder is not None else None
         if lst is None:
             continue
-        for low, real in lst[0].items():
+        for low, real in sorted(lst[0].items()):  # the same example whatever order the disk lists them in
             stem, dot, ext = low.rpartition(".")
             src = missing_low.get(stem) if dot else None
             if src is not None and ext and ext not in src.exts:
