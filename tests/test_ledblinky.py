@@ -105,6 +105,98 @@ def test_parse_listxml_reads_the_button_count_on_input():
     assert "P1_BUTTON1=1" in body and "P2_BUTTON1=1" in body
 
 
+# Every kind of element parse_listxml skips, as MAME writes them: a slot both
+# empty and with options, DIP switches with conditions, a device with children,
+# a description with an escaped "<" and a name like an element's.
+SKIPPED_PARTS_LISTXML = b"""<?xml version="1.0"?>
+<!DOCTYPE mame [
+<!ELEMENT mame (machine+)>
+<!ATTLIST rom name CDATA #REQUIRED>
+]>
+<mame build="0.237">
+	<machine name="rom" sourcefile="x.cpp" cloneof="slot">
+		<description>A &lt;rom&gt; &amp; &lt;slot/&gt; game</description>
+		<year>1990</year>
+		<manufacturer>Maker</manufacturer>
+		<biosset name="bios" description="BIOS"/>
+		<rom name="a.bin" size="1" crc="00000000"/>
+		<disk name="d" sha1="0"/>
+		<device_ref name="z80"/>
+		<chip type="cpu" tag="maincpu" name="Z80" clock="1"/>
+		<display tag="screen" type="raster" rotate="0"/>
+		<sound channels="1"/>
+		<slot name="empty"/>
+		<input players="2" coins="2">
+			<control type="joy" player="1" buttons="3" ways="8"/>
+			<control type="joy" player="2" buttons="3" ways="8"/>
+		</input>
+		<dipswitch name="Lives" tag="DSW" mask="3">
+			<diplocation name="SW1" number="1"/>
+			<dipvalue name="3" value="3" default="yes"/>
+			<dipvalue name="5" value="1"><condition tag="DSW" mask="4" relation="eq" value="4"/></dipvalue>
+		</dipswitch>
+		<configuration name="Region" tag="CFG" mask="1"><confsetting name="World" value="0"/></configuration>
+		<port tag=":IN0"><analog mask="1"/></port>
+		<slot name="cart"><slotoption name="std" devname="std" default="yes"/></slot>
+		<device type="cartridge" tag="cart"><instance name="cartridge" briefname="cart"/><extension name="bin"/></device>
+		<softwarelist tag="sl" name="carts" status="original"/>
+		<ramoption name="64K" default="1">65536</ramoption>
+		<feature type="sound" status="imperfect"/>
+		<adjuster name="Volume" default="50"/>
+		<sample name="shot"/>
+		<driver status="good" emulation="good"/>
+	</machine>
+	<machine name="slot" sourcefile="x.cpp">
+		<description>Second</description>
+		<slot name="a"/>
+		<input players="1" buttons="2"><control type="paddle"/></input>
+	</machine>
+</mame>
+"""
+
+
+def _parse_whole(data: bytes, monkeypatch) -> dict:
+    """parse_listxml as before it picked out what it reads."""
+    with monkeypatch.context() as m:
+        m.setattr(ledblinky, "_listxml_read_parts", lambda b: b)
+        return parse_listxml(data)
+
+
+def test_parse_listxml_gives_the_same_with_the_unread_parts_skipped(monkeypatch):
+    import xml.etree.ElementTree as ET
+
+    # Parses as it is (no fallback to the whole file), with only what is read left.
+    tags = {el.tag for el in ET.fromstring(ledblinky._listxml_read_parts(SKIPPED_PARTS_LISTXML)).iter()}
+    assert tags == {"mame", "machine", "description", "input", "control"}
+    fast = parse_listxml(SKIPPED_PARTS_LISTXML)
+    assert fast == _parse_whole(SKIPPED_PARTS_LISTXML, monkeypatch)
+    assert sorted(fast) == ["rom", "slot"]
+    assert fast["rom"].description == "A <rom> & <slot/> game"
+    assert (fast["rom"].num_players, fast["rom"].num_buttons, fast["rom"].cloneof) == (2, 3, "slot")
+    assert fast["slot"].control_types == ["paddle"] and fast["slot"].num_buttons == 2
+    for listxml in (OLD_GAME_LISTXML, OLD_MACHINE_LISTXML, SAMPLE_LISTXML):
+        data = listxml.encode("utf-8") if isinstance(listxml, str) else listxml
+        assert parse_listxml(data) == _parse_whole(data, monkeypatch)
+
+
+def test_parse_listxml_reads_the_whole_file_when_the_parts_dont_parse(monkeypatch):
+    # ">" may stand unescaped in an attribute: the picked-out tag is cut short,
+    # so the file is parsed as written.
+    import xml.etree.ElementTree as ET
+
+    data = SKIPPED_PARTS_LISTXML.replace(b'<machine name="slot"', b'<machine name="slot" romof="a>b"')
+    with pytest.raises(ET.ParseError):
+        ET.fromstring(ledblinky._listxml_read_parts(data))
+    assert parse_listxml(data) == _parse_whole(data, monkeypatch)
+    assert sorted(parse_listxml(data)) == ["rom", "slot"]
+
+
+def test_parse_listxml_reports_a_broken_file_as_before():
+    warnings: list = []
+    assert parse_listxml(b"<mame><machine name='x'><rom name='a'/>", warnings=warnings) == {}
+    assert warnings and "Could not parse MAME -listxml output" in warnings[0]
+
+
 def test_synth_controls_emits_buttons_and_joystick():
     """controls.ini sections must use LedBlinky runtime key names.
 

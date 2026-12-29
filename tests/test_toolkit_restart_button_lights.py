@@ -372,26 +372,26 @@ def test_install_status_and_uninstall_on_a_toolkit_wheel(cabinet, monkeypatch, t
     assert not art.exists()
 
 
-def _add_old_reset_helper(cabinet):
+def _add_old_reset_helper(cabinet_paths):
     """Reset Button Lights as SpinDoctor 4.0 installed it, beside a wheel's own entry."""
     import shutil
     from pathlib import Path
 
     from spindoctor.database import GameEntry, HyperspinDatabase
 
-    db = HyperspinDatabase("Toolkit", cabinet["db"])
+    db = HyperspinDatabase("Toolkit", cabinet_paths["db"])
     db.load()
     for name in ("Reset Button Lights", "reset_button_lights"):
         db.upsert_game(GameEntry(name=name, description="Reset Button Lights", enabled="Yes"))
     db.save()
-    cabinet["pcl"].mkdir(parents=True, exist_ok=True)
-    bat = cabinet["pcl"] / "Reset Button Lights.bat"
+    cabinet_paths["pcl"].mkdir(parents=True, exist_ok=True)
+    bat = cabinet_paths["pcl"] / "Reset Button Lights.bat"
     bat.write_bytes(b"@echo off\r\n")
     bat.with_suffix(".ini").write_bytes(b"\r\n")
-    cabinet["module"].parent.mkdir(parents=True, exist_ok=True)
-    cabinet["module"].write_bytes(b"[reset_button_lights]\r\nApplication=own.exe\r\n"
+    cabinet_paths["module"].parent.mkdir(parents=True, exist_ok=True)
+    cabinet_paths["module"].write_bytes(b"[reset_button_lights]\r\nApplication=own.exe\r\n"
                                   b"[Reset Button Lights]\r\nApplication=x.bat\r\n")
-    art = cabinet["hs"] / "Media" / "Toolkit" / "Images" / "Wheel" / "Reset Button Lights.png"
+    art = cabinet_paths["hs"] / "Media" / "Toolkit" / "Images" / "Wheel" / "Reset Button Lights.png"
     art.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(Path(th.__file__).parent / "assets" / "toolkit_reset-button-lights.png", art)
     return bat, art

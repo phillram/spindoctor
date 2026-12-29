@@ -532,3 +532,34 @@ def test_recheck_leaves_new_buttons_and_many_changes_alone():
     first = _observation(presets=many, commands={("presets", k): [i] for i, k in enumerate(many)})
     pinned = _observation(presets={k: {"exit": 0} for k in many})
     assert baseline.recheck(first, pinned, never) == ([], {})
+
+
+def test_the_presets_that_start_with_a_backup_go_in_one_part_at_their_shared_cost():
+    from tests.harness.baseline import plan_parts, shares_backup
+
+    shared = ["backup info --backup <PATH>", "diff <BACKUP_FOLDER>", "diff <BACKUP_FOLDER> --component roms"]
+    assert all(shares_backup(k) for k in shared)
+    assert not shares_backup("backup create --target <PATH> --apply")
+    assert not shares_backup("migrate --undo latest --apply")
+    seconds = {k: 400.0 for k in shared}
+    seconds.update({"backup create --target <PATH> --apply": 300.0, "doctor": 500.0, "audit": 450.0})
+    plan = plan_parts(seconds, 2)
+    assert len({plan[k] for k in shared}) == 1
+    # 3 x 400 counts as one 300-second backup plus three 100-second commands: 600.
+    # doctor and audit then fill the other part (950), so the 300-second backup
+    # goes with the group (900); counted at 1200, the group would get nothing more.
+    assert plan["doctor"] == plan["audit"] != plan[shared[0]]
+    assert plan["backup create --target <PATH> --apply"] == plan[shared[0]]
+
+
+def test_a_chain_that_starts_with_the_backup_presets_backup_is_recognized():
+    import json
+
+    from tests.harness.real_cabinet import backup_setup
+
+    make = json.dumps(["spindoctor", "backup", "create", "--target", "C:/x/Staging", "--apply"])
+    then = json.dumps(["spindoctor", "diff", "<NEWEST:root:Staging/spindoctor-backup-*>"])
+    assert backup_setup([make, then]) == ["backup", "create", "--target", "C:/x/Staging", "--apply"]
+    assert backup_setup([make]) is None  # the backup is the command itself, not a setup step
+    assert backup_setup([json.dumps(["spindoctor", "backup", "create", "--target", "C:/x"]), then]) is None
+    assert backup_setup([json.dumps(["spindoctor", "migrate", "--target", "C:/x", "--apply"]), then]) is None
