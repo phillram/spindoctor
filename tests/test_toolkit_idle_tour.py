@@ -112,6 +112,9 @@ class FakeHyperSpin:
         self.spinning = False
         self.idle_on = True
         self.ignore_keys = False
+        self.keyboard_on = "MacromediaFlashPlayerActiveX"
+        self.gives = 0            # times the tour gave the keyboard back
+        self.give_works = True
         self.down_spins = True
         self.down_spin_lines = False
         self.interval, self.spin, self.delay = 30_000, 5_000, 800
@@ -213,6 +216,14 @@ class FakeHyperSpin:
     def foreground(self):
         return self.front
 
+    def keyboard(self):
+        return self.keyboard_on == "MacromediaFlashPlayerActiveX", self.keyboard_on
+
+    def give_keyboard(self):
+        self.gives += 1
+        if self.give_works:
+            self.keyboard_on = "MacromediaFlashPlayerActiveX"
+
     def tick(self):
         return self.now
 
@@ -227,6 +238,8 @@ class FakeHyperSpin:
                                   self.spinning))
         self.now += hold_ms
         self.last_input = self.now          # Windows counts the tour's own presses as input too
+        if not self.keyboard()[0]:                                # they go nowhere
+            return
         if self.ignore_keys or self.exit_menu or self.spinning:   # swallowed mid-spin, as HyperSpin does
             return
         if vk == EXIT:

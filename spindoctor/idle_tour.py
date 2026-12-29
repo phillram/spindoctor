@@ -96,8 +96,11 @@ same checks.  Each key is held
 is pressed while RocketLauncher runs, while HyperSpin isn't the front window
 or shows a pop-up, while a program named in ``PauseWhile`` runs, or once
 anyone has used a control: Windows' last-input time newer than the tour's own
-last press.  No keyboard or mouse hook is installed.  A joystick HyperSpin
-reads itself (``[P1 Joystick] Enabled=true``) doesn't move that time, so with
+last press.  HyperSpin can count as the front window while its keyboard is on
+its other, invisible 0x0 window and every key goes nowhere, so before each key
+the tour checks for that and gives the keyboard back
+(:meth:`Tour.keyboard_ready`).  No keyboard or mouse hook is installed.  A
+joystick HyperSpin reads itself (``[P1 Joystick] Enabled=true``) doesn't move that time, so with
 one the tour never presses as a video ends, only right after a spin lands,
 and presses no Down (or Up) at all.
 
@@ -123,6 +126,8 @@ MAIN_MENU = "Main Menu"
 SETTINGS_FILE = "Idle Tour settings.ini"
 SECTION = "IdleTour"
 POLL = 0.25          # seconds between looks at HyperSpin
+#: After giving HyperSpin its keyboard back, this long before the key.
+KEYBOARD_SETTLE_MS = 500
 GONE_MS = 10_000     # HyperSpin gone this long: the tour quits
 SLACK_MS = 40        # Windows' last-input time may trail the tour's own press by this much
 MUTEX = "Local\\SpinDoctorIdleTour"
@@ -836,6 +841,10 @@ class Tour:
         self.still_since = ops.tick()
         self.still_activity = self.item
         self.pause_tick = 0
+        #: The window class that had the keyboard at the last key press, and
+        #: whether the log already says it can't be given back.
+        self.keyboard = ""
+        self.keyboard_stuck = False
         self._video_dirs: dict = {}
         #: The videos played since the tour came into this wheel
         #: (:meth:`repeat_of`): file key -> the item it first played for.
@@ -1265,13 +1274,42 @@ class Tour:
 
     def press(self, vk: int) -> bool:
         """Hold *vk* for ``KeyHoldMs``, if nothing stands in the way."""
-        if not self.clear():
+        if not self.clear() or not self.keyboard_ready():
             return False
         self.ops.press(vk, self.s.key_hold_ms)
         self.ops.sleep(0.03)
         self.own_input = self._input_moment()
         self.still_since = self.ops.tick()
         return True
+
+    def keyboard_ready(self) -> bool:
+        """True when keys reach HyperSpin; gives it the keyboard back first if
+        its invisible window has it.
+
+        That window belongs to HyperSpin too, so HyperSpin still counts as the
+        front window and its idle mode goes on spinning, but no key does
+        anything (six Starts in a row on a real cabinet).
+        """
+        ok, self.keyboard = self.ops.keyboard()
+        if ok:
+            self.keyboard_stuck = False
+            return True
+        lost_to = self.keyboard
+        self.ops.give_keyboard()
+        # A moment to settle; if anything moves meanwhile, the key is off.
+        still = self.quiet(KEYBOARD_SETTLE_MS)
+        if self.not_eligible():               # something else came in front meanwhile
+            return False
+        ok, self.keyboard = self.ops.keyboard()
+        if ok:
+            self.keyboard_stuck = False
+            self.log(f"  HyperSpin's keyboard was on {lost_to}: gave it back to its main window")
+            return still
+        if not self.keyboard_stuck:           # once, not at every video's end
+            self.keyboard_stuck = True
+            self.log(f"!!! HyperSpin's keyboard is on {self.keyboard} and can't be given back to its "
+                     "main window: no key pressed")
+        return False
 
     def wait_wheel(self, name: str, timeout_ms: int) -> int:
         """After a key press: 1 once the log shows wheel *name* loaded, 0 after
@@ -1334,7 +1372,7 @@ class Tour:
                 self.return_spin(name)
             elif result == 0:
                 # No second Exit until a new idle spin lands inside the console (a game line).
-                self.log(f"Exit in {name} didn't bring the main menu within 15 s; "
+                self.log(f"Exit in {name} didn't bring the main menu within 15 s (keyboard on {self.keyboard}); "
                          "trying again after the next idle spin there")
                 self.act_at_landing = True
             return
@@ -1347,7 +1385,8 @@ class Tour:
                 return
             result = self.wait_wheel(name, 30_000)
             if result == 0:
-                self.log(f"Start on {name} didn't open it within 30 s; trying again after the next idle spin")
+                self.log(f"Start on {name} didn't open it within 30 s (keyboard on {self.keyboard}); "
+                         "trying again after the next idle spin")
                 self.act_at_landing = True
                 return
             if result != 1:
@@ -1778,6 +1817,23 @@ class WindowsTourOps:
         u.MapVirtualKeyW.restype = w.UINT
         u.SendInput.argtypes = [w.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
         u.SendInput.restype = w.UINT
+
+        class GUITHREADINFO(ctypes.Structure):
+            _fields_ = [("cbSize", w.DWORD), ("flags", w.DWORD), ("hwndActive", w.HWND),
+                        ("hwndFocus", w.HWND), ("hwndCapture", w.HWND), ("hwndMenuOwner", w.HWND),
+                        ("hwndMoveSize", w.HWND), ("hwndCaret", w.HWND), ("rcCaret", w.RECT)]
+
+        self._GUITHREADINFO = GUITHREADINFO
+        u.GetGUIThreadInfo.argtypes = [w.DWORD, ctypes.POINTER(GUITHREADINFO)]
+        u.GetGUIThreadInfo.restype = w.BOOL
+        u.IsChild.argtypes = [w.HWND, w.HWND]
+        u.IsChild.restype = w.BOOL
+        u.SetFocus.argtypes = [w.HWND]
+        u.SetFocus.restype = w.HWND
+        u.AttachThreadInput.argtypes = [w.DWORD, w.DWORD, w.BOOL]
+        u.AttachThreadInput.restype = w.BOOL
+        k.GetCurrentThreadId.argtypes = []
+        k.GetCurrentThreadId.restype = w.DWORD
         k.GetTickCount.argtypes = []
         k.GetTickCount.restype = w.DWORD
         k.GetTickCount64.argtypes = []
@@ -1803,9 +1859,64 @@ class WindowsTourOps:
             return 0, ""
         pid = self._w.DWORD()
         self._u.GetWindowThreadProcessId(hwnd, self._c.byref(pid))
+        return pid.value, self._class(hwnd)
+
+    def _class(self, hwnd) -> str:
         buf = self._c.create_unicode_buffer(256)
         self._u.GetClassNameW(hwnd, buf, 256)
-        return pid.value, buf.value
+        return buf.value
+
+    def _focus(self, hwnd) -> "tuple[bool, object]":
+        """Whether Windows says which window of *hwnd*'s thread has the
+        keyboard, and that window (None: none has)."""
+        info = self._GUITHREADINFO()
+        info.cbSize = self._c.sizeof(info)
+        thread = self._u.GetWindowThreadProcessId(hwnd, None)
+        known = bool(self._u.GetGUIThreadInfo(thread, self._c.byref(info)))
+        return known, info.hwndFocus
+
+    def keyboard(self) -> "tuple[bool, str]":
+        """Whether keys reach HyperSpin's window on screen, and the class of
+        the window that has the keyboard.
+
+        False only for what is known to lose them: the front window is
+        HyperSpin's empty 0x0 one, or the one on screen is in front but the
+        keyboard isn't in it.  Another program in front is
+        :meth:`foreground`'s business.
+        """
+        pids = self._procs.pids(HYPERSPIN)
+        main = self._procs._main_window(pids)
+        front = self._u.GetForegroundWindow()
+        if not front:
+            return False, "no window"
+        known, focus = self._focus(front)
+        where = self._class(focus or front) if known else f"{self._class(front)} (not certain)"
+        if known and not focus:
+            where = f"no window ({where} in front)"
+        if not main or self._procs._area(main) <= 0:
+            return True, where                # no window on screen to compare with
+        if front == main:
+            return not known or focus == main or bool(focus and self._u.IsChild(main, focus)), where
+        pid = self._w.DWORD()
+        self._u.GetWindowThreadProcessId(front, self._c.byref(pid))
+        return pid.value not in pids or self._procs._area(front) > 0, where
+
+    def give_keyboard(self) -> None:
+        """Put the keyboard on HyperSpin's window on screen."""
+        from .toolkit_screen import bring_to_front
+
+        main = self._procs._main_window(self._procs.pids(HYPERSPIN))
+        if not main:
+            return
+        if self._u.GetForegroundWindow() != main:
+            bring_to_front(main)              # activating it passes the keyboard on to Flash
+            return
+        me, thread = self._k.GetCurrentThreadId(), self._u.GetWindowThreadProcessId(main, None)
+        if self._u.AttachThreadInput(me, thread, True):
+            try:
+                self._u.SetFocus(main)
+            finally:
+                self._u.AttachThreadInput(me, thread, False)
 
     def tick(self) -> int:
         return int(self._k.GetTickCount64())
