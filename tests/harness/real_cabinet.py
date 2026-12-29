@@ -26,7 +26,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Dict, List, Optional, Tuple
 
 from .cabinet import _png
-from .cli_runner import Run, Sandbox, discard
+from .cli_runner import Run, Sandbox, _resolve_newest, discard
 from .file_checks import damage
 from spindoctor._utils import copy_tree
 
@@ -447,6 +447,18 @@ def normalize_damage(line: str) -> str:
     return "{}: {}".format(normalize_change("", rel).strip(), problem)
 
 
+def backup_setup(steps) -> Optional[List[str]]:
+    """The args of a chain's first step when it is the backup the backup presets
+    start with (``backup create --target <folder> --apply``, more steps after it),
+    else None."""
+    if len(steps) < 2:
+        return None
+    binary, *args = json.loads(steps[0])
+    if binary == "spindoctor" and args[:3] == ["backup", "create", "--target"] and "--apply" in args:
+        return args
+    return None
+
+
 class RevertingSandbox(Sandbox):
     """Like ``Sandbox``, but each worker keeps one copy of the cabinet.
 
@@ -465,12 +477,27 @@ class RevertingSandbox(Sandbox):
         self._lock = threading.Lock()
         self._local = threading.local()
         self.slot_seconds: List[float] = []  # making each worker's copy
+        # A backup the backup presets' first step made, kept outside every copy
+        # with what it held, for the next preset that starts with that step:
+        # (folder, snapshot). Moved in and out, never copied.
+        self._spare_backup: Optional[Tuple[Path, Snapshot]] = None
+        self.backups_made = 0
+        self.backups_reused = 0
 
     def _make_slot(self) -> dict:
         started = time.monotonic()
         slot = self._make_slot_at()
         self.slot_seconds.append(time.monotonic() - started)
         return slot
+
+    def _relocated_rels(self) -> Optional[List[str]]:
+        """The template's files that hold cabinet paths (relative, "/"), as
+        materialize listed them; None without a list (then every file is checked)."""
+        if not hasattr(self, "_relocated_cache"):
+            listing = _relocated_list(self.template_root)
+            self._relocated_cache = ([r.strip() for r in listing.read_text(encoding="utf-8").splitlines() if r.strip()]
+                                     if listing.is_file() else None)
+        return self._relocated_cache
 
     def _make_slot_at(self) -> dict:
         with self._lock:
@@ -482,11 +509,8 @@ class RevertingSandbox(Sandbox):
         copy_tree(self.template_root, root)
         shutil.copytree(self.template_home, home, ignore=shutil.ignore_patterns(self.template_root.name),
                         copy_function=_copy_or_link)
-        listing = _relocated_list(self.template_root)
-        if listing.is_file():
-            paths = [root / r for r in listing.read_text(encoding="utf-8").splitlines() if r.strip()]
-        else:
-            paths = list(root.rglob("*"))
+        rels = self._relocated_rels()
+        paths = [root / r for r in rels] if rels is not None else list(root.rglob("*"))
         edrive = None
         if self.template_e is not None:
             edrive = self.e_base / "slot{:02d}".format(n) / "E"
@@ -637,6 +661,17 @@ class RevertingSandbox(Sandbox):
             self._set_aside(slot, area, live)
         live.parent.mkdir(parents=True, exist_ok=True)
         copy_tree(self._template(area) / rel, live, symlinks=True)  # migrate moves ~200,000 files
+        rels = self._relocated_rels() if area == "root" else None
+        if rels is not None:
+            # Only the files the copy's own paths were written into, as when it was made
+            # (the rest can't hold them): reading every text file back took about a minute.
+            inside = rel.rstrip("/") + "/"
+            for r in rels:
+                if r.startswith(inside):
+                    path = slot[area] / r
+                    if path.is_file():
+                        self._relocate_one(path, slot)
+            return
         for folder, _dirs, files in os.walk(live):
             for name in files:
                 if os.path.splitext(name)[1].lower() in TEXT_EXT:
@@ -661,6 +696,71 @@ class RevertingSandbox(Sandbox):
         except OSError:
             return []
 
+    def _run_chain(self, steps, work: Path, home: Path, timeout: int) -> Run:
+        """A chain that starts with the backup presets' backup: with a kept backup
+        it is moved in instead (a backup changes nothing but its own folder, so
+        what the command does and what the run records are the same); otherwise
+        the backup is made, and what it holds is noted so it can be kept after."""
+        args = backup_setup(steps)
+        if args is None:
+            return super()._run_chain(steps, work, home, timeout)
+        root = work / self.template_root.name
+        target = Path(self._relocate_args([args[args.index("--target") + 1]], root)[0])
+        with self._lock:
+            spare, self._spare_backup = self._spare_backup, None
+        if spare is not None:
+            folder, held = spare
+            try:
+                target.mkdir(parents=True, exist_ok=True)
+                os.rename(str(folder), str(target / folder.name))
+            except OSError:
+                spare = None
+        if spare is not None:
+            self.backups_reused += 1
+            self._local.backup = (target / folder.name, held)
+            run = super()._run_chain(steps[1:], work, home, timeout)
+            binary, *template = json.loads(steps[0])
+            run.output = "[harness] setup: {} (a backup made the same way for an earlier preset)\n".format(
+                " ".join([binary] + template)) + run.output
+            return run
+        before = set(os.listdir(str(target))) if target.is_dir() else set()
+        binary, *template = json.loads(steps[0])
+        made = self._exec(binary, [_resolve_newest(a, root, home) for a in template], work, home, timeout)
+        self.backups_made += 1
+        log = "[harness] setup: {} (exit {})\n".format(made.line, made.exit_code)
+        if made.exit_code != 0 or made.crashed:
+            made.output = log + made.output + "\n[harness] setup step failed"
+            return made
+        new = sorted(set(os.listdir(str(target))) - before) if target.is_dir() else []
+        if len(new) == 1 and (target / new[0]).is_dir():
+            self._local.backup = (target / new[0], snapshot(target / new[0]))
+        run = super()._run_chain(steps[1:], work, home, timeout)
+        run.output = log + run.output
+        return run
+
+    def _keep_backup(self) -> None:
+        """After its run is recorded: keep the run's backup for the next preset,
+        unless the command changed anything in it (then it goes with the rest)."""
+        noted = getattr(self._local, "backup", None)
+        self._local.backup = None
+        if noted is None:
+            return
+        folder, held = noted
+        if not folder.is_dir() or snapshot(folder) != held:
+            return
+        import uuid
+
+        store = self.base / "spare-backup" / uuid.uuid4().hex
+        try:
+            store.mkdir(parents=True)
+            os.rename(str(folder), str(store / folder.name))
+        except OSError:
+            return
+        with self._lock:
+            old, self._spare_backup = self._spare_backup, (store / folder.name, held)
+        if old is not None:
+            discard(old[0].parent)
+
     def run(self, binary, args, timeout: int = 3600, fresh: bool = False) -> Run:
         """Run in a copy from the pool (put back afterwards), or with *fresh*
         in a new copy used once, so nothing an earlier command left can matter."""
@@ -672,6 +772,7 @@ class RevertingSandbox(Sandbox):
             except queue.Empty:
                 slot = self._make_slot()
         self._local.slot = slot
+        self._local.backup = None
         started = time.monotonic()
         try:
             run = super().run(binary, args, timeout)
@@ -691,6 +792,8 @@ class RevertingSandbox(Sandbox):
                 # is removed or re-read on its own.
                 new_folders = {rel for kind, rel in found if kind == "added" and (live / rel).is_dir()
                                and not (live / rel).is_symlink()}
+                if area == "root":
+                    self._keep_backup()  # recorded above; out of the copy before it's put back
                 # A removed folder (migrate moves whole wheels) comes back whole the same way.
                 template = self._template(area)
                 gone = {rel for kind, rel in found if kind == "deleted" and slot["snap"][area].get(rel, 0) is None
