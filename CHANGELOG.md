@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-29
+
+Cabinet reliability and interface cleanup release. This is a major version because obsolete developer commands, script wrappers, the legacy build option and automatic 2.x / early-3.x migrations are removed; see **Removed** below for replacements. Idle Tour recovers its keyboard and handles late key presses, wheel videos HyperSpin cannot play can be converted, intro videos can be selected directly, and blank themes keep the game list readable. Windows 7 SP1+ and Windows 10/11 downloads remain available.
+
+### Upgrade notes
+
+- **Install your chosen cabinet tools again after updating** to get the external-program environment fix and the combined Restart Button Lights helper. After moving or renaming SpinDoctor, open it once from its new location.
+- **Update existing plain themes** with `theme-fill --all --refit --apply`, then `theme-fill --all --default --refit --apply`. Custom themes are left alone.
+- **Update scripts that use removed interfaces** to the replacements listed below. A leftover Refresh Both helper from an old installation must be removed by hand, and saved metadata choices using bare IDs will be asked again.
+
 ### Added
 
 - **`check-videos` and `doctor` find wheel videos whose picture HyperSpin can't play, and `check-videos --apply` converts them.** HyperSpin plays only H.264 in an MP4, but `check-videos` looked only for the flag it shows black and for sound it can't play, so it called a wheel with four MPEG-4 Part 2 clips fine. It now lists every MP4 whose picture is another format (MPEG-4 Part 2, HEVC, AV1 …), and `--apply` re-encodes them to H.264 at a quality that looks the same; `--undo --apply` puts the originals back. `doctor` has a new Video formats check, and reads the videos once instead of twice.
@@ -2936,7 +2946,8 @@ First public release. SpinDoctor is a command-line librarian for [HyperSpin](htt
 - `fetch-media` theme / fade / sound coverage is sparse — these come from ScreenScraper only. For EmuMovies-style theme packs, drop the files into a folder and use `media-scan --apply`.
 - ScreenScraper free tier is rate-limited to 500 requests/day.
 
-[Unreleased]: https://github.com/phillram/spindoctor/compare/v4.0.0...HEAD
+[Unreleased]: https://github.com/phillram/spindoctor/compare/v5.0.0...HEAD
+[5.0.0]: https://github.com/phillram/spindoctor/compare/v4.0.0...v5.0.0
 [4.0.0]: https://github.com/phillram/spindoctor/compare/v3.12.0...v4.0.0
 [3.12.0]: https://github.com/phillram/spindoctor/compare/v3.11.0...v3.12.0
 [3.11.0]: https://github.com/phillram/spindoctor/compare/v3.10.0...v3.11.0
