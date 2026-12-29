@@ -135,6 +135,7 @@ class _RomLookup:
         self._rl_inis: dict[str, dict[str, dict[str, str]]] = {}
         self._mame_names: Optional[dict[str, str]] = None
         self._by_ext: dict[str, dict[str, Path]] = {}
+        self._modules_dir: Optional[Path] = None
 
     def system(self, system: str) -> Optional[tuple[Path, str, dict[str, dict[str, str]]]]:
         """``(settings file, Rom_Path section, parsed file)`` for *system*: folder
@@ -432,10 +433,13 @@ class _RomLookup:
 
     def modules_dir(self) -> Path:
         """RL's Modules folder: ``Modules_Path`` in ``Settings/RocketLauncher.ini``
-        (relative to the RocketLauncher folder), else ``Modules``."""
-        raw = self._rl_ini(self.settings_dir / "RocketLauncher.ini").get("settings", {}).get("modules_path", "")
-        folder = _resolve_rom_path(raw.strip().strip('"'), self.rl_dir) if raw.strip() else None
-        return folder if folder is not None else self.rl_dir / "Modules"
+        (relative to the RocketLauncher folder), else ``Modules``. Worked out
+        once per run, like the file it comes from: every game asks."""
+        if self._modules_dir is None:
+            raw = self._rl_ini(self.settings_dir / "RocketLauncher.ini").get("settings", {}).get("modules_path", "")
+            folder = _resolve_rom_path(raw.strip().strip('"'), self.rl_dir) if raw.strip() else None
+            self._modules_dir = folder if folder is not None else self.rl_dir / "Modules"
+        return self._modules_dir
 
     def emulator_problems(self, src: _RomSource, game: str) -> list[tuple[str, str]]:
         """``(problem, fix)`` pairs for what RL needs besides the ROM to launch
