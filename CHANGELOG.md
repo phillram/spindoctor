@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **`audit --detailed` and `inspect` show each game as aligned lines instead of drawn tables, and a whole-cabinet detailed audit is about six times faster.** Each game has a line with its name and wheel, one with its database details, one with its size on disk and how much media it has, then a line for the ROM and one for each media type: ✓ with the size, picture size or length, file type, date and path, or ✗ missing with where the file should go (and when only a SpinDoctor placeholder is there). Drawing two tables for each of tens of thousands of games took most of the time: on a copy of a real cabinet, `audit --all --detailed` went from about 11 minutes to under 2. Lines are no longer wrapped, so paths stay on one line and line up under each other.
+
 ## [4.0.0] - 2026-12-28
 
 Safer commands and real-cabinet fixes release. `organize`, `install-tools`, `fav add` and `fav remove` now only preview until you add `--apply`, so scripts that call them need updating. Games on Favorites, Recently Played and Most Played start with one RocketLauncher instead of two, the LEDBlinky page makes every kind of LED animation, cabinet tools keep working after you move or rename SpinDoctor, and testing against a real cabinet fixed `curate`, `add-pc-system`, `doctor`, MAME game lists and more. Backups, restores and `diff` are much faster, and long reports show up in the GUI in seconds instead of minutes. Once after updating, install your cabinet tools again and rebuild Favorites, Recently Played and Most Played.

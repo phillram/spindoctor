@@ -1475,93 +1475,62 @@ def _write_tools_audit_csv(result, path: Path) -> None:
 
 # ─── detailed file display helpers ───────────────────────────────────────────
 
-def _print_game_detail(report, *, verbose_path: bool = True) -> None:
-    """Print a rich per-game file-detail panel to the console."""
-    # ── DB info header ────────────────────────────────────────────────────────
-    db_lines: list[str] = []
-    if report.db_description:
-        db_lines.append(f"[bold]{report.db_description}[/bold]")
-    meta_parts = []
-    if report.db_year:
-        meta_parts.append(f"Year [cyan]{report.db_year}[/cyan]")
-    if report.db_manufacturer:
-        meta_parts.append(f"Publisher [cyan]{report.db_manufacturer}[/cyan]")
-    if report.db_genre:
-        meta_parts.append(f"Genre [cyan]{report.db_genre}[/cyan]")
-    if report.db_rating:
-        meta_parts.append(f"Rating [cyan]{report.db_rating}[/cyan]")
-    if meta_parts:
-        db_lines.append("  ·  ".join(meta_parts))
-    db_lines.append(
-        f"Total on-disk: [green]{report.total_size_human}[/green]  ·  "
-        f"Media present: [green]{len(report.present_media())}[/green]/"
-        f"{len(report.media)}  ·  "
-        f"Missing: [red]{len(report.missing_media())}[/red]"
-    )
+_DETAIL_TYPE_WIDTH = max(12, max(len(t) for t in MEDIA_TYPES) + 2)
 
-    header = "\n".join(db_lines) if db_lines else "(no DB entry)"
-    console.print(Panel(header, title=f"[bold cyan]{report.game_name}[/bold cyan]  "
-                                      f"[dim]{report.system_name}[/dim]",
-                        border_style="blue", padding=(0, 1)))
 
-    # ── ROM file ──────────────────────────────────────────────────────────────
-    rom = report.rom
-    rom_tbl = Table(box=box.SIMPLE, show_header=True, padding=(0, 1))
-    rom_tbl.add_column("", width=3)
-    rom_tbl.add_column("File", style="cyan")
-    rom_tbl.add_column("Size", justify="right")
-    rom_tbl.add_column("Ext", style="dim")
-    rom_tbl.add_column("Modified", style="dim")
-    rom_tbl.add_column("Path", style="dim", no_wrap=False)
+def _detail_line(out, label: str, detail, verbose_path: bool, *, missing_note: str = "") -> None:
+    """One aligned file line: label, ✓/✗, size, dimensions/length, type, date, path."""
+    from rich.text import Text
 
-    if rom and rom.exists:
-        path_str = str(rom.path) if verbose_path else rom.path.name
-        rom_tbl.add_row("[green]✓[/green]", rom.path.name, rom.size_human,
-                        rom.extension, rom.modified_str, path_str)
+    line = Text("  ")
+    line.append(label.ljust(_DETAIL_TYPE_WIDTH), "cyan")
+    if detail is not None and detail.exists:
+        line.append("✓  ", "green")
+        line.append(f"{detail.size_human:>10}  {detail.detail_str:<16} ")
+        line.append(f"{detail.extension:<6}  {detail.modified_str:<16}  ", "dim")
+        line.append(str(detail.path) if verbose_path else detail.path.name, "dim")
     else:
-        expected = str(rom.path) if rom else "—"
-        rom_tbl.add_row("[red]✗[/red]", "[dim]not found[/dim]", "—", "—", "—",
-                        f"[dim]{expected}[/dim]")
+        line.append("✗  ", "red")
+        line.append("missing".ljust(55), "red")  # the width of the size..date columns
+        expected = str(detail.path) if detail is not None else "—"
+        if detail is not None and not verbose_path:
+            expected = detail.path.name
+        line.append(expected + missing_note, "dim")
+    out.append(line)
 
-    console.print("[bold]ROM[/bold]")
-    console.print(rom_tbl)
 
-    # ── media files ───────────────────────────────────────────────────────────
-    media_tbl = Table(box=box.SIMPLE, show_header=True, padding=(0, 1))
-    media_tbl.add_column("Type", style="cyan", width=12)
-    media_tbl.add_column("", width=3)
-    media_tbl.add_column("Size", justify="right", width=10)
-    media_tbl.add_column("Dim / Length", width=16)
-    media_tbl.add_column("Ext", style="dim", width=6)
-    media_tbl.add_column("Modified", style="dim", width=17)
-    media_tbl.add_column("Path", style="dim", no_wrap=False)
+def _print_game_detail(report, *, verbose_path: bool = True) -> None:
+    """Print one game's files as aligned lines: what's there, what's missing.
 
+    Plain lines instead of drawn tables: a detailed audit prints tens of
+    thousands of games, and laying out two tables each took most of its time."""
+    from rich.text import Text
+
+    lines: list = []
+    head = Text()
+    head.append(report.game_name, "bold cyan")
+    head.append(f"  {report.system_name}", "dim")
+    lines.append(head)
+    about = [p for p in (
+        report.db_description,
+        f"Year {report.db_year}" if report.db_year else "",
+        f"Publisher {report.db_manufacturer}" if report.db_manufacturer else "",
+        f"Genre {report.db_genre}" if report.db_genre else "",
+        f"Rating {report.db_rating}" if report.db_rating else "",
+    ) if p]
+    lines.append(Text("  " + (" · ".join(about) if about else "(no database entry)")))
+    totals = Text("  On disk ")
+    totals.append(report.total_size_human, "green")
+    totals.append(f" · Media {len(report.present_media())}/{len(report.media)} · Missing ")
+    totals.append(str(len(report.missing_media())), "red" if report.missing_media() else "green")
+    lines.append(totals)
+
+    _detail_line(lines, "ROM", report.rom if report.rom else None, verbose_path)
     for mt in MEDIA_TYPES:
         detail = report.media.get(mt)
-        if detail and detail.exists:
-            path_str = str(detail.path) if verbose_path else detail.path.name
-            media_tbl.add_row(
-                mt,
-                "[green]✓[/green]",
-                detail.size_human,
-                detail.detail_str,
-                detail.extension,
-                detail.modified_str,
-                path_str,
-            )
-        else:
-            expected = str(detail.path) if detail else "—"
-            if detail and detail.placeholder:
-                expected += "  (only a SpinDoctor placeholder)"
-            media_tbl.add_row(
-                mt,
-                "[red]✗[/red]",
-                "—", "—", "—", "—",
-                f"[dim]{expected}[/dim]",
-            )
-
-    console.print("[bold]MEDIA[/bold]")
-    console.print(media_tbl)
+        note = "  (only a SpinDoctor placeholder)" if detail is not None and detail.placeholder else ""
+        _detail_line(lines, mt, detail, verbose_path, missing_note=note)
+    console.print(Text("\n").join(lines), soft_wrap=True)
 
 
 def _print_detailed_section(
