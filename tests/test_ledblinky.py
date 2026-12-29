@@ -4,7 +4,6 @@ from tests.helpers import encode_legacy_text as _encode_legacy_text
 
 from spindoctor.config import Config
 
-import re
 import textwrap
 import types
 
@@ -156,29 +155,40 @@ SKIPPED_PARTS_LISTXML = b"""<?xml version="1.0"?>
 """
 
 
+def _parse_whole(data: bytes, monkeypatch) -> dict:
+    """parse_listxml as before it picked out what it reads."""
+    with monkeypatch.context() as m:
+        m.setattr(ledblinky, "_listxml_read_parts", lambda b: b)
+        return parse_listxml(data)
+
+
 def test_parse_listxml_gives_the_same_with_the_unread_parts_skipped(monkeypatch):
     import xml.etree.ElementTree as ET
 
-    cut = ledblinky._LISTXML_UNREAD_PAIRED.sub(b"", ledblinky._LISTXML_UNREAD_EMPTY.sub(b"", SKIPPED_PARTS_LISTXML))
     # Parses as it is (no fallback to the whole file), with only what is read left.
-    tags = {el.tag for el in ET.fromstring(cut).iter()}
+    tags = {el.tag for el in ET.fromstring(ledblinky._listxml_read_parts(SKIPPED_PARTS_LISTXML)).iter()}
     assert tags == {"mame", "machine", "description", "input", "control"}
     fast = parse_listxml(SKIPPED_PARTS_LISTXML)
-    never = re.compile(rb"(?!)")
-    monkeypatch.setattr(ledblinky, "_LISTXML_UNREAD_EMPTY", never)
-    monkeypatch.setattr(ledblinky, "_LISTXML_UNREAD_PAIRED", never)
-    assert fast == parse_listxml(SKIPPED_PARTS_LISTXML)
+    assert fast == _parse_whole(SKIPPED_PARTS_LISTXML, monkeypatch)
     assert sorted(fast) == ["rom", "slot"]
     assert fast["rom"].description == "A <rom> & <slot/> game"
     assert (fast["rom"].num_players, fast["rom"].num_buttons, fast["rom"].cloneof) == (2, 3, "slot")
     assert fast["slot"].control_types == ["paddle"] and fast["slot"].num_buttons == 2
     for listxml in (OLD_GAME_LISTXML, OLD_MACHINE_LISTXML, SAMPLE_LISTXML):
         data = listxml.encode("utf-8") if isinstance(listxml, str) else listxml
-        monkeypatch.undo()
-        fast = parse_listxml(data)
-        monkeypatch.setattr(ledblinky, "_LISTXML_UNREAD_EMPTY", never)
-        monkeypatch.setattr(ledblinky, "_LISTXML_UNREAD_PAIRED", never)
-        assert fast == parse_listxml(data)
+        assert parse_listxml(data) == _parse_whole(data, monkeypatch)
+
+
+def test_parse_listxml_reads_the_whole_file_when_the_parts_dont_parse(monkeypatch):
+    # ">" may stand unescaped in an attribute: the picked-out tag is cut short,
+    # so the file is parsed as written.
+    import xml.etree.ElementTree as ET
+
+    data = SKIPPED_PARTS_LISTXML.replace(b'<machine name="slot"', b'<machine name="slot" romof="a>b"')
+    with pytest.raises(ET.ParseError):
+        ET.fromstring(ledblinky._listxml_read_parts(data))
+    assert parse_listxml(data) == _parse_whole(data, monkeypatch)
+    assert sorted(parse_listxml(data)) == ["rom", "slot"]
 
 
 def test_parse_listxml_reports_a_broken_file_as_before():

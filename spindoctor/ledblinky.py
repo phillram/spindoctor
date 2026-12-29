@@ -254,18 +254,23 @@ def listxml_cache_path(mame_executable: str) -> Path:
     return LISTXML_CACHE_DIR / f"{stem}-{digest}.xml"
 
 
-# Parts of a -listxml machine that parse_listxml never reads (ROMs, chips, DIP
-# switches, slots...): most of the file. Cut out before parsing, they cost
-# nothing to build. A "<" can't appear unescaped in text or attributes, and
-# none of these holds a description, input or control.
-_LISTXML_UNREAD = (
-    rb"rom|disk|chip|display|sound|device_ref|sample|biosset|ramoption|softwarelist|feature"
-    rb"|driver|adjuster|dipswitch|dipvalue|diplocation|configuration|confsetting|conflocation"
-    rb"|condition|port|analog|slot|slotoption|device|instance|extension|year|manufacturer"
+# What parse_listxml reads of a -listxml: each machine's start and end tags,
+# its description and its input with the controls. Picked out before parsing,
+# the rest (ROMs, chips, DIP switches, slots...: most of the file) costs
+# nothing to build. A "<" can't appear unescaped in text or attributes.
+_LISTXML_READ = re.compile(
+    rb"<(?:machine|game)\b[^>]*>|</(?:machine|game)>|<description>[^<]*</description>"
+    rb"|<input\b[^>]*/>|<input\b[^>]*>.*?</input>",
+    re.S,
 )
-_LISTXML_UNREAD_EMPTY = re.compile(rb"<(?:" + _LISTXML_UNREAD + rb")\b[^>]*/>")
-# With the empty ones gone, each one left has an end tag, and none nests in itself.
-_LISTXML_UNREAD_PAIRED = re.compile(rb"<(" + _LISTXML_UNREAD + rb")\b[^>]*>.*?</\1>", re.S)
+_XML_DECLARATION = re.compile(rb"\s*<\?xml[^>]*\?>")
+
+
+def _listxml_read_parts(xml_bytes: bytes) -> bytes:
+    """*xml_bytes* with only what parse_listxml reads, in one ``<mame>``."""
+    head = _XML_DECLARATION.match(xml_bytes)
+    return ((head.group(0) if head else b"") + b"<mame>"
+            + b"".join(_LISTXML_READ.findall(xml_bytes)) + b"</mame>")
 
 
 def parse_listxml(
@@ -284,7 +289,7 @@ def parse_listxml(
         return {}
     try:
         try:
-            root = ET.fromstring(_LISTXML_UNREAD_PAIRED.sub(b"", _LISTXML_UNREAD_EMPTY.sub(b"", xml_bytes)))
+            root = ET.fromstring(_listxml_read_parts(xml_bytes))
         except ET.ParseError:
             root = ET.fromstring(xml_bytes)  # as written, so the error is the file's own
     except ET.ParseError as exc:
