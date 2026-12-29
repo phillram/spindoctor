@@ -176,7 +176,7 @@ jobs:
             echo
             echo "The GUI download contains \`spindoctor.exe\`; the CLI contains \`spindoctor-cli.exe\`. Neither needs the other, Python, helper EXEs or a media folder."
             echo
-            echo "Both include every command and all bundled media. For scripted wheel refreshes, use \`spindoctor-cli.exe --run-tool spindoctor-fav rebuild --apply\`. After renaming or moving an EXE, reinstall refresh helpers and re-enable auto-run tasks so saved paths are updated."
+            echo "Both include every command and all bundled media. For scripted wheel refreshes, use \`spindoctor-cli.exe --run-tool spindoctor-fav rebuild --apply\`. After renaming or moving an EXE, open it once so the cabinet tools and the GUI's auto-run tasks find it. Cabinet tools installed by v3.12.0 or older need installing once more for this."
             echo
             echo "**Verify your download:**"
             echo

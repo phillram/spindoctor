@@ -321,7 +321,7 @@ def test_helper_starts_the_command_without_waiting(monkeypatch):
     monkeypatch.setattr(sys, "executable", r"C:\Apps\spindoctor.exe")
     helper = th.find("restart-button-lights")
     assert helper.name == "Restart Button Lights" and helper in th.WHEEL_HELPERS
-    assert ('start "" "C:\\Apps\\spindoctor.exe" --run-tool spindoctor toolkit restart-button-lights\r\n'
+    assert ('start "" %SPINDOCTOR_EXE% --run-tool spindoctor toolkit restart-button-lights\r\n'
             in helper.body())
 
 
@@ -342,8 +342,9 @@ def test_install_status_and_uninstall_on_a_toolkit_wheel(cabinet, monkeypatch, t
     result = _run("install-tools", "--tool", "restart-button-lights", "--add-to-system", "Toolkit", "--apply")
     assert result.exit_code == 0, result.output
     bat = cabinet["pcl"] / "Restart Button Lights.bat"
-    assert (f'start "" "{exe}" --run-tool spindoctor toolkit restart-button-lights\r\n'
-            in bat.read_bytes().decode("utf-8"))
+    body = bat.read_bytes().decode("utf-8")
+    assert f'set SPINDOCTOR_EXE="{exe}"\r\n' in body
+    assert 'start "" %SPINDOCTOR_EXE% --run-tool spindoctor toolkit restart-button-lights\r\n' in body
     assert _games(cabinet) == {"Restart Button Lights"}
     assert cabinet["module"].read_text(encoding="utf-8").count("[Restart Button Lights]") == 1
     art = cabinet["hs"] / "Media" / "Toolkit" / "Images" / "Wheel" / "Restart Button Lights.png"
