@@ -51,9 +51,19 @@ without the hidden entries; it works its way down the menu and round to the
 top, as the wheel does.  The console it stops on is the first one shown on
 the main menu.
 
-A safety net catches a tour left with nothing to wait for: HyperSpin took a
-key late, dropped it or skipped a log line, so the tour let go of its plan,
-and HyperSpin doesn't always spin by itself after a key sent by a program.
+HyperSpin sometimes takes a key late, so the item a Down brings up shows in
+the log after the tour has stopped waiting for it, or a second one follows
+when the tour pressed again.  A selection line that comes while one of the
+tour's own Downs or Ups is still unanswered, within :data:`LATE_MS` of the
+last, is such a late answer: the tour takes that item as the one on screen
+and goes on from it (:meth:`Tour.take_late_item`).  Any other move without an
+idle spin may be a pad Windows doesn't see, and the tour leaves it alone.
+After a pause it presses nothing for :data:`SETTLE_MS`, while HyperSpin
+catches up with having the front window back.
+
+A safety net catches a tour left with nothing to wait for: HyperSpin dropped
+a key or skipped a log line, so the tour let go of its plan, and HyperSpin
+doesn't always spin by itself after a key sent by a program.
 Without it the wheel would stand on that item until someone used a control.
 After ``StallMinutes`` of touring with nothing new in the log and no key from
 the tour, and once the item's video is over, it presses Down once
@@ -130,6 +140,9 @@ POLL = 0.25          # seconds between looks at HyperSpin
 KEYBOARD_SETTLE_MS = 500
 GONE_MS = 10_000     # HyperSpin gone this long: the tour quits
 SLACK_MS = 40        # Windows' last-input time may trail the tour's own press by this much
+SETTLE_MS = 5_000    # after a pause: no key until HyperSpin has been usable this long
+LATE_MS = 10_000     # a selection this long after the tour's own Down or Up can still answer it
+PASSED_MS = 3_000    # an item a late answer replaces this soon was never really shown
 MUTEX = "Local\\SpinDoctorIdleTour"
 SAMPLE = 64 * 1024   # bytes read from each end of a video to tell repeats apart
 #: Skipped unless the settings say otherwise: SpinDoctor's own lists of other
@@ -825,8 +838,20 @@ class Tour:
         #: Which way the step back on the main menu works its way through the
         #: menu: 1 down, -1 up (:meth:`plan_return`).
         self.walk_dir = 1
-        #: What the log had counted when the item on screen appeared.
+        #: What the log had counted when the item on screen appeared, its
+        #: name, when that was, and its video's key if it is new in this wheel.
         self.item = self._activity()
+        self.item_name = ""
+        self.item_shown = 0
+        self.item_key: Optional[tuple] = None
+        #: The tour's own Downs and Ups since the last idle spin or wheel
+        #: change (:meth:`late_item`): how many, when the last was, and what
+        #: the log had counted before the first.
+        self.moves = 0
+        self.move_tick = 0
+        self.move_base = self.item
+        #: When the last pause ended (:meth:`settled`).
+        self.resume_tick: Optional[int] = None
         #: Change wheels at this tick, just before the item's video ends …
         self.act_at: Optional[int] = None
         #: … or right after the next idle spin lands (no video length).
@@ -933,6 +958,7 @@ class Tour:
             return
         if self.paused:
             self.paused = False
+            self.resume_tick = self.ops.tick()
             self.still_since += self.ops.tick() - self.pause_tick   # a pause isn't time standing still
             self._resume()
         if self._activity() != self.still_activity:
@@ -944,6 +970,8 @@ class Tour:
             self.seen_landing_seq = hs.landing_seq
             return
         if hs.landing_seq != self.seen_landing_seq:   # one of HyperSpin's idle spins has just landed
+            if self.act_at_landing and not self.settled():
+                return                                # it landed during a pause: a moment later
             self.seen_landing_seq = hs.landing_seq
             if self.act_at_landing:                   # the fallback: change wheels right after this landing
                 self.act_at_landing = False
@@ -957,22 +985,72 @@ class Tour:
             self.phase_count += 1
             self.new_item()
             return
+        if self.late_item():
+            self.take_late_item()
+            return
         planned = self.act_at is not None or self.step_at is not None
         if self.act_at is not None:
             if hs.spin_seq != self.item.spin:         # the video ended sooner than its file says
                 self.act_at, self.act_at_landing = None, True
                 self.log("  the video ended early; changing wheels right after the next spin lands")
-            elif self.ops.tick() >= self.act_at:
+            elif self.ops.tick() >= self.act_at and self.settled():
                 self.act_at = None
                 self.change_wheel(after_landing=False)
         if self.step_at is not None:
             if hs.spin_seq != self.item.spin or hs.selection_seq != self.item.selection:
                 self.step_at = None                   # HyperSpin moved on by itself
-            elif self.ops.tick() >= self.step_at:
+            elif self.ops.tick() >= self.step_at and self.settled():
                 self.step_at = None
                 self.step_past()
-        if not planned and self.stalled():
+        if not planned and self.settled() and self.stalled():
             self.unstick()
+
+    def settled(self) -> bool:
+        """HyperSpin has been usable for :data:`SETTLE_MS` since the last pause.
+        Just after it gets the front window back it takes keys late."""
+        return self.resume_tick is None or self.ops.tick() - self.resume_tick >= SETTLE_MS
+
+    def late_item(self) -> bool:
+        """The selection has moved on from the tour's item, and that answers one
+        of the tour's own Downs or Ups: there were at least as many of them as
+        selection lines since, the last within :data:`LATE_MS`, and no idle
+        spin, wheel change or game came between."""
+        hs, base = self.hs, self.move_base
+        return (hs.selection_seq != self.item.selection
+                and 1 <= hs.selection_seq - base.selection <= self.moves
+                and (hs.spin_seq, hs.wheel_seq, hs.launch_seq) == (base.spin, base.wheel, base.launch)
+                and self.ops.tick() - self.move_tick <= LATE_MS)
+
+    def _note_move(self) -> None:
+        """The tour is about to press Down or Up.  Earlier ones that can no
+        longer be answered (too long ago, or an idle spin or another wheel
+        since) don't count."""
+        now, base = self._activity(), self.move_base
+        if ((now.spin, now.wheel, now.launch) != (base.spin, base.wheel, base.launch)
+                or self.ops.tick() - self.move_tick > LATE_MS):
+            self.moves, self.move_base = 0, now
+        self.moves += 1
+        self.move_tick = self.ops.tick()
+
+    def take_late_item(self) -> None:
+        """Go on from the item a late answer brought up, planned like one the
+        tour stepped to.  HyperSpin may not spin by itself after the tour's
+        key, so with the plan just dropped the wheel would stand still.
+
+        An item it replaces within :data:`PASSED_MS` was never really shown:
+        it doesn't count, nor does its video as played."""
+        hs = self.hs
+        if self.phase_start is None:                  # back on the main menu, where no Down took in time
+            self.phase_start, self.phase_count, passed = self.ops.tick(), 0, False
+        else:
+            passed = hs.selection_tick - self.item_shown < PASSED_MS
+        if passed and self.item_key is not None:
+            self._played.pop(self.item_key, None)
+        self.log(f"  HyperSpin answered a key late: {hs.selection} "
+                 + (f"takes {self.item_name}'s place" if passed else "is on screen now"))
+        if not passed:
+            self.phase_count += 1
+        self.new_item(stepped=True)
 
     def _resume(self) -> None:
         """Going on after a pause: the idle spins that landed during it count
@@ -1014,6 +1092,7 @@ class Tour:
         now = self.ops.tick()
         shown = hs.selection_tick if 0 < hs.selection_tick <= now else now
         self.item, self.act_at, self.act_at_landing, self.step_at = self._activity(), None, False, None
+        self.item_name, self.item_shown = hs.selection, shown
         on_menu = _same(hs.wheel, MAIN_MENU)
         wheel = MAIN_MENU if on_menu else hs.wheel
         missing = not self.has_video(wheel, hs.selection)
@@ -1084,6 +1163,7 @@ class Tour:
         if hs.on_main_menu and not self.allowed(hs.selection):
             self.phase_count += 1
             self.item, self.act_at_landing = self._activity(), True
+            self.item_name, self.item_shown = hs.selection, now
             what = f"main menu: console {self.phase_count} is {hs.selection} (skipped, not opened"
             missing = not self.has_video(MAIN_MENU, hs.selection)
             why = self._step_reason(MAIN_MENU, hs.selection, self.video_seconds(MAIN_MENU, hs.selection),
@@ -1116,7 +1196,7 @@ class Tour:
         """Why *item* gets a Down rather than its video to the end, for the
         log ("no video", "same video as …"), and :attr:`item_repeat` set;
         ``""`` when it plays.  Remembers a video that plays (:meth:`repeat_of`)."""
-        self.item_repeat = False
+        self.item_repeat, self.item_key = False, None
         if missing:
             return "no video"
         if not self.down_past_repeats():
@@ -1146,6 +1226,7 @@ class Tour:
         first = self._played.get(key)
         if first is None:
             self._played[key] = item
+            self.item_key = key
             return ""
         if 0 < seconds <= self._repeat_wait():
             return ""
@@ -1205,6 +1286,7 @@ class Tour:
         self._new_phase()
         self.session_start = None
         self.suspended = self.limit_reached = self.paused = False
+        self.moves = 0
         self.seen_landing_seq, self.phase_wheel_seq = self.hs.landing_seq, self.hs.wheel_seq
         self._played, self._played_wheel_seq = {}, -1
         self.still_since, self.still_activity = self.ops.tick(), self._activity()
@@ -1276,6 +1358,8 @@ class Tour:
         """Hold *vk* for ``KeyHoldMs``, if nothing stands in the way."""
         if not self.clear() or not self.keyboard_ready():
             return False
+        if vk in (self.keys.down, self.keys.up):
+            self._note_move()
         self.ops.press(vk, self.s.key_hold_ms)
         self.ops.sleep(0.03)
         self.own_input = self._input_moment()

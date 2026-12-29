@@ -921,12 +921,12 @@ def test_a_pending_down_is_dropped_when_a_control_is_used_and_kept_over_a_pause(
         _drive(tour, fake, 60)          # Combat lands at 15 s; the Down would come at 23 s
         assert fake.presses == [], i
     # A control used: nothing until a new idle spin lands.  A game started by
-    # another program, with nobody touching: the Down comes as soon as it ends.
+    # another program, with nobody touching: the Down comes 5 s after it ends.
     assert "idle-tour: paused: a game is running (RocketLauncher)" in lines
     del fake.running["RocketLauncher.exe"]
-    _drive(tour, fake, 2)
+    _drive(tour, fake, 7)
     assert [(p.vk, p.selection) for p in fake.presses] == [(DOWN, "Combat")]
-    assert 60_000 <= _at(fake) <= 61_000
+    assert 65_000 <= _at(fake) <= 66_000
     assert "idle-tour: going on in Atari 2600: 1 game so far (0 idle spins landed during the pause)" in lines
 
 
@@ -940,8 +940,8 @@ def test_no_video_seconds_under_2_waits_2_seconds(tmp_path):
 
 
 def test_anything_logged_before_the_down_stops_it(tmp_path):
-    # A pad HyperSpin reads itself moves the selection, or a call is logged:
-    # no Down for that item.
+    # A pad Windows doesn't see moves the selection (no answer to a key of the
+    # tour's own), or a call is logged: no Down for that item.
     for i, event in enumerate((
         lambda fake: fake.select("Adventure"),
         lambda fake: fake.write(_call("8")),
