@@ -1571,6 +1571,7 @@ def _print_detailed_section(
     """Print per-file detail for all games that need attention."""
     from .audit import SystemRoms
     from .fileinfo import scan_file, scan_game
+    from .placeholders import PlaceholderIndex
 
     needs_attention = [
         (result.system_name, entry)
@@ -1593,6 +1594,9 @@ def _print_detailed_section(
         reports = []
         # ROM paths are already authoritative in the audit entries below.
         no_rediscovery = SystemRoms({})
+        # One index for the whole report: each media folder's stand-in list is
+        # read once, not once per file looked for.
+        standins = PlaceholderIndex()
         for sys_name, entry in needs_attention:
             prog.update(task, description=f"[dim]{entry.rom_name[:40]}[/dim]")
             report = scan_game(
@@ -1603,6 +1607,7 @@ def _print_detailed_section(
                 db_entry=entry.db_entry,
                 config=config,
                 roms=no_rediscovery,
+                standins=standins,
             )
             if entry.rom_path is not None:
                 # Use the audited file even if a stale copy exists in the old folder.
