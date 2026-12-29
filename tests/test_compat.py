@@ -7,6 +7,7 @@ fallback paths never run and any regression in them ships silently.
 from __future__ import annotations
 
 import ast
+import sys
 import xml.etree.ElementTree as ET
 
 from spindoctor import _compat
@@ -305,3 +306,80 @@ def test_package_avoids_python39_string_methods():
             if isinstance(node, ast.Attribute) and node.attr in _PY39_METHODS:
                 found.append(f"{path.name}:{node.lineno} .{node.attr}()")
     assert found == [], "Python 3.9+ only: " + ", ".join(found)
+
+
+class _Stream:
+    def __init__(self, tty):
+        self.tty, self.text = tty, ""
+
+    def write(self, s):
+        self.text += s
+        return len(s)
+
+    def flush(self):
+        pass
+
+    def isatty(self):
+        return self.tty
+
+    def fileno(self):
+        return 1
+
+    encoding = "utf-8"
+
+
+def test_console_stream_writes_to_the_current_stdout(monkeypatch):
+    from spindoctor._compat import ConsoleStream
+
+    stream = ConsoleStream("stdout")
+    first, second = _Stream(False), _Stream(False)
+    monkeypatch.setattr(sys, "stdout", first)
+    stream.write("a")
+    monkeypatch.setattr(sys, "stdout", second)
+    stream.write("b")
+    assert (first.text, second.text) == ("a", "b")
+    assert stream.encoding == "utf-8"
+
+
+def test_console_stream_hides_its_file_number_only_off_a_console(monkeypatch):
+    from rich.console import Console
+
+    from spindoctor._compat import ConsoleStream
+
+    monkeypatch.setattr(sys, "stdout", _Stream(False))
+    assert not hasattr(ConsoleStream("stdout"), "fileno")  # a pipe: rich writes in large pieces
+    monkeypatch.setattr(sys, "stdout", _Stream(True))
+    assert ConsoleStream("stdout").fileno() == 1  # a console keeps rich's console writer
+
+    # What rich draws doesn't change: same text through the old and the new stream.
+    pipe = _Stream(False)
+    monkeypatch.setattr(sys, "stdout", pipe)
+    for file in (None, ConsoleStream("stdout")):
+        console = Console(soft_wrap=True, file=file, legacy_windows=True, width=79)
+        console.print("[bold]Title[/bold] ✓", style="cyan")
+    first, second = pipe.text[:len(pipe.text) // 2], pipe.text[len(pipe.text) // 2:]
+    assert first == second == "Title ✓\n"
+
+
+def test_console_stream_writes_past_a_rich_live_proxy(monkeypatch):
+    from spindoctor._compat import ConsoleStream
+
+    real = _Stream(False)
+
+    class Proxy(_Stream):
+        rich_proxied_file = real
+
+    monkeypatch.setattr(sys, "stdout", Proxy(False))
+    stream = ConsoleStream("stdout")
+    stream.write("x")
+    assert real.text == "x"
+    assert not hasattr(stream, "rich_proxied_file")
+
+
+def test_console_file_is_rich_default_off_windows(monkeypatch):
+    from spindoctor import _compat
+
+    monkeypatch.setattr(_compat.sys, "platform", "linux")
+    assert _compat.console_file() is None
+    monkeypatch.setattr(_compat.sys, "platform", "win32")
+    assert isinstance(_compat.console_file("stderr"), _compat.ConsoleStream)

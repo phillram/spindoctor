@@ -23,13 +23,14 @@ from rich import box
 from rich.console import Console
 from rich.table import Table
 
+from ._compat import console_file
 from . import cache as _cache
 from .cache import SKIP_SENTINEL
 
 
 CACHE_DIR = Path.home() / ".spindoctor" / "pc_titles_cache"
 
-_console = Console(soft_wrap=True)
+_console = Console(soft_wrap=True, file=console_file("stdout"))
 
 
 def load_cache(system_name: str) -> dict[str, str]:

@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from .cabinet import Cabinet, build_cabinet, write_config
-from .cli_runner import Run, Sandbox
+from .cli_runner import Run, Sandbox, discard
 
 SYSTEM = "Nintendo Entertainment System"
 BASELINE = Path(__file__).resolve().parents[1] / "gui_baseline.json"
@@ -722,9 +722,9 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
         box.cleanup()
         for cab in (template, gui_cab):
             if getattr(cab, "e_dir", None):  # E: copies on the other drive
-                shutil.rmtree(cab.e_dir.parent, ignore_errors=True)
+                discard(cab.e_dir.parent)
         if work.name.startswith("sd-baseline-"):
-            shutil.rmtree(work, ignore_errors=True)
+            discard(work)
 
 
 def environment_note() -> str:

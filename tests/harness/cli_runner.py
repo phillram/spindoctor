@@ -75,6 +75,14 @@ def _tool_modules():
     return TOOL_MODULES
 
 
+def discard(path) -> None:
+    """Delete a work folder. Not on GitHub: the runner is thrown away after
+    the job, and deleting a few hundred thousand files took minutes."""
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        return
+    shutil.rmtree(path, ignore_errors=True)
+
+
 @dataclass
 class Run:
     binary: str
@@ -150,7 +158,7 @@ class Sandbox:
         return [_relocate(str(a), self.template_root, root) for a in args]
 
     def cleanup(self):
-        shutil.rmtree(self.base, ignore_errors=True)
+        discard(self.base)
 
     def _fresh(self) -> Tuple[Path, Path]:
         work = self.base / "run{:04d}".format(next(self._numbers))

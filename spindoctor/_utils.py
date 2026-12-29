@@ -232,7 +232,9 @@ def dir_size(path: Path) -> int:
                         if entry.is_dir(follow_symlinks=False):
                             pending.append(entry.path)
                         else:
-                            info = Path(entry.path).stat()
+                            # The listing already holds the size (Windows reads it
+                            # without opening the file); a link is followed.
+                            info = Path(entry.path).stat() if entry.is_symlink() else entry.stat()
                             if stat.S_ISREG(info.st_mode):
                                 total += info.st_size
                     except OSError:
@@ -240,6 +242,109 @@ def dir_size(path: Path) -> int:
         except OSError:
             pass
     return total
+
+
+# Files copied at once by copy_tree. A library is mostly small files, where
+# opening and closing each one costs more than its bytes.
+COPY_WORKERS = 8
+_COPY_BATCH = 256
+
+
+def _copy_batch(pairs) -> list:
+    errors = []
+    for src, dest in pairs:
+        try:
+            shutil.copy2(src, dest)
+        except OSError as why:
+            errors.append((src, dest, str(why)))
+    return errors
+
+
+def copy_tree(src, dest, *, ignore=None, dirs_exist_ok: bool = False, symlinks: bool = False,
+              workers: Optional[int] = None) -> str:
+    """``shutil.copytree(src, dest)``, copying several files at once.
+
+    Same result: folders are made as it goes, files are copied with
+    ``copy2``, folders get their dates last, links are followed (or, with
+    *symlinks*, copied as links), and every failure is collected into one
+    ``shutil.Error`` at the end. Interrupted,
+    it stops handing out files and waits for the ones being copied."""
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+
+    src, dest = os.fspath(src), os.fspath(dest)
+    errors: list = []
+    folders: list = []
+    workers = max(1, workers or COPY_WORKERS)
+    pool = ThreadPoolExecutor(max_workers=workers)
+    pending: list = []
+    batch: list = []
+
+    def drain(limit: int) -> None:
+        while len(pending) > limit:
+            while True:
+                try:
+                    # In short waits: Windows can't interrupt an endless one with Ctrl+C.
+                    errors.extend(pending[0].result(timeout=0.5))
+                    break
+                except FutureTimeout:
+                    continue
+            pending.pop(0)
+
+    try:
+        stack = [(src, dest)]
+        while stack:
+            here, there = stack.pop()
+            try:
+                with os.scandir(here) as it:
+                    entries = list(it)
+                skip = set(ignore(here, [e.name for e in entries])) if ignore else set()
+                os.makedirs(there, exist_ok=dirs_exist_ok)
+            except OSError as why:
+                if here == src:
+                    raise  # as copytree: the top folder itself
+                errors.append((here, there, str(why)))
+                continue
+            folders.append((here, there))
+            for entry in entries:
+                if entry.name in skip:
+                    continue
+                target = os.path.join(there, entry.name)
+                try:
+                    if symlinks and entry.is_symlink():
+                        os.symlink(os.readlink(entry.path), target, target_is_directory=entry.is_dir())
+                        shutil.copystat(entry.path, target, follow_symlinks=False)
+                        continue
+                    is_dir = entry.is_dir()
+                except OSError as why:
+                    errors.append((entry.path, target, str(why)))
+                    continue
+                if is_dir:
+                    stack.append((entry.path, target))
+                    continue
+                batch.append((entry.path, target))
+                if len(batch) >= _COPY_BATCH:
+                    pending.append(pool.submit(_copy_batch, batch))
+                    batch = []
+                    drain(4 * workers)
+        if batch:
+            pending.append(pool.submit(_copy_batch, batch))
+        drain(0)
+    except BaseException:
+        for future in pending:
+            future.cancel()
+        raise
+    finally:
+        pool.shutdown(wait=True)
+    for here, there in reversed(folders):
+        try:
+            shutil.copystat(here, there)
+        except OSError as why:
+            # Windows can refuse a folder's times; copytree lets that pass too.
+            if getattr(why, "winerror", None) is None:
+                errors.append((here, there, str(why)))
+    if errors:
+        raise shutil.Error(errors)
+    return dest
 
 
 def unique_path(path: Path) -> Path:

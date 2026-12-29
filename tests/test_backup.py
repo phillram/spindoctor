@@ -367,10 +367,12 @@ def test_restore_reuses_snapshot_resolver(isolated_config, tmp_path, monkeypatch
 
 def test_settings_backup_excludes_runtime_lock(isolated_config, tmp_path):
     _write_bytes(backup.CONFIG_DIR / "gui.lock", b"locked")
+    _write_bytes(backup.CONFIG_DIR / "spindoctor-path.txt", b"C:/Now/spindoctor.exe")
     _write_bytes(backup.CONFIG_DIR / "config.json", b"{}")
     cfg = config.Config()
     root = backup.apply_backup(backup.plan_backup(cfg, tmp_path / "backups", ["settings"]), cfg)
     assert not (root / "Settings" / "gui.lock").exists()
+    assert not (root / "Settings" / "spindoctor-path.txt").exists()
     assert (root / "Settings" / "config.json").exists()
 
 
@@ -379,6 +381,8 @@ def test_settings_restore_does_not_delete_live_lock(isolated_config, tmp_path, m
     _write_bytes(source / "config.json", b'{"new":true}')
     _write_bytes(source / "gui.lock", b"obsolete lock")
     live_lock = _write_bytes(backup.CONFIG_DIR / "gui.lock", b"active lock")
+    _write_bytes(source / "spindoctor-path.txt", b"C:/Old/spindoctor.exe")
+    live_path = _write_bytes(backup.CONFIG_DIR / "spindoctor-path.txt", b"C:/Now/spindoctor.exe")
     _write_bytes(backup.CONFIG_DIR / "config.json", b"{}")
     real_rmtree = shutil.rmtree
 
@@ -392,6 +396,7 @@ def test_settings_restore_does_not_delete_live_lock(isolated_config, tmp_path, m
     ])
     assert backup.apply_restore(plan, overwrite=True) == 1
     assert live_lock.read_bytes() == b"active lock"
+    assert live_path.read_bytes() == b"C:/Now/spindoctor.exe"
     assert json.loads((backup.CONFIG_DIR / "config.json").read_text()) == {"new": True}
 
 
@@ -421,6 +426,7 @@ def test_old_backup_settings_locks_are_never_restored(isolated_config, tmp_path)
     saved = tmp_path / "backup"
     _write_bytes(saved / "config.json", b"{}")
     _write_bytes(saved / "gui.lock")
+    _write_bytes(saved / "spindoctor-path.txt")
     live = tmp_path / "live"
     plan = backup.RestorePlan(str(saved), [
         backup.RestoreItem("settings", str(saved), str(live)),
@@ -428,6 +434,7 @@ def test_old_backup_settings_locks_are_never_restored(isolated_config, tmp_path)
     assert backup.apply_restore(plan) == 1
     assert (live / "config.json").exists()
     assert not (live / "gui.lock").exists()
+    assert not (live / "spindoctor-path.txt").exists()
 
 
 def test_latest_backup_uses_numeric_collision_counter(tmp_path):
@@ -472,7 +479,7 @@ def test_failed_restore_puts_the_current_folder_back(isolated_config, tmp_path, 
     def broken_copy(_src, dest, **_kwargs):
         _write_bytes(Path(dest) / "Settings.ini", b"half")
         raise OSError("the backup drive was unplugged")
-    monkeypatch.setattr(shutil, "copytree", broken_copy)
+    monkeypatch.setattr(backup, "copy_tree", broken_copy)
 
     with pytest.raises(OSError, match="unplugged"):
         backup.apply_restore(plan, overwrite=True)

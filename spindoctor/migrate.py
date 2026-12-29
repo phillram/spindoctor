@@ -30,7 +30,7 @@ from typing import Iterable, Optional
 
 from ._utils import format_bytes, free_bytes  # noqa: F401 — re-export
 from .config import CONFIG_DIR, Config, load_config, save_config
-from ._utils import dir_size as _dir_size
+from ._utils import copy_tree, dir_size as _dir_size
 from ._utils import hash_stream, is_within, move_no_replace, numbered_path_key, unique_path
 from ._undo import begin_step, checkpoint, complete_step, finish_undo, undo_entries
 
@@ -466,7 +466,7 @@ def apply_migration(
             begin_step(manifest_path, data, "moves", entry)
             if keep_source:
                 if src.is_dir():
-                    shutil.copytree(str(src), str(dest))
+                    copy_tree(src, dest)
                 else:
                     shutil.copy2(str(src), str(dest))
                 if verify:
