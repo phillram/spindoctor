@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **`doctor` and the LEDBlinky commands are faster on a big cabinet.** MAME's game lists are read about four times faster, as the parts SpinDoctor never uses (ROMs, chips, DIP switches) are skipped, and `doctor` reads each wheel's games once instead of once per check. On a copy of a real cabinet, `doctor` went from 104 to 72 seconds and `ledblinky generate` and `ledblinky audit` from about 40 to under 20, with the same results.
+
 ## [4.0.0] - 2026-12-28
 
 Safer commands and real-cabinet fixes release. `organize`, `install-tools`, `fav add` and `fav remove` now only preview until you add `--apply`, so scripts that call them need updating. Games on Favorites, Recently Played and Most Played start with one RocketLauncher instead of two, the LEDBlinky page makes every kind of LED animation, cabinet tools keep working after you move or rename SpinDoctor, and testing against a real cabinet fixed `curate`, `add-pc-system`, `doctor`, MAME game lists and more. Backups, restores and `diff` are much faster, and long reports show up in the GUI in seconds instead of minutes. Once after updating, install your cabinet tools again and rebuild Favorites, Recently Played and Most Played.
