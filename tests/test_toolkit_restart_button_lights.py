@@ -372,6 +372,57 @@ def test_install_status_and_uninstall_on_a_toolkit_wheel(cabinet, monkeypatch, t
     assert not art.exists()
 
 
+def _add_old_reset_helper(cabinet):
+    """Reset Button Lights as SpinDoctor 4.0 installed it, beside a wheel's own entry."""
+    import shutil
+    from pathlib import Path
+
+    from spindoctor.database import GameEntry, HyperspinDatabase
+
+    db = HyperspinDatabase("Toolkit", cabinet["db"])
+    db.load()
+    for name in ("Reset Button Lights", "reset_button_lights"):
+        db.upsert_game(GameEntry(name=name, description="Reset Button Lights", enabled="Yes"))
+    db.save()
+    cabinet["pcl"].mkdir(parents=True, exist_ok=True)
+    bat = cabinet["pcl"] / "Reset Button Lights.bat"
+    bat.write_bytes(b"@echo off\r\n")
+    bat.with_suffix(".ini").write_bytes(b"\r\n")
+    cabinet["module"].parent.mkdir(parents=True, exist_ok=True)
+    cabinet["module"].write_bytes(b"[reset_button_lights]\r\nApplication=own.exe\r\n"
+                                  b"[Reset Button Lights]\r\nApplication=x.bat\r\n")
+    art = cabinet["hs"] / "Media" / "Toolkit" / "Images" / "Wheel" / "Reset Button Lights.png"
+    art.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(Path(th.__file__).parent / "assets" / "toolkit_reset-button-lights.png", art)
+    return bat, art
+
+
+def _install(tool, command="install-tools"):
+    result = _run(command, "--tool", tool, "--add-to-system", "Toolkit", "--apply")
+    assert result.exit_code == 0, result.output
+
+
+def test_installing_it_replaces_reset_button_lights_only(cabinet):  # noqa: F811 (the fixture)
+    bat, art = _add_old_reset_helper(cabinet)
+    # Another helper leaves the old one working.
+    _install("refresh-all")
+    assert "Reset Button Lights" in _games(cabinet) and bat.exists() and art.exists()
+    assert b"[Reset Button Lights]" in cabinet["module"].read_bytes()
+    # The old name installs the new helper; the wheel's own entry stays.
+    _install("reset-button-lights")
+    assert _games(cabinet) == {"Refresh All", "Restart Button Lights", "reset_button_lights"}
+    assert not bat.exists() and not bat.with_suffix(".ini").exists() and not art.exists()
+    module = cabinet["module"].read_bytes()
+    assert b"[Reset Button Lights]" not in module and b"[reset_button_lights]\r\nApplication=own.exe" in module
+
+
+def test_uninstalling_it_takes_an_old_reset_button_lights_too(cabinet):  # noqa: F811 (the fixture)
+    bat, art = _add_old_reset_helper(cabinet)
+    _install("restart-button-lights", "uninstall-tools")
+    assert _games(cabinet) == {"reset_button_lights"}
+    assert not bat.exists() and not art.exists()
+
+
 def test_the_gui_checklist_and_install_list_offer_it():
     # The GUI's checklist is HELPERS (tests/test_install_tools_pick.py checks that);
     # a wheel helper, not one the Startup Script starts.

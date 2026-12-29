@@ -5778,7 +5778,6 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
       • shut-down-cabinet       → spindoctor toolkit shutdown
       • restart-cabinet         → spindoctor toolkit restart
       • exit-to-windows         → spindoctor toolkit exit-to-windows
-      • reset-button-lights     → spindoctor toolkit reset-button-lights
       • restart-button-lights   → spindoctor toolkit restart-button-lights
       • set-windows-resolution  → spindoctor toolkit set-resolution
       • idle-tour               → spindoctor toolkit idle-tour (starts with HyperSpin)
@@ -5902,7 +5901,7 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
         console.print(
             f"Would write {len(bats)} helper(s) to [cyan]{out}[/cyan]: " + ", ".join(bats)
         )
-        for _stale_stem in th.LEGACY_NAMES:
+        for _stale_stem in th.replaced_by(h.name for h in picked):
             for _suffix in (".bat", ".ini"):
                 if (out / f"{_stale_stem}{_suffix}").is_file():
                     console.print(f"[yellow]would remove[/yellow] stale {_stale_stem}{_suffix}")
@@ -5928,7 +5927,7 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
     # without this cleanup the old bat stays on disk and appears as a
     # confusing duplicate in the HyperSpin Tools menu.  Current helpers that
     # weren't picked this time are left alone.
-    for _stale_stem in th.LEGACY_NAMES:
+    for _stale_stem in th.replaced_by(h.name for h in picked):
         for _suffix in (".bat", ".ini"):
             _stale_path = out / f"{_stale_stem}{_suffix}"
             if _stale_path.is_file():
@@ -5995,7 +5994,7 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
     # "Refresh Both" was renamed to "Refresh All" in v2.4.27; purge the old
     # entry so it doesn't remain visible in the HyperSpin wheel.
     removed_db: list[str] = []
-    for _stale_stem in th.LEGACY_NAMES:
+    for _stale_stem in th.replaced_by(h.name for h in picked):
         if _stale_stem in db.games():
             db.remove_game(_stale_stem)
             removed_db.append(_stale_stem)
@@ -6012,7 +6011,10 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
 
     # Wheel art for the entries, from SpinDoctor's bundled logos; art that's
     # already there (the wheel's own) is kept.
-    from .rocketlauncher import install_toolkit_wheel_art
+    from .rocketlauncher import install_toolkit_wheel_art, remove_toolkit_wheel_art
+    for h in th.merged_into(h.name for h in picked):
+        if h.name in removed_db:
+            remove_toolkit_wheel_art(Path(config.hyperspin_dir), add_to_system, h, apply=True)
     art = [install_toolkit_wheel_art(Path(config.hyperspin_dir), add_to_system, h) for h in picked]
     new_art = [p for p, status in art if status == "installed"]
     kept_art = [p for p, status in art if status == "skipped"]
@@ -6140,7 +6142,8 @@ def uninstall_tools(tools, add_to_system, apply_changes):
     picked = _picked_helpers(tools, required=False)
     # Stems to remove, in a stable order: the picked helpers, or every name
     # install-tools has ever written.
-    stems = ([h.name for h in picked] if picked
+    stems = ([h.name for h in picked]
+             + [h.name for h in th.merged_into(h.name for h in picked)] if picked
              else [h.name for h in th.HELPERS] + list(th.LEGACY_NAMES))
     config = _cfg()
     verb = "removed" if apply_changes else "would remove"
@@ -6254,7 +6257,8 @@ def uninstall_tools(tools, add_to_system, apply_changes):
                 from .rocketlauncher import remove_toolkit_wheel_art
                 art = [remove_toolkit_wheel_art(Path(config.hyperspin_dir), add_to_system, h,
                                                 apply=apply_changes)
-                       for h in (th.find(s) for s in present_entries) if h is not None]
+                       for h in (*th.HELPERS, *th.merged_into(th.MERGED.values()))
+                       if h.name in present_entries]
                 art = [p for p in art if p is not None]
                 if art:
                     console.print(

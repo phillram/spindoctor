@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **Restart Button Lights replaces Reset Button Lights.** The two cabinet tools overlapped: Restart already reset the LED boards' flash speeds, as Reset did, and also restarted LEDBlinky. There is now one, for buttons that keep blinking and for buttons frozen on one color. Installing it removes SpinDoctor's Reset Button Lights from the same wheel or folder; one you leave installed keeps working, and `--tool reset-button-lights` now means `restart-button-lights`. The `toolkit reset-button-lights` command stays, for a reset without restarting LEDBlinky.
+
 ## [4.0.0] - 2026-12-28
 
 Safer commands and real-cabinet fixes release. `organize`, `install-tools`, `fav add` and `fav remove` now only preview until you add `--apply`, so scripts that call them need updating. Games on Favorites, Recently Played and Most Played start with one RocketLauncher instead of two, the LEDBlinky page makes every kind of LED animation, cabinet tools keep working after you move or rename SpinDoctor, and testing against a real cabinet fixed `curate`, `add-pc-system`, `doctor`, MAME game lists and more. Backups, restores and `diff` are much faster, and long reports show up in the GUI in seconds instead of minutes. Once after updating, install your cabinet tools again and rebuild Favorites, Recently Played and Most Played.
