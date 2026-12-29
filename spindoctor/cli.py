@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Optional
 # Switch Windows stdio to UTF-8 before Rich's Console is constructed below —
 # otherwise the cp1252 default codepage can't encode the tree glyphs (✓ ⚠ ✗)
 # that `doctor` and other commands print, and the frozen exe crashes mid-render.
-from ._compat import enable_windows_utf8_console  # noqa: E402
+from ._compat import console_file, enable_windows_utf8_console  # noqa: E402
 
 enable_windows_utf8_console()
 
@@ -38,8 +38,8 @@ from .wheel_start import MODES as WHEEL_START_MODES
 if TYPE_CHECKING:
     from .audit import SystemAuditResult
 
-console = Console(soft_wrap=True)
-err_console = Console(stderr=True, soft_wrap=True)
+console = Console(soft_wrap=True, file=console_file("stdout"))
+err_console = Console(stderr=True, soft_wrap=True, file=console_file("stderr"))
 
 
 def _make_progress(*, bar=True, count=False, elapsed=False, bold=False, **kwargs):

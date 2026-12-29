@@ -8,6 +8,7 @@ from rich import box
 from rich.console import Console
 from rich.table import Table
 
+from ._compat import console_file
 from . import cache as _cache
 from .cache import SKIP_SENTINEL
 from .scraper import _fmt_duration
@@ -18,8 +19,8 @@ if TYPE_CHECKING:
 CACHE_DIR = Path.home() / ".spindoctor" / "match_cache"
 MEDIA_CACHE_DIR = Path.home() / ".spindoctor" / "media_pick_cache"
 
-_console = Console(soft_wrap=True)
-_err = Console(stderr=True, soft_wrap=True)
+_console = Console(soft_wrap=True, file=console_file("stdout"))
+_err = Console(stderr=True, soft_wrap=True, file=console_file("stderr"))
 
 
 # ─── cache helpers ────────────────────────────────────────────────────────────
