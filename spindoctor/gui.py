@@ -3331,7 +3331,8 @@ class _SpinDoctorGUI:
                     offset = start if start < 0 else max(0, start + size - viewport)
                     if offset:
                         move(max(0, view()[0] + offset / total))
-                return
+                # Go on up: a list that scrolls by itself can be out of
+                # view on a page that scrolls too.
             child = canvas
 
     def _make_scrollable_frame(self, parent, *, horizontal=True, style="TFrame"):
@@ -14987,18 +14988,23 @@ class _SpinDoctorGUI:
                    (("stall_minutes", "minutes (0 = off)"),))
 
         self.ttk.Label(lf, text="Never open these consoles:").pack(anchor="w", padx=6, pady=(4, 0))
-        skip_frame = self.ttk.Frame(lf)
+        skip_frame, skip_rows, skip_canvas = self._make_scrollable_frame(lf, horizontal=False)
         skip_frame.pack(fill="x", padx=6, pady=(2, 2))
-        skip_frame.columnconfigure(0, weight=1)
-        self._idle_tour_skip_lb = self.tk.Listbox(
-            skip_frame, selectmode=self.tk.MULTIPLE, height=6, exportselection=False,
-        )
-        skip_vsb = self._vertical_scrollbar(skip_frame, self._idle_tour_skip_lb)
-        self._idle_tour_skip_lb.grid(row=0, column=0, sticky="ew")
-        skip_vsb.grid(row=0, column=1, sticky="ns")
+        self._idle_tour_skip_rows = skip_rows
+        # Name -> its checkbox's variable, in the order shown.
+        self._idle_tour_skip_vars: dict = {}
+
+        def fit_skip_list(_event=None):
+            # Eight rows at the current text size, fewer if the menu is shorter.
+            rows = len(self._idle_tour_skip_vars)
+            if rows:
+                canvas_height = skip_rows.winfo_reqheight() * min(rows, 8) // rows
+                skip_canvas.configure(height=canvas_height)
+
+        skip_rows.bind("<Configure>", fit_skip_list, add="+")
         self._help_text(
             lf,
-            text="The list is HyperSpin's main menu; names on the skip list that aren't on it stay at the end. Wheels with no database are never opened either.",
+            text="Check a console to keep the tour out of it. The list is HyperSpin's main menu; names on the skip list that aren't on it stay at the end. Wheels with no database are never opened either.",
         ).pack(fill="x", padx=6, pady=(0, 2))
 
         btns = self.ttk.Frame(lf)
@@ -15050,12 +15056,18 @@ class _SpinDoctorGUI:
             if name.casefold() not in known:
                 known.add(name.casefold())
                 names.append(name)
-        lb = self._idle_tour_skip_lb
-        lb.delete(0, "end")
-        for i, name in enumerate(names):
-            lb.insert("end", name)
-            if settings.skips(name):
-                lb.selection_set(i)
+        if names != list(self._idle_tour_skip_vars):
+            for row in self._idle_tour_skip_rows.winfo_children():
+                row.destroy()
+            self._idle_tour_skip_vars.clear()
+            for name in names:
+                var = self.tk.BooleanVar(master=self.root, value=False)
+                self._idle_tour_skip_vars[name] = var
+                self.ttk.Checkbutton(
+                    self._idle_tour_skip_rows, text=name, variable=var,
+                ).pack(anchor="w", padx=4)
+        for name, var in self._idle_tour_skip_vars.items():
+            var.set(settings.skips(name))
 
         if exists:
             text = f"File: {path}"
@@ -15104,8 +15116,7 @@ class _SpinDoctorGUI:
             )
             return
         args += ["--repeat-seconds", raw]
-        lb = self._idle_tour_skip_lb
-        args += ["--skip", "|".join(lb.get(i) for i in lb.curselection())]
+        args += ["--skip", "|".join(name for name, var in self._idle_tour_skip_vars.items() if var.get())]
         self._run_cli(
             "spindoctor", args,
             on_complete=lambda _rc: self._load_idle_tour_settings(announce=False),
