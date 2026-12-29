@@ -134,8 +134,7 @@ with `HideConsole=true` and no `AppWaitExe` it stops with an error instead.
 | `refresh-all` | All three rebuilds |
 | `shut-down-cabinet`, `restart-cabinet` | Cancelable countdown, close frontend, shut down/restart Windows |
 | `exit-to-windows` | Close frontend and restore desktop/taskbar |
-| `reset-button-lights` | Clear PAC-LED64 onboard flash speeds |
-| `restart-button-lights` | End and restart LEDBlinky, for buttons frozen on one color after a USB drop-out |
+| `restart-button-lights` | Clear PAC-LED64 onboard flash speeds and restart LEDBlinky, for buttons that keep blinking or are frozen on one color. Replaces the old `reset-button-lights` helper |
 | `set-windows-resolution` | Restore primary display to HyperSpin's configured resolution |
 | `idle-tour` | Start alongside HyperSpin, not from a wheel/menu |
 | `hyperspin-watchdog` | Start alongside HyperSpin; restart it before its memory runs out ([details](hyperspin-watchdog.md)) |

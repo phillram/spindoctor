@@ -652,6 +652,7 @@ def test_gui_settings_form_loads_and_saves_the_idle_tour_settings(cabinet, monke
         assert app._idle_tour_repeat_secs_var.get() == ""                 # unset: as with no video
         assert (app._idle_tour_vars["return_spin_min"].get(), app._idle_tour_vars["return_spin_max"].get()) == (
             "2", "4")
+        assert app._idle_tour_vars["stall_minutes"].get() == "6"
         lb = app._idle_tour_skip_lb
         assert list(lb.get(0, "end")) == ["MAME", "Toolkit", "Atari 2600", "Favorites"]
         assert [lb.get(i) for i in lb.curselection()] == ["Toolkit", "Favorites"]
@@ -676,8 +677,8 @@ def test_gui_settings_form_loads_and_saves_the_idle_tour_settings(cabinet, monke
                         "--games-per-console", "10", "--console-minutes", "5",
                         "--consoles-on-main-menu", "1", "--main-menu-minutes", "2.5",
                         "--tour-max-minutes", "45", "--no-video-seconds", "0",
-                        "--return-spin-min", "2", "--return-spin-max", "0", "--play-repeat-videos",
-                        "--repeat-seconds", "3", "--skip", "Atari 2600"]]
+                        "--return-spin-min", "2", "--return-spin-max", "0", "--stall-minutes", "6",
+                        "--play-repeat-videos", "--repeat-seconds", "3", "--skip", "Atari 2600"]]
         # What it runs writes what the form shows; Load reads it back.
         assert _run(*ran[0]).exit_code == 0
         app._load_idle_tour_settings()
@@ -704,6 +705,7 @@ def test_gui_settings_form_loads_and_saves_the_idle_tour_settings(cabinet, monke
                                   ("no_video_seconds", "4000", "Seconds on an item with no video"),
                                   ("return_spin_min", "1.5", "Fewest places stepped back"),
                                   ("return_spin_max", "100", "Most places stepped back"),
+                                  ("stall_minutes", "-1", "Minutes with nothing moving"),
                                   ("repeat_seconds", "abc", "Seconds on a repeated video"),
                                   ("repeat_seconds", "-1", "Seconds on a repeated video")):
             app._load_idle_tour_settings()

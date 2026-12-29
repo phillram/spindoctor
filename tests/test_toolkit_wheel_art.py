@@ -39,7 +39,8 @@ def test_every_helper_has_a_400x156_transparent_logo(helper):
 
 def test_no_logo_without_a_helper():
     # Helpers that start with HyperSpin are never wheel entries, so have none.
-    keys = {h.key for h in th.WHEEL_HELPERS}
+    # A merged helper's logo stays, to recognize (and remove) the copy on a wheel.
+    keys = {h.key for h in (*th.WHEEL_HELPERS, *th.merged_into(th.MERGED.values()))}
     strays = [p.name for p in ASSETS.glob("toolkit_*.png") if p.stem[len("toolkit_"):] not in keys]
     assert strays == []
 

@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from .cabinet import Cabinet, build_cabinet, write_config
-from .cli_runner import Run, Sandbox, discard
+from .cli_runner import CHAIN, Run, Sandbox, discard
 
 SYSTEM = "Nintendo Entertainment System"
 BASELINE = Path(__file__).resolve().parents[1] / "gui_baseline.json"
@@ -336,14 +336,32 @@ def part_key(key: str) -> str:
 Plan = Optional[Dict[str, int]]
 
 
+def shares_backup(key: str) -> bool:
+    """A preset that starts by making a backup (``_BACKUP``): these run one after
+    another in one part, so all but the first can take a backup already made."""
+    setup = _setup_for(key)
+    return bool(setup) and setup[0] == [_BACKUP[0]]
+
+
 def plan_parts(seconds: Dict[str, float], n: int) -> Dict[str, int]:
     """Which of *n* parts each timed button or preset goes in, so the parts
-    take about as long: the slowest first, each to the part with the least so far."""
+    take about as long: the slowest first, each to the part with the least so far.
+
+    The presets that start with a backup (:func:`shares_backup`) stay together,
+    counted as one backup plus each one's own time."""
+    group = sorted(k for k in seconds if shares_backup(k))
+    items = {k: v for k, v in seconds.items() if k not in group}
+    if len(group) > 1:
+        backup = min(seconds.get("backup create --target <PATH> --apply", 0.0), min(seconds[k] for k in group))
+        items[" ".join(group)] = sum(seconds[k] for k in group) - backup * (len(group) - 1)
+    elif group:
+        items[group[0]] = seconds[group[0]]
     load = [0.0] * n
     plan = {}
-    for key, cost in sorted(seconds.items(), key=lambda kv: (-kv[1], kv[0])):
+    for key, cost in sorted(items.items(), key=lambda kv: (-kv[1], kv[0])):
         i = min(range(n), key=lambda j: (load[j], j))
-        plan[key] = i
+        for member in (group if len(group) > 1 and key == " ".join(group) else [key]):
+            plan[member] = i
         load[i] += cost
     return plan
 
@@ -650,8 +668,28 @@ def collect(work: Optional[Path] = None, presets: bool = True, progress=None, re
             cost[i] = max(cost[i], known.get(text, 0.0))
         order = sorted(range(len(to_run)), key=lambda i: -cost[i])
         started = time.monotonic()
-        ran = box.run_many([(to_run[i][0], list(to_run[i][1])) for i in order])
+        # The presets that start with a backup go one after another on a worker of
+        # their own, so each after the first takes the backup the one before made.
+        from .real_cabinet import backup_setup
+
+        shared = [i for i in order if real and to_run[i][0] == CHAIN and backup_setup(to_run[i][1])]
+        if len(shared) > 1:
+            from concurrent.futures import ThreadPoolExecutor
+
+            rest = [i for i in order if i not in set(shared)]
+            with ThreadPoolExecutor(max_workers=1) as one:
+                in_turn = one.submit(box.run_many, [(to_run[i][0], list(to_run[i][1])) for i in shared], workers=1)
+                ran_rest = box.run_many([(to_run[i][0], list(to_run[i][1])) for i in rest],
+                                        workers=max(1, box.workers - 1)) if rest else []
+                by_index = dict(zip(shared, in_turn.result()))
+            by_index.update(zip(rest, ran_rest))
+            ran = [by_index[i] for i in order]
+        else:
+            ran = box.run_many([(to_run[i][0], list(to_run[i][1])) for i in order])
         phases["run the commands"] = time.monotonic() - started
+        if getattr(box, "backups_made", 0) or getattr(box, "backups_reused", 0):
+            sys.stderr.write("[harness] backups for the backup presets: {} made, {} reused\n".format(
+                box.backups_made, box.backups_reused))
         if getattr(box, "slot_seconds", None):
             phases["of which copying the cabinet per worker"] = sum(box.slot_seconds) / max(1, box.workers)
         runs: List[Run] = [None] * len(to_run)  # type: ignore[list-item]

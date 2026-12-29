@@ -55,6 +55,7 @@ Section `[IdleTour]` in the helper's settings INI, read at tour startup:
 | `RepeatSeconds` | Empty | Seconds on a repeated video before its Down; empty = `NoVideoSeconds`, `0` plays repeats, otherwise at least 2 |
 | `ReturnSpinMin` / `ReturnSpinMax` | `2` / `4` | Back on the main menu, step this many places off the console just left; `ReturnSpinMax=0` disables |
 | `ReturnSpinMs` | `5000` | Every step of that must fit in this many ms from the main menu's return |
+| `StallMinutes` | `6` | Safety net: press Down once after this many minutes with nothing moving; `0` disables |
 | `KeyHoldMs` | `80` | Hold each synthetic key |
 | `QuietMs` | `1500` | Quiet-log wait after idle-spin landing |
 | `EndMarginMs` | `1500` | Change just before the video's end |
@@ -96,6 +97,16 @@ A pause with nobody touching a control (a game run by another program, lost
 focus, a popup, a `PauseWhile` program) keeps the wheel's count and its played
 videos. Idle spins that land during the pause count, and an item's wait runs
 from when it landed. Real input still starts the count again.
+
+A safety net keeps the tour from standing still on one item. HyperSpin doesn't
+always spin by itself after a key sent by a program, so a key it took late or
+dropped could leave the wheel there until someone used a control. When nothing
+has been logged and the tour has pressed nothing for `StallMinutes`, and the
+video on screen is over, it presses Down once and carries on from there ("nothing
+has moved in ..." in the log). Pauses don't count, and it never comes sooner than
+a minute after HyperSpin's own idle `Time`. It stays off after a real control was
+used, once the tour limit is reached, and with native joystick input enabled.
+A settings file from before this key uses the default.
 
 It sends no input during games, spins, popups, lost focus or detected real input.
 Exit is sent only inside a console, and Up only on the main menu. With native
