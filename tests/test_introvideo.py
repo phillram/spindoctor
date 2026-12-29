@@ -220,6 +220,32 @@ def test_swap_video_only_considers_enabled_videos(layout):
     assert result.pool_size == 1
 
 
+@pytest.mark.parametrize("name, data", [("Capcom Intro.mp4", CAPCOM), ("ff16 victory theme.MP4", FF16)])
+def test_swap_video_copies_the_named_video(layout, name, data):
+    cfg, _pool_dir, target = layout
+    for seed in range(5):
+        result = swap_video(cfg, name, apply=True, rng=random.Random(seed))
+        assert result.picked.lower() == name.lower()
+        assert target.read_bytes() == data
+
+
+@pytest.mark.parametrize("name, message", [
+    ("Capcom Intro.mp4", "is disabled"),
+    ("Gone.mp4", "is not a video in"),
+    ("Renamed.mp4", "can't play Renamed.mp4"),
+    ("../Outside.mp4", "is not a video in"),
+])
+def test_swap_video_named_video_it_cant_use_leaves_the_target(layout, name, message):
+    cfg, pool_dir, target = layout
+    remove_videos(cfg, ["Capcom Intro.mp4"], apply=True)
+    (pool_dir / "Renamed.mp4").write_bytes(b"not a video")
+    (pool_dir.parent / "Outside.mp4").write_bytes(CAPCOM)
+    target.write_bytes(b"current intro")
+    with pytest.raises(IntroVideoError, match=message):
+        swap_video(cfg, name, apply=True)
+    assert target.read_bytes() == b"current intro"
+
+
 def test_swap_video_uses_rng_for_reproducibility(layout):
     cfg, _pool_dir, _target = layout
     picks = {swap_video(cfg, apply=False, rng=random.Random(seed)).picked for seed in range(20)}

@@ -157,10 +157,8 @@ HELPERS: tuple = (
     Helper("Exit To Windows", "count down 5 seconds (Esc cancels), close HyperSpin, then bring the taskbar back",
            _toolkit("exit-to-windows", "Exit To Windows: a 5-second countdown (Esc cancels), "
                                        "then HyperSpin closes and Explorer restarts so the taskbar returns.")),
-    Helper("Reset Button Lights", "stop PAC-LED64 boards flashing on their own (LEDBlinky keeps running)",
-           _toolkit("reset-button-lights", "Reset Button Lights: zero the PAC-LED64 flash speeds; "
-                                           "colors stay with LEDBlinky.")),
-    Helper("Restart Button Lights", "restart LEDBlinky, for buttons frozen on one color after a USB drop-out",
+    Helper("Restart Button Lights", "fix buttons that keep blinking or are frozen on one color "
+                                    "(resets the LED boards and restarts LEDBlinky)",
            _toolkit("restart-button-lights", "Restart Button Lights: LEDBlinky is ended, the flash speeds "
                                              "are reset, and LEDBlinky starts again.")),
     Helper("Set Windows Resolution", "put Windows back to HyperSpin's resolution (Settings.ini [Resolution])",
@@ -183,6 +181,13 @@ STARTUP_HELPERS: tuple = tuple(h for h in HELPERS if h.startup)
 #: replaced each ("Refresh Both" became "Refresh All" in v2.4.27).  Removed
 #: on sight by install-tools and uninstall-tools.
 RENAMED: dict = {"Refresh Both": "Refresh All"}
+
+#: Helpers another one took over: Restart Button Lights resets the flash
+#: speeds too, so Reset Button Lights was dropped as a helper.  Its ``.bat``
+#: files still work, so unlike a renamed one it goes only when the helper that
+#: replaced it is installed or uninstalled.
+MERGED: dict = {"Reset Button Lights": "Restart Button Lights"}
+RENAMED.update(MERGED)
 LEGACY_NAMES: tuple = tuple(RENAMED)
 
 #: Every name install-tools has ever written: its .bat/.ini stems, wheel
@@ -190,9 +195,25 @@ LEGACY_NAMES: tuple = tuple(RENAMED)
 ALL_NAMES: frozenset = frozenset(h.name for h in HELPERS) | frozenset(LEGACY_NAMES)
 
 
+def replaced_by(names: Iterable[str]) -> "list[str]":
+    """The old names to remove when the helpers *names* are installed: every
+    renamed one, and a merged one only if its replacement is among them."""
+    names = set(names)
+    return [old for old, new in RENAMED.items() if old not in MERGED or new in names]
+
+
+def merged_into(names: Iterable[str]) -> "list[Helper]":
+    """The dropped helpers that one of *names* took over (for their wheel art)."""
+    names = set(names)
+    return [Helper(old, "", str) for old, new in MERGED.items() if new in names]
+
+
 def find(value: str) -> Optional[Helper]:
-    """The helper *value* names, by key or name, ignoring case; or None."""
+    """The helper *value* names, by key or name, ignoring case; or None.
+
+    A merged helper's old name finds the one that replaced it."""
     want = _normalize(value)
+    want = next((_normalize(new) for old, new in MERGED.items() if _normalize(old) == want), want)
     return next((h for h in HELPERS if h.key == want), None)
 
 

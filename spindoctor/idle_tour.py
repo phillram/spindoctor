@@ -51,6 +51,14 @@ without the hidden entries; it works its way down the menu and round to the
 top, as the wheel does.  The console it stops on is the first one shown on
 the main menu.
 
+A safety net catches a tour left with nothing to wait for: HyperSpin took a
+key late, dropped it or skipped a log line, so the tour let go of its plan,
+and HyperSpin doesn't always spin by itself after a key sent by a program.
+Without it the wheel would stand on that item until someone used a control.
+After ``StallMinutes`` of touring with nothing new in the log and no key from
+the tour, and once the item's video is over, it presses Down once
+(:meth:`Tour.unstick`).
+
 HyperSpin's idle mode carries on in the new wheel by itself: its timer ignores
 key presses sent by a program.  When a player uses a control, the idle mode
 stops as it always has, and so does the tour.  A pause with nobody touching a
@@ -144,6 +152,7 @@ class Settings(NamedTuple):
     return_spin_min: int = 2
     return_spin_max: int = 4                 # 0 = no step back on the main menu
     return_spin_ms: int = 5000
+    stall_minutes: float = 6.0               # 0 = no safety net
 
     def skips(self, name: str) -> bool:
         want = name.strip().casefold()
@@ -176,6 +185,8 @@ class Settings(NamedTuple):
                 "whichever first; "
                 + (f"tour limit {self.tour_max_minutes:g} min" if self.tour_max_minutes > 0
                    else "no tour limit")
+                + (f", Down once nothing has moved for {self.stall_minutes:g} min" if self.stall_minutes > 0
+                   else "")
                 + f", {len(self.skip)} wheel(s) skipped, "
                 + (f"Down past items with no video after {self.no_video_seconds:g} s" if no_video
                    else "no Down past items with no video")
@@ -250,6 +261,13 @@ DEFAULT_SETTINGS_TEXT = (
     "ReturnSpinMin=2\r\n"
     "ReturnSpinMax=4\r\n"
     "ReturnSpinMs=5000\r\n"
+    "; Safety net: when nothing has moved for this many minutes of touring (pauses\r\n"
+    "; don't count) and the video on screen is over, the tour presses Down once.\r\n"
+    "; HyperSpin doesn't always spin by itself after a key of the tour's, so a key it\r\n"
+    "; took late or dropped could leave the wheel standing still until someone used a\r\n"
+    "; control. Never sooner than a minute after HyperSpin's own idle time (Time=).\r\n"
+    "; 0 = off.\r\n"
+    "StallMinutes=6\r\n"
     "; Milliseconds: how long each key is held (HyperSpin drops shorter presses);\r\n"
     "; how long the log must be quiet after a spin lands before it acts on it (the\r\n"
     "; fallback); how long before a video's end it changes wheels.\r\n"
@@ -303,6 +321,7 @@ def read_settings(path: Optional[Path]) -> Settings:
         return_spin_min=num("returnspinmin", d.return_spin_min, int),
         return_spin_max=num("returnspinmax", d.return_spin_max, int),
         return_spin_ms=num("returnspinms", d.return_spin_ms, int),
+        stall_minutes=num("stallminutes", d.stall_minutes),
     )
 
 
@@ -329,6 +348,7 @@ EDITABLE: tuple = (
     Editable("ReturnSpinMin", "return_spin_min", "count"),
     Editable("ReturnSpinMax", "return_spin_max", "count"),
     Editable("ReturnSpinMs", "return_spin_ms", "count"),
+    Editable("StallMinutes", "stall_minutes", "minutes"),
     Editable("Skip", "skip", "names"),
 )
 
@@ -519,6 +539,12 @@ def hyperspin_setting(hyperspin_dir, section: str, key: str) -> str:
     from .rocketlauncher import _rl_ini_value
 
     return _rl_ini_value(Path(hyperspin_dir) / "Settings" / "Settings.ini", section, key)
+
+
+def idle_time(hyperspin_dir) -> float:
+    """HyperSpin's ``[AttractMode] Time``: the seconds with no input before its
+    idle mode spins; 0 when it isn't set or isn't a number."""
+    return _number(hyperspin_setting(hyperspin_dir, "AttractMode", "Time"), 0.0, float)
 
 
 def own_joystick(hyperspin_dir) -> str:
@@ -775,6 +801,7 @@ class Tour:
         self.keys = hyperspin_keys(hyperspin_dir)
         self.unusable = single_mode(hyperspin_dir)
         self.joystick = own_joystick(hyperspin_dir)
+        self.idle_time = idle_time(hyperspin_dir)
         self.hs_pid = 0
         self.own_input = self._input_moment()
         self.phase_start: Optional[int] = None
@@ -804,6 +831,11 @@ class Tour:
         self.step_at: Optional[int] = None
         #: The item on screen is a repeated video, stepped past like a still.
         self.item_repeat = False
+        #: The safety net (:meth:`stalled`): touring time with nothing moving
+        #: counts from here, and what the log had counted then.
+        self.still_since = ops.tick()
+        self.still_activity = self.item
+        self.pause_tick = 0
         self._video_dirs: dict = {}
         #: The videos played since the tour came into this wheel
         #: (:meth:`repeat_of`): file key -> the item it first played for.
@@ -847,6 +879,7 @@ class Tour:
         self.keys = hyperspin_keys(self.hs_dir)
         self.unusable = single_mode(self.hs_dir)
         self.joystick = own_joystick(self.hs_dir)
+        self.idle_time = idle_time(self.hs_dir)
         self._video_dirs = {}
         self.hs.reset(Path(self.hs_dir) / "log.txt" if self.hs_dir else None)
         self.hs.read()
@@ -885,12 +918,16 @@ class Tour:
             # kept; HyperSpin's idle mode goes on by itself meanwhile.
             if not self.paused:
                 self.paused, self.pause_landing_seq = True, hs.landing_seq
+                self.pause_tick = self.ops.tick()
                 if self.phase_start is not None:
                     self.log(f"paused: {why}")
             return
         if self.paused:
             self.paused = False
+            self.still_since += self.ops.tick() - self.pause_tick   # a pause isn't time standing still
             self._resume()
+        if self._activity() != self.still_activity:
+            self.still_since, self.still_activity = self.ops.tick(), self._activity()
         if hs.wheel_seq != self.phase_wheel_seq:   # the wheel changed by itself: counted from its next idle spin
             self.phase_wheel_seq = hs.wheel_seq
             self._new_phase()
@@ -911,6 +948,7 @@ class Tour:
             self.phase_count += 1
             self.new_item()
             return
+        planned = self.act_at is not None or self.step_at is not None
         if self.act_at is not None:
             if hs.spin_seq != self.item.spin:         # the video ended sooner than its file says
                 self.act_at, self.act_at_landing = None, True
@@ -924,6 +962,8 @@ class Tour:
             elif self.ops.tick() >= self.step_at:
                 self.step_at = None
                 self.step_past()
+        if not planned and self.stalled():
+            self.unstick()
 
     def _resume(self) -> None:
         """Going on after a pause: the idle spins that landed during it count
@@ -1158,6 +1198,7 @@ class Tour:
         self.suspended = self.limit_reached = self.paused = False
         self.seen_landing_seq, self.phase_wheel_seq = self.hs.landing_seq, self.hs.wheel_seq
         self._played, self._played_wheel_seq = {}, -1
+        self.still_since, self.still_activity = self.ops.tick(), self._activity()
 
     def suspend(self, reason: str) -> None:
         self.suspended = True
@@ -1229,6 +1270,7 @@ class Tour:
         self.ops.press(vk, self.s.key_hold_ms)
         self.ops.sleep(0.03)
         self.own_input = self._input_moment()
+        self.still_since = self.ops.tick()
         return True
 
     def wait_wheel(self, name: str, timeout_ms: int) -> int:
@@ -1456,9 +1498,10 @@ class Tour:
         return [way * d for d in range(fewest, min(most, len(order) - 1) + 1)
                 if self.allowed(order[(at + way * d) % len(order)])]
 
-    def step_past(self) -> None:
-        """Down: past an item with no video, or after the tour's own Down when
-        HyperSpin didn't spin as the video ended.  The item it brings up
+    def step_past(self, note: str = "") -> None:
+        """Down: past an item with no video, after the tour's own Down when
+        HyperSpin didn't spin as the video ended, or from the safety net
+        (*note* is then what the log says about it).  The item it brings up
         counts like one an idle spin landed on.
 
         Down only moves the wheel one step, wherever it is, but it gets the
@@ -1475,7 +1518,9 @@ class Tour:
         if not (hs.in_console or hs.on_main_menu) or not self.quiet(300):
             return
         name, before = hs.selection, self._activity()
-        if not self.item_repeat and self.has_video(MAIN_MENU if hs.on_main_menu else hs.wheel, name):
+        if note:
+            self.log(note)
+        elif not self.item_repeat and self.has_video(MAIN_MENU if hs.on_main_menu else hs.wheel, name):
             self.log(f"  HyperSpin didn't spin after {name}'s video: Down again")
         tries = 0
         while True:
@@ -1500,6 +1545,50 @@ class Tour:
         self.seen_landing_seq = hs.landing_seq        # this item, however HyperSpin logged it
         self.phase_count += 1
         self.new_item(stepped=True)
+
+    # ── the safety net ────────────────────────────────────────────────────────
+
+    def stall_wait(self) -> float:
+        """Seconds with nothing moving before the safety net's Down, 0 when it
+        is off: ``StallMinutes``, but at least a minute more than HyperSpin's
+        idle ``Time``, which it may be waiting out before its next spin.
+
+        Off with a joystick HyperSpin reads itself, like every other Down
+        (see :meth:`down_past_no_video`)."""
+        if self.s.stall_minutes <= 0 or self.joystick:
+            return 0.0
+        return max(self.s.stall_minutes * 60, self.idle_time + 60)
+
+    def stalled(self) -> bool:
+        """Touring, and for :meth:`stall_wait` nothing new in HyperSpin's log
+        and no key from the tour, with the video on screen over."""
+        wait = self.stall_wait()
+        now = self.ops.tick()
+        if not wait or self.session_start is None or now - self.still_since < wait * 1000:
+            return False
+        hs = self.hs
+        wheel = MAIN_MENU if _same(hs.wheel, MAIN_MENU) else hs.wheel
+        over = hs.selection_tick + int((self.video_seconds(wheel, hs.selection) + 5) * 1000)
+        if now < over:                                # a long video still plays: look again at its end
+            self.still_since = over - int(wait * 1000)
+            return False
+        return True
+
+    def unstick(self) -> None:
+        """The safety net: one Down, with :meth:`step_past`'s checks, and the
+        item it brings up is planned like any other.  Whatever comes of it,
+        not again for :meth:`stall_wait`."""
+        hs = self.hs
+        self.still_since = self.ops.tick()
+        hs.spinning = hs.after_spin = False           # a spin whose last lines never came is long over
+        self.item = self._activity()
+        minutes = f"{self.stall_wait() / 60:g} min"
+        if not (hs.in_console or hs.on_main_menu):
+            self.log(f"  nothing has moved for {minutes}, but the log doesn't show where HyperSpin is: no Down")
+            return
+        if self.phase_start is None:                  # the wheel had changed by itself: counted from here
+            self.phase_start, self.phase_count = self.still_since, 0
+        self.step_past(f"  nothing has moved in {hs.where()} for {minutes} (on {hs.selection}): Down")
 
     # ── video lengths ─────────────────────────────────────────────────────────
 
@@ -1573,6 +1662,11 @@ class Tour:
             lines.append(f"back on the main menu: {fewest}-{most} steps within {self.s.return_spin_ms} ms, "
                          + (f"by Main Menu.xml ({len(order)} consoles shown, {opens} the tour opens)" if order
                             else "a random count (Main Menu.xml not read)"))
+        wait = self.stall_wait()
+        lines.append("safety net: " + (
+            f"Down once nothing has moved for {wait / 60:g} min" if wait
+            else f"off, as HyperSpin reads the {self.joystick} itself" if self.s.stall_minutes > 0
+            else "off (StallMinutes=0)"))
         missing = [n for n in self.s.skip
                    if not folder or not (Path(folder) / "Databases" / n / f"{n}.xml").is_file()]
         lines.append(f"skip list: {len(self.s.skip)} wheel(s)"

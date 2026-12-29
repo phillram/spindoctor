@@ -238,12 +238,13 @@ def test_command_is_windows_only(monkeypatch):
     assert result.exit_code == 1 and "Windows only" in result.output
 
 
-def test_helper_starts_the_command_without_waiting(monkeypatch):
-    monkeypatch.setattr(sys, "frozen", True, raising=False)
-    monkeypatch.setattr(sys, "executable", r"C:\Apps\spindoctor.exe")
-    helper = th.find("reset-button-lights")
-    assert helper.name == "Reset Button Lights"
-    assert 'start "" %SPINDOCTOR_EXE% --run-tool spindoctor toolkit reset-button-lights\r\n' in helper.body()
+def test_the_helper_is_merged_into_restart_button_lights():
+    assert "Reset Button Lights" not in [h.name for h in th.HELPERS]
+    assert th.find("reset-button-lights") is th.find("restart-button-lights")
+    assert "Reset Button Lights" in th.ALL_NAMES
+    # Only installing its replacement removes it; a renamed helper always goes.
+    assert th.replaced_by(["Refresh All"]) == ["Refresh Both"]
+    assert th.replaced_by(["Restart Button Lights"]) == ["Refresh Both", "Reset Button Lights"]
 
 
 # ── Windows only: the real script, stopped before any board is touched ──────

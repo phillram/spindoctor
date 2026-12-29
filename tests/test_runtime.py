@@ -54,7 +54,7 @@ def test_wheel_helpers_from_the_console_exe_start_the_windowless_one(monkeypatch
     folder = tmp_path / "SpinDoctor"
     _frozen_at(monkeypatch, folder, "spindoctor-cli.exe", beside=["spindoctor.exe"])
     started = [h for h in th.WHEEL_HELPERS if 'start "" %' in h.body() and "/B" not in h.body()]
-    assert {"restart-button-lights", "reset-button-lights", "shut-down-cabinet"} <= {h.key for h in started}
+    assert {"restart-button-lights", "shut-down-cabinet"} <= {h.key for h in started}
     for helper in started:
         assert f'set SPINDOCTOR_EXE="{folder / "spindoctor.exe"}"\r\n' in helper.body(), helper.name
         assert 'start "" %SPINDOCTOR_EXE% --run-tool spindoctor toolkit ' in helper.body(), helper.name
