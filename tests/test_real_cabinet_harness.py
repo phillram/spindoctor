@@ -464,3 +464,16 @@ def test_merging_ci_parts_refuses_a_missing_or_repeated_part(tmp_path):
         merge_into(tmp_path / "out", [a, b])
     with pytest.raises(SystemExit, match="every part"):
         merge_into(tmp_path / "out", [a, a, b])
+
+
+def test_listxml_caches_read_the_same_from_any_copy_of_the_cabinet():
+    from spindoctor import ledblinky
+
+    lines = set()
+    for copy in ("slot01", "slot02", "slot03"):
+        name = ledblinky.listxml_cache_path("D:/work/{}/Cabinet/Arcade/Emulators/MAME/mame64.exe".format(copy)).name
+        lines.add(normalize_change("added", "Staging/b/Settings/mame_listxml_cache/" + name))
+    assert lines == {"added Staging/b/Settings/mame_listxml_cache/mame64-<PATH-HASH>.xml"}
+    # Hashes that are mostly digits no longer read as timestamps.
+    assert normalize_change("added", "~/.spindoctor/mame_listxml_cache/mame64-12345678.xml") == \
+        "added ~/.spindoctor/mame_listxml_cache/mame64-<PATH-HASH>.xml"
