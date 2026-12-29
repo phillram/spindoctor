@@ -587,7 +587,6 @@ _COPY_PIX_FMTS = frozenset({"yuv420p", "yuvj420p"})
 #: so a swap that runs meanwhile never picks it.
 _PART_SUFFIX = ".part"
 _CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
-_BELOW_NORMAL_PRIORITY = 0x00004000 if sys.platform == "win32" else 0
 #: Codecs by ffprobe's name, for messages.
 _CODEC_NAMES = {
     "h264": "H.264", "hevc": "HEVC", "av1": "AV1", "vp9": "VP9", "vp8": "VP8", "mpeg4": "MPEG-4 Part 2",
@@ -738,11 +737,12 @@ def convert_command(ffmpeg: str, source: Path, out: Path, plan: ConvertPlan, *,
 
 
 def _run_ffmpeg(cmd: "list[str]", timeout: float) -> Optional[str]:
-    """None when ffmpeg finished, else why not. Runs below normal priority,
-    so the cabinet stays usable."""
+    """None when ffmpeg finished, else why not. Runs at normal priority:
+    below it, other work on the PC could leave ffmpeg a sixth of the
+    processor, and one clip took 20 minutes instead of 11."""
     try:
         done = subprocess.run(cmd, capture_output=True, timeout=timeout,
-                              creationflags=_CREATE_NO_WINDOW | _BELOW_NORMAL_PRIORITY)
+                              creationflags=_CREATE_NO_WINDOW)
     except subprocess.TimeoutExpired:
         return f"ffmpeg took longer than {int(timeout)} seconds"
     except OSError as exc:

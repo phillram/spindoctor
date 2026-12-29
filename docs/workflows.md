@@ -349,8 +349,9 @@ become `<name>.mp4`, and `--apply` converts them with ffmpeg (the GUI's
 
 A converted file must read as one HyperSpin plays and be as long as the
 original, or nothing changes. The original then moves to `Disabled\`, never
-deleted (`restore` puts it back). Re-encoding takes a while, so ffmpeg runs at
-below-normal priority.
+deleted (`restore` puts it back). Re-encoding takes a while and uses most of the
+processor, so convert when nobody is playing. You can stop it at any time: a
+finished video stays converted, and the next run does the rest.
 
 Videos downloaded from YouTube are usually AV1 or VP9 with Opus sound. yt-dlp
 can fetch H.264 with AAC sound instead, which needs no conversion:

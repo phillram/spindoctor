@@ -3741,8 +3741,8 @@ def introvideo_convert(filenames, max_size, apply_changes):
         f"(CRF {CONVERT_CRF}), {fitted}. Each original moves to Disabled\\, never deleted."
     )
     if not apply_changes:
-        console.print("[dim]Re-run with --apply to convert. Re-encoding takes a while: "
-                      "ffmpeg runs at below-normal priority.[/dim]")
+        console.print("[dim]Re-run with --apply to convert. Re-encoding takes a while and uses most of "
+                      "the processor: convert when nobody is playing.[/dim]")
         return
 
     failed = 0
