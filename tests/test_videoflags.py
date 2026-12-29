@@ -1,12 +1,14 @@
-"""Videos HyperSpin shows black: the H.264 ``constraint_set5`` flag; and
-videos it plays silent: MP4s whose sound isn't AAC.
+"""Videos HyperSpin shows black: the H.264 ``constraint_set5`` flag; videos
+whose picture it can't play: MP4s that aren't H.264; and videos it plays
+silent: MP4s whose sound isn't AAC.
 
 Found on a cabinet: two PlayStation Vita videos from ScreenScraper played
 black with their sound in HyperSpin 1.5; the same files with only that flag
 cleared (``h264_metadata=zero_new_constraint_set_flags=1``, streams copied)
 played.  And 272 wheel videos with MP3 sound in their MP4 played silent in
 HyperSpin 1.5.1 on Windows 10, and played with sound once it was converted
-to AAC, the picture copied.  These tests build tiny MP4 / FLV files with
+to AAC, the picture copied.  And ``check-videos`` called a wheel fine that
+had four MPEG-4 Part 2 clips, which its player can't play.  These tests build tiny MP4 / FLV files with
 the flag set or clear and with each kind of sound, and run the real ffmpeg
 where it is installed.
 """
@@ -25,10 +27,10 @@ from click.testing import CliRunner
 from spindoctor import health, media_scan, videoflags
 from spindoctor.cli import cli
 from spindoctor.config import Config, save_config
-from spindoctor.health import Status, check_black_videos, check_silent_videos
+from spindoctor.health import Status, check_black_videos, check_silent_videos, check_video_formats
 from spindoctor.media import MediaDownloader, _maybe_fix_video_flags
 from spindoctor.media_scan import LocalMediaFile, MediaScanReport, ScanMatch, import_media
-from spindoctor.videoflags import SET4, SET5, compat_byte, plays_silent, shows_black, sound_codec
+from spindoctor.videoflags import SET4, SET5, compat_byte, other_picture, plays_silent, shows_black, sound_codec
 
 MAIN = 0x40   # constraint_set1, as a Main-profile encoder sets it
 
@@ -260,6 +262,45 @@ def test_no_sound_answer_for_other_files(tmp_path, name, data):
     path = _write(tmp_path / name, data)
     assert sound_codec(path) is None
     assert plays_silent(path) is None
+
+
+# ─── reading the picture ──────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("kind, codec", [
+    (b"avc1", None),
+    (b"avc3", None),
+    (b"mp4v", "MPEG-4 Part 2"),              # the cabinet's four Apple IIGS clips
+    (b"hvc1", "HEVC (H.265)"),
+    (b"av01", "AV1"),
+    (b"vp09", "VP9"),
+    (b"XVID", "XVID"),                       # any other codec, by its name
+    (bytes([1, 2, 3, 4]), None),             # one that can't be told isn't judged
+])
+def test_reads_the_picture_codec(tmp_path, kind, codec):
+    assert other_picture(_write(tmp_path / "Game.mp4", mp4(MAIN, kind=kind))) == codec
+
+
+@pytest.mark.parametrize("name, data", [
+    ("GAME.M4V", mp4(MAIN, kind=b"mp4v", moov_last=True)),
+    ("Game.mov", mp4(MAIN, kind=b"mp4v", audio_first=False)),
+])
+def test_reads_the_picture_codec_in_any_mp4_layout(tmp_path, name, data):
+    assert other_picture(_write(tmp_path / name, data)) == "MPEG-4 Part 2"
+
+
+@pytest.mark.parametrize("name, data", [
+    ("vp6.flv", flv(MAIN, codec=4)),         # an FLV plays, whatever its picture
+    ("other.avi", mp4(MAIN, kind=b"mp4v")),
+    ("text.mp4", b"NOMEDIA"),
+    ("empty.mp4", b""),
+    ("cut.mp4", mp4(MAIN, kind=b"mp4v")[:60]),
+])
+def test_no_picture_answer_for_other_files(tmp_path, name, data):
+    assert other_picture(_write(tmp_path / name, data)) is None
+
+
+def test_no_picture_answer_for_a_missing_file(tmp_path):
+    assert other_picture(tmp_path / "gone.mp4") is None
 
 
 # ─── clearing (ffmpeg faked) ──────────────────────────────────────────────────
@@ -609,7 +650,7 @@ def _cabinet(tmp_path: Path) -> Path:
 
 def test_find_black_videos_in_every_wheel(tmp_path):
     media = _cabinet(tmp_path)
-    scan = videoflags.find_black_videos(videoflags.video_folders(media))
+    scan = videoflags.find_videos(videoflags.video_folders(media))
     assert scan.wheels == 4 and scan.read == 7
     assert [(v.system, v.path.name) for v in scan.black] == [
         ("Commodore 64", "Speed Ball (USA).flv"),
@@ -622,7 +663,7 @@ def test_find_black_videos_in_every_wheel(tmp_path):
 def test_find_black_videos_in_one_wheel(tmp_path):
     media = _cabinet(tmp_path)
     assert videoflags.video_folders(media, ["Nope"]) == []
-    scan = videoflags.find_black_videos(videoflags.video_folders(media, ["Commodore 64"]))
+    scan = videoflags.find_videos(videoflags.video_folders(media, ["Commodore 64"]))
     assert scan.wheels == 1 and [v.path.name for v in scan.black] == ["Speed Ball (USA).flv"]
 
 
@@ -740,8 +781,7 @@ def test_find_videos_lists_the_silent_ones(tmp_path):
     ]
     assert [v.path.name for v in scan.black] == ["Nintendo Entertainment System.mp4"]
     assert list(scan.silent_by_wheel()) == ["Main Menu", "Nintendo Entertainment System", "Pinball"]
-    assert not videoflags.find_black_videos(videoflags.video_folders(media)).silent
-    assert not videoflags.find_videos(videoflags.video_folders(media), black=False).black
+    assert not scan.other
 
 
 @pytest.fixture
@@ -832,6 +872,158 @@ def test_check_videos_says_how_many_had_their_sound_converted(cabinet, monkeypat
     assert not shows_black(cabinet / "Commodore 64" / "Video" / "Speed Ball (USA).flv")
 
 
+def _picture_cabinet(tmp_path: Path) -> Path:
+    media = tmp_path / "HyperSpin" / "Media"
+    iigs = media / "Apple IIGS" / "Video"
+    _write(iigs / "Tetris (USA).mp4", mp4(MAIN, kind=b"mp4v"))
+    _write(iigs / "Out of This World (USA) (Disk 1).mp4", mp4(MAIN, kind=b"mp4v", audio=MP3))   # silent too
+    _write(iigs / "Zany Golf (USA).mp4", mp4(MAIN))
+    _write(iigs / "Arkanoid (USA).flv", flv(MAIN))
+    _write(iigs / "Arkanoid (USA).mp4", mp4(MAIN, kind=b"mp4v"))      # the .flv plays
+    _write(iigs / "Rastan (USA).mp4", b"NOMEDIA")
+    _write(media / "Sony PlayStation Vita" / "Video" / "Gravity Rush (USA).mp4", mp4(SET5))
+    _write(media / "Main Menu" / "Video" / "Apple IIGS.mp4", mp4(MAIN, kind=b"hvc1"))
+    return media
+
+
+@pytest.fixture
+def picture_cabinet(tmp_path, monkeypatch, config_home, manifests):
+    media = _picture_cabinet(tmp_path)
+    save_config(Config(hyperspin_dir=str(media.parent)))
+    return media
+
+
+def test_find_videos_lists_the_pictures_hyperspin_cant_play(tmp_path):
+    scan = videoflags.find_videos(videoflags.video_folders(_picture_cabinet(tmp_path)))
+    assert scan.wheels == 3 and scan.read == 7
+    assert [(v.system, v.path.name, v.codec) for v in scan.other] == [
+        ("Apple IIGS", "Out of This World (USA) (Disk 1).mp4", "MPEG-4 Part 2"),
+        ("Apple IIGS", "Tetris (USA).mp4", "MPEG-4 Part 2"),
+        ("Main Menu", "Apple IIGS.mp4", "HEVC (H.265)"),
+    ]
+    assert list(scan.other_by_wheel()) == ["Apple IIGS", "Main Menu"]
+    assert [v.path.name for v in scan.black] == ["Gravity Rush (USA).mp4"]
+    assert [v.path.name for v in scan.silent] == ["Out of This World (USA) (Disk 1).mp4"]
+    assert [v.path.name for v in scan.unplayed] == ["Arkanoid (USA).mp4"]
+
+
+def test_an_h264_video_isnt_read_again_for_its_picture(tmp_path, monkeypatch):
+    # Nearly all of a big cabinet's videos are H.264: the check costs them nothing.
+    folder = tmp_path / "Video"
+    _write(folder / "Zany Golf (USA).mp4", mp4(MAIN))
+    looked: list = []
+    monkeypatch.setattr(videoflags, "other_picture", lambda path: looked.append(path.name))
+    assert videoflags.find_videos([("Apple IIGS", folder)]).read == 1
+    assert not looked
+
+
+def test_check_videos_lists_the_pictures_hyperspin_cant_play(picture_cabinet):
+    before = {p: p.read_bytes() for p in picture_cabinet.rglob("*.*")}
+    result = _run("--all")
+    assert result.exit_code == 0, result.output
+    assert ("3 with a picture HyperSpin can't play (it isn't H.264), on 2 wheel(s):\n"
+            "  Apple IIGS: 2\n    Out of This World (USA) (Disk 1).mp4 (MPEG-4 Part 2)\n"
+            "    Tetris (USA).mp4 (MPEG-4 Part 2)\n"
+            "  Main Menu: 1\n    Apple IIGS.mp4 (HEVC (H.265))\n") in result.output
+    assert "Zany Golf" not in result.output and "[DRY RUN]" in result.output
+    assert {p: p.read_bytes() for p in picture_cabinet.rglob("*.*")} == before
+
+
+def test_check_videos_says_when_every_picture_plays(cabinet):
+    result = _run("-s", "Run N Gun")
+    assert result.exit_code == 0, result.output
+    assert "None with a picture HyperSpin can't play." in result.output and "[DRY RUN]" not in result.output
+
+
+def test_check_videos_picture_fix_needs_ffmpeg(picture_cabinet, monkeypatch):
+    monkeypatch.setattr("spindoctor.media._find_ffmpeg", lambda _hint: (None, None))
+    result = _run("-s", "Main Menu", "--apply")
+    assert result.exit_code == 1 and "ffmpeg not found" in result.output
+    assert other_picture(picture_cabinet / "Main Menu" / "Video" / "Apple IIGS.mp4") == "HEVC (H.265)"
+
+
+def _h264_copy(path, ffmpeg, ffprobe, out, *, sound=False):  # noqa: ARG001
+    """convert_picture as ffmpeg would do it: H.264, its sound converted
+    when *sound*."""
+    out.write_bytes(mp4(MAIN, audio=AAC if sound or not plays_silent(path) else MP3))
+    return None
+
+
+def test_check_videos_reencodes_the_picture_and_undo_puts_it_back(picture_cabinet, monkeypatch):
+    monkeypatch.setattr("spindoctor.media._find_ffmpeg", lambda _hint: ("ffmpeg", "ffprobe"))
+    monkeypatch.setattr(videoflags, "convert_picture", _h264_copy)
+    monkeypatch.setattr(videoflags, "clear_flags", _clean_copy)
+    originals = {p: p.read_bytes() for p in picture_cabinet.rglob("*.*")}
+
+    result = _run("--all", "--apply")
+    assert result.exit_code == 0, result.output
+    assert "(1/3) Re-encoding Apple IIGS > Out of This World (USA) (Disk 1).mp4" in result.output
+    assert "(3/3) Re-encoding Main Menu > Apple IIGS.mp4" in result.output
+    assert ("Fixed 4 video(s) (the picture of 3 re-encoded to H.264, the others' copied; "
+            "the sound of 1 converted to AAC).") in result.output
+    scan = videoflags.find_videos(videoflags.video_folders(picture_cabinet))
+    assert not (scan.black or scan.other or scan.silent)
+    for name in ("Zany Golf (USA).mp4", "Arkanoid (USA).mp4", "Rastan (USA).mp4"):
+        path = picture_cabinet / "Apple IIGS" / "Video" / name
+        assert path.read_bytes() == originals[path]
+
+    undone = _run("--undo", "--apply")
+    assert undone.exit_code == 0, undone.output
+    assert "Put back 4 original video(s)" in undone.output
+    assert {p: p.read_bytes() for p in picture_cabinet.rglob("*.*")} == originals
+
+
+def test_check_videos_leaves_a_picture_it_couldnt_convert(picture_cabinet, monkeypatch):
+    monkeypatch.setattr("spindoctor.media._find_ffmpeg", lambda _hint: ("ffmpeg", "ffprobe"))
+    monkeypatch.setattr(videoflags, "convert_picture", lambda *_a, **_k: "ffmpeg failed: something")
+    path = picture_cabinet / "Main Menu" / "Video" / "Apple IIGS.mp4"
+    before = path.read_bytes()
+    result = _run("-s", "Main Menu", "--apply")
+    assert result.exit_code == 1
+    assert "not fixed: Apple IIGS.mp4: ffmpeg failed: something" in result.output
+    assert path.read_bytes() == before
+
+
+def _fake_encode(monkeypatch, *, before: bytes, after: bytes, written: bytes = b"") -> list:
+    """ffmpeg writes *written* (an H.264 MP4 by default); ffprobe says
+    *before* of the original and *after* of the new video."""
+    calls: list = []
+
+    def run(cmd, capture_output=True, timeout=None, creationflags=0):  # noqa: ARG001
+        calls.append((cmd, timeout))
+        if cmd[0] == "ffprobe":
+            return _Done(stdout=after if cmd[-1].endswith("out.mp4") else before)
+        Path(cmd[-1]).write_bytes(written or mp4(MAIN))
+        return _Done()
+
+    monkeypatch.setattr(videoflags.subprocess, "run", run)
+    return calls
+
+
+def test_convert_picture_keeps_the_sound_and_allows_a_long_encode(tmp_path, monkeypatch):
+    path, out = _write(tmp_path / "Game.mp4", mp4(MAIN, kind=b"mp4v")), tmp_path / "out.mp4"
+    calls = _fake_encode(monkeypatch, before=_probe_json(60.0, "1800"), after=_probe_json(60.03, "1799"))
+    assert videoflags.convert_picture(path, "ffmpeg", "ffprobe", out) is None
+    cmd, timeout = next(c for c in calls if c[0][0] == "ffmpeg")
+    assert timeout == 60 * 30
+    assert cmd[cmd.index("-c:v") + 1] == "libx264" and "-bsf:v" not in cmd and "-c:a" not in cmd
+    assert [cmd[i + 1] for i, a in enumerate(cmd) if a == "-map"] == ["0:V:0", "0:a?"]
+
+
+@pytest.mark.parametrize("after, written, sound, reason", [
+    (_probe_json(20.0), b"", False, "the new video didn't have the same sound tracks, frames and length"),
+    (_probe_json(30.0, "400"), b"", False, "the new video didn't have the same sound tracks, frames and length"),
+    (_probe_json(audio=()), b"", False, "the new video didn't have the same sound tracks, frames and length"),
+    (_probe_json(), mp4(MAIN, kind=b"mp4v"), False, "the picture wasn't one HyperSpin plays after ffmpeg"),
+    (_probe_json(), mp4(SET5), False, "the picture wasn't one HyperSpin plays after ffmpeg"),
+    (_probe_json(), mp4(MAIN, audio=MP3), True, "the sound wasn't AAC after ffmpeg"),
+], ids=["cut-short", "frames-lost", "sound-lost", "not-h264", "black", "sound-kept"])
+def test_convert_picture_refuses_a_bad_result(tmp_path, monkeypatch, after, written, sound, reason):
+    path = _write(tmp_path / "Game.mp4", mp4(MAIN, kind=b"mp4v"))
+    _fake_encode(monkeypatch, before=_probe_json(), after=after, written=written)
+    assert videoflags.convert_picture(path, "ffmpeg", "ffprobe", tmp_path / "out.mp4", sound=sound) == reason
+
+
 def test_the_undo_leaves_other_imports_alone(cabinet, monkeypatch, tmp_path):
     monkeypatch.setattr("spindoctor.media._find_ffmpeg", lambda _hint: ("ffmpeg", "ffprobe"))
     monkeypatch.setattr(videoflags, "clear_flags", _clean_copy)
@@ -906,12 +1098,38 @@ def test_doctor_silent_ok_and_skipped(tmp_path):
     assert check_silent_videos(Config()).status == Status.INFO
 
 
-def test_doctor_runs_the_silent_check_after_the_black_one(tmp_path):
+def test_doctor_names_the_pictures_hyperspin_cant_play(tmp_path):
+    media = _picture_cabinet(tmp_path)
+    check = check_video_formats(Config(hyperspin_dir=str(media.parent)))
+    assert check.status == Status.WARN
+    assert check.detail == ("3 of 7 videos have a picture HyperSpin can't play (it isn't H.264), on 2 wheels; "
+                            "1 left out, as HyperSpin plays the .flv of the same name")
+    assert check.fix == "spindoctor check-videos --all --apply"
+    iigs = next(c for c in check.children if c.name == "Apple IIGS")
+    assert iigs.detail == ("2 HyperSpin can't play (2 MPEG-4 Part 2): Out of This World (USA) (Disk 1).mp4, "
+                           "Tetris (USA).mp4")
+    assert iigs.fix == 'spindoctor check-videos -s "Apple IIGS" --apply'
+
+
+def test_doctor_formats_ok_and_skipped(tmp_path):
+    _write(tmp_path / "HyperSpin" / "Media" / "Run N Gun" / "Video" / "Broforce.mp4", mp4(MAIN))
+    check = check_video_formats(Config(hyperspin_dir=str(tmp_path / "HyperSpin")))
+    assert check.status == Status.OK
+    assert check.detail == "1 video read, none with a picture HyperSpin can't play"
+    assert check_video_formats(Config()).status == Status.INFO
+
+
+def test_doctor_reads_the_videos_once_for_its_three_checks(tmp_path, monkeypatch):
     media = _sound_cabinet(tmp_path)
+    scans: list = []
+    find = videoflags.find_videos
+    monkeypatch.setattr(videoflags, "find_videos", lambda folders: scans.append(1) or find(folders))
     report = health.run_health_checks(Config(hyperspin_dir=str(media.parent)))
     names = [c.name for c in report.checks]
-    assert names.index("Silent videos") == names.index("Black videos") + 1
+    first = names.index("Black videos")
+    assert names[first:first + 3] == ["Black videos", "Video formats", "Silent videos"]
     assert next(c for c in report.checks if c.name == "Silent videos").status == Status.WARN
+    assert len(scans) == 1
 
 
 # ─── the real ffmpeg ──────────────────────────────────────────────────────────
@@ -1046,6 +1264,50 @@ def test_real_check_videos_converts_the_sound_and_undoes_it(tmp_path, mp3_tools,
     assert result.exit_code == 0, result.output
     assert "Fixed 1 video(s) (the picture copied, not re-encoded; the sound converted to AAC)." in result.output
     assert sound_codec(path) == "AAC" and compat_byte(path) == MAIN and _decodes(ffmpeg, path)
+
+    assert _run("--undo", "--apply").exit_code == 0
+    assert path.read_bytes() == original
+
+
+def _encode_old(ffmpeg: str, out: Path, *, size: str, audio: str = "aac") -> None:
+    """An MPEG-4 Part 2 clip, as the 2017 Apple IIGS ones are."""
+    subprocess.run([ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", f"testsrc=size={size}:rate=25",
+                    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
+                    "-t", "1", "-c:v", "mpeg4", "-pix_fmt", "yuv420p", "-c:a", audio, "-shortest", str(out)],
+                   check=True, capture_output=True)
+
+
+@pytest.mark.parametrize("size, fitted", [
+    ("332x228", (332, 228)),                 # kept: never enlarged
+    ("321x241", (320, 240)),                 # 4:2:0 H.264 needs an even size
+    ("2560x1440", (1920, 1080)),
+])
+def test_real_ffmpeg_reencodes_the_picture(tmp_path, tools, size, fitted):
+    ffmpeg, ffprobe = tools
+    path, out = tmp_path / "Game.mp4", tmp_path / "out.mp4"
+    _encode_old(ffmpeg, path, size=size)
+    assert other_picture(path) == "MPEG-4 Part 2"
+    assert videoflags.convert_picture(path, ffmpeg, ffprobe, out) is None
+    streams, _seconds = videoflags._streams(ffprobe, out)
+    assert [s[:4] for s in streams] == [("video", "h264", *fitted), ("audio", "aac", None, None)]
+    assert other_picture(out) is None and not shows_black(out) and _decodes(ffmpeg, out)
+
+
+def test_real_check_videos_reencodes_and_undoes_it(tmp_path, mp3_tools, config_home, manifests):
+    ffmpeg, _ffprobe = mp3_tools
+    folder = tmp_path / "HyperSpin" / "Media" / "Apple IIGS" / "Video"
+    folder.mkdir(parents=True)
+    path = folder / "Magic Johnson's Basketball (USA) (Proto).mp4"
+    _encode_old(ffmpeg, path, size="320x240", audio="libmp3lame")
+    original = path.read_bytes()
+    save_config(Config(hyperspin_dir=str(tmp_path / "HyperSpin")))
+
+    result = _run("-s", "Apple IIGS", "--apply")
+    assert result.exit_code == 0, result.output
+    assert ("Fixed 1 video(s) (the picture re-encoded to H.264; the sound converted to AAC)."
+            in result.output)
+    assert compat_byte(path) is not None and sound_codec(path) == "AAC" and _decodes(ffmpeg, path)
 
     assert _run("--undo", "--apply").exit_code == 0
     assert path.read_bytes() == original

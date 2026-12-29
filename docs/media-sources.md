@@ -129,7 +129,7 @@ files name no game on the wheel. `--apply` copies the matched files in (Skraper'
 folder keeps its own) and clears `constraint_set5` as they come in (above);
 `media-scan --undo` takes the import out again. Then `check-videos` lists any of the
 wheel's videos HyperSpin shows black, such as ones that came in while ffmpeg
-couldn't be found.
+couldn't be found, and any it can't play or plays silent.
 
 ## Several sources in turn
 

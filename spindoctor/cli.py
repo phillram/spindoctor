@@ -8716,18 +8716,22 @@ def media_scan_cmd(
                    "only list them.")
 @click.option("--undo", is_flag=True, help="Put back the originals the last fix replaced.")
 def check_videos(system, all_systems, apply_changes, undo):
-    """Find videos HyperSpin shows black or plays silent, and fix them.
+    """Find videos HyperSpin shows black, can't play or plays silent, and fix them.
 
     \b
     HyperSpin's player shows an H.264 video black, with its sound, when its
     header sets constraint_set5, a flag that was reserved in older H.264
-    (some scraped videos set it). It plays an MP4 whose sound isn't AAC
-    (MP3, AC-3 ...) silent. A video beside an .flv of its name is left out
-    and named, as HyperSpin plays the .flv. Finding them needs no ffmpeg.
+    (some scraped videos set it). It can't play an MP4 whose picture isn't
+    H.264 (MPEG-4 Part 2, HEVC, AV1 ...), and plays one whose sound isn't
+    AAC (MP3, AC-3 ...) silent. A video beside an .flv of its name is left
+    out and named, as HyperSpin plays the .flv. Finding them needs no
+    ffmpeg.
     --apply fixes them with ffmpeg: it clears the flag with the
-    h264_metadata filter and converts the sound to AAC (128 kb/s); the
-    picture is copied, never re-encoded. Each original is kept, and
-    --undo --apply puts them back.
+    h264_metadata filter and converts the sound to AAC (128 kb/s), with an
+    H.264 picture copied, not re-encoded. Any other picture is re-encoded
+    to H.264 at a quality that looks the same (x264 CRF 16, preset slow),
+    fitted into 1920x1080; that takes a while and uses most of the
+    processor. Each original is kept, and --undo --apply puts them back.
     fetch-media, media-add, media-scan --apply and generate-media put-in
     clear the flag in the videos they bring in; fetch-media converts the
     sound of the videos it downloads.
@@ -8785,6 +8789,13 @@ def check_videos(system, all_systems, apply_changes, undo):
                      if black else "none that HyperSpin shows black."))
     for video in scan.black:
         console.print(f"  {escape(video.system)} > {escape(video.path.name)}")
+    others = scan.other_by_wheel()
+    console.print(f"[yellow]{len(scan.other)} with a picture HyperSpin can't play[/yellow] (it isn't H.264), on "
+                  f"{len(others)} wheel(s):" if others else "None with a picture HyperSpin can't play.")
+    for wheel, videos in others.items():
+        console.print(f"  {escape(wheel)}: {len(videos)}")
+        for video in videos:
+            console.print(f"    {escape(video.path.name)} ({escape(video.codec)})")
     wheels = scan.silent_by_wheel()
     console.print(f"[yellow]{silent} with sound HyperSpin can't play[/yellow] (it plays them silent: their sound "
                   f"isn't AAC), on {len(wheels)} wheel(s):" if silent else "None with sound HyperSpin can't play.")
@@ -8797,7 +8808,7 @@ def check_videos(system, all_systems, apply_changes, undo):
                       "instead.")
         for video in scan.unplayed:
             console.print(f"  {escape(video.system)} > {escape(video.path.name)}")
-    if not (black or silent):
+    if not (black or others or silent):
         return
     if not apply_changes:
         _print_dry_run(False, "Nothing was changed.")
@@ -8807,11 +8818,20 @@ def check_videos(system, all_systems, apply_changes, undo):
         err_console.print("[red]ffmpeg not found.[/red] Put ffmpeg.exe and ffprobe.exe next to spindoctor.exe, "
                           "or set ffmpeg_path (spindoctor config set ffmpeg_path <path to ffmpeg.exe>).")
         sys.exit(1)
-    fix = videoflags.fix_videos(config, scan, ffmpeg, ffprobe)
-    converted = len(fix.converted)
-    how = ("streams copied, nothing re-encoded" if not converted
-           else "the picture copied, not re-encoded; the sound converted to AAC" if converted == len(fix.fixed)
-           else f"the picture copied, not re-encoded; the sound of {converted} converted to AAC")
+    fix = videoflags.fix_videos(
+        config, scan, ffmpeg, ffprobe,
+        on_encode=lambda n, count, path: console.print(
+            f"({n}/{count}) Re-encoding {escape(path.parent.parent.name)} > {escape(path.name)} …"))
+    converted, encoded = len(fix.converted), len(fix.encoded)
+    if not (converted or encoded):
+        how = "streams copied, nothing re-encoded"
+    else:
+        how = ("the picture copied, not re-encoded" if not encoded
+               else "the picture re-encoded to H.264" if encoded == len(fix.fixed)
+               else f"the picture of {encoded} re-encoded to H.264, the others' copied")
+        if converted:
+            how += ("; the sound converted to AAC" if converted == len(fix.fixed)
+                    else f"; the sound of {converted} converted to AAC")
     console.print(f"[green]Fixed {len(fix.fixed)} video(s)[/green] ({how}).")
     for path, why in fix.failed:
         console.print(f"  [yellow]not fixed:[/yellow] {escape(path.name)}: {escape(why)}")

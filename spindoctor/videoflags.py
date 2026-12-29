@@ -1,5 +1,5 @@
-"""Videos HyperSpin shows black while their sound plays, and videos it
-plays silent.
+"""Videos HyperSpin shows black while their sound plays, videos whose
+picture it can't play, and videos it plays silent.
 
 HyperSpin 1.5's video player shows an H.264 video black, with its sound
 playing, when the stream's sequence header (SPS) sets
@@ -9,6 +9,10 @@ then may refuse streams that set them; ffmpeg's ``h264_metadata`` filter
 has an option to zero both for that reason.  Some scraped videos set
 set5 (ScreenScraper clips of PlayStation Vita and Commodore 64 games, for
 example).  ``constraint_set4`` alone plays, so only set5 is looked for.
+
+Its Flash player plays no other picture than H.264 in an MP4: MPEG-4
+Part 2 (four 2017 clips on a real cabinet's Apple IIGS wheel), HEVC, AV1
+and the rest are found by the video track's sample entry.
 
 The same player plays an MP4 whose sound isn't AAC silent: MP3 sound in an
 MP4 (``mp4a`` with MPEG-1/2 audio in its ``esds``) does, on Windows 10 too,
@@ -27,10 +31,11 @@ Reading the flag and the sound's codec needs no ffmpeg: the flag is in the
 ``profile_compatibility`` byte of the stream's decoder configuration
 (``avcC`` in an MP4 / M4V / MOV, the first AVC sequence header in an FLV),
 whose bits are the SPS's; the codec is the first sound track's sample entry
-(and, for ``mp4a``, its ``esds``).  Fixing needs ffmpeg, and leaves the
-picture as it is: the flag is cleared with the streams copied
+(and, for ``mp4a``, its ``esds``).  Fixing needs ffmpeg, and leaves an
+H.264 picture as it is: the flag is cleared with the streams copied
 (:func:`clear_flags`), and the sound is converted to AAC with the picture
-copied (:func:`convert_sound`).
+copied (:func:`convert_sound`).  Only a picture that isn't H.264 is
+re-encoded (:func:`convert_picture`).
 
 Videos come in through ``fetch-media`` downloads, ``media-add``,
 ``media-scan --apply`` and ``generate-media put-in``, which clear the flag
@@ -49,7 +54,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Iterable, Optional
+from typing import TYPE_CHECKING, Callable, Iterable, Optional
 
 from ._utils import _replace_when_free
 
@@ -77,6 +82,15 @@ CLEAR_FLAGS = "h264_metadata=zero_new_constraint_set_flags=1"
 
 #: ffmpeg's options that convert the sound to AAC, as ``fetch-media`` does.
 TO_AAC = ("-c:a", "aac", "-b:a", "128k")
+
+#: ffmpeg's options that re-encode a picture HyperSpin can't play: High
+#: profile, 8-bit 4:2:0, at a quality that looks the same as the source.
+TO_H264 = ("-c:v", "libx264", "-preset", "slow", "-crf", "16", "-profile:v", "high", "-pix_fmt", "yuv420p")
+
+#: Fits a re-encoded picture into 1920x1080, keeping its shape and never
+#: enlarging it, at the even size 4:2:0 needs.
+_FIT = ("scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease"
+        ":force_divisible_by=2:flags=lanczos")
 
 #: The ``media-scan`` import manifest label of a ``check-videos --apply``.
 LABEL = "check-videos"
@@ -354,6 +368,22 @@ def shows_black(path: Path) -> bool:
     return compat is not None and bool(compat & SET5)
 
 
+def other_picture(path: Path) -> Optional[str]:
+    """The codec of *path*'s picture when HyperSpin can't play it: an MP4 /
+    M4V / MOV whose first video track isn't H.264 (``"MPEG-4 Part 2"``,
+    ``"HEVC (H.265)"`` …).  None for H.264, no video track, another
+    container, a codec that can't be told, or a file that can't be read."""
+    if Path(path).suffix.lower() not in SOUND_EXTENSIONS:
+        return None
+    try:
+        with open(path, "rb") as fh:
+            codecs = mp4_codecs(fh, os.fstat(fh.fileno()).st_size)
+    except OSError:
+        return None
+    picture = codecs[0] if codecs else None
+    return picture if picture and picture != H264 else None
+
+
 def sound_codec(path: Path) -> Optional[str]:
     """The codec of *path*'s first sound track (``"AAC"``, ``"MP3"``,
     ``"AC-3"`` …), or None: no sound track, another container, a codec that
@@ -377,18 +407,38 @@ def plays_silent(path: Path) -> Optional[str]:
 
 # ─── clearing and converting ──────────────────────────────────────────────────
 
-def fix_command(ffmpeg: str, src: Path, out: Path, *, flags: bool = True, sound: bool = False) -> list[str]:
+def fix_command(ffmpeg: str, src: Path, out: Path, *, flags: bool = True, sound: bool = False,
+                picture: bool = False) -> list[str]:
     """Every stream copied, the video's ``constraint_set4`` / ``set5``
     zeroed (*flags*), the sound converted to AAC (*sound*).  Data tracks
     are left out: ffmpeg can't copy a timecode track into an MP4, and
-    writes it again from the video's own tag."""
-    cmd = [ffmpeg, "-y", "-hide_banner", "-nostdin", "-loglevel", "error", "-i", str(src),
-           "-map", "0", "-map", "-0:d", "-c", "copy"]
-    if flags:
+    writes it again from the video's own tag.  With *picture*, the first
+    picture that isn't cover art is re-encoded to H.264 instead, and only
+    it and the sound tracks are kept."""
+    kept = ["-map", "0:V:0", "-map", "0:a?"] if picture else ["-map", "0", "-map", "-0:d"]
+    cmd = [ffmpeg, "-y", "-hide_banner", "-nostdin", "-loglevel", "error", "-i", str(src), *kept, "-c", "copy"]
+    if picture:
+        cmd += [*TO_H264, "-vf", _FIT]
+    elif flags:
         cmd += ["-bsf:v", CLEAR_FLAGS]
     if sound:
-        cmd += [*TO_AAC, "-movflags", "+faststart"]
+        cmd += [*TO_AAC]
+    if sound or picture:
+        cmd += ["-movflags", "+faststart"]
     return cmd + [str(out)]
+
+
+def _run_ffmpeg(cmd: list[str], target: Path, timeout: float) -> Optional[str]:
+    """None when ffmpeg wrote *target*, else why not."""
+    try:
+        done = subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=_CREATE_NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        return f"ffmpeg took longer than {timeout:.0f} seconds"
+    except OSError as exc:
+        return f"couldn't run ffmpeg: {exc}"
+    if done.returncode != 0 or not target.is_file() or target.stat().st_size == 0:
+        return f"ffmpeg failed: {_last_line(done.stderr)}"
+    return None
 
 
 def _streams(ffprobe: str, path: Path) -> Optional[tuple[list, float]]:
@@ -439,19 +489,57 @@ def convert_sound(path: Path, ffmpeg: str, ffprobe: str, out: Optional[Path] = N
     return _rewrite(path, ffmpeg, ffprobe, out, flags=clear, sound=True)
 
 
+def convert_picture(path: Path, ffmpeg: str, ffprobe: str, out: Path, *, sound: bool = False) -> Optional[str]:
+    """Re-encode *path*'s picture to H.264 (:data:`TO_H264`, fitted into
+    1920x1080, never enlarged) into *out*, its sound copied, or converted
+    to AAC too when *sound*.  The result must be one HyperSpin plays, with
+    as many sound tracks and the same length (within half a second or 1%)
+    and frames (within 5 or 2%) by ffprobe.  None when done, else why not."""
+    before = _streams(ffprobe, path)
+    if before is None:
+        return "ffprobe couldn't read the video"
+    try:
+        why = _run_ffmpeg(fix_command(ffmpeg, path, out, sound=sound, picture=True), out,
+                          max(600.0, before[1] * 30))
+        if why:
+            return why
+        compat = compat_byte(out)
+        if compat is None or compat & SET5:
+            return "the picture wasn't one HyperSpin plays after ffmpeg"
+        if sound and sound_codec(out) != AAC:
+            return "the sound wasn't AAC after ffmpeg"
+    except OSError as exc:
+        return str(exc)
+    after = _streams(ffprobe, out)
+    if after is None:
+        return "ffprobe couldn't read the video"
+    if (_sounds(before[0]) != _sounds(after[0]) or abs(before[1] - after[1]) > max(0.5, before[1] * 0.01)
+            or not _same_frames(_frames(before[0]), _frames(after[0]))):
+        return "the new video didn't have the same sound tracks, frames and length"
+    return None
+
+
+def _sounds(streams: list) -> int:
+    return sum(1 for s in streams if s[0] == "audio")
+
+
+def _frames(streams: list) -> int:
+    """The first video track's frame count, or 0 when ffprobe gave none."""
+    count = next((s[4] for s in streams if s[0] == "video"), None)
+    return int(count) if str(count or "").isdigit() else 0
+
+
+def _same_frames(before: int, after: int) -> bool:
+    return not before or not after or abs(before - after) <= max(5, before * 0.02)
+
+
 def _rewrite(path: Path, ffmpeg: str, ffprobe: str, out: Optional[Path], *, flags: bool,
              sound: bool) -> Optional[str]:
     target = out or path.with_name(path.stem + "._flagtmp" + path.suffix)
     try:
-        try:
-            done = subprocess.run(fix_command(ffmpeg, path, target, flags=flags, sound=sound),
-                                  capture_output=True, timeout=300, creationflags=_CREATE_NO_WINDOW)
-        except subprocess.TimeoutExpired:
-            return "ffmpeg took longer than 300 seconds"
-        except OSError as exc:
-            return f"couldn't run ffmpeg: {exc}"
-        if done.returncode != 0 or not target.is_file() or target.stat().st_size == 0:
-            return f"ffmpeg failed: {_last_line(done.stderr)}"
+        why = _run_ffmpeg(fix_command(ffmpeg, path, target, flags=flags, sound=sound), target, 300)
+        if why:
+            return why
         if flags:
             compat = compat_byte(target)
             if compat is None or compat & (SET4 | SET5):
@@ -492,6 +580,13 @@ class BlackVideo:
 
 
 @dataclass
+class OtherVideo:
+    system: str
+    path: Path
+    codec: str                       # its picture's: "MPEG-4 Part 2", "HEVC (H.265)" …
+
+
+@dataclass
 class SilentVideo:
     system: str
     path: Path
@@ -509,15 +604,24 @@ class Scan:
     read: int = 0                    # videos looked at
     wheels: int = 0                  # Video folders looked in
     black: list[BlackVideo] = field(default_factory=list)
+    other: list[OtherVideo] = field(default_factory=list)          # the picture isn't H.264
     silent: list[SilentVideo] = field(default_factory=list)
     unplayed: list[UnplayedVideo] = field(default_factory=list)    # not looked at: the .flv plays
 
+    def other_by_wheel(self) -> dict[str, list[OtherVideo]]:
+        """:attr:`other`, wheel by wheel, in the order they were found."""
+        return _by_wheel(self.other)
+
     def silent_by_wheel(self) -> dict[str, list[SilentVideo]]:
         """:attr:`silent`, wheel by wheel, in the order they were found."""
-        wheels: dict[str, list[SilentVideo]] = {}
-        for video in self.silent:
-            wheels.setdefault(video.system, []).append(video)
-        return wheels
+        return _by_wheel(self.silent)
+
+
+def _by_wheel(videos: list) -> dict[str, list]:
+    wheels: dict[str, list] = {}
+    for video in videos:
+        wheels.setdefault(video.system, []).append(video)
+    return wheels
 
 
 def video_folders(media_dir: Path, systems: Optional[Iterable[str]] = None) -> list[tuple[str, Path]]:
@@ -534,11 +638,12 @@ def video_folders(media_dir: Path, systems: Optional[Iterable[str]] = None) -> l
     return [(name, media_dir / name / "Video") for name in names if (media_dir / name / "Video").is_dir()]
 
 
-def find_videos(folders: Iterable[tuple[str, Path]], *, black: bool = True, silent: bool = True) -> Scan:
-    """The videos HyperSpin shows black (*black*) and the ones it plays
-    silent (*silent*) in each ``(wheel, folder)``: the files directly in
-    it, as HyperSpin reads them.  A video beside an ``.flv`` of its name
-    (in any case) never plays: it goes in :attr:`Scan.unplayed`, unread."""
+def find_videos(folders: Iterable[tuple[str, Path]]) -> Scan:
+    """The videos HyperSpin shows black, the ones whose picture it can't
+    play and the ones it plays silent in each ``(wheel, folder)``: the
+    files directly in it, as HyperSpin reads them.  A video beside an
+    ``.flv`` of its name (in any case) never plays: it goes in
+    :attr:`Scan.unplayed`, unread."""
     scan = Scan()
     for system, folder in folders:
         scan.wheels += 1
@@ -555,40 +660,47 @@ def find_videos(folders: Iterable[tuple[str, Path]], *, black: bool = True, sile
                 scan.unplayed.append(UnplayedVideo(system, path))
                 continue
             scan.read += 1
-            if black and shows_black(path):
+            compat = compat_byte(path)
+            if compat is None:                       # not H.264, or not a video at all
+                picture = other_picture(path)
+                if picture:
+                    scan.other.append(OtherVideo(system, path, picture))
+            elif compat & SET5:
                 scan.black.append(BlackVideo(system, path))
-            codec = plays_silent(path) if silent else None
+            codec = plays_silent(path)
             if codec:
                 scan.silent.append(SilentVideo(system, path, codec))
     return scan
-
-
-def find_black_videos(folders: Iterable[tuple[str, Path]]) -> Scan:
-    """The videos HyperSpin shows black in each ``(wheel, folder)``."""
-    return find_videos(folders, silent=False)
 
 
 @dataclass
 class FixResult:
     fixed: list[Path] = field(default_factory=list)
     converted: list[Path] = field(default_factory=list)    # the fixed ones whose sound is now AAC
+    encoded: list[Path] = field(default_factory=list)      # the fixed ones whose picture was re-encoded
     failed: list[tuple[Path, str]] = field(default_factory=list)    # (video, why not)
     import_result: Optional[ImportResult] = None   # putting the fixed copies in, if any
 
 
-def fix_videos(config, scan: Scan, ffmpeg: str, ffprobe: str, manifest_dir: Optional[Path] = None) -> FixResult:
+def fix_videos(config, scan: Scan, ffmpeg: str, ffprobe: str, manifest_dir: Optional[Path] = None,
+               on_encode: Optional[Callable[[int, int, Path], None]] = None) -> FixResult:
     """Fix the videos *scan* found, each once: a black one's flag cleared
     (:func:`clear_flags`), a silent one's sound converted to AAC, its flag
-    cleared too if set (:func:`convert_sound`).  Each is fixed into a temp
-    folder, then put over the original with ``media-scan``'s import (the
-    original backed up first, the manifest labeled :data:`LABEL`, so
+    cleared too if set (:func:`convert_sound`), a picture that isn't H.264
+    re-encoded, with its sound converted if it needs it
+    (:func:`convert_picture`; *on_encode* is told ``(which, of how many,
+    the video)`` before each, as they take a while).  Each is fixed into a
+    temp folder, then put over the original with ``media-scan``'s import
+    (the original backed up first, the manifest labeled :data:`LABEL`, so
     :func:`undo_last_fix` or ``media-scan --undo`` puts them back)."""
     from .media_scan import LocalMediaFile, MediaScanReport, ScanMatch, import_media
 
     black = {video.path for video in scan.black}
     silent = {video.path for video in scan.silent}
+    other = {video.path for video in scan.other}
+    encoding = 0
     videos: dict[Path, str] = {}                    # each video once, in the order found
-    for video in [*scan.black, *scan.silent]:
+    for video in [*scan.black, *scan.silent, *scan.other]:
         videos.setdefault(video.path, video.system)
     result = FixResult()
     with tempfile.TemporaryDirectory(prefix="spindoctor-videos-") as tmp:
@@ -596,7 +708,12 @@ def fix_videos(config, scan: Scan, ffmpeg: str, ffprobe: str, manifest_dir: Opti
         originals: dict[Path, Path] = {}
         for n, (path, system) in enumerate(videos.items()):
             fixed = Path(tmp) / f"{n}{path.suffix.lower()}"
-            if path in silent:
+            if path in other:
+                encoding += 1
+                if on_encode:
+                    on_encode(encoding, len(other), path)
+                why = convert_picture(path, ffmpeg, ffprobe, fixed, sound=path in silent)
+            elif path in silent:
                 why = convert_sound(path, ffmpeg, ffprobe, out=fixed, clear=path in black)
             else:
                 why = clear_flags(path, ffmpeg, ffprobe, out=fixed)
@@ -613,6 +730,7 @@ def fix_videos(config, scan: Scan, ffmpeg: str, ffprobe: str, manifest_dir: Opti
             result.import_result = done
             result.fixed = [target for _src, target in done.imported]
             result.converted = [target for src, target in done.imported if originals.get(src) in silent]
+            result.encoded = [target for src, target in done.imported if originals.get(src) in other]
             result.failed += [(originals.get(src, src), why) for src, why in done.skipped]
     return result
 
@@ -641,7 +759,7 @@ def fixed_in(manifest: Path) -> list[Path]:
 
 
 def undo_last_fix(manifest_dir: Optional[Path] = None) -> Optional[tuple[Path, dict]]:
-    """Put back the originals of the newest :func:`fix_black_videos`:
+    """Put back the originals of the newest :func:`fix_videos`:
     ``(manifest, summary)``, or None when there is none."""
     from .media_scan import undo_import
 

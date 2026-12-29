@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **`check-videos` and `doctor` find wheel videos whose picture HyperSpin can't play, and `check-videos --apply` converts them.** HyperSpin plays only H.264 in an MP4, but `check-videos` looked only for the flag it shows black and for sound it can't play, so it called a wheel with four MPEG-4 Part 2 clips fine. It now lists every MP4 whose picture is another format (MPEG-4 Part 2, HEVC, AV1 …), and `--apply` re-encodes them to H.264 at a quality that looks the same; `--undo --apply` puts the originals back. `doctor` has a new Video formats check, and reads the videos once instead of twice.
 - **Choose which intro video HyperSpin plays.** The swap only picked at random. Select a video on the Intro Video page and click **Use selected**, or run `introvideo swap "<FILENAME>"`. **Swap now**, `introvideo swap` with no name and the login auto-run still pick at random, so disable auto-run to keep your choice past the next login.
 
 ### Changed

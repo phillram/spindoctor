@@ -569,11 +569,11 @@ def target_problem(config: Config) -> Optional[str]:
 
 # ── converting what HyperSpin can't play ──────────────────────────────────────
 
-#: x264 settings for a picture that has to be re-encoded (AV1, VP9, HEVC …):
-#: High profile, 8-bit 4:2:0 like every intro a real cabinet's HyperSpin
-#: played, at a quality that looks the same as the source (CRF 16).
-CONVERT_VIDEO = ("-c:v", "libx264", "-preset", "slow", "-crf", "16", "-profile:v", "high",
-                 "-pix_fmt", "yuv420p")
+#: x264 settings for a picture that has to be re-encoded (AV1, VP9, HEVC …),
+#: as ``check-videos`` uses for a wheel's videos: High profile, 8-bit 4:2:0
+#: like every intro a real cabinet's HyperSpin played, at a quality that
+#: looks the same as the source (CRF 16).
+CONVERT_VIDEO = videoflags.TO_H264
 #: The CRF in :data:`CONVERT_VIDEO`, for messages.
 CONVERT_CRF = 16
 #: Sound that isn't AAC becomes AAC at this rate (the intros a real cabinet

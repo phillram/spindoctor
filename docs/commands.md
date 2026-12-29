@@ -99,7 +99,7 @@ Options: `--system/-s`, `--all`, `--help`.
 
 ## `check-videos`
 
-Find videos HyperSpin shows black or plays silent, and fix them.
+Find videos HyperSpin shows black, can't play or plays silent, and fix them.
 
 Options: `--system/-s`, `--all`, `--apply`, `--undo`, `--help`.
 
