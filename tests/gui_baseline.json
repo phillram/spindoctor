@@ -1752,7 +1752,7 @@
     "commands": [
      {
       "exit": 1,
-      "run": "spindoctor introvideo install-autorun --delay-minutes 1 --apply"
+      "run": "spindoctor introvideo install-autorun --delay-minutes 2 --apply"
      }
     ],
     "outcome": "command"
@@ -1761,7 +1761,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor introvideo install-autorun --delay-minutes 1"
+      "run": "spindoctor introvideo install-autorun --delay-minutes 2"
      }
     ],
     "outcome": "command"
