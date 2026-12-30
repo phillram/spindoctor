@@ -1212,6 +1212,69 @@ def remove_toolkit_wheel_art(hyperspin_dir: Path, system_name: str, helper, *, a
     return dest
 
 
+def _toolkit_video(hyperspin_dir: Path, system_name: str, name: str, asset: str) -> "tuple[Optional[Path], Path]":
+    """A bundled Toolkit video (None if there's none) and where it goes:
+    ``<hyperspin_dir>/Media/<system>/Video/<name>.mp4``."""
+    src = Path(__file__).parent / "assets" / asset
+    dest = hyperspin_dir / "Media" / system_name / "Video" / f"{name}.mp4"
+    return (src if src.is_file() else None), dest
+
+
+def _install_toolkit_video(src: "Optional[Path]", dest: Path) -> "tuple[Optional[Path], str]":
+    if src is None:
+        return None, "no_asset"
+    # HyperSpin plays <name>.flv before <name>.mp4 and an .mp4 before a still,
+    # so any of them means the wheel has its own.
+    if any(dest.with_name(dest.stem + ext).exists() for ext in (".mp4", ".flv", ".png", ".jpg", ".swf")):
+        return dest, "skipped"
+    return _install_asset(src, dest, dry_run=False)
+
+
+def _remove_toolkit_video(src: "Optional[Path]", dest: Path, *, apply: bool) -> Optional[Path]:
+    try:
+        if (src is None or not dest.is_file() or dest.stat().st_size != src.stat().st_size
+                or dest.read_bytes() != src.read_bytes()):
+            return None
+        if apply:
+            dest.unlink()
+    except OSError:
+        return None
+    return dest
+
+
+def install_toolkit_video(hyperspin_dir: Path, system_name: str, helper) -> "tuple[Optional[Path], str]":
+    """Copy a helper's bundled video to the wheel it was added to.
+
+    A video or still already there for the entry is kept.  Returns
+    ``(dest, status)`` like :func:`install_toolkit_wheel_art`.
+    """
+    return _install_toolkit_video(
+        *_toolkit_video(hyperspin_dir, system_name, helper.name, f"toolkit_{helper.key}.mp4"))
+
+
+def remove_toolkit_video(hyperspin_dir: Path, system_name: str, helper, *, apply: bool) -> Optional[Path]:
+    """The helper's video, removed when *apply*, if it's still SpinDoctor's
+    byte for byte.  Returns the path it removed (or would), else None."""
+    return _remove_toolkit_video(
+        *_toolkit_video(hyperspin_dir, system_name, helper.name, f"toolkit_{helper.key}.mp4"), apply=apply)
+
+
+def _toolkit_menu_video(hyperspin_dir: Path, system_name: str) -> "tuple[Optional[Path], Path]":
+    # The video says TOOLKIT, so it's only for a wheel with that name.
+    src, dest = _toolkit_video(hyperspin_dir, "Main Menu", system_name, "video_Toolkit.mp4")
+    return (src if system_name.casefold() == "toolkit" else None), dest
+
+
+def install_toolkit_menu_video(hyperspin_dir: Path, system_name: str) -> "tuple[Optional[Path], str]":
+    """Copy the main menu's video for the Toolkit wheel, unless it has one."""
+    return _install_toolkit_video(*_toolkit_menu_video(hyperspin_dir, system_name))
+
+
+def remove_toolkit_menu_video(hyperspin_dir: Path, system_name: str, *, apply: bool) -> Optional[Path]:
+    """The Toolkit wheel's main menu video, removed when *apply*, if it's still SpinDoctor's."""
+    return _remove_toolkit_video(*_toolkit_menu_video(hyperspin_dir, system_name), apply=apply)
+
+
 def install_system_background(
     hyperspin_dir: Path,
     system_name: str,

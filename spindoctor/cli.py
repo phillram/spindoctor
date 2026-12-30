@@ -5801,7 +5801,7 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
                 f"Would add {len(names)} entry(ies) to "
                 f"[cyan]{db_path.name}[/cyan]: "
                 + ", ".join(f"[bold]{n}[/bold]" for n in names)
-                + ", with wheel art where the wheel has none"
+                + ", with wheel art and videos where the wheel has none"
             )
             return
     elif output_dir:
@@ -5945,6 +5945,27 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
             f"[dim]kept the wheel art already there for {len(kept_art)} entry(ies): "
             + ", ".join(p.stem for p in kept_art) + "[/dim]"
         )
+
+    # Their videos, and the main menu's for a wheel named Toolkit: same rules.
+    from .rocketlauncher import install_toolkit_menu_video, install_toolkit_video
+    videos = [install_toolkit_video(Path(config.hyperspin_dir), add_to_system, h) for h in picked]
+    new_videos = [p for p, status in videos if status == "installed"]
+    kept_videos = [p for p, status in videos if status == "skipped"]
+    if new_videos:
+        console.print(
+            f"[green]+[/green] added videos for {len(new_videos)} entry(ies) → "
+            f"[cyan]{new_videos[0].parent}[/cyan]"
+        )
+    if kept_videos:
+        console.print(
+            f"[dim]kept the video or still already there for {len(kept_videos)} entry(ies): "
+            + ", ".join(p.stem for p in kept_videos) + "[/dim]"
+        )
+    menu_video, menu_status = install_toolkit_menu_video(Path(config.hyperspin_dir), add_to_system)
+    if menu_status == "installed":
+        console.print(f"[green]+[/green] added the main menu video → [cyan]{menu_video}[/cyan]")
+    elif menu_status == "skipped":
+        console.print(f"[dim]kept the main menu video or still already there for {add_to_system}[/dim]")
 
     # Write the PCLauncher module INI (Modules/PCLauncher/<system>.ini).
     # PCLauncher.ahk reads *this* file to look up [<game>] sections containing
@@ -6181,6 +6202,23 @@ def uninstall_tools(tools, add_to_system, apply_changes):
                         f"{'–' if apply_changes else '?'}[/{'green' if apply_changes else 'yellow'}] "
                         f"{verb} SpinDoctor's wheel art for {len(art)} entry(ies) from "
                         f"[cyan]{art[0].parent}[/cyan]"
+                    )
+                # Their videos too, and the main menu's once no helper is left.
+                from .rocketlauncher import remove_toolkit_menu_video, remove_toolkit_video
+                own = (*th.HELPERS, *th.merged_into(th.MERGED.values()))
+                videos = [remove_toolkit_video(Path(config.hyperspin_dir), add_to_system, h,
+                                               apply=apply_changes)
+                          for h in own if h.name in present_entries]
+                if not any(h.name not in present_entries and db.get(h.name) for h in own):
+                    videos.append(remove_toolkit_menu_video(
+                        Path(config.hyperspin_dir), add_to_system, apply=apply_changes))
+                videos = [p for p in videos if p is not None]
+                if videos:
+                    console.print(
+                        f"[{'green' if apply_changes else 'yellow'}]"
+                        f"{'–' if apply_changes else '?'}[/{'green' if apply_changes else 'yellow'}] "
+                        f"{verb} {len(videos)} of SpinDoctor's video(s): "
+                        + ", ".join(f"[cyan]{p}[/cyan]" for p in videos)
                     )
             else:
                 console.print(

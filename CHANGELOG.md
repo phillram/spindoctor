@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Videos for the Toolkit wheel.** Every tool `install-tools --add-to-system` can put on a wheel now comes with a 10-second video that shows what it does, and a wheel named Toolkit gets a 90-second one for the main menu. They are installed with the tools, only where there is no video or still yet, so your own are never replaced. `uninstall-tools` removes them only while they are still SpinDoctor's. To add them to tools you already have, install the tools again.
+
 ## [5.0.0] - 2026-12-29
 
 Cabinet reliability and interface cleanup release. This is a major version because obsolete developer commands, script wrappers, the legacy build option and automatic 2.x / early-3.x migrations are removed; see **Removed** below for replacements. Idle Tour recovers its keyboard and handles late key presses, wheel videos HyperSpin cannot play can be converted, intro videos can be selected directly, and blank themes keep the game list readable. Windows 7 SP1+ and Windows 10/11 downloads remain available.

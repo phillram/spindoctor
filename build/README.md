@@ -49,6 +49,11 @@ python build/make_toolkit_art.py --only <key>
 Replace `<key>` with the helper key. `tests/test_toolkit_wheel_art.py` verifies
 coverage. Runtime users need neither the drawing font nor Pillow for these logos.
 
+Toolkit videos are committed too: `assets/toolkit_<key>.mp4` for each wheel helper
+and `assets/video_Toolkit.mp4` for the main menu. A replacement must be H.264 Main
+profile, level 4.0 at most, without B-frames, with AAC sound and `+faststart`;
+`tests/test_toolkit_videos.py` checks that and that every wheel helper has one.
+
 ## Release
 
 The tag-triggered `release.yml` builds/smokes both toolchains, packages separate
