@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **`play-times` stops RocketLauncher losing play times, and repairs the blank ones.** When a game fails to start, RocketLauncher's `Lib\Statistics.ahk` wipes its saved play time, its wheel's total and the overall one, and they stay blank after that, so the game ranks too low in Most Played. `play-times --apply` changes that script so a failed launch saves nothing and a blank counts as 0, sets blank game times to 0, and works out blank wheel totals again. The originals go in `.spindoctor/play-times/`. A script version SpinDoctor doesn't know is left alone, as are statistics files with part of another file in them. `doctor` has a new **Play times** check; in the GUI it is **Diagnostics → Fix lost play times**, which follows Apply changes.
+
 ## [5.0.0] - 2026-12-29
 
 Cabinet reliability and interface cleanup release. This is a major version because obsolete developer commands, script wrappers, the legacy build option and automatic 2.x / early-3.x migrations are removed; see **Removed** below for replacements. Idle Tour recovers its keyboard and handles late key presses, wheel videos HyperSpin cannot play can be converted, intro videos can be selected directly, and blank themes keep the game list readable. Windows 7 SP1+ and Windows 10/11 downloads remain available.

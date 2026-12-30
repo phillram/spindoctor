@@ -470,6 +470,13 @@ Arguments: `SYSTEM_NAME`, `GAME`.
 Options: `--set`, `--from-csv`, `--apply`, `--output-dir`, `--help`.
 
 
+## `play-times`
+
+Stop RocketLauncher losing play times, and repair the lost ones.
+
+Options: `--apply`, `--help`.
+
+
 ## `preview`
 
 Generate visual previews of a system's wheels / themes / media.
