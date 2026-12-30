@@ -393,6 +393,14 @@ def test_gui_startup_tools_have_their_own_buttons(monkeypatch):
             ["install-tools", "--tool", "hyperspin-watchdog", "--apply"],
             ["uninstall-tools", "--tool", "hyperspin-watchdog", "--apply"],
         ]
+        app._startup_wait_var.set("5")
+        app._run_install_startup_tools()
+        assert ran.pop() == ["install-tools", "--tool", "hyperspin-watchdog",
+                             "--after-intro-minutes", "5", "--apply"]
+        app._startup_wait_var.set("soon")
+        app._run_install_startup_tools()
+        assert len(ran) == 3
+        app._startup_wait_var.set("")
 
         # A wheel tool checked alone is not added to the Startup Script.
         app._tools_pick_vars["hyperspin-watchdog"].set(False)

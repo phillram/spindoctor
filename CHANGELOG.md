@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **Install the Idle Tour and HyperSpin Watchdog again, and click Enable auto-run again for the intro swap and the wheel refresh,** so they wait for the intro video. Your settings files are kept.
+
+### Changed
+
+- **Everything SpinDoctor starts with the cabinet now waits until HyperSpin's intro video has ended, and for how long after it is a setting.** The Idle Tour and HyperSpin Watchdog loaded while the intro played, and the intro swap and wheel refresh ran a fixed time after login, which can be in the middle of a long intro; loading SpinDoctor then competes with the video. Their `.bat` files now watch HyperSpin's `log.txt` for the end of the intro (or a skipped one) and wait 2 more minutes before SpinDoctor loads. Set the minutes with `install-tools --after-intro-minutes` or `StartAfterIntroMinutes` in the Idle Tour and Watchdog settings files, with `introvideo install-autorun --delay-minutes` (it used to count from the login), or in the GUI on the Custom Wheels and Intro Video pages.
+
 ## [5.0.0] - 2026-12-29
 
 Cabinet reliability and interface cleanup release. This is a major version because obsolete developer commands, script wrappers, the legacy build option and automatic 2.x / early-3.x migrations are removed; see **Removed** below for replacements. Idle Tour recovers its keyboard and handles late key presses, wheel videos HyperSpin cannot play can be converted, intro videos can be selected directly, and blank themes keep the game list readable. Windows 7 SP1+ and Windows 10/11 downloads remain available.

@@ -66,6 +66,8 @@ import time
 from pathlib import Path
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
+from .startup_wait import SETTING_TEXT
+
 HYPERSPIN = "HyperSpin.exe"
 ROCKETLAUNCHER = "RocketLauncher.exe"
 #: Written next to ``HyperSpin Watchdog.bat`` by install-tools, and kept on a re-install.
@@ -142,6 +144,7 @@ DEFAULT_SETTINGS_TEXT = (
     "[HyperSpinWatchdog]\r\n"
     "; 0 switches the watchdog off without touching the Startup Script.\r\n"
     "Enabled=1\r\n"
+    + SETTING_TEXT +
     "; 0 = only watch and log (to ~/.spindoctor/toolkit.log), never restart:\r\n"
     "; for learning how long HyperSpin lasts on this cabinet.\r\n"
     "Restart=1\r\n"

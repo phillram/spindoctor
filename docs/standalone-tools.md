@@ -144,8 +144,10 @@ taskbar. Resolution changes are saved. LED reset needs the compatible
 
 ## Wiring into Windows startup
 
-In **Custom Wheels → Auto-refresh on cabinet startup**, enable the logon task
-with a delay, or disable it; **Status** says which it is. Generated BAT/VBS shims run embedded workers
+In **Custom Wheels → Auto-refresh on cabinet startup**, enable the logon task,
+or disable it; **Status** says which it is. It runs the number of minutes you set after
+HyperSpin's intro video ends, or 10 minutes after login if HyperSpin hasn't started.
+A task enabled in 5.0.0 or earlier counts from the login until you click **Enable auto-run** again. Generated BAT/VBS shims run embedded workers
 hidden at low priority. Task Scheduler permissions depend on local policy.
 The intro-video task is separate.
 
