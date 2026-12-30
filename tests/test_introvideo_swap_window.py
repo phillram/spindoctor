@@ -71,6 +71,16 @@ def test_duration_skips_a_64_bit_mdat_and_reads_mov(tmp_path):
     assert iv.video_duration_seconds(_mp4(tmp_path / "b.m4v", 35.0)) == 35.0
 
 
+def test_list_videos_gives_each_length(pool):
+    cfg, folder, _target = pool
+    _mp4(folder / "a.mp4", 35.0)
+    (folder / "Disabled").mkdir()
+    _mp4(folder / "Disabled" / "b.mp4", 184.0)
+    (folder / "c.avi").write_bytes(b"a" * 100)
+    assert [(v.filename, v.seconds) for v in iv.list_videos(cfg)] == [
+        ("a.mp4", 35.0), ("b.mp4", 184.0), ("c.avi", None)]
+
+
 def test_duration_is_none_when_it_cant_be_read(tmp_path):
     assert iv.video_duration_seconds(tmp_path / "missing.mp4") is None
     (tmp_path / "junk.mp4").write_bytes(b"a" * 100)

@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **The Intro Video page shows how long each video is, not its file size.** The Length column shows minutes and seconds, or "-" when the length can't be read (only MP4, M4V and MOV files give one). `introvideo list` still shows the size.
+
 ## [5.0.0] - 2026-12-29
 
 Cabinet reliability and interface cleanup release. This is a major version because obsolete developer commands, script wrappers, the legacy build option and automatic 2.x / early-3.x migrations are removed; see **Removed** below for replacements. Idle Tour recovers its keyboard and handles late key presses, wheel videos HyperSpin cannot play can be converted, intro videos can be selected directly, and blank themes keep the game list readable. Windows 7 SP1+ and Windows 10/11 downloads remain available.

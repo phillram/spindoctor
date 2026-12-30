@@ -15717,18 +15717,18 @@ class _SpinDoctorGUI:
         tree_frame.columnconfigure(0, weight=1)
         tree_frame.rowconfigure(0, weight=1)
 
-        columns = ("status", "size", "plays")
+        columns = ("status", "length", "plays")
         tree = self.ttk.Treeview(
             tree_frame, columns=columns, show="tree headings", height=12,
             selectmode="extended",
         )
         tree.heading("#0", text="File")
         tree.heading("status", text="Status")
-        tree.heading("size", text="Size")
+        tree.heading("length", text="Length")
         tree.heading("plays", text="Plays in HyperSpin")
         tree.column("#0", width=self._px(380))
         tree.column("status", width=self._px(100), anchor="center")
-        tree.column("size", width=self._px(90), anchor="e")
+        tree.column("length", width=self._px(90), anchor="e")
         tree.column("plays", width=self._px(320))
         tscroll = self._vertical_scrollbar(tree_frame, tree)
         tree.grid(row=0, column=0, sticky="nsew")
@@ -15909,6 +15909,7 @@ class _SpinDoctorGUI:
         tree.delete(*tree.get_children())
         self._introvideo_videos = {}
         from .introvideo import IntroVideoError, list_videos
+        from .scraper import _fmt_duration
 
         config = load_config()
         try:
@@ -15925,9 +15926,9 @@ class _SpinDoctorGUI:
             return
         for v in videos:
             status = "enabled" if v.enabled else "disabled"
-            size = f"{v.size_bytes / 1_048_576:.1f} MB" if v.size_bytes else "-"
+            length = _fmt_duration(v.seconds) if v.seconds is not None else "-"
             plays = "yes" if v.problem is None else f"no: {v.problem}"
-            iid = tree.insert("", "end", text=v.filename, values=(status, size, plays))
+            iid = tree.insert("", "end", text=v.filename, values=(status, length, plays))
             self._introvideo_videos[iid] = v
 
     def _refresh_introvideo_autorun_status(self, *, op_failed: bool = False) -> None:
