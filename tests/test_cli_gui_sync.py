@@ -72,6 +72,8 @@ IMPORT_GAPS = {
     "config:get_game_override", "config:get_system_overrides", "config:get_systems", "database:find_database",
     "database:load_database", "idle_tour:settings_location", "introvideo:autorun_status", "introvideo:list_videos",
     "rocketlauncher:list_exe_candidates", "romutils:similarity", "scraper:SteamClient",
+    # Wheel refresh at login: the GUI writes its .bat in-process, like :autostart; needs an auto-refresh command.
+    "startup_wait:bat_minutes", "startup_wait:task_lines",
     # Cabinet tools box (#799): helper lists and status read in-process; needs an install-tools --json status.
     "toolkit_helpers:STARTUP_HELPERS", "toolkit_helpers:WHEEL_HELPERS", "toolkit_status:NOT_INSTALLED",
     "toolkit_status:statuses",
