@@ -25,7 +25,8 @@ Pip console scripts call the same implementations.
 | Themes/animations | `themes`, `preview`, `lwax`, `lwax_patterns`, `lwax_cute`, `lwax_flash` |
 
 `_utils` supplies filesystem primitives; `_text` handles legacy editable text;
-`_net` HTTP sessions; `_compat` platform differences; `_errors` error messages;
+`_net` HTTP sessions; `_redact` scraper sign-in details in URLs and messages;
+`_compat` platform differences; `_errors` error messages;
 `_singleton` the GUI lock. Keep domain policy out of generic helpers.
 
 LED animations: `lwax` parses input maps and holds the generic builders,

@@ -1,4 +1,8 @@
-"""Saved metadata decisions outrank new scores in every CLI selection mode."""
+"""How ``fetch-meta`` and ``fetch-media`` decide which game a ROM is.
+
+Saved decisions outrank new scores in every CLI selection mode.
+"""
+import csv
 from types import SimpleNamespace
 
 import pytest
@@ -6,9 +10,11 @@ from click.testing import CliRunner
 
 from spindoctor import matcher, scraper
 from spindoctor.cli import cli
-from spindoctor.database import load_database
+from spindoctor.config import save_config
+from spindoctor.database import GameEntry, HyperspinDatabase, load_database
 from spindoctor.scraper import GameMetadata
 from tests.helpers import build_nes_library
+from tests.test_fetch_media_needed_games import _fake_downloads, _remove_wheel
 
 
 @pytest.mark.parametrize("score", [.5, .99])
@@ -60,3 +66,222 @@ def test_legacy_unqualified_choice_is_not_trusted_when_providers_collide():
         GameMetadata(name="Second", source="thegamesdb", source_id="42"),
     ]
     assert matcher.cached_match("game", candidates, {"game": "42"}) == (False, None)
+
+
+# ─── fetch-media decides the same way ─────────────────────────────────────────
+
+def _wheel(name, score):
+    return GameMetadata(name=name, source_id=name.lower(), match_score=score,
+                        wheel_url=f"https://example.invalid/{name.lower()}.png")
+
+
+def _fetch_wheel(monkeypatch, tmp_path, candidates, *options, answer=None):
+    """Run ``fetch-media`` for mario's missing wheel. Returns the output, the
+    URLs it downloads, and the candidates it asked the source to complete."""
+    from spindoctor.media import MediaDownloader
+
+    monkeypatch.setattr(matcher, "CACHE_DIR", tmp_path / "decisions")
+    _remove_wheel(tmp_path, "mario")
+    completed = []
+    monkeypatch.setattr(scraper, "build_client", lambda *args, **kwargs: SimpleNamespace(
+        fetch_with_search=lambda *args, **kwargs: candidates,
+        load_media=lambda meta: completed.append(meta.name),
+    ))
+    _fake_downloads(monkeypatch, [])
+    urls = []
+    download_many = MediaDownloader.download_many
+
+    def recording(self, jobs, *args, **kwargs):
+        urls.extend(url for _game, _type, url in jobs)
+        return download_many(self, jobs, *args, **kwargs)
+
+    monkeypatch.setattr(MediaDownloader, "download_many", recording)
+    result = CliRunner().invoke(cli, ["fetch-media", "--system", "nes", "--types", "wheel",
+                                      *options, "--apply"], input=answer)
+    assert result.exit_code == 0, result.output
+    return result.output, urls, completed
+
+
+@pytest.mark.parametrize("score", [.5, .99])
+@pytest.mark.parametrize("mode", ["--interactive", "--auto-best", "--skip-ambiguous"])
+@pytest.mark.parametrize("skipped", [False, True])
+def test_fetch_media_respects_saved_choice_and_skip(
+    isolated_config, tmp_path, monkeypatch, score, mode, skipped,
+):
+    build_nes_library(tmp_path)
+    candidates = [_wheel("First", score), _wheel("Second", .4)]
+    monkeypatch.setattr(matcher, "CACHE_DIR", tmp_path / "decisions")
+    matcher.save_cache("nes", {"mario": matcher.SKIP_SENTINEL if skipped
+                               else f"{candidates[1].source}:second"})
+    monkeypatch.setattr(matcher, "_prompt", lambda *args: pytest.fail("saved choices must not prompt"))
+
+    _out, urls, _completed = _fetch_wheel(monkeypatch, tmp_path, candidates, mode)
+
+    assert urls == ([] if skipped else ["https://example.invalid/second.png"])
+
+
+@pytest.mark.parametrize("mode, answer, downloaded", [
+    ("--skip-ambiguous", None, None),
+    ("--interactive", "0\n", None),
+    ("--interactive", "2\n", "second"),
+    ("--auto-best", None, "first"),
+])
+def test_fetch_media_settles_an_unsure_match_as_asked(
+    isolated_config, tmp_path, monkeypatch, mode, answer, downloaded,
+):
+    build_nes_library(tmp_path)
+    report = tmp_path / "report.csv"
+
+    out, urls, completed = _fetch_wheel(
+        monkeypatch, tmp_path, [_wheel("First", .6), _wheel("Second", .5)],
+        mode, "--report", str(report), answer=answer)
+
+    assert urls == ([f"https://example.invalid/{downloaded}.png"] if downloaded else [])
+    # A search result other than the best one comes without its media.
+    assert completed == (["Second"] if downloaded == "second" else [])
+    assert "First" in out and "60%" in out
+    with open(report, newline="", encoding="utf-8") as f:
+        mario = next(r for r in csv.DictReader(f) if r["rom_name"] == "mario")
+    assert mario["wheel_result"] == ("downloaded" if downloaded else "ambiguous")
+
+
+@pytest.mark.parametrize("configured, options, accepted", [
+    (.8, [], True),
+    (.95, [], False),
+    (.95, ["--threshold", "0.8"], True),
+])
+def test_fetch_media_uses_the_match_threshold(
+    isolated_config, tmp_path, monkeypatch, configured, options, accepted,
+):
+    cfg = build_nes_library(tmp_path)
+    cfg.match_threshold = configured
+    save_config(cfg)
+
+    _out, urls, _completed = _fetch_wheel(monkeypatch, tmp_path, [_wheel("First", .9)],
+                                          "--skip-ambiguous", *options)
+
+    assert bool(urls) is accepted
+
+
+def test_a_lone_unsure_match_is_asked_about(tmp_path, monkeypatch):
+    monkeypatch.setattr(matcher, "CACHE_DIR", tmp_path)
+    only = GameMetadata(name="Something else", source_id="1", match_score=.3)
+    monkeypatch.setattr("builtins.input", lambda *args: "0")
+    assert matcher.choose_match("game", [only], "nes") is None
+    assert matcher.choose_match("other game", [only], "nes", interactive=False) is only
+
+
+# ─── what a run says and writes ───────────────────────────────────────────────
+
+def _found(monkeypatch, **fields):
+    monkeypatch.setattr(scraper, "build_client", lambda *args, **kwargs: SimpleNamespace(
+        fetch_with_search=lambda name, *args, **kwargs: [
+            GameMetadata(name=name, source_id="1", match_score=1.0, **fields)],
+    ))
+
+
+@pytest.mark.parametrize("apply_changes", [False, True])
+def test_fetch_meta_lists_the_values_it_replaces(isolated_config, tmp_path, monkeypatch, apply_changes):
+    cfg = build_nes_library(tmp_path)
+    _found(monkeypatch, year="1999", genre="Platformer", rating="4")
+
+    result = CliRunner().invoke(cli, ["fetch-meta", "--system", "nes", "--game", "mario",
+                                      "--all-games", "--auto-best"]
+                                + (["--apply"] if apply_changes else []))
+
+    assert result.exit_code == 0, result.output
+    verb = "replaced" if apply_changes else "would replace"
+    assert f"{verb} year: 1985 → 1999" in result.output
+    # The same genre again, and a rating that was empty, aren't replacements.
+    assert "genre:" not in result.output and "rating:" not in result.output
+    mario = load_database("nes", cfg.databases_dir).games()["mario"]
+    assert (mario.year, mario.rating) == (("1999", "4") if apply_changes else ("1985", ""))
+
+
+@pytest.mark.parametrize("command", [
+    ["fetch-meta", "--system", "nes", "--all-games", "--auto-best"],
+    ["update-db", "--system", "nes"],
+])
+def test_only_an_applied_run_writes_the_auto_audit(isolated_config, tmp_path, monkeypatch, command):
+    cfg = build_nes_library(tmp_path)
+    exports = tmp_path / "exports"
+    cfg.auto_audit_export_dir = str(exports)
+    save_config(cfg)
+    _found(monkeypatch, year="1999")
+
+    assert CliRunner().invoke(cli, command).exit_code == 0
+    assert not exports.exists()
+
+    assert CliRunner().invoke(cli, [*command, "--apply"]).exit_code == 0
+    assert len(list(exports.glob("audit_*.csv"))) == 1
+
+
+def _add_system_with_mario(tmp_path, system):
+    (tmp_path / "roms" / system).mkdir()
+    (tmp_path / "roms" / system / "mario.nes").write_text("rom", encoding="utf-8")
+    folder = tmp_path / "hs" / "Databases" / system
+    folder.mkdir()
+    db = HyperspinDatabase(system, folder / f"{system}.xml")
+    db.upsert_game(GameEntry(name="mario", description="Mario"))
+    db.save()
+
+
+def test_fetch_media_report_keeps_same_named_games_apart(isolated_config, tmp_path, monkeypatch):
+    """mario is in both systems; the source has only the nes one."""
+    build_nes_library(tmp_path)
+    _remove_wheel(tmp_path, "mario")
+    _add_system_with_mario(tmp_path, "snes")
+    monkeypatch.setattr(scraper, "build_client", lambda *args, **kwargs: SimpleNamespace(
+        fetch_with_search=lambda name, system, **kwargs: (
+            [_wheel("Mario", 1.0)] if system == "nes" else []),
+    ))
+    _fake_downloads(monkeypatch, [])
+    report = tmp_path / "report.csv"
+
+    result = CliRunner().invoke(cli, ["fetch-media", "--all", "--types", "wheel", "--apply",
+                                      "--report", str(report)])
+
+    assert result.exit_code == 0, result.output
+    with open(report, newline="", encoding="utf-8") as f:
+        rows = list(csv.reader(f))
+    wheel = rows[0].index("wheel_result")
+    audited = {(r[0], r[1]): r[wheel] for r in rows[1:] if len(r) == len(rows[0])}
+    assert audited[("nes", "mario")] == "downloaded"
+    assert audited[("snes", "mario")] == "no_match"
+    footer = rows[rows.index(["Games with missing media this run"]) + 2:]
+    assert footer == [["snes", "mario", "wheel"]]
+    assert "[snes] mario: wheel" in result.output
+    assert "[nes] mario" not in result.output
+
+
+def test_fetch_meta_names_every_system_a_game_wasnt_found_for(isolated_config, tmp_path, monkeypatch):
+    build_nes_library(tmp_path)
+    _add_system_with_mario(tmp_path, "snes")
+    monkeypatch.setattr(scraper, "build_client", lambda *args, **kwargs: SimpleNamespace(
+        fetch_with_search=lambda *args, **kwargs: []))
+
+    result = CliRunner().invoke(cli, ["fetch-meta", "--all", "--all-games"])
+
+    assert result.exit_code == 0, result.output
+    assert "[nes] mario" in result.output and "[snes] mario" in result.output
+
+
+@pytest.mark.parametrize("command", [
+    ["fetch-meta", "--system", "nes", "--all-games"],
+    ["fetch-media", "--system", "nes", "--types", "wheel", "--overwrite"],
+])
+def test_a_source_that_fails_is_shown_while_another_answers(
+    isolated_config, tmp_path, monkeypatch, command,
+):
+    build_nes_library(tmp_path)
+    monkeypatch.setattr(scraper, "build_client", lambda *args, **kwargs: SimpleNamespace(
+        fetch_with_search=lambda *args, **kwargs: [_wheel("Mario", 1.0)],
+        source_errors=("ScreenScraper: HTTP 430 (quota)",),
+    ))
+
+    result = CliRunner().invoke(cli, command)
+
+    assert result.exit_code == 0, result.output
+    out = " ".join(result.output.split())
+    assert out.count("HTTP 430 (quota)") == 1       # not once per game
+    assert "ScreenScraper failed for 3 game(s)" in out

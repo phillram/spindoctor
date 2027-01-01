@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,7 +24,9 @@ _log = logging.getLogger(__name__)
 
 import requests
 
+from . import mediafiles
 from ._net import make_session
+from ._redact import add_screenscraper_login, redact, screenscraper_login
 from ._utils import win_safe_stem as _win_safe_stem
 from .config import Config
 from .placeholders import forget as _forget, taken as _taken
@@ -172,6 +175,40 @@ def _image_readable(path: Path) -> Optional[bool]:
         return True
     except Exception:
         return False
+
+
+_SOUND_EXTS = frozenset(MEDIA_SEARCH_EXTENSIONS["sound"])
+
+
+def _wrong_reply(part: Path, dest: Path) -> str:
+    """Why the finished download *part* isn't what belongs at *dest* ("" when it can be).
+
+    A source without the file can answer "OK" with a word such as
+    ``NOMEDIA``, an error page or another kind of file. The content decides,
+    not the extension: a JPEG for a ``.png`` or an FLV for an ``.mp4`` is fine.
+    """
+    ext = dest.suffix.lower()
+    if ext == ".png":
+        readable = _image_readable(part)
+        if readable is not None:
+            return "" if readable else "the downloaded file isn't a picture SpinDoctor can read"
+    if ext == ".zip":
+        return "" if zipfile.is_zipfile(part) else "the downloaded file isn't a whole ZIP file"
+    if ext in _SOUND_EXTS:
+        with open(part, "rb") as f:
+            head = f.read(512)
+        # An MP3 can start with padding, so only what is clearly something
+        # else is turned down. Media always has control bytes early on.
+        kind = mediafiles.kind_of(head[:mediafiles.HEAD_BYTES], part.stat().st_size)
+        if (kind and kind != "mp4") or head.startswith((b"PK\x03\x04", b"%PDF")) \
+                or not any(b < 0x20 and b not in b"\t\n\r" for b in head):
+            return "the downloaded file isn't a sound"
+        return ""
+    found = mediafiles.check_file(part, ext=ext)
+    picture = mediafiles.sort_of(mediafiles.NAMED.get(ext, "")) == "picture"
+    if found.counts or (picture and not found.kind and _image_readable(part)):
+        return ""
+    return f"the downloaded file can't be used: {found.problem}"
 
 
 def _convert_to_png_inplace(path: Path) -> None:
@@ -998,6 +1035,10 @@ class MediaDownloader:
             except OSError:
                 pass
 
+        # Saved and shown URLs never carry the ScreenScraper account.
+        login = screenscraper_login(self.config)
+        request_url = add_screenscraper_login(url, login)
+
         # Retry with exponential backoff on 429 (Too Many Requests) and 503.
         # Other 4xx/5xx fail fast.
         attempt = 0
@@ -1015,7 +1056,7 @@ class MediaDownloader:
                     kwargs["headers"] = {"Range": f"bytes={existing}-"}
                     if saved_info.get("validator"):
                         kwargs["headers"]["If-Range"] = saved_info["validator"]
-                resp = self._session.get(url, **kwargs)
+                resp = self._session.get(request_url, **kwargs)
 
                 if resp.status_code in (429, 503):
                     _ra = resp.headers.get("Retry-After", "")
@@ -1103,20 +1144,17 @@ class MediaDownloader:
                 except OSError:
                     pass
 
-                # A picture Pillow can't read even without damaged optional
-                # chunks would sit in the slot unconverted and unfitted while
-                # counting as downloaded; fail it instead, before it replaces
-                # anything already there.
-                if dest.suffix == ".png" and _image_readable(part) is False:
+                # A reply that isn't the media would sit in the slot and count
+                # as downloaded; fail it before it replaces anything there.
+                wrong = _wrong_reply(part, dest)
+                if wrong:
                     part.unlink(missing_ok=True)
                     try:
                         part_info.unlink(missing_ok=True)
                     except OSError:
                         pass
-                    return DownloadResult(
-                        game_name=label, media_type=media_type, success=False,
-                        error="the downloaded file isn't a picture SpinDoctor can read",
-                    )
+                    return DownloadResult(game_name=label, media_type=media_type,
+                                          success=False, error=wrong)
 
                 os.replace(part, dest)
                 _forget_standin(dest)
@@ -1147,10 +1185,10 @@ class MediaDownloader:
                 # instead of waiting through max_retries × backoff.
                 return DownloadResult(
                     game_name=label, media_type=media_type,
-                    success=False, error=str(e),
+                    success=False, error=redact(str(e), login),
                 )
             except requests.RequestException as e:
-                last_error = str(e)
+                last_error = redact(str(e), login)
                 if attempt < max_retries:
                     time.sleep(backoff)
                     backoff *= 2
@@ -1275,7 +1313,7 @@ class MediaDownloader:
         # often not the media type; its ``format`` field is.
         ext = url_ext if url_ext in _PREVIEW_EXTS else f".{(candidate.format or '').lower()}"
         if ext not in _PREVIEW_EXTS:
-            _log.warning("Not previewing %s: %r is not a media file type", url, ext)
+            _log.warning("Not previewing %s: %r is not a media file type", redact(url), ext)
             return None
         tmp_dir = Path(tempfile.gettempdir()) / "spindoctor_preview"
         tmp_dir.mkdir(parents=True, exist_ok=True)

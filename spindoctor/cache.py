@@ -12,20 +12,67 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
+from ._redact import has_login, strip_login
 from ._utils import atomic_write_bytes
 
 
 SKIP_SENTINEL = "__skip__"
+
+# In a cache folder that remove_saved_logins() has been through.
+_NO_LOGINS_MARK = ".no-sign-in-details"
 
 
 def _path(cache_dir: Path, system_name: str) -> Path:
     return cache_dir / f"{system_name}.json"
 
 
+def _save_json(path: Path, data: Any) -> None:
+    atomic_write_bytes(path, json.dumps(data, indent=2).encode("utf-8"))
+
+
+def read_json(path: Path) -> Any:
+    """Parse the cache file *path*.
+
+    Released versions saved media URLs with the scraper account in them. Such
+    a file is read, and saved again, without it. Raises OSError or ValueError.
+    """
+    text = path.read_text(encoding="utf-8")
+    data = json.loads(text)
+    if has_login(text):
+        data = strip_login(data)
+        try:
+            _save_json(path, data)
+        except OSError:
+            pass
+    return data
+
+
+def remove_saved_logins(folder: Path, login: Optional[dict] = None) -> None:
+    """Take the scraper account out of every file under *folder*, once.
+
+    Most files of a big cache are never read again, and would keep it on
+    disk. *login* is the account, for :func:`~spindoctor._redact.strip_login`.
+    """
+    mark = folder / _NO_LOGINS_MARK
+    if not folder.is_dir() or mark.exists():
+        return
+    try:
+        for path in folder.rglob("*.json"):
+            try:
+                text = path.read_text(encoding="utf-8")
+                if has_login(text):
+                    _save_json(path, strip_login(json.loads(text), login))
+            except ValueError:
+                pass   # not JSON: no reader accepts it either
+        mark.touch()
+    except OSError:
+        pass   # a file in use: the next run tries again
+
+
 def _load_path(path: Path) -> Optional[dict[str, str]]:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = read_json(path)
         if isinstance(data, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in data.items()):
             return data
     except (ValueError, OSError):

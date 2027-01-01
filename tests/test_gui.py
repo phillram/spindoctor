@@ -383,6 +383,7 @@ def test_build_fetch_meta_args_round_trip():
         _meta_game_var = _FakeVar("")
         _global_apply_var = _FakeVar(True)   # global apply replaced per-tab _meta_apply_var
         _meta_game_args = staticmethod(lambda: [])
+        _match_args = classmethod(gui._SpinDoctorGUI._match_args)
         messagebox = type("M", (), {
             "showerror": staticmethod(lambda *_a, **_k: None),
         })
@@ -416,6 +417,7 @@ def test_build_fetch_meta_args_rejects_out_of_range_threshold():
         _meta_game_var = _FakeVar("")
         _global_apply_var = _FakeVar(False)   # global apply replaced per-tab _meta_apply_var
         _meta_game_args = staticmethod(lambda: [])
+        _match_args = classmethod(gui._SpinDoctorGUI._match_args)
         # Validation failures now flash the status bar (no modal popup).
         _flash_validation = staticmethod(
             lambda *a, **_k: captured.update({"err": a}),
@@ -464,6 +466,7 @@ def test_full_metadata_refresh_propagates_game_to_fetch_media():
 
         _meta_system_args = staticmethod(lambda: ["--system", "Nintendo Gamecube"])
         _meta_game_args   = staticmethod(lambda: ["--game", "Animal Crossing (USA)"])
+        _match_args       = classmethod(gui._SpinDoctorGUI._match_args)
         _chain_start      = staticmethod(lambda total: True)
         _chain_end        = staticmethod(lambda: None)
         _chain_advance    = staticmethod(lambda n: None)
@@ -1631,6 +1634,8 @@ def _steam_gui():
     app = _override_gui()
     media_types = ("video", "snap", "background", "artwork", "wheel")
     app._steam_cands = {}
+    app._steam_target = app._steam_request = None
+    app._global_apply_var = _Value(True)
     app._steam_pick_vars = {mt: _Value("— scan first —") for mt in media_types}
     app._steam_pick_combos = {mt: Mock(spec=["configure"]) for mt in media_types}
     app._steam_preview_btns = {mt: Mock(spec=["configure"]) for mt in media_types}
@@ -3559,6 +3564,7 @@ def _setup_steam_apply(monkeypatch, app, video_label="1. Hades Trailer  (MP4 —
     app._meta_system_var.set("PC Games")
     app._meta_game_var.set("Hades")
     app._steam_url_var.set("1145360")
+    app._steam_target = ("PC Games", "Hades", "1145360")
     cand = MediaCandidate(url="https://cdn/trailer.mp4", source_type="trailer", format="mp4")
     app._steam_cands["video"] = [cand]
     app._steam_pick_vars["video"].set(video_label)
@@ -3583,6 +3589,87 @@ def test_apply_steam_selection_builds_correct_args(monkeypatch):
     assert "--apply" in args
 
 
+def test_apply_steam_selection_follows_the_apply_switch(monkeypatch):
+    app = _steam_gui()
+    _setup_steam_apply(monkeypatch, app)
+    app._global_apply_var.set(False)
+    ran: list[list[str]] = []
+    monkeypatch.setattr(app, "_run_cli", lambda _bin, args: ran.append(list(args)))
+
+    app._apply_steam_selection()
+
+    assert ran[0][0] == "fetch-steam-media"
+    assert "--apply" not in ran[0]
+
+
+def _steam_workers(monkeypatch, app, metas):
+    """Run Find and Scan against *metas* (App ID → game), holding each worker
+    back: returns the list its ``start`` lands in."""
+    from spindoctor import scraper
+    workers = []
+    monkeypatch.setattr(gui.threading, "Thread",
+                        lambda target, daemon=None: SimpleNamespace(start=lambda: workers.append(target)))
+    app._call_on_tk = lambda fn, *args: fn(*args)
+    monkeypatch.setattr(scraper.SteamClient, "fetch_by_app_id", lambda self, app_id: metas[app_id])
+    return workers
+
+
+def _steam_meta_with_art(name):
+    from spindoctor.scraper import MediaCandidate
+    return _make_steam_meta(name=name, artwork_cands=[
+        MediaCandidate(url="https://cdn/header.jpg", source_type="header_image", format="jpg")])
+
+
+def test_apply_steam_selection_saves_to_the_game_that_was_scanned(monkeypatch):
+    """The fields can name another game or App ID by the time of Apply."""
+    app = _steam_gui()
+    app._meta_system_var.set("PC Games")
+    app._meta_game_var.set("Hades")
+    app._steam_url_var.set("1145360")
+    workers = _steam_workers(monkeypatch, app, {"1145360": _steam_meta_with_art("Hades")})
+    app._scan_steam()
+    workers.pop()()
+    app._meta_game_var.set("Celeste")
+    app._steam_url_var.set("504230")
+
+    ran: list[list[str]] = []
+    monkeypatch.setattr(app, "_run_cli", lambda _bin, args: ran.append(list(args)))
+    app._apply_steam_selection()
+
+    args = ran[0]
+    assert args[args.index("--game") + 1] == "Hades"
+    assert args[args.index("--steam-id") + 1] == "1145360"
+
+
+def test_an_answer_for_a_game_no_longer_selected_is_dropped(monkeypatch):
+    """Find, then another game picked while it searches: the other game must
+    not get the first one's App ID, nor its pictures."""
+    import io
+    import json as _json
+
+    app = _steam_gui()
+    app._steam_source_url = ""
+    app._meta_system_var.set("PC Games")
+    app._meta_game_var.set("Hades")
+    workers = _steam_workers(monkeypatch, app, {"1145360": _steam_meta_with_art("Hades")})
+    reply = _json.dumps({"items": [{"type": "game", "name": "Hades", "id": 1145360}]}).encode()
+    monkeypatch.setattr("urllib.request.urlopen", lambda *_a, **_k: io.BytesIO(reply))
+
+    app._find_steam_app()
+    app._meta_game_var.set("Celeste")
+    app._clear_steam_media_panel()       # what the Game field's trace does
+    workers.pop()()
+
+    assert app._steam_url_var.get() == ""
+    assert not workers and app._steam_cands == {}
+
+    app._steam_url_var.set("1145360")
+    app._scan_steam()
+    app._clear_steam_media_panel()
+    workers.pop()()
+    assert app._steam_cands == {} and app._steam_target is None
+
+
 def test_apply_steam_selection_skips_sentinel_type(monkeypatch):
     """A picker set to '— do not download —' must be excluded from --types."""
     from spindoctor.scraper import MediaCandidate
@@ -3590,6 +3677,7 @@ def test_apply_steam_selection_skips_sentinel_type(monkeypatch):
     app._meta_system_var.set("PC Games")
     app._meta_game_var.set("Hades")
     app._steam_url_var.set("1145360")
+    app._steam_target = ("PC Games", "Hades", "1145360")
 
     # video: real candidate; snap: sentinel
     video_cand = MediaCandidate(url="https://cdn/t.mp4", source_type="trailer", format="mp4")
@@ -3619,6 +3707,7 @@ def test_apply_steam_selection_all_sentinels_shows_warning(monkeypatch):
     app._meta_system_var.set("PC Games")
     app._meta_game_var.set("Hades")
     app._steam_url_var.set("1145360")
+    app._steam_target = ("PC Games", "Hades", "1145360")
     for mt in ("video", "snap", "background", "artwork", "wheel"):
         cand = MediaCandidate(url="https://cdn/x", source_type="x", format="jpg")
         app._steam_cands[mt] = [cand]

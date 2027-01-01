@@ -12,11 +12,13 @@ from datetime import datetime, timedelta
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Optional
-from urllib.parse import quote, quote_plus, urljoin
+from urllib.parse import quote, urljoin
 
 import requests
 
+from . import cache as _json_cache
 from ._net import make_session, request_get
+from ._redact import LOGIN_KEYS, redact as _redact_text, screenscraper_login, strip_login
 from ._utils import atomic_write_bytes
 from .config import (
     CONFIG_DIR, SCREENSCRAPER_API, THEGAMESDB_API, Config, get_game_override,
@@ -37,16 +39,12 @@ SCRAPER_LOG_PATH = CONFIG_DIR / "scraper.log"
 # without having to teach a cabinet owner to run Wireshark — the upstream JSON
 # error body usually names the failing field ("Erreur de login", "Invalid API
 # Key", rate-limit notice) and that gets surfaced in both the file and the UI
-# dialog. Secrets (passwords, dev passwords, API keys) are redacted before any
-# log line is written.
+# dialog. Sign-in details are masked (``_redact``) before any log line is
+# written.
 
 scraper_logger = logging.getLogger("spindoctor.scraper")
 scraper_logger.setLevel(logging.DEBUG)
 _LOG_HANDLER_INSTALLED = False
-_REDACT_KEYS = frozenset({"sspassword", "devpassword", "apikey"})
-_SECRET_QUERY_RE = re.compile(
-    r"(?i)\b(" + "|".join(sorted(_REDACT_KEYS)) + r")=[^&\s'\"#)]*"
-)
 
 # Historical placeholder devid values shipped by SpinDoctor that were
 # never registered with ScreenScraper. ``verify_screenscraper`` uses
@@ -91,11 +89,12 @@ def _install_scraper_log_handler() -> None:
 
 
 def _redact_params(params: Optional[dict]) -> dict:
-    """Return a copy of *params* with sensitive values replaced by ``***``."""
+    """Return a copy of *params* with sign-in details replaced by ``***``."""
     if not params:
         return {}
     return {
-        k: ("***" if k in _REDACT_KEYS and v not in ("", None) else v)
+        k: ("***" if k in LOGIN_KEYS and v not in ("", None)
+            and not (k == "devid" and v in _SCREENSCRAPER_PLACEHOLDER_DEVIDS) else v)
         for k, v in params.items()
     }
 
@@ -136,22 +135,6 @@ def _raise_if_tgdb_error(data: dict) -> None:
     if code and code not in (200, None):
         status = data.get("status") or ""
         raise MetadataError(f"TheGamesDB API error (code {code}): {status}")
-
-
-def _redact_text(text: str, params: Optional[dict] = None) -> str:
-    """Mask secrets in *text*: query-string values, plus *params* values.
-
-    Request URLs carry secrets percent-encoded, so a password such as
-    ``a+b&c`` appears as ``a%2Bb%26c``; both forms are replaced.
-    """
-    text = _SECRET_QUERY_RE.sub(lambda m: f"{m.group(1)}=***", text)
-    for key in _REDACT_KEYS:
-        val = (params or {}).get(key)
-        if val:
-            val = str(val)
-            for form in {val, quote(val, safe=""), quote_plus(val)}:
-                text = text.replace(form, "***")
-    return text
 
 
 def _redact_error_str(error: BaseException, params: Optional[dict]) -> str:
@@ -230,7 +213,7 @@ def _api_failure(
     paste console output into bug reports.
     """
     detail = _redact_error_str(error, params)
-    snippet = _redact_text(_body_snippet(resp.text or "", limit=300), params)
+    snippet = _body_snippet(_redact_text(resp.text or "", params), limit=300)
     body_hint = f"raw: {snippet}" if snippet else "empty response body"
     return f"{label}: {detail} (HTTP {resp.status_code}, {body_hint})"
 
@@ -1035,7 +1018,7 @@ class MetadataCache:
             # entries remain usable only when the recorded identity agrees.
             p = self.root / _safe_name(source) / _safe_name(system) / f"{_safe_name(rom_stem)}.json"
         try:
-            data = json.loads(p.read_text(encoding="utf-8"))
+            data = _json_cache.read_json(p)
             if not isinstance(data, dict) or any(data.get(k) != v for k, v in (
                 ("source", source), ("system", system), ("rom_stem", rom_stem),
             )):
@@ -1118,6 +1101,13 @@ class _FetchWithSearchMixin:
     # Subclasses set these.
     source_name: str = ""
     _cache: Optional[MetadataCache] = None
+    # "Source: what went wrong" for each source that failed on the last game
+    # while another one answered (clients that ask several).
+    source_errors: tuple = ()
+
+    def load_media(self, meta: "GameMetadata") -> None:
+        """Fill in the media a search result came without. Sources whose
+        search lists less than a game's own page override this."""
 
     def _same_game(self, game_name: str, meta: "GameMetadata") -> bool:  # noqa: ARG002
         """Whether *meta* can be *game_name*; a source with stricter matching
@@ -1135,8 +1125,10 @@ class _FetchWithSearchMixin:
 
         Returns a scored, sorted list (best first). May return multiple
         candidates when the name is ambiguous.  Results are cached on disk
-        when a ``MetadataCache`` is configured.
+        when a ``MetadataCache`` is configured, except an answer that lacks a
+        source which failed (``source_errors``): that one is asked again.
         """
+        self.source_errors = ()
         # Per-game overrides change how this game is resolved (forced scraper
         # ID).  If the user set one after a previous run had already cached a
         # result, the cache would return the old answer and the override would
@@ -1168,7 +1160,7 @@ class _FetchWithSearchMixin:
 
         if direct and direct.match_score >= threshold:
             results = [direct]
-            if self._cache is not None and not has_override:
+            if self._cache is not None and not has_override and not self.source_errors:
                 self._cache.put(self.source_name, system_name, game_name, results)
             return results
 
@@ -1184,7 +1176,7 @@ class _FetchWithSearchMixin:
             candidates.append(direct)
             candidates.sort(key=lambda m: m.match_score, reverse=True)
 
-        if self._cache is not None and not has_override and candidates:
+        if self._cache is not None and not has_override and candidates and not self.source_errors:
             self._cache.put(self.source_name, system_name, game_name, candidates)
         return candidates
 
@@ -1234,6 +1226,19 @@ class ScreenScraperClient(_FetchWithSearchMixin):
             "output": "json",
         }
 
+    @staticmethod
+    def _answer(resp: requests.Response, params: dict) -> dict:
+        """The JSON of *resp*. ScreenScraper puts the account that asked into
+        every media URL; the URLs are cached, shown and logged, so it goes
+        (``MediaDownloader`` adds it back to the request)."""
+        return strip_login(resp.json(), params)
+
+    @staticmethod
+    def _unknown_game(resp: requests.Response) -> bool:
+        """Whether *resp* says ScreenScraper doesn't have the game ("Erreur :
+        Rom/Iso/Dossier non trouvée !", HTTP 404), which is not a failure."""
+        return resp.status_code == 404 and "non trouv" in (resp.text or "").lower()
+
     def _system_id(self, system_name: str) -> Optional[int]:
         ovr = get_system_overrides().get(system_name, {})
         if isinstance(ovr.get("screenscraper_id"), int):
@@ -1279,9 +1284,11 @@ class ScreenScraperClient(_FetchWithSearchMixin):
             raise MetadataError(f"ScreenScraper fetch failed: {e}") from e
         _log_http("screenscraper.fetch", "GET", url, params,
                   resp.status_code, resp.text or "")
+        if self._unknown_game(resp):
+            return None
         try:
             resp.raise_for_status()
-            data = resp.json()
+            data = self._answer(resp, params)
         except (requests.RequestException, ValueError) as e:
             raise MetadataError(
                 _api_failure("ScreenScraper fetch failed", e, resp, params)
@@ -1319,7 +1326,7 @@ class ScreenScraperClient(_FetchWithSearchMixin):
             _log_http("screenscraper.fetch_by_id", "GET", url, params,
                       resp.status_code, resp.text or "")
             resp.raise_for_status()
-            data = resp.json()
+            data = self._answer(resp, params)
             _raise_if_ss_error(data)
         except Exception:  # noqa: BLE001 — best-effort enrichment only
             return None
@@ -1343,9 +1350,11 @@ class ScreenScraperClient(_FetchWithSearchMixin):
             raise MetadataError(f"ScreenScraper search failed: {e}") from e
         _log_http("screenscraper.search", "GET", url, params,
                   resp.status_code, resp.text or "")
+        if self._unknown_game(resp):
+            return []
         try:
             resp.raise_for_status()
-            data = resp.json()
+            data = self._answer(resp, params)
         except (requests.RequestException, ValueError) as e:
             raise MetadataError(
                 _api_failure("ScreenScraper search failed", e, resp, params)
@@ -1366,17 +1375,21 @@ class ScreenScraperClient(_FetchWithSearchMixin):
         # ScreenScraper page has plenty — one extra by-ID lookup backfills
         # it instead of silently downloading nothing. Only the top result
         # is enriched (not all `max_results`) to avoid burning quota.
-        if results and not results[0].media_candidates and results[0].source_id:
-            enriched = self.fetch_by_id(results[0].source_id)
-            if enriched and enriched.media_candidates:
-                top = results[0]
-                top.media_candidates = enriched.media_candidates
-                for slot in SCREENSCRAPER_MEDIA_TYPES:
-                    cands = enriched.media_candidates.get(slot)
-                    if cands:
-                        setattr(top, f"{slot}_url", cands[0].url)
+        if results:
+            self.load_media(results[0])
 
         return results
+
+    def load_media(self, meta: GameMetadata) -> None:
+        if meta.media_candidates or not meta.source_id:
+            return
+        enriched = self.fetch_by_id(meta.source_id)
+        if enriched and enriched.media_candidates:
+            meta.media_candidates = enriched.media_candidates
+            for slot in SCREENSCRAPER_MEDIA_TYPES:
+                cands = enriched.media_candidates.get(slot)
+                if cands:
+                    setattr(meta, f"{slot}_url", cands[0].url)
 
     def fetch_system_media(self, system_name: str) -> dict[str, list[MediaCandidate]]:
         """Fetch system-level Main Menu media candidates from ScreenScraper.
@@ -1405,7 +1418,7 @@ class ScreenScraperClient(_FetchWithSearchMixin):
                   resp.status_code, resp.text or "")
         try:
             resp.raise_for_status()
-            data = resp.json()
+            data = self._answer(resp, params)
         except (requests.RequestException, ValueError) as e:
             raise MetadataError(f"ScreenScraper system list failed: {e}") from e
 
@@ -1647,6 +1660,9 @@ class TheGamesDBClient(_FetchWithSearchMixin):
                 return None
             self._merge_images(meta, games[0])
         return meta
+
+    def load_media(self, meta: GameMetadata) -> None:
+        self._merge_images(meta, {"id": meta.source_id})
 
     def _merge_images(self, meta: GameMetadata, game: dict) -> None:
         """Fetch + merge ``Games/Images`` results into *meta* in-place.
@@ -2640,6 +2656,12 @@ class ChainedMetadataClient:
         self.clients = list(clients)
         self.names = list(names or [getattr(c, "source_name", "?") for c in self.clients])
         self.wanted_types: Optional[set] = None
+        self.source_errors: tuple = ()   # see _FetchWithSearchMixin
+
+    def load_media(self, meta: GameMetadata) -> None:
+        for name, client in zip(self.names, self.clients):
+            if name == meta.source and hasattr(client, "load_media"):
+                client.load_media(meta)
 
     def _covered(self, meta: GameMetadata) -> bool:
         wanted = self.wanted_types
@@ -2674,6 +2696,7 @@ class ChainedMetadataClient:
                           threshold: float = 0.80) -> list[GameMetadata]:
         found: list[list[GameMetadata]] = []
         errors: list[str] = []
+        self.source_errors = ()
         for name, client in zip(self.names, self.clients):
             if found:
                 merged = self._merge(found, threshold)
@@ -2690,6 +2713,7 @@ class ChainedMetadataClient:
             if errors:
                 raise MetadataError("; ".join(errors))
             return []
+        self.source_errors = tuple(errors)
         base = self._merge(found, threshold)
         others = [r for rs in found for r in rs
                   if not (r.source_id == base.source_id and r.source == base.source)]
@@ -2721,6 +2745,9 @@ class CombinedMetadataClient(_FetchWithSearchMixin):
     3. Any media slot missing from SS is filled from TGDB (e.g. TGDB
        clearlogos fill the wheel slot when SS has no wheel image).
     4. If SS finds nothing, the full TGDB result is used as fallback.
+
+    When one of them fails, the other's answer is still returned;
+    ``source_errors`` then says what is missing from it.
     """
 
     source_name = "combined"
@@ -2734,6 +2761,20 @@ class CombinedMetadataClient(_FetchWithSearchMixin):
         self._ss = ss_client
         self._tgdb = tgdb_client
         self._cache = cache  # enables _FetchWithSearchMixin's cache check
+
+    def load_media(self, meta: GameMetadata) -> None:
+        client = {"screenscraper": self._ss, "thegamesdb": self._tgdb}.get(meta.source)
+        if client is not None:
+            client.load_media(meta)
+
+    def _note_errors(self, ss_error: Optional[str], tgdb_error: Optional[str], found: bool) -> None:
+        """Keep the failures of a source for the caller when the other one
+        *found* something; with nothing found they are all there is to say."""
+        errors = [f"{label}: {e}" for label, e in
+                  (("ScreenScraper", ss_error), ("TheGamesDB", tgdb_error)) if e]
+        if errors and not found:
+            raise MetadataError("; ".join(errors))
+        self.source_errors = tuple(errors)
 
     def fetch(self, game_name: str, system_name: str) -> "Optional[GameMetadata]":
         ss_meta: Optional[GameMetadata] = None
@@ -2751,13 +2792,7 @@ class CombinedMetadataClient(_FetchWithSearchMixin):
         except MetadataError as e:
             tgdb_error = str(e)
 
-        if ss_meta is None and tgdb_meta is None and (ss_error or tgdb_error):
-            parts = []
-            if ss_error:
-                parts.append(f"ScreenScraper: {ss_error}")
-            if tgdb_error:
-                parts.append(f"TheGamesDB: {tgdb_error}")
-            raise MetadataError("; ".join(parts))
+        self._note_errors(ss_error, tgdb_error, found=bool(ss_meta or tgdb_meta))
 
         if ss_meta is None:
             return tgdb_meta
@@ -2798,16 +2833,21 @@ class CombinedMetadataClient(_FetchWithSearchMixin):
         except MetadataError as e:
             tgdb_error = str(e)
 
-        if not ss_results and not tgdb_results and (ss_error or tgdb_error):
-            parts = []
-            if ss_error:
-                parts.append(f"ScreenScraper: {ss_error}")
-            if tgdb_error:
-                parts.append(f"TheGamesDB: {tgdb_error}")
-            raise MetadataError("; ".join(parts))
+        self._note_errors(ss_error, tgdb_error, found=bool(ss_results or tgdb_results))
 
         seen_ids = {(r.source, r.source_id) for r in ss_results}
-        return ss_results + [r for r in tgdb_results if (r.source, r.source_id) not in seen_ids]
+        results = ss_results + [r for r in tgdb_results if (r.source, r.source_id) not in seen_ids]
+        # Best first, as callers expect; ScreenScraper stays first on a tie.
+        results.sort(key=lambda m: m.match_score, reverse=True)
+        return results
+
+
+def _forget_saved_logins(config: Config) -> None:
+    """Take the ScreenScraper account out of what released versions cached."""
+    from .matcher import MEDIA_CACHE_DIR
+
+    for folder in (METADATA_CACHE_DIR, MEDIA_CACHE_DIR):
+        _json_cache.remove_saved_logins(folder, screenscraper_login(config))
 
 
 def build_client(
@@ -2826,6 +2866,7 @@ def build_client(
     :class:`ChainedMetadataClient` asking those sources in that order.
     """
     source = source or config.default_metadata_source
+    _forget_saved_logins(config)
     try:
         chain = parse_source_list(source)
     except ValueError as e:

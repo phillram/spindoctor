@@ -273,7 +273,8 @@ registered.
 
 Provider requests/errors are in `.spindoctor/scraper.log` (rotating).
 “Failed: 500” can be a failed-item count, not HTTP 500. Inspect per-item errors.
-Logs redact some secrets, not all identifying data.
+Logs redact passwords, keys, and the ScreenScraper user name in request addresses,
+not all identifying data.
 
 - **403/login failure:** test credentials in Setup or `config verify-credentials`.
   ScreenScraper account and developer credentials are different; change the
@@ -288,6 +289,12 @@ Logs redact some secrets, not all identifying data.
 - **Rate limit/closed API/non-JSON response:** inspect the provider message,
   wait or check current account limits. Quotas can change; repeated retries
   will not bypass them.
+- **"ScreenScraper failed for … game(s)" (or TheGamesDB):** the other source's
+  answer was used and not cached. The first failure above it says what went wrong.
+  Run the command again later to fill in the rest.
+- **"no sure match: the closest is …":** the best match was below `match_threshold`,
+  so nothing was downloaded. Run without `--skip-ambiguous` in a terminal to choose,
+  pin a `config game-override` ID, or use `--auto-best` to take it.
 - **Wrong match:** clear the relevant `match` decision or pin a
   `config game-override` ID, then refetch deliberately. Clearing a cache
   does not undo already-written XML.

@@ -8461,6 +8461,10 @@ class _SpinDoctorGUI:
         steam_pick_frame = self.ttk.Frame(gameovr_frame)
         steam_pick_frame.pack(fill="x", padx=6, pady=(0, 4))
         self._steam_cands: dict[str, list] = {}  # filled by _scan_steam
+        # (system, game, App ID) the candidates are for; the fields above can
+        # say something else by the time they are applied.
+        self._steam_target: Optional[tuple[str, str, str]] = None
+        self._steam_request: Optional[object] = None
         self._steam_pick_vars: dict[str, "tk.StringVar"] = {}  # noqa: F821 - string annotation, runtime is self.tk
         self._steam_pick_combos: dict[str, "ttk.Combobox"] = {}  # noqa: F821 - string annotation, runtime is self.ttk
         self._steam_preview_btns: dict[str, "ttk.Button"] = {}  # noqa: F821 - string annotation, runtime is self.ttk
@@ -8571,7 +8575,8 @@ class _SpinDoctorGUI:
             "highest-confidence one automatically. Fast for big "
             "libraries; risks the occasional wrong match — review the "
             "audit afterward. Uncheck to skip ambiguous matches and "
-            "review them later instead of auto-picking.",
+            "review them later instead of auto-picking. This and the "
+            "threshold below also decide which game media is downloaded for.",
             self.tk,
         )
         self._meta_all_games_var = self.tk.BooleanVar(value=_ag_default)
@@ -9102,6 +9107,7 @@ class _SpinDoctorGUI:
         self._steam_url_var.set("")
         self._steam_source_url = ""
         self._steam_cands = {}
+        self._steam_target = self._steam_request = None
         for mt, var in self._steam_pick_vars.items():
             var.set("— scan first —")
         for mt, cb in self._steam_pick_combos.items():
@@ -9109,6 +9115,18 @@ class _SpinDoctorGUI:
         for mt, btn in self._steam_preview_btns.items():
             btn.configure(state="disabled")
         self._steam_store_btn.configure(state="disabled")
+
+    def _start_steam_request(self):
+        """Start a Find or Scan, which replaces an unfinished one.
+
+        Returns how its worker runs something on the main thread: not at all
+        once a newer one started or the game selection changed, as the answer
+        is then for a game that is no longer shown.
+        """
+        request = self._steam_request = object()
+        return lambda callback: self._call_on_tk(
+            lambda: callback() if self._steam_request is request else None
+        )
 
     def _find_steam_app(self) -> None:
         """Search the Steam store by the selected game name and auto-populate
@@ -9126,6 +9144,7 @@ class _SpinDoctorGUI:
             return
 
         self._set_status(f"Searching Steam for '{game_name}'")
+        _done = self._start_steam_request()
 
         def _worker() -> None:
             try:
@@ -9148,7 +9167,7 @@ class _SpinDoctorGUI:
                 items = data.get("items") or []
                 games = [i for i in items if i.get("type") == "game"] or items
                 if not games:
-                    self._call_on_tk(lambda: (
+                    _done(lambda: (
                         self._set_status(f"Steam: no results for '{game_name}'"),
                         self._flash_status(
                             f"Steam returned no results for '{game_name}'. "
@@ -9162,27 +9181,28 @@ class _SpinDoctorGUI:
                 app_id = str(best["id"])
                 store_url = f"https://store.steampowered.com/app/{app_id}/"
                 label = best["name"]
-                self._call_on_tk(lambda u=store_url, n=label, a=app_id: (
+                _done(lambda u=store_url, n=label, a=app_id: (
                     self._steam_url_var.set(u),
                     self._set_status(f"Steam: found '{n}' (App {a}) — scanning"),
-                    self._scan_steam(),
+                    self._scan_steam(selection),
                 ))
             except Exception as exc:  # noqa: BLE001
-                self._call_on_tk(lambda e=exc: (
+                _done(lambda e=exc: (
                     self._set_status(f"Steam search error: {e}"),
                     self._report_action_error("steam search", "Steam search error", str(e)),
                 ))
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def _scan_steam(self) -> None:
-        """Fetch Steam media candidates for the current System/Game/URL and
-        populate the per-type picker dropdowns.
+    def _scan_steam(self, selection: Optional[tuple[str, str]] = None) -> None:
+        """Fetch Steam media candidates for *selection* (default: the current
+        System/Game) and the URL field, and populate the per-type picker
+        dropdowns.
 
         Runs the Steam API call on a background thread so the GUI stays
         responsive; updates the comboboxes on the main thread when done.
         """
-        selection = self._gameovr_selection()
+        selection = selection or self._gameovr_selection()
         if selection is None:
             return
         sys_, game_ = selection
@@ -9208,29 +9228,32 @@ class _SpinDoctorGUI:
             return
 
         self._set_status(f"Scanning Steam App {app_id}")
-        for mt in ("video", "snap", "background", "artwork"):
+        for mt in ("video", "snap", "background", "artwork", "wheel"):
             cb = self._steam_pick_combos[mt]
             cb.configure(state="disabled")
             self._steam_pick_vars[mt].set("scanning")
+        self._steam_cands = {}
+        self._steam_target = (sys_, game_, app_id)
+        _done = self._start_steam_request()
 
         def _worker():
             client = SteamClient()
             try:
                 meta = client.fetch_by_app_id(app_id)
             except MetadataError as exc:
-                self._call_on_tk(lambda e=exc: (
+                _done(lambda e=exc: (
                     self._set_status(f"Steam scan failed: {e}"),
                     self._report_action_error("steam scan", "Steam scan failed", str(e)),
                 ))
                 return
             except Exception as exc:  # noqa: BLE001 — surface unexpected errors
-                self._call_on_tk(lambda e=exc: (
+                _done(lambda e=exc: (
                     self._set_status(f"Steam scan error: {e}"),
                     self._report_action_error("steam scan", "Steam scan error", str(e)),
                 ))
                 return
-            self._call_on_tk(lambda m=meta, n=list(client.notes):
-                            self._on_steam_scan_done(app_id, m, n))
+            _done(lambda m=meta, n=list(client.notes):
+                  self._on_steam_scan_done(app_id, m, n))
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -9323,7 +9346,7 @@ class _SpinDoctorGUI:
                 f"Steam App ID {app_id} returned no data — verify the ID at "
                 f"store.steampowered.com/app/{app_id}/"
             )
-            for mt in ("video", "snap", "background", "artwork"):
+            for mt in ("video", "snap", "background", "artwork", "wheel"):
                 self._steam_pick_vars[mt].set("— not found —")
             return
 
@@ -9392,28 +9415,15 @@ class _SpinDoctorGUI:
             self._open_url(cand.url)
 
     def _apply_steam_selection(self) -> None:
-        """Shell out to fetch-steam-media with the currently selected candidates."""
-        selection = self._gameovr_selection()
-        if selection is None:
+        """Shell out to fetch-steam-media with the currently selected candidates,
+        for the game they were scanned for."""
+        nothing_picked = ("Scan first, then pick at least one video, screenshot, "
+                          "background, artwork, or wheel.")
+        if self._steam_target is None:
+            if self._gameovr_selection() is not None:
+                self._flash_validation(nothing_picked)
             return
-        sys_, game_ = selection
-
-        raw = self._steam_url_var.get().strip()
-        if not raw:
-            self._flash_validation(
-                "Fill the Steam URL / App ID field and click Scan first."
-            )
-            return
-
-        from .scraper import extract_steam_app_id as _extract
-        app_id = _extract(raw)
-        if app_id is None:
-            self._report_action_error(
-                "steam scan",
-                "Cannot parse App ID",
-                f"Could not extract a Steam App ID from:\n{raw}",
-            )
-            return
+        sys_, game_, app_id = self._steam_target
 
         args = [
             "fetch-steam-media",
@@ -9440,9 +9450,7 @@ class _SpinDoctorGUI:
                 args += [f"--{mt}-index", str(idx)]
 
         if not types_to_fetch:
-            self._flash_validation(
-                "Scan first, then pick at least one video, screenshot, background, artwork, or wheel."
-            )
+            self._flash_validation(nothing_picked)
             return
 
         args += ["--types", ",".join(types_to_fetch)]
@@ -9451,33 +9459,19 @@ class _SpinDoctorGUI:
         quality = self._steam_quality_var.get()
         if quality != "Best (1080p)":
             args += ["--hls-quality", quality.lower()]
-        args.append("--apply")
+        if self._global_apply_var.get():
+            args.append("--apply")
         self._run_cli("spindoctor", args)
 
-    def _build_fetch_meta_args(self, sys_args: list[str]) -> Optional[list[str]]:
-        """Compose the full `fetch-meta` argv given a system selector.
+    def _match_args(self) -> Optional[list[str]]:
+        """How `fetch-meta` and `fetch-media` decide on an unsure match.
 
-        Shared by the single-system Run button and the multi-system
-        subset chainer so they always feed the same flags to the CLI.
-        Returns None if the threshold field fails validation (caller
-        renders the error and aborts).
+        Returns None if the threshold field fails validation (already shown).
         """
-        args = ["fetch-meta", *sys_args, *self._meta_game_args()]
-        if self._meta_auto_best_var.get():
-            args.append("--auto-best")
-        else:
-            # GUI can't satisfy an interactive `input()` prompt — the
-            # subprocess would hang. Skip mode logs ambiguous matches
-            # and surfaces them in the next audit instead.
-            args.append("--skip-ambiguous")
-        if self._meta_all_games_var.get():
-            args.append("--all-games")
-        if self._meta_no_cache_var.get():
-            args.append("--no-cache")
-        source = self._meta_source_var.get().strip()
-        source_cli = source.split()[0] if source else ""
-        if source_cli:
-            args += ["--source", source_cli]
+        # GUI can't satisfy an interactive `input()` prompt — the
+        # subprocess would hang. Skip mode logs ambiguous matches
+        # and surfaces them in the next audit instead.
+        args = ["--auto-best" if self._meta_auto_best_var.get() else "--skip-ambiguous"]
         thresh = self._meta_threshold_var.get().strip()
         if thresh:
             try:
@@ -9494,6 +9488,28 @@ class _SpinDoctorGUI:
                 )
                 return None
             args += ["--threshold", str(t)]
+        return args
+
+    def _build_fetch_meta_args(self, sys_args: list[str]) -> Optional[list[str]]:
+        """Compose the full `fetch-meta` argv given a system selector.
+
+        Shared by the single-system Run button and the multi-system
+        subset chainer so they always feed the same flags to the CLI.
+        Returns None if the threshold field fails validation (caller
+        renders the error and aborts).
+        """
+        match_args = self._match_args()
+        if match_args is None:
+            return None
+        args = ["fetch-meta", *sys_args, *self._meta_game_args(), *match_args]
+        if self._meta_all_games_var.get():
+            args.append("--all-games")
+        if self._meta_no_cache_var.get():
+            args.append("--no-cache")
+        source = self._meta_source_var.get().strip()
+        source_cli = source.split()[0] if source else ""
+        if source_cli:
+            args += ["--source", source_cli]
         if self._global_apply_var.get():
             args.append("--apply")
         return args
@@ -9523,9 +9539,16 @@ class _SpinDoctorGUI:
 
         # Confirm before launching — chained fetch-meta on 20 systems
         # can take an hour, and the apply toggle is easy to miss.
-        n = len(self._meta_subset)
-        will_apply = self._global_apply_var.get()
-        mode = "WRITING (--apply)" if will_apply else "DRY RUN"
+        # Every step's command is settled here: changing Apply, or the
+        # subset, while the chain runs must not change what it does.
+        queue: list[tuple[str, list[str]]] = []
+        for system in self._meta_subset:
+            args = self._build_fetch_meta_args(["--system", system])
+            if args is None:
+                return   # the threshold check already said why
+            queue.append((system, args))
+        n = total = len(queue)
+        mode = "WRITING (--apply)" if "--apply" in queue[0][1] else "DRY RUN"
         if not self.messagebox.askyesno(
             "Run fetch-meta on subset?",
             f"Run fetch-meta on {n} system(s) sequentially, in "
@@ -9536,12 +9559,7 @@ class _SpinDoctorGUI:
         ):
             return
 
-        # Snapshot the queue so a user editing the subset mid-run
-        # doesn't change what the chain is doing.
-        queue = list(self._meta_subset)
-        total = len(queue)
-
-        def run_next(remaining: list[str], rc: int) -> None:
+        def run_next(remaining: list[tuple[str, list[str]]], rc: int) -> None:
             if rc != 0:
                 self._append_output(
                     f"\nStopped — previous step exited with code {rc}.\n"
@@ -9556,13 +9574,9 @@ class _SpinDoctorGUI:
                     f"fetch-meta on {total} system(s) done."
                 )
                 return
-            head, *rest = remaining
+            (head, args), *rest = remaining
             step_num = total - len(remaining) + 1
             self._set_status(f"Step {step_num}/{total}: {head}")
-            args = self._build_fetch_meta_args(["--system", head])
-            if args is None:
-                # Threshold validation already showed an error; abort.
-                return
             self._run_cli(
                 "spindoctor", args,
                 on_complete=lambda code: run_next(rest, code),
@@ -9653,9 +9667,15 @@ class _SpinDoctorGUI:
             side="right", padx=6,
         )
 
-    def _build_fetch_media_args(self, sys_args: list[str]) -> list[str]:
-        """Use the same media selection for standalone and chained refreshes."""
-        args = ["fetch-media", *sys_args, *self._meta_game_args()]
+    def _build_fetch_media_args(self, sys_args: list[str]) -> Optional[list[str]]:
+        """Use the same media selection for standalone and chained refreshes.
+
+        Returns None if the threshold field fails validation.
+        """
+        match_args = self._match_args()
+        if match_args is None:
+            return None
+        args = ["fetch-media", *sys_args, *self._meta_game_args(), *match_args]
         selected_types = ",".join(
             t for t, v in self._meta_type_vars.items() if v.get()
         )
@@ -9678,6 +9698,8 @@ class _SpinDoctorGUI:
         if sys_args is None:
             return
         args = self._build_fetch_media_args(sys_args)
+        if args is None:
+            return
         self._run_cli("spindoctor", args)
 
     def _run_media_scan(self) -> None:
@@ -9788,6 +9810,8 @@ class _SpinDoctorGUI:
             return
 
         fetch_media_args = self._build_fetch_media_args(sys_args)
+        if fetch_media_args is None:
+            return
         update_db_args = self._build_update_db_args(sys_args)
 
         step_defs: list[tuple[str, list[str]]] = [

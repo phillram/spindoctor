@@ -131,7 +131,7 @@ class _Response:
 
 def test_a_download_replaces_a_placeholder_without_overwrite(tmp_path, monkeypatch):
     cfg, nes = _media(tmp_path)
-    monkeypatch.setattr("spindoctor.media._image_readable", lambda _p: None)  # placeholder bytes, not a picture
+    monkeypatch.setattr("spindoctor.media._wrong_reply", lambda *_: "")  # placeholder bytes, not a picture
     logo = _standin(nes / "Images" / "Wheel" / "Alpha.png", b"drawn title", "drawn")
     downloader = MediaDownloader(cfg)
     downloader._session = type("S", (), {"get": staticmethod(lambda *a, **k: _Response())})()

@@ -4,10 +4,13 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 
 from spindoctor.scraper import (
+    ChainedMetadataClient,
     CombinedMetadataClient,
     GameMetadata,
+    MetadataCache,
     MetadataError,
     ScreenScraperClient,
     TheGamesDBClient,
@@ -104,8 +107,8 @@ def test_combined_search_keeps_equal_ids_from_different_providers():
         GameMetadata(name="Exact match", source="thegamesdb", source_id="42", match_score=1.0),
     ]
     results = _make_combined(ss, tgdb).search("Exact match", "NES")
-    assert [(m.source, m.source_id) for m in results] == [
-        ("screenscraper", "42"), ("thegamesdb", "42"),
+    assert [(m.source, m.source_id) for m in results] == [   # best match first
+        ("thegamesdb", "42"), ("screenscraper", "42"),
     ]
 
 
@@ -117,6 +120,78 @@ def test_combined_search_raises_only_ss_error_when_only_ss_configured():
     # Error message mentions SS but not TGDB (TGDB had no error, just no results)
     assert "ScreenScraper" in str(exc_info.value)
     assert "TheGamesDB" not in str(exc_info.value)
+
+
+# ── one source failing ────────────────────────────────────────────────────────
+
+class _FlakySource:
+    """Answers with one game, or fails while ``down``."""
+    def __init__(self, source, score=1.0):
+        self.source, self.score, self.down, self.asked = source, score, False, 0
+
+    def fetch(self, game_name, system_name):
+        self.asked += 1
+        if self.down:
+            raise MetadataError("quota reached")
+        return GameMetadata(name=game_name, source=self.source, source_id=self.source,
+                            match_score=self.score)
+
+    def search(self, game_name, system_name):
+        found = self.fetch(game_name, system_name)
+        return [found] if found else []
+
+
+@pytest.mark.parametrize("down, label", [("_ss", "ScreenScraper"), ("_tgdb", "TheGamesDB")])
+@pytest.mark.parametrize("score", [1.0, .5])     # settled by fetch(), and by search()
+def test_an_answer_without_a_failed_source_is_reported_and_asked_again(
+    config_home, tmp_path, down, label, score,
+):
+    client = _make_combined(_FlakySource("screenscraper", score), _FlakySource("thegamesdb", score))
+    client._cache = MetadataCache(root=tmp_path / "cache")
+    getattr(client, down).down = True
+
+    assert client.fetch_with_search("Zelda", "NES")
+    assert [e.partition(":")[0] for e in client.source_errors] == [label]
+
+    getattr(client, down).down = False
+    asked = getattr(client, down).asked
+    client.fetch_with_search("Zelda", "NES")
+    assert getattr(client, down).asked > asked
+    assert client.source_errors == ()
+
+    # With both answering it is complete, and comes from the cache.
+    if score == 1.0:
+        asked = getattr(client, down).asked
+        client.fetch_with_search("Zelda", "NES")
+        assert getattr(client, down).asked == asked
+
+
+def test_a_source_list_names_the_source_that_failed(config_home):
+    working = _make_combined(_FlakySource("screenscraper"), _EmptySS())
+    working.fetch = working._ss.fetch
+    failing = _make_combined(_AlwaysErrorSS(), _EmptySS())
+    failing.fetch = lambda *_a: None
+    chain = ChainedMetadataClient([failing, working], ["thegamesdb", "launchbox"])
+
+    assert chain.fetch_with_search("Zelda", "NES")
+    assert len(chain.source_errors) == 1
+    assert chain.source_errors[0].startswith("TheGamesDB: ")
+
+
+@pytest.mark.parametrize("ask, nothing", [("fetch", None), ("search", [])])
+def test_a_game_screenscraper_doesnt_have_isnt_a_failure(config_home, monkeypatch, ask, nothing):
+    """It answers 404 then, which would mark every such game as incomplete."""
+    client = ScreenScraperClient("user", "password")
+    monkeypatch.setattr(client._limiter, "wait", lambda: None)
+    reply = MagicMock(status_code=404, text="Erreur : Rom/Iso/Dossier non trouvée !")
+    reply.raise_for_status.side_effect = requests.HTTPError("404 Client Error")
+    reply.json.side_effect = ValueError("not JSON")
+    monkeypatch.setattr(client._session, "get", lambda *_a, **_k: reply)
+    assert getattr(client, ask)("Homebrew", "NES") == nothing
+
+    reply.text = "<html>Not Found</html>"
+    with pytest.raises(MetadataError):
+        getattr(client, ask)("Homebrew", "NES")
 
 
 # ── CombinedMetadataClient.fetch() scalar sync ────────────────────────────────

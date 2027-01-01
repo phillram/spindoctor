@@ -280,3 +280,22 @@ def test_add_pc_system_rejects_existing_rom_wheel_without_writes(cabinet, layout
     assert "isn't a PC system" in result.output
     assert "update-db" in result.output
     assert before == {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def test_no_interactive_covers_the_media_fetch_too(cabinet, monkeypatch):
+    """``fetch-media`` asks about doubtful matches unless told not to."""
+    from spindoctor import scraper
+    from spindoctor.scraper import GameMetadata
+
+    class Doubtful:
+        def fetch_with_search(self, name, system, threshold=0.8):
+            return [GameMetadata(name="Something else", source_id="1", match_score=.3)]
+
+    monkeypatch.setattr(scraper, "build_client", lambda *_a, **_k: Doubtful())
+    monkeypatch.setattr("builtins.input", lambda *_a: pytest.fail("--no-interactive must not prompt"))
+
+    result = CliRunner().invoke(cli, ["add-pc-system", "PC Games", "--no-system-media",
+                                      "--no-interactive", "--apply"])
+
+    assert result.exit_code == 0, result.output
+    assert "Something else (30%)" in result.output

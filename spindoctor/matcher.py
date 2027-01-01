@@ -75,9 +75,10 @@ def choose_match(
 ) -> "Optional[GameMetadata]":
     """Return the best/chosen GameMetadata for *rom_name*.
 
-    Decision hierarchy:
+    For games whose best match isn't sure enough to take unasked. Decision
+    hierarchy:
     1. Cached choice → return that candidate (or None if previously skipped).
-    2. Single candidate → return it directly.
+    2. Single candidate and nobody to ask → return it directly.
     3. skip_ambiguous=True → return None (caller logs and moves on).
        Required from non-TTY contexts (GUI subprocesses, cron, CI) so
        the `input()` prompt below is never reached.
@@ -94,7 +95,8 @@ def choose_match(
     if resolved:
         return chosen
 
-    if len(candidates) == 1:
+    asking = interactive and not (auto_best or skip_ambiguous)
+    if len(candidates) == 1 and not asking:
         return candidates[0]
 
     if skip_ambiguous:
@@ -116,7 +118,8 @@ def _prompt(
 ) -> "Optional[GameMetadata]":
     _console.print()
     tbl = Table(
-        title=f"Multiple matches for [yellow]{rom_name}[/yellow]",
+        title=(f"{'Multiple matches' if len(candidates) > 1 else 'Possible match'} "
+               f"for [yellow]{rom_name}[/yellow]"),
         box=box.ROUNDED,
         show_lines=False,
         padding=(0, 1),

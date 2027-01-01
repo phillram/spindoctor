@@ -220,7 +220,7 @@ def _auto_export_audit(
     column: the LaunchBox platform whose version of the game lent its logo.
 
     ``download_log`` is an optional mapping of
-    ``game_name → {media_type → status_str}`` produced by fetch-media runs.
+    ``(system, game_name) → {media_type → status_str}`` produced by fetch-media runs.
     When provided, the CSV gains ``{type}_result`` columns showing what
     happened to each slot in this run (downloaded / existing / no_url / failed).
 
@@ -236,8 +236,8 @@ def _auto_export_audit(
     ``explicit_path``, when given, writes a second CSV to that exact path
     (in addition to any auto-export). Used by ``fetch-media --report``.
 
-    ``auto=False`` skips the auto_audit_export_dir copy (``fetch-media``'s
-    dry run, which writes nothing else); ``explicit_path`` is still written.
+    ``auto=False`` skips the auto_audit_export_dir copy (a dry run, which
+    writes nothing else); ``explicit_path`` is still written.
 
     ``results`` are the audits of ``systems`` when the caller has just made them;
     without it they are audited here.
@@ -1299,7 +1299,7 @@ def _print_audit_result(result: SystemAuditResult, show_matched: bool,
 # download_log status strings that mean "this slot still has no file" —
 # everything fetch-media can stamp on a slot except the two success cases.
 _NO_MEDIA_RESULT_STATUSES = frozenset({
-    "no_url", "no_match", "no_metadata", "failed", "aborted",
+    "no_url", "no_match", "no_metadata", "ambiguous", "failed", "aborted",
 })
 
 
@@ -1312,10 +1312,11 @@ def _write_audit_csv(
 ) -> None:
     """Write the audit CSV. The media columns stay empty when media weren't checked.
 
-    When ``download_log`` is provided (``game_name → {slot → status_str}``),
-    extra ``{slot}_result`` columns are appended showing what fetch-media did
+    When ``download_log`` is provided (``(system, game_name) → {slot →
+    status_str}``: the same ROM name is on many wheels), extra
+    ``{slot}_result`` columns are appended showing what fetch-media did
     to each slot this run: ``downloaded``, ``existing``, ``no_url``,
-    ``no_metadata``, ``no_match``, or ``failed``. The existing ``{slot}``
+    ``no_metadata``, ``no_match``, ``ambiguous``, or ``failed``. The existing ``{slot}``
     column already reflects the post-run state (this function runs after
     any downloads complete), so when ``before_log`` is also provided —
     the same shape, captured before downloads started — extra
@@ -1356,14 +1357,15 @@ def _write_audit_csv(
                     ";".join(entry.missing_metadata),
                     ";".join(entry.media.missing()) if result.media_checked else "",
                 ] + [str(getattr(entry.media, t, False)) if result.media_checked else "" for t in MEDIA_TYPES]
+                game_key = (result.system_name, entry.rom_name)
                 if download_log is not None:
-                    game_log = download_log.get(entry.rom_name, {})
+                    game_log = download_log.get(game_key, {})
                     row += [game_log.get(t, "") for t in MEDIA_TYPES]
                 if before_log is not None:
-                    game_before = before_log.get(entry.rom_name, {})
+                    game_before = before_log.get(game_key, {})
                     row += [game_before.get(t, "") for t in MEDIA_TYPES]
                 if borrow_log is not None:
-                    row.append(borrow_log.get((result.system_name, entry.rom_name), ""))
+                    row.append(borrow_log.get(game_key, ""))
                 writer.writerow(row)
 
         # Consolidated footer: every game that came up short this run, in
@@ -1377,7 +1379,7 @@ def _write_audit_csv(
             footer_rows = []
             for result in results:
                 for entry in result.entries:
-                    game_log = download_log.get(entry.rom_name, {})
+                    game_log = download_log.get((result.system_name, entry.rom_name), {})
                     missing_types = [
                         t for t in MEDIA_TYPES
                         if game_log.get(t) in _NO_MEDIA_RESULT_STATUSES
@@ -7364,7 +7366,86 @@ _SOURCE_HELP = ("Scraper to use, or a comma list asked in that order, each "
                 "Default: both when credentials exist, else whichever is configured.")
 
 
+def _note_source_errors(client, game_name: str, failed: dict, out) -> None:
+    """Say when a source failed for a game that another source answered.
+
+    *failed* collects source → games. A source that is down fails for every
+    game, so only its first failure is shown in full; the rest are counted by
+    :func:`_print_source_errors`.
+    """
+    for error in getattr(client, "source_errors", ()):
+        label = error.partition(":")[0]
+        games = failed.setdefault(label, [])
+        games.append(game_name)
+        if len(games) == 1:
+            out.print(f"  [yellow]{label} failed for {escape(game_name)}, so only what other "
+                      f"sources have was used:[/yellow] {escape(error)}")
+
+
+def _print_source_errors(failed: dict) -> None:
+    for label, games in failed.items():
+        console.print(f"  [yellow]{label} failed for {len(games)} game(s).[/yellow] What it has for "
+                      "them is missing here. Run again when it works to fill that in.")
+
+
+def _settle_matches(candidates_map: dict, sys_name: str, threshold: float,
+                    interactive: bool, skip_ambiguous: bool) -> tuple[dict, dict]:
+    """Which game each name in *candidates_map* (name → candidates) is.
+
+    The rules of both ``fetch-meta`` and ``fetch-media``: a saved choice or
+    skip comes first, then a best match of at least *threshold*. The rest are
+    ambiguous: left out, asked about, or settled for the best match. Returns
+    the settled games, and the ambiguous ones with their candidates.
+    """
+    from .matcher import cached_match, choose_match, load_cache, partition_by_confidence
+
+    # Load once per system, not once for every auto-match.
+    decisions = load_cache(sys_name)
+    settled, undecided = {}, {}
+    for name, cands in candidates_map.items():
+        resolved, chosen = cached_match(name, cands, decisions)
+        if not resolved:
+            undecided[name] = cands
+        elif chosen is not None:
+            settled[name] = chosen
+    sure, ambiguous = partition_by_confidence(undecided, auto_threshold=threshold)
+    settled.update(sure)
+
+    if ambiguous and skip_ambiguous:
+        # Explicit skip mode — log and move on. Used by the GUI so
+        # the subprocess never blocks on stdin. The skipped games
+        # remain incomplete and surface in the next `audit` pass.
+        console.print(
+            f"\n[yellow]Skipping {len(ambiguous)} ambiguous "
+            f"match(es)[/yellow] (--skip-ambiguous). Review with "
+            f"[cyan]audit[/cyan] or re-run without the flag."
+        )
+    elif ambiguous and interactive:
+        console.print(
+            f"\n[yellow]{len(ambiguous)}[/yellow] game(s) need manual selection "
+            f"(confidence < {threshold:.0%}):"
+        )
+        for name, cands in ambiguous.items():
+            chosen = choose_match(name, cands, sys_name, auto_best=False, interactive=True)
+            if chosen:
+                settled[name] = chosen
+    elif ambiguous:
+        # Non-interactive: auto-pick best candidate
+        console.print(
+            f"\n[yellow]{len(ambiguous)}[/yellow] game(s) without a sure match "
+            f"(confidence < {threshold:.0%}) get the best one:"
+        )
+        for name, cands in ambiguous.items():
+            settled[name] = cands[0]
+            console.print(f"  {escape(name)} → {escape(cands[0].name)} ({cands[0].match_score:.0%})")
+    return settled, ambiguous
+
+
 # ─── fetch-meta ───────────────────────────────────────────────────────────────
+
+# What fetch-meta writes when the source has it, over an older value too.
+_FETCHED_FIELDS = ("manufacturer", "year", "genre", "rating", "players")
+
 
 @cli.command("fetch-meta")
 @_system_options
@@ -7398,15 +7479,19 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
     normalized before searching so each ROM variant is looked up individually.
     If multiple candidates are found you can select the correct one interactively;
     your choice is saved to ~/.spindoctor/match_cache/ and reused on future runs.
+
+    Manufacturer, year, genre, rating and players are set to what the source
+    has, also where the game already had a value; each replaced value is listed
+    with its new one, in the preview too. A description is only filled in when
+    it is empty.
     """
     config = _checked_cfg()
 
     # `game` (the --game filter) gets shadowed below by per-system `for
-    # game in targets:` loops — capture the original value now so the
-    # audit-export scoping at the end of this function still sees it.
+    # game in targets:` loops — capture the original value now so the next
+    # system and the audit-export scoping at the end still see it.
     game_filter = game
 
-    from .matcher import cached_match, choose_match, load_cache, partition_by_confidence
     from .scraper import MetadataError, build_client, build_metadata_cache
 
     if clear_cache:
@@ -7443,8 +7528,8 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
         sys.exit(1)
 
     # Consolidated cross-system summary, printed after the loop below —
-    # game_name → (system_name, reason).
-    all_unresolved: dict[str, tuple[str, str]] = {}
+    # (system_name, game_name, reason).
+    all_unresolved: list[tuple[str, str, str]] = []
 
     for sys_name in systems:
         console.print(f"\n[blue bold]{sys_name}[/blue bold]")
@@ -7457,21 +7542,21 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
             targets = [g for g in db.iter_incomplete()
                        if not config.is_ignored(g.name, sys_name)]
 
-        if game:
-            game_targets = [g for g in targets if g.name == game]
+        if game_filter:
+            game_targets = [g for g in targets if g.name == game_filter]
             if not game_targets:
                 # Game may be complete — check full game list and proceed anyway.
                 all_game_objs = [g for g in db.games().values()
                                  if not config.is_ignored(g.name, sys_name)]
-                found = next((g for g in all_game_objs if g.name == game), None)
+                found = next((g for g in all_game_objs if g.name == game_filter), None)
                 if found:
                     console.print(
-                        f"  [dim]{game}[/dim]: metadata already complete — re-fetching."
+                        f"  [dim]{game_filter}[/dim]: metadata already complete — re-fetching."
                     )
                     targets = [found]
                 else:
                     err_console.print(
-                        f"[red]Game '{game}' not found in {sys_name} database.[/red]"
+                        f"[red]Game '{game_filter}' not found in {sys_name} database.[/red]"
                     )
                     continue
             else:
@@ -7486,6 +7571,7 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
         # ── Phase 1: collect all candidates ──────────────────────────────────
         candidates_map: dict[str, list] = {}
         fetch_errors: list[str] = []
+        failed_sources: dict[str, list[str]] = {}
 
         scraper_aborted = False
         with _make_progress(count=True) as prog:
@@ -7498,6 +7584,7 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
                 try:
                     cands = client.fetch_with_search(game.name, sys_name,
                                                      threshold=match_thresh)
+                    _note_source_errors(client, game.name, failed_sources, prog.console)
                     if cands:
                         candidates_map[game.name] = cands
                     else:
@@ -7515,85 +7602,52 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
                 prog.advance(task)
 
         # ── Phase 2: resolve ambiguous matches ────────────────────────────────
-        # Manual decisions outrank scores in both interactive and unattended
-        # refreshes. Load once per system, not once for every auto-match.
-        decisions = load_cache(sys_name)
-        saved_choices = {}
-        uncached = {}
-        for rom_name, cands in candidates_map.items():
-            resolved, chosen = cached_match(rom_name, cands, decisions)
-            if resolved:
-                if chosen is not None:
-                    saved_choices[rom_name] = chosen
-            else:
-                uncached[rom_name] = cands
-        auto_resolved, ambiguous = partition_by_confidence(
-            uncached, auto_threshold=match_thresh
+        auto_resolved, ambiguous = _settle_matches(
+            candidates_map, sys_name, match_thresh, do_interactive, skip_ambiguous,
         )
-        auto_resolved.update(saved_choices)
-
-        if ambiguous and skip_ambiguous:
-            # Explicit skip mode — log and move on. Used by the GUI so
-            # the subprocess never blocks on stdin. The skipped games
-            # remain incomplete and surface in the next `audit` pass.
-            console.print(
-                f"\n[yellow]Skipping {len(ambiguous)} ambiguous "
-                f"match(es)[/yellow] (--skip-ambiguous). Review with "
-                f"[cyan]audit[/cyan] or re-run without the flag."
-            )
-        elif ambiguous and do_interactive:
-            console.print(
-                f"\n[yellow]{len(ambiguous)}[/yellow] game(s) need manual selection "
-                f"(confidence < {match_thresh:.0%}):"
-            )
-            for rom_name, cands in ambiguous.items():
-                chosen = choose_match(rom_name, cands, sys_name,
-                                      auto_best=False, interactive=True)
-                if chosen:
-                    auto_resolved[rom_name] = chosen
-        elif ambiguous:
-            # Non-interactive: auto-pick best candidate
-            for rom_name, cands in ambiguous.items():
-                if cands:
-                    auto_resolved[rom_name] = cands[0]
 
         # ── Phase 3: apply updates ────────────────────────────────────────────
-        updated = 0
+        updated = replaced_count = 0
         for game in targets:
             meta = auto_resolved.get(game.name)
             if not meta:
                 continue
+            found = {f: getattr(meta, f) for f in _FETCHED_FIELDS if getattr(meta, f)}
+            replaced = [(f, getattr(game, f), new) for f, new in found.items()
+                        if getattr(game, f) and str(getattr(game, f)) != str(new)]
             if not apply_changes:
                 console.print(
                     f"  [dim]+[/dim] {game.name} → {meta.name!r} "
                     f"({meta.year}, {meta.manufacturer})"
                 )
-            else:
+            elif replaced:
+                console.print(f"  [dim]+[/dim] {escape(game.name)} → {escape(repr(meta.name))}")
+            for field, before, after in replaced:
+                console.print(f"      {'replaced' if apply_changes else 'would replace'} {field}: "
+                              f"{escape(str(before))} → [yellow]{escape(str(after))}[/yellow]")
+            replaced_count += len(replaced)
+            if apply_changes:
                 if not game.description:
                     game.description = meta.name or game.name
-                if meta.manufacturer:
-                    game.manufacturer = meta.manufacturer
-                if meta.year:
-                    game.year = meta.year
-                if meta.genre:
-                    game.genre = meta.genre
-                if meta.rating:
-                    game.rating = meta.rating
-                if meta.players:
-                    game.players = meta.players
+                for field, value in found.items():
+                    setattr(game, field, value)
                 db.update_game(game)
             updated += 1
 
         for target in targets:
             if not auto_resolved.get(target.name):
                 reason = "not found" if target.name in fetch_errors else "ambiguous — skipped"
-                all_unresolved[target.name] = (sys_name, reason)
+                all_unresolved.append((sys_name, target.name, reason))
 
         console.print(
             f"  Updated: [green]{updated}[/green]  "
             f"Ambiguous: [yellow]{len(ambiguous)}[/yellow]  "
             f"Not found: [red]{len(fetch_errors)}[/red]"
         )
+        if replaced_count:
+            console.print(f"  {'Replaced' if apply_changes else 'Would replace'} "
+                          f"[yellow]{replaced_count}[/yellow] value(s) that were already filled in.")
+        _print_source_errors(failed_sources)
 
         if apply_changes and updated > 0:
             saved = _save_system_db(db, config, sys_name, out_base)
@@ -7605,10 +7659,11 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
     if all_unresolved:
         console.print(f"\n  {'─' * 68}")
         console.print(f"  [yellow bold]Games with unresolved metadata ({len(all_unresolved)}):[/yellow bold]")
-        for gname, (sys_name, reason) in all_unresolved.items():
-            console.print(f"    [{sys_name}] {gname}: [yellow]{reason}[/yellow]")
+        for sys_name, gname, reason in all_unresolved:
+            console.print(f"    {escape(f'[{sys_name}] {gname}')}: [yellow]{reason}[/yellow]")
 
-    _auto_export_audit(config, systems, game_filter=game_filter or None)
+    # A dry run writes nothing, the automatic export included.
+    _auto_export_audit(config, systems, game_filter=game_filter or None, auto=apply_changes)
 
 
 # ─── fetch-media ──────────────────────────────────────────────────────────────
@@ -7658,10 +7713,16 @@ def _is_network_error(msg: str) -> bool:
 @click.option("--pick-media", "pick_media", is_flag=True,
               help="Interactively preview & pick when a media slot has multiple "
                    "candidates (different regions / artwork variants).")
+@click.option("--interactive/--auto-best", "interactive", default=None,
+              help="Prompt when no match is sure enough, or take the best one "
+                   "(default: from config), as fetch-meta does.")
 @click.option("--skip-ambiguous", is_flag=True,
-              help=("Skip media slots with multiple candidates instead of "
-                    "prompting (--pick-media) or auto-picking. Useful from "
+              help=("Skip games without a sure match, and media slots with "
+                    "multiple candidates (--pick-media), instead of "
+                    "prompting or auto-picking. Useful from "
                     "non-TTY contexts (the GUI, cron, CI)."))
+@click.option("--threshold", default=None, type=float,
+              help="Fuzzy confidence required for auto-accept (default: from config).")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Commit downloads (default: dry-run preview).")
 @click.option("--verbose", "-v", is_flag=True,
@@ -7676,7 +7737,8 @@ def _is_network_error(msg: str) -> bool:
                    "transparent margins are trimmed and they are fitted to the size of "
                    "the wheel's other pictures, which HyperSpin shows as they are.")
 def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
-                skip_ambiguous, apply_changes, verbose, output_dir, report_csv, no_fit):
+                interactive, skip_ambiguous, threshold, apply_changes, verbose,
+                output_dir, report_csv, no_fit):
     """Download media assets for games in the database.
 
     Only downloads media that is missing unless --overwrite is passed.
@@ -7687,13 +7749,17 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
     (TheGamesDB has no equivalents). Coverage is sparse — for EmuMovies-
     style theme packs, drop the files into a folder and use
     ``spindoctor media-scan SOURCE_DIR --apply`` to bulk-import them.
+
+    Games are matched as in fetch-meta: a match you chose or skipped before
+    is used first, and a match below the threshold is asked about, skipped
+    (--skip-ambiguous) or taken (--auto-best).
     """
     config = _checked_cfg()
     systems = _resolve_systems(config, system, all_systems)
 
     # `game` (the --game filter) gets shadowed below by per-system `for
-    # game in games:` loops — capture the original value now so the
-    # audit-export scoping at the end of this function still sees it.
+    # game in games:` loops — capture the original value now so the next
+    # system and the audit-export scoping at the end still see it.
     game_filter = game
 
     from .audit import MediaIndex, check_media
@@ -7717,6 +7783,8 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
     downloader = MediaDownloader(config, output_dir_override=out_path)
     downloader.fit_wheels = not no_fit
     workers = max(1, config.max_concurrent_downloads)
+    do_interactive = config.interactive_matching if interactive is None else interactive
+    match_thresh = threshold if threshold is not None else config.match_threshold
 
     _print_dry_run(apply_changes)
 
@@ -7725,12 +7793,12 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
         sys.exit(1)
 
     # Accumulated across all systems; passed to the audit CSV at the end.
-    download_log: dict[str, dict[str, str]] = {}
+    # Keyed by (system, game_name), as the same ROM name is on many wheels.
+    download_log: dict[tuple[str, str], dict[str, str]] = {}
     # Same shape, captured before any downloads run, so the audit CSV can
     # show before/after instead of just the post-run snapshot.
-    before_log: dict[str, dict[str, str]] = {}
-    # (system, game_name) → LaunchBox platform whose version lent the wheel
-    # logo; keyed by system too, as the same ROM name is on many wheels.
+    before_log: dict[tuple[str, str], dict[str, str]] = {}
+    # → LaunchBox platform whose version lent the wheel logo.
     borrow_log: dict[tuple[str, str], str] = {}
 
     for sys_name in systems:
@@ -7744,11 +7812,11 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
             console.print("  [yellow]No games in database (or all ignored).[/yellow]")
             continue
 
-        if game:
-            games = [g for g in games if g.name == game]
+        if game_filter:
+            games = [g for g in games if g.name == game_filter]
             if not games:
                 err_console.print(
-                    f"[red]Game '{game}' not found in {sys_name} database.[/red]"
+                    f"[red]Game '{game_filter}' not found in {sys_name} database.[/red]"
                 )
                 continue
 
@@ -7792,7 +7860,7 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
 
         for g in games:
             status = before_status[g.name]
-            before_log[g.name] = {
+            before_log[(sys_name, g.name)] = {
                 mt: str(getattr(status, mt, False)) for mt in media_types
             }
 
@@ -7805,9 +7873,9 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
         # Per-system download log: game_name → {slot → status_str}
         download_log_sys: dict[str, dict[str, str]] = {}
 
-        # ── Phase 1: gather metadata + flatten download jobs ────────────────
-        all_jobs: list[tuple[str, str, str]] = []
-        pick_jobs: list[tuple[str, str, list]] = []
+        # ── Phase 1: gather metadata ────────────────────────────────────────
+        candidates_map: dict[str, list] = {}
+        failed_sources: dict[str, list[str]] = {}
         meta_errors: dict[str, str] = {}   # game_name → error text
         no_match: list[str] = []           # game_name with no scraper match
         total_fail = 0
@@ -7832,18 +7900,19 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                     client.wanted_types = set(needed[game.name])
                 try:
                     meta = client.fetch_with_search(game.name, sys_name,
-                                                    threshold=config.match_threshold)
-                    chosen = meta[0] if meta else None
-                    if not chosen:
+                                                    threshold=match_thresh)
+                    _note_source_errors(client, game.name, failed_sources, prog.console)
+                    consecutive_net_errors = 0
+                    if not meta:
                         no_match.append(game.name)
                         if verbose:
                             prog.console.print("    [yellow]→ no match on scraper[/yellow]")
                         total_fail += len(media_types)
-                        consecutive_net_errors = 0
                         prog.advance(task)
                         continue
+                    candidates_map[game.name] = meta
                     if verbose:
-                        src = getattr(chosen, "source", "")
+                        src = getattr(meta[0], "source", "")
                         ovr = get_game_override(sys_name, game.name)
                         ovr_parts = []
                         if ovr.get("screenscraper_id"):
@@ -7854,33 +7923,9 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                             f"  [magenta]override: {', '.join(ovr_parts)}[/magenta]"
                             if ovr_parts else ""
                         )
-                        prog.console.print("    [green]→ resolved[/green]" +
+                        prog.console.print("    [green]→ found[/green]" +
                                            (f" [dim]({src})[/dim]" if src else "") +
                                            ovr_note)
-                    lent = borrowed_from(chosen, "wheel") if "wheel" in needed[game.name] else ""
-                    if lent:
-                        borrow_log[(sys_name, game.name)] = lent
-                        if verbose:
-                            prog.console.print(
-                                f"    [cyan]→ wheel logo borrowed from the {lent} version[/cyan] "
-                                "[dim](none on this wheel's own entry)[/dim]")
-                    consecutive_net_errors = 0
-                    if pick_media:
-                        for mt in needed[game.name]:
-                            cands = chosen.media_candidates.get(mt, [])
-                            if cands:
-                                pick_jobs.append((game.name, mt, cands))
-                            else:
-                                url = downloader.jobs_for_metadata(
-                                    game.name, chosen, media_types=[mt],
-                                )[0][2]
-                                all_jobs.append((game.name, mt, url))
-                    else:
-                        all_jobs.extend(
-                            downloader.jobs_for_metadata(
-                                game.name, chosen, media_types=needed[game.name],
-                            )
-                        )
                 except MetadataError as e:
                     err_str = str(e)
                     meta_errors[game.name] = err_str
@@ -7907,6 +7952,49 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                         consecutive_net_errors = 0
                 prog.advance(task)
 
+        # ── Settle which game each one is, and flatten the download jobs ────
+        settled, ambiguous = _settle_matches(
+            candidates_map, sys_name, match_thresh, do_interactive, skip_ambiguous,
+        )
+        not_settled: dict[str, str] = {}   # game_name → why its candidates weren't used
+        all_jobs: list[tuple[str, str, str]] = []
+        pick_jobs: list[tuple[str, str, list]] = []
+        for gname, cands in candidates_map.items():
+            chosen = settled.get(gname)
+            if chosen is None:
+                not_settled[gname] = (
+                    f"no sure match: the closest is {cands[0].name!r} ({cands[0].match_score:.0%})"
+                    if gname in ambiguous else "you chose to skip this game's matches"
+                )
+                total_fail += len(media_types)
+                continue
+            if chosen is not cands[0] and hasattr(client, "load_media"):
+                # A search gives (all) the media of its best match only.
+                client.load_media(chosen)
+            lent = borrowed_from(chosen, "wheel") if "wheel" in needed[gname] else ""
+            if lent:
+                borrow_log[(sys_name, gname)] = lent
+                if verbose:
+                    console.print(
+                        f"  {escape(gname)}: [cyan]wheel logo borrowed from the {lent} version[/cyan] "
+                        "[dim](none on this wheel's own entry)[/dim]")
+            if pick_media:
+                for mt in needed[gname]:
+                    slot_cands = chosen.media_candidates.get(mt, [])
+                    if slot_cands:
+                        pick_jobs.append((gname, mt, slot_cands))
+                    else:
+                        url = downloader.jobs_for_metadata(
+                            gname, chosen, media_types=[mt],
+                        )[0][2]
+                        all_jobs.append((gname, mt, url))
+            else:
+                all_jobs.extend(
+                    downloader.jobs_for_metadata(
+                        gname, chosen, media_types=needed[gname],
+                    )
+                )
+
         # Build per-game URL lookup for log/dry-run display.
         jobs_url_map: dict[str, dict[str, str]] = {}
         for _gn, _mt, _url in all_jobs:
@@ -7930,6 +8018,9 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                     continue
                 if gname in no_match:
                     console.print("    [yellow]no match found on scraper[/yellow]")
+                    continue
+                if gname in not_settled:
+                    console.print(f"    [yellow]{escape(not_settled[gname])}[/yellow]")
                     continue
                 for mt in media_types:
                     dest = downloader.media_path(sys_name, gname, mt)
@@ -8031,6 +8122,11 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                     download_log_sys[gname] = {mt: "no_match" for mt in media_types}
                     continue
 
+                if gname in not_settled:
+                    console.print(f"    [yellow]{escape(not_settled[gname])}[/yellow]")
+                    download_log_sys[gname] = {mt: "ambiguous" for mt in media_types}
+                    continue
+
                 if scraper_aborted and gname not in results_by_game:
                     console.print("    [dim]skipped — scraper aborted[/dim]")
                     download_log_sys[gname] = {mt: "aborted" for mt in media_types}
@@ -8084,7 +8180,8 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                 f"\n  Would download: [cyan]{total_ok}[/cyan]  "
                 f"Existing: [dim]{total_skip}[/dim]  "
                 f"No URL: [yellow]{dry_no_url}[/yellow]  "
-                f"No match: [yellow]{len(no_match)}[/yellow]"
+                f"No match: [yellow]{len(no_match)}[/yellow]  "
+                f"Not sure: [yellow]{len(not_settled)}[/yellow]"
             )
         else:
             console.print(
@@ -8093,25 +8190,26 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                 f"No URL: [yellow]{sum(1 for r in all_results if not r.success and not r.skipped and 'No URL' in (r.error or ''))}[/yellow]  "
                 f"Failed: [red]{sum(1 for r in all_results if not r.success and not r.skipped and 'No URL' not in (r.error or ''))}[/red]"
             )
-        download_log.update(download_log_sys)
+        _print_source_errors(failed_sources)
+        download_log.update(((sys_name, gname), log) for gname, log in download_log_sys.items())
 
     # Consolidated cross-system summary — listing every game that still
     # has missing media at the very end means a long `--all` run can be
     # checked by reading just the last few lines instead of scrolling
     # back through the whole per-game output above.
-    missing_by_game: dict[str, list[str]] = {}
-    for gname, game_log in download_log.items():
+    missing_by_game: dict[tuple[str, str], list[str]] = {}
+    for game_key, game_log in download_log.items():
         missing = [
             mt for mt in media_types
             if game_log.get(mt) in _NO_MEDIA_RESULT_STATUSES
         ]
         if missing:
-            missing_by_game[gname] = missing
+            missing_by_game[game_key] = missing
     if missing_by_game:
         console.print(f"\n  {'─' * 68}")
         console.print(f"  [yellow bold]Games with missing media ({len(missing_by_game)}):[/yellow bold]")
-        for gname, missing in missing_by_game.items():
-            console.print(f"    {gname}: [yellow]{', '.join(missing)}[/yellow]")
+        for (sys_name, gname), missing in missing_by_game.items():
+            console.print(f"    {escape(f'[{sys_name}] {gname}')}: [yellow]{', '.join(missing)}[/yellow]")
 
     _auto_export_audit(
         config, systems,
@@ -10442,7 +10540,7 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
         grand_added += added
         grand_removed += removed
 
-    _auto_export_audit(config, systems)
+    _auto_export_audit(config, systems, auto=apply_changes)
 
     # ── Trailing grand total ──────────────────────────────────────────────────
     if len(systems) > 1:
@@ -16101,6 +16199,8 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
     extra = ["--system", system_name]
     if pick_media:
         extra.append("--pick-media")
+    if no_interactive:
+        extra.append("--auto-best")
     if apply_changes:
         extra.append("--apply")
     if output_dir:

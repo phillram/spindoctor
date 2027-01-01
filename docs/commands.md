@@ -190,7 +190,7 @@ Options: `--help`.
 
 Download media assets for games in the database.
 
-Options: `--system/-s`, `--all`, `--game/-g`, `--types`, `--source`, `--overwrite`, `--pick-media`, `--skip-ambiguous`, `--apply`, `--verbose/-v`, `--output-dir`, `--report`, `--no-fit`, `--help`.
+Options: `--system/-s`, `--all`, `--game/-g`, `--types`, `--source`, `--overwrite`, `--pick-media`, `--interactive/--auto-best`, `--skip-ambiguous`, `--threshold`, `--apply`, `--verbose/-v`, `--output-dir`, `--report`, `--no-fit`, `--help`.
 
 
 ## `fetch-meta`
