@@ -163,3 +163,35 @@ def test_live_build_unchanged(config_home, tmp_path, staged):
     assert (cfg.media_dir / "Most Played" / "Images" / "Wheel" / "Tetris.png").exists()
     assert (tmp_path / "rl" / "Settings" / "Most Played.ini").exists()
     assert (tmp_path / "hs" / "Settings" / "Most Played.ini").exists()
+
+
+@pytest.mark.parametrize("command", ["stats-report", "spindoctor-stats"])
+def test_preview_lists_the_games_apply_puts_on_the_wheel(config_home, tmp_path, capsys, command):
+    cfg = _cabinet(tmp_path)
+    save_config(cfg)
+    stats = tmp_path / "rl" / "Data" / "Statistics"
+    game = "Number_of_Times_Played=9\nTotal_Time_Played=9000\nLast_Time_Played=2026-04-29 20:00:00\n"
+    _write(stats / "Gone Wheel.ini", "[Zelda]\n" + game)
+    _write(stats / "Super Nintendo.ini",
+           (stats / "Super Nintendo.ini").read_text(encoding="utf-8") + "[Not In The List]\n" + game)
+
+    def run(*args):
+        if command == "stats-report":
+            from spindoctor.cli import cli
+            result = CliRunner().invoke(cli, ["stats-report", "build-wheel", "--media-mode", "none", *args])
+            assert result.exit_code == 0, result.output
+            return result.output
+        from spindoctor.playtime import main
+        assert main(["build-wheel", "--media-mode", "none", *args]) == 0
+        return capsys.readouterr().out
+
+    preview = run("--limit", "2")
+    run("--limit", "2", "--apply")
+
+    db = HyperspinDatabase("Most Played", tmp_path / "hs/Databases/Most Played/Most Played.xml")
+    db.load()
+    on_wheel = [g.name for g in db.iter_xml_order()]
+    assert on_wheel == ["Tetris"]
+    listing = preview[preview.index("would build"):]
+    assert "1 entries" in listing and "Tetris" in listing
+    assert not [name for name in ("Zelda", "Not In The List", "Doom") if name in listing]

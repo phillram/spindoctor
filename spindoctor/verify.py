@@ -19,6 +19,8 @@ DAT format (simplified)::
       </game>
     </datafile>
 
+MAME's DATs name the same element ``<machine>``.
+
 The verifier reads the DAT's ``rom`` entries and matches by SHA1 first,
 then CRC32, then size+name as a fallback. Hashing is done lazily — no
 per-file SHA1 unless the size already matched something in the DAT.
@@ -36,6 +38,9 @@ from ._utils import hash_stream
 
 MatchMode = Literal["inner", "wrapper", "auto"]
 
+# No-Intro, Redump, TOSEC and old MAME DATs use <game>; MAME's use <machine>.
+_GAME_TAGS = ("game", "machine")
+
 
 @dataclass(frozen=True)
 class DatEntry:
@@ -44,6 +49,7 @@ class DatEntry:
     size: int
     crc: Optional[str]
     sha1: Optional[str]
+    clone_of: str = ""
 
 
 @dataclass
@@ -78,7 +84,9 @@ def parse_dat(dat_path: Path) -> list[DatEntry]:
             f"(ClrMamePro format) aren't supported; download the XML version."
         ) from e
     entries: list[DatEntry] = []
-    for game in root.iter("game"):
+    for game in root.iter():
+        if game.tag not in _GAME_TAGS:
+            continue
         game_name = game.get("name", "")
         for rom in game.iter("rom"):
             try:
@@ -91,6 +99,7 @@ def parse_dat(dat_path: Path) -> list[DatEntry]:
                 size=size,
                 crc=(rom.get("crc") or "").lower() or None,
                 sha1=(rom.get("sha1") or "").lower() or None,
+                clone_of=game.get("cloneof", ""),
             ))
     if not entries and root.tag != "datafile":
         raise ValueError(f"{dat_path.name} doesn't list any ROMs, so it isn't a DAT file.")
@@ -103,6 +112,8 @@ def _index(entries: Iterable[DatEntry]) -> dict[str, dict]:
     by_crc: dict[str, list[DatEntry]] = {}
     by_size: dict[int, list[DatEntry]] = {}
     by_name: dict[str, DatEntry] = {}
+    by_game: dict[str, dict[str, DatEntry]] = {}
+    clones: dict[str, set[str]] = {}
     for e in entries:
         if e.sha1:
             by_sha1.setdefault(e.sha1, []).append(e)
@@ -112,7 +123,11 @@ def _index(entries: Iterable[DatEntry]) -> dict[str, dict]:
             by_size.setdefault(e.size, []).append(e)
         if e.rom_name:
             by_name[e.rom_name.lower()] = e
-    return {"sha1": by_sha1, "crc": by_crc, "size": by_size, "name": by_name}
+            by_game.setdefault(e.game_name.lower(), {})[e.rom_name.lower()] = e
+        if e.clone_of:
+            clones.setdefault(e.clone_of.lower(), set()).add(e.game_name.lower())
+    return {"sha1": by_sha1, "crc": by_crc, "size": by_size, "name": by_name,
+            "game": by_game, "clones": clones}
 
 
 def _hash_file(path: Path, want_sha1: bool, want_crc: bool) -> tuple[Optional[str], Optional[str]]:
@@ -194,9 +209,10 @@ def _classify_archive(
 
     For multi-entry archives (zip/7z/rar) any inner SHA1 hit promotes the file
     to ``good`` (or ``renamed`` if the inner filename differs from the DAT
-    entry). CHDs carry a single ``rawsha1`` in their header that DATs match
-    against directly. Missing optional dependencies degrade to ``unknown``
-    with a one-line install hint.
+    entry), unless another file in it has the name of one of the set's ROMs
+    but not its hash: then it's ``bad``. CHDs carry a single ``rawsha1`` in
+    their header that DATs match against directly. Missing optional
+    dependencies degrade to ``unknown`` with a one-line install hint.
 
     When ``match_mode`` is ``"auto"`` and inner-content matching turns up
     nothing, this falls back to wrapper-byte hashing (used by TOSEC-style
@@ -226,6 +242,32 @@ def _classify_archive(
         expected_name=wrapper_result.expected_name,
         detail=detail,
     )
+
+
+def _bad_set_roms(path: Path, entries: list, matches: list, index: dict[str, dict]) -> list[str]:
+    """Names of the archive's files that the DAT lists in its set with another
+    hash, although other files in it match.
+
+    The set is the one named like the archive, with its clones (a merged set
+    holds their ROMs too), else the sets that every matched file is in.  A file
+    they don't list (a readme) says nothing, nor does a ROM the DAT has no
+    hash for.
+    """
+    matched: dict[int, set[str]] = {}
+    for entry, match, _kind in matches:
+        matched.setdefault(id(entry), set()).add(match.game_name.lower())
+    stem = path.stem.lower()
+    if stem in index["game"]:
+        sets = {stem} | index["clones"].get(stem, set())
+    else:
+        sets = set.intersection(*matched.values())
+    bad = []
+    for entry in entries:
+        name = (entry.get("name") or "").replace("\\", "/").rsplit("/", 1)[-1]
+        listed = (index["game"].get(s, {}).get(name.lower()) for s in sets)
+        if id(entry) not in matched and any(rom and (rom.sha1 or rom.crc) for rom in listed):
+            bad.append(name)
+    return bad
 
 
 def _classify_archive_inner(path: Path, index: dict[str, dict]) -> VerifyEntry:
@@ -266,6 +308,14 @@ def _classify_archive_inner(path: Path, index: dict[str, dict]) -> VerifyEntry:
         return VerifyEntry(
             path=path, status="unknown",
             detail=f"{info['kind']}: no inner entry matches DAT ({names})",
+        )
+
+    bad = _bad_set_roms(path, info["entries"], matches, index)
+    if bad:
+        return VerifyEntry(
+            path=path, status="bad", expected_name=bad[0],
+            detail=f"{info['kind']}: hash differs from the DAT's for " + ", ".join(bad[:5])
+                   + (f" and {len(bad) - 5} more" if len(bad) > 5 else ""),
         )
 
     # Promote to "good" if either the wrapper filename or any inner entry name

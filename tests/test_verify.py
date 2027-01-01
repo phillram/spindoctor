@@ -247,6 +247,45 @@ def test_archive_hash_alias_can_match_wrapper_name(tmp_path):
     assert entry.expected_name == "A.nes"
 
 
+def _machine_dat(path, sets):
+    """A MAME DAT; *sets* is {name: (attributes, {rom name: data, or None for no dump})}."""
+    lines = ['<?xml version="1.0"?>', "<datafile>"]
+    for name, (attrs, roms) in sets.items():
+        lines.append(f'<machine name="{name}"{attrs}>')
+        for rom, data in roms.items():
+            lines.append(f'<rom name="{rom}" size="4" status="nodump"/>' if data is None else
+                         f'<rom name="{rom}" size="{len(data)}" crc="{zlib.crc32(data):08x}" '
+                         f'sha1="{hashlib.sha1(data).hexdigest()}"/>')
+        lines.append("</machine>")
+    path.write_text("\n".join(lines + ["</datafile>"]), encoding="utf-8")
+
+
+@pytest.mark.parametrize("archive,files,status", [
+    ("puck", {"a.1": b"AAAA", "b.2": b"BBBB"}, "good"),
+    ("puck", {"a.1": b"AAAA"}, "good"),                                         # split set
+    ("puck", {"a.1": b"AAAA", "readme.txt": b"hi", "pal.3": b"????"}, "good"),  # no dump
+    ("puck", {"a.1": b"AAAA", "b.2": b"BxBB"}, "bad"),
+    ("puck", {"a.1": b"AAAA", "b.2": b"BBBB", "c.3": b"CCCC"}, "good"),         # merged set
+    ("puck", {"a.1": b"AAAA", "b.2": b"BBBB", "puckj/c.3": b"CxCC"}, "bad"),
+    ("other name", {"a.1": b"AAAA", "b.2": b"BxBB"}, "bad"),
+])
+def test_mame_set_with_a_corrupt_rom_is_bad(tmp_path, archive, files, status):
+    folder = tmp_path / "roms" / "MAME"
+    folder.mkdir(parents=True)
+    with zipfile.ZipFile(folder / f"{archive}.zip", "w") as zf:
+        for name, data in files.items():
+            zf.writestr(name, data)
+    dat = tmp_path / "mame.dat"
+    _machine_dat(dat, {
+        "puck": ("", {"a.1": b"AAAA", "b.2": b"BBBB", "pal.3": None}),
+        "puckj": (' cloneof="puck"', {"b.2": b"BBBB", "c.3": b"CCCC"}),
+    })
+
+    entry, = verify_system("MAME", dat, tmp_path / "roms").entries
+
+    assert entry.status == status, entry.detail
+
+
 @pytest.mark.parametrize("archived", [False, True])
 def test_hashless_dat_falls_back_to_size_and_name(tmp_path, archived, monkeypatch):
     folder = tmp_path / "roms" / "nes"

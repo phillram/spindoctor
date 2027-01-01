@@ -2,9 +2,9 @@
 
 Four checks, run per wheel by ``check-discs``:
 
-1. **Disc completeness** — when a folder contains ``Game (Disc 2).cue``,
-   we expect ``Disc 1`` (and any higher numbered discs that exist between)
-   to be present. A missing intermediate disc is reported.
+1. **Disc completeness** — when the wheel has ``Game (Disc 2).cue``, we
+   expect ``Disc 1`` (and any disc numbered between) to be present, in the
+   same folder or another one. A missing intermediate disc is reported.
 
 2. **m3u integrity** — when an ``.m3u`` playlist is present, every line
    inside must resolve to a file relative to the playlist. Stale lines or
@@ -29,7 +29,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
-from typing import Iterable, Optional
+from typing import Callable, Iterable, Optional
 
 from ._text import read_windows_text
 from .config import Config
@@ -40,6 +40,7 @@ _DISC_RE = re.compile(
     r"^(?P<base>.+?)\s*\(\s*Disc\s*(?P<n>\d+)[^)]*\)\s*$",
     re.IGNORECASE,
 )
+_RETIRED_FOLDER = "_retired"  # curate.RETIRED_SUBFOLDER; curate imports this module
 DISC_EXTENSIONS = {".bin", ".cue", ".chd", ".iso", ".img", ".gdi", ".cdi"}
 _DISC_EXTS = DISC_EXTENSIONS
 
@@ -140,30 +141,39 @@ def _iter_disc_folders(roms_dir: Path) -> Iterable[Path]:
             yield entry
 
 
-def _check_disc_completeness(folder: Path, report: DiscReport) -> None:
-    by_base: dict[str, list[int]] = defaultdict(list)
-    for entry in folder.iterdir():
-        if not entry.is_file() or entry.suffix.lower() not in _DISC_EXTS:
-            continue
-        identity = disc_identity(entry.stem)
-        if identity is None:
-            continue
-        base, number = identity
-        by_base[base].append(number)
+def _check_disc_completeness(folders: Iterable[Path], report: DiscReport) -> None:
+    """Report the numbers missing below each game's highest disc.
 
-    for base, discs in by_base.items():
-        report.games_checked += 1
-        if not discs:
+    *folders* are all of one wheel's: a game's discs may each be in a folder
+    of their own, so a disc counts as there wherever it is.  ``curate``'s
+    ``_retired`` folders don't count, as the wheel no longer plays those.
+    """
+    found: dict[str, dict[Path, set[int]]] = defaultdict(lambda: defaultdict(set))
+    titles: dict[str, str] = {}
+    for folder in folders:
+        if folder.name == _RETIRED_FOLDER:
             continue
-        unique = sorted(set(discs))
-        expected = list(range(1, max(unique) + 1))
-        missing = [n for n in expected if n not in unique]
+        for entry in folder.iterdir():
+            if not entry.is_file() or entry.suffix.lower() not in _DISC_EXTS:
+                continue
+            identity = disc_identity(entry.stem)
+            if identity is None:
+                continue
+            base, number = identity
+            titles.setdefault(base.casefold(), base)
+            found[base.casefold()][folder].add(number)
+
+    for key, by_folder in found.items():
+        report.games_checked += 1
+        discs = sorted(set().union(*by_folder.values()))
+        missing = [n for n in range(1, discs[-1] + 1) if n not in discs]
         if missing:
             report.issues.append(DiscIssue(
                 kind="missing-disc",
-                location=folder,
+                # the folder with the game's highest disc, the one that shows the gap
+                location=max(by_folder, key=lambda f: max(by_folder[f])),
                 detail=(
-                    f"{base}: have discs {unique}, missing "
+                    f"{titles[key]}: have discs {discs}, missing "
                     f"{missing}"
                 ),
             ))
@@ -251,7 +261,7 @@ class _Names:
         return self.listing(path.parent).get(path.name.casefold())
 
 
-def _sheet_target(sheet: Path, name: str) -> Path:
+def sheet_target(sheet: Path, name: str) -> Path:
     """The file a sheet or playlist line names: relative to the sheet's folder
     (``\\`` or ``/`` separators), or as written when absolute."""
     pure = PureWindowsPath(name)
@@ -307,7 +317,7 @@ def _check_named_file(
 ) -> Optional[Path]:
     """Report a sheet line's file that isn't there, or is named only in
     another case or without quotes.  Returns the file when it is there."""
-    target = _sheet_target(sheet, name)
+    target = sheet_target(sheet, name)
     real = names.real_name(target)
     if real is None:
         detail = f'{what} "{name}" is not there'
@@ -486,7 +496,7 @@ def _playlist_map(playlists: Iterable[Path], launchable: Optional[set[str]] = No
             lines = _playlist_lines(playlist)
         except OSError:
             continue
-        targets = [_sheet_target(playlist, line) for line in lines]
+        targets = [sheet_target(playlist, line) for line in lines]
         stems = [os.path.splitext(t.name)[0] for t in targets]
         keys = [_disc_key(t.parent, stem) for t, stem in zip(targets, stems)]
         if not keys:
@@ -548,11 +558,44 @@ def sheet_parts(sheet: Path) -> list[Path]:
     for name in names:
         if not name:
             continue
-        target = _sheet_target(sheet, name)
+        target = sheet_target(sheet, name)
         if (os.path.normcase(str(target.parent)) == folder and target.is_file()
                 and target.name.lower() != sheet.name.lower() and target not in out):
             out.append(target)
     return out
+
+
+# The file name on a line of each sheet that names files: group 1 in quotes,
+# group 2 without.
+_SHEET_NAME_RES = {
+    ".cue": re.compile(
+        r'\ufeff?\s*FILE\s+(?:"([^"]*)"|([^"\s].*?)(?=(?:\s+(?:'
+        + "|".join(sorted(_CUE_FILE_TYPES)) + r"))?\s*$))", re.IGNORECASE),
+    ".gdi": re.compile(r'\s*\d+\s+\d+\s+\d+\s+\d+\s+(?:"([^"]*)"|([^"\s].*?))\s+-?\d+\s*$'),
+    # A playlist line can give the disc a label: "Game (Disk 1).adf|Disk 1".
+    ".m3u": re.compile(r"\ufeff?\s*()([^#|\s][^|]*?)\s*(?:\||$)"),
+}
+
+
+def rename_in_sheet(text: str, ext: str, new_name: Callable[[str], Optional[str]]) -> str:
+    """*text* of a sheet with every file name that *new_name* has another one
+    for replaced (it returns None for the rest).  All else stays as it is."""
+    pattern = _SHEET_NAME_RES.get(ext.lower())
+    if pattern is None:
+        return text
+    lines = text.splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        match = pattern.match(line)
+        if match is None:
+            continue
+        group = 2 if match.group(2) is not None else 1
+        new = new_name(match.group(group))
+        if new is None:
+            continue
+        if group == 2 and ext.lower() != ".m3u" and any(c.isspace() for c in new):
+            new = f'"{new}"'
+        lines[i] = line[:match.start(group)] + new + line[match.end(group):]
+    return "".join(lines)
 
 
 def _m3u_files(folder: Path) -> list[Path]:
@@ -687,10 +730,8 @@ def check_discs(system_name: str, config: Config, rom_index=None) -> DiscReport:
 
     playlists: list[Path] = []
     sheets: list[Path] = []
+    _check_disc_completeness([f for root in folders for f in _iter_disc_folders(root)], report)
     for root in folders:
-        for folder in _iter_disc_folders(root):
-            if folder.exists() and folder.is_dir():
-                _check_disc_completeness(folder, report)
         for dirpath, _dirs, files in os.walk(root):
             for name in files:
                 ext = os.path.splitext(name)[1].lower()

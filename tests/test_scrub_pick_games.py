@@ -204,6 +204,19 @@ def test_global_last_played_is_topped_up_with_older_launches(tmp_path):
     ]
 
 
+def test_global_last_played_isnt_topped_up_past_a_date_that_cant_be_read(tmp_path):
+    rl = _rl(tmp_path)
+    path = rl / "Data" / "Statistics" / "Global Statistics.ini"
+    unread = "05/01/2026 21:00:00"
+    path.write_bytes(path.read_bytes().replace(b"Sunday January 4, 2026 09:00:00 PM", unread.encode()))
+    assert apply_stats_clear(plan_stats_clear(rl, StatsSelection(games=("pacman",)))) == []
+    last = _section(_read(rl, "Global Statistics"), "Last_Played_Games")
+    # sf2 is left and played before, but not surely before the one that can't be read.
+    assert [line for line in last if "_Description=" in line][:3] == [
+        "1_Description=Super Metroid (USA)", "2_Description=galaga", "3_Description="]
+    assert f"2_Date={unread}" in last
+
+
 def test_system_picks_a_wheel_and_wildcards_match(tmp_path):
     rl = _rl(tmp_path)
     plan = plan_stats_clear(rl, StatsSelection(systems=("super nintendo*",)))

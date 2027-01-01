@@ -218,8 +218,8 @@ spindoctor check-discs --system "Sega CD"
 spindoctor update-db --system "Sega CD" --game "<game> (Disc 1)"
 ```
 
-- **`check-discs`** checks a wheel's ROM folder: every `(Disc N)` file needs its earlier discs
-  beside it, and every `.m3u` line must name a file that is there:
+- **`check-discs`** checks a wheel's ROM folder: every `(Disc N)` file needs its earlier discs,
+  beside it or in folders of their own, and every `.m3u` line must name a file that is there:
   [check-discs](commands.md#check-discs).
 - **`update-db`** adds every ROM file that has no entry, so a plain run puts the later discs
   back on the wheel. Add new games by name with `--game`:

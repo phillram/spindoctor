@@ -10,10 +10,12 @@ import json
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 
 from tests.helpers import build_nes_library
 
 import spindoctor.edit as edit_mod
+from spindoctor.cli import cli
 from spindoctor.config import Config
 from spindoctor.database import GameEntry, HyperspinDatabase
 from spindoctor.edit import (
@@ -175,6 +177,45 @@ def test_apply_batch_edit_sets_players_field(isolated_config, tmp_path):
     assert not manifest.exists()
 
 
+def _nes_game(cfg, name):
+    return next(g for g in find_matching_games(cfg, build_filter("nes", [])) if g.name == name)
+
+
+def _batch_edit(cfg, name, *changes):
+    games = [_nes_game(cfg, name)]
+    return apply_batch_edit(cfg, "nes", games, [EditChange(*c) for c in changes])[1]
+
+
+def test_batch_edit_undo_keeps_fields_edited_later(isolated_config, tmp_path):
+    cfg = build_nes_library(tmp_path)
+    first = _batch_edit(cfg, "mario", ("genre", "Jump", "set"))
+    _batch_edit(cfg, "mario", ("rating", "5", "set"), ("year", "1987", "set"))
+
+    undo_batch_edit(first, cfg)
+
+    mario = _nes_game(cfg, "mario")
+    assert (mario.genre, mario.rating, mario.year) == ("Platformer", "5", "1987")
+    assert not first.exists()
+
+
+def test_batch_edit_undo_reports_a_field_changed_again_since(isolated_config, tmp_path):
+    cfg = build_nes_library(tmp_path)
+    first = _batch_edit(cfg, "mario", ("genre", "Jump", "set"), ("description", "", "clear"))
+    second = _batch_edit(cfg, "mario", ("genre", "Run", "set"))
+
+    result = CliRunner().invoke(cli, ["batch-edit", "--undo", str(first)])
+
+    assert result.exit_code == 1, result.output
+    assert "genre was changed after this edit" in " ".join(result.output.split())
+    mario = _nes_game(cfg, "mario")
+    assert (mario.genre, mario.description) == ("Run", "Super Mario")
+    # Once the later edit is undone, the rest of the first one can be too.
+    undo_batch_edit(second, cfg)
+    undo_batch_edit(first, cfg)
+    assert _nes_game(cfg, "mario").genre == "Platformer"
+    assert not first.exists()
+
+
 def test_list_edit_manifests_after_apply(isolated_config, tmp_path):
     cfg = build_nes_library(tmp_path)
     games = find_matching_games(cfg, build_filter("nes", ["name=mario"]))
@@ -287,6 +328,70 @@ def test_apply_clone_undo_removes_only_copies(isolated_config, tmp_path):
     games = {g.name: g for g in find_matching_games(cfg, build_filter("nes", []))}
     assert "mario" in games
     assert "mario (Hack)" not in games
+
+
+_CUE = ('FILE "{0}" BINARY\r\n  TRACK 01 MODE2/2352\r\n    INDEX 01 00:00:00\r\n'
+        'FILE "mario (Track 2).bin" BINARY\r\n')
+
+
+@pytest.mark.parametrize("clone", [False, True])
+@pytest.mark.parametrize("suffix,template,old,new", [
+    (".cue", _CUE, "mario.bin", "Pok\xe9 Mario.bin"),
+    (".cue", "REM old tool\nFILE {0} BINARY\n", "mario.bin", '"Pok\xe9 Mario.bin"'),
+    (".gdi", '2\r\n1 0 4 2352 "{0}" 0\r\n2 450 0 2352 track02.raw 0\r\n', "MARIO.BIN", "Pok\xe9 Mario.bin"),
+    (".gdi", "1\n1 0 4 2352 {0} 0\n", "mario.bin", '"Pok\xe9 Mario.bin"'),
+    (".m3u", "#EXTM3U\r\n.\\{0}\r\nluigi.bin|Disc 2", "mario.bin", "Pok\xe9 Mario.bin"),
+])
+@pytest.mark.parametrize("encoding,bom", [("utf-8", b""), ("utf-8", b"\xef\xbb\xbf"), ("utf-16-le", b"\xff\xfe")])
+def test_rename_points_disc_sheets_at_the_new_files(
+    isolated_config, tmp_path, clone, suffix, template, old, new, encoding, bom,
+):
+    cfg = build_nes_library(tmp_path)
+    folder = Path(cfg.roms_dir) / "nes"
+    (folder / "mario.bin").write_bytes(b"disc")
+    before = bom + template.format(old).encode(encoding)
+    (folder / f"mario{suffix}").write_bytes(before)
+
+    plan = plan_rename(cfg, "nes", "mario", "Pok\xe9 Mario", clone=clone)
+    _, manifest = apply_rename(plan, cfg)
+
+    renamed = folder / f"Pok\xe9 Mario{suffix}"
+    assert renamed.read_bytes() == bom + template.format(new).encode(encoding)
+    assert (folder / f"mario{suffix}").exists() == clone
+    if clone:
+        assert (folder / f"mario{suffix}").read_bytes() == before
+
+    assert all("fail" not in c.note for c in undo_rename(manifest, cfg))
+    assert (folder / f"mario{suffix}").read_bytes() == before
+    assert not renamed.exists() and not manifest.exists()
+
+
+def test_rename_updates_a_playlist_in_the_windows_code_page_and_undo_keeps_later_edits(
+    isolated_config, tmp_path,
+):
+    cfg = build_nes_library(tmp_path)
+    folder = Path(cfg.roms_dir) / "nes"
+    (folder / "mario").mkdir()
+    (folder / "mario" / "mario (Disc 2).chd").write_bytes(b"disc 2")
+    playlist = folder / "Collection.m3u"
+    before = b"mario.nes\r\nmario/mario (Disc 2).chd\r\n\x81 Pok\xe9mon.chd\r\n"
+    playlist.write_bytes(before)
+    edited = b"renamed.nes\r\nrenamed/mario (Disc 2).chd\r\n\x81 Pok\xe9mon.chd\r\n"
+
+    plan = plan_rename(cfg, "nes", "mario", "renamed")
+    assert [ch.src for ch in plan.file_changes if ch.kind == "sheet"] == [playlist]
+    _, manifest = apply_rename(plan, cfg)
+    assert playlist.read_bytes() == edited
+
+    playlist.write_bytes(edited + b"added later.chd\r\n")
+    undo_rename(manifest, cfg)
+    assert playlist.read_bytes() == before + b"added later.chd\r\n"
+    assert not manifest.exists()
+
+    # A name its encoding can't hold stops the rename before anything moves.
+    with pytest.raises(ValueError, match="Collection.m3u"):
+        plan_rename(cfg, "nes", "mario", "\u30de\u30ea\u30aa")
+    assert (folder / "mario.nes").exists()
 
 
 def test_list_rename_manifests_after_apply(isolated_config, tmp_path):

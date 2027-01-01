@@ -312,6 +312,27 @@ def test_clear_native_favorites_only_strips_value_one(config_home, tmp_path, mon
     assert summary.xml_games_cleared == 1
 
 
+@pytest.mark.parametrize("encoding,bom", [
+    ("cp1252", b""), ("utf-8", b"\xef\xbb\xbf"), ("utf-16-le", b"\xff\xfe"),
+])
+def test_clear_native_favorites_keeps_every_other_byte_and_backs_up(config_home, tmp_path, encoding, bom):
+    xml = tmp_path / "hs" / "Databases" / "NES" / "NES.xml"
+    xml.parent.mkdir(parents=True)
+    (tmp_path / "roms" / "NES").mkdir(parents=True)
+    text = ('<?xml version="1.0"?>\r\n<menu>\r\n<game name="Pok\xe9mon \u2122"{}>'
+            "<description>Pok\xe9mon \u2122</description></game>\r\n</menu>\r\n")
+    before = bom + text.format(' favorite="1"').encode(encoding)
+    xml.write_bytes(before)
+    cfg = Config(roms_dir=str(tmp_path / "roms"), hyperspin_dir=str(tmp_path / "hs"))
+
+    summary = clear_native_favorites(cfg, dry_run=False)
+
+    assert (summary.xml_games_cleared, summary.errors) == (1, [])
+    assert xml.read_bytes() == bom + text.format("").encode(encoding)
+    backup, = xml.parent.glob("NES.*.bak")
+    assert backup.read_bytes() == before
+
+
 def test_find_favorites_txt_case_insensitive(tmp_path):
     """_find_favorites_txt finds the file regardless of capitalization."""
     sys_dir = tmp_path / "MAME"

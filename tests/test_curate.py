@@ -1,9 +1,13 @@
 """Region/version curation: pick the canonical ROM and archive/undo the rest."""
 from __future__ import annotations
 
+import json
+
 import pytest
+from click.testing import CliRunner
 
 import spindoctor.curate as curate_mod
+from spindoctor.cli import cli
 from spindoctor.config import Config, save_config
 from spindoctor.curate import (
     apply_curation, curate_system, find_latest_manifest, undo_curation,
@@ -163,6 +167,60 @@ def test_archive_move_then_undo_round_trip(isolated_config, tmp_path):
     assert (roms / "nes" / "Mario (Japan).nes").exists()
     assert not dest.exists()
     assert not manifest.exists()
+
+
+def _curate(*args):
+    result = CliRunner().invoke(cli, ["curate", "--regions", "USA,Japan", *args])
+    assert result.exit_code == 0, result.output
+    return result.output
+
+
+@pytest.fixture
+def two_systems(isolated_config, tmp_path):
+    """Two systems, each with a Japanese copy that curate retires."""
+    (tmp_path / "hs").mkdir()
+    extra = []
+    for system, ext in (("nes", "nes"), ("snes", "sfc")):
+        extra.append(_make(tmp_path / "roms", system, f"Mario (USA).{ext}", f"Mario (Japan).{ext}")[1])
+    cfg = _cfg(tmp_path / "roms")
+    cfg.hyperspin_dir = str(tmp_path / "hs")
+    save_config(cfg)
+    return extra
+
+
+def test_undo_covers_every_system_of_the_last_run(two_systems, tmp_path):
+    first = _make(tmp_path / "roms", "gb", "Tetris (USA).gb", "Tetris (Japan).gb")[1]
+    _curate("--system", "gb", "--apply")
+    _curate("--all", "--apply")
+    assert not first.exists() and not any(p.exists() for p in two_systems)
+
+    _curate("--undo")
+    assert all(p.exists() for p in two_systems) and not first.exists()
+    _curate("--undo")
+    assert first.exists()
+    assert curate_mod.list_manifests() == []
+
+
+def test_undo_with_a_system_leaves_the_rest_of_the_run(two_systems):
+    nes, snes = two_systems
+    _curate("--all", "--apply")
+    _curate("--undo", "--system", "nes")
+    assert nes.exists() and not snes.exists()
+    _curate("--undo")
+    assert snes.exists()
+
+
+def test_undo_takes_manifests_from_older_versions_one_at_a_time(two_systems):
+    nes, snes = two_systems
+    _curate("--all", "--apply")
+    for path in curate_mod.list_manifests():
+        data = json.loads(path.read_text(encoding="utf-8"))
+        del data["run"]
+        path.write_text(json.dumps(data), encoding="utf-8")
+    _curate("--undo")
+    assert sorted([nes.exists(), snes.exists()]) == [False, True]
+    _curate("--undo")
+    assert nes.exists() and snes.exists()
 
 
 def test_delete_action_removes_files_no_manifest(isolated_config, tmp_path):
