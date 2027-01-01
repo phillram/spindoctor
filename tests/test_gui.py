@@ -3028,6 +3028,11 @@ def test_theme_plan_runs_in_the_background_with_apply_off(monkeypatch, tmp_path)
 
     app, _tk = _build_gui_for_test(monkeypatch)
     try:
+        for name in ("showinfo", "showwarning", "showerror", "askyesno"):   # a real one waits for a click
+            monkeypatch.setattr(app.messagebox, name, Mock())
+        # Typing wouldn't do: _keep_tcl_alive's window holds the variables.
+        monkeypatch.setattr(app, "_browse_backup_dir", lambda var, _title: var.set(str(tmp_path)))
+        app.root.update()                       # the startup scan is done before the first plan
         later = _Later(monkeypatch, app)
         app._show_theme_apply()
         win = app.root.winfo_children()[-1]
@@ -3037,8 +3042,7 @@ def test_theme_plan_runs_in_the_background_with_apply_off(monkeypatch, tmp_path)
                 yield child
                 yield from widgets(child)
         buttons = {w.cget("text"): w for w in widgets(win) if w.winfo_class() == "TButton"}
-        source = next(w for w in widgets(win) if w.winfo_class() == "TEntry")
-        source.insert(0, str(tmp_path))
+        buttons["Browse"].invoke()
         plan = SimpleNamespace(source=tmp_path / "logo.png", target=tmp_path / "hs" / "logo.png",
                                target_scope="Frontend", target_bucket="Images")
         monkeypatch.setattr(themes, "plan_apply", lambda *_a, **_k: [plan])
@@ -3061,7 +3065,6 @@ def test_theme_plan_runs_in_the_background_with_apply_off(monkeypatch, tmp_path)
         assert asked == [["disabled"] * 2]
         assert [str(buttons[b].cget("state")) for b in ("Plan", "Apply")] == ["normal"] * 2
 
-        monkeypatch.setattr(app.messagebox, "showerror", Mock())
         monkeypatch.setattr(themes, "plan_apply", Mock(side_effect=OSError("drive asleep")))
         buttons["Plan"].invoke()
         later.finish()
