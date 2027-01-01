@@ -15,7 +15,12 @@ assets: `<System>.png` in Main Menu `Images/Wheel` and `Images/Backgrounds`,
 `<System>.mp4` in `Video`, `<System>.zip` in `Themes`, `<System>.mp3` in `Sound`,
 and `Wheel Click.mp3` inside the system's `Sound`. Missing HyperSpin
 `Settings/<System>.ini` is also created where supported.
-Existing custom assets are preserved, not replaced.
+Rebuilds preserve existing assets. `mainmenu add <System> --apply` replaces all of
+the wheel's bundled ones, which is also how to get new art after an update.
+
+Main Menu backgrounds are 1920×1080 PNGs. HyperSpin shows them at their own pixel
+size, so a larger picture shows only its top-left part: scale your own to the
+screen first.
 
 The click also needs `wheel_click=true` under `[sounds]` in that INI. Versions up
 to 3.12.0 left it out. A rebuild (for Recompiled,
