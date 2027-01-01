@@ -4136,7 +4136,7 @@
     "outcome": "dialog"
    },
    "dry": {
-    "outcome": "dialog"
+    "outcome": "ui"
    }
   },
   "Systems / Main menu order / Toggle visible": {
