@@ -79,6 +79,16 @@ def run(label, argv, env, expect=0, needle=None, cwd=None):
     return out
 
 
+def time_starts(name, exe, env, times=5):
+    """Print how long the EXE takes to start and answer: a cabinet helper pays this at every run."""
+    took = []
+    for _ in range(times):
+        began = time.perf_counter()
+        subprocess.run([str(exe), "--version"], capture_output=True, timeout=180, env=env, stdin=subprocess.DEVNULL)
+        took.append(time.perf_counter() - began)
+    print(f"INFO {name}: --version takes {sorted(took)[times // 2]:.2f} s (middle of {times} runs)", flush=True)
+
+
 def move_exe(source, target):
     """Rename an EXE that just ran: Windows can hold the file a moment after it exits."""
     deadline = time.monotonic() + 30
@@ -104,6 +114,7 @@ for name in ("spindoctor-cli", "spindoctor"):
     pre = [exe] if name == "spindoctor-cli" else [exe, "--run-tool", "spindoctor"]
     run(f"{name}: --version", [exe, "--version"], env, needle="version")
     run(f"{name}: cli --version", pre + ["--version"], env, needle="version")
+    time_starts(name, exe, env)
     for tool in ("spindoctor-fav", "spindoctor-recent", "spindoctor-stats"):
         run(f"{name}: {tool} --help", [exe, "--run-tool", tool, "--help"], env, needle="usage")
     run(f"{name}: unknown tool", [exe, "--run-tool", "calc"], env, expect=2, needle="Unknown")
@@ -181,6 +192,9 @@ for name in ("spindoctor-cli", "spindoctor"):
                     wait_until(lambda: b"ROMs directory" in output.read_bytes()
                                and list(temp.glob("_MEI*")), "interactive worker prompt",
                                proc=worker, timeout=60)
+                    unpacked = [f for f in temp.glob("_MEI*/**/*") if f.is_file()]
+                    print(f"INFO {name}: a start unpacks {len(unpacked)} files, "
+                          f"{sum(f.stat().st_size for f in unpacked) / 1e6:.0f} MB", flush=True)
                     finish(worker, label)
                     wait_until(lambda: not alive() and not list(temp.glob("_MEI*")),
                                "original worker exit and extraction cleanup", timeout=10)
