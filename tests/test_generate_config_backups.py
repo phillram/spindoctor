@@ -124,7 +124,7 @@ def test_a_wheel_that_cant_be_written_fails_the_run_but_not_the_others(tmp_path,
     save_config(Config(rocketlauncher_dir=str(rl), hyperspin_dir=str(tmp_path), roms_dir=str(tmp_path / "roms")))
     written = []
 
-    def write(system, config, out_base=None):
+    def write(system, config, out_base=None, backup=None):
         if system == SYSTEMS[0]:
             raise ValueError("no emulator for this wheel")
         written.append(system)

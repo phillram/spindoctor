@@ -30,6 +30,9 @@ Windows binary users substitute `spindoctor-cli` for `spindoctor`.
 - A command that changes something exits with 1 when any part of it failed,
   after doing the rest, and History shows it as failed. Reports list what they
   couldn't read and exit with 0.
+- `fetch-meta` and `fetch-media` list the games and files their source couldn't
+  give, and exit with 1 when the source stopped the run, every lookup failed, a
+  file couldn't be saved on this PC, or the one `--game` asked for failed.
 - Toolkit shutdown/restart, exit-to-Windows, resolution and LED-board reset are
   **live actions**, not dry runs. Shutdown/restart force-close Windows apps.
 - `curate --action delete`, orphan-media deletion, scrub and cleanup can remove

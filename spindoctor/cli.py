@@ -2278,6 +2278,8 @@ def find_orphan_media(system, all_systems, apply_changes, verbose):
     if grand_total == 0:
         console.print(f"\n[yellow]No orphan media found, but {skipped} wheel(s) weren't fully checked.[/yellow]"
                       if skipped else "\n[green]Clean — no orphan media.[/green]")
+        if apply_changes and skipped:
+            _mark_failed()
         return
 
     console.print(f"\n[yellow]{grand_total}[/yellow] orphan(s) total.")
@@ -2302,7 +2304,7 @@ def find_orphan_media(system, all_systems, apply_changes, verbose):
     console.print(f"[green]✓[/green] deleted {deleted}")
     for e in errors:
         err_console.print(f"  [red]✗[/red] {e}")
-    if errors:
+    if errors or skipped:
         _mark_failed()
 
 
@@ -7626,6 +7628,7 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
     # Consolidated cross-system summary, printed after the loop below —
     # (system_name, game_name, reason).
     all_unresolved: list[tuple[str, str, str]] = []
+    asked = went_wrong = 0   # games looked up, and lookups that failed
 
     for sys_name in systems:
         console.print(f"\n[blue bold]{sys_name}[/blue bold]")
@@ -7654,6 +7657,7 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
                     err_console.print(
                         f"[red]Game '{game_filter}' not found in {sys_name} database.[/red]"
                     )
+                    _mark_failed()
                     continue
             else:
                 targets = game_targets
@@ -7677,6 +7681,7 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
                     prog.advance(task)
                     continue
                 prog.update(task, description=f"[dim]{game.name[:40]}[/dim]")
+                asked += 1
                 try:
                     cands = client.fetch_with_search(game.name, sys_name,
                                                      threshold=match_thresh)
@@ -7687,6 +7692,7 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
                         fetch_errors.append(game.name)
                 except MetadataError as e:
                     fetch_errors.append(game.name)
+                    went_wrong += 1
                     err_str = str(e)
                     console.print(f"  [red]Error [{game.name}]:[/red] {err_str}")
                     if _is_fatal_scraper_error(err_str):
@@ -7695,6 +7701,7 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
                             "resolution to protect API quota.[/red bold]"
                         )
                         scraper_aborted = True
+                        _mark_failed()
                 prog.advance(task)
 
         # ── Phase 2: resolve ambiguous matches ────────────────────────────────
@@ -7757,6 +7764,8 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
         console.print(f"  [yellow bold]Games with unresolved metadata ({len(all_unresolved)}):[/yellow bold]")
         for sys_name, gname, reason in all_unresolved:
             console.print(f"    {escape(f'[{sys_name}] {gname}')}: [yellow]{reason}[/yellow]")
+    if went_wrong and went_wrong == asked:
+        _mark_failed()
 
     # A dry run writes nothing, the automatic export included.
     _auto_export_audit(config, systems, game_filter=game_filter or None, auto=apply_changes)
@@ -7896,6 +7905,7 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
     before_log: dict[tuple[str, str], dict[str, str]] = {}
     # → LaunchBox platform whose version lent the wheel logo.
     borrow_log: dict[tuple[str, str], str] = {}
+    asked = went_wrong = 0   # games looked up, and lookups that failed
 
     for sys_name in systems:
         console.print(f"\n[blue bold]{sys_name}[/blue bold]")
@@ -7914,6 +7924,7 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                 err_console.print(
                     f"[red]Game '{game_filter}' not found in {sys_name} database.[/red]"
                 )
+                _mark_failed()
                 continue
 
         def _media_status(base: Path) -> dict:
@@ -7994,6 +8005,7 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                     # types are all found, so a quota-limited source last
                     # in the list is asked only for what the others lack.
                     client.wanted_types = set(needed[game.name])
+                asked += 1
                 try:
                     meta = client.fetch_with_search(game.name, sys_name,
                                                     threshold=match_thresh)
@@ -8025,6 +8037,7 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                 except MetadataError as e:
                     err_str = str(e)
                     meta_errors[game.name] = err_str
+                    went_wrong += 1
                     if verbose:
                         prog.console.print(f"    [red]→ error: {e}[/red]")
                     total_fail += len(media_types)
@@ -8047,6 +8060,8 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                     else:
                         consecutive_net_errors = 0
                 prog.advance(task)
+        if scraper_aborted:
+            _mark_failed()
 
         # ── Settle which game each one is, and flatten the download jobs ────
         settled, ambiguous = _settle_matches(
@@ -8286,6 +8301,12 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                 f"No URL: [yellow]{sum(1 for r in all_results if not r.success and not r.skipped and 'No URL' in (r.error or ''))}[/yellow]  "
                 f"Failed: [red]{sum(1 for r in all_results if not r.success and not r.skipped and 'No URL' not in (r.error or ''))}[/red]"
             )
+        # A file its source no longer has is listed, and doesn't fail a whole
+        # wheel: it fails again on every run, and the GUI's full refresh would
+        # never get past it.
+        if any(r.not_saved or (game_filter and not r.success and not r.skipped
+                               and "No URL" not in (r.error or "")) for r in all_results):
+            _mark_failed()
         _print_source_errors(failed_sources)
         download_log.update(((sys_name, gname), log) for gname, log in download_log_sys.items())
 
@@ -8306,6 +8327,8 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
         console.print(f"  [yellow bold]Games with missing media ({len(missing_by_game)}):[/yellow bold]")
         for (sys_name, gname), missing in missing_by_game.items():
             console.print(f"    {escape(f'[{sys_name}] {gname}')}: [yellow]{', '.join(missing)}[/yellow]")
+    if went_wrong and went_wrong == asked:
+        _mark_failed()
 
     _auto_export_audit(
         config, systems,
@@ -8605,6 +8628,7 @@ def fetch_steam_media(system, game, steam_id_raw, types,
                     f"    [red]--{mt}-index {idx_flag} out of range[/red] "
                     f"(1–{len(cands)})."
                 )
+                _mark_failed()
                 continue
             chosen = cands[idx_flag - 1]
             console.print(f"    Using candidate {idx_flag}: {chosen.url}")
@@ -8666,6 +8690,7 @@ def fetch_steam_media(system, game, steam_id_raw, types,
                 console.print(f"    [yellow]⚠ {result.warning}[/yellow]")
         else:
             console.print(f"    [red]failed:[/red]  {result.error}")
+            _mark_failed()
 
     console.print(SEP)
     if not apply_changes:
@@ -15710,6 +15735,7 @@ def _print_dl_result(slot: str, r) -> None:
         console.print(f"  [green]+[/green] {slot}: {r.path}")
     else:
         console.print(f"  [red]✗[/red] {slot}: {r.error}")
+        _mark_failed()
 
 
 # ─── add-pc-system / pc-rename ────────────────────────────────────────────────

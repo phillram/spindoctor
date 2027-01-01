@@ -11,6 +11,7 @@ automatic audit CSV.
 """
 from __future__ import annotations
 
+import pytest
 from click import unstyle
 from click.testing import CliRunner
 
@@ -206,3 +207,44 @@ def test_apply_still_writes_the_auto_audit(tmp_path, config_home, monkeypatch):
 
     assert result.exit_code == 0, result.output
     assert len(list(exports.glob("audit_*.csv"))) == 1
+
+
+@pytest.mark.parametrize("args, lookup, download, code", [
+    (["--game", "gone"], None, None, 1),
+    (["--game", "mario"], None, "404 Not Found", 1),
+    (["--game", "mario"], None, "No URL from metadata source", 0),
+    ([], None, "404 Not Found", 0),
+    ([], None, "disk full", 1),
+    ([], {"mario": "no such platform"}, None, 0),
+    ([], dict.fromkeys(("mario", "zelda", "contra"), "no such platform"), None, 1),
+    ([], {"mario": "429 Client Error"}, None, 1),
+], ids=["not on the wheel", "the one game's file", "the source has none", "one dead link", "not saved",
+        "one lookup", "every lookup", "stopped by the source"])
+def test_exit_code_says_whether_the_fetch_failed(tmp_path, config_home, monkeypatch, args, lookup, download, code):
+    from types import SimpleNamespace
+
+    import spindoctor.scraper as scraper_mod
+    from spindoctor.media import DownloadResult, MediaDownloader
+
+    save_config(build_nes_library(tmp_path))
+
+    def look_up(name, _system, threshold):
+        if name in (lookup or {}):
+            raise scraper_mod.MetadataError(lookup[name])
+        return [scraper_mod.GameMetadata(name=name, year="1990", match_score=1.0,
+                                         wheel_url=f"https://example.invalid/{name}.png")]
+
+    def downloads(self, jobs, _system, on_complete, **_kw):
+        for game, media_type, _url in jobs:
+            failed = download if game == "mario" else ""
+            on_complete(DownloadResult(game, media_type, success=not failed, path=tmp_path, error=failed or "",
+                                       not_saved=failed == "disk full"))
+
+    monkeypatch.setattr(scraper_mod, "build_client", lambda *_a, **_kw: SimpleNamespace(fetch_with_search=look_up))
+    monkeypatch.setattr(MediaDownloader, "download_many", downloads)
+    commands = [["fetch-media", "--types", "wheel", "--overwrite"]]
+    if not download:
+        commands.append(["fetch-meta", "--all-games"])
+    for command in commands:
+        result = CliRunner().invoke(cli, [*command, "--system", "nes", *args, "--apply"])
+        assert result.exit_code == code, result.output

@@ -356,8 +356,8 @@ def test_os_replace_failure_preserves_existing_destination(tmp_path, monkeypatch
     # the file the user already had.
     assert dest.read_bytes() == original
     # And the failure surfaces as a non-success DownloadResult — not a
-    # silent partial swallow.
-    assert r.success is False
+    # silent partial swallow — that says this PC is what stopped it.
+    assert r.success is False and r.not_saved
 
 
 def test_retry_after_http_date_falls_back_to_backoff(tmp_path, monkeypatch):

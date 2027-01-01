@@ -118,9 +118,9 @@ def test_files_still_in_use_are_no_orphans(isolated_config, tmp_path):
     assert {o.path for o in report.orphans} == {wheel, videos / "gone.mp4"}
 
 
-def _run(*args):
+def _run(*args, code=0):
     result = CliRunner().invoke(cli, ["find-orphan-media", *args])
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == code, result.output
     return " ".join(result.output.split())
 
 
@@ -141,7 +141,7 @@ def test_a_wheel_whose_games_arent_known_is_skipped(isolated_config, tmp_path, g
         (hs / "Databases" / "nes" / "nes.xml").write_text("<menu><game name=", encoding="utf-8")
     report = find_orphan_media("nes", cfg)
     assert report.orphans == [] and report.skipped
-    out = _run("--system", "nes", "--apply")
+    out = _run("--system", "nes", "--apply", code=1)
     assert "Skipping nes: " in out and "Clean" not in out
     assert all(path.is_file() for path in wheels)
 
