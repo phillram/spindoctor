@@ -17,6 +17,11 @@ Windows binary users substitute `spindoctor-cli` for `spindoctor`.
 - A command that changes something exits with 1 when any part of it failed,
   after doing the rest, and History shows it as failed. Reports list what they
   couldn't read and exit with 0.
+- `doctor` and `self-doctor` exit with 2 when a check failed, and `test` when a
+  game did. History shows that as problems found, not as a failed command.
+- `--all` leaves out the Main Menu, whose entries are wheels, not games. Only
+  commands for logos and videos include it: `media-scan`, `check-videos`,
+  `find-orphan-media`, and `preview`.
 - `fetch-meta` and `fetch-media` list the games and files their source couldn't
   give, and exit with 1 when the source stopped the run, every lookup failed, a
   file couldn't be saved on this PC, or the one `--game` asked for failed.

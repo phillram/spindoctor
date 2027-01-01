@@ -74,6 +74,35 @@ def test_resolve_systems_all_filters_synthetic(tmp_path, monkeypatch):
     assert "Most Played" not in result
     assert "Super Nintendo" in result
     assert "MAME" in result
+    # Its entries are wheels, not games with ROMs.
+    assert "Main Menu" not in result
+
+
+def test_media_scan_all_still_matches_wheel_logos(tmp_path, monkeypatch):
+    hs, rl, cfg_file = _build_layout(tmp_path, ["MAME"])
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr("spindoctor.config.CONFIG_FILE", cfg_file)
+    logos = tmp_path / "logos" / "Wheel"
+    logos.mkdir(parents=True)
+    (logos / "MAME.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+
+    result = CliRunner().invoke(cli, ["media-scan", str(logos.parent), "--all", "--detail"])
+    assert result.exit_code == 0, result.output
+    assert "Main Menu" in result.output
+
+
+def test_find_orphan_media_all_still_finds_logos_of_removed_wheels(tmp_path, monkeypatch):
+    hs, rl, cfg_file = _build_layout(tmp_path, ["MAME"])
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr("spindoctor.config.CONFIG_FILE", cfg_file)
+    logos = hs / "Media" / "Main Menu" / "Images" / "Wheel"
+    logos.mkdir(parents=True)
+    for name in ("MAME", "Gone Wheel"):
+        (logos / f"{name}.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+
+    result = CliRunner().invoke(cli, ["find-orphan-media", "--all"])
+    assert result.exit_code == 0, result.output
+    assert "Main Menu — 1 orphan" in result.output
 
 
 def test_resolve_systems_explicit_synthetic_all_three(tmp_path, monkeypatch):

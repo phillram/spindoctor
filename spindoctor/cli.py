@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import re
 import shutil
 import sys
@@ -63,9 +64,13 @@ def _make_progress(*, bar=True, count=False, elapsed=False, bold=False, **kwargs
 
     TTY users see no change. ``--apply`` callers piping output to a
     file or the GUI Output panel get clean, newline-terminated lines.
+    The GUI also asks for a line of progress now and then
+    (``SPINDOCTOR_PROGRESS=lines``), or hours of copying would show nothing.
     """
     from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 
+    if os.environ.get("SPINDOCTOR_PROGRESS") == "lines" and not sys.stdout.isatty():
+        from ._progress import LineProgress as Progress
     columns = [SpinnerColumn(), TextColumn("[bold]{task.description}" if bold else "{task.description}")]
     if bar:
         columns.append(BarColumn())
@@ -84,16 +89,22 @@ def _cfg() -> Config:
     return load_config()
 
 
-def _resolve_systems(config: Config, system: Optional[str], all_systems: bool) -> list[str]:
+def _resolve_systems(config: Config, system: Optional[str], all_systems: bool,
+                     *, with_main_menu: bool = False) -> list[str]:
     # Synthetic wheels (Favorites, Recently Played, Most Played) are generated
     # from source systems — they have no ROMs of their own, their media is
     # mirrored by SpinDoctor, and their XML entries have no standalone
     # metadata.  Scraping, auditing, or scanning them wastes API calls and
     # produces meaningless results.
+    from .mainmenu import MAIN_MENU_FOLDER
     from .recent import SYNTHETIC_SYSTEM_NAMES
 
     if all_systems:
-        systems = get_systems(config)
+        # The Main Menu's entries are wheels, not games: each one looked like a
+        # game without a ROM, and was looked up online as one. They do have
+        # logos and videos of their own, for commands that match media.
+        systems = [s for s in get_systems(config)
+                   if with_main_menu or s.casefold() != MAIN_MENU_FOLDER.casefold()]
         if not systems:
             err_console.print("[red]No systems found. Check roms_dir and hyperspin_dir.[/red]")
             sys.exit(1)
@@ -2238,7 +2249,7 @@ def find_orphan_media(system, all_systems, apply_changes, verbose):
     from .orphan_media import MediaUse, delete_orphans, find_orphan_media as _find
 
     config = _checked_cfg()
-    systems = _resolve_systems(config, system, all_systems)
+    systems = _resolve_systems(config, system, all_systems, with_main_menu=True)
 
     grand_total = 0
     skipped = 0
@@ -8891,7 +8902,7 @@ def media_scan_cmd(
         sys.exit(1)
 
     _check_config(config)
-    systems = _resolve_systems(config, system, all_systems)
+    systems = _resolve_systems(config, system, all_systems, with_main_menu=True)
 
     type_filter = None
     if types:
@@ -10580,16 +10591,13 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
     # would look like an orphan.
     from .mainmenu import MAIN_MENU_FOLDER
 
-    def is_main_menu(name: str) -> bool:
-        return name.strip().casefold() == MAIN_MENU_FOLDER.casefold()
-
-    if system and not all_systems and is_main_menu(system):
+    if system and not all_systems and system.strip().casefold() == MAIN_MENU_FOLDER.casefold():
         err_console.print(
             "[red]The Main Menu lists wheels, not games, so there are no ROMs to sync it with.[/red]\n"
             "Use [cyan]spindoctor mainmenu[/cyan] to change what it lists."
         )
         sys.exit(1)
-    systems = [s for s in _resolve_systems(config, system, all_systems) if not is_main_menu(s)]
+    systems = _resolve_systems(config, system, all_systems)
     out_base = Path(output_dir) if output_dir else None
     # casefolded ROM name -> the name as typed, for the --game filter
     wanted = {g.casefold(): g for g in games} if games else None
@@ -13107,7 +13115,7 @@ def preview_cmd(system, all_systems, output_dir, fmt, columns,
         sys.exit(1)
 
     out_base = Path(output_dir)
-    systems = _resolve_systems(config, system, all_systems)
+    systems = _resolve_systems(config, system, all_systems, with_main_menu=True)
 
     formats: tuple[str, ...]
     if fmt == "html":
