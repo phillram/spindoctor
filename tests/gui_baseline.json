@@ -2916,7 +2916,7 @@
     "commands": [
      {
       "exit": 1,
-      "run": "spindoctor fetch-media --system \"Nintendo Entertainment System\" --types wheel,background --source both --apply"
+      "run": "spindoctor fetch-media --system \"Nintendo Entertainment System\" --auto-best --types wheel,background --source both --apply"
      }
     ],
     "outcome": "command"
@@ -2925,7 +2925,7 @@
     "commands": [
      {
       "exit": 1,
-      "run": "spindoctor fetch-media --system \"Nintendo Entertainment System\" --types wheel,background --source both"
+      "run": "spindoctor fetch-media --system \"Nintendo Entertainment System\" --auto-best --types wheel,background --source both"
      }
     ],
     "outcome": "command"
@@ -3026,7 +3026,7 @@
      },
      {
       "exit": 1,
-      "run": "spindoctor fetch-media --system \"Nintendo Entertainment System\" --types wheel,background --source both --apply"
+      "run": "spindoctor fetch-media --system \"Nintendo Entertainment System\" --auto-best --types wheel,background --source both --apply"
      },
      {
       "exit": 0,
@@ -3043,7 +3043,7 @@
      },
      {
       "exit": 1,
-      "run": "spindoctor fetch-media --system \"Nintendo Entertainment System\" --types wheel,background --source both"
+      "run": "spindoctor fetch-media --system \"Nintendo Entertainment System\" --auto-best --types wheel,background --source both"
      },
      {
       "exit": 0,
