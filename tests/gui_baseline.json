@@ -718,6 +718,26 @@
     "outcome": "command"
    }
   },
+  "Diagnostics / Cabinet health check / Fix lost play times": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor play-times --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor play-times"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
   "Diagnostics / Cabinet health check / Preflight check": {
    "apply": {
     "commands": [
@@ -1752,7 +1772,7 @@
     "commands": [
      {
       "exit": 1,
-      "run": "spindoctor introvideo install-autorun --delay-minutes 1 --apply"
+      "run": "spindoctor introvideo install-autorun --delay-minutes 2 --apply"
      }
     ],
     "outcome": "command"
@@ -1761,7 +1781,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor introvideo install-autorun --delay-minutes 1"
+      "run": "spindoctor introvideo install-autorun --delay-minutes 2"
      }
     ],
     "outcome": "command"

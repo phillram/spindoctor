@@ -119,8 +119,8 @@ and [Reset wheel data](workflows.md#daily-wheel-refresh).
 
 ### Intro Video
 
-Manage the enabled pool, add videos, retire/restore selections, convert videos
-HyperSpin can't play, swap the current intro and register/remove its Windows-logon task. **Console start-up logos** lists
+Manage the enabled pool, see how long each video is, add videos, retire/restore
+selections, convert videos HyperSpin can't play, swap the current intro and register/remove its Windows-logon task. **Console start-up logos** lists
 the emulators whose console start-up logo can be turned on and off now (their boot
 ROM or BIOS is there), with each logo's current state, and switches the selected
 rows or all of them ([start-up logos](start-up-logos.md)). An emulator still

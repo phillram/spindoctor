@@ -86,13 +86,15 @@ in HyperHQ's Tools menu. `--output-dir` overrides the destination.
 
 For a wheel, the target database must exist and use PCLauncher. Installation
 uses its first `Rom_Path` when available, otherwise its PCLauncher folder, and
-adds database/module routing and missing bundled wheel art with `--apply`.
+adds database/module routing and, with `--apply`, the bundled wheel art and video
+of each entry that has none. A wheel named Toolkit also gets a main menu video,
+unless it has one.
 **Without `--apply` a wheel install only previews and writes nothing**, the
 `.bat` files included (3.12.0 and older wrote them anyway; `doctor` points out
 any left with no wheel entry). The same goes for the Tools menu, `idle-tour`
 and `hyperspin-watchdog`.
-Existing custom art is preserved; uninstall only removes art still matching
-SpinDoctor's bytes.
+Existing custom art, videos and stills are preserved; uninstall only removes files
+still matching SpinDoctor's bytes, and the main menu video with the last helper.
 
 In the GUI it's **Custom Wheels → Cabinet tools for HyperSpin**. Each tool is
 listed with what it does and where it is installed (refreshed after each
@@ -144,8 +146,10 @@ taskbar. Resolution changes are saved. LED reset needs the compatible
 
 ## Wiring into Windows startup
 
-In **Custom Wheels → Auto-refresh on cabinet startup**, enable the logon task
-with a delay, or disable it; **Status** says which it is. Generated BAT/VBS shims run embedded workers
+In **Custom Wheels → Auto-refresh on cabinet startup**, enable the logon task,
+or disable it; **Status** says which it is. It runs the number of minutes you set after
+HyperSpin's intro video ends, or 10 minutes after login if HyperSpin hasn't started.
+A task enabled in 5.0.0 or earlier counts from the login until you click **Enable auto-run** again. Generated BAT/VBS shims run embedded workers
 hidden at low priority. Task Scheduler permissions depend on local policy.
 The intro-video task is separate.
 

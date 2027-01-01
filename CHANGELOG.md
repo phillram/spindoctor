@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **Install the Idle Tour and HyperSpin Watchdog again, and click Enable auto-run again for the intro swap and the wheel refresh,** so they wait for the intro video. Your settings files are kept.
+
+### Added
+
+- **`play-times` stops RocketLauncher losing play times, and repairs the blank ones.** When a game fails to start, RocketLauncher's `Lib\Statistics.ahk` wipes its saved play time, its wheel's total and the overall one, and they stay blank after that, so the game ranks too low in Most Played. `play-times --apply` changes that script so a failed launch saves nothing and a blank counts as 0, sets blank game times to 0, and works out blank wheel totals again. The originals go in `.spindoctor/play-times/`. A script version SpinDoctor doesn't know is left alone, as are statistics files with part of another file in them. `doctor` has a new **Play times** check; in the GUI it is **Diagnostics → Fix lost play times**, which follows Apply changes.
+- **Videos for the Toolkit wheel.** Every tool `install-tools --add-to-system` can put on a wheel now comes with a 10-second video that shows what it does, and a wheel named Toolkit gets a 90-second one for the main menu. They are installed with the tools, only where there is no video or still yet, so your own are never replaced. `uninstall-tools` removes them only while they are still SpinDoctor's. To add them to tools you already have, install the tools again.
+
+### Changed
+
+- **Everything SpinDoctor starts with the cabinet now waits until HyperSpin's intro video has ended, and for how long after it is a setting.** The Idle Tour and HyperSpin Watchdog loaded while the intro played, and the intro swap and wheel refresh ran a fixed time after login, which can be in the middle of a long intro; loading SpinDoctor then competes with the video. Their `.bat` files now watch HyperSpin's `log.txt` for the end of the intro (or a skipped one) and wait 2 more minutes before SpinDoctor loads. Set the minutes with `install-tools --after-intro-minutes` or `StartAfterIntroMinutes` in the Idle Tour and Watchdog settings files, with `introvideo install-autorun --delay-minutes` (it used to count from the login), or in the GUI on the Custom Wheels and Intro Video pages.
+- **The Intro Video page shows how long each video is, not its file size.** The Length column shows minutes and seconds, or "-" when the length can't be read (only MP4, M4V and MOV files give one). `introvideo list` still shows the size.
+
 ## [5.0.0] - 2026-12-29
 
 Cabinet reliability and interface cleanup release. This is a major version because obsolete developer commands, script wrappers, the legacy build option and automatic 2.x / early-3.x migrations are removed; see **Removed** below for replacements. Idle Tour recovers its keyboard and handles late key presses, wheel videos HyperSpin cannot play can be converted, intro videos can be selected directly, and blank themes keep the game list readable. Windows 7 SP1+ and Windows 10/11 downloads remain available.

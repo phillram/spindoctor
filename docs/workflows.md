@@ -340,6 +340,8 @@ Swap picks at random. To use one video, name it: `spindoctor introvideo swap
 **Use selected**. It has to be enabled and one HyperSpin can play. It stays
 until the next swap: auto-run picks at random at every login, so turn it off
 (`introvideo uninstall-autorun`, or **Disable auto-run**) to keep your choice.
+Auto-run waits for the intro HyperSpin is playing to end, then `--delay-minutes`
+more (2 by default), before it loads.
 
 `spindoctor introvideo convert` shows how each video HyperSpin can't play would
 become `<name>.mp4`, and `--apply` converts them with ffmpeg (the GUI's

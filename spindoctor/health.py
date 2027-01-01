@@ -473,6 +473,8 @@ def check_rocketlauncher_settings(config: Config) -> Check:
       the front end of a HyperSpin cabinet (:mod:`spindoctor.rl_settings`).
     * **Shortcut wheel statistics** — Favorites, Recently Played and Most
       Played run two RocketLaunchers, which must not both save statistics.
+    * **Play times** — RocketLauncher wipes a game's play time when it fails
+      to start (:mod:`spindoctor.play_time_fix`).
 
     Diagnosis only: these are the user's RocketLauncher settings, so each
     finding names the file and key to edit.
@@ -528,6 +530,9 @@ def check_rocketlauncher_settings(config: Config) -> Check:
         config, _read_rl_settings_ini(inis.get("global rocketlauncher.ini")), system_dirs)
     if shortcuts is not None:
         parent.children.append(shortcuts)
+    play_times = _check_play_times(config)
+    if play_times is not None:
+        parent.children.append(play_times)
     parent.status = _worst(c.status for c in parent.children)
     return parent
 
@@ -696,6 +701,37 @@ def _check_shortcut_wheel_statistics(
         fix=("Rebuild these wheels, or set Statistics_Enabled=false under [Statistics] in "
              "Settings\\<wheel>\\RocketLauncher.ini"),
     )
+
+
+def _check_play_times(config: Config) -> Optional[Check]:
+    """None when RocketLauncher's statistics script isn't there."""
+    from . import play_time_fix as ptf
+    from ._wheels import synthetic_names
+
+    plan = ptf.plan(config.rocketlauncher_dir, shortcut_wheels=synthetic_names(config))
+    if plan.script == ptf.MISSING:
+        return None
+    name = "Play times"
+    found = []
+    if plan.script == ptf.NEEDS_FIX:
+        found.append("a game that fails to start loses its saved play time")
+    if plan.games:
+        found.append(f"blank for {', '.join(plan.games[:5])}"
+                     + (f" and {len(plan.games) - 5} more" if len(plan.games) > 5 else ""))
+    elif plan.statistics:
+        found.append("blank totals in " + ", ".join(c.path.name for c in plan.statistics[:5]))
+    fix = "Run: spindoctor play-times --apply" if plan.changes else ""
+    if plan.mixed_up:
+        found.append("part of another file in " + ", ".join(p.name for p in plan.mixed_up))
+        fix = "; ".join(filter(None, [fix, "restore the mixed-up files in Data\\Statistics from a backup"]))
+    found += [f"can't read {line}" for line in plan.unreadable]
+    if found:
+        return Check(name=name, status=Status.WARN, detail="; ".join(found), fix=fix)
+    if plan.script == ptf.UNKNOWN:
+        return Check(name=name, status=Status.INFO,
+                     detail="Lib\\Statistics.ahk isn't a version SpinDoctor knows, so it can't "
+                            "tell whether a failed launch loses play time")
+    return Check(name=name, status=Status.OK, detail="kept when a game fails to start")
 
 
 def _read_rl_settings_ini(path: Optional[Path]) -> dict[str, dict[str, str]]:
@@ -9206,7 +9242,7 @@ def _intro_clip_length_checks(config: Config) -> "list[Check]":
                     f"MOV are): {shown}{more}. While one of them plays, the swap waits as long as for "
                     f"the longest clip it can read, and at least "
                     f"{_mmss(SWAP_RETRY_ATTEMPTS * SWAP_RETRY_DELAY_SECONDS)}"),
-            fix=("convert them to MP4, or give the logon task a head start: "
+            fix=("convert them to MP4, or have the logon swap wait longer after the intro ends: "
                  "spindoctor introvideo install-autorun --delay-minutes <N> --apply"),
         ))
     return out

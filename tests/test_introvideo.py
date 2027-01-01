@@ -340,7 +340,8 @@ def test_install_autorun_apply_writes_bat_and_vbs_and_registers(layout, tmp_path
     vbs_text = result.vbs_path.read_text()
     assert "introvideo swap --apply" in bat_text
     assert calls["name"] == AUTORUN_TASK_NAME
-    assert calls["delay_minutes"] == 2
+    # The .bat waits for HyperSpin's intro to end, not Task Scheduler for a time.
+    assert calls["delay_minutes"] is None and "set SPINDOCTOR_WAIT=2" in bat_text
     assert "wscript.exe" in calls["command"]
 
     # Regression: the bat must propagate spindoctor.exe's exit code as its

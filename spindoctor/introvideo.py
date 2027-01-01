@@ -108,6 +108,8 @@ class VideoStatus:
     #: Why HyperSpin can't play it (:func:`intro_problem`); None when it can.
     #: The swap never picks a video with a problem.
     problem: Optional[str] = None
+    #: Length in seconds (:func:`video_duration_seconds`); None when unknown.
+    seconds: Optional[float] = None
 
 
 @dataclass
@@ -871,13 +873,14 @@ def pool_clip_lengths(config: Config) -> ClipLengths:
 
 def list_videos(config: Config) -> "list[VideoStatus]":
     """Every enabled (pool root) and disabled (``Disabled\\``) video, sorted
-    by name, each with why HyperSpin can't play it, if it can't."""
+    by name, each with its length and why HyperSpin can't play it, if it can't."""
     pool = _pool_dir(config)
     out = []
     for folder, enabled in ((pool, True), (_disabled_dir(pool), False)):
         for name, size in _list_dir_videos(folder).items():
             out.append(VideoStatus(filename=name, enabled=enabled, size_bytes=size,
-                                   problem=_pool_problem(folder / name)))
+                                   problem=_pool_problem(folder / name),
+                                   seconds=video_duration_seconds(folder / name)))
     out.sort(key=lambda v: v.filename.lower())
     return out
 
@@ -1094,26 +1097,30 @@ def _swap_bat_path() -> Path:
     return _swap_bat_dir() / SWAP_BAT_FILENAME
 
 
-def _write_swap_bat() -> Path:
-    """Write the .bat the logon task runs — `introvideo swap --apply`, then
+def _write_swap_bat(after_intro_minutes: Optional[float] = None) -> Path:
+    """Write the .bat the logon task runs — a wait until
+    *after_intro_minutes* after HyperSpin's intro has ended
+    (:mod:`spindoctor.startup_wait`), `introvideo swap --apply`, then
     an explicit ``exit /b`` so the bat's own process exit code reliably
     reflects whether the swap succeeded (cmd.exe does not propagate a
     batch's last errorlevel as its own exit code unless told to). On a
     frozen install it first quits quietly if the EXE is gone, instead of
     letting ``start`` show "Windows cannot find ..." at every log on."""
     from ._runtime import missing_exe_guard
+    from .startup_wait import task_lines
 
     exe = _sibling_spindoctor_exe()
     lines = (
         "@echo off\r\n"
         f"{missing_exe_guard()}"
+        f"{task_lines(after_intro_minutes)}"
         f'start /LOW /B /WAIT "" {exe} introvideo swap --apply\r\n'
         "exit /b %errorlevel%\r\n"
     )
     bat_dir = _swap_bat_dir()
     bat_dir.mkdir(parents=True, exist_ok=True)
     bat_path = bat_dir / SWAP_BAT_FILENAME
-    bat_path.write_text(lines, encoding="utf-8")
+    bat_path.write_bytes(lines.encode("utf-8"))
     return bat_path
 
 
@@ -1167,9 +1174,13 @@ def _autorun_command(vbs_path: Path) -> str:
 
 
 def install_autorun(
-    config: Config, *, apply: bool = False, delay_minutes: Optional[int] = None,
+    config: Config, *, apply: bool = False, delay_minutes: Optional[float] = None,
 ) -> AutorunResult:
-    """Register a Windows logon task that runs `introvideo swap --apply`.
+    """Register a Windows logon task that runs `introvideo swap --apply`
+    *delay_minutes* (default 2) after HyperSpin's intro video has ended.
+
+    The task itself starts at log-on with no Task Scheduler delay; its .bat
+    does the waiting, without loading SpinDoctor.
 
     Validates intro_randomizer_dir / intro_video_target are configured
     first (same pre-flight `swap_video` does), so install can't succeed
@@ -1178,6 +1189,9 @@ def install_autorun(
     anything or touching Task Scheduler — the only step that needs
     Windows is the `--apply` registration itself.
     """
+    from .startup_wait import check_minutes
+
+    minutes = check_minutes(delay_minutes)
     _pool_dir(config)
     _target_file(config)
     bat_path = _swap_bat_path()
@@ -1188,10 +1202,10 @@ def install_autorun(
             task_name=AUTORUN_TASK_NAME, registered=False,
         )
 
-    bat_path = _write_swap_bat()
+    bat_path = _write_swap_bat(minutes)
     vbs_path = _write_swap_vbs(bat_path)
     result = autostart.create_logon_task(
-        _autorun_command(vbs_path), name=AUTORUN_TASK_NAME, delay_minutes=delay_minutes,
+        _autorun_command(vbs_path), name=AUTORUN_TASK_NAME,
     )
     return AutorunResult(
         bat_path=bat_path, vbs_path=vbs_path, task_name=AUTORUN_TASK_NAME,
@@ -1256,7 +1270,7 @@ def repair_autorun() -> bool:
     find ..." at every log on until someone re-runs `install_autorun`. The
     GUI calls this at launch: a frozen install rewrites the `.bat` and `.vbs`
     in place (the task itself still runs the same `.vbs`, so Task Scheduler
-    and its delay are left alone). Only when the program the `.bat` runs no
+    is left alone), keeping the wait the `.bat` had. Only when the program the `.bat` runs no
     longer exists, so two installs side by side never take the task from
     each other. Returns True when it rewrote them.
     """
@@ -1266,5 +1280,7 @@ def repair_autorun() -> bool:
         return False
     if not autostart.task_exists(name=AUTORUN_TASK_NAME):
         return False
-    _write_swap_vbs(_write_swap_bat())
+    from .startup_wait import bat_minutes
+
+    _write_swap_vbs(_write_swap_bat(bat_minutes(_swap_bat_path())))
     return True

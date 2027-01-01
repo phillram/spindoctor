@@ -15,6 +15,7 @@ import sys
 from typing import Callable, Iterable, NamedTuple, Optional, Sequence
 
 from ._runtime import WORKER_FLAG, helper_exe_lines, windowless_exe
+from .startup_wait import helper_lines
 
 
 class Helper(NamedTuple):
@@ -104,7 +105,8 @@ def _toolkit(command: str, comment: str) -> Callable[[], str]:
 
 
 def _idle_tour() -> str:
-    """Runs ``spindoctor toolkit idle-tour`` until HyperSpin closes.
+    """Waits for HyperSpin's intro to end (:mod:`spindoctor.startup_wait`), then
+    runs ``spindoctor toolkit idle-tour`` until HyperSpin closes.
 
     Not through ``start``: the Startup Script starts this ``.bat`` hidden, and
     a console EXE run straight from it shares that hidden console instead of
@@ -116,6 +118,7 @@ def _idle_tour() -> str:
         "REM own idle mode runs, it opens random consoles and goes back to the main menu.\r\n"
         "REM Settings: Idle Tour settings.ini in this folder.\r\n"
         f"{_find_exe(hidden=True)}"
+        f"{helper_lines('Idle Tour settings.ini')}"
         f'{_command("spindoctor")} toolkit idle-tour --settings "%~dp0Idle Tour settings.ini"\r\n'
         "exit\r\n"
     )
@@ -130,6 +133,7 @@ def _hyperspin_watchdog() -> str:
         "REM HyperSpin at a quiet moment before its memory runs out (white screen, gray \"!\").\r\n"
         "REM Settings: HyperSpin Watchdog settings.ini in this folder.\r\n"
         f"{_find_exe(hidden=True)}"
+        f"{helper_lines('HyperSpin Watchdog settings.ini')}"
         f'{_command("spindoctor")} toolkit hyperspin-watchdog '
         '--settings "%~dp0HyperSpin Watchdog settings.ini"\r\n'
         "exit\r\n"

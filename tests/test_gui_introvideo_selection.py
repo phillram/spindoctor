@@ -112,3 +112,14 @@ def test_refresh_clears_previous_video_identities(app, monkeypatch):
     monkeypatch.setattr(introvideo, "list_videos", lambda cfg: [])
     app._refresh_introvideo_list()
     assert app._introvideo_videos == {}
+
+
+def test_list_shows_each_videos_length(app, monkeypatch):
+    monkeypatch.setattr(introvideo, "list_videos", lambda cfg: [
+        introvideo.VideoStatus("Short.mp4", True, 1024, seconds=35.2),
+        introvideo.VideoStatus("Long.mp4", False, 1024, seconds=3725.0),
+        introvideo.VideoStatus("Unknown.avi", True, 1024, problem="not an MP4"),
+    ])
+    app._refresh_introvideo_list()
+    tree = app._introvideo_tree
+    assert [tree.item(i, "values")[1] for i in tree.get_children()] == ["0:35", "1:02:05", "-"]

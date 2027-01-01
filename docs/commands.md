@@ -299,7 +299,7 @@ Options: `--system/-s`, `--game/-g`, `--all`, `--format`, `--output/-o`, `--no-p
 
 Install the HyperSpin helpers you pick with --tool, one by one.
 
-Options: `--tool`, `--output-dir`, `--add-to-system`, `--apply`, `--help`.
+Options: `--tool`, `--output-dir`, `--add-to-system`, `--after-intro-minutes`, `--apply`, `--help`.
 
 
 ## `introvideo`
@@ -468,6 +468,13 @@ Set PCLauncher keys (Parameters, ExitMethod, …) in games' launch INIs.
 Arguments: `SYSTEM_NAME`, `GAME`.
 
 Options: `--set`, `--from-csv`, `--apply`, `--output-dir`, `--help`.
+
+
+## `play-times`
+
+Stop RocketLauncher losing play times, and repair the lost ones.
+
+Options: `--apply`, `--help`.
 
 
 ## `preview`

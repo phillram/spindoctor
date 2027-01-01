@@ -3721,11 +3721,9 @@ def introvideo_convert(filenames, max_size, apply_changes):
 
 
 @introvideo_group.command("install-autorun")
-@click.option("--delay-minutes", type=int, default=None,
-              help="Delay the logon task by this many minutes (schtasks "
-                   "/DELAY). Rarely needed — the swap is a small file copy "
-                   "that normally finishes well before HyperSpin's own "
-                   "boot sequence gets around to reading its intro video.")
+@click.option("--delay-minutes", type=click.FloatRange(0, 1440), default=2, show_default=True,
+              help="Swap this many minutes after HyperSpin's intro video ends "
+                   "or is skipped (0 = as soon as it has).")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Write the launcher files and register the Windows "
                    "Task Scheduler task. Without this flag, only a "
@@ -3739,12 +3737,10 @@ def introvideo_install_autorun(delay_minutes, apply_changes):
     that runs a small hidden script at every login. Windows-only.
 
     \b
-    Note: this task and however HyperSpin itself currently auto-launches
-    (e.g. a shortcut in shell:startup) both fire around login with no
-    strict ordering guarantee between the two OS mechanisms. In practice
-    the swap (a small file copy) finishes well before HyperSpin's own
-    multi-second boot sequence gets to reading its intro video, but it
-    isn't a hard guarantee.
+    The script waits for HyperSpin's intro to end, then --delay-minutes
+    more, before SpinDoctor loads, so the swap never makes the intro
+    stutter; the new video plays the next time HyperSpin starts. If
+    HyperSpin hasn't started 10 minutes after login, it swaps then.
     """
     from . import autostart
     from .introvideo import IntroVideoError, install_autorun
@@ -3765,6 +3761,7 @@ def introvideo_install_autorun(delay_minutes, apply_changes):
     if not apply_changes:
         console.print(f"Would write [cyan]{result.bat_path}[/cyan] and [cyan]{result.vbs_path}[/cyan]")
         console.print(f"Would register Task Scheduler task [cyan]{result.task_name}[/cyan] (ONLOGON)")
+        console.print(f"It would swap {delay_minutes:g} minute(s) after HyperSpin's intro video ends.")
         console.print("[dim]Re-run with --apply to commit.[/dim]")
         return
 
@@ -3773,12 +3770,8 @@ def introvideo_install_autorun(delay_minutes, apply_changes):
     console.print(f"[green]✓[/green] registered Task Scheduler task [cyan]{result.task_name}[/cyan]")
     if result.output:
         console.print(f"[dim]{result.output}[/dim]")
-    console.print(
-        "\n[dim]Note: this and HyperSpin's own startup entry (e.g. a "
-        "shortcut in shell:startup) both fire at login with no strict "
-        "ordering guarantee — a file copy normally finishes first, but "
-        "it isn't a hard guarantee.[/dim]"
-    )
+    console.print(f"[dim]At each login it swaps {delay_minutes:g} minute(s) after HyperSpin's "
+                  "intro video ends.[/dim]")
 
 
 @introvideo_group.command("uninstall-autorun")
@@ -4829,14 +4822,14 @@ def _install_tools_pclauncher_ini(bat_path: Path) -> str:
     return pclauncher_settings_text(bat_path)
 
 
-def _startup_settings_file(helper) -> "tuple[str, str]":
-    """A startup *helper*'s settings file name and the text install-tools
-    writes when there is none."""
+def _startup_settings_file(helper) -> "tuple[str, str, str]":
+    """A startup *helper*'s settings file name, the text install-tools
+    writes when there is none, and the section its settings are in."""
     if helper.key == "hyperspin-watchdog":
-        from .hyperspin_watchdog import DEFAULT_SETTINGS_TEXT, SETTINGS_FILE
+        from .hyperspin_watchdog import DEFAULT_SETTINGS_TEXT, SECTION, SETTINGS_FILE
     else:
-        from .idle_tour import DEFAULT_SETTINGS_TEXT, SETTINGS_FILE
-    return SETTINGS_FILE, DEFAULT_SETTINGS_TEXT
+        from .idle_tour import DEFAULT_SETTINGS_TEXT, SECTION, SETTINGS_FILE
+    return SETTINGS_FILE, DEFAULT_SETTINGS_TEXT, SECTION
 
 
 #: Why each startup helper needs ``[AttractMode]`` and ``[LEDBlinky]``
@@ -4884,10 +4877,26 @@ def _warn_startup_needs(config, helper) -> None:
                           "about twice as long between restarts.[/dim]", highlight=False)
 
 
-def _install_startup_helpers(config, out: Path, helpers, apply_changes: bool) -> None:
+def _set_start_wait(settings: Path, section: str, minutes: float) -> bool:
+    """Set how long the startup helper that reads *settings* waits after the
+    intro; False when it already does."""
+    from ._text import read_editable_text, write_windows_text
+    from .startup_wait import set_minutes_text
+
+    text = read_editable_text(settings)
+    new = set_minutes_text(text, section, minutes)
+    if new == text:
+        return False
+    write_windows_text(settings, new)
+    return True
+
+
+def _install_startup_helpers(config, out: Path, helpers, apply_changes: bool,
+                             after_intro_minutes: Optional[float] = None) -> None:
     """Start each of *helpers* (already written to *out*) with HyperSpin.
 
-    Writes each helper's settings file when there is none (with --apply),
+    Writes each helper's settings file when there is none, and
+    *after_intro_minutes* (when given) into it (with --apply),
     warns about the HyperSpin settings it needs, and adds the ``.bat`` to the
     ``[Startup]`` list of HyperSpin's Startup Script (only with --apply,
     after a backup).
@@ -4897,11 +4906,12 @@ def _install_startup_helpers(config, out: Path, helpers, apply_changes: bool) ->
     from ._text import read_windows_text_with_encoding
     from ._utils import atomic_write_bytes
     from .idle_tour import other_tours
+    from .startup_wait import SETTING_KEY, minutes_text
 
     # The Startup Script runs it from this folder, so never a relative one.
     out = out.resolve()
     for helper in helpers:
-        name, default_text = _startup_settings_file(helper)
+        name, default_text, section = _startup_settings_file(helper)
         settings = out / name
         if settings.is_file():
             console.print(f"[dim]kept the settings already there: {escape(str(settings))}[/dim]")
@@ -4910,6 +4920,12 @@ def _install_startup_helpers(config, out: Path, helpers, apply_changes: bool) ->
         else:
             atomic_write_bytes(settings, default_text.encode("utf-8"))
             console.print(f"[green]+[/green] wrote [cyan]{escape(str(settings))}[/cyan]")
+        if after_intro_minutes is not None:
+            said = f"{SETTING_KEY}={minutes_text(after_intro_minutes)} in {name}"
+            if not apply_changes:
+                console.print(f"[yellow]would set[/yellow] {escape(said)}", highlight=False)
+            elif _set_start_wait(settings, section, after_intro_minutes):
+                console.print(f"[green]+[/green] set {escape(said)}", highlight=False)
         _warn_startup_needs(config, helper)
     script = ss.find(config.hyperspin_dir)
     # A dry run carries each helper's preview into the next one's, so two
@@ -5684,11 +5700,17 @@ def _resolve_tools_output_dir(add_to_system: str, rl_dir: "Path") -> "Path":
                    "wheel you can navigate to from the cabinet. The "
                    "system's database XML must already exist; existing "
                    "entries with the same name are overwritten.")
+@click.option("--after-intro-minutes", type=click.FloatRange(0, 1440), default=None,
+              help="For idle-tour and hyperspin-watchdog: start this many minutes "
+                   "after HyperSpin's intro video ends or is skipped (0 = as soon "
+                   "as it has). Saved as StartAfterIntroMinutes in their settings "
+                   "files; without it, a new file gets 2 and an existing one keeps "
+                   "its value.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Write the helpers, and for --add-to-system the wheel "
                    "entries, and for idle-tour and hyperspin-watchdog the "
                    "Startup Script entry (default: preview, nothing written).")
-def install_tools(tools, output_dir, add_to_system, apply_changes):
+def install_tools(tools, output_dir, add_to_system, after_intro_minutes, apply_changes):
     """Install the HyperSpin helpers you pick with --tool, one by one.
 
     \b
@@ -5712,7 +5734,8 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
     beside HyperSpin. With --apply each is added to the [Startup] list of
     HyperSpin's Startup Script (the Startup Program HyperSpin's Settings.ini
     names), after a backup, and its settings file is written next to it if
-    there is none.
+    there is none. They load once HyperSpin's intro video has been over for
+    --after-intro-minutes (2 by default), so they never make it stutter.
 
     Drop them into HyperSpin's Tools folder (or point HyperSpin at the
     output directory) so users can refresh the wheels from the cabinet
@@ -5749,6 +5772,10 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
             "beside HyperSpin, started with it by the Startup Script. Install it without "
             "--add-to-system (add --apply to add it to the Startup Script)."
         )
+        sys.exit(2)
+    if after_intro_minutes is not None and not startup:
+        err_console.print("[red]--after-intro-minutes is for the helpers that start with "
+                          "HyperSpin:[/red] " + ", ".join(h.key for h in th.STARTUP_HELPERS))
         sys.exit(2)
     config = _cfg()
 
@@ -5801,7 +5828,7 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
                 f"Would add {len(names)} entry(ies) to "
                 f"[cyan]{db_path.name}[/cyan]: "
                 + ", ".join(f"[bold]{n}[/bold]" for n in names)
-                + ", with wheel art where the wheel has none"
+                + ", with wheel art and videos where the wheel has none"
             )
             return
     elif output_dir:
@@ -5830,7 +5857,7 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
                 if (out / f"{_stale_stem}{_suffix}").is_file():
                     console.print(f"[yellow]would remove[/yellow] stale {_stale_stem}{_suffix}")
         if startup:
-            _install_startup_helpers(config, out, startup, apply_changes)
+            _install_startup_helpers(config, out, startup, apply_changes, after_intro_minutes)
         return
     out.mkdir(parents=True, exist_ok=True)
 
@@ -5878,7 +5905,7 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
                 "Scheduler (trigger: 'At log on')."
             )
         if startup:
-            _install_startup_helpers(config, out, startup, apply_changes)
+            _install_startup_helpers(config, out, startup, apply_changes, after_intro_minutes)
         return
 
     # ── --add-to-system path (with --apply, checked above): also add wheel
@@ -5945,6 +5972,27 @@ def install_tools(tools, output_dir, add_to_system, apply_changes):
             f"[dim]kept the wheel art already there for {len(kept_art)} entry(ies): "
             + ", ".join(p.stem for p in kept_art) + "[/dim]"
         )
+
+    # Their videos, and the main menu's for a wheel named Toolkit: same rules.
+    from .rocketlauncher import install_toolkit_menu_video, install_toolkit_video
+    videos = [install_toolkit_video(Path(config.hyperspin_dir), add_to_system, h) for h in picked]
+    new_videos = [p for p, status in videos if status == "installed"]
+    kept_videos = [p for p, status in videos if status == "skipped"]
+    if new_videos:
+        console.print(
+            f"[green]+[/green] added videos for {len(new_videos)} entry(ies) → "
+            f"[cyan]{new_videos[0].parent}[/cyan]"
+        )
+    if kept_videos:
+        console.print(
+            f"[dim]kept the video or still already there for {len(kept_videos)} entry(ies): "
+            + ", ".join(p.stem for p in kept_videos) + "[/dim]"
+        )
+    menu_video, menu_status = install_toolkit_menu_video(Path(config.hyperspin_dir), add_to_system)
+    if menu_status == "installed":
+        console.print(f"[green]+[/green] added the main menu video → [cyan]{menu_video}[/cyan]")
+    elif menu_status == "skipped":
+        console.print(f"[dim]kept the main menu video or still already there for {add_to_system}[/dim]")
 
     # Write the PCLauncher module INI (Modules/PCLauncher/<system>.ini).
     # PCLauncher.ahk reads *this* file to look up [<game>] sections containing
@@ -6181,6 +6229,23 @@ def uninstall_tools(tools, add_to_system, apply_changes):
                         f"{'–' if apply_changes else '?'}[/{'green' if apply_changes else 'yellow'}] "
                         f"{verb} SpinDoctor's wheel art for {len(art)} entry(ies) from "
                         f"[cyan]{art[0].parent}[/cyan]"
+                    )
+                # Their videos too, and the main menu's once no helper is left.
+                from .rocketlauncher import remove_toolkit_menu_video, remove_toolkit_video
+                own = (*th.HELPERS, *th.merged_into(th.MERGED.values()))
+                videos = [remove_toolkit_video(Path(config.hyperspin_dir), add_to_system, h,
+                                               apply=apply_changes)
+                          for h in own if h.name in present_entries]
+                if not any(h.name not in present_entries and db.get(h.name) for h in own):
+                    videos.append(remove_toolkit_menu_video(
+                        Path(config.hyperspin_dir), add_to_system, apply=apply_changes))
+                videos = [p for p in videos if p is not None]
+                if videos:
+                    console.print(
+                        f"[{'green' if apply_changes else 'yellow'}]"
+                        f"{'–' if apply_changes else '?'}[/{'green' if apply_changes else 'yellow'}] "
+                        f"{verb} {len(videos)} of SpinDoctor's video(s): "
+                        + ", ".join(f"[cyan]{p}[/cyan]" for p in videos)
                     )
             else:
                 console.print(
@@ -11610,6 +11675,83 @@ def rl_settings_cmd(restore, apply_changes):
     console.print("[green]✓[/green] Restored the good copy.")
     if kept:
         console.print(f"[dim]The replaced file is kept at {escape(str(kept))}[/dim]", highlight=False)
+
+
+# ─── play-times ───────────────────────────────────────────────────────────────
+
+@cli.command("play-times")
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="Write the fix. Without it, shows what would change.")
+def play_times_cmd(apply_changes):
+    """Stop RocketLauncher losing play times, and repair the lost ones.
+
+    \b
+    When a game fails to start, RocketLauncher wipes its saved play time, and
+    the time stays blank after that. This changes RocketLauncher's
+    Lib\\Statistics.ahk so a failed launch saves nothing, and sets blank times
+    to 0 so they count again. Files are backed up first. A script version
+    SpinDoctor doesn't know is left alone. Run it again after updating
+    RocketLauncher.
+    \b
+    Examples:
+      spindoctor play-times
+      spindoctor play-times --apply
+    """
+    from . import play_time_fix as ptf
+    from ._testrun import ActiveRunError, refuse_during_test_run
+    from ._wheels import synthetic_names
+    from .statsclear import rocketlauncher_running
+
+    config = _cfg()
+    if not config.rocketlauncher_dir:
+        err_console.print("[red]rocketlauncher_dir is not set.[/red] Run: "
+                          "spindoctor config set rocketlauncher_dir <path>")
+        sys.exit(1)
+    if apply_changes:
+        if rocketlauncher_running():
+            err_console.print("[red]RocketLauncher is running.[/red] Close the game first: "
+                              "RocketLauncher saves its statistics when the game closes.")
+            sys.exit(1)
+        try:
+            refuse_during_test_run("repair play times")
+        except ActiveRunError as exc:
+            err_console.print(f"[red]Not changed:[/red] {escape(str(exc))}")
+            sys.exit(1)
+    plan = ptf.plan(config.rocketlauncher_dir, shortcut_wheels=synthetic_names(config))
+    console.print(escape(str(ptf.script_path(config.rocketlauncher_dir))), highlight=False)
+    console.print({
+        ptf.FIXED: "  [green]✓[/green] keeps play times when a game fails to start",
+        ptf.NEEDS_FIX: "  [red]✗[/red] a game that fails to start loses its saved play time",
+        ptf.UNKNOWN: "  [yellow]?[/yellow] not a version SpinDoctor knows, so it is left alone",
+        ptf.MISSING: "  [yellow]?[/yellow] not found",
+    }[plan.script])
+    console.print(escape(str(ptf.statistics_dir(config.rocketlauncher_dir))), highlight=False)
+    for game in plan.games:
+        console.print(f"  [red]✗[/red] blank play time: {escape(game)}", highlight=False)
+    for change in plan.statistics:
+        if not change.games:
+            console.print(f"  [red]✗[/red] blank total: {escape(change.path.name)}", highlight=False)
+    for path in plan.mixed_up:
+        console.print(f"  [yellow]![/yellow] {escape(path.name)} has part of another file in it. "
+                      "Restore it from a backup; it is left alone.", highlight=False)
+    for line in plan.unreadable:
+        console.print(f"  [yellow]![/yellow] can't read {escape(line)}", highlight=False)
+    if not (plan.statistics or plan.mixed_up or plan.unreadable):
+        console.print("  [green]✓[/green] no blank play times")
+    if not plan.changes:
+        console.print("Nothing to change.")
+        return
+    if not apply_changes:
+        console.print("[yellow]Dry run:[/yellow] nothing written. Re-run with --apply.")
+        return
+    try:
+        backup = ptf.apply(plan)
+    except OSError as exc:
+        err_console.print(f"[red]Not finished:[/red] {escape(str(exc))}", highlight=False)
+        sys.exit(1)
+    console.print(f"[green]✓[/green] Changed {len(plan.changes)} "
+                  f"file{'' if len(plan.changes) == 1 else 's'}.")
+    console.print(f"[dim]The originals are in {escape(str(backup))}[/dim]", highlight=False)
 
 
 # ─── doctor ───────────────────────────────────────────────────────────────────
