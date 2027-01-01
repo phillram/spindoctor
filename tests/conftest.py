@@ -34,6 +34,8 @@ import platform  # noqa: E402
 
 platform.uname()
 
+from tests.harness import openers  # noqa: E402
+
 # Rich treats even FORCE_COLOR=0 as enabling terminal styles. CLI assertions
 # expect plain captured text, independent of the invoking terminal's settings.
 os.environ.pop("FORCE_COLOR", None)
@@ -57,6 +59,10 @@ os.environ["HOMEPATH"] = _tail or os.sep
 @atexit.register
 def _remove_fake_home():
     shutil.rmtree(FAKE_HOME, ignore_errors=True)
+
+
+# Process-wide, not per test: the GUI driver lives in a module-scoped fixture.
+openers.install()
 
 
 _LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
@@ -98,6 +104,20 @@ def _no_real_network(monkeypatch):
     yield
     if attempts:
         pytest.fail(f"test attempted real network access: {sorted(set(map(str, attempts)))}")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_windows():
+    """Fail any test that opens a folder, file or web page for real.
+
+    It is blocked either way (``tests/harness/openers.py``); the failure is so
+    the missing stub, or ``openers.redirect``, gets added.
+    """
+    yield
+    if openers.unexpected:
+        opened = sorted(set(openers.unexpected))
+        openers.unexpected.clear()
+        pytest.fail(f"test asked the system to open: {opened}")
 
 
 @pytest.fixture
