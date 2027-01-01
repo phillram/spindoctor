@@ -10,13 +10,15 @@ import time
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 
 import spindoctor.cleanup as cleanup_mod
 import spindoctor.config as config_mod
 from spindoctor.cleanup import (
     filter_files, FileEntry, prune_empty_dirs, remove, scan,
 )
-from spindoctor.config import Config
+from spindoctor.cli import cli
+from spindoctor.config import Config, save_config
 
 
 @pytest.fixture
@@ -239,3 +241,39 @@ def test_atomic_cleanup_preserves_unowned_and_legacy_temps(isolated_home, tmp_pa
     assert result.count_removed == 3
     assert all(not path.exists() for path in owned)
     assert all(path.read_bytes() in (b"valuable", b"legacy or unrelated") for path in unowned)
+
+
+def test_keep_recent_keeps_the_newest_backups_of_each_file(isolated_home, tmp_path):
+    """--keep-recent 2 kept the two newest database backups of the whole
+    cabinet, and deleted every other system's only one."""
+    databases = tmp_path / "HyperSpin" / "Databases"
+    names = [("MAME", "MAME.xml.20260101_010101.bak"), ("MAME", "MAME.xml.20260102_010101.bak"),
+             ("MAME", "MAME.xml.20260102_010101_2.bak"), ("MAME", "Genre.20260101_010101.bak"),
+             ("NES", "NES.20250101_010101.bak"), ("SNES", "SNES.xml.bak"), ("SNES", "Hacks.xml.bak")]
+    for n, (system, name) in enumerate(names):
+        _touch(databases / system / name, mtime=1_700_000_000 + n)
+    save_config(Config(hyperspin_dir=str(tmp_path / "HyperSpin")))
+    result = CliRunner().invoke(cli, ["cleanup", "run", "--include", "db-backups", "--keep-recent", "2",
+                                      "--apply", "--yes"])
+    assert result.exit_code == 0, result.output
+    assert {name for _s, name in names} - {p.name for p in databases.rglob("*.bak")} == {
+        "MAME.xml.20260101_010101.bak"}
+
+
+def test_prune_empty_dirs_only_takes_spindoctors_own_folders(isolated_home, tmp_path):
+    """It removed every empty folder below where a category's files were: new
+    wheels' empty media and ROM folders went with a half-finished download."""
+    roms, media = tmp_path / "ROMs", tmp_path / "HyperSpin" / "Media"
+    for folder in (roms / "New System", media / "New System" / "Images" / "Wheel"):
+        folder.mkdir(parents=True)
+    _touch(roms / "MAME" / "_spindoctor-restructure-20260101_010101.json", "{}")
+    _touch(media / "NES" / "Video" / "Mario.mp4.part")
+    cached = _touch(isolated_home / "metadata_cache" / "ss" / "MAME" / "pacman.json", "{}")
+    save_config(Config(roms_dir=str(roms), hyperspin_dir=str(tmp_path / "HyperSpin")))
+    result = CliRunner().invoke(cli, [
+        "cleanup", "run", "--include", "partial-downloads", "--include", "restructure-manifests",
+        "--include", "metadata-cache", "--prune-empty-dirs", "--apply", "--yes"])
+    assert result.exit_code == 0, result.output
+    assert (roms / "New System").is_dir() and (media / "New System" / "Images" / "Wheel").is_dir()
+    assert (media / "NES" / "Video").is_dir() and not any((media / "NES" / "Video").iterdir())
+    assert not cached.parent.exists()

@@ -611,6 +611,33 @@ class Stage:
     def put_in_at(self) -> str:
         return str(self.data.get("put_in") or "")
 
+    @property
+    def waiting_items(self) -> list[StageItem]:
+        """The files still to put in: none once the batch is, and without
+        those a put-in of only some wheels or games took."""
+        if self.put_in_at:
+            return []
+        taken = {file for files in (self.data.get("put_in_files") or {}).values() for file in files}
+        return [item for item in self.items if item.file not in taken]
+
+    def mark_put_in(self, manifest: str, items: Iterable[StageItem]) -> None:
+        """Remember that a put-in (its import *manifest*'s name) took *items*.
+        The batch is put in once no file of it still in the folder waits."""
+        files = {item.file for item in items}
+        if len(files) < len(self.items):
+            # Added to, as a record taken back within its second leaves its name free.
+            took = self.data.setdefault("put_in_files", {})
+            took[manifest] = sorted(files.union(took.get(manifest, ())))
+        if all(item.file in files or not (self.folder / item.file).is_file() for item in self.waiting_items):
+            self.data["put_in"] = datetime.now().isoformat(timespec="seconds")
+            self.data["put_in_manifest"] = manifest
+
+    def mark_undone(self, manifest: str) -> None:
+        """The put-in that wrote *manifest* was taken back: its files wait again."""
+        self.data["put_in"] = ""
+        self.data.pop("put_in_manifest", None)
+        (self.data.get("put_in_files") or {}).pop(manifest, None)
+
     def target(self, item: StageItem) -> Path:
         path = self.folder / item.file
         if not is_within(path, self.folder):
@@ -1421,9 +1448,7 @@ def waiting_files(root: Path) -> dict[tuple[str, str, str], str]:
     game, "wheel" or "video")``, lower case), the newest such batch's name."""
     out: dict[tuple[str, str, str], str] = {}
     for stage in list_stages(root):     # newest first
-        if stage.put_in_at:
-            continue
-        for item in stage.items:
+        for item in stage.waiting_items:
             out.setdefault(_slot(item), stage.name)
     return out
 
@@ -1435,8 +1460,12 @@ def plan_put_in_all(config: Config, stages: Iterable[Stage], *, systems: Iterabl
     batch whose file goes in.  So the order batches were made or put in no
     longer matters.  HyperSpin's own No Video clip goes in by itself."""
     systems, games = list(systems), list(games)
-    plans = [(stage, plan_put_in(config, stage, systems=systems, games=games, overwrite=overwrite))
-             for stage in stages]
+    plans = []
+    for stage in stages:
+        # A file an earlier put-in took may have been taken out again on purpose.
+        waiting = {item.file for item in stage.waiting_items}
+        plan = plan_put_in(config, stage, systems=systems, games=games, overwrite=overwrite)
+        plans.append((stage, [p for p in plan if p.item.file in waiting]))
     best: dict[tuple[str, str, str], tuple[tuple, PutIn, Stage]] = {}
     for stage, plan in plans:
         for p in plan:
@@ -1467,9 +1496,10 @@ def put_in_many(config: Config, plans: list[tuple[Stage, list[PutIn]]], *, manif
                 source_dir: Optional[Path] = None, label: str = "generate-media", mark_all: bool = False,
                 overwrite: bool = False):
     """:func:`put_in` for several batches at once (from :func:`plan_put_in_all`),
-    as one step that one undo takes back.  Batches a file came from are marked
-    put in; with *mark_all*, every batch is, as long as anything went in (its
-    places were filled by better files)."""
+    as one step that one undo takes back.  In batches a file came from, the
+    plan's files are marked put in (:meth:`Stage.mark_put_in`); with
+    *mark_all*, in every batch, as long as anything went in (its places were
+    filled by better files)."""
     from .media_scan import LocalMediaFile, MediaScanReport, ScanMatch, import_media
 
     report = MediaScanReport(source_dir=source_dir or (plans[0][0].folder if plans else Path()))
@@ -1494,10 +1524,10 @@ def put_in_many(config: Config, plans: list[tuple[Stage, list[PutIn]]], *, manif
     result = import_media(report, config, action="copy", overwrite=frontend or overwrite, manifest_dir=manifest_dir,
                           label=label)
     marks: dict[Path, list[placeholders.Placeholder]] = {}
-    came_from: dict[Path, Stage] = {}
+    came_from: set[Path] = set()
     for _src, target in result.imported:
         stage, p = by_target[target]
-        came_from[stage.folder] = stage
+        came_from.add(stage.folder)
         item = p.item
         if item.system == FRONTEND:
             continue
@@ -1510,12 +1540,12 @@ def put_in_many(config: Config, plans: list[tuple[Stage, list[PutIn]]], *, manif
     for folder, entries in marks.items():
         placeholders.record(folder, entries)
     if result.imported:
-        done = [s for s, _p in plans] if mark_all else list(came_from.values())
-        when = datetime.now().isoformat(timespec="seconds")
-        for stage in done:
-            stage.data["put_in"] = when
-            stage.data["put_in_manifest"] = result.manifest_path.name if result.manifest_path else ""
-            stage.save()
+        manifest = result.manifest_path.name if result.manifest_path else ""
+        failed = {source for source, _why in result.skipped}    # these wait for another try
+        for stage, plan in plans:
+            if mark_all or stage.folder in came_from:
+                stage.mark_put_in(manifest, [p.item for p in plan if p.source not in failed])
+                stage.save()
     return result
 
 
@@ -1555,12 +1585,12 @@ def undo_put_in(manifest_dir: Optional[Path] = None) -> Optional[tuple[Path, dic
         except GenMediaError:
             stages = []
     elif folder != Path():
-        stages = [s for s in list_stages(folder) if s.data.get("put_in_manifest") == manifest.name]
+        stages = [s for s in list_stages(folder) if s.data.get("put_in_manifest") == manifest.name
+                  or manifest.name in (s.data.get("put_in_files") or {})]
     else:
         stages = []
     for stage in stages:
-        stage.data["put_in"] = ""
-        stage.data.pop("put_in_manifest", None)
+        stage.mark_undone(manifest.name)
         try:
             stage.save()
         except OSError:
@@ -1581,6 +1611,17 @@ def gone_files(data: dict) -> list[tuple[Path, bool]]:
         if entry.get("action", "copy") in ("copy", "link") and not (dest.exists() or dest.is_symlink()):
             out.append((dest, bool(entry.get("backup") or entry.get("also_replaced"))))
     return out
+
+
+def changed_files(data: dict) -> list[Path]:
+    """The places a put-in's record (*data*) lists that hold another file now,
+    or the one put in but changed: undo leaves those alone."""
+    from .media_scan import changed_since_import
+
+    pending = set(data.get("pending") or [])
+    return [Path(entry["dest"]) for entry in data.get("imports") or []
+            if isinstance(entry, dict) and entry.get("dest") and entry["dest"] not in pending
+            and changed_since_import(entry)]
 
 
 # ─── taking single games back out ─────────────────────────────────────────────
@@ -1622,6 +1663,11 @@ class PutInFile:
     @property
     def gone(self) -> bool:
         return not (self.dest.exists() or self.dest.is_symlink())
+
+    @property
+    def changed(self) -> bool:
+        """Whether another file is in its place now, or it was changed: undo leaves it alone."""
+        return bool(changed_files({"imports": [self.entry]}))
 
     def matches(self, pattern: str) -> bool:
         """Whether *pattern* (* and ? wildcards, any case) names its game or title."""
@@ -1711,14 +1757,17 @@ def undo_put_in_files(files: Iterable[PutInFile]) -> dict:
     manifest, so a later undo of that whole put-in doesn't touch its place
     again; a manifest left with nothing in it goes.  A file that is already
     gone (taken out by hand) only leaves the manifest; one a later import
-    replaced is left alone.
+    replaced is left alone, and so is one changed or replaced since, which
+    leaves the manifest too.
 
     Returns ``{"reverted": n, "restored": [path], "gone": [path], "left":
-    [PutInFile], "errors": [text]}``.  The staged files stay, and the batches
+    [PutInFile], "kept": [path], "notes": [text], "errors": [text]}``
+    (``kept`` and ``notes`` as in :func:`~spindoctor.media_scan.undo_import`).  The staged files stay, and the batches
     stay put in: ``put-in BATCH --game GAME`` puts one back."""
     from .media_scan import undo_import
 
-    summary: dict = {"reverted": 0, "restored": [], "gone": [], "left": [], "errors": []}
+    summary: dict = {"reverted": 0, "restored": [], "gone": [], "left": [], "kept": [], "notes": [],
+                     "errors": []}
     by_manifest: dict[Path, list[PutInFile]] = {}
     for f in files:
         if f.later:
@@ -1747,6 +1796,9 @@ def undo_put_in_files(files: Iterable[PutInFile]) -> dict:
             continue
         result = undo_import(part)
         summary["errors"] += result["errors"]
+        summary["notes"] += result.get("notes", [])
+        kept = {str(path) for path in result.get("kept", [])}
+        summary["kept"] += result.get("kept", [])
         left: set[str] = set()
         if part.exists():   # what it couldn't undo stays listed in it
             try:
@@ -1760,10 +1812,11 @@ def undo_put_in_files(files: Iterable[PutInFile]) -> dict:
         done = [e for e in entries if e["dest"] not in left]
         if not done:
             continue
-        summary["reverted"] += len(done)
+        undone = [e for e in done if e["dest"] not in kept]
+        summary["reverted"] += len(undone)
         summary["gone"] += [Path(e["dest"]) for e in done if e["dest"] in gone]
-        summary["restored"] += [Path(e["dest"]) for e in done if e.get("backup")]
-        summary["restored"] += [Path(r["path"]) for e in done for r in e.get("also_replaced") or ()]
+        summary["restored"] += [Path(e["dest"]) for e in undone if e.get("backup")]
+        summary["restored"] += [Path(r["path"]) for e in undone for r in e.get("also_replaced") or ()]
         out = {e["dest"] for e in done}
         data["imports"] = [e for e in data.get("imports") or [] if not (isinstance(e, dict) and e.get("dest") in out)]
         data["pending"] = [d for d in data.get("pending") or [] if d not in out]

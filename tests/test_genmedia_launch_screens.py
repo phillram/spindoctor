@@ -375,3 +375,29 @@ def test_put_in_without_rocketlauncher_skips_with_a_reason(cfg):
     plan = genmedia.plan_put_in(cfg, stage)
     assert {p.action for p in plan} == {"skip"} and "rocketlauncher_dir" in plan[0].why
     assert json.loads((stage.folder / genmedia.STAGE_FILE).read_text(encoding="utf-8"))["items"]
+
+
+def _damaged_png(path: Path) -> Path:
+    """A PNG whose picture data breaks off at a chunk with no name in it: a
+    bad copy or a failing drive.  Pillow raises SyntaxError for it."""
+    import random
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    dots = random.Random(1)
+    rows = zlib.compress(b"".join(b"\0" + bytes(dots.randrange(256) for _ in range(64 * 4)) for _ in range(48)))
+    return _file(path, b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 64, 48, 8, 6, 0, 0, 0))
+                 + chunk(b"IDAT", rows[:6000]) + chunk(b"\1\2\3\4", rows[6000:]))
+
+
+def test_a_damaged_picture_only_costs_its_own_screen(cfg, tmp_path):
+    _damaged_png(cfg.media_dir / "NES" / "Images" / "Artwork3" / "Alpha.png")
+    stage = genmedia.Stage.create(tmp_path / "stage", "screens")
+    jobs = [job for job in _plan(cfg).jobs if job.name in ("Alpha", "Bravo")]
+    assert [job.name for job in jobs] == ["Alpha", "Bravo"]
+    (error,) = genmedia.make_launch_screens(stage, jobs, {"NES": _fade(cfg)})
+    assert error.startswith("NES > Alpha: Alpha.png can't be read: ")
+    assert {item.game for item in stage.items} == {"Bravo"}

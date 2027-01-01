@@ -668,7 +668,8 @@ def plan_conversions(
     copied when it's AAC and converted to AAC otherwise. The MP4 is
     ``<name>.mp4`` in the pool; the original goes to ``Disabled\\``. A
     video is left out (:attr:`ConvertPlan.blocked`) when ffprobe can't
-    read it or either name is taken.
+    read it or either name is taken, also by another one of this run
+    (``a.avi`` and ``a.mkv``).
     """
     pool = _pool_dir(config)
     disabled = _disabled_dir(pool)
@@ -679,6 +680,7 @@ def plan_conversions(
         by_lower = {n.lower(): n for n in enabled}
         names = [by_lower.get(n.lower(), n) for n in filenames]
     plans = []
+    makes: "dict[str, str]" = {}        # an MP4 of this run, lower case -> the video it comes from
     for name in names:
         if name not in enabled:
             plans.append(ConvertPlan(name, "", blocked="not in the pool (enabled videos only)"))
@@ -715,6 +717,10 @@ def plan_conversions(
             plan.blocked = f"{taken.name} is in the pool already"
         elif _find_case_insensitive(disabled, name) is not None:
             plan.blocked = f"Disabled\\ has a {name} already"
+        elif plan.output.lower() in makes:
+            plan.blocked = f"{makes[plan.output.lower()]} becomes {plan.output} too: rename one of them first"
+        else:
+            makes[plan.output.lower()] = name
     return plans
 
 
@@ -801,6 +807,9 @@ def convert_video(config: Config, plan: ConvertPlan, ffmpeg: str, ffprobe: str) 
                 return (f"the original is in Disabled\\ ('restore' puts it back), but the MP4 couldn't "
                         f"take its place: {exc}")
         else:
+            taken = _find_case_insensitive(pool, plan.output)
+            if taken is not None:       # put there since it was planned
+                return f"{_LEFT}{taken.name} is in the pool already"
             os.replace(part, final)
             try:
                 shutil.move(str(source), str(disabled / plan.filename))
@@ -1002,6 +1011,9 @@ def swap_video(
     """Pick a random enabled video HyperSpin can play and copy it over
     ``intro_video_target``; with *filename*, copy that enabled video.
 
+    The copy is made beside the target and takes its place once whole, so
+    one cut short (a full drive, a log-off) leaves the intro as it was.
+
     A *filename* that isn't an enabled pool video, or that HyperSpin can't
     play, raises :class:`IntroVideoError` and leaves the target as it is:
     the caller asked for that video, so no other is put in its place.
@@ -1015,7 +1027,7 @@ def swap_video(
     calls, and it must run reliably unattended. *rng* lets callers (tests)
     pass a seeded ``random.Random`` instead of the module-level RNG.
 
-    The copy is retried, :data:`SWAP_RETRY_DELAY_SECONDS` apart, while the
+    The swap is retried, :data:`SWAP_RETRY_DELAY_SECONDS` apart, while the
     target file is locked — expected at boot, since HyperSpin itself may
     still be holding ``intro_video_target`` open playing the *previous*
     intro video at the exact moment the logon-triggered swap runs, for the
@@ -1046,15 +1058,29 @@ def swap_video(
     if apply:
         attempts = swap_retry_attempts(target, pool)
         last_exc: Optional[OSError] = None
-        for attempt in range(attempts):
+        # Named for this process, as a swap by hand can run while the log-on
+        # one still waits. Left behind by a shutdown, `cleanup` finds it.
+        place = Path(os.path.realpath(target))      # through a link, as a copy goes
+        part = place.with_name(f"{place.name}.{os.getpid()}{_PART_SUFFIX}")
+        copied = False
+        try:
+            for attempt in range(attempts):
+                try:
+                    if not copied:
+                        shutil.copy2(pool / picked, part)
+                        copied = True
+                    os.replace(part, place)
+                    last_exc = None
+                    break
+                except OSError as exc:
+                    last_exc = exc
+                    if attempt < attempts - 1:
+                        time.sleep(SWAP_RETRY_DELAY_SECONDS)
+        finally:
             try:
-                shutil.copy2(pool / picked, target)
-                last_exc = None
-                break
-            except OSError as exc:
-                last_exc = exc
-                if attempt < attempts - 1:
-                    time.sleep(SWAP_RETRY_DELAY_SECONDS)
+                part.unlink()
+            except OSError:
+                pass
         if last_exc is not None:
             raise IntroVideoError(
                 f"Could not copy {picked!r} over {target} after "

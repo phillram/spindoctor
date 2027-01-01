@@ -31,9 +31,12 @@ spindoctor generate-media undo --system "Sega Naomi" --game "Virtua Tennis" --ap
 Everything made waits in a staging folder of its own, with a `review.html` to
 look at. `put-in` then copies it into HyperSpin's media, only where a place is
 still empty or holds a placeholder; a drawn title or placeholder replaces only
-an older one. Delete a file from the staging folder to leave it out. `undo`
-takes the last batch out again and brings back what it replaced; so does
-`media-scan --undo`.
+an older one. Delete a file from the staging folder to leave it out. With
+`--system` or `--game` only those files go in, and the rest of the batch stays
+waiting (`stages` shows how many). `undo` takes the last batch out again and
+brings back what it replaced; so does `media-scan --undo`. A file changed or
+replaced since it was put in is left alone and named
+([what undo keeps](media-sources.md)).
 
 A bad take found after it went in (an error screen, a black clip, a first-run
 menu) comes out on its own: `undo --system WHEEL --game GAME` (GUI: type the
@@ -43,7 +46,7 @@ them, not just the last. For each place it takes out the file there now and
 brings back what that file replaced. The rest of the put-in stays in, and its
 record forgets those files, so a later `undo` of it doesn't touch them again.
 A place another import has filled since is left alone. Without `--apply` it
-only lists the files. The take stays in its batch, which still counts as put
+only lists the files. The take stays in its batch, and still counts as put
 in: re-record the game, or `put-in BATCH --game GAME --apply` puts it back.
 If a file was moved out by hand, either `undo` says it is already gone and
 carries on.

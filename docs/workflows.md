@@ -334,7 +334,8 @@ Repeat modifying commands with `--apply`. Remove/restore retires/re-enables
 pool files without permanent deletion. Swap overwrites the configured target
 with a copy, and picks only videos HyperSpin can play: an FLV, or an MP4 with
 H.264 video and AAC sound, judged by the file's contents, not its name. `list`
-shows why it skips any other, such as an MKV renamed `.mp4`.
+shows why it skips any other, such as an MKV renamed `.mp4`. The copy is made
+beside the target first, so a swap cut short leaves the old intro whole.
 
 Swap picks at random. To use one video, name it: `spindoctor introvideo swap
 "Capcom Intro.mp4"`, or select it on the GUI's Intro Video page and click
@@ -355,6 +356,8 @@ become `<name>.mp4`, and `--apply` converts them with ffmpeg (the GUI's
   never enlarged. `--max-size keep` keeps its size.
 - AAC sound is copied; any other becomes AAC at 256 kb/s.
 - Cover art, subtitles and chapters are left out.
+- Of two videos that would get the same name (`Song.avi` and `Song.mkv`), only
+  the first is converted. Rename the other one.
 
 A converted file must read as one HyperSpin plays and be as long as the
 original, or nothing changes. The original then moves to `Disabled\`, never
@@ -397,6 +400,8 @@ files right away, without `--apply`; only `check-videos` and
 `generate-media undo` show a preview first. The GUI's
 **File → View logs & manifests → Undo this run** dispatches supported recovery;
 some categories undo only the newest run, not the selected older record.
+Undoing a media import leaves files you changed or replaced since alone, and
+says so. A theme swap can be undone even when it was stopped halfway.
 An undo that can't put everything back lists what is left and ends with an
 error. After a migration, the settings then follow only the folders that did
 go back.

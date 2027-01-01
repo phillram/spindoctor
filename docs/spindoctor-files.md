@@ -34,7 +34,7 @@ Do not bulk-delete `.spindoctor` to clear a cache.
 | `edits/` | Batch metadata edits |
 | `renames/` | Rename/clone |
 | `migrations/` | Drive migration |
-| `media_imports/` | Local media import, and generated media that was put in |
+| `media_imports/` | Local media import, and generated media that was put in. A `.kept` folder holds files an undo set aside: delete it once you miss nothing in it |
 | `play-times/` | Files `play-times --apply` changed, as they were: one folder per run |
 | `rocketlauncher-settings/` | Good copy of `RocketLauncher.ini`, and files `rl-settings --restore` replaced |
 | `themes/` | Theme-swap manifests and overwritten-file backups |

@@ -200,3 +200,24 @@ def test_doctor_notes_clips_whose_length_it_cant_read(pool):
     assert child.status == health.Status.INFO
     assert "old.flv" in child.detail and "--delay-minutes" in child.fix
     assert "older.avi" not in child.detail
+
+
+def test_a_swap_cut_short_leaves_the_intro_as_it_was(pool, monkeypatch):
+    """The clip was copied straight over the live intro: a full drive or a
+    log-off left HyperSpin with a cut-off one."""
+    cfg, folder, target = pool
+    _mp4(folder / "new.mp4", 35.0)
+    _mp4(target, 20.0)
+    before = target.read_bytes()
+
+    def full(src, dst):
+        with open(dst, "wb") as fh:
+            fh.write(b"half")
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(iv.shutil, "copy2", full)
+    monkeypatch.setattr(iv.time, "sleep", lambda _s: None)
+    with pytest.raises(iv.IntroVideoError, match="No space left"):
+        iv.swap_video(cfg, apply=True)
+    assert target.read_bytes() == before
+    assert sorted(p.name for p in target.parent.iterdir()) == ["Intro Videos", "Intro.mp4"]

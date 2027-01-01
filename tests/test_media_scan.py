@@ -423,3 +423,71 @@ def test_matching_lists_each_slot_folder_once(isolated_config, tmp_path, monkeyp
     report = match_to_database(files, "nes", cfg)
     assert len(report.matched) == len(report.replacement) == 1
     assert visits == [folder]
+
+
+# ─── undo and files changed since the import ──────────────────────────────────
+
+def _undo_cli():
+    from click.testing import CliRunner
+
+    from spindoctor.cli import cli
+
+    result = CliRunner().invoke(cli, ["media-scan", "--undo"])
+    assert result.exit_code == 0, result.output
+    return " ".join(result.output.split())
+
+
+def _import_three(tmp_path, monkeypatch, action="copy"):
+    """Mario and Sonic go into empty places, Luigi over the wheel it has."""
+    monkeypatch.setattr(media_scan_mod, "MANIFEST_DIR", tmp_path / "media_imports")
+    cfg, src = _build_layout(tmp_path)
+    report = match_to_database(scan_local_media(src), "nes", cfg)
+    result = import_media(report, cfg, action=action, overwrite=True, include_replacements=True)
+    slots = {target.stem: target for _src, target in result.imported}
+    assert set(slots) == {"Mario", "Sonic", "Luigi"}
+    return src, slots, result.manifest_path
+
+
+def _kept(manifest: Path) -> dict:
+    folder = manifest.with_suffix(".kept")
+    return {p.name: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("action", ["copy", "move"])
+def test_undo_leaves_files_changed_since_the_import(isolated_config, tmp_path, monkeypatch, action):
+    """Undo deleted whatever was in the imported file's place, also a better
+    picture put there since."""
+    src, slots, manifest = _import_three(tmp_path, monkeypatch, action)
+    slots["Mario"].write_bytes(b"MARIO-wheel")      # the same size as the imported one
+    slots["Luigi"].write_bytes(b"a better Luigi")
+    out = _undo_cli()
+    assert "reverted 1 import(s)" in out and out.count("left alone, as it was changed or replaced") == 2
+    assert slots["Mario"].read_bytes() == b"MARIO-wheel"
+    assert slots["Luigi"].read_bytes() == b"a better Luigi"
+    assert _kept(manifest) == {"Luigi.png": PNG + b"existing"}      # the one the import replaced
+    assert not slots["Sonic"].exists() and (src / "Snaps" / "Sonic.png").exists()
+    assert not manifest.exists()        # undone, so the next --undo takes the import before it
+
+
+@pytest.mark.parametrize("action", ["copy", "move"])
+def test_undo_of_an_older_record_deletes_nothing_it_cant_check(isolated_config, tmp_path, monkeypatch, action):
+    """Records made before they said what each file holds: a copy is checked
+    against the file it was made from, and kept aside when that doesn't settle it."""
+    import json
+
+    src, slots, manifest = _import_three(tmp_path, monkeypatch, action)
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    for entry in data["imports"]:
+        entry.pop("content", None)
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    slots["Mario"].write_bytes(b"another Mario")
+    out = _undo_cli()
+    assert "reverted 3 import(s)" in out and "an older SpinDoctor made it" in out
+    assert slots["Luigi"].read_bytes() == PNG + b"existing"
+    assert not slots["Mario"].exists() and not slots["Sonic"].exists()
+    if action == "copy":
+        assert _kept(manifest) == {"Mario.png": b"another Mario"}
+    else:
+        assert _kept(manifest) == {} and (src / "Wheels" / "Mario.png").read_bytes() == b"another Mario"
+    assert (src / "Wheels" / "Luigi.png").read_bytes() == b"luigi-wheel"
+    assert not manifest.exists()

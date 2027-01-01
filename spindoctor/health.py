@@ -9769,17 +9769,22 @@ def check_orphan_media(config: Config) -> Check:
     use = MediaUse(config)
     total = 0
     systems_hit = 0
+    skipped = 0
     for system in get_systems(config):
         try:
-            n = len(find_orphan_media(system, config, use).orphans)
+            report = find_orphan_media(system, config, use)
         except Exception:  # noqa: BLE001 — a bad DB is check_databases' problem
             continue
+        skipped += bool(report.skipped)
+        n = len(report.orphans)
         if n:
             total += n
             systems_hit += 1
 
     if total == 0:
-        return Check(name="Orphan media", status=Status.OK, detail="none")
+        return Check(name="Orphan media", status=Status.OK,
+                     detail=f"none; {skipped} wheel(s) not checked (no readable database, or a ROM folder "
+                            "that isn't there)" if skipped else "none")
     return Check(
         name="Orphan media", status=Status.INFO,
         detail=f"{total} orphan media file(s) across {systems_hit} system(s) — disk bloat",

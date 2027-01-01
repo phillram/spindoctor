@@ -11,6 +11,8 @@ from spindoctor import config
 
 from pathlib import Path
 
+import pytest
+
 from spindoctor import themes
 from spindoctor.config import Config
 
@@ -388,3 +390,50 @@ def test_community_images_special_a_pack_matches_by_filename(tmp_path):
     plans = themes.plan_apply(cfg, tmp_path / "pack")
     assert len(plans) == 1
     assert plans[0].source == source and plans[0].target == target
+
+
+def test_a_run_killed_halfway_can_be_undone(tmp_path, monkeypatch):
+    """The undo record was only written at the end: a run that was killed had
+    swapped files that nothing could put back."""
+    cfg = _make_cabinet(tmp_path)
+    plans = themes.plan_apply(cfg, _make_replacement_pack(tmp_path))
+    pre = {p.target: p.target.read_bytes() for p in plans}
+    assert len(plans) == 2
+    real, copies = themes.shutil.copy2, []
+
+    def killed(src, dst, **kwargs):
+        copies.append(src)
+        if len(copies) == 4:    # the second swap, once its backup is made
+            raise SystemExit("killed")
+        return real(src, dst, **kwargs)
+
+    monkeypatch.setattr(themes.shutil, "copy2", killed)
+    with pytest.raises(SystemExit):
+        themes.apply_plan(plans, manifest_dir=tmp_path / "state")
+    monkeypatch.setattr(themes.shutil, "copy2", real)
+    assert plans[0].target.read_bytes() != pre[plans[0].target]
+    (manifest,) = themes.list_manifests(tmp_path / "state")
+    assert themes.undo_plan(manifest)["errors"] == []
+    assert {p.target: p.target.read_bytes() for p in plans} == pre
+
+
+def test_a_swap_that_fails_partway_keeps_the_file_it_was_replacing(tmp_path, monkeypatch):
+    """A swap that failed while writing left a cut-off picture in place, and
+    when no other swap worked its backup was deleted too."""
+    cfg = _make_cabinet(tmp_path)
+    pack = _make_replacement_pack(tmp_path)
+    plans = themes.plan_apply(cfg, pack)
+    pre = {p.target: p.target.read_bytes() for p in plans}
+    real = themes.shutil.copy2
+
+    def full(src, dst, **kwargs):
+        if Path(src).parent == pack:
+            Path(dst).write_bytes(Path(src).read_bytes()[:1])
+            raise OSError(28, "No space left on device")
+        return real(src, dst, **kwargs)
+
+    monkeypatch.setattr(themes.shutil, "copy2", full)
+    result = themes.apply_plan(plans, manifest_dir=tmp_path / "state")
+    assert result.swapped == 0 and len(result.skipped) == 2 and result.manifest_path is None
+    assert {p.target: p.target.read_bytes() for p in plans} == pre
+    assert not [p for plan in plans for p in plan.target.parent.glob("*.tmp")]

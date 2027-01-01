@@ -20,8 +20,9 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 from .audit import RomPathIndex, find_system_roms, scan_roms
-from .config import Config, get_systems
-from .database import load_database, DatabaseParseError
+from .config import Config, get_system_overrides, get_systems
+from .database import DatabaseParseError, find_database, load_database
+from .mainmenu import MAIN_MENU_FOLDER
 from .medialink import _read_hs_video_dir
 from ._utils import win_safe_stem
 
@@ -58,6 +59,9 @@ class OrphanReport:
     system: str
     orphans: list[OrphanMedia] = field(default_factory=list)
     by_type: dict[str, int] = field(default_factory=dict)
+    skipped: str = ""       # why nothing was looked for; "" when it was
+    # Why the wheel's videos alone were left out; "" when they weren't.
+    videos_skipped: str = ""
 
 
 class MediaUse:
@@ -86,19 +90,50 @@ def _folder_key(folder: Path) -> str:
 
 
 def _wheel_names(system_name: str, config: Config) -> set[str]:
-    """The games of a wheel's list, the hidden ones and clones' parents included."""
-    db = load_database(system_name, config.databases_dir)
+    """The games of a wheel's list, the hidden ones and clones' parents included.
+    Raises :class:`DatabaseParseError` when there is no list to read."""
+    xml_path = find_database(system_name, config.databases_dir)
+    if xml_path is None or not xml_path.is_file():
+        # load_database takes a missing file for an empty list.
+        raise DatabaseParseError(f"it has no database in {config.databases_dir / system_name}")
+    try:
+        db = load_database(system_name, config.databases_dir)
+    except OSError as exc:
+        raise DatabaseParseError(f"Can't read {xml_path}: {exc}") from exc
     games = db.games()
     parents = {(game.cloneof or "").strip() for game in games.values()}
     return {*games, *db.commented_out_names(), *(parents - {""})}
+
+
+def _missing_rom_folder(system_name: str, config: Config, rom_index: RomPathIndex) -> str:
+    """The wheel's first ROM folder that isn't there, or "".
+
+    A game the list doesn't have is known by its ROM alone, so with the folder
+    away (an unplugged drive) its media would look orphaned."""
+    own = None
+    if rom_index.look is not None and not get_system_overrides().get(system_name, {}).get("recursive_scan"):
+        own = rom_index.look.source(system_name)
+    if own is not None:
+        for element, folder in own.folders:
+            if folder is None or not folder.is_dir():
+                return element
+    if not config.roms_dir:
+        return ""
+    # RocketLauncher's settings name the folders, or none (a PC wheel); the
+    # Main Menu's entries are wheels, which have no ROMs.
+    folder = Path(config.roms_dir)
+    if own is None and system_name.casefold() != MAIN_MENU_FOLDER.casefold():
+        folder = folder / system_name
+    return "" if folder.is_dir() else str(folder)
 
 
 def find_orphan_media(system_name: str, config: Config, use: Optional[MediaUse] = None) -> OrphanReport:
     """Walk media folders and flag any file whose stem isn't a known game.
 
     Known games = the wheel's list (:func:`_wheel_names`) and its ROMs, in
-    ``roms_dir`` or where RocketLauncher looks for them. Multi-system callers
-    pass one *use*.
+    ``roms_dir`` or where RocketLauncher looks for them. Without the list or
+    a ROM folder, nothing is flagged and :attr:`OrphanReport.skipped` says why.
+    Multi-system callers pass one *use*.
     """
     report = OrphanReport(system=system_name)
     media_root = config.media_dir / system_name
@@ -106,7 +141,15 @@ def find_orphan_media(system_name: str, config: Config, use: Optional[MediaUse] 
         return report
 
     use = use or MediaUse(config)
-    known = _wheel_names(system_name, config)
+    try:
+        known = _wheel_names(system_name, config)
+    except DatabaseParseError as exc:
+        report.skipped = str(exc)
+        return report
+    missing = _missing_rom_folder(system_name, config, use.rom_index)
+    if missing:
+        report.skipped = f"its ROM folder isn't there: {missing}"
+        return report
     known.update(scan_roms(system_name, Path(config.roms_dir)))
     known.update(find_system_roms(system_name, config, known, use.rom_index).roms)
     known = {win_safe_stem(name).casefold() for name in known}
@@ -116,12 +159,15 @@ def find_orphan_media(system_name: str, config: Config, use: Optional[MediaUse] 
         if not d.exists() or not d.is_dir():
             continue
         borrowed: set[str] = set()
-        try:
-            for wheel in use.video_users(d) if subdir == "Video" else ():
+        for wheel in use.video_users(d) if subdir == "Video" else ():
+            try:
                 borrowed.update(win_safe_stem(name).casefold() for name in _wheel_names(wheel, config))
-        except DatabaseParseError:
-            # Another wheel plays videos from here but its list can't be read:
-            # its videos would look orphaned (and --apply deletes orphans).
+            except DatabaseParseError as exc:
+                # Another wheel plays videos from here but its list can't be read:
+                # its videos would look orphaned (and --apply deletes orphans).
+                report.videos_skipped = f"{wheel} plays videos from here, and its games aren't known: {exc}"
+                break
+        if report.videos_skipped and subdir == "Video":
             continue
         for f in d.iterdir():
             if not f.is_file() or f.suffix.lower() not in exts:

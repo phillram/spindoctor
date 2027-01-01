@@ -249,3 +249,25 @@ def test_a_record_that_cant_be_saved_keeps_the_backups(cabinet, monkeypatch):
     monkeypatch.setattr(genmedia, "checkpoint", real)
     assert genmedia.undo_put_in()[1]["errors"] == []
     assert _wheel(cabinet, "Alpha").read_bytes() == b"Alpha's real logo" and not _wheel(cabinet, "Bravo").exists()
+
+
+def test_a_file_changed_since_it_was_put_in_is_left_alone(cabinet):
+    _s, manifest = _put_in(cabinet, "pictures", [
+        ("Alpha", "Alpha", "wheel", "copied", ".png", b"a worse logo"),
+        ("Bravo", "Bravo", "wheel", "copied", ".png", b"Bravo's logo"),
+        ("Charlie", "Charlie", "wheel", "copied", ".png", b"Charlie's logo")], overwrite=True)
+    _wheel(cabinet, "Alpha").write_bytes(b"a logo made by hand")
+    _wheel(cabinet, "Bravo").write_bytes(b"another logo made by hand")
+    dry = _run("undo", "-s", "NES", "-g", "Alpha").output
+    assert "left alone: it was changed or replaced since" in " ".join(dry.split())
+    out = " ".join(_run("undo", "-s", "NES", "-g", "Alpha", "--apply").output.split())
+    assert "0 file(s) undone" in out and "left alone, as it was changed or replaced" in out
+    assert _wheel(cabinet, "Alpha").read_bytes() == b"a logo made by hand"
+    (kept,) = [p for p in manifest.parent.rglob("Alpha.png")]       # the one the put-in replaced
+    assert kept.read_bytes() == b"Alpha's real logo"
+
+    assert "left alone (changed or replaced since)" in " ".join(_run("undo").output.split())
+    whole = " ".join(_run("undo", "--apply").output.split())
+    assert "1 file(s) undone" in whole and "left alone, as it was changed or replaced" in whole
+    assert _wheel(cabinet, "Bravo").read_bytes() == b"another logo made by hand"
+    assert not _wheel(cabinet, "Charlie").exists()
