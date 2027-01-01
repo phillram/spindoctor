@@ -7,6 +7,7 @@ from spindoctor import backup
 from spindoctor.cli import cli
 from spindoctor import config
 import json
+import os
 import shutil
 
 from pathlib import Path
@@ -498,6 +499,51 @@ def test_overwriting_restore_replaces_the_folder_and_leaves_nothing_behind(
     assert (live / "Settings.ini").read_bytes() == b"saved"
     assert [p.name for p in live.parent.iterdir()] == ["LEDBlinky"]
     assert plan.notes == []
+
+
+def _held(folder):
+    return {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+def test_restore_that_cant_fit_leaves_every_folder_alone(isolated_config, tmp_path, monkeypatch):
+    """The second folder is the one without room; the first isn't replaced either."""
+    live, plan = _restore_over_live(tmp_path)
+    plan.items[0].size_bytes = 5
+    emulators = tmp_path / "live" / "Emulators"
+    _write_bytes(emulators / "mame.exe", b"mine")
+    _write_bytes(tmp_path / "backup" / "Emulators" / "mame.exe", b"saved")
+    plan.items.append(backup.RestoreItem(
+        "emulators", str(tmp_path / "backup" / "Emulators"), str(emulators), 1000))
+    before = _held(tmp_path / "live")
+    monkeypatch.setattr(backup, "free_bytes", lambda _p: 10)
+
+    with pytest.raises(ValueError, match="Not enough room to restore emulators.*Nothing was changed"):
+        backup.apply_restore(plan, overwrite=True)
+
+    assert _held(tmp_path / "live") == before
+
+
+def test_restore_doesnt_count_on_room_a_hard_link_keeps(isolated_config, tmp_path, monkeypatch):
+    live, plan = _restore_over_live(tmp_path)
+    plan.items[0].size_bytes = 900
+    os.link(str(_write_bytes(tmp_path / "other" / "intro.mp4", b"x" * 1000)), str(live / "intro.mp4"))
+    monkeypatch.setattr(backup, "free_bytes", lambda _p: 10)
+    with pytest.raises(ValueError, match="Not enough room"):
+        backup.apply_restore(plan, overwrite=True)
+    assert (live / "mine.lwax").read_bytes() == b"not in the backup"
+
+    (tmp_path / "other" / "intro.mp4").unlink()
+    assert backup.apply_restore(plan, overwrite=True) == 1
+
+
+def test_restore_preview_says_when_the_backup_cant_fit(tmp_path, monkeypatch):
+    live, plan = _restore_over_live(tmp_path)
+    plan.items[0].size_bytes = 1000
+    monkeypatch.setattr(backup, "plan_restore", lambda *args, **kwargs: plan)
+    monkeypatch.setattr(backup, "free_bytes", lambda _p: 10)
+    result = CliRunner().invoke(cli, ["backup", "restore", "--backup", str(tmp_path), "--overwrite"])
+    assert result.exit_code == 0, result.output
+    assert "Not enough room to restore ledblinky" in result.output
 
 
 def test_restore_says_when_the_previous_folder_stays_behind(isolated_config, tmp_path, monkeypatch):

@@ -23,8 +23,10 @@ component names.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
+import stat
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -561,6 +563,73 @@ def _remove(path: Path) -> None:
         path.unlink(missing_ok=True)
 
 
+def _freed_by_deleting(path: Path) -> int:
+    """Bytes that deleting *path* gives back.
+
+    What a link in it points at stays, and so does a file that has another name
+    somewhere else (a hard link).
+    """
+    freed = 0
+    names_left: dict[tuple[int, int], int] = {}
+    pending = [str(path)]
+    while pending:
+        here = pending.pop()
+        try:
+            info = os.lstat(here)
+            if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                continue
+            if stat.S_ISDIR(info.st_mode):
+                pending.extend(os.path.join(here, name) for name in os.listdir(here))
+                continue
+        except OSError:
+            continue
+        if not stat.S_ISREG(info.st_mode):
+            continue
+        if info.st_nlink > 1:
+            file_id = (info.st_dev, info.st_ino)
+            names_left[file_id] = names_left.get(file_id, info.st_nlink) - 1
+            if names_left[file_id]:
+                continue
+        freed += info.st_size
+    return freed
+
+
+def _room_needed(item: RestoreItem) -> int:
+    # Files take a little more of a drive than their size.
+    return item.size_bytes + item.size_bytes // 100
+
+
+def restore_shortage(plan: RestorePlan) -> str:
+    """Why *plan* can't fit, even once the folders it replaces are deleted; "" when it can."""
+    drives: dict[int, list[RestoreItem]] = {}
+    for item in plan.items:
+        folder = Path(item.dest).parent
+        while not folder.exists() and folder != folder.parent:
+            folder = folder.parent
+        try:
+            drives.setdefault(os.stat(folder).st_dev, []).append(item)
+        except OSError:
+            continue  # a drive that isn't there: the restore itself says so
+    for items in drives.values():
+        free = free_bytes(Path(items[0].dest).parent)
+        # 0 also means the free space isn't known. Trying is safe then: the
+        # current folder is kept until the backup is in place.
+        if not free or sum(_room_needed(item) for item in items) <= free:
+            continue
+        for item in items:
+            freed = 0 if item.component == "settings" else _freed_by_deleting(Path(item.dest))
+            if free + freed < _room_needed(item):
+                return (
+                    f"Not enough room to restore {item.component}: it needs "
+                    f"{format_bytes(_room_needed(item))}, and there would be only "
+                    f"{format_bytes(free + freed)} for it"
+                    + (f", even after deleting {item.dest}" if freed else "")
+                    + ". Free some space on that drive, or restore fewer components."
+                )
+            free += freed - _room_needed(item)
+    return ""
+
+
 def apply_restore(
     plan: RestorePlan,
     *,
@@ -572,8 +641,10 @@ def apply_restore(
     By default refuses to clobber an existing destination that is non-empty;
     pass ``overwrite=True`` to replace it. The current folder is moved aside
     first and comes back if the restore fails; it is deleted once the backup is
-    in place (listed in ``plan.notes`` if that fails). Settings are merged
-    instead, preserving the running application's directory and live locks.
+    in place (listed in ``plan.notes`` if that fails). Only a drive without room
+    for both has it deleted before, and a backup that can't fit even then is
+    refused before anything is touched. Settings are merged instead, preserving
+    the running application's directory and live locks.
     """
     for item in plan.items:
         src, dest = Path(item.src), Path(item.dest)
@@ -581,6 +652,9 @@ def apply_restore(
             raise FileNotFoundError(f"Restore source no longer exists: {src}")
         if is_within(src, dest) or is_within(dest, src):
             raise ValueError(f"Restore source and destination overlap: {src} and {dest}")
+    shortage = restore_shortage(plan)
+    if shortage:
+        raise ValueError(f"{shortage} Nothing was changed.")
     restored = 0
     for item in plan.items:
         if progress_cb:
@@ -611,16 +685,18 @@ def apply_restore(
                 # that stops the restore before anything is lost.
                 aside = unique_path(dest.with_name(f"{dest.name}.before-restore"))
                 dest.rename(aside)
-                if free_bytes(dest.parent) < item.size_bytes:
-                    # No room for both: the space has to be freed first.
-                    _remove(aside)
-                    aside = None
             else:
                 # Empty directory — copytree refuses to write into an existing
                 # directory, so remove it and let copytree recreate it.
                 dest.rmdir()
 
         try:
+            if aside is not None:
+                free = free_bytes(dest.parent)
+                if free < _room_needed(item) <= free + _freed_by_deleting(aside):
+                    # No room for both: the space has to be freed first.
+                    _remove(aside)
+                    aside = None
             dest.parent.mkdir(parents=True, exist_ok=True)
             if src.is_dir():
                 copy_tree(src, dest,

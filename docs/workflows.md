@@ -174,8 +174,9 @@ snapshots before trusting them. `settings` contains credentials.
 Restore previews first; `--overwrite` replaces the current folders, including
 anything changed since the backup. Each one is kept until its copy is complete
 and put back if the copy fails. When the drive has no room for both, it is
-deleted first, so free some space or keep another copy. SpinDoctor's own
-settings are copied over the current ones instead.
+deleted first, so free some space or keep another copy. When the backup can't fit
+even then, the preview says so and `--apply` stops before it changes anything.
+SpinDoctor's own settings are copied over the current ones instead.
 `--use-current-paths` uses the paths configured on the destination PC.
 Keep the backup outside the source tree.
 
@@ -202,6 +203,11 @@ it and keeps its place there. Settings that point into a moved folder, such as
 the MAME program and the startup video, follow too; the plan lists each one. Do not remove originals
 until launch checks pass. Undoing a copy deletes it, so `migrate --undo` refuses
 once an original is gone or the copy holds files the original doesn't.
+
+A move to another drive copies each folder, checks the copy, and only then
+deletes the old one. If the copying fails, the old folder is untouched. Files that
+can't be deleted, usually because a program has them open, don't stop the move:
+it ends by naming them, and you can delete that old folder yourself.
 
 ![The Migration page, with its numbered steps](screenshots/14-migration.png)
 
@@ -415,7 +421,9 @@ Undoing a media import leaves files you changed or replaced since alone, and
 says so. A theme swap can be undone even when it was stopped halfway.
 An undo that can't put everything back lists what is left and ends with an
 error. After a migration, the settings then follow only the folders that did
-go back.
+go back; settings you changed since the migration keep their new values. A move
+that stopped halfway can be undone too, unless a file differs between the old and
+the new folder: then both are kept, and the error names one.
 
 Handled Ctrl+C can preserve partial progress; GUI termination, crashes and
 power loss may bypass cleanup. Atomic replacement protects individual files,

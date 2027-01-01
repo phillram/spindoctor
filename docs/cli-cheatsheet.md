@@ -180,5 +180,5 @@ spindoctor config system set "MAME (Vector)" --rom-path J:\Games\MAME
 spindoctor config game-override set "PC Games" Hades --steam-app-id 1145360
 ```
 
-Configuration changes save immediately. Do not publish `config show` output
-without checking it for credentials and private paths.
+Configuration changes save immediately. `config show` hides passwords and keys;
+check its output for user names and private paths before you publish it.

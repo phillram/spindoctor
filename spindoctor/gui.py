@@ -1538,6 +1538,9 @@ class _SpinDoctorGUI:
 
         # Setup-tab field vars; populated in _build_setup_tab().
         self._setup_vars: dict[str, "tk_mod.StringVar"] = {}
+        # The saved value each Setup field was last filled with; a field that
+        # differs from it was edited and not saved yet.
+        self._setup_loaded: dict[str, str] = {}
 
         # Global Apply / Verbose flags — shared across all tabs.
         # The actual BooleanVar objects are initialized inside _build_layout()
@@ -2183,9 +2186,19 @@ class _SpinDoctorGUI:
         writes — so doing them inline during __init__ is fine.
         """
         problems: list[str] = []
+        unreadable = ""
         try:
-            ok, errors = load_config().is_valid()
-            if not ok:
+            cfg = load_config()
+            ok, errors = cfg.is_valid()
+            unreadable = cfg.load_error
+            if unreadable:
+                problems.append("Your settings couldn't be read, so these are the defaults.")
+                self.messagebox.showerror(
+                    "Settings couldn't be read",
+                    f"{unreadable}\n\nUntil then SpinDoctor shows default settings "
+                    "and saves nothing. Setup has a button that opens the file.",
+                )
+            elif not ok:
                 problems.append(
                     f"Setup incomplete — {len(errors)} path(s) need "
                     "attention. Check the Setup tab."
@@ -2213,7 +2226,7 @@ class _SpinDoctorGUI:
         # on a true fresh install: once any config has been saved we
         # keep whatever tab was last active per `gui_last_active_page`.)
         try:
-            if not CONFIG_FILE.exists():
+            if unreadable or not CONFIG_FILE.exists():
                 setup_idx = self._tab_base_names.index("Setup")
                 self._select_tab(setup_idx)
         except Exception:  # noqa: BLE001 — best-effort focus only
@@ -2227,6 +2240,9 @@ class _SpinDoctorGUI:
             cfg = load_config()
         except Exception:  # noqa: BLE001
             cfg = None
+        if cfg is not None and cfg.load_error:
+            self.messagebox.showerror("Settings couldn't be read", cfg.load_error)
+            return
 
         win = self.tk.Toplevel(self.root)
         win.title(f"Welcome to {__app_name__}")
@@ -2339,13 +2355,9 @@ class _SpinDoctorGUI:
         def _save_paths(skip: bool = False) -> bool:
             try:
                 cfg2 = load_config()
-            except Exception:  # noqa: BLE001
-                from .config import Config
-                cfg2 = Config()
-            if not skip:
-                for key, var in state["path_vars"].items():
-                    setattr(cfg2, key, var.get().strip())
-            try:
+                if not skip:
+                    for key, var in state["path_vars"].items():
+                        setattr(cfg2, key, var.get().strip())
                 save_config(cfg2)
             except Exception as exc:  # noqa: BLE001
                 self.messagebox.showerror(
@@ -3225,9 +3237,10 @@ class _SpinDoctorGUI:
         selected page's widgets.
         """
         try:
-            self._ensure_page_built(
-                self._tab_base_names[int(self._nb.index("current"))]
-            )
+            page = self._tab_base_names[int(self._nb.index("current"))]
+            self._ensure_page_built(page)
+            if page == "Setup":
+                self._refresh_setup_form()
         except Exception:  # noqa: BLE001 - widget race during teardown
             pass
 
@@ -5183,6 +5196,7 @@ class _SpinDoctorGUI:
             existing = getattr(cfg, key, "") or ""
             var = self.tk.StringVar(value=existing)
             self._setup_vars[key] = var
+            self._setup_loaded[key] = existing
             var.trace_add("write", lambda *_a, k=key: self._setup_mark_dirty())
             self.ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", pady=2)
             entry = self.ttk.Entry(frame, textvariable=var, width=60)
@@ -5304,6 +5318,7 @@ class _SpinDoctorGUI:
             existing = getattr(cfg, key, "") or ""
             var = self.tk.StringVar(value=existing)
             self._setup_vars[key] = var
+            self._setup_loaded[key] = existing
             var.trace_add("write", lambda *_a, k=key: self._setup_mark_dirty())
             self.ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", pady=2)
             entry = self.ttk.Entry(
@@ -5489,11 +5504,9 @@ class _SpinDoctorGUI:
             btn.configure(text="Save configuration *")
 
     def _sync_setup_form(self, values: dict) -> None:
-        """Show values just saved elsewhere (the first-run wizard) on the Setup page.
+        """Show saved *values* on the Setup page.
 
-        Without this the page kept the old values, and its next Save
-        configuration wrote them back over what the wizard saved. The
-        unsaved-edits marker is cleared only if the page had no other
+        The unsaved-edits marker is cleared only if the page had no other
         unsaved edits.
         """
         setup_vars = getattr(self, "_setup_vars", None)
@@ -5502,10 +5515,31 @@ class _SpinDoctorGUI:
         was_dirty = bool(getattr(self, "_setup_dirty", False))
         for key, value in values.items():
             var = setup_vars.get(key)
-            if var is not None and var.get() != value:
+            if var is None:
+                continue
+            self._setup_loaded[key] = value
+            state = getattr(self, "_cred_hint_state", {}).get(key)
+            if state is not None:
+                # Before the field changes, so its hint doesn't call this an edit.
+                state["initial"], state["edited"] = value, False
+                self._cred_hint_vars[key].set(_format_secret_hint(value, key))
+            if var.get() != value:
                 var.set(value)
         if not was_dirty:
             self._setup_mark_clean()
+
+    def _setup_field_edited(self, key: str) -> bool:
+        return self._setup_vars[key].get() != self._setup_loaded[key]
+
+    def _refresh_setup_form(self) -> None:
+        """Show what a migration, the wizard, or a command saved since the form was filled in.
+
+        Fields with unsaved edits keep them.
+        """
+        cfg = load_config()
+        if not cfg.load_error:
+            self._sync_setup_form({key: getattr(cfg, key, "") or "" for key in self._setup_vars
+                                   if not self._setup_field_edited(key)})
 
     def _setup_mark_clean(self) -> None:
         """Clear the unsaved-edits indicator after a successful save."""
@@ -5543,7 +5577,7 @@ class _SpinDoctorGUI:
         The hint shows last-4-chars of the saved value at build time;
         the first user keystroke flips it to "(edited — not yet saved)"
         so the user knows the saved value is no longer what they're
-        about to test. ``_save_setup`` re-seeds the hint from disk.
+        about to test. ``_sync_setup_form`` resets the hint.
         """
         # One-shot flag — subsequent edits don't re-render the hint.
         state = {"edited": False, "initial": initial}
@@ -5564,7 +5598,7 @@ class _SpinDoctorGUI:
                 pass
 
         var.trace_add("write", _on_change)
-        # Stash the state so ``_save_setup`` / ``_clear_cred_field`` can
+        # Stash the state so ``_sync_setup_form`` / ``_clear_cred_field`` can
         # reset it after a save / clear.
         if not hasattr(self, "_cred_hint_state"):
             self._cred_hint_state: dict = {}
@@ -5590,33 +5624,6 @@ class _SpinDoctorGUI:
         state = getattr(self, "_cred_hint_state", {}).get(key)
         if state is not None:
             state["edited"] = True
-
-    def _reseed_cred_hints_after_save(self, cfg=None) -> None:
-        """Refresh the last-4 hints from the just-saved config.
-
-        After ``_save_setup`` writes to disk, the hint labels should
-        flip from "(edited — not yet saved)" back to "…abcd" / "(empty)"
-        so the user gets immediate visual confirmation that the saved
-        state now matches what's on disk.
-        """
-        if cfg is None:
-            try:
-                cfg = load_config()
-            except Exception:  # noqa: BLE001
-                return
-        for key, _label, _is_password in _CRED_FIELDS:
-            hint_var = self._cred_hint_vars.get(key)
-            if hint_var is None:
-                continue
-            saved = getattr(cfg, key, "") or ""
-            try:
-                hint_var.set(_format_secret_hint(saved, key))
-            except Exception:  # noqa: BLE001
-                continue
-            state = getattr(self, "_cred_hint_state", {}).get(key)
-            if state is not None:
-                state["edited"] = False
-                state["initial"] = saved
 
     def _test_credentials(self) -> None:
         """Ping ScreenScraper and TheGamesDB to verify the entered creds.
@@ -5750,17 +5757,19 @@ class _SpinDoctorGUI:
 
     def _save_setup(self) -> None:
         cfg = load_config()
-        for key, _label, _hint, _allow_blank in _SETUP_FIELDS:
-            setattr(cfg, key, self._setup_vars[key].get().strip())
-        for key, _label, _is_password in _CRED_FIELDS:
-            setattr(cfg, key, self._setup_vars[key].get().strip())
-        save_config(cfg)
+        # Only the edited fields: a migration or a command may have changed the
+        # others since the form was filled in.
+        for key, var in self._setup_vars.items():
+            if self._setup_field_edited(key):
+                setattr(cfg, key, var.get().strip())
+        try:
+            save_config(cfg)
+        except OSError as exc:
+            self.messagebox.showerror("Could not save config", str(exc))
+            return
         self._sidecar_target_generation = getattr(self, "_sidecar_target_generation", 0) + 1
+        self._sync_setup_form({key: getattr(cfg, key, "") or "" for key in self._setup_vars})
         self._setup_mark_clean()
-        # Re-seed last-4 hints from the just-saved values so the
-        # masked fields show the new ``…abcd`` (or ``(empty)``)
-        # immediately instead of staying on "(edited — not yet saved)".
-        self._reseed_cred_hints_after_save(cfg)
         ok, errors = cfg.is_valid()
         record = _RunRecord(
             started_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -10849,7 +10858,11 @@ class _SpinDoctorGUI:
             for name in names:
                 if cfg.remove_ignore(name, target):
                     removed += 1
-            save_config(cfg)
+            try:
+                save_config(cfg)
+            except OSError as exc:
+                self._report_action_error(f"ignore remove {target}", "Could not save config", str(exc))
+                return
             output_text = (
                 f"\n[ignore viewer] removed {removed}/{len(names)} entr"
                 f"{'y' if len(names) == 1 else 'ies'} from '{target}'.\n"
@@ -16380,7 +16393,8 @@ class _SpinDoctorGUI:
             is_dry_run = None
         else:
             is_dry_run = True
-        argv_str = _format_argv(argv)
+        shown_args = _hide_secrets(args)
+        argv_str = _format_argv(argv[:len(argv) - len(shown_args)] + shown_args)
         record = _RunRecord(
             started_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             argv_str=argv_str,
@@ -16390,7 +16404,7 @@ class _SpinDoctorGUI:
         # so auto-saved log files get a meaningful name (e.g. "recent_rebuild"
         # rather than "--apply" or "--verbose").
         _bin_tag = binary[len("spindoctor-"):] if binary.startswith("spindoctor-") else ""
-        _positional = [a for a in args if not a.startswith("-")]
+        _positional = [a for a in shown_args if not a.startswith("-")]
         _slug_parts = ([_bin_tag] if _bin_tag else []) + _positional
         record.command_slug = "_".join(_slug_parts) if _slug_parts else "run"
         # _run_history is a bounded deque(maxlen=200) — append is O(1)
@@ -16410,7 +16424,7 @@ class _SpinDoctorGUI:
         self._run_label = f"{binary} {args[0] if args else ''}".strip()
         self._set_status(
             f"{'[DRY RUN] ' if is_dry_run else ''}Running: "
-            f"{binary} {' '.join(args)}"
+            f"{binary} {' '.join(shown_args)}"
         )
         self._stop_btn.configure(state="normal")
         self._set_busy(True)
@@ -17463,6 +17477,29 @@ def _default_run_log_filename(record: "_RunRecord") -> str:
         + "_" + safe_action
         + ".txt"
     )
+
+
+# The passwords and keys `config set` takes, and the options of
+# `config verify-credentials` for them.
+_SECRET_SETTINGS = tuple(key for key, _label, is_password in _CRED_FIELDS if is_password)
+_SECRET_OPTIONS = ("--ss-pass", "--ss-devpassword", "--tgdb-key")
+
+
+def _hide_secrets(args: Sequence[str]) -> list[str]:
+    """*args* as they may be shown and logged: passwords and keys become ``***``."""
+    shown: list[str] = []
+    hide_next = hide_rest = False
+    for i, arg in enumerate(args):
+        option, equals, _value = arg.partition("=")
+        if hide_next or hide_rest:
+            shown.append("***")
+        elif equals and option in _SECRET_OPTIONS:
+            shown.append(f"{option}=***")
+        else:
+            shown.append(arg)
+        hide_next = not hide_next and arg in _SECRET_OPTIONS
+        hide_rest = hide_rest or (arg in _SECRET_SETTINGS and "set" in args[:i])
+    return shown
 
 
 def _format_argv(argv: Sequence[str]) -> str:

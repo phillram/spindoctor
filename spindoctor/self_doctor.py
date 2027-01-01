@@ -28,7 +28,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Optional
 
-from .config import CONFIG_DIR
+from .config import CONFIG_DIR, config_problem
 from ._utils import ATOMIC_TMP_PREFIX, dir_size as _walk_size, format_bytes
 
 
@@ -114,40 +114,25 @@ def check_config_dir_exists(report: SelfDoctorReport) -> None:
 
 def check_config_corruption(report: SelfDoctorReport) -> None:
     """The two JSON files SpinDoctor writes at runtime — config.json and
-    favorites.json — must parse as objects. If either is broken on disk,
-    the next save will lose data even though config.py has a rescue-copy
-    safety net."""
+    favorites.json — must parse as objects. SpinDoctor won't save settings over
+    a broken config.json, so nothing in it changes until it is fixed."""
     for name in ("config.json", "favorites.json"):
         p = CONFIG_DIR / name
         if not p.exists():
             continue  # Optional file; not having it is fine.
         try:
-            data = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as e:
-            report.add(SelfCheck(
-                name=f"json_{name}",
-                status=Status.FAIL,
-                detail=(
-                    f"{name} failed to parse: {e}. SpinDoctor will rescue "
-                    f"it on next read, but unsaved hand edits will be lost. "
-                    f"Restore from a backup or fix the file by hand."
-                ),
-            ))
-            continue
-        if not isinstance(data, dict):
-            report.add(SelfCheck(
-                name=f"json_{name}",
-                status=Status.FAIL,
-                detail=(
-                    f"{name} parsed but is not a JSON object (got "
-                    f"{type(data).__name__}). SpinDoctor expects a dict."
-                ),
-            ))
-            continue
+            if name == "config.json":
+                problem = config_problem()
+            else:
+                data = json.loads(p.read_text(encoding="utf-8"))
+                problem = "" if isinstance(data, dict) else f"not a JSON object (got {type(data).__name__})"
+        except (OSError, ValueError) as e:
+            problem = str(e)
         report.add(SelfCheck(
             name=f"json_{name}",
-            status=Status.OK,
-            detail=f"{name} parses cleanly.",
+            status=Status.FAIL if problem else Status.OK,
+            detail=(f"{name} failed to parse: {problem}. Restore {p} from a backup or fix it by hand."
+                    if problem else f"{name} parses cleanly."),
         ))
 
 

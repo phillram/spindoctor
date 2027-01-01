@@ -6,6 +6,7 @@ remove the partial output before re-raising.
 """
 from __future__ import annotations
 
+import os
 import shutil
 import json
 from pathlib import Path
@@ -270,21 +271,21 @@ def test_migrate_keyboard_interrupt_writes_partial_manifest(
         ],
     )
 
-    real_move = shutil.move
+    real_rename = os.rename
     moved = {"n": 0}
 
-    def flaky(src, dst, *a, **kw):
+    def flaky(src, dst):
         moved["n"] += 1
         if moved["n"] == 1:
-            return real_move(src, dst, *a, **kw)
+            return real_rename(src, dst)
         raise KeyboardInterrupt()
 
-    monkeypatch.setattr(shutil, "move", flaky)
+    monkeypatch.setattr(os, "rename", flaky)
     try:
         with pytest.raises(KeyboardInterrupt):
             apply_migration(plan, keep_source=False, update_config=False)
     finally:
-        monkeypatch.setattr(shutil, "move", real_move)
+        monkeypatch.setattr(os, "rename", real_rename)
 
     # Manifest must record the one move that DID complete so undo works.
     manifests = list(manifests_dir.glob("*.json"))

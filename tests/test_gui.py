@@ -6283,3 +6283,110 @@ def test_cute_press_before_themes_load_loads_them_first(monkeypatch):
         assert calls == [["ledblinky", "lwax", "cute", "--theme", "cute_koi_pond"]]
     finally:
         app.root.destroy()
+
+
+def _setup_gui(monkeypatch, config_home, **settings):
+    """The Setup form filled in from saved *settings*, without its widgets."""
+    from spindoctor import config
+
+    monkeypatch.setattr(gui, "CONFIG_FILE", config.CONFIG_FILE)
+    config.save_config(config.Config(**settings))
+    app = _process_gui(monkeypatch)
+    saved = config.load_config()
+    fields = [f[0] for f in gui._SETUP_FIELDS] + [f[0] for f in gui._CRED_FIELDS]
+    app._setup_loaded = {key: getattr(saved, key) for key in fields}
+    app._setup_vars = {key: _Value(value) for key, value in app._setup_loaded.items()}
+    app._setup_dirty = False
+    app._cred_hint_vars = {f[0]: _Value() for f in gui._CRED_FIELDS}
+    app._flash_status = Mock()
+    app._refresh_systems = Mock()
+    return app
+
+
+def test_setup_save_keeps_paths_a_migration_changed(monkeypatch, config_home):
+    from spindoctor.config import load_config, save_config
+
+    app = _setup_gui(monkeypatch, config_home, roms_dir="C:/Games", mame_executable="C:/mame.exe")
+    migrated = load_config()
+    migrated.roms_dir = "E:/Games"
+    save_config(migrated)
+    app._setup_vars["mame_executable"].set("D:/mame.exe")
+
+    app._save_setup()
+
+    saved = load_config()
+    assert (saved.roms_dir, saved.mame_executable) == ("E:/Games", "D:/mame.exe")
+    assert app._setup_vars["roms_dir"].get() == "E:/Games"
+
+
+def test_opening_setup_shows_what_was_saved_elsewhere(monkeypatch, config_home):
+    from spindoctor.config import load_config, save_config
+
+    app = _setup_gui(monkeypatch, config_home, roms_dir="C:/Games", mame_executable="C:/mame.exe")
+    migrated = load_config()
+    migrated.roms_dir, migrated.mame_executable = "E:/Games", "E:/mame.exe"
+    save_config(migrated)
+    app._setup_vars["mame_executable"].set("D:/mame.exe")  # typed, not saved
+    app._tab_base_names = ["Setup"]
+    app._nb = SimpleNamespace(index=lambda _which: 0)
+    app._ensure_page_built = Mock()
+
+    app._on_tab_changed()
+
+    assert app._setup_vars["roms_dir"].get() == "E:/Games"
+    assert app._setup_vars["mame_executable"].get() == "D:/mame.exe"
+
+
+def test_gui_never_saves_over_a_config_it_cant_read(monkeypatch, config_home):
+    """Closing the window saves its size, and every save writes all settings."""
+    from spindoctor import config
+
+    app = _setup_gui(monkeypatch, config_home, roms_dir="C:/Games")
+    broken = '{"roms_dir": "C:/Games",}'
+    config.CONFIG_FILE.write_text(broken, encoding="utf-8")
+
+    app._setup_vars["mame_executable"].set("D:/mame.exe")
+    app._save_setup()
+    assert config.CONFIG_FILE.read_text(encoding="utf-8") == broken
+    assert app.messagebox.showerror.call_args.args[0] == "Could not save config"
+    assert app._setup_vars["mame_executable"].get() == "D:/mame.exe"
+
+    app.root = Mock()
+    app.root.geometry.return_value = "800x600+10+10"
+    app._on_close()
+    app.root.destroy.assert_called_once()
+    assert config.CONFIG_FILE.read_text(encoding="utf-8") == broken
+
+
+def test_gui_says_at_start_that_the_settings_cant_be_read(monkeypatch, config_home):
+    from spindoctor import config
+
+    app = _setup_gui(monkeypatch, config_home)
+    config.CONFIG_FILE.write_text('{"roms_dir": "C:/Games",}', encoding="utf-8")
+    app._tab_base_names = ["Diagnostics", "Setup"]
+    app._nb = SimpleNamespace(select=Mock())
+    app._startup_health_checks()
+    assert "line 1, column" in app.messagebox.showerror.call_args.args[1]
+    app._nb.select.assert_called_once_with(1)
+
+
+@pytest.mark.parametrize("args", [
+    ["config", "verify-credentials", "--ss-user", "me", "--ss-pass", "hunter2", "--ss-devpassword", "hunter2",
+     "--tgdb-key=hunter2"],
+    ["config", "set", "thegamesdb_key", "hunter2"],
+    ["config", "set", "screenscraper_pass", "--", "-hunter2"],
+])
+def test_passwords_and_keys_stay_out_of_everything_a_run_shows(monkeypatch, tmp_path, args):
+    started = []
+    app = _process_gui(monkeypatch)
+    monkeypatch.setattr(gui.subprocess, "Popen", lambda argv, **_k: started.append(argv) or _FakeProc())
+
+    assert app._run_cli("spindoctor", args)
+
+    assert started[0][-len(args):] == args  # the command itself gets the real ones
+    record = app._run_history[-1]
+    shown = [record.argv_str, record.joined_output(), record.command_slug,
+             gui._default_run_log_filename(record), repr(app._append_output.call_args_list),
+             repr(app._set_status.call_args_list)]
+    assert "hunter2" not in "".join(shown)
+    assert "***" in record.argv_str

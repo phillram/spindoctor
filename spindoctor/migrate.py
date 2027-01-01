@@ -24,15 +24,18 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
+import sys
+from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Optional
 
 from ._utils import format_bytes, free_bytes  # noqa: F401 — re-export
-from .config import CONFIG_DIR, Config, load_config, save_config
+from .config import CONFIG_DIR, Config, load_config, refuse_unreadable_config, save_config
 from ._utils import copy_tree, dir_size as _dir_size
-from ._utils import hash_stream, is_within, move_no_replace, numbered_path_key, unique_path
+from ._utils import hash_stream, is_within, numbered_path_key, unique_path
 from ._undo import begin_step, checkpoint, complete_step, finish_undo, undo_entries
 
 
@@ -110,6 +113,8 @@ class MigrationPlan:
     # Reasons the whole migration is refused; a refused plan has no moves.
     refused: list[str] = field(default_factory=list)
     config_updates: dict[str, str] = field(default_factory=dict)
+    # What applying the plan moved but couldn't delete from its old place.
+    leftovers: list[str] = field(default_factory=list)
 
     @property
     def empty(self) -> bool:
@@ -416,6 +421,104 @@ def _verify_tree(src: Path, dest: Path) -> list[str]:
     return errors
 
 
+def _files_in(place: Path) -> list[Path]:
+    """The files and links in *place*, or *place* itself when it is one."""
+    if not place.is_dir():
+        return [place] if os.path.lexists(place) else []
+
+    def unreadable(exc: OSError) -> None:
+        raise exc
+
+    return [Path(folder) / name for folder, dirs, names in os.walk(place, onerror=unreadable)
+            for name in names + [d for d in dirs if os.path.islink(os.path.join(folder, d))]]
+
+
+def _put_in_place(src: Path, dest: Path) -> bool:
+    """Bring everything at *src* to *dest*; True when it was copied, so *src* is still to be deleted.
+
+    It is renamed where that works, else copied and checked. *dest* may already
+    hold files an earlier move couldn't delete. A copy that fails is taken away
+    again, which leaves *src* as it was.
+    """
+    if dest.is_dir() and not dest.is_symlink() and not any(dest.iterdir()):
+        with suppress(OSError):
+            dest.rmdir()
+    if not os.path.lexists(dest):
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.rename(str(src), str(dest))
+            return False
+        except OSError:
+            # Another drive, or a file in it is open.
+            if src.is_symlink():
+                shutil.move(str(src), str(dest))  # makes the same link there
+                return False
+
+    already = set(_files_in(dest))
+
+    def there_already(folder: str, names: list[str]) -> list[str]:
+        other = dest / Path(folder).relative_to(src)
+        return [name for name in names if other / name in already]
+
+    try:
+        if src.is_dir():
+            try:
+                copy_tree(src, dest, dirs_exist_ok=True, symlinks=True, ignore=there_already)
+            except shutil.Error as exc:
+                failed = exc.args[0]
+                raise OSError(f"{len(failed)} file(s) couldn't be copied, such as {failed[0][0]}: "
+                              f"{failed[0][2]}") from exc
+        else:
+            shutil.copy2(str(src), str(dest))
+        differ = _without_a_match(src, dest)
+        if differ:
+            raise OSError(f"{len(differ)} file(s) changed while they were copied, such as {differ[0]}")
+    except BaseException:
+        with suppress(OSError):
+            for path in _files_in(dest):
+                if path not in already:
+                    path.unlink()
+            if not already:
+                shutil.rmtree(str(dest))
+        raise
+    return True
+
+
+def _delete_moved(place: Path, now_at: Path) -> Optional[str]:
+    """Delete *place*, whose files are all at *now_at* too.
+
+    Goes on past what can't be deleted, and returns a note about that.
+    """
+    def try_writable(func, path, _exc) -> None:
+        # Windows won't delete a read-only file, as copies off a disc often are.
+        if os.name == "nt" and func in (os.unlink, os.rmdir):
+            with suppress(OSError):
+                os.chmod(path, stat.S_IWRITE)
+                func(path)
+
+    if place.is_dir() and not place.is_symlink():
+        shutil.rmtree(str(place), **{"onexc" if sys.version_info >= (3, 12) else "onerror": try_writable})
+    else:
+        with suppress(OSError):
+            place.unlink()
+    if not os.path.lexists(place):
+        return None
+    left = _files_in(place)
+    what = f"{len(left)} file(s) in {place}, such as {left[0]}," if left else f"The empty folder {place}"
+    return (f"{what} couldn't be deleted. Everything in it is in {now_at} too, so close "
+            f"whatever has it open and delete {place} yourself.")
+
+
+def _point_settings_at(plan: MigrationPlan, dest: Path) -> None:
+    """Save the plan's new paths that lie in *dest*, which is in place now."""
+    updates = {key: path for key, path in plan.config_updates.items() if is_within(Path(path), dest)}
+    if updates:
+        cfg = load_config()
+        for key, path in updates.items():
+            setattr(cfg, key, path)
+        save_config(cfg)
+
+
 def apply_migration(
     plan: MigrationPlan,
     *,
@@ -425,6 +528,10 @@ def apply_migration(
     progress_cb=None,
 ) -> Path:
     """Execute *plan* and write a manifest. Returns the manifest path.
+
+    Each folder is in place, and the settings name its new path, before the old
+    one is deleted. Files that can't be deleted are listed in ``plan.leftovers``
+    and stop nothing.
 
     ``keep_source`` performs a copy (rather than move) and leaves the original
     in place. ``verify`` SHA1-checks every file post-copy (only meaningful with
@@ -437,14 +544,14 @@ def apply_migration(
         return _write_manifest(plan, applied=[], config_before={},
                                keep_source=keep_source)
 
+    if update_config and not keep_source:
+        refuse_unreadable_config()
     # Snapshot config so undo can restore exact prior values.
     cfg_before = load_config().to_dict()
 
     manifest_path = _write_manifest(plan, [], cfg_before, keep_source)
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
-    applied: list[MigrateMove] = []
-    current_dest: Optional[Path] = None
-    current_src: Optional[Path] = None
+    current_copy: Optional[Path] = None
     try:
         for move in plan.moves:
             if progress_cb:
@@ -461,11 +568,11 @@ def apply_migration(
                     raise FileExistsError(f"Destination already exists: {dest}")
             dest.parent.mkdir(parents=True, exist_ok=True)
 
-            current_dest = dest
-            current_src = src
             entry = asdict(move)
             begin_step(manifest_path, data, "moves", entry)
+            copied = False
             if keep_source:
+                current_copy = dest
                 if src.is_dir():
                     copy_tree(src, dest)
                 else:
@@ -477,78 +584,34 @@ def apply_migration(
                             f"Verification failed for {move.component}: "
                             f"{len(errors)} file(s) differ. First: {errors[0]}"
                         )
+                current_copy = None
             else:
-                shutil.move(str(src), str(dest))
-            current_dest = None
-            current_src = None
+                copied = _put_in_place(src, dest)
 
-            applied.append(move)
             complete_step(manifest_path, data, entry)
+            if update_config and not keep_source:
+                _point_settings_at(plan, dest)
+            if copied:
+                leftover = _delete_moved(src, dest)
+                if leftover:
+                    plan.leftovers.append(leftover)
             if progress_cb:
                 progress_cb(move, "done")
     except BaseException:
-        # Any failure mid-move — Ctrl+C, OSError (disk full, permissions),
-        # or a verify RuntimeError — can leave a half-copied dest and, in
-        # move-mode, destroys source folders as it goes. Persist a partial
-        # manifest + config updates for whatever DID complete so `migrate
-        # --undo` can still reverse it; without this the finished moves are
-        # irreversible. (Previously only KeyboardInterrupt was rescued, so an
-        # OSError lost the undo manifest entirely — cf. backup.apply_backup,
-        # which already caught BaseException.)
-        #
-        # Best-effort cleanup of the in-flight dest only — never touch already-
-        # applied moves (the user may want to keep them) and never touch the
-        # src tree (a moved-and-half-deleted source is the one thing worth NOT
-        # making worse). Re-raise after cleanup.
-        if current_dest is not None and keep_source:
+        # Any failure — Ctrl+C, OSError (disk full, permissions), or a verify
+        # RuntimeError. The moves that completed are in the manifest and the
+        # settings already, so `migrate --undo` can reverse them, and a move cut
+        # off has cleaned up after itself. Only the copy being made is left to
+        # clear: never touch finished moves or the source.
+        if current_copy is not None:
             try:
-                if current_dest.is_dir():
-                    shutil.rmtree(str(current_dest), ignore_errors=True)
-                elif current_dest.exists():
-                    current_dest.unlink()
+                if current_copy.is_dir():
+                    shutil.rmtree(str(current_copy), ignore_errors=True)
+                elif current_copy.exists():
+                    current_copy.unlink()
             except OSError:
                 pass
-        # For non-keep-source moves we deliberately leave whatever
-        # partial state shutil.move left behind — recovering it here
-        # is more likely to lose data than help. `_ = current_src`
-        # silences the unused-name complaint without forcing a refactor.
-        _ = current_src
-        # Persist a partial manifest for the moves that DID complete
-        # so `migrate --undo` can still reverse them. In move-mode the
-        # source folders have been destroyed; without a manifest the
-        # only path back is rebuilding by hand. Update config for any
-        # completed moves too, otherwise the config still points at the
-        # (now-empty) old locations.
-        if applied:
-            try:
-                if (
-                    update_config
-                    and not keep_source
-                    and plan.config_updates
-                ):
-                    applied_dests = [Path(m.dest) for m in applied]
-                    cfg = load_config()
-                    for key, new_path in plan.config_updates.items():
-                        if any(is_within(Path(new_path), dest) for dest in applied_dests):
-                            setattr(cfg, key, new_path)
-                    save_config(cfg)
-            except OSError as exc:
-                import sys
-                print(
-                    f"WARNING: migration interrupted and config could not be updated "
-                    f"({exc}). Config paths may still point at old locations — "
-                    "run: spindoctor config show  to verify.",
-                    file=sys.stderr,
-                )
-            # The in-flight move and completed moves were recorded before
-            # mutation. Do not replace that journal with only completed work.
         raise
-
-    if update_config and not keep_source and plan.config_updates:
-        cfg = load_config()
-        for key, new_path in plan.config_updates.items():
-            setattr(cfg, key, new_path)
-        save_config(cfg)
 
     return manifest_path
 
@@ -559,14 +622,13 @@ def apply_migration(
 def undo_migration(manifest_path: Path) -> dict:
     """Reverse the migration described by *manifest_path*.
 
-    For move-mode migrations: moves each dest back to src and restores the
-    pre-migration config snapshot. For keep-source migrations: deletes each
-    destination tree, but only while the source still holds everything in it
-    (the originals may have been deleted by hand since, or the copy used).
-
-    When something can't be put back, only the paths of the folders that did go
-    back are restored: the rest still points at files that are where the
-    migration put them.
+    For move-mode migrations: moves each dest back to src, and points the
+    settings that name something in it at the old place again. Other settings
+    keep their present values. A move that was cut off, or that left files
+    behind, can be reversed too, as long as no file differs between the two
+    places. For keep-source migrations: deletes each destination tree, but only
+    while the source still holds everything in it (the originals may have been
+    deleted by hand since, or the copy used).
     """
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
     keep_source = bool(data.get("keep_source", False))
@@ -576,13 +638,17 @@ def undo_migration(manifest_path: Path) -> dict:
         "moves_reverted": 0,
         "destinations_removed": 0,
         "errors": [],
+        "leftovers": [],
         "config_restored": False,
     }
     completed = set()
-    moves = [MigrateMove(**m) for m in undo_entries(data, "moves", completed, summary["errors"])]
+    unfinished = set(data.get("pending", []))
+    if not keep_source:
+        refuse_unreadable_config()
+    moves = [MigrateMove(**m) for m in undo_entries(data, "moves", completed, summary["errors"],
+                                                    compares=not keep_source)]
 
     if keep_source:
-        unfinished = set(data.get("pending", []))
         for move in reversed(moves):
             src = Path(move.src)
             dest = Path(move.dest)
@@ -602,33 +668,35 @@ def undo_migration(manifest_path: Path) -> dict:
             except OSError as e:
                 summary["errors"].append(f"Could not remove {dest}: {e}")
     else:
+        reverted: list[tuple[Path, Path]] = []
+        to_delete: list[tuple[Path, Path]] = []
         for move in reversed(moves):
             src = Path(move.src)
             dest = Path(move.dest)
             try:
                 if dest.exists():
-                    move_no_replace(dest, src)
-                    summary["moves_reverted"] += 1
-                    completed.add(move.dest)
-                else:
+                    if _put_back(src, dest, partial=move.dest in unfinished):
+                        to_delete.append((dest, src))
+                elif not src.exists():
                     summary["errors"].append(f"Missing during undo: {dest}")
+                    continue
+                # else it is back already, from an undo that was cut off
+                summary["moves_reverted"] += 1
+                completed.add(move.dest)
+                reverted.append((src, dest))
             except OSError as e:
                 summary["errors"].append(f"Could not undo move {dest} → {src}: {e}")
 
-        # Restore config snapshot if we have one.
-        if cfg_before and not summary["errors"]:
-            try:
-                save_config(Config.from_dict(cfg_before))
-                summary["config_restored"] = True
-            except (OSError, TypeError, ValueError) as e:
-                summary["errors"].append(f"Could not restore config: {e}")
-        elif cfg_before and completed:
-            try:
-                summary["config_restored"] = _restore_reverted_paths(
-                    cfg_before, [Path(dest) for dest in completed],
-                )
-            except OSError as e:
-                summary["errors"].append(f"Could not restore config: {e}")
+        try:
+            summary["config_restored"] = _restore_reverted_paths(cfg_before, reverted)
+        except OSError as e:
+            summary["errors"].append(f"Could not restore config: {e}")
+            completed.clear()  # so the next undo does this part again
+            to_delete.clear()
+        for dest, src in to_delete:
+            leftover = _delete_moved(dest, src)
+            if leftover:
+                summary["leftovers"].append(leftover)
 
     finish_undo(manifest_path, data, "moves", completed, summary["errors"])
 
@@ -641,19 +709,64 @@ _FOLDER_VIEW_FILES = {"thumbs.db", "desktop.ini", ".ds_store"}
 _COPY_DATE_SLACK = 2.0
 
 
-def _same_as_original(original: Path, copy: Path) -> bool:
+def _same_as_original(original: Path, copy: Path, trust_dates: bool = True) -> bool:
     """Whether *copy* is still what was copied from *original*.
 
-    A copy keeps the size and date, so only files whose dates differ are read.
+    A copy keeps the size and date, so only files whose dates differ are read
+    (every one without *trust_dates*, for files that may not be copies at all).
     """
     try:
+        if original.is_symlink() and copy.is_symlink():
+            return os.readlink(str(original)) == os.readlink(str(copy))
         before, after = original.stat(), copy.stat()
-        if before.st_size != after.st_size:
-            return False
-        return (abs(before.st_mtime - after.st_mtime) <= _COPY_DATE_SLACK
+        if before.st_size != after.st_size or os.path.samestat(before, after):
+            return False  # samestat: one file seen through a link, so there is no copy
+        return ((trust_dates and abs(before.st_mtime - after.st_mtime) <= _COPY_DATE_SLACK)
                 or _sha1(original) == _sha1(copy))
     except OSError:
         return False
+
+
+def _has_an_original(original: Path, copy: Path) -> bool:
+    if original.is_symlink():
+        return True
+    return original.is_file() and not original.samefile(copy)
+
+
+def _same_content(original: Path, copy: Path) -> bool:
+    return _same_as_original(original, copy, trust_dates=False)
+
+
+def _same_or_cut_off(original: Path, copy: Path) -> bool:
+    """Whether *copy* holds nothing but *original*, or the start of it when the copying was stopped.
+
+    Windows can give a copy its full size first, which leaves zeros at its end.
+    """
+    if _same_as_original(original, copy):
+        return True
+    try:
+        if original.samefile(copy):
+            return False
+        with original.open("rb") as whole, copy.open("rb") as part:
+            while True:
+                piece = part.read(1 << 20)
+                if not piece:
+                    return True
+                expected = whole.read(len(piece))
+                if piece != expected:
+                    rest = piece[len(os.path.commonprefix([piece, expected])):]
+                    while rest and not rest.strip(b"\0"):
+                        rest = part.read(1 << 20)
+                    return not rest
+    except OSError:
+        return False
+
+
+def _without_a_match(tree: Path, other: Path, matches=_same_as_original) -> list[Path]:
+    """The files in *tree* that have no match in the same place in *other*."""
+    return [path for path in _files_in(tree)
+            if path.name.lower() not in _FOLDER_VIEW_FILES
+            and not matches(other / path.relative_to(tree), path)]
 
 
 def _why_keep_copy(src: Path, dest: Path, *, partial: bool) -> Optional[str]:
@@ -664,44 +777,65 @@ def _why_keep_copy(src: Path, dest: Path, *, partial: bool) -> Optional[str]:
     """
     if not src.exists():
         return f"the original, {src}, is gone, so this may be the only copy."
-
-    def unreadable(exc: OSError) -> None:
-        raise exc
-
-    if dest.is_dir():
-        copies = [Path(folder) / name for folder, _dirs, names in os.walk(dest, onerror=unreadable)
-                  for name in names if name.lower() not in _FOLDER_VIEW_FILES]
-        pairs = [(src / copy.relative_to(dest), copy) for copy in copies]
-    else:
-        pairs = [(src, dest)]
-    only_here = [copy for original, copy in pairs
-                 if not (original.is_file() if partial else _same_as_original(original, copy))]
+    only_here = _without_a_match(dest, src, _has_an_original if partial else _same_as_original)
     if not only_here:
         return None
     return (f"{len(only_here)} file(s) in it are missing from {src} or differ there, "
             f"such as {only_here[0]}. Delete the copy by hand if you don't need them.")
 
 
-def _restore_reverted_paths(cfg_before: dict, reverted: list[Path]) -> bool:
-    """Put back the folder and program settings that point into *reverted* destinations.
+def _put_back(src: Path, dest: Path, *, partial: bool) -> bool:
+    """Return the files a migration moved from *src* to *dest*; True when *dest* is still to be deleted.
 
-    Those folders are at their old paths again, so a setting still naming the
-    destination would leave SpinDoctor without them. Returns whether any changed.
+    Either place may hold only part of them, when the move was cut off
+    (*partial*) or some couldn't be deleted. What both hold has to be the same.
     """
-    cfg = load_config()
-    changed = False
-    for key, before in cfg_before.items():
-        current = getattr(cfg, key, None)
-        if (
-            isinstance(current, str) and isinstance(before, str)
-            and before and current != before and Path(current).is_absolute()
-            and any(is_within(Path(current), dest) for dest in reverted)
-        ):
-            setattr(cfg, key, before)
-            changed = True
-    if changed:
-        save_config(cfg)
-    return changed
+    if src.exists() and src.samefile(dest):
+        raise FileExistsError(f"{src} is a link to {dest}. Delete the link, then undo again.")
+    if os.path.lexists(src):
+        only_at_dest = _without_a_match(dest, src, _same_or_cut_off if partial else _same_content)
+        if not only_at_dest:
+            return True
+        only_at_src = _without_a_match(src, dest, _same_content)
+        if only_at_src:
+            raise FileExistsError(
+                ("Interrupted operation requires investigation: " if partial else "")
+                + f"{src} and {dest} each hold a file the other doesn't, or a different one, such as "
+                f"{only_at_src[0]} and {only_at_dest[0]}. Sort those out by hand, then undo again.")
+    return _put_in_place(dest, src)
+
+
+def _restore_reverted_paths(cfg_before: dict, reverted: list[tuple[Path, Path]]) -> bool:
+    """Point the settings that name something in a *reverted* folder at its old place.
+
+    *reverted* holds (old place, migrated place) pairs. A setting changed since
+    the migration follows its folder as well, and one that names another place is
+    left alone. Returns whether any changed.
+    """
+    def follow(value, before):
+        if isinstance(value, dict):
+            earlier = before if isinstance(before, dict) else {}
+            return {key: follow(item, earlier.get(key)) for key, item in value.items()}
+        if isinstance(value, list):
+            return [follow(item, None) for item in value]
+        if not isinstance(value, str) or value == before:
+            return value
+        named = Path(value)
+        for src, dest in reverted:
+            # A relative path counts only when it is spelled like dest: any other
+            # text would be "in" the folder SpinDoctor happens to run from.
+            if (named.is_absolute() or dest in (named, *named.parents)) and is_within(named, dest):
+                back = src / named.resolve().relative_to(dest.resolve())
+                as_typed = isinstance(before, str) and before and Path(before).resolve() == back.resolve()
+                return before if as_typed else str(back)
+        return value
+
+    current = load_config().to_dict()
+    restored = follow(current, cfg_before)
+    if restored == current:
+        return False
+    save_config(Config.from_dict(restored))
+    return True
 
 
 # ─── manifest helpers ─────────────────────────────────────────────────────────

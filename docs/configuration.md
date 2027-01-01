@@ -12,8 +12,13 @@ spindoctor config set region_preferences "USA,World,Europe,Japan"
 
 Settings save immediately, without `--apply`. The wizard requires existing
 folders and offers current values on re-run. `config set` handles scalar/list
-values; use dedicated commands for mappings. `config show` reflects your actual
-settings, so review it before sharing.
+values; use dedicated commands for mappings. `config show` hides passwords and
+keys but shows your user names and folders, so review it before sharing.
+
+If a hand edit leaves `config.json` unreadable, `spindoctor doctor` says which line
+and column is wrong, and the GUI says so when it opens. Until you fix or delete the
+file, SpinDoctor runs with default settings and saves none, so nothing in it is
+lost. It also keeps a copy beside it, `config.corrupt-<date>.json`.
 
 ## Paths
 
