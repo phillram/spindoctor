@@ -246,8 +246,12 @@ def scan_profiles(config) -> tuple[list[tuple[str, Path, list[ReplacedHotkey]]],
             internal[system] = internal_ahk_method(index, system)
         if not internal[system]:
             continue
+        try:
+            text = _read_windows_text(path)
+        except OSError:
+            continue  # the Keymapper profiles check names it
         checked += 1
-        hits = replaced_hotkeys(_read_windows_text(path), navigation)
+        hits = replaced_hotkeys(text, navigation)
         if hits:
             found.append((system, path, hits))
     return found, checked

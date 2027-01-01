@@ -16,6 +16,7 @@ from click import unstyle
 from click.testing import CliRunner
 
 import spindoctor.config as config_mod
+from spindoctor import _testrun, _win32
 from spindoctor import hyperspin_watchdog as hw
 from spindoctor import startup_script as ss
 from spindoctor import toolkit_helpers as th
@@ -66,6 +67,7 @@ class FakeHyperSpin:
         self.idle, self.spin_every, self.last_spin = idle, spin_every, START
         self.bits = bits
         self.front, self.game = True, False
+        self.processes = {}            # other running processes: PID -> when it started
         self.alive = True
         self.gone_at = None            # fake time HyperSpin closes by itself
         self.waits, self.restarts, self.lines = [], [], []
@@ -122,6 +124,9 @@ class FakeHyperSpin:
 
     def game_running(self):
         return self.game
+
+    def test_running(self):
+        return _testrun.is_going_on(self.processes, self.processes.get)
 
     def in_front(self, pid):
         return self.front
@@ -295,6 +300,54 @@ def test_never_restarts_during_a_game_or_with_hyperspin_behind(tmp_path):
     assert dog.plan(dog.take_look()).action == "spin"
     fake.front = True
     assert dog.plan(dog.take_look()).action == "restart"
+
+
+def test_never_restarts_during_a_game_test(tmp_path, monkeypatch):
+    monkeypatch.setattr(config_mod, "CONFIG_DIR", tmp_path / "home")
+    fake = FakeHyperSpin(_hyperspin(tmp_path), uptime=10 * H)
+    fake.mem_override = 3600                                  # past the force line
+    dog, _ = _dog(fake)
+    dog.attach(fake.hyperspin())
+    fake.processes[4000] = 1234.5                             # the test's worker, between two games
+    _testrun.set_active(tmp_path / "run", {"pid": 4000, "started": 1234.5})
+    assert dog.plan(dog.take_look()).action == "spin"
+    spins = iter(range(3))
+
+    def spin_then_the_test_is_killed(pid, seconds, real=fake.wait_exit):
+        fake.spin()
+        if next(spins) == 2:
+            del fake.processes[4000]
+        return real(pid, seconds)
+
+    fake.wait_exit = spin_then_the_test_is_killed
+    assert dog.wait_for_quiet_moment(hw.Plan("spin", why="test")).action == "restart"
+    assert len(fake.waits) == 3
+
+
+@pytest.mark.parametrize("pointer", [
+    '{"run_dir": "x", "worker": {"pid": 4000, "started": 1234.5}}',   # its PID is another program's now
+    '{"run_dir": "x", "worker": {"pid": 4001, "started": 1234.5}}',
+    "not json",
+])
+def test_a_game_test_that_died_doesnt_switch_the_watchdog_off(tmp_path, monkeypatch, pointer):
+    monkeypatch.setattr(config_mod, "CONFIG_DIR", tmp_path / "home")
+    (tmp_path / "home" / "tests").mkdir(parents=True)
+    _testrun.active_file().write_text(pointer, encoding="utf-8")
+    fake = FakeHyperSpin(_hyperspin(tmp_path), uptime=10 * H)
+    fake.mem_override, fake.processes = 3600, {4000: 9999.0}
+    dog, _ = _dog(fake)
+    dog.attach(fake.hyperspin())
+    assert dog.plan(dog.take_look()).action == "restart"
+
+
+def test_windows_finds_the_test_run_by_its_workers_pid_and_start(tmp_path, monkeypatch):
+    monkeypatch.setattr(config_mod, "CONFIG_DIR", tmp_path / "home")
+    monkeypatch.setattr(_win32, "list_processes", lambda: [_win32.ProcInfo(4000, 1, "spindoctor-cli.exe")])
+    monkeypatch.setattr(_win32, "process_start_time", {4000: 1234.5}.get)
+    running = hw.WindowsWatchdogOps.test_running
+    assert running(None) is False
+    _testrun.set_active(tmp_path / "run", {"pid": 4000, "started": 1234.5})
+    assert running(None) is True
 
 
 def test_waiting_for_a_spin_restarts_only_when_free(tmp_path):

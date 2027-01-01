@@ -353,6 +353,51 @@ def check_databases(config: Config) -> Check:
     return parent
 
 
+def _match_cache_in_use(system: str, cached: list[str], config: Config,
+                        look: Optional[_RomLookup]) -> Optional[set[str]]:
+    """Lower-cased names of the games whose saved choices *system* still uses.
+
+    A game on the wheel is, ROM or no ROM: ``fetch-meta`` fills the wheel from
+    these choices. Any other is while it has a file or folder where
+    RocketLauncher looks for the wheel's ROMs. None when that can't be told,
+    such as with the ROMs' drive unplugged."""
+    if look is not None and not look.rl_dir.is_dir():
+        return None
+    used: set[str] = set()
+    if config.hyperspin_dir:
+        if not config.databases_dir.is_dir():
+            return None
+        try:
+            used = {name.lower() for name in load_database(system, config.databases_dir).games()}
+        except Exception:  # noqa: BLE001 - locked, damaged, or mis-encoded: can't tell
+            return None
+    left = [name for name in cached if name.lower() not in used]
+    if not left:
+        return used
+
+    folders: list[Optional[Path]] = []
+    if look is not None:
+        overrides = look.game_overrides(system)
+        for name in left:
+            src = look.game_source(system, name, overrides)[0]
+            for _el, folder in src.folders if src is not None else ():
+                if folder not in folders:
+                    folders.append(folder)
+    own_dir = Path(config.roms_dir) / system
+    if not folders and not own_dir.is_dir():
+        return None
+    for folder in folders:
+        listed = look.listing(folder) if folder is not None else None
+        if listed is None:
+            return None
+        used.update(os.path.splitext(name)[0] for name in listed[0])
+        used.update(listed[1])
+    # Case-insensitive: the cabinet's filesystem (NTFS) is case-insensitive,
+    # so a ROM re-cased by a tagger must not read as a deleted (stale) entry.
+    used.update(p.stem.lower() for p in own_dir.rglob("*") if p.is_file())
+    return used
+
+
 def check_match_cache(config: Config, fix: bool, fixes_applied: list[str]) -> Check:
     """Find match-cache entries pointing to ROMs that no longer exist."""
     from .matcher import CACHE_DIR as MATCH_CACHE_DIR
@@ -367,30 +412,34 @@ def check_match_cache(config: Config, fix: bool, fixes_applied: list[str]) -> Ch
             detail="roms_dir not configured; skipping",
         )
 
+    from ._utils import atomic_write_bytes
+
+    look = _RomLookup(Path(config.rocketlauncher_dir)) if config.rocketlauncher_dir else None
     stale_total = 0
     files_touched = 0
     corrupt: list[str] = []
-    for cache_file in cache_dir.glob("*.json"):
+    unknown: list[str] = []
+    for cache_file in sorted(cache_dir.glob("*.json")):
         system = cache_file.stem
-        rom_dir = Path(config.roms_dir) / system
         try:
             data = json.loads(cache_file.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, ValueError) as exc:
             corrupt.append(f"{cache_file.name}: {exc}")
             continue
-        if not isinstance(data, dict):
+        if not isinstance(data, dict) or not data:
             continue
-        # Case-insensitive: the cabinet's filesystem (NTFS) is case-insensitive,
-        # so a ROM re-cased by a tagger must not read as a deleted (stale) entry.
-        existing_roms = {p.stem.lower() for p in rom_dir.rglob("*") if p.is_file()} if rom_dir.exists() else set()
-        stale = [name for name in data if name.lower() not in existing_roms]
+        in_use = _match_cache_in_use(system, list(data), config, look)
+        if in_use is None:
+            unknown.append(system)
+            continue
+        stale = [name for name in data if name.lower() not in in_use]
         if stale:
             stale_total += len(stale)
             files_touched += 1
             if fix:
                 for name in stale:
                     data.pop(name, None)
-                cache_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+                atomic_write_bytes(cache_file, json.dumps(data, indent=2).encode("utf-8"))
                 fixes_applied.append(
                     f"pruned {len(stale)} stale entries from match_cache/{system}.json"
                 )
@@ -404,16 +453,22 @@ def check_match_cache(config: Config, fix: bool, fixes_applied: list[str]) -> Ch
             detail=detail,
             fix="Delete the corrupt files from ~/.spindoctor/match_cache/ and re-run.",
         )
+    skipped = ""
+    if unknown:
+        more = f" and {len(unknown) - 3} more" if len(unknown) > 3 else ""
+        skipped = (f"; kept every choice for {', '.join(unknown[:3])}{more}: "
+                   "the ROM folder or the wheel's database can't be read")
     if stale_total == 0:
-        return Check(name="Match cache", status=Status.OK, detail="no stale entries")
+        return Check(name="Match cache", status=Status.INFO if unknown else Status.OK,
+                     detail=f"no stale entries{skipped}")
     if fix:
         return Check(
             name="Match cache", status=Status.OK,
-            detail=f"pruned {stale_total} stale entries across {files_touched} files",
+            detail=f"pruned {stale_total} stale entries across {files_touched} files{skipped}",
         )
     return Check(
         name="Match cache", status=Status.WARN,
-        detail=f"{stale_total} stale entries across {files_touched} system(s)",
+        detail=f"{stale_total} stale entries across {files_touched} system(s){skipped}",
         fix="spindoctor doctor --fix",
     )
 
@@ -1170,6 +1225,8 @@ def check_pc_launchability(config: Config) -> Check:
     ``Application=`` path still exists on disk (the stale-drive-letter bug).
     PCLauncher also reads a game's ``[<game>]`` section from the wheel's shared
     ``PCLauncher/<System>.ini``, which is how the Toolkit wheel is set up.
+    :class:`~spindoctor.pc_setup.PcSetup` decides, as it does for
+    ``pc-rename``: a Steam or web address and a relative path count too.
 
     Diagnosis only: the fixes (`add-pc-system` / `pc-rename`) rewrite RL config
     and per-game INIs, which is too broad to fold into a blanket ``doctor --fix``
@@ -1182,16 +1239,10 @@ def check_pc_launchability(config: Config) -> Check:
         return Check(name="PC games", status=Status.INFO,
                      detail="rocketlauncher_dir not configured; skipping")
 
-    from .rocketlauncher import (
-        SKIP_GENERATE_CONFIG,
-        _read_system_default_emulator,
-        _win_safe_stem,
-        read_pclauncher_ini_application_path,
-    )
+    from .pc_setup import GONE, NOT_SET_UP, UNKNOWN, PcSetup
+    from .rocketlauncher import SKIP_GENERATE_CONFIG, _read_system_default_emulator, _win_safe_stem
 
     rl_dir = Path(config.rocketlauncher_dir)
-    look = _RomLookup(rl_dir)
-    module = look.modules_dir() / "PCLauncher" / "PCLauncher.ahk"
     mm_path = Path(config.hyperspin_dir) / "Databases" / "Main Menu" / "Main Menu.xml"
     pc_systems = [
         w for w in _main_menu_wheels(mm_path)
@@ -1214,27 +1265,21 @@ def check_pc_launchability(config: Config) -> Check:
             parent.children.append(node)
             continue
 
-        ini_dir = module.parent / system
-        shared_ini = module.parent / f"{system}.ini"
+        setup = PcSetup(system, config)
+        ini_dir = setup.module.parent / system
+        shared_ini = setup.module.parent / f"{system}.ini"
         missing_ini: list[str] = []
         stale_app: list[str] = []
         stale_shared: list[str] = []
         for name in games:
-            ini = ini_dir / f"{_win_safe_stem(name)}.ini"
-            own = ini.exists()
-            if own and _pc_app_exists(read_pclauncher_ini_application_path(ini, section_name=name)) is False:
-                stale_app.append(name)
-            if own:
-                continue
-            setting = {key: look.module_setting(module, system, name, [name], key)[0]
-                       for key in ("Application", "SteamID", "OriginGame")}
-            app = setting["Application"].strip('"').strip()
-            if not any(setting.values()):
+            own = (ini_dir / f"{_win_safe_stem(name)}.ini").exists()
+            state = setup.state(name)
+            # On Windows a drive that isn't there is usually an old drive letter;
+            # elsewhere a Windows path can't be checked at all.
+            if state == GONE or (state == UNKNOWN and os.name == "nt"):
+                (stale_app if own else stale_shared).append(name)
+            elif state == NOT_SET_UP and not own:
                 missing_ini.append(name)
-            elif app and "://" not in app:
-                program = _resolve_rom_path(app, rl_dir)  # relative to the RocketLauncher folder
-                if program is not None and not program.exists():
-                    stale_shared.append(name)
 
         total = len(games)
         if missing_ini:
@@ -1258,7 +1303,7 @@ def check_pc_launchability(config: Config) -> Check:
                 # Plain --apply only writes missing INIs; the stale ones are
                 # rewritten only with --overwrite-pclauncher.
                 fix=(f'spindoctor pc-rename "{system}" --overwrite-pclauncher --apply   '
-                     "(rewrites every per-game INI, replacing hand edits)"),
+                     "(rewrites these games' INIs, replacing hand edits in them)"),
             ))
         if not node.children:
             node.detail = f"{total} game(s) OK"
@@ -4513,10 +4558,11 @@ def _default_theme_zip(folder: Path) -> Optional[Path]:
     return _theme_zips(folder).get("default")
 
 
-def _theme_xml(zip_path: Path) -> Optional[str]:
+def _theme_xml(zip_path: Path, unreadable: "Optional[dict[Path, str]]" = None) -> Optional[str]:
     """A theme zip's ``Theme.xml`` with its ``<!-- -->`` comments taken out;
     None when there's no readable one.  HyperSpin reads the one at the zip's
-    root; one in a folder is read only when the root has none."""
+    root; one in a folder is read only when the root has none.  A zip that
+    can't be read is added to *unreadable*, with what went wrong."""
     import re
     import zipfile
 
@@ -4527,7 +4573,9 @@ def _theme_xml(zip_path: Path) -> Optional[str]:
             if entry is None:
                 return None
             text = zf.read(entry).decode("utf-8", errors="replace")
-    except (OSError, zipfile.BadZipFile, KeyError, RuntimeError, ValueError):
+    except Exception as e:  # noqa: BLE001 - a damaged zip raises zlib.error, EOFError, struct.error, ...
+        if unreadable is not None:
+            unreadable[zip_path] = str(e) or type(e).__name__
         return None
     return re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
 
@@ -4551,10 +4599,11 @@ def _theme_video_box(zip_path: Path) -> Optional[dict]:
     return _video_element(_theme_xml(zip_path))
 
 
-def _theme_has_no_video(zip_path: Path) -> bool:
+def _theme_has_no_video(zip_path: Path, unreadable: "Optional[dict[Path, str]]" = None) -> bool:
     """True when a theme zip's ``Theme.xml`` is read and has no ``<video>``
-    element: HyperSpin then shows no video or still with that theme."""
-    text = _theme_xml(zip_path)
+    element: HyperSpin then shows no video or still with that theme.
+    *unreadable* as in :func:`_theme_xml`."""
+    text = _theme_xml(zip_path, unreadable)
     return text is not None and _video_element(text) is None
 
 
@@ -4802,20 +4851,22 @@ def _main_theme_shape(config: Config, system: str, screen: "tuple[int, int]",
 
 
 def _game_themes_node(system: str, screen: "tuple[int, int]", themes: Path, folder: Path,
-                      own: "list[tuple[str, Path, str]]") -> "tuple[Optional[Check], int, int, int, list[str]]":
+                      own: "list[tuple[str, Path, str]]",
+                      unreadable: "dict[Path, str]") -> "tuple[Optional[Check], int, int, int, list[str]]":
     """Games' own themes on one wheel (wheels' own themes on the Main Menu)
     for :func:`check_theme_video_shape`: *own* lists each game's name, the
     theme zip it uses and its video's (or still's) file name in *folder*.
     The node naming the games whose theme stretches their video, a WARN
     (None when none does, an INFO when all are only 5-9% out of shape); how
     many were checked; how many stretch 10% or more; how many 5-9%; and the
-    games whose theme has no ``<video>`` at all (quoted names)."""
+    games whose theme has no ``<video>`` at all (quoted names).  *unreadable*
+    as in :func:`_theme_xml`."""
     sx, sy = _theme_scale(screen)
     sizes: "dict[Path, tuple[Optional[tuple[float, float, bool]], bool]]" = {}
     checked, bad, slight, blind = 0, [], [], []
     for name, theme, video in own:
         if theme not in sizes:
-            text = _theme_xml(theme)
+            text = _theme_xml(theme, unreadable)
             box = _video_element(text)
             sizes[theme] = _theme_box_size(box), text is not None and box is None
         size, no_box = sizes[theme]
@@ -4901,6 +4952,18 @@ def _own_themes_no_video_node(system: str, screen: "tuple[int, int]", themes: Pa
     )
 
 
+def _unreadable_themes_node(system: str, unreadable: "dict[Path, str]") -> Check:
+    """The WARN naming *system*'s theme zips that can't be read."""
+    n = len(unreadable)
+    zips = [f"{path.name} ({why})" for path, why in sorted(unreadable.items())]
+    return Check(
+        name=f"{system} (damaged themes)", status=Status.WARN,
+        detail=(f"{n:,} theme zip{'s' if n != 1 else ''} can't be read, so {'they were' if n != 1 else 'it was'}n't "
+                f"checked: {_some(zips, _THEME_GAMES_SHOWN)}"),
+        fix=f"Put a good copy of {'each' if n != 1 else 'it'} in {next(iter(unreadable)).parent}",
+    )
+
+
 def _hs_clone_parents(system: str, databases_dir: Path) -> "dict[str, str]":
     """``{clone name.lower(): parent name.lower()}`` from a wheel's database;
     {} when it can't be read."""
@@ -4925,11 +4988,12 @@ def _wheel_theme_nodes(config: Config, view: "_HsWheelView", screen: "tuple[int,
     its main theme, so it isn't judged), and for themes with no ``<video>``
     at all: ``blind`` (their nodes), ``blind_main`` (1 for the main theme),
     ``blind_games`` (games' own themes) and ``unseen`` (games whose video or
-    still isn't shown because of it)."""
+    still isn't shown because of it).  ``unreadable`` maps each theme zip that
+    can't be read to what went wrong."""
     system = view.system
     themes = config.media_dir / system / "Themes"
     out = {"main": None, "main_why": "", "games": None, "games_checked": 0, "games_bad": 0, "games_slight": 0,
-           "unused": False, "blind": [], "blind_main": 0, "blind_games": 0, "unseen": 0}
+           "unused": False, "blind": [], "blind_main": 0, "blind_games": 0, "unseen": 0, "unreadable": {}}
 
     def judge_main(files: "list[str]", games: int) -> None:
         found = _main_theme_shape(config, system, screen, files)
@@ -4937,7 +5001,7 @@ def _wheel_theme_nodes(config: Config, view: "_HsWheelView", screen: "tuple[int,
             out["main"], out["main_why"] = found
             return
         theme = _default_theme_zip(themes)
-        if games and theme is not None and _theme_has_no_video(theme):
+        if theme is not None and _theme_has_no_video(theme, out["unreadable"]) and games:
             out["blind"].append(_main_theme_no_video_node(config, system, screen, theme, games, files))
             out["blind_main"], out["unseen"] = 1, games
 
@@ -4976,7 +5040,7 @@ def _wheel_theme_nodes(config: Config, view: "_HsWheelView", screen: "tuple[int,
         out["unused"] = True
     if own:
         out["games"], out["games_checked"], out["games_bad"], out["games_slight"], blind = _game_themes_node(
-            system, screen, themes, folder, own)
+            system, screen, themes, folder, own, out["unreadable"])
         if blind:
             out["blind"].append(_own_themes_no_video_node(system, screen, themes, blind, len(own)))
             out["blind_games"] = len(blind)
@@ -5029,7 +5093,8 @@ def check_theme_video_shape(config: Config) -> Check:
     theme like that is a WARN when games with a video or still use it,
     which then never shows (a whole wheel's, or the Main Menu's); games'
     own themes like that are listed per wheel as an INFO, as a game's own
-    theme may be made without a video on purpose.  Diagnosis only.
+    theme may be made without a video on purpose.  A theme zip that can't be
+    read is a WARN naming it; the others are still checked.  Diagnosis only.
     """
     name = "Theme video shape"
     views = _hs_wheel_views(config)
@@ -5049,7 +5114,7 @@ def check_theme_video_shape(config: Config) -> Check:
     kinds = {"Main Menu theme": [0, 0], "wheel theme": [0, 0], "game theme": [0, 0]}
     # Themes with no <video> at all, per kind, and the clips they don't show.
     blind = {"Main Menu theme": 0, "wheel theme": 0, "game theme": 0}
-    mixed = slight = unused = unseen = 0
+    mixed = slight = unused = unseen = unreadable = 0
     for view in views:
         menu = view.system == "Main Menu"
         found = _wheel_theme_nodes(config, view, screen)
@@ -5068,6 +5133,9 @@ def check_theme_video_shape(config: Config) -> Check:
         unseen += found["unseen"]
         if found["games"] is not None:
             parent.children.append(found["games"])
+        if found["unreadable"]:
+            parent.children.append(_unreadable_themes_node(view.system, found["unreadable"]))
+            unreadable += len(found["unreadable"])
         tally = kinds["Main Menu theme" if menu else "game theme"]
         tally[0] += found["games_checked"]
         tally[1] += found["games_bad"]
@@ -5110,6 +5178,8 @@ def check_theme_video_shape(config: Config) -> Check:
     if unused:
         parent.detail += (f"; {unused} wheel theme{'s' if unused != 1 else ''} that no game uses "
                           f"(each has its own) {'was' if unused == 1 else 'were'} skipped")
+    if unreadable:
+        parent.detail += f"; {unreadable:,} theme zip{'s' if unreadable != 1 else ''} can't be read"
     parent.status = _worst(c.status for c in parent.children)
     return parent
 
@@ -5310,7 +5380,13 @@ def check_lightguns(config: Config) -> Check:
     user_functions = index_user_functions(Path(config.rocketlauncher_dir))
     for system in systems:
         node = Check(name=system, status=Status.OK)
-        status = audit_system_wiring(system, config, user_functions=user_functions)
+        try:
+            status = audit_system_wiring(system, config, user_functions=user_functions)
+        except OSError as e:
+            node.status = Status.INFO
+            node.detail = f"unreadable: {e}"
+            parent.children.append(node)
+            continue
         if status is not None and not status.is_wired and status.wired_via_user_functions:
             where = status.user_functions_where()
             if status.user_functions_system_wide:
@@ -5565,9 +5641,14 @@ def check_keymapper_profiles(config: Config) -> Check:
     never = {p for u in unloaded for p in u.paths}
 
     parent = Check(name=name, status=Status.OK)
-    stopped = 0
+    stopped = unreadable = 0
     for path in profiles:
-        found = duplicate_hotkeys(_read_windows_text(path))
+        try:
+            found = duplicate_hotkeys(_read_windows_text(path))
+        except OSError as e:
+            unreadable += 1
+            parent.children.append(Check(name=path.name, status=Status.INFO, detail=f"unreadable: {e}"))
+            continue
         if not found:
             continue
         top = path.parent == rl.ahk_dir
@@ -5650,6 +5731,8 @@ def check_keymapper_profiles(config: Config) -> Check:
         parts.append(f"{stopped} with a hotkey defined twice")
     if lost:
         parts.append(f"{lost} that never load{'s' if lost == 1 else ''}")
+    if unreadable:
+        parts.append(f"{unreadable} that can't be read")
     if parts:
         parent.detail = f"{total}: " + "; ".join(parts)
     elif parent.children:
@@ -8495,6 +8578,7 @@ def check_daphne_keys(config: Config) -> Check:
         return Check(name=name, status=Status.INFO, detail="no Daphne or Singe emulator found")
 
     parent = Check(name=name, status=Status.OK)
+    unreadable = 0
     for folder, emulators in folders.items():
         try:
             with os.scandir(folder / "controls") as it:
@@ -8505,9 +8589,15 @@ def check_daphne_keys(config: Config) -> Check:
         controls.sort(key=lambda p: (p.name.lower() != KEY_FILE, p.name.lower()))
         title = ", ".join(emulators) or folder.name
         for path in [folder / KEY_FILE] + controls:
-            report = read_key_file(path)
             node = Check(name=f"{title}: {path}", status=Status.OK)
             parent.children.append(node)
+            try:
+                report = read_key_file(path)
+            except OSError as e:
+                unreadable += 1
+                node.status = Status.INFO
+                node.detail = f"unreadable: {e}"
+                continue
             if not report.exists and controls:
                 node.status = Status.INFO
                 node.detail = ("not there yet; RocketLauncher's Daphne module copies one "
@@ -8562,7 +8652,7 @@ def check_daphne_keys(config: Config) -> Check:
             node.fix = (f"With Daphne closed, put {FILLER} (F15, a key nothing sends) in every "
                         f"0 key slot of {path}: " + "; ".join(fixes))
 
-    total = len(parent.children)
+    total = len(parent.children) - unreadable
     warned = sum(1 for c in parent.children if c.status == Status.WARN)
     if warned:
         parent.detail = (f"{warned} of {total} key file{'s' if total != 1 else ''} "
@@ -8570,6 +8660,8 @@ def check_daphne_keys(config: Config) -> Check:
                          "volume or media key presses")
     else:
         parent.detail = f"{total} key file{'s' if total != 1 else ''}: no action left on key 0"
+    if unreadable:
+        parent.detail += f"; {unreadable} can't be read"
     parent.status = _worst(c.status for c in parent.children)
     return parent
 
@@ -9411,18 +9503,19 @@ def _install_tools_folders(rl_dir: Path) -> list[_HelperFolder]:
     return out
 
 
-def _bat_programs(bat: Path) -> list[str]:
+def _bat_programs(bat: Path, read=_read_windows_text) -> list[str]:
     """The quoted ``.exe`` paths a ``.bat`` file runs, in order, comments skipped.
 
     Matches every format `install-tools` has written: v3's ``start "" /B /WAIT
     "<exe>" --run-tool spindoctor-fav …``, the per-tool ``"<install
     folder>\\spindoctor-fav.exe"`` of v2, with or without ``start``.  A source
-    install's helpers call bare names from PATH and have none.
+    install's helpers call bare names from PATH and have none.  *read* gives
+    the file's text.
     """
     import re
 
     try:
-        text = _read_windows_text(bat)
+        text = read(bat)
     except OSError:
         return []
     out: list[str] = []

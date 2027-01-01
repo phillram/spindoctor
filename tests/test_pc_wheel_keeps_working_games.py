@@ -129,3 +129,14 @@ def test_the_wheels_settings_are_backed_up_before_they_change(wheel):
     assert wheel.settings() != before and "Rom_Extension=ini" in wheel.settings()
     saved, = wheel.dirs["backups"].rglob("Emulators.ini*")
     assert saved.read_text(encoding="utf-8") == before
+
+
+@pytest.mark.parametrize("settings", [
+    "Application=shell:AppsFolder\\Example.Hades_0000!Game",
+    "Application=Hades.exe\nWorkingFolder=..\\roms\\Wheel\\Hades",
+])
+def test_a_hand_made_program_that_works_is_not_rewritten(wheel, settings):
+    wheel(["Hades/Hades.exe"], ["Hades"], {"Hades": settings})
+    before = wheel.own()
+    assert "1 current" in wheel.run("pc-rename", "--overwrite-pclauncher", "--apply")
+    assert wheel.own() == before

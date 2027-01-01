@@ -9,6 +9,8 @@ no BOM, the order DaphneLoader writes).
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from spindoctor import daphne_keys, health
@@ -215,6 +217,26 @@ def test_daphne_and_its_controls_files_warn_with_the_lines_to_write(tmp_path):
     assert "controls" not in _node(result, default).detail
     assert _node(result, game).status == health.Status.OK
     assert result.detail.startswith("2 of 3 key files leave actions on key 0")
+
+
+def test_a_locked_key_file_is_named_and_the_rest_are_checked(tmp_path, monkeypatch):
+    cfg, rl, emus = _cabinet(tmp_path)
+    daphne = _exe(emus / "Daphne")
+    _register(rl, "Daphne", "..\\Emulators\\Daphne\\daphne.exe")
+    locked = _write(daphne / "dapinput.ini", STOCK)
+    game = _write(daphne / "controls" / "gpworld.ini", STOCK)
+    real = Path.read_bytes
+
+    def read_bytes(self):
+        if self == locked:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    result = health.check_daphne_keys(cfg)
+    assert _node(result, locked).detail.startswith("unreadable: ")
+    assert _node(result, game).status == health.Status.WARN
+    assert result.detail.startswith("1 of 1 key file leaves") and result.detail.endswith("; 1 can't be read")
 
 
 def test_filled_files_pass(tmp_path):

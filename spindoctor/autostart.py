@@ -16,12 +16,15 @@ can surface a clear "Windows-only" message instead of failing mid-call.
 """
 from __future__ import annotations
 
+import codecs
 import os
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Sequence
+
+from . import _runtime
 
 
 # Default task name used by SpinDoctor's GUI. Kept as a module constant so
@@ -122,6 +125,53 @@ def _start_schtasks(args: Sequence[str]) -> subprocess.CompletedProcess:
     )
 
 
+def write_task_bat(bat_path: Path, text: str) -> None:
+    """Write a logon task's ``.bat`` in the code page ``cmd.exe`` reads it in.
+
+    It takes UTF-8 for that code page too, and then looks for SpinDoctor in
+    ``C:\\Users\\Jos├®``. A letter the code page lacks, such as the ã of
+    ``João`` on a US Windows, is left to ``%USERPROFILE%``, which Windows fills
+    in itself; one in a folder outside the user's own raises ValueError.
+    """
+    try:
+        data = text.encode(_runtime._CMD_ENCODING)
+    except UnicodeEncodeError:
+        try:
+            data = text.replace(str(Path.home()), "%USERPROFILE%").encode(_runtime._CMD_ENCODING)
+        except UnicodeEncodeError as exc:
+            raise ValueError(
+                f"a Windows .bat file can't hold the letter {exc.object[exc.start]!r} in the path of "
+                f"{sys.executable}. Move SpinDoctor to a folder without it, then try again."
+            ) from exc
+    bat_path.write_bytes(data)
+
+
+def read_task_bat(bat_path: Path) -> str:
+    """A logon task's ``.bat`` as ``cmd.exe`` reads it, so one an earlier
+    SpinDoctor wrote in UTF-8 shows the wrong path it runs."""
+    text = Path(bat_path).read_bytes().decode(_runtime._CMD_ENCODING, errors="replace")
+    return text.replace("%USERPROFILE%", str(Path.home()))
+
+
+def write_task_vbs(bat_path: Path, text: str) -> Path:
+    """Write the ``.vbs`` that starts *bat_path* hidden, in UTF-16: the one
+    Unicode encoding Windows Script Host reads (it takes UTF-8 for ANSI)."""
+    vbs_path = bat_path.with_suffix(".vbs")
+    vbs_path.write_bytes(codecs.BOM_UTF16_LE + text.encode("utf-16-le"))
+    return vbs_path
+
+
+def vbs_misses_bat(bat_path: Path) -> bool:
+    """True when the ``.vbs`` can't find *bat_path*: an earlier SpinDoctor
+    wrote it in UTF-8, and the path has a letter that isn't plain ASCII."""
+    if str(bat_path).isascii():
+        return False
+    try:
+        return not bat_path.with_suffix(".vbs").read_bytes().startswith(codecs.BOM_UTF16_LE)
+    except OSError:
+        return False
+
+
 def runs_missing_exe(bat_path: Path) -> bool:
     """True when *bat_path* runs an ``.exe`` by full path that no longer exists.
 
@@ -133,7 +183,7 @@ def runs_missing_exe(bat_path: Path) -> bool:
     """
     from .health import _bat_programs
 
-    for exe in _bat_programs(Path(bat_path)):
+    for exe in _bat_programs(Path(bat_path), read_task_bat):
         if "%" in exe or not os.path.isabs(exe):
             continue  # an environment variable or a relative path: not ours
         if not os.path.exists(exe):

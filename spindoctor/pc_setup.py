@@ -20,6 +20,10 @@ UNKNOWN = "unknown"          # its program is on a drive that isn't connected
 GONE = "gone"                # its program isn't there any more
 NOT_SET_UP = "not set up"    # PCLauncher has no program for it
 
+# steam://..., com.epicgames.launcher://..., shell:AppsFolder\\...: an address
+# Windows opens, not a file. A single letter before the colon is a drive.
+_ADDRESS = re.compile(r"[a-z][a-z0-9+.-]+:", re.IGNORECASE)
+
 
 class PcSetup:
     """What RocketLauncher's settings say about the games of one PC wheel."""
@@ -40,18 +44,20 @@ class PcSetup:
         return value.strip().strip('"').strip()
 
     def _state(self, get: Callable[[str], str]) -> str:
-        # RLUI writes OriginGame=false for a game that isn't one.
+        # Steam or Origin starts it. RLUI writes OriginGame=false for a game that isn't one.
         if get("SteamID") or get("OriginGame").lower() not in ("", "false"):
             return STARTS
         program = get("DiscImage") or get("Application")
         if not program:
             return NOT_SET_UP
-        if "://" in program:
+        if _ADDRESS.match(program):
             return STARTS
         path = _resolve_rom_path(program, self.rl_dir)   # relative to the RocketLauncher folder
         if path is None or not Path(path.anchor).exists():
             return UNKNOWN
-        return STARTS if path.exists() else GONE
+        folder = _resolve_rom_path(get("WorkingFolder"), self.rl_dir)
+        in_folder = _resolve_rom_path(program, folder) if folder is not None else None   # or to the game's
+        return STARTS if path.exists() or (in_folder is not None and in_folder.exists()) else GONE
 
     def state(self, game: str) -> str:
         """STARTS, UNKNOWN, GONE or NOT_SET_UP for *game* (its database name)."""

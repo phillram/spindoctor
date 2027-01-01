@@ -728,17 +728,44 @@ def test_a_theme_with_no_video_box_and_nothing_to_show_is_quiet(tmp_path):
         "No Clips": {"games": ["a", "b"]},
         # Its only game has its own theme, so nobody sees the main one.
         "All Own": {"own": {"a": BOX_4X3}, "videos": {"a.mp4": _mp4(640, 480)}},
-        # Not a theme HyperSpin can read: no Theme.xml, or not a zip at all.
-        "No Theme XML": {"videos": {"a.mp4": _mp4(640, 480)}},
-        "Broken": {"videos": {"a.mp4": _mp4(640, 480)}}})
+        # Not a theme HyperSpin can read.
+        "No Theme XML": {"videos": {"a.mp4": _mp4(640, 480)}}})
     for wheel in ("No Clips", "All Own"):
         _theme_without_video(hs / "Media" / wheel / "Themes" / "Default.zip")
     with zipfile.ZipFile(_write(hs / "Media" / "No Theme XML" / "Themes" / "Default.zip", b""), "w") as zf:
         zf.writestr("Artwork1.png", _png(10, 10))
-    _write(hs / "Media" / "Broken" / "Themes" / "Default.zip", b"junk")
     chk = health.check_theme_video_shape(cfg)
     assert chk.status == OK and not chk.children
     assert chk.detail == "the video box of 1 game theme matches the videos' shape"
+
+
+def _damage(path):
+    """Break the packed data of a one-file theme zip, leaving its file list whole."""
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("Theme.xml", "<Theme><video/></Theme>" * 50)
+    data = bytearray(path.read_bytes())
+    start = 30 + len("Theme.xml")
+    data[start:start + 8] = b"\xff" * 8
+    path.write_bytes(bytes(data))
+
+
+def test_a_damaged_theme_is_named_and_the_others_are_still_checked(tmp_path):
+    tall, clip = {"w": "270", "h": "480"}, _mp4(640, 480)
+    cfg, hs = _cabinet(tmp_path, {
+        "MAME": {"own": {"broken": tall, "stretched": tall}, "videos": {"broken.mp4": clip, "stretched.mp4": clip}},
+        "NES": {"box": tall, "videos": {"a.mp4": clip}},
+        "SNES": {"box": FULL_SCREEN, "videos": {"a.mp4": clip}}})
+    _damage(hs / "Media" / "MAME" / "Themes" / "broken.zip")
+    _write(hs / "Media" / "NES" / "Themes" / "Default.zip", b"junk")
+    chk = health.check_theme_video_shape(cfg)
+    assert chk.status == WARN
+    node = _node(chk, "MAME (damaged themes)")
+    assert node.status == WARN and node.detail.startswith("1 theme zip can't be read, so it wasn't checked: broken.zip (")
+    assert str(hs / "Media" / "MAME" / "Themes") in node.fix
+    assert "Default.zip (File is not a zip file)" in _node(chk, "NES (damaged themes)").detail
+    assert '"stretched"' in _node(chk, "MAME (games' own themes)").detail
+    assert _node(chk, "SNES").status == WARN
+    assert chk.detail.endswith("; 2 theme zips can't be read")
 
 
 def test_games_own_themes_with_no_video_box_are_listed(tmp_path):
