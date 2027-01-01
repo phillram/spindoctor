@@ -42,7 +42,8 @@ pip name `spindoctor`; substitute `spindoctor-cli`.
 
 See the [page guide and screenshots](gui.md). The GUI relaunches itself with
 `--run-tool` for workers. One-file builds extract to a temporary runtime folder;
-do not remove that folder while they run.
+do not remove that folder while they run. The wheel logos, music, and videos stay
+inside the EXE until one is installed, so they don't slow down each start.
 
 ## Wiring into HyperSpin
 

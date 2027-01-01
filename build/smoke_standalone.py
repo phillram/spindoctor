@@ -3,6 +3,7 @@
 Usage: python build/smoke_standalone.py DIST_DIR
 """
 import atexit
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,9 @@ ASSETS = ROOT / "spindoctor" / "assets"
 sys.path.insert(0, str(ROOT))
 from spindoctor._runtime import stop_worker  # noqa: E402
 from smoke_waits import gui_window_ready, owned_workers, wait_until, worker_identities  # noqa: E402
+
+# The window's icons, and the logo of a helper that is no longer offered.
+NOT_INSTALLED = {"icon.ico", "icon.png", "toolkit_reset-button-lights.png"}
 
 work = Path(tempfile.mkdtemp(prefix="v3-smoke-"))
 atexit.register(shutil.rmtree, work, ignore_errors=True)
@@ -108,6 +112,18 @@ def check_media(hs, label, wheel):
     print(f"{'PASS' if ok else 'FAIL'} {label}", flush=True)
 
 
+def check_every_medium(hs, label):
+    """Every media file came out of the EXE as it is in assets."""
+    def digest(path):
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    installed = {digest(path) for path in (hs / "Media").rglob("*") if path.is_file()}
+    missing = [path.name for path in sorted(ASSETS.iterdir())
+               if path.is_file() and path.name not in NOT_INSTALLED and digest(path) not in installed]
+    results[label] = {"ok": not missing, "missing": missing}
+    print(f"{'PASS' if not missing else 'FAIL'} {label} {' '.join(missing)}".rstrip(), flush=True)
+
+
 for name in ("spindoctor-cli", "spindoctor"):
     exe = isolate(name)
     hs, env = make_home(name)
@@ -124,6 +140,14 @@ for name in ("spindoctor-cli", "spindoctor"):
     (hs / "Media" / "Main Menu" / "Video" / "Favorites.mp4").unlink()
     run(f"{name}: fav rebuild worker", [exe, "--run-tool", "spindoctor-fav", "rebuild", "--apply"], env)
     check_media(hs, f"{name}: fav worker reinstalled media", "Favorites")
+    for wheel in ("Most Played", "Recently Played", "Recompiled"):
+        run(f"{name}: mainmenu add {wheel}", pre + ["mainmenu", "add", wheel, "--apply"], env)
+    (hs / "Databases" / "Toolkit").mkdir()
+    (hs / "Databases" / "Toolkit" / "Toolkit.xml").write_text("<menu/>", encoding="utf-8")
+    run(f"{name}: helpers on a wheel", pre + [
+        "install-tools", "--tool", ",".join(path.stem[len("toolkit_"):] for path in ASSETS.glob("toolkit_*.mp4")),
+        "--add-to-system", "Toolkit", "--output-dir", hs.parent / "wheel-helpers", "--apply"], env)
+    check_every_medium(hs, f"{name}: every media file installed")
     # Generated-BAT pattern: cmd must wait for the (possibly windowed) worker,
     # see its output and propagate its exit code.
     bat = exe.parent / "t.bat"

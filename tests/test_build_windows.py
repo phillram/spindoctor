@@ -10,10 +10,13 @@ independent one-file EXEs.
 from __future__ import annotations
 
 import importlib.util
+import os
 from pathlib import Path
 from types import ModuleType
 
 import pytest
+
+from spindoctor._bundled import media_module
 
 _MODULE_PATH = Path(__file__).resolve().parent.parent / "build" / "build_windows.py"
 
@@ -89,8 +92,28 @@ class TestRunPyinstaller:
         assert "--onefile" in cmd and "--onedir" not in cmd
         assert ("--windowed" if windowed else "--console") in cmd
         assert (bw.ASSETS_DIR / "archive").as_posix() not in text.replace("\\", "/")
-        added = [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "--add-data"]
-        assert len(added) == len(bw.iter_bundle_assets())
+
+    def test_wheel_media_stays_inside_the_exe(self, bw, monkeypatch, tmp_path):
+        cmd = self._command(bw, monkeypatch, tmp_path, "spindoctor-cli", False)
+
+        def given(option):
+            return [cmd[i + 1] for i, arg in enumerate(cmd) if arg == option]
+
+        # Only files read by path are data, which every start unpacks.
+        assert {Path(data.rsplit(os.pathsep, 1)[0]).name for data in given("--add-data")} == {
+            "icon.ico", "theme_blank.zip"}
+        media = {"bg_Favorites.png", "bg_Recently_Played.png", "music_Favorites.mp3", "navigate_sound.mp3"}
+        assert {media_module(name) for name in media} <= set(given("--hidden-import"))
+        for name in media:
+            holder = {}
+            source = (Path(given("--paths")[-1]) / f"{media_module(name)}.py").read_text(encoding="ascii")
+            exec(compile(source, name, "exec"), holder)
+            assert holder["DATA"] == (bw.ASSETS_DIR / name).read_bytes()
+
+    def test_two_files_cannot_share_a_module(self, bw, tmp_path):
+        (bw.ASSETS_DIR / "bg-Favorites.png").write_bytes(b"another")
+        with pytest.raises(SystemExit, match="rename"):
+            bw.write_media_modules(tmp_path / "media")
 
     def test_gui_bundles_embedded_workers(self, bw, monkeypatch, tmp_path):
         cmd = self._command(bw, monkeypatch, tmp_path, "spindoctor", True)
