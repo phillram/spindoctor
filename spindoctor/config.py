@@ -544,7 +544,8 @@ def config_problem() -> str:
 
 
 def _describe_problem(problem: str) -> str:
-    return (f"{CONFIG_FILE} is unreadable ({problem}). Fix it in a text editor, "
+    # The place comes before the long path: doctor cuts a line at the window's edge.
+    return (f"{CONFIG_FILE.name} is unreadable ({problem}). Fix {CONFIG_FILE} in a text editor, "
             "or delete it to start again with default settings.")
 
 
