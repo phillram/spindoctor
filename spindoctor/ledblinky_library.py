@@ -513,19 +513,14 @@ def _genre_databases(folder: Path) -> list[Path]:
 
 
 def listxml_cache_fresh(config: Config, program: Optional[str] = None) -> bool:
-    """Whether a ``-listxml`` cache newer than *program* (default
+    """Whether a current ``-listxml`` cache of *program* (default
     ``mame_executable``) exists."""
     program = program if program is not None else config.mame_executable
     if not program:
         return False
-    from .ledblinky import _resolved_mame_path, listxml_cache_path
+    from .ledblinky import listxml_cache_current
 
-    cache = listxml_cache_path(program)
-    mame = Path(_resolved_mame_path(program))
-    try:
-        return cache.exists() and (not mame.exists() or cache.stat().st_mtime >= mame.stat().st_mtime)
-    except OSError:
-        return False
+    return listxml_cache_current(program)
 
 
 def listxml_if_cached(config: Config) -> dict:

@@ -270,6 +270,25 @@ def test_mame_index_reads_named_ctrlr(tmp_path):
     assert lp.MameIndex(folder, "mame64.exe").keymap().get(1, "COIN") == ["KEYCODE_S"]
 
 
+def test_profiles_follow_the_cfg_and_ctrlr_folders_mame_ini_names(cabinet):
+    """Keys were read from MAME's own cfg and ctrlr folders whatever mame.ini said."""
+    mame = Path(cabinet.emulators_dir) / "MAME"
+    (mame / "cfg").rename(mame / "panel")
+    _write(mame / "cfg" / "default.cfg", _mame_cfg({"P1_BUTTON1": "KEYCODE_Z"}))      # left behind
+    _write(mame / "mame.ini", 'cfg_directory "panel"\nctrlrpath none;maps\nctrlr gun\n')
+    _write(mame / "maps" / "gun.cfg", _mame_cfg({"P1_BUTTON7": "KEYCODE_G"}))
+    _write(mame / "ctrlr" / "gun.cfg", _mame_cfg({"P1_BUTTON8": "KEYCODE_Z"}))         # left behind
+    _write(mame / "panel" / "mrdrillr.cfg", _mame_cfg({"P1_BUTTON2": "KEYCODE_C"}, tag=True))
+
+    b = lp.plan_profiles(cabinet)
+    km = b.resolver.for_game("MAME", "sf2")
+    assert km.get(1, "BUTTON1") == ["KEYCODE_A"]
+    assert km.get(1, "BUTTON7") == ["KEYCODE_G"]
+    assert km.get(1, "BUTTON8") == []
+    # Buttons set up in the game's own cfg keep their count.
+    assert "mrdrillr" not in b.result.controls_ini_community
+
+
 def test_mame_driver_keymap_ignores_builtins(cabinet):
     folder = Path(cabinet.emulators_dir) / "MAME"
     _write(folder / "cfg" / "coleco.cfg", _mame_cfg({"P1_BUTTON1": "KEYCODE_A"}, tag=True))
@@ -466,3 +485,184 @@ def test_profile_rewrite_keeps_comments_and_existing_line_endings(tmp_path):
     write_windows_text(path, text)
     assert b"; caf\xe9\r\n[a]\r\n; custom note\r\nx=3\r\n" in path.read_bytes()
     assert b"; Next category\r\n[b]\r\ny=2\r\n" in path.read_bytes()
+
+
+# ── what --apply must not lose ────────────────────────────────────────────────
+
+def _files(folder: Path) -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in folder.iterdir()}
+
+
+def _apply(config: Config) -> ET.Element:
+    """Apply the profiles, check a second run has nothing to do, and return the XML."""
+    lp.plan_profiles(config).write(dry_run=False)
+    assert lp.plan_profiles(config).write(dry_run=True).written == []
+    return ET.parse(Path(config.ledblinky_dir) / "LEDBlinkyControls.xml").getroot()
+
+
+def _group(root: ET.Element, wheel: str, game: str) -> ET.Element:
+    return next(g for e in root.iter("emulator") if e.get("emuname") == wheel
+                for g in e.iter("controlGroup") if g.get("groupName") == game)
+
+
+def _control(group: ET.Element, name: str) -> ET.Element:
+    return next(c for c in group.iter("control") if c.get("name") == name)
+
+
+def test_apply_keeps_accents_from_files_in_the_old_windows_encoding(cabinet):
+    """Accents were read as damage: Controls.ini couldn't hold it, so the run stopped after the XML."""
+    led = Path(cabinet.ledblinky_dir)
+    controls = led / "Controls.ini"
+    controls.write_bytes(controls.read_text(encoding="utf-8").replace(
+        "[sf2]\n", "[sf2]\ngamename=Café Fighter\n").encode("cp1252"))
+    backup = led / "controls.ini.20260527_211753.bak"
+    backup.write_bytes(backup.read_text(encoding="utf-8").replace("=Jab", "=Léger").encode("cp1252"))
+    wheel = Path(cabinet.hyperspin_dir) / "Databases" / "Capcom Play System II" / "Capcom Play System II.xml"
+    wheel.write_bytes("<menu><game name=\"sf2\"><description>Été</description></game></menu>".encode("cp1252"))
+
+    sf2 = _group(_apply(cabinet), "Capcom_Play_System_II", "sf2")
+    assert sf2.get("voice") == "Été"
+    assert _control(sf2, "P1_BUTTON1").get("voice") == "Léger"
+    # sf2ce borrowed its parent's entry.
+    assert controls.read_bytes().decode("cp1252").count("gamename=Café Fighter\n") == 2
+
+
+@pytest.mark.parametrize("flags", [[], ["--apply"]])
+def test_a_name_a_file_cannot_hold_stops_before_anything_is_written(cabinet, monkeypatch, flags):
+    from click.testing import CliRunner
+    import spindoctor.cli as cli_mod
+
+    led = Path(cabinet.ledblinky_dir)
+    (led / "Controls.ini").write_bytes(b"; Caf\xe9\n" + (led / "Controls.ini").read_bytes())
+    # The library is UTF-8, so it holds a name the live file's encoding has no letters for.
+    _write(ledblinky_library.LIBRARY_DIR / "Controls.ini", "[sf2ce]\ngamename=ストII\nP1_BUTTON1=1\n")
+    before = _files(led)
+    monkeypatch.setattr(cli_mod, "_cfg", lambda: cabinet)
+    result = CliRunner().invoke(cli_mod.cli, ["ledblinky", "profiles", *flags])
+    assert result.exit_code == 1 and isinstance(result.exception, SystemExit), result.output
+    out = " ".join(result.output.split())
+    assert "Controls.ini" in out and "gamename=ストII" in out and "Nothing was written" in out
+    assert _files(led) == before
+
+
+def test_a_locked_file_leaves_the_others_as_they_were(cabinet, monkeypatch):
+    from click.testing import CliRunner
+    import spindoctor.cli as cli_mod
+
+    led = Path(cabinet.ledblinky_dir)
+    before = _files(led)
+    write = lp.atomic_write_bytes
+
+    def locked(path, data):
+        if Path(path).name == "Colors.ini":
+            raise PermissionError(13, "The file is in use", str(path))
+        write(path, data)
+
+    monkeypatch.setattr(lp, "atomic_write_bytes", locked)
+    monkeypatch.setattr(cli_mod, "_cfg", lambda: cabinet)
+    result = CliRunner().invoke(cli_mod.cli, ["ledblinky", "profiles", "--apply", "--no-backup"])
+    assert result.exit_code == 1 and "The file is in use" in result.output
+    assert _files(led) == before
+
+
+def test_community_button_count_changes_only_button_lines(cabinet):
+    led = Path(cabinet.ledblinky_dir)
+    entry = ("[mrdrillr]\r\ngamename=Mr. Driller\r\nP1Controls=4-way Joystick+joy4way\r\n; mine\r\n"
+             "P1_START=1\r\nP1_BUTTON1=Drill\r\nP1_BUTTON2=Not used\r\nP1_BUTTON3=1\r\nmirrored=0\r\n\r\n"
+             "[mrdrillr]\r\nnotes=second copy\r\nP1_BUTTON2=1\r\n")
+    (led / "Controls.ini").write_bytes(
+        entry.encode() + b"\r\n[doa2]\r\nP1_BUTTON1=1\r\n\r\n[sf2]\r\nP1_BUTTON1=1\r\nP1_BUTTON4=1\r\nP1_COIN=1\r\n")
+    (led / "Colors.ini").write_bytes(
+        b"[mrdrillr]\r\nP1_BUTTON1=Blue\r\nP1_BUTTON2=Red\r\nP3_BUTTON2=Green\r\n\r\n"
+        b"[sf2]\r\nP1_BUTTON1=Lime\r\nP3_BUTTON1=Green\r\n")
+    _write(led / "controls.ini.20260527_211753.bak",
+           "[mrdrillr]\nP1NumButtons=1\nP1_BUTTON1=Drill\n\n"
+           "[sf2]\nP1NumButtons=3\nP1_BUTTON1=Jab\nP1_BUTTON2=Strong\nP1_BUTTON3=Fierce\n")
+    _apply(cabinet)
+
+    after = (led / "Controls.ini").read_bytes().decode()
+    for gone in ("P1_BUTTON2=Not used\r\n", "P1_BUTTON3=1\r\n", "P1_BUTTON2=1\r\n"):
+        entry = entry.replace(gone, "")
+    assert after.startswith(entry)
+    assert "[sf2]\r\nP1_BUTTON1=1\r\nP1_BUTTON2=1\r\nP1_BUTTON3=1\r\nP1_COIN=1\r\n" in after
+    # P3 is where `admin-buttons set` puts the cabinet's own buttons.
+    assert (led / "Colors.ini").read_bytes().startswith(
+        b"[mrdrillr]\r\nP1_BUTTON1=Blue\r\nP3_BUTTON2=Green\r\n\r\n"
+        b"[sf2]\r\nP1_BUTTON1=Lime\r\nP3_BUTTON1=Green\r\nP1_BUTTON2=Lime\r\nP1_BUTTON3=Lime\r\n")
+
+
+def test_a_borrowed_controls_entry_keeps_the_games_own_colors(cabinet):
+    colors = Path(cabinet.ledblinky_dir) / "Colors.ini"
+    colors.write_text(colors.read_text(encoding="utf-8") + "\n[sf2ce]\nP1_BUTTON1=Purple\n", encoding="utf-8")
+    _apply(cabinet)
+    assert "[sf2ce]\nP1_BUTTON1=Purple\nP1_START=Black\n" in colors.read_text(encoding="utf-8")
+
+
+def _edit_group(config: Config, wheel: str, game: str, *edits: tuple[str, str]) -> None:
+    """Hand-edit one game's group in LEDBlinkyControls.xml."""
+    path = Path(config.ledblinky_dir) / "LEDBlinkyControls.xml"
+    text = path.read_text(encoding="utf-8")
+    start = text.index(f'groupName="{game}"', text.index(f'emuname="{wheel}"'))
+    end = text.index("</controlGroup>", start)
+    group = text[start:end]
+    for old, new in edits:
+        assert old in group
+        group = group.replace(old, new, 1)
+    path.write_text(text[:start] + group + text[end:], encoding="utf-8")
+
+
+def test_apply_keeps_a_handheld_games_edits(cabinet):
+    wheel = "Konami Handheld"
+    root = Path(cabinet.hyperspin_dir)
+    _db(root, "Main Menu", [(wheel, "", "")])
+    _db(root, wheel, [("kgradius", "Gradius", "")])
+    _write(Path(cabinet.rocketlauncher_dir) / "Settings" / wheel / "Emulators.ini", "[ROMS]\nDefault_Emulator=MAME\n")
+    _write(Path(cabinet.emulators_dir) / "MAME" / "cfg" / "kgradius.cfg",
+           _mame_cfg({"P1_BUTTON1": "KEYCODE_A", "P1_BUTTON2": "KEYCODE_B"}, tag=True))
+    first = _group(_apply(cabinet), "Konami_Handheld", "kgradius")
+    color = _control(first, "P1_BUTTON1").get("color")
+    _edit_group(cabinet, "Konami_Handheld", "kgradius", ('color="Plum"', 'color="Pink"'),
+                (f'color="{color}"', 'color="Purple"'))
+
+    _write(Path(cabinet.emulators_dir) / "MAME" / "cfg" / "kgradius.cfg",
+           _mame_cfg({"P1_BUTTON1": "KEYCODE_C", "P1_BUTTON2": "KEYCODE_B"}, tag=True))
+    again = _group(_apply(cabinet), "Konami_Handheld", "kgradius")
+    button = _control(again, "P1_BUTTON1")
+    assert (button.get("color"), button.get("inputCodes")) == ("Purple", "KEYCODE_C")
+    assert _control(again, "UI_CANCEL").get("color") == "Pink"
+
+
+def test_apply_keeps_an_arcade_games_edits(cabinet):
+    led = Path(cabinet.ledblinky_dir)
+    _apply(cabinet)
+    _edit_group(cabinet, "Capcom_Play_System_II", "sf2", ('color="Plum"', 'color="Pink"'),
+                ('voice="Street Fighter II"', 'voice="Street Fighter two"'),
+                ('name="P1_BUTTON1" voice="Jab"', 'name="P1_BUTTON1" voice="Light punch"'))
+    # No Colors.ini entry of its own, so the group is the only place for its colors.
+    _edit_group(cabinet, "Capcom_Play_System_II", "sf2xbox", ('color="Red"', 'color="Purple"'))
+    # An edit in Colors.ini still reaches the wheel.
+    colors = led / "Colors.ini"
+    colors.write_text(colors.read_text(encoding="utf-8").replace(
+        "[sf2]\nP1_BUTTON1=Red", "[sf2]\nP1_BUTTON1=Lime"), encoding="utf-8")
+
+    root = _apply(cabinet)
+    sf2 = _group(root, "Capcom_Play_System_II", "sf2")
+    assert sf2.get("voice") == "Street Fighter two"
+    assert _control(sf2, "UI_CANCEL").get("color") == "Pink"
+    button = _control(sf2, "P1_BUTTON1")
+    assert (button.get("color"), button.get("voice")) == ("Lime", "Light punch")
+    assert _control(_group(root, "Capcom_Play_System_II", "sf2xbox"), "P1_BUTTON1").get("color") == "Purple"
+
+
+def test_collection_refresh_keeps_the_wheels_default_group(cabinet):
+    path = Path(cabinet.ledblinky_dir) / "LEDBlinkyControls.xml"
+    default = ('    <controlGroup groupName="DEFAULT" voice="Mine" numPlayers="2" alternating="0">\n'
+               '      <player number="1" />\n    </controlGroup>\n')
+    path.write_text(path.read_text(encoding="utf-8").replace(
+        '  <emulator emuname="OTHER"',
+        f'  <emulator emuname="Favorites" emuDesc="">\n{default}  </emulator>\n  <emulator emuname="OTHER"'),
+        encoding="utf-8")
+    lp.sync_collection(cabinet, "Favorites", dry_run=False)
+    text = path.read_text(encoding="utf-8")
+    assert default in text and _group(ET.fromstring(text), "Favorites", "sf2") is not None
+    assert lp.sync_collection(cabinet, "Favorites").written == []

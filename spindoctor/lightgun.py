@@ -272,11 +272,6 @@ DEMULSHOOTER_POST_RE = re.compile(
     r"^[ \t]*Post_Launch_App[ \t]*=[ \t]*(?P<value>[^\r\n]*demulshooter[^\r\n]*)",
     re.IGNORECASE | re.MULTILINE,
 )
-# Any Post_Launch_App: configure overwrites it, whatever it runs.
-_POST_LAUNCH_RE = re.compile(
-    r"^[ \t]*Post_Launch_App[ \t]*=[ \t]*([^\r\n]*)",
-    re.IGNORECASE | re.MULTILINE,
-)
 
 
 @dataclass
@@ -703,19 +698,22 @@ def plan_wire_system(
         section=section,
     )
     body = _read_windows_text(ini_path)
-    existing_pre = DEMULSHOOTER_PRE_RE.search(body)
-    existing_post = _POST_LAUNCH_RE.search(body)
-    if existing_pre and existing_pre.group(1).strip() != pre_cmd:
+    # Each key holds one command, so whatever is there now has to give way.
+    existing_pre = _ini_key_value(body, section, "Pre_Launch_App")
+    existing_post = _ini_key_value(body, section, "Post_Launch_App")
+    if existing_pre and existing_pre != pre_cmd:
         plan.replace_pre = True
         plan.notes.append(
-            f"Existing Pre_Launch_App will be replaced "
-            f"(was: {existing_pre.group(1).strip()})."
+            f"Existing Pre_Launch_App will be replaced (was: {existing_pre})."
+            + ("" if "demulshooter" in existing_pre.lower() else
+               f" RocketLauncher will no longer run that program before {system_name}'s games.")
         )
-    if existing_post and existing_post.group(1).strip() and existing_post.group(1).strip() != post_cmd:
+    if existing_post and existing_post != post_cmd:
         plan.replace_post = True
         plan.notes.append(
-            f"Existing Post_Launch_App will be replaced "
-            f"(was: {existing_post.group(1).strip()})."
+            f"Existing Post_Launch_App will be replaced (was: {existing_post})."
+            + ("" if "demulshooter" in existing_post.lower() else
+               f" RocketLauncher will no longer run that program after {system_name}'s games.")
         )
 
     # The hook comes on top of whatever User Functions already start.
@@ -743,6 +741,7 @@ def apply_wire_plan(plan: WirePlan, config: Config) -> Path:
 
     Only ``Pre_Launch_App`` / ``Post_Launch_App`` change; the plan points at
     a settings file that already exists (see :func:`plan_wire_system`).
+    Callers back the file up first when the plan replaces a command.
     """
     ini_path = plan.ini_path
     from .rocketlauncher import _read_windows_text_with_encoding
@@ -758,6 +757,28 @@ def apply_wire_plan(plan: WirePlan, config: Config) -> Path:
     return ini_path
 
 
+def _ini_section_span(body: str, section: str) -> Optional[tuple[int, int]]:
+    """Where the lines of ``[section]`` start and end in INI *body*, or None."""
+    header = re.search(rf"^\[{re.escape(section)}\][ \t]*(?=\r?$)", body,
+                       re.IGNORECASE | re.MULTILINE)
+    if header is None:
+        return None
+    following = re.compile(r"^[ \t]*\[", re.MULTILINE).search(body, pos=header.end())
+    return header.end(), following.start() if following else len(body)
+
+
+def _ini_key_re(key: str) -> re.Pattern:
+    return re.compile(rf"^[ \t]*{re.escape(key)}[ \t]*=([^\r\n]*)",
+                      re.IGNORECASE | re.MULTILINE)
+
+
+def _ini_key_value(body: str, section: str, key: str) -> str:
+    """The value :func:`_upsert_ini_key` would replace; "" when there is none."""
+    span = _ini_section_span(body, section)
+    found = _ini_key_re(key).search(body[slice(*span)]) if span else None
+    return found.group(1).strip() if found else ""
+
+
 def _upsert_ini_key(body: str, section: str, key: str, value: str) -> str:
     """Insert or replace ``key=value`` inside ``[section]`` in INI *body*.
 
@@ -766,13 +787,9 @@ def _upsert_ini_key(body: str, section: str, key: str, value: str) -> str:
     RocketLauncher — full INI parsing would lose blank lines and the
     handwritten comments many Tur builds keep around.
     """
-    section_re = re.compile(rf"^\[{re.escape(section)}\][ \t]*(?=\r?$)",
-                            re.IGNORECASE | re.MULTILINE)
-    key_re = re.compile(rf"^[ \t]*{re.escape(key)}[ \t]*=[^\r\n]*",
-                        re.IGNORECASE | re.MULTILINE)
-
-    section_match = section_re.search(body)
-    if not section_match:
+    key_re = _ini_key_re(key)
+    span = _ini_section_span(body, section)
+    if span is None:
         # Append a new section at end.
         eol = "\r\n" if "\r\n" in body else "\n"
         if body and not body.endswith(eol):
@@ -780,10 +797,7 @@ def _upsert_ini_key(body: str, section: str, key: str, value: str) -> str:
         body += f"{eol}[{section}]{eol}{key}={value}{eol}"
         return body
 
-    # Find the bounds of the matched section (until next [section] or EOF).
-    start = section_match.end()
-    next_section = re.compile(r"^[ \t]*\[", re.MULTILINE).search(body, pos=start)
-    end = next_section.start() if next_section else len(body)
+    start, end = span
     chunk = body[start:end]
 
     if key_re.search(chunk):

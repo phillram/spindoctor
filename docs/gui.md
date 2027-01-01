@@ -136,7 +136,8 @@ missing its file is only named below the list.
 ### LEDBlinky
 
 Set up controls, generate/audit/prune profiles, adjust colors and brightness,
-and manage lighting behavior. **LED animations (.lwax)** makes animations
+manage lighting behavior, and back up or restore the LEDBlinky folder.
+**LED animations (.lwax)** makes animations
 (cute themes and your own colorways of them, fades, a button map test, the
 pattern library) and rates any animation for flashing. New animations need
 signing in LEDBlinky's Animation Editor: see [LED animations](led-animations.md).

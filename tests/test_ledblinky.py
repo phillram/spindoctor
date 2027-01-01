@@ -1251,6 +1251,34 @@ def test_sync_players_override_does_not_affect_p1(tmp_path):
     assert "P1_BUTTON1=Blue" in text  # P1 unchanged
 
 
+# ─── Colors.ini with no newline after its last line ───────────────────────────
+
+@pytest.mark.parametrize("newline", ["\r\n", "\n"])
+@pytest.mark.parametrize("last", [["P1_BUTTON1=White"], ["P1_BUTTON1=White", "; mine"]])
+@pytest.mark.parametrize("command, added", [
+    ("admin-buttons set", ["P3_BUTTON1=Red", "P3_BUTTON2=Blue"]),
+    ("sync-players", ["P2_BUTTON1=White"]),
+    ("fill-defaults", ["P1_JOYSTICK=White", "P1_START=White", "P1_COIN=White"]),
+])
+def test_colors_ini_keys_go_after_an_unended_last_line(tmp_path, command, added, last, newline):
+    """The first key added was glued onto the file's last line, which lost both."""
+    cfg = _make_cfg(tmp_path)
+    _write_db(tmp_path, "Arcade", ["galaga"])
+    colors = tmp_path / "Colors.ini"
+    # Two [galaga] sections: LEDBlinky may read either.
+    colors.write_bytes(newline.join(["[galaga]", "P1_BUTTON1=White", "", "[galaga]", *last]).encode())
+    (tmp_path / "Controls.ini").write_text("[galaga]\nP1_BUTTON1=1\nP2_BUTTON1=1\n", encoding="utf-8")
+    if command == "admin-buttons set":
+        ledblinky.patch_admin_button_colors(cfg, ["Red", "Blue"], dry_run=False, backup=False)
+    elif command == "sync-players":
+        sync_player_colors(cfg, dry_run=False, backup=False)
+    else:
+        ledblinky.fill_default_colors(cfg, n_buttons=1, override_uniform=True, dry_run=False, backup=False)
+
+    want = ["[galaga]", "P1_BUTTON1=White", *added, "", "[galaga]", *last, *added, ""]
+    assert colors.read_bytes().decode().split(newline) == want
+
+
 # ─── filename constant casing regression tests ────────────────────────────────
 # LedBlinky is a Windows application whose filenames have specific mixed-case
 # spellings.  Linux CI uses a case-sensitive filesystem, so even one wrong

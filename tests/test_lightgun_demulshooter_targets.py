@@ -15,6 +15,7 @@ from click import unstyle
 from click.testing import CliRunner
 
 from spindoctor import health
+from spindoctor.backup import find_sidecars
 from spindoctor.cli import cli
 from spindoctor.config import Config, load_config, save_config
 from spindoctor.lightgun import (
@@ -171,6 +172,40 @@ def test_configure_cli_explains_and_changes_nothing(tmp_path, config_home, apply
     assert "Nothing to wire" in out
     assert ini.read_text(encoding="utf-8") == before
     assert "MAME" not in load_config().lightgun_systems()
+
+
+@pytest.mark.parametrize("hook, when", [("Pre_Launch_App", "before"), ("Post_Launch_App", "after")])
+def test_configure_says_and_backs_up_what_it_replaces(tmp_path, config_home, hook, when):
+    """Another program's command was replaced with no word of it and no copy."""
+    other = r"C:\Tools\[CRT]\SetRes.exe 640 480"
+    body = f"[Settings]\nDefault_Emulator=Emu\n{hook}={other}\n[Emu]\n{hook}=keep me\n"
+    cfg, ini = _cabinet(tmp_path, "Sega Model 2", body)
+    _write(Path(cfg.rocketlauncher_dir) / "Modules" / "DemulShooter" / "DemulShooter.exe")
+    save_config(cfg)
+
+    def configure(*flags):
+        result = CliRunner().invoke(cli, ["lightgun", "configure", "--system", "Sega Model 2", *flags])
+        assert result.exit_code == 0, result.output
+        return " ".join(unstyle(result.output).split())
+
+    preview = configure()
+    assert f"Existing {hook} will be replaced (was: {other})" in preview
+    assert f"RocketLauncher will no longer run that program {when} Sega Model 2's games" in preview
+    assert "backed up first" in preview
+    assert [p.name for p in ini.parent.iterdir()] == [ini.name]
+    assert ini.read_text(encoding="utf-8") == body
+
+    applied = configure("--apply")
+    after = ini.read_text(encoding="utf-8")
+    assert other not in after and "-target=model2" in after
+    assert after.endswith(f"[Emu]\n{hook}=keep me\n")
+    backup, = find_sidecars(ini)
+    assert backup.read_text(encoding="utf-8") == body
+    assert "Backup:" in applied
+
+    # Nothing of anyone's is left to replace.
+    assert "replaced" not in configure("--apply")
+    assert find_sidecars(ini) == [backup]
 
 
 # ─── doctor ─────────────────────────────────────────────────────────────────

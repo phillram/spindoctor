@@ -1151,6 +1151,23 @@ def _inline_background_work(monkeypatch):
 # ─── Tk-construction smoke test ───────────────────────────────────────────────
 
 
+def _shared_grid_cells(widget):
+    """Pairs of gridded widgets under *widget* that cover one cell of the same parent."""
+    shared, taken = [], {}
+    for child in widget.grid_slaves():
+        info = child.grid_info()
+        for row in range(int(info["row"]), int(info["row"]) + int(info["rowspan"])):
+            for col in range(int(info["column"]), int(info["column"]) + int(info["columnspan"])):
+                other = taken.setdefault((row, col), child)
+                if other is not child:
+                    names = {str(w.cget("text")) if "text" in w.keys() else str(w) for w in (other, child)}
+                    if (row, names) not in shared:
+                        shared.append((row, names))
+    for child in widget.winfo_children():
+        shared += _shared_grid_cells(child)
+    return shared
+
+
 def test_gui_constructs_against_real_tk(monkeypatch):
     """Actually instantiate the GUI against a Tk root.
 
@@ -1192,6 +1209,8 @@ def test_gui_constructs_against_real_tk(monkeypatch):
         # regress UX without anyone noticing. See `_build_layout` for
         # the rationale behind the sequencing.
         assert app._tab_base_names == list(_PAGE_ORDER)
+        # Two sections in one grid cell: the later one hides the other.
+        assert _shared_grid_cells(app._nb) == []
         # The hoisted widgets that have crashed in past releases:
         assert app._output is not None
         assert app._status_var is not None

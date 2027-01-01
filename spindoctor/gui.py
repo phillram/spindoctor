@@ -12518,13 +12518,13 @@ class _SpinDoctorGUI:
             command=self._run_led_restore,
         ).grid(row=4, column=0, columnspan=2, sticky="w", padx=6, pady=(4, 6))
 
-        # ── Step 10 — LED Animations (.lwax) ─────────────────────────────────
+        # ── LED Animations (.lwax) ───────────────────────────────────────────
         # Every control here runs a `ledblinky lwax` command; the theme list
         # comes from `lwax cute --list --json`.
         anim_frame = self.ttk.LabelFrame(
             frame, text="LED animations (.lwax)",
         )
-        anim_frame.grid(row=10, column=0, columnspan=4, sticky="ew", pady=(12, 0))
+        anim_frame.grid(row=11, column=0, columnspan=4, sticky="ew", pady=(12, 0))
         anim_frame.columnconfigure(1, weight=1)
 
         self._help_text(

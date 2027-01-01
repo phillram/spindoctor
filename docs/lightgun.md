@@ -30,6 +30,12 @@ The system must already have RocketLauncher settings:
 `Settings/<System>.ini` (`[Settings]`). Configuration writes
 `Pre_Launch_App`/`Post_Launch_App`, not module AHK files.
 
+Each key holds one command, so a command already there, DemulShooter's or
+another program's, is replaced. The preview names it. `--apply` copies the INI
+to a `.bak` first while `backup_before_modify` is on, and
+`spindoctor backup sidecar restore` puts it back. A program you still need has
+to start some other way, such as from a User Functions file.
+
 | System name contains | Default DemulShooter target |
 |---|---|
 | Naomi / Atomiswave | `demul07a` |
