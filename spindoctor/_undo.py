@@ -4,6 +4,26 @@ import json
 from ._utils import atomic_write_bytes
 
 
+def read_record(path, key=None, fields=()):
+    """The undo record at *path*.
+
+    Raises ``ValueError``, with a message for the user, when it is damaged: cut
+    off, or with something else than entries with *fields* in its list *key*.
+    """
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        whole = isinstance(data, dict)
+        if whole and key:
+            entries = data.get(key, [])
+            whole = isinstance(entries, list) and all(
+                isinstance(e, dict) and all(isinstance(e.get(f), str) for f in fields) for e in entries)
+    except ValueError:
+        whole = False
+    if not whole:
+        raise ValueError(f"The undo record {path} is damaged, so this run can't be undone. Nothing was changed.")
+    return data
+
+
 def checkpoint(path, data):
     """Replace a recovery record before starting the next filesystem change."""
     path.parent.mkdir(parents=True, exist_ok=True)

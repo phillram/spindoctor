@@ -6,9 +6,10 @@ tree, and ``/tmp``. This module catalogs those locations as named
 *categories*, scans them on demand, and removes selected entries.
 
 Each category declares whether it is *safe* to delete by default. Caches
-(API responses, match decisions) are safe — re-running the relevant
+(API responses, MAME's game list) are safe — re-running the relevant
 command rebuilds them. Undo manifests and DB backups are flagged unsafe
-because deleting them removes a recovery option.
+because deleting them removes a recovery option, and match decisions
+because some were made by hand.
 
 The module is pure: it does not print, prompt, or touch the network. The
 CLI in :mod:`spindoctor.cli` formats reports and confirms before calling
@@ -104,10 +105,11 @@ def _match_cache(config: Config) -> CategoryReport:
         key="match-cache",
         own_folder=True,
         label="Metadata match decisions",
-        description="Cached game-to-metadata picks per system. Rebuilt by `fetch-meta`.",
+        description="Which online game each of yours was matched to, your own choices and skips included.",
         location=str(d),
-        safe=True,
+        safe=False,
         files=_scan_glob(d, "*.json"),
+        note="Choices you made by hand are not rebuilt: you are asked again.",
     )
 
 
@@ -117,10 +119,11 @@ def _media_pick_cache(config: Config) -> CategoryReport:
         key="media-pick-cache",
         own_folder=True,
         label="Media picker decisions",
-        description="Cached media-asset selections per system. Rebuilt by `fetch-media`.",
+        description="Which picture or video was chosen for each game, your own choices included.",
         location=str(d),
-        safe=True,
+        safe=False,
         files=_scan_glob(d, "*.json"),
+        note="Choices you made by hand are not rebuilt: you are asked again.",
     )
 
 
@@ -130,10 +133,11 @@ def _pc_titles_cache(config: Config) -> CategoryReport:
         key="pc-titles-cache",
         own_folder=True,
         label="PC/Steam title confirmations",
-        description="Cached title confirmations for PC/Windows/Steam scans. Rebuilt by `add-pc-system` / `pc-rename`.",
+        description="The titles you confirmed for PC/Windows/Steam games.",
         location=str(d),
-        safe=True,
+        safe=False,
         files=_scan_glob(d, "*.json"),
+        note="Choices you made by hand are not rebuilt: you are asked again.",
     )
 
 
@@ -244,11 +248,17 @@ def _misplaced_manifests(config: Config, *, scan_files=None) -> CategoryReport:
     )
 
 
+def _own_backups(files: list[FileEntry]) -> list[FileEntry]:
+    """The ones SpinDoctor made, which have a date in their name. A ``MAME.bak``
+    is somebody's own copy."""
+    return [f for f in files if _NAME_DATE.search(f.path.name)]
+
+
 def _db_backups(config: Config, *, scan_files=None) -> CategoryReport:
     base = config.databases_dir if config.hyperspin_dir else None
     files: list[FileEntry] = []
     if base and base.exists():
-        files = (scan_files or _scan_glob)(base, "*.bak", recursive=True)
+        files = _own_backups((scan_files or _scan_glob)(base, "*.bak", recursive=True))
     return CategoryReport(
         key="db-backups",
         label="HyperSpin XML database backups",
@@ -264,7 +274,12 @@ def _ledblinky_backups(config: Config, *, scan_files=None) -> CategoryReport:
     base = Path(config.ledblinky_dir) if config.ledblinky_dir else None
     files: list[FileEntry] = []
     if base and base.exists():
-        files = (scan_files or _scan_glob)(base, "*.bak", recursive=True)
+        from .ledblinky_library import find_community_controls
+
+        # `ledblinky profiles` reads button layouts from this one.
+        in_use = find_community_controls(base, config)
+        files = [f for f in _own_backups((scan_files or _scan_glob)(base, "*.bak", recursive=True))
+                 if f.path != in_use]
     return CategoryReport(
         key="ledblinky-backups",
         label="LEDBlinky file backups",
@@ -377,6 +392,7 @@ _CATEGORY_FNS: dict[str, _CategoryFn] = {
 
 CATEGORY_KEYS: tuple[str, ...] = tuple(_CATEGORY_FNS)
 SAFE_CATEGORY_KEYS = tuple(k for k in CATEGORY_KEYS if k not in {
+    "match-cache", "media-pick-cache", "pc-titles-cache",
     "misplaced-manifests", "migration-manifests", "restructure-manifests", "db-backups", "ledblinky-backups",
 })
 

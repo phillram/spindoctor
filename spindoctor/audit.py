@@ -770,6 +770,7 @@ def audit_system(
     # Iterate in sorted order so entry order — and therefore the fuzzy-match
     # pass below — is deterministic (set iteration order is randomized per
     # process, which made ambiguous fuzzy matches non-reproducible).
+    ignored = config.ignored_names(system_name)
     for low in sorted(set(roms_by_lower) | set(db_by_lower)):
         rom_key = roms_by_lower.get(low)
         db_key = db_by_lower.get(low)
@@ -777,7 +778,7 @@ def audit_system(
         in_database = db_key is not None
         db_entry = db_games.get(db_key) if db_key is not None else None
         name = db_key or rom_key  # canonical display name
-        is_ignored = config.is_ignored(name, system_name)
+        is_ignored = name.casefold() in ignored
 
         if in_database and rom_exists:
             claimed_db_names.add(db_key)

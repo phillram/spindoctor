@@ -401,7 +401,7 @@ command-specific, not universal guarantees.
 |---|---|
 | XML/INI edits with a `.bak` | Inspect `backup sidecar --help`, or restore a reviewed backup |
 | Migration | `migrate --undo latest` or a manifest path |
-| Curation archive | `curate --undo` (the last archive run, every system it covered; with `--system`, only that system's last one) |
+| Curation archive | `curate --undo` (the last archive run, every system it covered; with `--system`, only that system's last one; with `--manifest FILE`, that one) |
 | Black, unplayable or silent video fix | `check-videos --undo --apply` (the originals of the last fix) |
 | Media import | `media-scan --undo` |
 | Generated media | `generate-media undo --apply` (the last batch put in); `undo --system WHEEL --game GAME --apply` (only those games' files, from any put-in) |

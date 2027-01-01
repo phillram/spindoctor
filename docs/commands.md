@@ -155,7 +155,7 @@ Options: `--help`.
 
 Curate region/version variants — keep the best, retire the rest.
 
-Options: `--system/-s`, `--all`, `--regions`, `--include-proto`, `--prefer-revision`, `--apply`, `--action`, `--yes`, `--undo`, `--list-manifests`, `--verbose`, `--help`.
+Options: `--system/-s`, `--all`, `--regions`, `--include-proto`, `--prefer-revision`, `--apply`, `--action`, `--yes`, `--files-from`, `--undo`, `--manifest`, `--list-manifests`, `--verbose`, `--help`.
 
 
 ## `diff`

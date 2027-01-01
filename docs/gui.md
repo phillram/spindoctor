@@ -100,8 +100,11 @@ media for the game that was scanned, or previews it with **Apply changes** off.
 ### Maintenance
 
 Preview region/revision curation and veto individual retirements before applying.
-Archive supports undo; permanent deletion does not. Also manage ignores and
-preview cache/manifest cleanup.
+A file you untick there is remembered, and **Archive or delete duplicates** and
+the CLI leave it alone too, until you tick it again. The preview window follows
+**Apply changes** like every other button. Archive supports undo; permanent
+deletion does not. Also manage ignores and preview cache/manifest cleanup.
+Cleanup asks before it deletes backups, undo records, or choices you made by hand.
 
 ![Maintenance](screenshots/06-maintenance.png)
 
