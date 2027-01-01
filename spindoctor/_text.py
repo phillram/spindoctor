@@ -7,9 +7,8 @@ from typing import Optional
 from ._utils import atomic_write_bytes
 
 
-def read_windows_text_with_encoding(path: Path) -> tuple[str, str]:
+def decode_windows_text(data: bytes) -> tuple[str, str]:
     """Keep byte order, BOM and newlines; refuse damaged UTF-16."""
-    data = path.read_bytes()
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         encoding = "utf-16-le" if data.startswith(b"\xff\xfe") else "utf-16-be"
         return data.decode(encoding), encoding
@@ -18,6 +17,11 @@ def read_windows_text_with_encoding(path: Path) -> tuple[str, str]:
         return data.decode(encoding), encoding
     except UnicodeDecodeError:
         return data.decode("cp1252", errors="surrogateescape"), "cp1252"
+
+
+def read_windows_text_with_encoding(path: Path) -> tuple[str, str]:
+    """:func:`decode_windows_text` of a file."""
+    return decode_windows_text(path.read_bytes())
 
 
 def read_editable_text(path: Path) -> str:

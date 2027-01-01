@@ -4,6 +4,7 @@ from tests.helpers import write_bytes as _write_bytes
 
 from spindoctor import config
 from spindoctor import favorites
+from spindoctor import playtime
 from spindoctor import recent
 
 from datetime import datetime
@@ -36,6 +37,36 @@ def test_parse_time_handles_common_formats():
     assert _parse_time("Friday June 12, 2026 08:18:02 PM") == datetime(2026, 6, 12, 20, 18, 2)
     assert _parse_time("not a timestamp") is None
     assert _parse_time("") is None
+
+
+@pytest.mark.parametrize("value,expected", [
+    # RocketLauncher's order, with the names in the Windows language.
+    ("Freitag Juni 12, 2026 08:18:02", datetime(2026, 6, 12, 8, 18, 2)),
+    ("vendredi août 7, 2026 08:18:02", datetime(2026, 8, 7, 8, 18, 2)),
+    ("viernes junio 12, 2026 08:18:02 p. m.", datetime(2026, 6, 12, 20, 18, 2)),
+    ("пятница июня 12, 2026 08:18:02", datetime(2026, 6, 12, 8, 18, 2)),
+    ("金曜日 6月 12, 2026 08:18:02 午後", datetime(2026, 6, 12, 20, 18, 2)),
+    # Saved in the PC's own code page, read as Western European.
+    ("środa września 9, 2026 08:18:02".encode("cp1250").decode("cp1252"),
+     datetime(2026, 9, 9, 8, 18, 2)),
+    # November in Polish, October in Croatian.
+    ("piątek listopada 6, 2026 08:18:02", datetime(2026, 11, 6, 8, 18, 2)),
+    ("petak listopada 2, 2026 08:18:02", datetime(2026, 10, 2, 8, 18, 2)),
+    # In numbers: read only when it can't be read two ways.
+    ("12.06.2026 20:18:02", datetime(2026, 6, 12, 20, 18, 2)),
+    ("25/06/2026 20:18:02", datetime(2026, 6, 25, 20, 18, 2)),
+    ("06/25/2026 08:18:02 PM", datetime(2026, 6, 25, 20, 18, 2)),
+    ("05/06/2026 20:18:02", None),
+    ("Friday Foo 12, 2026 08:18:02 PM", None),
+    ("June 31, 2026 08:18:02 PM", None),
+])
+def test_parse_time_reads_other_languages_and_never_guesses(value, expected):
+    assert _parse_time(value) == expected
+
+
+def test_dates_with_and_without_an_offset_sort_together():
+    dates = [_parse_time("2026-04-27T18:33:12+00:00"), _parse_time("2026-04-29 18:33:12")]
+    assert sorted(dates) == dates
 
 
 def test_ranked_builder_reuses_source_cache_and_preserves_metadata(config_home, tmp_path, monkeypatch):
@@ -165,6 +196,45 @@ def test_read_stats_file_handles_utf8_bom(tmp_path):
     records = _read_stats_file(ini, "MAME", warnings=warnings)
     assert [r.rom_name for r in records] == ["pacman"]
     assert warnings == []
+
+
+def test_a_date_that_cant_be_read_is_reported(tmp_path):
+    ini = tmp_path / "NES.ini"
+    ini.write_text(
+        "[Contra]\nLast_Time_Played=05/06/2026 20:18:02\n"
+        "[Tetris]\nLast_Time_Played=Freitag Juni 12, 2026 08:18:02\n"
+        "[Never played]\nLast_Time_Played=-3\n", encoding="utf-8")
+    warnings: list[str] = []
+    records = _read_stats_file(ini, "NES", warnings=warnings)
+    assert "Tetris" in [r.rom_name for r in records] and "Contra" not in [r.rom_name for r in records]
+    assert len(warnings) == 1
+    assert "1 game(s)" in warnings[0] and "05/06/2026 20:18:02" in warnings[0]
+
+
+# RocketLauncher leaves out the last bracket of a name that ends in one.
+@pytest.mark.parametrize("header,name", [
+    ("[Contra (U) [!]", "Contra (U) [!]"),
+    ("[Contra (U) [!]]", "Contra (U) [!]"),
+    ("[Contra [b1] (U)]", "Contra [b1] (U)"),
+])
+@pytest.mark.parametrize("wheel", ["Recently Played", "Most Played"])
+def test_games_with_brackets_in_their_name_reach_the_wheels(config_home, tmp_path, header, name, wheel):
+    hs, rl = tmp_path / "hs", tmp_path / "rl"
+    (tmp_path / "roms" / "NES").mkdir(parents=True)
+    (hs / "Databases" / "NES").mkdir(parents=True)
+    (hs / "Databases" / "NES" / "NES.xml").write_text(
+        f'<menu><game name="{name}"><description>{name}</description></game></menu>', encoding="utf-8")
+    (rl / "Data" / "Statistics").mkdir(parents=True)
+    (rl / "Data" / "Statistics" / "NES.ini").write_text(
+        f"{header}\nNumber_of_Times_Played=1\nTotal_Time_Played=60\n"
+        "Last_Time_Played=Friday June 12, 2026 08:18:02 PM\n", encoding="utf-8")
+    cfg = Config(roms_dir=str(tmp_path / "roms"), hyperspin_dir=str(hs), rocketlauncher_dir=str(rl))
+
+    build = rebuild if wheel == "Recently Played" else playtime.build_most_played_wheel
+    summary = build(cfg)
+
+    assert summary.entries == 1
+    assert f"01. {name} (NES)" in summary.db_path.read_text(encoding="utf-8")
 
 
 def test_top_recent_dedupes_and_sorts():

@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 from . import __app_name__, __version__
+from ._play_dates import parse_play_date
 from .config import Config, get_systems, load_config
 from ._testrun import ActiveRunError, refuse_during_test_run
 from ._wheels import (
@@ -47,13 +48,6 @@ SYNTHETIC_SYSTEM_NAMES: frozenset[str] = DEFAULT_SYNTHETIC_NAMES
 # when the user launches them from the Toolkit wheel are never treated as
 # real game plays and never appear in Recently Played or Most Played.
 _STATS_EXCLUDE: frozenset[str] = SYNTHETIC_SYSTEM_NAMES | frozenset({"Toolkit"})
-_TIME_FORMATS = (
-    "%Y-%m-%d %H:%M:%S",
-    "%Y-%m-%dT%H:%M:%S",
-    "%Y/%m/%d %H:%M:%S",
-    # RocketLauncher's Global Statistics.ini format: "Friday May 22, 2026 07:19:22 AM"
-    "%A %B %d, %Y %I:%M:%S %p",
-)
 
 
 @dataclass
@@ -68,18 +62,18 @@ class PlayRecord:
 
 
 def _parse_time(value: str) -> Optional[datetime]:
+    """A statistics file's date as local time, or None when it can't be read."""
     value = value.strip()
     if not value:
         return None
-    # Try common RL formats, then ISO-with-microseconds, then bare epoch
-    for fmt in _TIME_FORMATS:
-        try:
-            return datetime.strptime(value, fmt)
-        except ValueError:
-            continue
+    when = parse_play_date(value)
+    if when is not None:
+        return when
     try:
-        return datetime.fromisoformat(value)
-    except ValueError:
+        when = datetime.fromisoformat(value)
+        # A date with a UTC offset can't be compared with RocketLauncher's own.
+        return when.astimezone().replace(tzinfo=None) if when.tzinfo else when
+    except (ValueError, OSError, OverflowError):
         pass
     try:
         return datetime.fromtimestamp(int(value))
@@ -109,13 +103,14 @@ def _read_stats_file(
     :func:`spindoctor.playtime.real_play_count` explains.
     """
     # playtime imports recent's ranking helpers, so defer this import.
-    from .playtime import read_statistics_ini, real_play_count
+    from .playtime import balanced_name, read_statistics_ini, real_play_count
 
     parser = read_statistics_ini(path, warnings, label="stats")
     if parser is None:
         return []
 
     records: list[PlayRecord] = []
+    unread: list[str] = []
     for section in parser.sections():
         if section.lower() in ("settings", "global"):
             continue
@@ -126,6 +121,7 @@ def _read_stats_file(
         )
         ts = _parse_time(last_raw)
         if not ts:
+            unread.append(last_raw)
             continue
         raw_count = parser.get(section, "Number_of_Times_Played", fallback="")
         try:
@@ -136,10 +132,21 @@ def _read_stats_file(
             if rl_counts and raw_count.strip():
                 count = real_play_count(count)
         records.append(PlayRecord(
-            system=system_name, rom_name=section,
+            system=system_name, rom_name=balanced_name(section),
             last_played=ts, play_count=count,
         ))
+    _warn_unread_dates(path, unread, warnings)
     return records
+
+
+def _warn_unread_dates(path: Path, values: list[str], warnings: "list[str] | None") -> None:
+    # A blank or a number (RocketLauncher's -3 for "no such key") is no date at all.
+    values = [v for v in values if v.strip("-0123456789 ")]
+    if values and warnings is not None:
+        warnings.append(
+            f"{path}: can't tell when {len(values)} game(s) were last played, so Recently "
+            f"Played leaves them out. The date can't be read: {values[0]!r}"
+        )
 
 
 _GLOBAL_STATS_SKIP_SYSTEMS = frozenset({"toolkit"})
@@ -173,6 +180,7 @@ def _read_global_statistics_ini(
         return []
 
     records: list[PlayRecord] = []
+    unread: list[str] = []
     i = 1
     while True:
         sys_key = f"{i}_System"
@@ -193,6 +201,9 @@ def _read_global_statistics_ini(
             records.append(PlayRecord(
                 system=system, rom_name=name, last_played=ts, play_count=1,
             ))
+        else:
+            unread.append(date_str)
+    _warn_unread_dates(path, unread, warnings)
     return records
 
 
@@ -468,6 +479,36 @@ def clear_wheel_artifacts(
     return summary
 
 
+def drop_unlisted(
+    config: Config, target_system: str, entries: list[FavoriteEntry], src_cache: dict,
+) -> list[FavoriteEntry]:
+    """*entries* without the games their source HyperSpin database doesn't list.
+
+    RL#2 writes playtime stats on every exit — including failed launches
+    from synthetic wheels — recording whatever name PCLauncher passed as
+    -r back to the *source* system's stats file.  If that name differs
+    from the canonical database name (e.g. "Kirby's Adventure" in stats
+    while the DB has "Kirby's Adventure (USA)"), the resulting PCLauncher
+    INI routes to the wrong ROM and the launch fails perpetually.
+    Filtering here breaks the cycle; entries with no DB match are logged
+    and skipped.  If the source DB can't be loaded we keep the entry so
+    a missing or unreadable database file doesn't silently empty the wheel.
+    """
+    valid_entries: list[FavoriteEntry] = []
+    for fe in entries:
+        src_db = _safe_load(fe.system, config, src_cache)
+        if src_db is not None and src_db.get(fe.rom_name) is None:
+            print(
+                f"[{target_system}] WARN: skipping '{fe.rom_name}' ({fe.system})"
+                f" — not found in source HyperSpin database."
+                f" This is a stale stats entry from a failed synthetic-wheel launch.",
+                flush=True,
+            )
+            continue
+        valid_entries.append(fe)
+    return valid_entries
+
+
 def _build_synthetic_wheel(
     config: Config,
     target_system: str,
@@ -505,30 +546,8 @@ def _build_synthetic_wheel(
     if not config.hyperspin_dir:
         return summary
 
-    # Pre-validate entries against their source HyperSpin databases.
-    # RL#2 writes playtime stats on every exit — including failed launches
-    # from synthetic wheels — recording whatever name PCLauncher passed as
-    # -r back to the *source* system's stats file.  If that name differs
-    # from the canonical database name (e.g. "Kirby's Adventure" in stats
-    # while the DB has "Kirby's Adventure (USA)"), the resulting PCLauncher
-    # INI routes to the wrong ROM and the launch fails perpetually.
-    # Filtering here breaks the cycle; entries with no DB match are logged
-    # and skipped.  If the source DB can't be loaded we keep the entry so
-    # a missing or unreadable database file doesn't silently empty the wheel.
     src_cache: dict = {}
-    valid_entries: list[FavoriteEntry] = []
-    for fe in pseudo_entries:
-        src_db = _safe_load(fe.system, config, src_cache)
-        if src_db is not None and src_db.get(fe.rom_name) is None:
-            print(
-                f"[{target_system}] WARN: skipping '{fe.rom_name}' ({fe.system})"
-                f" — not found in source HyperSpin database."
-                f" This is a stale stats entry from a failed synthetic-wheel launch.",
-                flush=True,
-            )
-            continue
-        valid_entries.append(fe)
-    pseudo_entries = valid_entries
+    pseudo_entries = drop_unlisted(config, target_system, pseudo_entries, src_cache)
 
     return _write_synthetic_wheel(
         config, target_system, pseudo_entries, summary,

@@ -34,7 +34,7 @@ from typing import Callable, Iterable, Optional
 
 from ._text import read_windows_text_with_encoding
 from ._utils import atomic_write_bytes
-from .playtime import stat_files
+from .playtime import balanced_name, stat_files
 from .recent import _parse_time
 
 _SECTION_RE = re.compile(r"^\ufeff?\s*\[(.*)\]\s*$")
@@ -192,22 +192,13 @@ def _clear_name(description: str) -> str:
     return description.split("(", 1)[0].strip()
 
 
-def _balanced(name: str) -> str:
-    """The game's name: RocketLauncher saves ``Game (U) [!]`` under the section
-    header ``[Game (U) [!]``, which reads back one bracket short."""
-    name = name.strip()
-    if name.count("[") > name.count("]"):
-        name += "]"
-    return name
-
-
 def _exact(name: str) -> str:
-    return _balanced(name).casefold()
+    return balanced_name(name).casefold()
 
 
 def _disc_free(name: str) -> str:
     """Identity across a multi-disc game's discs, as its top-ten entry names it."""
-    return _DISC_RE.sub("", _balanced(name)).strip().casefold()
+    return _DISC_RE.sub("", balanced_name(name)).strip().casefold()
 
 
 def _replace_body(block: _Block, body: list, nl: str) -> None:
@@ -343,7 +334,7 @@ def _encode(wheel: _Wheel, text: str) -> bytes:
 
 def _candidate(system: str, game: _Block, field_name: str) -> _Entry:
     """A game left on a wheel, as a top-ten entry ranked by *field_name*."""
-    name = _balanced(game.name)
+    name = balanced_name(game.name)
     return _Entry(system, _clear_name(name), name, game.values().get(field_name, ""), existing=False)
 
 
@@ -404,7 +395,7 @@ def plan_stats_clear(rl_dir: Path, selection: StatsSelection) -> StatsClearPlan:
             if not in_scope:
                 continue
             if keep and keep.matches(b.name):
-                plan.kept.append((system, _balanced(b.name)))
+                plan.kept.append((system, balanced_name(b.name)))
                 continue
             if games and not games.matches(b.name):
                 continue
@@ -441,7 +432,7 @@ def plan_stats_clear(rl_dir: Path, selection: StatsSelection) -> StatsClearPlan:
         new_bytes = _encode(wheel, _join(blocks, wheel.ending))
         plan.changes.append(FileChange(
             path=path, system=system, old_bytes=wheel.data, new_bytes=new_bytes,
-            cleared=[ClearedGame(system, _balanced(b.name), _num(b.values().get("total_time_played")))
+            cleared=[ClearedGame(system, balanced_name(b.name), _num(b.values().get("total_time_played")))
                      for b in gone],
         ))
 
@@ -513,8 +504,8 @@ def _plan_last_played(block: _Block, left: list, gone: Callable, nl: str) -> Non
     games that are left, newest first, so the list stays in date order."""
     kept = [e for e in _read_entries(block, "Date") if not gone(e.system, e.description)]
     dates = [_parse_time(e.value) for e in kept if e.value]
-    oldest: Optional[datetime] = min(dates) if dates else None
-    if kept and oldest is None:
+    oldest: Optional[datetime] = min((d for d in dates if d), default=None)
+    if kept and (oldest is None or None in dates):
         extra: list = []  # dates we can't read: don't guess an order
     else:
         listed = {(e.system.casefold(), _exact(e.description)) for e in kept}

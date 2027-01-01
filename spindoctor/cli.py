@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 import sys
+import uuid
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -1980,7 +1981,8 @@ def find_misplaced(system, all_systems, apply_moves_flag, undo, verbose):
 @click.option("--yes", is_flag=True,
               help="Skip the confirmation prompt for --action delete.")
 @click.option("--undo", is_flag=True,
-              help="Reverse the most recent archive manifest.")
+              help="Reverse the most recent archive run, every system it covered. "
+                   "With --system, only that system's most recent one.")
 @click.option("--list-manifests", "list_manifests_flag", is_flag=True,
               help="List curation manifests on disk and exit.")
 @click.option("--verbose", is_flag=True,
@@ -2001,12 +2003,13 @@ def curate(system, all_systems, regions, include_proto, prefer_revision,
       spindoctor curate --all --regions USA,Japan
       spindoctor curate --system NES --apply            :: archive losers
       spindoctor curate --system NES --apply --action delete --yes
-      spindoctor curate --undo
+      spindoctor curate --undo                         :: the whole last run
+      spindoctor curate --undo --system NES            :: only NES's last one
       spindoctor curate --list-manifests
     """
     from .curate import (
         CURATION_DIR, DEFAULT_REGION_PREFERENCES, apply_curation,
-        curate_system, find_latest_manifest, list_manifests,
+        curate_system, latest_run_manifests, list_manifests,
         manifest_summary, parse_regions,
     )
 
@@ -2037,18 +2040,21 @@ def curate(system, all_systems, regions, include_proto, prefer_revision,
     # ── --undo ────────────────────────────────────────────────────────────────
     if undo:
         from .curate import undo_curation
-        manifest = find_latest_manifest()
-        if not manifest:
-            console.print("[yellow]No curation manifest to undo.[/yellow]")
+        manifests = latest_run_manifests(system or "")
+        if not manifests:
+            console.print("[yellow]No curation manifest to undo"
+                          + (f" for {escape(system)}" if system else "") + ".[/yellow]")
             return
-        console.print(f"Reverting {manifest.name}")
-        summary = undo_curation(manifest)
-        console.print(
-            f"[green]+[/green] reverted {summary['reverted']} archive(s)"
-        )
-        for err in summary["errors"]:
-            err_console.print(f"  [red]✗[/red] {err}")
-        if summary["errors"]:
+        reverted, failed = 0, False
+        for manifest in manifests:
+            console.print(f"Reverting {manifest.name}")
+            summary = undo_curation(manifest)
+            reverted += summary["reverted"]
+            for err in summary["errors"]:
+                failed = True
+                err_console.print(f"  [red]✗[/red] {err}")
+        console.print(f"[green]+[/green] reverted {reverted} archive(s)")
+        if failed:
             sys.exit(1)
         return
 
@@ -2085,7 +2091,8 @@ def curate(system, all_systems, regions, include_proto, prefer_revision,
     grand_archived = 0
     grand_deleted = 0
     grand_skipped: list[tuple[Path, str]] = []
-    last_manifest: Optional[Path] = None
+    manifests: list[Path] = []
+    run_id = uuid.uuid4().hex
 
     for sys_name in systems:
         groups = curate_system(
@@ -2122,7 +2129,7 @@ def curate(system, all_systems, regions, include_proto, prefer_revision,
             continue
 
         result, manifest = apply_curation(
-            groups, config, sys_name, action=action,
+            groups, config, sys_name, action=action, run_id=run_id,
         )
         if action == "archive":
             grand_archived += len(result.archived)
@@ -2148,7 +2155,7 @@ def curate(system, all_systems, regions, include_proto, prefer_revision,
             for path, reason in result.skipped:
                 console.print(f"  [yellow]⚠[/yellow] {path.name} — {reason}")
         if manifest:
-            last_manifest = manifest
+            manifests.append(manifest)
 
     if total_retire == 0:
         console.print("\n[green]Clean — nothing to curate.[/green]")
@@ -2167,10 +2174,12 @@ def curate(system, all_systems, regions, include_proto, prefer_revision,
         f"archived {grand_archived}, deleted {grand_deleted}, "
         f"skipped {len(grand_skipped)}."
     )
-    if last_manifest:
+    if manifests:
         console.print(
-            f"Manifest: {last_manifest.name}\n"
-            f"Run [cyan]spindoctor curate --undo[/cyan] to revert."
+            f"Manifest{'s' if len(manifests) > 1 else ''}: "
+            f"{', '.join(m.name for m in manifests)}\n"
+            f"Run [cyan]spindoctor curate --undo[/cyan] to revert"
+            + (f" all {len(manifests)} systems." if len(manifests) > 1 else ".")
         )
 
 
@@ -2271,7 +2280,8 @@ def check_discs_cmd(system, all_systems):
 
     \b
     Per wheel, in its RocketLauncher Rom_Path folders (else <roms_dir>/<system>):
-      • every (Disc N) file has a matching (Disc 1..N-1) sibling
+      • every (Disc N) file has its (Disc 1..N-1) files, in the same folder
+        or another one
       • every .m3u line resolves to a file that exists on disk
       • every .cue FILE line and .gdi track line names a file that is there
         (FAIL; WARN for a name in another case or with spaces but no
@@ -2726,7 +2736,8 @@ def verify_cmd(system, dat_path, show_good, match_mode):
     Each ROM is matched by SHA1, then CRC32, then size+name. Statuses:
       good     — exact match
       renamed  — hash matches but the filename differs from the DAT
-      bad      — size matches a known entry but hashes don't
+      bad      — size matches a known entry but hashes don't, or an
+                 archive holds a ROM whose hash isn't the DAT's
       unknown  — DAT doesn't list anything of this size
 
     Hashing is lazy: a file whose size is absent from the DAT skips
@@ -3186,7 +3197,7 @@ def recent_list(limit):
     read_warnings: list[str] = []
     records = top_recent(collect_play_records(config, warnings=read_warnings), limit=limit)
     for w in read_warnings:
-        console.print(f"[yellow]WARNING:[/yellow] {w}")
+        console.print(f"[yellow]WARNING:[/yellow] {escape(w)}")
     if not records:
         if not config.rocketlauncher_dir:
             console.print(
@@ -3217,7 +3228,7 @@ def recent_list(limit):
     for r in records:
         tbl.add_row(
             r.last_played.strftime("%Y-%m-%d %H:%M"),
-            r.system, r.rom_name, str(r.play_count),
+            r.system, escape(r.rom_name), str(r.play_count),
         )
     console.print(tbl)
 
@@ -3359,7 +3370,7 @@ def _print_synth_summary(label: str, summary, ini_skip_reason: Optional[str] = N
     console.print(grid)
     read_warnings = getattr(summary, "read_warnings", None) or []
     for w in read_warnings:
-        console.print(f"[yellow]WARNING:[/yellow] {w}")
+        console.print(f"[yellow]WARNING:[/yellow] {escape(w)}")
     if summary.media_errors:
         console.print(f"[red]{len(summary.media_errors)} media error(s):[/red]")
         for e in summary.media_errors[:5]:
@@ -4048,7 +4059,7 @@ def _stats_report_show(system, top_n, by_system, recent_only,
     read_warnings: list[str] = []
     stats = load_all_playtime(config, warnings=read_warnings)
     for w in read_warnings:
-        console.print(f"[yellow]WARNING:[/yellow] {w}")
+        console.print(f"[yellow]WARNING:[/yellow] {escape(w)}")
     if not stats:
         if not config.rocketlauncher_dir:
             console.print(
@@ -4091,7 +4102,7 @@ def _stats_report_show(system, top_n, by_system, recent_only,
         for s in top_games(scoped, n=top_n, scope=system):
             last = s.last_played.strftime("%Y-%m-%d %H:%M") if s.last_played else "—"
             tbl.add_row(
-                s.game,
+                escape(s.game),
                 format_duration(s.total_seconds),
                 str(s.times_played),
                 format_duration(s.average_seconds),
@@ -4109,7 +4120,7 @@ def _stats_report_show(system, top_n, by_system, recent_only,
         for s in most_recent(stats, n=top_n):
             tbl.add_row(
                 s.last_played.strftime("%Y-%m-%d %H:%M") if s.last_played else "—",
-                s.system, s.game, format_duration(s.total_seconds),
+                s.system, escape(s.game), format_duration(s.total_seconds),
             )
         console.print(tbl)
         return
@@ -4139,7 +4150,7 @@ def _stats_report_show(system, top_n, by_system, recent_only,
     tbl.add_column("Sessions", justify="right")
     for s in top_games(stats, n=top_n):
         tbl.add_row(
-            s.game, s.system,
+            escape(s.game), s.system,
             format_duration(s.total_seconds),
             str(s.times_played),
         )
@@ -4152,7 +4163,7 @@ def _stats_report_show(system, top_n, by_system, recent_only,
     for s in most_recent(stats, n=top_n):
         rec_tbl.add_row(
             s.last_played.strftime("%Y-%m-%d %H:%M") if s.last_played else "—",
-            s.game, s.system,
+            escape(s.game), s.system,
         )
     console.print(rec_tbl)
 
@@ -4187,13 +4198,15 @@ def stats_report_build_wheel(limit, target_system, media_mode,
     """
     from .medialink import LinkMode
     from .playtime import (
-        build_most_played_wheel, format_duration, load_all_playtime, top_games,
+        build_most_played_wheel, format_duration, preview_most_played,
     )
     config = _checked_cfg()
 
     if not apply_changes:
-        stats = load_all_playtime(config)
-        rows = top_games(stats, n=limit)
+        read_warnings: list[str] = []
+        rows = preview_most_played(config, target_system, limit, read_warnings)
+        for w in read_warnings:
+            console.print(f"[yellow]WARNING:[/yellow] {escape(w)}")
         console.print(f"[yellow]DRY RUN[/yellow] — would build "
                       f"[cyan]{target_system}[/cyan] with {len(rows)} entries:")
         if rows:
@@ -4202,7 +4215,7 @@ def stats_report_build_wheel(limit, target_system, media_mode,
             tbl.add_column("System", style="cyan")
             tbl.add_column("Total", justify="right")
             for s in rows:
-                tbl.add_row(s.game, s.system, format_duration(s.total_seconds))
+                tbl.add_row(escape(s.game), s.system, format_duration(s.total_seconds))
             console.print(tbl)
         console.print("[dim]Re-run with --apply to write changes.[/dim]")
         return
@@ -4547,7 +4560,8 @@ def scrub_cmd(scrub_favorites, scrub_stats, scrub_hs_favorites, backup_dir,
     \b
     --hs-favorites   Clear per-system HyperSpin favorites so 'fav sync'
                      starts fresh. Deletes <System>_Favorites.ini and
-                     favorites.txt files; strips favorite="1" from XML DBs.
+                     favorites.txt files; strips favorite="1" from XML DBs,
+                     each backed up first (backup_before_modify).
 
     \b
     --backup-dir     Copy files to DIR/scrub-<timestamp>/ before deleting.
@@ -4664,6 +4678,11 @@ def scrub_cmd(scrub_favorites, scrub_stats, scrub_hs_favorites, backup_dir,
                 )
                 for f in sorted(xml_files):
                     console.print(f"  [dim]{f}[/dim]")
+            if result_hs.backups:
+                console.print(
+                    f"[dim]Backed up {len(result_hs.backups)} database(s) first "
+                    "(backup_before_modify).[/dim]"
+                )
             if result_hs.errors:
                 for err in result_hs.errors:
                     console.print(f"  [red]{err}[/red]")
@@ -18182,7 +18201,8 @@ def _print_edit_table(plan: dict, title: str) -> None:
 @click.option("--report", "report_path", default=None, type=click.Path(dir_okay=False),
               help="Write a CSV preview to this path (game,field,before,after).")
 @click.option("--undo", "undo_manifest", default=None, type=click.Path(exists=True),
-              help="Reverse the edit recorded in this manifest.")
+              help="Put back the fields this manifest's edit changed. One changed "
+                   "again since keeps its value and is listed (exit code 1).")
 @click.option("--list-manifests", "list_manifests_flag", is_flag=True,
               help="List edit manifests on disk and exit.")
 @click.option("--output-dir", default=None, type=click.Path(),
@@ -18255,8 +18275,18 @@ def batch_edit(system, filters, set_clauses, clear_fields, append_clauses,
             f"skipped {skipped}"
         )
         for r in results:
-            if r.skipped:
+            if r.skipped and not r.changed_since:
                 err_console.print(f"  [yellow]·[/yellow] {r.game_name} — {r.reason}")
+            for field_name, (current, before) in r.changed_since.items():
+                err_console.print(
+                    f"  [yellow]·[/yellow] {escape(r.game_name)}: {field_name} was changed after "
+                    f"this edit, so it stays {escape(repr(current))} (before the edit: "
+                    f"{escape(repr(before))})"
+                )
+        if any(r.changed_since for r in results):
+            err_console.print("The manifest keeps those fields, so they can still be undone "
+                              "after the later change is.")
+            sys.exit(1)
         return
 
     # ── plan path ─────────────────────────────────────────────────────────────
@@ -18574,6 +18604,10 @@ def rename_cmd(system, game, to_name, display_name, apply_changes, undo_manifest
     """Rename a game's ROM, DB entry, and every media file in one shot.
 
     \b
+    A .cue, .gdi or .m3u in the ROM folder that names a renamed file names
+    the new one afterwards.
+
+    \b
     Examples:
       spindoctor rename --system MAME --game "1942" --to "1942 (USA)"
       spindoctor rename --system MAME --game "1942" --to "1942 (USA)" \\
@@ -18610,6 +18644,9 @@ def rename_cmd(system, game, to_name, display_name, apply_changes, undo_manifest
 def clone_cmd(system, game, to_name, display_name, apply_changes, undo_manifest,
               list_manifests_flag, output_dir, verbose):
     """Duplicate a game (ROM, DB entry, all media) under a new name.
+
+    \b
+    A copied .cue, .gdi or .m3u names the copied files.
 
     \b
     Examples:

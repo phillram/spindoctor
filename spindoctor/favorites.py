@@ -33,7 +33,7 @@ from typing import Any, Iterable, Optional
 from . import __app_name__, __version__, one_launch
 from .config import CONFIG_DIR, Config, load_config
 from .database import GameEntry, HyperspinDatabase, load_database
-from ._text import read_windows_text_with_encoding
+from ._text import read_windows_text, read_windows_text_with_encoding
 from ._utils import atomic_write_bytes, win_safe_folder
 from ._wheels import mark_synthetic, print_ledblinky_refresh, validate_target
 from .medialink import MirrorSourceIndex, LinkMode, apply_plan, plan_mirror, remove_target, _read_hs_video_dir, prune_mirrored_media
@@ -836,7 +836,7 @@ def collect_native_fav_files(
         xml = sys_dir / f"{sys_name}.xml"
         if xml.is_file():
             try:
-                raw = xml.read_text(encoding="utf-8", errors="replace")
+                raw = read_windows_text(xml)
                 if _re.search(r'favorite\s*=\s*["\']1["\']', raw):
                     xml_files.append(xml)
             except OSError:
@@ -852,6 +852,7 @@ class ClearNativeFavoritesSummary:
     txt_cleared: int = 0        # favorites.txt files deleted
     xml_cleared: int = 0        # XML files with favorite flags stripped
     xml_games_cleared: int = 0  # total game entries stripped across all XMLs
+    backups: list[Path] = field(default_factory=list)  # copies made of the XMLs first
     errors: list[str] = field(default_factory=list)
 
 
@@ -868,13 +869,15 @@ def clear_native_favorites(
     2. ``favorites.txt`` files — deleted.
     3. ``favorite="1"`` attributes in system XML database files — the
        attribute is stripped from every matching ``<game>`` element using
-       a targeted regex substitution that preserves the rest of the file's
-       formatting.
+       a targeted regex substitution; every other byte of the file stays
+       (encoding, BOM, newlines).  The file is backed up first when
+       ``backup_before_modify`` is on, as the other database writers do.
 
     When *dry_run* is ``True`` (the default) nothing is modified; the
     returned summary reports what *would* be removed.
     """
     import re as _re
+    from .startup_script import backup
 
     summary = ClearNativeFavoritesSummary()
     ini_files, txt_files, xml_files = collect_native_fav_files(config)
@@ -901,15 +904,18 @@ def clear_native_favorites(
         _FAV_ATTR_RE = _re.compile(r'\s*favorite\s*=\s*"1"|\s*favorite\s*=\s*\'1\'')
         for xml_path in xml_files:
             try:
-                content = xml_path.read_text(encoding="utf-8", errors="replace")
+                content, encoding = read_windows_text_with_encoding(xml_path)
                 matches = len(_re.findall(r'favorite\s*=\s*["\']1["\']', content))
                 new_content = _FAV_ATTR_RE.sub("", content)
                 if new_content != content:
-                    data = new_content.encode("utf-8")
+                    data = new_content.encode(encoding, errors="surrogateescape")
+                    saved = backup(xml_path, config)
+                    if saved is not None:
+                        summary.backups.append(saved)
                     atomic_write_bytes(xml_path, data, config.effective_atomic_tmp_dir)
                     summary.xml_cleared += 1
                     summary.xml_games_cleared += matches
-            except OSError as exc:
+            except (OSError, UnicodeError) as exc:
                 summary.errors.append(f"Could not update {xml_path.name}: {exc}")
     else:
         summary.ini_cleared = len(ini_files)
@@ -919,7 +925,7 @@ def clear_native_favorites(
         _FAV_ATTR_RE = _re.compile(r'favorite\s*=\s*["\']1["\']')
         for xml_path in xml_files:
             try:
-                content = xml_path.read_text(encoding="utf-8", errors="replace")
+                content = read_windows_text(xml_path)
                 summary.xml_games_cleared += len(_FAV_ATTR_RE.findall(content))
             except OSError:
                 pass

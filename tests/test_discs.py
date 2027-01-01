@@ -1,6 +1,7 @@
 """Multi-disc and m3u-playlist validation."""
 from __future__ import annotations
 
+import pytest
 
 from spindoctor.config import Config, save_config
 from spindoctor.discs import check_discs
@@ -40,6 +41,28 @@ def test_missing_intermediate_disc_flagged(isolated_config, tmp_path):
     assert len(report.issues) == 1
     assert report.issues[0].kind == "missing-disc"
     assert "[2]" in report.issues[0].detail
+
+
+@pytest.mark.parametrize("files,missing", [
+    (["FF VII (Disc 1)/FF VII (Disc 1).cue", "FF VII (Disc 2)/FF VII (Disc 2).cue",
+      "FF VII (Disc 3)/FF VII (Disc 3).cue"], None),
+    (["FF VII (Disc 1).chd", "FF VII (Disc 2)/FF VII (Disc 2).chd"], None),
+    (["FF VII (Disc 1)/FF VII (Disc 1).cue", "FF VII (Disc 3)/FF VII (Disc 3).cue"], "[2]"),
+    # A disc curate archived isn't one the wheel plays.
+    (["_retired/FF VII (Disc 1).chd", "FF VII (Disc 2).chd"], "[1]"),
+])
+def test_discs_in_folders_of_their_own_count_together(isolated_config, tmp_path, files, missing):
+    for name in files:
+        path = tmp_path / "roms" / "ps1" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+    report = check_discs("ps1", _cfg(tmp_path / "roms"))
+
+    gaps = [i.detail for i in report.issues if i.kind == "missing-disc"]
+    assert len(gaps) == (missing is not None)
+    assert all(f"missing {missing}" in detail for detail in gaps)
+    assert report.games_checked == 1
 
 
 def test_m3u_with_missing_target(isolated_config, tmp_path):

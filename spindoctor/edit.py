@@ -8,6 +8,7 @@ Two related features that share infrastructure:
 * **Rename / clone** — change a game's identity in one atomic operation
   that updates the ROM file, the database ``<game>`` entry, every media
   slot (wheel/snap/video/theme/...) and any RocketLauncher per-game files.
+  Disc sheets (``.cue``, ``.gdi``, ``.m3u``) then name the renamed files.
   ``clone`` is the same plan but copies instead of renaming, so users can
   stand up a hack/translation alongside the original.
 
@@ -17,6 +18,7 @@ Both produce a JSON manifest under ``~/.spindoctor/`` (``edits/`` or
 """
 from __future__ import annotations
 
+import base64
 import fnmatch
 import json
 import os
@@ -29,9 +31,11 @@ from typing import Iterable, Optional
 
 from .config import CONFIG_DIR, Config
 from .database import GameEntry, load_database
+from .discs import rename_in_sheet, sheet_target
 from .media import MEDIA_DIR_MAP, MEDIA_EXTENSIONS
 from .rocketlauncher import _win_safe_stem
 from .rocketlauncher import _read_windows_text_with_encoding
+from ._text import decode_windows_text
 from ._utils import (
     _WIN_FILENAME_FORBIDDEN,
     atomic_write_bytes,
@@ -118,6 +122,9 @@ class EditResult:
     field_changes: dict[str, tuple[str, str]] = field(default_factory=dict)
     skipped: bool = False
     reason: str = ""
+    # Undo only: fields left alone because they no longer hold what the edit
+    # wrote, as (value now, value before the edit).
+    changed_since: dict[str, tuple[str, str]] = field(default_factory=dict)
 
 
 # ─── filter helpers ───────────────────────────────────────────────────────────
@@ -386,11 +393,24 @@ def _apply_edit_plan(
     return results, manifest_path
 
 
+def _value_as_read(game_name: str, field_name: str, written: str) -> str:
+    """What the database gives back for a field saved as *written*: no outer
+    spaces, and the game's name for an empty description."""
+    return written.strip() or (game_name if field_name == "description" else "")
+
+
 def undo_batch_edit(
     manifest_path: Path,
     config: Config,
 ) -> list[EditResult]:
-    """Restore each game's metadata from the before-snapshot in *manifest*."""
+    """Put back the fields the edit in *manifest* changed.
+
+    A field changed again since (by hand or by another command) keeps its
+    value: the result's ``changed_since`` says so, and the manifest stays with
+    only those fields, so it can still be undone once the later change is.
+    The manifest's ``before`` holds every editable field of the game, so the
+    fields to restore are the ones its ``changes`` name.
+    """
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
     system = data.get("system", "")
     if not system:
@@ -403,9 +423,10 @@ def undo_batch_edit(
     else:
         db = load_database(system, config.databases_dir)
     results: list[EditResult] = []
+    left: list[dict] = []
     for entry in data.get("games", []):
         name = entry.get("game", "")
-        before = entry.get("before") or {}
+        changes = entry.get("changes") or {}
         live = db.get(name)
         if live is None:
             results.append(EditResult(
@@ -413,25 +434,36 @@ def undo_batch_edit(
             ))
             continue
         reverted: dict[str, tuple[str, str]] = {}
-        for field_name, prior in before.items():
+        changed_since: dict[str, tuple[str, str]] = {}
+        for field_name, (prior, after) in changes.items():
             if not hasattr(live, field_name):
                 continue
-            current = getattr(live, field_name, "") or ""
+            current = _current_value(live, field_name)
             if current == prior:
+                continue
+            if current != _value_as_read(name, field_name, after):
+                changed_since[field_name] = (current, prior)
                 continue
             reverted[field_name] = (current, prior)
             setattr(live, field_name, prior)
         if reverted:
             db.update_game(live)
-            results.append(EditResult(game_name=name, field_changes=reverted))
-        else:
-            results.append(EditResult(
-                game_name=name, skipped=True, reason="no changes to revert",
-            ))
+        if changed_since:
+            left.append({**entry, "changes": {f: changes[f] for f in changed_since}})
+        results.append(EditResult(
+            game_name=name, field_changes=reverted, changed_since=changed_since,
+            skipped=not reverted,
+            reason="" if reverted else
+                   "changed since the edit" if changed_since else "no changes to revert",
+        ))
 
-    db.save(tmp_dir=config.effective_atomic_tmp_dir)
+    if any(r.field_changes for r in results):
+        db.save(tmp_dir=config.effective_atomic_tmp_dir)
     try:
-        manifest_path.unlink()
+        if left:
+            checkpoint(manifest_path, {**data, "games": left})
+        else:
+            manifest_path.unlink()
     except OSError:
         pass
     return results
@@ -646,13 +678,16 @@ class RenameOperation:
 @dataclass
 class FileChange:
     """One concrete file move/copy or DB edit produced by a rename plan."""
-    kind: str  # rom | media | db | rl-pclauncher
+    kind: str  # rom | sheet | media | db | rl-pclauncher
     src: Optional[Path]
     dest: Optional[Path]
     media_type: str = ""
     note: str = ""
     ini_old_section: str = ""  # rl-pclauncher: section header to replace
     ini_new_section: str = ""  # rl-pclauncher: replacement section header
+    # rom, sheet: the ROM folder's old entry names -> new ones, when *dest* is a
+    # disc sheet that names them.
+    sheet_names: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -729,6 +764,65 @@ def _rewrite_pclauncher_section(ini_path: Path, old_section: str, new_section: s
         atomic_write_bytes(ini_path, "".join(rewritten).encode(encoding, errors="surrogateescape"))
 
 
+def _sheet_after_rename(data: bytes, sheet: Path, root: Path, names: dict[str, str]) -> bytes:
+    """*data* of the disc sheet *sheet*, naming *root*'s entries by their new
+    *names*.  Raises ``UnicodeEncodeError`` when its encoding can't hold one."""
+    new_names = {old.casefold(): new for old, new in names.items()}
+
+    def new_name(reference: str) -> Optional[str]:
+        target = Path(os.path.normpath(sheet_target(sheet, reference)))
+        try:
+            inside = target.relative_to(root).parts
+        except ValueError:
+            return None
+        # Names and the separators between them, by turns.
+        pieces = re.split(r"([\\/]+)", reference)
+        at = len(pieces) + 1 - 2 * len(inside)
+        if not inside or at < 0 or pieces[at].casefold() != inside[0].casefold():
+            return None
+        pieces[at] = new_names.get(inside[0].casefold(), pieces[at])
+        return "".join(pieces)
+
+    text, encoding = decode_windows_text(data)
+    return rename_in_sheet(text, sheet.suffix, new_name).encode(encoding, errors="surrogateescape")
+
+
+def _plan_sheets(root: Path, changes: list[FileChange], *, clone: bool) -> None:
+    """Have every disc sheet that names a file *changes* renames name the new one.
+
+    That is the game's own sheet, and for a rename also a playlist or sheet
+    beside it: a clone leaves the original files where those look for them.
+    """
+    names = {ch.src.name: ch.dest.name for ch in changes if ch.src and ch.dest}
+    moving = {ch.src: ch for ch in changes}
+    paths = [(ch.src, ch.dest) for ch in changes if ch.src and ch.dest]
+    for folder, new_folder in list(paths):
+        if folder.is_dir():
+            paths += [(p, new_folder / p.name) for p in sorted(folder.iterdir())]
+    if names and not clone:
+        paths += [(p, p) for p in sorted(root.iterdir()) if p not in moving]
+    for src, dest in paths:
+        if src.suffix.lower() not in (".cue", ".gdi", ".m3u") or not src.is_file():
+            continue
+        try:
+            before = src.read_bytes()
+            after = _sheet_after_rename(before, dest, root, names)
+        except UnicodeEncodeError as exc:
+            raise ValueError(
+                f"{src.name} names files this renames, but it is saved as {exc.encoding}, which "
+                f"can't hold the new name; save it as UTF-8 first") from exc
+        except (OSError, UnicodeDecodeError):
+            continue
+        if after == before:
+            continue
+        change = moving.get(src)
+        if change is None:
+            change = FileChange(kind="sheet", src=dest, dest=dest, note="edit")
+            changes.append(change)
+        change.note += "; updates the file names in it"
+        change.sheet_names = names
+
+
 def plan_rename(
     config: Config,
     system: str,
@@ -802,6 +896,8 @@ def plan_rename(
             f"remove {' '.join(bad)}"
         )
 
+    _plan_sheets(roms_root, changes, clone=clone)
+
     # 2) DB entry.
     changes.append(FileChange(
         kind="db",
@@ -841,7 +937,8 @@ def plan_rename(
             ini_new_section=new_name,
         ))
 
-    if clone and any(ch.src is not None and ch.src == ch.dest for ch in changes):
+    if clone and any(ch.src is not None and ch.src == ch.dest and ch.kind != "sheet"
+                     for ch in changes):
         raise ValueError("clone names resolve to the same file after Windows filename sanitization")
     return RenamePlan(op=op, file_changes=changes)
 
@@ -870,9 +967,9 @@ def apply_rename(
     manifest_moves: list[dict] = []
 
     # 1) Pre-flight: refuse to overwrite anything.
-    # Allow src == dest (in-place section rewrite for rl-pclauncher changes).
+    # Allow src == dest (in-place edit of a launcher section or disc sheet).
     for ch in plan.file_changes:
-        if clone and ch.src is not None and ch.src == ch.dest:
+        if clone and ch.src is not None and ch.src == ch.dest and ch.kind != "sheet":
             raise ValueError("refusing to clone a file onto itself")
         if (ch.dest is not None and ch.dest != ch.src
                 and (ch.dest.exists() or ch.dest.is_symlink())):
@@ -910,12 +1007,13 @@ def apply_rename(
 
     # 2) Files first, DB last. Persist intent before even a partial copy.
     db_change: Optional[FileChange] = None
+    roms_root = Path(config.roms_dir) / op.system
     for ch in plan.file_changes:
         if ch.kind == "db":
             db_change = ch
             continue
         assert ch.src is not None and ch.dest is not None
-        if ch.src == ch.dest and ch.kind != "rl-pclauncher":
+        if ch.src == ch.dest and ch.kind not in ("rl-pclauncher", "sheet"):
             # Shared sanitized media names need no copy or undo entry.
             continue
         entry = {
@@ -925,9 +1023,17 @@ def apply_rename(
             "media_type": ch.media_type,
             "clone": clone,
         }
+        if ch.sheet_names:
+            sheet_before = ch.src.read_bytes()
+            entry["sheet_before"] = base64.b64encode(sheet_before).decode("ascii")
+            entry["sheet_names"] = ch.sheet_names
+            entry["sheet_root"] = str(roms_root)
         begin_step(manifest_path, data, "moves", entry)
         if ch.src != ch.dest:
             _move_or_copy(ch.src, ch.dest, clone=clone)
+        if ch.sheet_names:
+            atomic_write_bytes(ch.dest, _sheet_after_rename(
+                sheet_before, ch.dest, roms_root, ch.sheet_names))
         if ch.kind == "rl-pclauncher" and ch.ini_old_section and ch.ini_new_section:
             _rewrite_pclauncher_section(ch.dest, ch.ini_old_section, ch.ini_new_section)
         complete_step(manifest_path, data, entry)
@@ -973,6 +1079,19 @@ def apply_rename(
     return applied, manifest_path
 
 
+def _restore_sheet(entry: dict) -> None:
+    """Put back the disc sheet a rename edited: its exact bytes, or only the
+    old file names when it was edited again since."""
+    sheet, root, names = Path(entry["dest"]), Path(entry["sheet_root"]), entry["sheet_names"]
+    before = base64.b64decode(entry["sheet_before"])
+    current = sheet.read_bytes()
+    if current == before:
+        return
+    if current != _sheet_after_rename(before, sheet, root, names):
+        before = _sheet_after_rename(current, sheet, root, {new: old for old, new in names.items()})
+    atomic_write_bytes(sheet, before)
+
+
 def undo_rename(
     manifest_path: Path,
     config: Config,
@@ -995,8 +1114,10 @@ def undo_rename(
         dest = Path(entry["dest"])
         kind = entry.get("kind", "")
         try:
-            if src == dest and kind != "rl-pclauncher":
+            if src == dest and (kind not in ("rl-pclauncher", "sheet")
+                                or (kind == "sheet" and not dest.exists())):
                 # Older manifests recorded unchanged, shared media as copies.
+                # A playlist deleted since has no names to put back.
                 completed.add(entry["dest"])
                 continue
             if not dest.exists():
@@ -1015,6 +1136,8 @@ def undo_rename(
                     # Rewrite before moving, so a failed edit remains retryable
                     # at the manifest's destination path.
                     _rewrite_pclauncher_section(dest, new_name, old_name)
+                if entry.get("sheet_before"):
+                    _restore_sheet(entry)
                 if src != dest:
                     move_no_replace(dest, src)
                 note = "restored"

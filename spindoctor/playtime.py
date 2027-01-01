@@ -21,6 +21,7 @@ import argparse
 import configparser
 import csv
 import json
+import re
 import sys
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -31,7 +32,7 @@ from . import __app_name__, __version__
 from .config import Config, get_systems, load_config
 from .favorites import FavoriteEntry
 from .medialink import LinkMode
-from .recent import _STATS_EXCLUDE, _build_synthetic_wheel, _parse_time
+from .recent import _STATS_EXCLUDE, _build_synthetic_wheel, _parse_time, drop_unlisted
 from ._testrun import ActiveRunError, refuse_during_test_run
 from ._wheels import print_ledblinky_refresh
 
@@ -97,11 +98,27 @@ class SystemSummary:
 # ─── parsing ──────────────────────────────────────────────────────────────────
 
 
+_SECTION_RE = re.compile(r"\[(?P<header>.+)\]")
+
+
+def balanced_name(name: str) -> str:
+    """The game's name: RocketLauncher saves ``Game (U) [!]`` under the section
+    header ``[Game (U) [!]``, which reads back one bracket short."""
+    name = name.strip()
+    if name.count("[") > name.count("]"):
+        name += "]"
+    return name
+
+
 def read_statistics_ini(path: Path, warnings: Optional[list[str]], *,
                         label: str) -> Optional[configparser.ConfigParser]:
-    """Read RL's UTF-8/BOM or legacy Windows-codepage statistics files."""
+    """Read RL's UTF-8/BOM or legacy Windows-codepage statistics files.
+
+    A section is a game: take its name through :func:`balanced_name`."""
     for encoding in ("utf-8-sig", "cp1252"):
         parser = configparser.ConfigParser(strict=False, interpolation=None)
+        # Older Pythons end the name at its first "]": "Game [b1] (U)".
+        parser.SECTCRE = _SECTION_RE
         try:
             parser.read(path, encoding=encoding)
             return parser
@@ -205,10 +222,11 @@ def _read_playstats_file(
         if rl_counts and stored is not None:
             times = real_play_count(stored)
             avg = total // times if times > 0 and total > 0 else 0
+        game = balanced_name(section)
         out.append(PlayStat(
             system=system_name,
-            game=section,
-            display_name=section,
+            game=game,
+            display_name=game,
             times_played=times,
             total_seconds=total,
             last_played=last,
@@ -610,6 +628,38 @@ def export_json(stats: Iterable[PlayStat], path: Path) -> Path:
 
 # ─── synthetic "Most Played" wheel ────────────────────────────────────────────
 
+def _wheel_games(config: Config, target_system: str, limit: int,
+                 warnings: list[str], notes: list[str]) -> list[PlayStat]:
+    """The top *limit* games of every wheel the Most Played wheel draws from."""
+    # Restrict to real source systems only — exclude synthetic wheel directories
+    # (Databases/Favorites/ etc. exist on disk and would otherwise pass the
+    # known-system filter, letting stray stats entries leak into this wheel).
+    from ._wheels import synthetic_names
+    excluded = _STATS_EXCLUDE | synthetic_names(config) | {target_system}
+    known = set(get_systems(config)) - excluded
+    stats = load_all_playtime(
+        config, exclude_systems=excluded, warnings=warnings, notes=notes)
+    return top_games([s for s in stats if s.system in known], n=limit, scope="all")
+
+
+def _as_entry(stat: PlayStat) -> FavoriteEntry:
+    return FavoriteEntry(
+        system=stat.system, rom_name=stat.game, display_name="",
+        added=stat.last_played.isoformat(timespec="seconds") if stat.last_played else "",
+    )
+
+
+def preview_most_played(config: Config, target_system: str, limit: int,
+                        warnings: list[str]) -> list[PlayStat]:
+    """The games :func:`build_most_played_wheel` would put on the wheel, in order."""
+    if not config.hyperspin_dir:
+        return []
+    top = _wheel_games(config, target_system, limit, warnings, [])
+    kept = {(e.system, e.rom_name)
+            for e in drop_unlisted(config, target_system, [_as_entry(s) for s in top], {})}
+    return [s for s in top if (s.system, s.game) in kept]
+
+
 def build_most_played_wheel(
     config: Config,
     *,
@@ -643,36 +693,10 @@ def build_most_played_wheel(
         return RecentSummary(target_system=target_system)
     refuse_during_test_run(f"build the {target_system} wheel")
 
-    # Restrict to real source systems only — exclude synthetic wheel directories
-    # (Databases/Favorites/ etc. exist on disk and would otherwise pass the
-    # known-system filter, letting stray stats entries leak into this wheel).
-    from ._wheels import synthetic_names
-    excluded = _STATS_EXCLUDE | synthetic_names(config) | {target_system}
-    known = set(get_systems(config)) - excluded
     read_warnings: list[str] = []
     read_notes: list[str] = []
-    stats = [
-        s for s in load_all_playtime(
-            config,
-            exclude_systems=excluded,
-            warnings=read_warnings,
-            notes=read_notes,
-        )
-        if s.system in known
-    ]
-    top = top_games(stats, n=limit, scope="all")
-
-    pseudo_entries = [
-        FavoriteEntry(
-            system=s.system, rom_name=s.game,
-            display_name="",
-            added=(
-                s.last_played.isoformat(timespec="seconds")
-                if s.last_played else ""
-            ),
-        )
-        for s in top
-    ]
+    top = _wheel_games(config, target_system, limit, read_warnings, read_notes)
+    pseudo_entries = [_as_entry(s) for s in top]
     summary = _build_synthetic_wheel(
         config, target_system, pseudo_entries,
         media_mode=media_mode, skip_media=skip_media,
@@ -826,13 +850,15 @@ def main(argv: Optional[list[str]] = None) -> int:
             print("ERROR: hyperspin_dir is not configured.", file=sys.stderr)
             return 1
         if not args.apply:
-            stats = load_all_playtime(config)
-            top = top_games(stats, n=args.limit)
+            read_warnings: list[str] = []
+            top = preview_most_played(config, args.target_system, args.limit, read_warnings)
             print(f"DRY RUN — would build '{args.target_system}' "
                   f"with {len(top)} entries:")
             for s in top:
                 print(f"  · {format_duration(s.total_seconds):>12}  "
                       f"[{s.system}] {s.game}")
+            for w in read_warnings:
+                print(f"  WARNING:    {w}", file=sys.stderr)
             print("(re-run with --apply to write)")
             return 0
         skip_media = args.media_mode == "none"

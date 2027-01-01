@@ -281,6 +281,7 @@ def apply_curation(
     system_name: str,
     action: str = "archive",
     manifest_dir: Optional[Path] = None,
+    run_id: str = "",
 ) -> tuple[CurationResult, Optional[Path]]:
     """Execute the retire actions for *groups*.
 
@@ -288,6 +289,9 @@ def apply_curation(
     ``"delete"`` (unlink permanently — no undo possible). Returns a
     :class:`CurationResult` and the manifest path (None if nothing was applied
     or action is delete).
+
+    *run_id* ties together the manifests of one run over several systems, so
+    :func:`latest_run_manifests` finds them all.
     """
     if action not in ("archive", "delete"):
         raise ValueError(f"action must be 'archive' or 'delete', got: {action!r}")
@@ -299,6 +303,8 @@ def apply_curation(
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     manifest_path = unique_path(out_dir / f"{MANIFEST_PREFIX}{stamp}.json")
     data = {"timestamp": stamp, "system": system_name, "action": action, "moves": entries}
+    if run_id:
+        data["run"] = run_id
 
     try:
         for group in groups:
@@ -393,6 +399,27 @@ def find_latest_manifest() -> Optional[Path]:
     return manifests[-1] if manifests else None
 
 
+def latest_run_manifests(system: str = "") -> list[Path]:
+    """The manifests the most recent run left, newest first: one per system
+    that run curated.
+
+    With *system*, only that system's newest manifest, whichever run it is
+    from.  Manifests from older versions don't say which run they belong to,
+    so each counts as a run of its own.
+    """
+    if system:
+        newest_first = reversed(list_manifests())
+        return next(([m] for m in newest_first
+                     if manifest_summary(m)["system"].casefold() == system.casefold()), [])
+    latest = find_latest_manifest()
+    if latest is None:
+        return []
+    run = manifest_summary(latest)["run"]
+    if not run:
+        return [latest]
+    return [m for m in reversed(list_manifests()) if manifest_summary(m)["run"] == run]
+
+
 def parse_regions(value: str) -> list[str]:
     """Split a comma-separated region string into a clean preference list."""
     return [r.strip() for r in value.split(",") if r.strip()]
@@ -403,10 +430,11 @@ def manifest_summary(path: Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {"timestamp": "", "system": "", "action": "", "count": 0}
+        return {"timestamp": "", "system": "", "action": "", "count": 0, "run": ""}
     return {
         "timestamp": data.get("timestamp", ""),
         "system": data.get("system", ""),
         "action": data.get("action", ""),
         "count": len(data.get("moves", [])),
+        "run": data.get("run", ""),
     }
