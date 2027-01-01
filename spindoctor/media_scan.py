@@ -30,7 +30,7 @@ from .database import load_database
 from .media import MEDIA_DIR_MAP, MEDIA_EXTENSIONS, MEDIA_SEARCH_EXTENSIONS
 from .placeholders import PlaceholderIndex, forget, is_placeholder, list_files, listed_as, relist
 from .romutils import _find_best_normalized_match, normalize
-from ._utils import move_no_replace, numbered_path_key, unique_path, win_safe_stem
+from ._utils import copy_replace, hash_stream, move_no_replace, numbered_path_key, unique_path, win_safe_stem
 from ._undo import begin_step, checkpoint, complete_step, finish_undo, undo_entries
 
 
@@ -458,6 +458,9 @@ def import_media(
     in the place a video goes) are backed up the same way and taken out once
     the new file is in; undo puts them back.
 
+    The manifest also says what each file put in holds (size and SHA1), so
+    undo can tell it from one that took its place later.
+
     The manifest is saved whole before and after each file.  Until the first
     save works nothing is imported, and a failure raises; after that, a save
     that fails (another program holding the file) doesn't stop the run: the
@@ -586,6 +589,10 @@ def import_media(
             result.skipped.append((sm.local.path, f"{action} failed: {e}"))
             continue
         _clear_video_flags(result, target, config)
+        try:
+            entry["content"] = _content(target)
+        except OSError:
+            pass    # undo then treats it like a file from an older record
         result.imported.append((sm.local.path, target))
         if entry.get("also_replaced"):
             # Now that the new file is in, the ones it replaces go.  One that
@@ -622,16 +629,104 @@ def import_media(
     return result
 
 
+def _content(path: Path) -> dict:
+    """What *path* holds, to tell later whether it is still that file."""
+    if path.is_symlink():
+        return {"link": os.readlink(path)}
+    with open(path, "rb") as fh:
+        sha1, _crc, size = hash_stream(fh)
+    return {"size": size, "sha1": sha1, "mtime_ns": path.stat().st_mtime_ns}
+
+
+def _holds(path: Path, content: dict) -> bool:
+    if path.is_symlink() or "link" in content:
+        return path.is_symlink() and os.readlink(path) == content.get("link")
+    return path.stat().st_size == content.get("size") and _content(path)["sha1"] == content.get("sha1")
+
+
+def _in_slot(entry: dict) -> str:
+    """What is at an import record entry's destination now:
+
+    * ``"gone"``: nothing
+    * ``"imported"``: the file the import put there
+    * ``"restored"``: the file it replaced
+    * ``"changed"``: another file, or the imported one changed since
+    * ``"unknown"``: a file the record can't tell from the imported one (made
+      by an older version, or the import stopped halfway)
+    """
+    src, dest = Path(entry["src"]), Path(entry["dest"])
+    action = entry.get("action", "copy")
+    backup = Path(entry["backup"]) if entry.get("backup") else None
+    if not (dest.exists() or dest.is_symlink()):
+        return "gone"
+    content = entry.get("content")
+    if action != "restore-backup":
+        if content:
+            # Size and time alone settle most files: a batch can be gigabytes of video.
+            if ("link" not in content and not dest.is_symlink()
+                    and (dest.stat().st_size, dest.stat().st_mtime_ns) == (content.get("size"), content.get("mtime_ns"))):
+                return "imported"
+            if _holds(dest, content):
+                return "imported"
+        elif action == "move":
+            return "unknown"
+        elif dest.is_symlink():
+            if action == "link" and os.path.realpath(dest) == os.path.realpath(src):
+                return "imported"
+        elif src.is_file() and _holds(dest, _content(src.resolve())):
+            return "imported"
+    if backup is not None and (backup.exists() or backup.is_symlink()) and _holds(dest, _content(backup)):
+        return "restored"
+    return "changed" if content or action == "restore-backup" else "unknown"
+
+
+def changed_since_import(entry: dict) -> bool:
+    """Whether :func:`undo_import` would leave the file at *entry*'s
+    destination alone: it isn't the one the import put there."""
+    try:
+        return _in_slot(entry) == "changed"
+    except OSError:
+        return False
+
+
 def undo_import(manifest_path: Path) -> dict:
     """Reverse the import described by *manifest_path*.
 
     For ``copy``/``link`` actions the destination is removed. For
     ``move`` the file is moved back to its original location.  The files it
     replaced, under its own name or another (``also_replaced``), come back.
+
+    A file that took the imported one's place since, or was changed, is left
+    alone, and its path is in ``summary["kept"]``.  A file the record can't
+    tell from the imported one is taken out but never deleted.  Such a file,
+    and one the import replaced that can't come back because its place is
+    taken, go to ``<manifest>.kept`` beside the manifest.  ``summary["notes"]``
+    says all of it; both keys are only there when there is something to say.
     """
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
     summary: dict = {"reverted": 0, "errors": []}
     completed = set()
+    kept_dir = manifest_path.with_suffix(".kept")
+    set_aside = moved_back = 0
+
+    def note(text: str) -> None:
+        summary.setdefault("notes", []).append(text)
+
+    def keep_place(entry: dict, path: Path) -> Path:
+        folder = kept_dir / str(entry.get("system") or "") / str(entry.get("media_type") or "")
+        folder.mkdir(parents=True, exist_ok=True)
+        return unique_path(folder / path.name)
+
+    def put_back(entry: dict, backup: Path, path: Path) -> None:
+        """*backup* at *path* again, unless another file is there now."""
+        if (path.exists() or path.is_symlink()) and not _holds(path, _content(backup)):
+            place = keep_place(entry, path)
+            shutil.copy2(backup, place, follow_symlinks=False)
+            note(f"left alone, as it was changed or replaced since the import: {path} "
+                 f"(the file the import replaced is now {place})")
+            return
+        copy_replace(backup, path, follow_symlinks=False)
+
     entries = list(undo_entries(data, "imports", completed, summary["errors"]))
     folder_lists: dict[Path, list[Path]] = {}   # as in import_media
     for entry in reversed(entries):
@@ -646,11 +741,23 @@ def undo_import(manifest_path: Path) -> dict:
             for _other, copy in others:
                 if not (copy.exists() or copy.is_symlink()):
                     raise FileNotFoundError(f"missing import backup: {copy}")
-            if action == "move":
-                if not dest.exists():
+            there = _in_slot(entry)
+            if there == "changed":
+                if backup is None:
+                    note(f"left alone, as it was changed or replaced since the import: {dest}")
+                else:
+                    put_back(entry, backup, dest)
+                for other, copy in others:
+                    put_back(entry, copy, other)
+                summary.setdefault("kept", []).append(dest)
+                completed.add(entry["dest"])
+                continue
+            if action == "move" and there != "restored":
+                if there == "gone":
                     summary["errors"].append(f"missing during undo: {dest}")
                     continue
                 move_no_replace(dest, src)
+                moved_back += there == "unknown"
                 if backup is not None or others or "placeholders" in entry:
                     # A failed backup or list restore must retry only that
                     # restore, not move the imported file a second time.
@@ -658,16 +765,18 @@ def undo_import(manifest_path: Path) -> dict:
                     data["imports"] = [item for item in data["imports"] if item["dest"] not in completed]
                     data["pending"] = [item for item in data.get("pending", []) if item not in completed]
                     checkpoint(manifest_path, data)
-            else:
+            elif there == "unknown":
+                shutil.move(str(dest), str(keep_place(entry, dest)))
+                set_aside += 1
+            elif there == "imported" and backup is None:
                 # copy / link: just remove the destination
-                if dest.is_symlink() or dest.exists():
-                    dest.unlink()
-            if backup is not None:
+                dest.unlink()
+            if backup is not None and there != "restored":
                 # Retain the backup until all undo work succeeds, so retrying
                 # a failed manifest checkpoint cannot consume the only copy.
-                shutil.copy2(backup, dest, follow_symlinks=False)
+                copy_replace(backup, dest, follow_symlinks=False)
             for other, copy in others:
-                shutil.copy2(copy, other, follow_symlinks=False)
+                put_back(entry, copy, other)
         except OSError as e:
             summary["errors"].append(f"could not revert {dest}: {e}")
             continue
@@ -684,6 +793,14 @@ def undo_import(manifest_path: Path) -> dict:
                 continue
         summary["reverted"] += 1
         completed.add(entry["dest"])
+    if set_aside or moved_back:
+        why = ("The import's record doesn't say what it put in (an older SpinDoctor made it, or the import "
+               "stopped halfway), so undo can't tell whether a file was replaced since: ")
+        if set_aside:
+            note(f"{why}{set_aside} file(s) it couldn't check were moved to {kept_dir}, not deleted. "
+                 "Delete that folder once nothing in it is missed.")
+        if moved_back:
+            note(f"{why}{moved_back} file(s) it couldn't check were moved back to where the import took them from.")
     finish_undo(manifest_path, data, "imports", completed, summary["errors"])
     if not summary["errors"]:
         backup_dir = manifest_path.with_suffix(".files")

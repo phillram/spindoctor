@@ -485,3 +485,31 @@ def test_real_other_pictures_are_reencoded_and_fitted(pool, tools, name, video, 
     # The cover art is left out: one picture, 8-bit, fitted; the sound is AAC.
     assert _streams(ffprobe, out) == [("video", "h264", "yuv420p", 320, 180), ("audio", "aac", None, None, None)]
     assert (pool_dir / "Disabled" / name).exists()
+
+
+def test_two_videos_that_would_make_the_same_mp4(pool, monkeypatch):
+    """Song.avi and Song.mkv both became Song.mp4: the second one's went over
+    the first one's."""
+    cfg, pool_dir = pool
+    for name in ("Song.avi", "song.mkv"):
+        (pool_dir / name).write_bytes(MKV + name.encode())
+    _fake_probe(monkeypatch, {"Song.avi": (H264, OPUS), "song.mkv": (H264, OPUS)})
+    plans = iv.plan_conversions(cfg, "ffprobe")
+    assert [(p.filename, p.blocked) for p in plans] == [
+        ("Song.avi", None), ("song.mkv", "Song.avi becomes song.mp4 too: rename one of them first")]
+
+
+def test_convert_never_overwrites_an_mp4_that_came_since_the_plan(pool, monkeypatch):
+    cfg, pool_dir = pool
+    (pool_dir / "Song.mkv").write_bytes(MKV)
+    _fake_probe(monkeypatch, {"Song.mkv": (H264, OPUS)})
+    (plan,) = iv.plan_conversions(cfg, "ffprobe")
+
+    def run(command, _timeout):
+        Path(command[-1]).write_bytes(playable())
+        (pool_dir / "Song.mp4").write_bytes(b"copied in meanwhile")
+
+    monkeypatch.setattr(iv, "_run_ffmpeg", run)
+    assert "Song.mp4 is in the pool already" in iv.convert_video(cfg, plan, "ffmpeg", "ffprobe")
+    assert (pool_dir / "Song.mp4").read_bytes() == b"copied in meanwhile"
+    assert sorted(p.name for p in pool_dir.iterdir() if p.is_file()) == ["Song.mkv", "Song.mp4"]

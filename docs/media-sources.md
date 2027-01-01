@@ -50,6 +50,13 @@ undo; HyperSpin reads the image's content even when its encoding changes.
 New import records store absolute paths so undo works from another working
 directory. Older records with relative paths still need their original directory.
 
+Undo takes out only what the import put in. A file you changed or replaced
+since is left alone and named, and the one the import had replaced goes to
+`media_imports/<record>.kept` in SpinDoctor's folder. Records made by older
+versions don't say what each file holds: a copy that no longer matches the file
+it was made from then goes to that `.kept` folder too, not deleted, and a moved
+file goes back to where it came from.
+
 ## Media from Skraper
 
 [Skraper](https://www.skraper.net/) is ScreenScraper's own scraping app. It brings

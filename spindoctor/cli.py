@@ -2189,8 +2189,9 @@ def find_orphan_media(system, all_systems, apply_changes, verbose):
     Walks Media/<system>/{Wheel,Backgrounds,Artwork1..3,Video,Sound,Themes}
     and reports each file whose stem isn't a known game. Files of games that
     are only hidden, of a listed clone's parent, and videos another wheel plays
-    from this folder are kept. With --apply, removes the orphan files (this is
-    destructive; no undo).
+    from this folder are kept. A wheel whose database or ROM folder is missing
+    (an unplugged drive, say) is skipped: all its media would look orphaned.
+    With --apply, removes the orphan files (this is destructive; no undo).
     """
     from .orphan_media import MediaUse, delete_orphans, find_orphan_media as _find
 
@@ -2198,10 +2199,20 @@ def find_orphan_media(system, all_systems, apply_changes, verbose):
     systems = _resolve_systems(config, system, all_systems)
 
     grand_total = 0
+    skipped = 0
     pending_delete: list = []
     use = MediaUse(config)
     for sys_name in systems:
         report = _find(sys_name, config, use)
+        if report.skipped:
+            skipped += 1
+            err_console.print(f"[yellow]Skipping {escape(sys_name)}: {escape(report.skipped)}. "
+                              "Its media can't be told from orphans.[/yellow]")
+            continue
+        if report.videos_skipped:
+            skipped += 1
+            err_console.print(f"[yellow]Skipping {escape(sys_name)}'s videos: "
+                              f"{escape(report.videos_skipped)}.[/yellow]")
         if not report.orphans:
             console.print(f"[green]✓[/green] {sys_name}: no orphan media")
             continue
@@ -2223,7 +2234,8 @@ def find_orphan_media(system, all_systems, apply_changes, verbose):
         pending_delete.extend(report.orphans)
 
     if grand_total == 0:
-        console.print("\n[green]Clean — no orphan media.[/green]")
+        console.print(f"\n[yellow]No orphan media found, but {skipped} wheel(s) weren't fully checked.[/yellow]"
+                      if skipped else "\n[green]Clean — no orphan media.[/green]")
         return
 
     console.print(f"\n[yellow]{grand_total}[/yellow] orphan(s) total.")
@@ -7121,11 +7133,13 @@ def cleanup_audit(detail: bool, categories: tuple[str, ...], report_csv: Optiona
 @click.option("--older-than", type=int, default=None, metavar="DAYS",
               help="Only remove files older than DAYS (by mtime).")
 @click.option("--keep-recent", type=int, default=None, metavar="N",
-              help="Keep the N newest files in each category, remove the rest.")
+              help="Keep the N newest backups of each file (per folder for undo manifests), remove the rest. "
+                   "Cache files count together, per category.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Actually delete. Without this flag the command runs as a dry-run.")
 @click.option("--prune-empty-dirs", is_flag=True,
-              help="After deleting files, remove now-empty cache directories.")
+              help="After deleting files, remove SpinDoctor's own cache folders that are now empty. "
+                   "Folders in HyperSpin, LEDBlinky or the ROMs are left alone.")
 @click.option("--yes", "-y", "skip_confirm", is_flag=True,
               help="Skip the interactive confirmation prompt.")
 @click.option("--verbose", is_flag=True,
@@ -7151,7 +7165,7 @@ def cleanup_run(
       # Actually clear API + match caches
       spindoctor cleanup run --include metadata-cache,match-cache --apply
       \b
-      # Trim DB backups to the 5 most recent per location
+      # Trim DB backups to the 5 most recent of each database
       spindoctor cleanup run --include db-backups --keep-recent 5 --apply
       \b
       # Drop scraper cache files older than 90 days
@@ -7256,9 +7270,8 @@ def cleanup_run(
         grand_removed += result.count_removed
         grand_bytes += result.bytes_freed
         grand_failed.extend(result.failed)
-        location = reports[key].location
-        if Path(location).exists():
-            pruned_roots.append(Path(location))
+        if reports[key].own_folder:
+            pruned_roots.append(Path(reports[key].location))
         if verbose:
             for p in result.removed:
                 console.print(f"  [red]-[/red] {p}")
@@ -8643,6 +8656,8 @@ def media_scan_cmd(
         console.print(
             f"[green]+[/green] reverted {summary['reverted']} import(s)"
         )
+        for line in summary.get("notes", []):
+            console.print(f"  [yellow]{escape(line)}[/yellow]")
         for err in summary["errors"]:
             err_console.print(f"  [red]✗[/red] {err}")
         if summary["errors"]:
@@ -8830,6 +8845,8 @@ def check_videos(system, all_systems, apply_changes, undo):
             return
         manifest, summary = done
         console.print(f"Put back {summary['reverted']} original video(s) from {escape(manifest.name)}.")
+        for line in summary.get("notes", []):
+            console.print(f"  [yellow]{escape(line)}[/yellow]")
         for err in summary["errors"]:
             err_console.print(f"  [red]✗[/red] {escape(err)}")
         if summary["errors"]:
@@ -10018,7 +10035,9 @@ def generate_media_stages(stage_dir):
         table.add_column(col)
     for s in stages:
         table.add_row(escape(s.name), str(len(s.items)),
-                      f"put in {escape(s.put_in_at.replace('T', ' '))}" if s.put_in_at else "waiting")
+                      f"put in {escape(s.put_in_at.replace('T', ' '))}" if s.put_in_at
+                      else "waiting" if len(s.waiting_items) == len(s.items)
+                      else f"{len(s.waiting_items)} waiting")
     console.print(table)
     console.print(f"[dim]{escape(str(root))}[/dim]")
 
@@ -10088,6 +10107,8 @@ def generate_media_put_in(batch, systems, games, stage_dir, all_batches, overwri
     _print_record_error(result)
     if result.manifest_path:
         console.print("[cyan]spindoctor generate-media undo --apply[/cyan] takes them out again.")
+    if result.imported and stage.waiting_items:
+        console.print(f"{len(stage.waiting_items)} file(s) of this batch are still waiting to be put in.")
 
 
 def _gen_put_in_all(config, systems, games, stage_dir, verbose, apply_changes, overwrite=False) -> None:
@@ -10179,11 +10200,15 @@ def generate_media_undo(systems, games, apply_changes):
         for dest, replaced in gone:
             note = " [dim](the file it replaced comes back)[/dim]" if replaced else ""
             console.print(f"  [yellow]already gone:[/yellow] {escape(str(dest))}{note}")
+    for dest in genmedia.changed_files(data):
+        console.print(f"  [yellow]left alone (changed or replaced since):[/yellow] {escape(str(dest))}")
     if not apply_changes:
         _print_dry_run(False, "Nothing was undone.")
         return
     _manifest, summary = genmedia.undo_put_in()
     console.print(f"[green]{summary['reverted']} file(s) undone.[/green]")
+    for line in summary.get("notes", []):
+        console.print(f"  [yellow]{escape(line)}[/yellow]")
     for line in summary["errors"]:
         err_console.print(f"  [red]{escape(line)}[/red]")
     if summary["errors"]:
@@ -10204,15 +10229,18 @@ def _gen_undo_games(systems, games, apply_changes) -> None:
         return
     console.print(f"{len(files)} file(s) put in for those games:")
     for f in files:
+        comes_back = not f.later and not f.changed
         if f.later:
             what = f"left alone: a later import ({f.later}) put another file there"
+        elif not comes_back:
+            what = "left alone: it was changed or replaced since, and only its record goes"
         elif f.gone:
             what = "already gone (taken out by hand?): only its record goes"
         else:
             what = "taken out"
-        if f.backup is not None and not f.later:
+        if f.backup is not None and comes_back:
             what += ", and the file it replaced comes back"
-        if f.also_replaced and not f.later:
+        if f.also_replaced and comes_back:
             what += f", and {', '.join(p.name for p in f.also_replaced)} comes back"
         source = f" from {f.batch}" if f.batch else ""
         console.print(f"  {escape(f.system)} > {escape(f.title or f.game)}  {escape(str(f.dest))}  "
@@ -10227,6 +10255,8 @@ def _gen_undo_games(systems, games, apply_changes) -> None:
     for f in summary["left"]:
         console.print(f"  [yellow]left alone:[/yellow] {escape(str(f.dest))}: a later import ({escape(f.later)}) "
                       "put another file there")
+    for line in summary.get("notes", []):
+        console.print(f"  [yellow]{escape(line)}[/yellow]")
     for line in summary["errors"]:
         err_console.print(f"  [red]{escape(line)}[/red]")
     if summary["errors"]:

@@ -2,9 +2,11 @@
 from __future__ import annotations
 from tests.helpers import write_bytes as _write_bytes
 
+import pytest
+from click.testing import CliRunner
+
 from spindoctor import config
-
-
+from spindoctor.cli import cli
 from spindoctor.config import Config, save_config
 from spindoctor.orphan_media import find_orphan_media
 
@@ -114,3 +116,46 @@ def test_files_still_in_use_are_no_orphans(isolated_config, tmp_path):
     report = find_orphan_media("MAME", Config(roms_dir=str(tmp_path / "roms"), hyperspin_dir=str(hs),
                                               rocketlauncher_dir=str(rl)))
     assert {o.path for o in report.orphans} == {wheel, videos / "gone.mp4"}
+
+
+def _run(*args):
+    result = CliRunner().invoke(cli, ["find-orphan-media", *args])
+    assert result.exit_code == 0, result.output
+    return " ".join(result.output.split())
+
+
+@pytest.mark.parametrize("gone", ["database", "broken database", "ROM folder"])
+def test_a_wheel_whose_games_arent_known_is_skipped(isolated_config, tmp_path, gone):
+    """With its database or its ROM drive away, every media file of a wheel
+    was an orphan, and --apply deleted them all."""
+    db = '<menu><game name="Mario"/><game name="No ROM"/></menu>'
+    roms_dir, hs = _layout(tmp_path, db_text=db, roms=["Mario.nes", "Unlisted.nes"])
+    wheels = [_write_bytes(hs / "Media" / "nes" / "Images" / "Wheel" / f"{name}.png")
+              for name in ("Mario", "No ROM", "Unlisted")]
+    cfg = _cfg(roms_dir, hs)
+    if gone == "ROM folder":
+        (roms_dir / "nes").rename(tmp_path / "unplugged")
+    elif gone == "database":
+        (hs / "Databases" / "nes" / "nes.xml").unlink()
+    else:
+        (hs / "Databases" / "nes" / "nes.xml").write_text("<menu><game name=", encoding="utf-8")
+    report = find_orphan_media("nes", cfg)
+    assert report.orphans == [] and report.skipped
+    out = _run("--system", "nes", "--apply")
+    assert "Skipping nes: " in out and "Clean" not in out
+    assert all(path.is_file() for path in wheels)
+
+
+def test_videos_stay_when_a_wheel_that_plays_them_has_no_database(isolated_config, tmp_path):
+    db = '<menu><game name="Mario"><description>Mario</description></game></menu>'
+    roms_dir, hs = _layout(tmp_path, db_text=db, roms=["Mario.nes"])
+    videos = hs / "Media" / "nes" / "Video"
+    borrowed = _write_bytes(videos / "Tekken.mp4")
+    stale = _write_bytes(hs / "Media" / "nes" / "Images" / "Wheel" / "Zelda.png")
+    _write_bytes(hs / "Settings" / "Fighting.ini", f"[video defaults]\npath={videos}\n".encode())
+    fighting = hs / "Databases" / "Fighting" / "Fighting.xml"
+    _write_bytes(fighting, b'<menu><game name="Tekken"/></menu>')
+    fighting.unlink()
+    report = find_orphan_media("nes", _cfg(roms_dir, hs))
+    assert [o.path for o in report.orphans] == [stale] and borrowed.is_file()
+    assert "Fighting" in report.videos_skipped

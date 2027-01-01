@@ -16,6 +16,7 @@ CLI in :mod:`spindoctor.cli` formats reports and confirms before calling
 """
 from __future__ import annotations
 
+import re
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -50,6 +51,9 @@ class CategoryReport:
     safe: bool
     files: list[FileEntry] = field(default_factory=list)
     note: str = ""
+    # Whether SpinDoctor made the folder at *location* for these files alone,
+    # so --prune-empty-dirs may remove it. Never one of the user's folders.
+    own_folder: bool = False
 
     @property
     def count(self) -> int:
@@ -98,6 +102,7 @@ def _match_cache(config: Config) -> CategoryReport:
     d = CONFIG_DIR / "match_cache"
     return CategoryReport(
         key="match-cache",
+        own_folder=True,
         label="Metadata match decisions",
         description="Cached game-to-metadata picks per system. Rebuilt by `fetch-meta`.",
         location=str(d),
@@ -110,6 +115,7 @@ def _media_pick_cache(config: Config) -> CategoryReport:
     d = CONFIG_DIR / "media_pick_cache"
     return CategoryReport(
         key="media-pick-cache",
+        own_folder=True,
         label="Media picker decisions",
         description="Cached media-asset selections per system. Rebuilt by `fetch-media`.",
         location=str(d),
@@ -122,6 +128,7 @@ def _pc_titles_cache(config: Config) -> CategoryReport:
     d = CONFIG_DIR / "pc_titles_cache"
     return CategoryReport(
         key="pc-titles-cache",
+        own_folder=True,
         label="PC/Steam title confirmations",
         description="Cached title confirmations for PC/Windows/Steam scans. Rebuilt by `add-pc-system` / `pc-rename`.",
         location=str(d),
@@ -134,6 +141,7 @@ def _metadata_cache(config: Config) -> CategoryReport:
     d = CONFIG_DIR / "metadata_cache"
     return CategoryReport(
         key="metadata-cache",
+        own_folder=True,
         label="Scraper API responses",
         description="ScreenScraper / TheGamesDB JSON responses. TTL governed by `metadata_cache_ttl_days`.",
         location=str(d),
@@ -146,6 +154,7 @@ def _listxml_cache(config: Config) -> CategoryReport:
     d = CONFIG_DIR / "mame_listxml_cache"
     return CategoryReport(
         key="listxml-cache",
+        own_folder=True,
         label="MAME -listxml cache",
         description="Parsed MAME listxml output. Re-generated on next LEDBlinky/MAME run.",
         location=str(d),
@@ -158,6 +167,7 @@ def _preview_temp(config: Config) -> CategoryReport:
     d = Path(tempfile.gettempdir()) / "spindoctor_preview"
     return CategoryReport(
         key="preview-temp",
+        own_folder=True,
         label="Media preview thumbnails",
         description="Temporary preview images written during interactive media picking.",
         location=str(d),
@@ -192,6 +202,7 @@ def _migration_manifests(config: Config) -> CategoryReport:
     d = CONFIG_DIR / "migrations"
     return CategoryReport(
         key="migration-manifests",
+        own_folder=True,
         label="Migration undo manifests",
         description="Manifests for `migrate --apply`. Required to run `migrate --undo`.",
         location=str(d),
@@ -434,6 +445,22 @@ def scan(config: Config, keys: Optional[Iterable[str]] = None) -> dict[str, Cate
     return out
 
 
+# The date in the name of a backup, manifest or export, and the counter
+# unique_path adds to a second one in the same second.
+_NAME_DATE = re.compile(r"\d{8}_\d{6}(?:_\d+)?")
+
+
+def _copies_of(path: Path) -> tuple:
+    """Which file *path* is a dated copy or record of: the same for all of them.
+
+    Backups with no date are each their own, so no other file's newer one
+    pushes them out; other undated files (the caches) all count together."""
+    name, dated = _NAME_DATE.subn("", path.name.casefold(), count=1)
+    if dated or name.endswith(".bak"):
+        return str(path.parent), name
+    return ()
+
+
 def filter_files(
     files: list[FileEntry],
     *,
@@ -444,8 +471,9 @@ def filter_files(
     """Apply --older-than and --keep-recent to a category's file list.
 
     ``older_than_days`` keeps only entries with mtime older than the cutoff.
-    ``keep_recent`` keeps the N newest by mtime *after* the older-than filter,
-    excluding them from deletion (i.e. the return value is what to delete).
+    ``keep_recent`` keeps the N newest by mtime of each original file
+    (:func:`_copies_of`) *after* the older-than filter, excluding them from
+    deletion (i.e. the return value is what to delete).
     """
     out = list(files)
     if older_than_days is not None:
@@ -453,7 +481,14 @@ def filter_files(
         out = [f for f in out if f.mtime <= cutoff]
     if keep_recent is not None and keep_recent > 0:
         out.sort(key=lambda f: f.mtime, reverse=True)
-        out = out[keep_recent:]
+        kept: dict[tuple, int] = {}
+        older = []
+        for f in out:
+            original = _copies_of(f.path)
+            kept[original] = kept.get(original, 0) + 1
+            if kept[original] > keep_recent:
+                older.append(f)
+        out = older
     return out
 
 

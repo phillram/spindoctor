@@ -16,6 +16,7 @@ shape looks similar across modules; their semantics diverge.
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import re
@@ -90,6 +91,34 @@ def atomic_write_bytes(target: Path, data: bytes, tmp_dir: Optional[Path] = None
             except OSError:
                 # Best-effort cleanup must not mask a failed write or replacement.
                 pass
+
+
+def copy_replace(src: Path, dest: Path, *, follow_symlinks: bool = True) -> None:
+    """``shutil.copy2`` over *dest* in one step: the copy is made beside it and
+    takes its place once whole, so a copy that fails or is cut short leaves
+    *dest* as it was.
+
+    Like ``copy2``, writes through a link at *dest*. Without *follow_symlinks*
+    a link at either end is taken as the file itself: a link is copied as a
+    link, and one at *dest* is replaced."""
+    if follow_symlinks:
+        dest = Path(os.path.realpath(dest))
+        if os.path.isfile(dest) and not os.access(dest, os.W_OK):
+            # Like copy2, at once: Windows refuses the rename only after two seconds of tries.
+            raise PermissionError(errno.EACCES, "The file is read-only", str(dest))
+    fd, tmp = tempfile.mkstemp(dir=str(dest.parent), prefix=ATOMIC_TMP_PREFIX, suffix=".tmp")
+    os.close(fd)
+    try:
+        if not follow_symlinks and os.path.islink(src):
+            os.unlink(tmp)      # a link can't be made over a file
+        shutil.copy2(src, tmp, follow_symlinks=follow_symlinks)
+        _replace_when_free(tmp, dest)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def is_within(path: Path, parent: Path) -> bool:

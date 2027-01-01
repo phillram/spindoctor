@@ -240,13 +240,17 @@ def _need_pillow() -> None:
 
 
 def open_picture(path: Path):
-    """*path* as an RGBA picture, read whole (the file isn't held open)."""
+    """*path* as an RGBA picture, read whole (the file isn't held open).
+    Raises ValueError for one that can't be read."""
     _need_pillow()
     from PIL import Image
 
-    with Image.open(path) as img:
-        img.load()
-        return img.convert("RGBA")
+    try:
+        with Image.open(path) as img:
+            img.load()
+            return img.convert("RGBA")
+    except Exception as exc:  # noqa: BLE001 - a damaged picture can raise SyntaxError, among others
+        raise ValueError(f"{path.name} can't be read: {exc}") from exc
 
 
 def trimmed(img, threshold: int = 24):
@@ -410,7 +414,7 @@ def video_frame(tools, video: Path, work: Path, at: Optional[float] = None):
         try:
             tools.make_frame(video, out, t)
             img = without_bars(open_picture(out).convert("RGB"))
-        except (ClipError, OSError) as exc:
+        except (ClipError, OSError, ValueError) as exc:
             problem = str(exc)
             continue
         finally:

@@ -489,6 +489,26 @@ def test_put_in_all_command(cabinet):
     assert "waiting" in _run("stages").output
 
 
+def test_a_file_that_couldnt_be_put_in_waits_for_another_try(cabinet, monkeypatch):
+    from spindoctor import media_scan
+
+    _batch(cabinet, "a", "2026-11-22T10:00:00",
+           [(game, "wheel", "drawn", ".png", game.encode()) for game in ("Bravo", "Charlie")])
+    copy = media_scan.shutil.copy2
+
+    def no_bravo(src, dst, **kw):
+        if Path(src).read_bytes() == b"Bravo":
+            raise PermissionError(13, "Access is denied", str(dst))
+        return copy(src, dst, **kw)
+    with monkeypatch.context() as locked:
+        locked.setattr(media_scan.shutil, "copy2", no_bravo)
+        first = _run("put-in", "--all", "--apply").output
+    assert "1 file(s) put in" in first and "Access is denied" in first
+    assert "1 waiting" in _run("stages").output
+    assert "1 file(s) put in" in _run("put-in", "--all", "--apply").output
+    assert (cabinet.media_dir / "NES" / "Images" / "Wheel" / "Bravo.png").read_bytes() == b"Bravo"
+
+
 def test_put_in_finishes_when_its_undo_record_stays_locked(cabinet, monkeypatch):
     """A program holding the import record open (a virus scanner) stopped
     put-in halfway: "[WinError 5] Access is denied: '...tmp' -> '...import-....json'".
@@ -916,3 +936,28 @@ def test_two_games_with_one_title_are_told_apart(cabinet):
     titles = {g.name: g.title for g in genmedia.wheel_state(cabinet, "Handhelds").games}
     assert titles == {"cnfball": "Electronic Football - Conic", "efball": "Electronic Football - Epoch",
                       "tetris": "Tetris", "tetrisa": "Tetris"}
+
+
+def test_putting_in_one_game_leaves_the_rest_of_the_batch_waiting(cabinet):
+    """One game put in marked the whole batch done: put-in and put-in --all
+    then had nothing to do, and the other files were never put in."""
+    stage = _batch(cabinet, "titles", "2026-11-22T10:00:00",
+                   [(game, "wheel", "copied", ".png", game.encode()) for game in ("Bravo", "Charlie", "Delta")])
+    folder = cabinet.media_dir / "NES" / "Images" / "Wheel"
+
+    def there():
+        return [game for game in ("Bravo", "Charlie", "Delta") if (folder / f"{game}.png").is_file()]
+
+    out = _run("put-in", stage.name, "-g", "Bravo", "--apply").output
+    assert "2 file(s) of this batch are still waiting" in out
+    assert "2 waiting" in _run("stages").output
+    assert {game for _system, game, _slot in genmedia.waiting_files(genmedia.stage_root(cabinet))} == {
+        "charlie", "delta"}
+    assert "1 file(s) put in" in _run("put-in", "-g", "Charlie", "--apply").output
+    assert there() == ["Bravo", "Charlie"]
+    assert "1 file(s) undone" in _run("undo", "--apply").output and there() == ["Bravo"]
+    _run("undo", "-s", "NES", "-g", "Bravo", "--apply")     # out on purpose: --all won't bring it back
+    assert "2 file(s) put in" in _run("put-in", "--all", "--apply").output
+    assert there() == ["Charlie", "Delta"]
+    assert genmedia.Stage.load(stage.folder).put_in_at
+    assert "Nothing is waiting" in _run("put-in", "--all").output

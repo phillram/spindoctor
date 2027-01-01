@@ -30,7 +30,8 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 from .config import CONFIG_DIR, Config
-from ._utils import unique_path
+from ._undo import checkpoint
+from ._utils import copy_replace, unique_path
 
 
 # Where every applied swap drops its manifest + originals. Mirrors the
@@ -330,16 +331,16 @@ def apply_plan(
     timestamped manifest folder.
 
     For each plan: copy ``target`` to ``<manifest_dir>/<run>/backup/...``
-    preserving the original's relative path under ``Media/``, then
-    copy ``source`` over ``target``. The whole list is written to a
-    JSON manifest at the run's root so :func:`undo_plan` can reverse
-    the run later (or :func:`spindoctor.cli.undo` via the Undo
-    Center).
+    preserving the original's relative path under ``Media/``, add the
+    swap to the JSON manifest at the run's root, then put ``source`` in
+    ``target``'s place. :func:`undo_plan` can reverse the run later (or
+    :func:`spindoctor.cli.undo` via the Undo Center), also one that was
+    killed halfway: a swap is in the manifest before it happens, and
+    undoing one that didn't happen puts back the file that is there.
 
-    On any I/O error, the in-progress run is recorded as far as it
-    got — the manifest only contains successfully-swapped entries,
-    never the failed ones. Callers see a non-zero ``skipped`` count
-    and can re-run with the failures fixed.
+    On any I/O error the target stays as it was and the failed entry
+    leaves the manifest. Callers see a non-zero ``skipped`` count and
+    can re-run with the failures fixed.
     """
     base = manifest_dir or THEMES_DIR
     base.mkdir(parents=True, exist_ok=True)
@@ -350,9 +351,12 @@ def apply_plan(
 
     result = ApplyResult()
     swap_records: list[dict] = []
+    manifest_path = run_dir / _MANIFEST_FILENAME
+    data = {"timestamp": stamp, "swaps": swap_records}
 
     plans_list = list(plans)
     for p in plans_list:
+        recorded = len(swap_records)
         try:
             # Mirror the on-disk relative path under backup/ so we can
             # walk it back the same way during undo. Using the bytes
@@ -365,29 +369,32 @@ def apply_plan(
             backup = backup_root / rel
             backup.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(p.target, backup)
-            shutil.copy2(p.source, p.target)
+            swap_records.append({
+                "source": str(p.source),
+                "target": str(p.target),
+                "backup": str(backup),
+                "target_scope": p.target_scope,
+                "target_bucket": p.target_bucket,
+            })
+            checkpoint(manifest_path, data)
+            copy_replace(p.source, p.target)
         except OSError as exc:
             result.skipped.append((p.target, str(exc)))
+            del swap_records[recorded:]
             continue
-        swap_records.append({
-            "source": str(p.source),
-            "target": str(p.target),
-            "backup": str(backup),
-            "target_scope": p.target_scope,
-            "target_bucket": p.target_bucket,
-        })
         result.swapped += 1
 
     if swap_records:
-        manifest_path = run_dir / _MANIFEST_FILENAME
-        manifest_path.write_text(json.dumps({
-            "timestamp": stamp,
-            "swaps": swap_records,
-        }, indent=2), encoding="utf-8")
+        if result.skipped:
+            try:
+                checkpoint(manifest_path, data)
+            except OSError:
+                pass    # the one on disk also lists a swap that failed: undoing it changes nothing
         result.manifest_path = manifest_path
     else:
-        # No swaps applied — clean up the empty run folder so we
-        # don't litter ~/.spindoctor with empty manifests.
+        # No swaps applied — clean up the run folder so we don't litter
+        # ~/.spindoctor with empty manifests. Every target is still the
+        # file its backup was made from.
         try:
             shutil.rmtree(run_dir)
         except OSError:
@@ -405,7 +412,7 @@ def _restore_swaps(entries) -> dict:
             continue
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(backup, target)
+            copy_replace(backup, target)
             result["restored"] += 1
         except OSError as exc:
             result["errors"].append(f"could not restore {target}: {exc}")
