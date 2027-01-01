@@ -65,3 +65,8 @@ spindoctor --help
 See [CHANGELOG.md](CHANGELOG.md) for release history. For
 [issues](https://github.com/phillram/spindoctor/issues), include the version,
 command and a short error excerpt. [Review logs and screenshots before sharing](docs/privacy.md).
+
+## License
+
+SpinDoctor's code is under the [MIT license](LICENSE). HyperSpin, RocketLauncher,
+LEDBlinky, game artwork and logos belong to their owners.

@@ -12,3 +12,8 @@ lxml>=5.0
 py7zr>=0.20
 rarfile>=4.0
 pillow>=10.0
+
+# What the build tools themselves run on, so the lock file pins them too.
+pip
+setuptools
+wheel
