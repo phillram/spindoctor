@@ -487,12 +487,14 @@ class WindowsOps:
         u.GetForegroundWindow.argtypes = []
         u.GetForegroundWindow.restype = w.HWND
 
-    def pids(self, name: str) -> "list[int]":
-        """Process IDs whose EXE file name is *name*, ignoring case."""
+    def pids(self, name: str, running: Optional[list] = None) -> "list[int]":
+        """Process IDs whose EXE file name is *name*, ignoring case. *running*
+        is a list from ``_win32.list_processes``, from a caller that has one."""
         from . import _win32
 
         me, want = os.getpid(), name.lower()
-        return [p.pid for p in _win32.list_processes() if p.name.lower() == want and p.pid != me]
+        return [p.pid for p in (_win32.list_processes() if running is None else running)
+                if p.name.lower() == want and p.pid != me]
 
     def image_path(self, pid: int) -> Optional[str]:
         from . import _win32

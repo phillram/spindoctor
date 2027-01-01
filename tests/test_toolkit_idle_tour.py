@@ -1257,6 +1257,44 @@ def test_run_quits_once_hyperspin_has_been_closed_10_seconds(tmp_path):
     assert 10_000 <= fake.now - calls[19] <= 10_600
 
 
+def test_looks_are_further_apart_only_while_a_game_runs(tmp_path):
+    fake = FakeHyperSpin(tmp_path / "HyperSpin")
+    tour = it.Tour(_settings(), fake, [].append, "")
+    original = fake.sleep
+    waits = []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        if len(waits) == 3:
+            fake.running[it.ROCKETLAUNCHER] = [77]
+        elif len(waits) == 6:
+            del fake.running[it.ROCKETLAUNCHER]
+        elif len(waits) == 9:
+            del fake.running["HyperSpin.exe"]
+        original(seconds)
+    fake.sleep = sleep
+    assert tour.run() == 0
+    assert waits[:3] == [it.POLL] * 3           # the game starts during the 3rd wait
+    assert waits[3:6] == [it.GAME_POLL] * 3     # and ends during the 6th
+    assert set(waits[6:]) == {it.POLL}
+
+
+def test_one_list_of_programs_answers_a_whole_look_and_no_more():
+    now = [100.0]
+    asked = []
+
+    def listing():
+        asked.append(now[0])
+        now[0] += 0.5               # a slow PC: the list counts from when it came
+        return [f"list {len(asked)}"]
+    running = it._Listing(listing, lambda: now[0])
+    assert [running(), running()] == [["list 1"]] * 2
+    now[0] += it.LIST_MS / 1000 - 0.001
+    assert running() == ["list 1"]
+    now[0] += 0.002
+    assert running() == ["list 2"] and len(asked) == 2
+
+
 def test_a_restarted_hyperspin_is_followed_from_its_new_log(tmp_path):
     tour, fake, _ = _tour(tmp_path)
     _drive(tour, fake, 40)
