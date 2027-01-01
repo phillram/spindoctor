@@ -27,9 +27,10 @@ Script (``install-tools --tool hyperspin-watchdog --apply`` adds it):
   ``LEDBlinky.exe 5`` / ``6`` lines in its ``log.txt``, which HyperSpin's
   idle mode makes only while nobody is using the controls).  Past
   ``ForceAtPercent`` it doesn't wait for one.  It never restarts HyperSpin
-  while a game runs (RocketLauncher), while HyperSpin isn't the front window
-  (someone is at the desktop), or within ``MinUptimeMinutes`` of HyperSpin
-  starting.
+  while a game runs (RocketLauncher), while ``spindoctor test`` or
+  ``generate-media record`` is running (between two games HyperSpin is the
+  front window), while HyperSpin isn't the front window (someone is at the
+  desktop), or within ``MinUptimeMinutes`` of HyperSpin starting.
 * **A screen that has already died** is caught too: HyperSpin in front, no
   game, and nothing written to its ``log.txt`` for ``QuietMinutes`` (and at
   least 5 minutes longer than HyperSpin's idle ``Time``), after it had
@@ -466,8 +467,12 @@ class Watchdog:
             growth=growth_mb_per_hour(self.samples, self.proc.started),
             quiet_s=self._quiet_s(now), reached_wheel=bool(self.hlog.wheel),
             games=games, in_front=self.ops.in_front(self.proc.pid),
-            game_running=self.ops.game_running(), uptime_s=now - self.proc.started,
+            game_running=self._busy(), uptime_s=now - self.proc.started,
         )
+
+    def _busy(self) -> bool:
+        """Whether a game runs, or a game test or recording is going on."""
+        return self.ops.game_running() or self.ops.test_running()
 
     def screen_died(self, look: Look) -> bool:
         return (self.s.quiet_minutes > 0 and self.spins_logged and look.reached_wheel
@@ -603,7 +608,7 @@ class Watchdog:
             self.hlog.read()
             if self.hlog.landing_seq != landed:
                 landed = self.hlog.landing_seq
-                if self.ops.in_front(self.proc.pid) and not self.ops.game_running():
+                if self.ops.in_front(self.proc.pid) and not self._busy():
                     return Plan("restart", why=f"{plan.why}; an idle spin just landed")
             now = self.ops.now()
             if now < next_look:
@@ -679,7 +684,7 @@ class Watchdog:
                                       "off ([AttractMode] Active isn't true)")
                      + ("" if self.ledblinky else "; its spins aren't logged ([LEDBlinky] Active "
                                                   "isn't true)"))
-        lines.append(f"HyperSpin in front: {'yes' if look.in_front else 'no'}; a game running: "
+        lines.append(f"HyperSpin in front: {'yes' if look.in_front else 'no'}; a game or game test running: "
                      f"{'yes' if look.game_running else 'no'}")
         lines.append("would: " + {
             "wait": f"look again in {_duration(plan.seconds)}",
@@ -825,6 +830,11 @@ class WindowsWatchdogOps:
 
     def game_running(self) -> bool:
         return bool(self._procs.pids(ROCKETLAUNCHER))
+
+    def test_running(self) -> bool:
+        from . import _testrun, _win32
+
+        return _testrun.is_going_on({p.pid for p in _win32.list_processes()}, _win32.process_start_time)
 
     def in_front(self, pid: int) -> bool:
         from . import _win32

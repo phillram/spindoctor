@@ -337,7 +337,7 @@ def test_install_autorun_apply_writes_bat_and_vbs_and_registers(layout, tmp_path
     assert result.bat_path.exists()
     assert result.vbs_path.exists()
     bat_text = result.bat_path.read_text()
-    vbs_text = result.vbs_path.read_text()
+    vbs_text = result.vbs_path.read_text(encoding="utf-16")
     assert "introvideo swap --apply" in bat_text
     assert calls["name"] == AUTORUN_TASK_NAME
     # The .bat waits for HyperSpin's intro to end, not Task Scheduler for a time.

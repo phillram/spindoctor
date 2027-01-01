@@ -228,11 +228,14 @@ spindoctor game remove --system "PC Games" "Sample Game" --remove-pclauncher
 
 `add-pc-system` adds games found in new folders and removes those whose program
 is gone. It keeps every game RocketLauncher can already start: source port mods,
-games set up in the wheel's shared `Modules\PCLauncher\<System>.ini`, Steam games
-and web links. Check the program it picked for each new game in the preview;
+games set up in the wheel's shared `Modules\PCLauncher\<System>.ini`, Steam and
+Origin games, links (`steam://…`, `com.epicgames.launcher://…`, `shell:…`), and
+programs given relative to the RocketLauncher folder or to the game's
+`WorkingFolder`. Check the program it picked for each new game in the preview;
 `pc-fix-exe` changes it.
 `pc-rename` regenerates launcher INIs only, not wheel XML. With
 `--overwrite-pclauncher` it also rewrites those whose program is gone.
+`doctor` (PC games) judges them the same way.
 Removing a wheel entry does not uninstall/delete the game.
 `pc-set` changes single PCLauncher keys (`Parameters`, `ExitMethod`,
 `AppWaitExe`, `FadeTitle` …) in a game's section and leaves the rest of its
@@ -277,6 +280,12 @@ Windows tests launch through RocketLauncher, look for startup failures,
 error windows/logs, hangs and black screens, save a screenshot, then close the
 game. These heuristics do not prove that gameplay or controls work.
 Leave the cabinet idle; screenshots can include the whole monitor.
+
+Closing a game ends only programs tied to its launch: those RocketLauncher
+started (through a script or a `.bat` too), those a game store such as Steam
+started for it, and those PCLauncher's `Application` or `AppWaitExe` names. Any
+other program that opened a window meanwhile is left running, and the report
+names it ([details](troubleshooting.md#launch-tests)).
 
 With `--with-hyperspin`, HyperSpin is opened first and its start-up judged,
 and it is closed when the run ends (unless `--leave-hyperspin-open`). The run

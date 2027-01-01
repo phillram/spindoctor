@@ -61,8 +61,10 @@ How it decides when to check and when to restart:
   assumes 300 MB an hour.
 - **Restarting.** Past 75% it restarts HyperSpin right after one of HyperSpin's
   own idle spins lands, when nobody is using the controls. Past 85% it doesn't
-  wait for a spin. It never restarts while a game runs, while HyperSpin isn't
-  the front window, or in HyperSpin's first 30 minutes.
+  wait for a spin. It never restarts while a game runs, during a game test or
+  recording (`spindoctor test`, `generate-media record`), while HyperSpin isn't
+  the front window, or in HyperSpin's first 30 minutes. A test that was killed
+  doesn't hold it back.
 - **A screen that has already died.** It also restarts HyperSpin when all of
   these hold: HyperSpin is in front, no game is running, HyperSpin had already
   reached a wheel, and nothing has been written to its `log.txt` for 15

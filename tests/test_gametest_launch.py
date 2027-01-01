@@ -40,6 +40,10 @@ def _runner(tmp_path, *behaviors, stop=None, **overrides):
     return runner, fake, run_dir
 
 
+def _running(fake):
+    return {p.name for p in fake.list_processes()}
+
+
 def test_a_game_that_runs_passes_and_is_closed_with_the_exit_key(tmp_path):
     runner, fake, run_dir = _runner(tmp_path, GameBehavior(log="12:00:00:000 | RL | INFO | +0 | ok\n"))
     result = runner.launch(ALPHA)
@@ -269,12 +273,45 @@ def test_helper_windows_are_not_the_game(tmp_path):
     assert runner.launch(ALPHA).reason.startswith("Game didn't start")
 
 
-def test_a_game_another_launcher_started_counts_and_is_closed(tmp_path):
-    runner, fake, _ = _runner(
-        tmp_path, GameBehavior(window_after=None, emulator="steam.exe", other_program_after=4))
+@pytest.mark.parametrize("item, emulator", [
+    (ALPHA, "steam.exe"),      # RocketLauncher's own steam.exe only hands the link over
+    (gametest.PlannedGame("PC Games", "Doom", "Doom", emulator="PCLauncher"), ""),   # ... and no poll saw it
+])
+def test_a_game_a_running_steam_started_counts_and_is_closed(tmp_path, item, emulator):
+    behavior = GameBehavior(window_after=None, emulator=emulator, other_program_after=4, exit_key_works=False)
+    runner, fake, _ = _runner(tmp_path, behavior)
+    behavior.other_program_parent = steam = fake.add_proc("steam.exe", 100)
+    result = runner.launch(item)
+    assert result.reason.startswith("The exit key didn't close it")
+    assert "game.exe" in fake.terminated and steam in fake.procs
+    # The journal names it, so a recovery after a kill would close it too.
+    assert "game.exe" in [p["name"] for p in runner.journal.data["current"]["processes"]]
+
+
+def test_a_game_known_by_its_appwaitexe_is_closed(tmp_path):
+    runner, fake, _ = _runner(tmp_path, GameBehavior(window_after=None, emulator="", other_program_after=4))
+    ini = runner.rl_dir / "Modules" / "PCLauncher" / "PC Games.ini"
+    ini.write_text("[Doom]\nApplication=shell:AppsFolder\\Example.Doom!Game\nAppWaitExe=Game.exe\n", encoding="utf-8")
+    result = runner.launch(gametest.PlannedGame("PC Games", "Doom", "Doom", emulator="PCLauncher"))
+    assert result.status == "PASS" and "game.exe" not in _running(fake)
+
+
+@pytest.mark.parametrize("stuck", [False, True])
+def test_a_program_nothing_ties_to_the_launch_is_never_ended(tmp_path, stuck):
+    runner, fake, _ = _runner(tmp_path, GameBehavior(other_program_after=4, exit_key_works=not stuck))
     result = runner.launch(ALPHA)
-    assert result.status == "PASS"
-    assert "game.exe" in fake.terminated
+    assert "game.exe" in _running(fake) and "nestopia.exe" not in _running(fake)
+    assert "game.exe" not in fake.terminated
+    assert result.status == ("WARN" if stuck else "PASS")   # the game's own window was seen
+    assert any(d.startswith("Left running: game.exe, which opened during the launch.") for d in result.details)
+
+
+def test_when_only_such_a_program_opened_the_verdict_says_so(tmp_path):
+    runner, fake, _ = _runner(tmp_path, GameBehavior(window_after=None, emulator="", other_program_after=4,
+                                                     exit_key_works=False))
+    result = runner.launch(ALPHA)
+    assert result.status == "WARN" and "game.exe" in _running(fake)
+    assert any(d.endswith("If it is the game, close it by hand") for d in result.details)
 
 
 def test_the_exit_key_is_never_sent_to_hyperspin(tmp_path):

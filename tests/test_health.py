@@ -8,6 +8,7 @@ mutates files on disk and the previous baseline had no test for it.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -237,6 +238,59 @@ def test_check_match_cache_fix_prunes_stale_entries(tmp_path, isolated_match_cac
     assert result.status == health.Status.OK
     assert set(json.loads(cache_file.read_text())) == {"Mario"}
     assert any("pruned 1" in m for m in fixes)
+
+
+def _cabinet_with_roms_elsewhere(tmp_path, *folders):
+    """The NES wheel lists Mario; RocketLauncher looks for its ROMs in *folders*."""
+    cfg = _mk_cabinet(tmp_path)
+    (cfg.databases_dir / "NES" / "NES.xml").write_text(
+        '<menu><game name="Mario"><description>Mario</description></game></menu>', encoding="utf-8")
+    settings = tmp_path / "RocketLauncher" / "Settings"
+    (settings / "NES").mkdir(parents=True)
+    (settings / "NES" / "Emulators.ini").write_text(
+        f"[ROMS]\nRom_Path={'|'.join(str(f) for f in folders)}\nDefault_Emulator=RetroArch\n", encoding="utf-8")
+    (settings / "Global Emulators.ini").write_text("[RetroArch]\nRom_Extension=zip\n", encoding="utf-8")
+    cfg.rocketlauncher_dir = str(tmp_path / "RocketLauncher")
+    return cfg
+
+
+def test_match_cache_fix_keeps_choices_for_roms_outside_roms_dir(tmp_path, isolated_match_cache):
+    from spindoctor.matcher import SKIP_SENTINEL
+    games = tmp_path / "other drive" / "NES"
+    games.mkdir(parents=True)
+    (games / "Zelda.zip").write_bytes(b"x")
+    cfg = _cabinet_with_roms_elsewhere(tmp_path, games)
+    cache_file = isolated_match_cache / "NES.json"
+    # Mario is on the wheel but has no ROM yet: fetch-meta still uses its choice.
+    cache_file.write_text(json.dumps({"Mario": "12", "zelda": SKIP_SENTINEL, "Gone": "7"}), encoding="utf-8")
+    result = health.check_match_cache(cfg, fix=True, fixes_applied=[])
+    assert json.loads(cache_file.read_text()) == {"Mario": "12", "zelda": SKIP_SENTINEL}
+    assert result.status == health.Status.OK and "pruned 1" in result.detail
+
+
+@pytest.mark.parametrize("gone", ["rom folder", "one of two rom folders", "RocketLauncher", "databases", "database"])
+def test_match_cache_fix_keeps_everything_when_a_drive_is_unplugged(tmp_path, isolated_match_cache, gone):
+    games, more = tmp_path / "drive" / "NES", tmp_path / "drive 2" / "NES"
+    for folder in (games, more):
+        folder.mkdir(parents=True)
+    cfg = _cabinet_with_roms_elsewhere(tmp_path, games, *([more] if gone == "one of two rom folders" else []))
+    if gone == "rom folder":
+        games.rmdir()
+    elif gone == "one of two rom folders":
+        more.rmdir()
+    elif gone == "RocketLauncher":
+        cfg.rocketlauncher_dir = str(tmp_path / "unplugged")
+    elif gone == "databases":
+        cfg.hyperspin_dir = str(tmp_path / "unplugged")
+    else:
+        (cfg.databases_dir / "NES" / "NES.xml").write_bytes(b"<menu><game na")
+    cache_file = isolated_match_cache / "NES.json"
+    saved = json.dumps({"Zelda": "12", "Tetris": "__skip__"})
+    cache_file.write_text(saved, encoding="utf-8")
+    fixes: list[str] = []
+    result = health.check_match_cache(cfg, fix=True, fixes_applied=fixes)
+    assert cache_file.read_text() == saved and fixes == []
+    assert result.status == health.Status.INFO and "kept every choice for NES" in result.detail
 
 
 def test_check_match_cache_reports_unparseable_files(tmp_path, isolated_match_cache):
@@ -687,6 +741,28 @@ def test_pc_fail_when_application_path_stale(tmp_path):
     assert "--overwrite-pclauncher --apply" in _sub(node, "Application paths").fix
 
 
+@pytest.mark.parametrize("settings", [
+    "Application=steam://rungameid/1145360",
+    "Application=com.epicgames.launcher://apps/Hades?action=launch",
+    "Application=shell:AppsFolder\\Example.Hades_0000!Game",
+    "Application=..\\Games\\Hades\\hades.exe",
+    'Application="..\\Games\\Hades\\hades.exe"',
+    "Application=hades.exe\nWorkingFolder=..\\Games\\Hades",
+    "Application=old\\hades.exe\nSteamID=1145360",
+    "Application=old\\hades.exe\nOriginGame=true",
+], ids=["steam", "epic", "store app", "relative", "quoted", "in WorkingFolder", "SteamID", "OriginGame"])
+def test_pc_ok_for_every_way_of_naming_a_program(tmp_path, settings):
+    cfg, rl = _pc_cabinet(tmp_path, "Hades")
+    exe = tmp_path / "Games" / "Hades" / "hades.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ")
+    ini = rl / "Modules" / "PCLauncher" / "PC Games" / "Hades.ini"
+    ini.parent.mkdir(parents=True)
+    ini.write_text(f"[Hades]\n{settings}\n", encoding="utf-8")
+    node = _wheel_node(health.check_pc_launchability(cfg), "PC Games")
+    assert node.status == health.Status.OK, node.children
+
+
 # ─── check_led_coverage ──────────────────────────────────────────────────────
 
 
@@ -798,6 +874,25 @@ def test_lightguns_warn_when_teardown_missing(tmp_path):
     assert result.status == health.Status.WARN
     node = _wheel_node(result, "Point Blank")
     assert _sub(node, "teardown").status == health.Status.WARN
+
+
+def test_lightguns_name_a_locked_settings_file_and_check_the_rest(tmp_path, monkeypatch):
+    cfg, rl = _lightgun_cabinet(tmp_path)
+    for system in ("Area 51", "Point Blank"):
+        cfg.set_lightgun(system, True)
+        _write_rl_ini(rl, system, f"[{system}]\n")
+    locked = rl / "Settings" / "Area 51.ini"
+    real = Path.read_bytes
+
+    def read_bytes(self):
+        if self == locked:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    result = health.check_lightguns(cfg)
+    assert _wheel_node(result, "Area 51").detail.startswith("unreadable: ")
+    assert _wheel_node(result, "Point Blank").status == health.Status.FAIL
 
 
 def test_lightguns_warn_on_bad_demulshooter_path(tmp_path):

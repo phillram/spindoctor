@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Container, Optional
 
 from . import config as _config
 from ._utils import atomic_write_bytes
@@ -43,6 +43,19 @@ def active_run() -> Optional[dict]:
     except (OSError, ValueError):
         return {"run_dir": "", "worker": {}}
     return data if isinstance(data, dict) else {"run_dir": "", "worker": {}}
+
+
+def is_going_on(pids: Container[int], start_time: Callable[[int], Optional[float]]) -> bool:
+    """Whether the unfinished run is running now, not left over from one that
+    was killed.  *pids* are the running processes and *start_time* gives one's
+    start: Windows reuses PIDs, so the worker's alone could be another program's."""
+    worker = (active_run() or {}).get("worker")
+    if not isinstance(worker, dict) or worker.get("pid") not in pids:
+        return False
+    if worker.get("started") is None:
+        return True
+    now = start_time(worker["pid"])
+    return now is not None and abs(now - worker["started"]) < 0.01
 
 
 def set_active(run_dir: Path, worker: dict) -> None:

@@ -10,6 +10,8 @@ a small HyperSpin + RocketLauncher cabinet in a temp dir.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from spindoctor import health
@@ -135,6 +137,27 @@ def test_a_duplicate_with_the_internal_method_fails(tmp_path):
     assert "waits for ever" in node.detail
     assert str(path) in node.fix
     assert result.detail == "1 profile: 1 with a hotkey defined twice"
+
+
+def test_a_locked_profile_is_named_and_the_rest_are_checked(tmp_path, monkeypatch):
+    hs, rl = _cabinet(tmp_path)
+    locked = _profile(rl, "Arcade/Galaga.ahk")
+    _profile(rl, "Arcade/Pac-Man.ahk", "a::b\na::e\n")
+    real = Path.read_bytes
+
+    def read_bytes(self):
+        if self == locked:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    result = _check(hs, rl)
+    assert _child(result, "Galaga.ahk").detail.startswith("unreadable: ")
+    assert _child(result, "Arcade\\Pac-Man.ahk").status == FAIL
+    assert result.detail == "2 profiles: 1 with a hotkey defined twice; 1 that can't be read"
+    # The other check of the same profiles reads on too.
+    other = health.check_keymapper_hotkeys(Config(hyperspin_dir=str(hs), rocketlauncher_dir=str(rl)))
+    assert other.status == health.Status.OK
 
 
 def test_a_duplicate_with_the_external_method_warns(tmp_path):

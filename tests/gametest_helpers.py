@@ -116,7 +116,8 @@ class GameBehavior:
     log: str = ""                          # RocketLauncher.log written at launch
     unzip_for: float = 0                   # a 7z.exe child runs this long first
     helper_window: bool = False            # an AutoHotkey child shows a big window
-    other_program_after: Optional[float] = None  # an unrelated new program opens a big window
+    other_program_after: Optional[float] = None  # a new program RocketLauncher didn't start opens a big window
+    other_program_parent: int = 7777       # ... what started it (7777: nothing the launch knows)
     writes_stats: bool = True              # RocketLauncher updates the statistics on close
     creates: tuple = ()                    # files (relative to the cabinet) written on close
 
@@ -423,7 +424,7 @@ class FakeWindows:
             self.cmdlines[wer] = f"C:\\Windows\\system32\\WerFault.exe -u -p {cur['emu']} -s 123"
         if b.other_program_after is not None and not cur["other"] and e >= b.other_program_after:
             cur["other"] = True
-            other = self.add_proc("game.exe", 7777)
+            other = self.add_proc("game.exe", b.other_program_parent)
             self.add_window(other, "The Game", "GameWnd", (0, 0, 1920, 1080))
             self.fg = other
             if cur["emu"] is None:

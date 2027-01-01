@@ -6675,8 +6675,9 @@ def toolkit_hyperspin_watchdog(settings_path, self_test):
         lands, when nobody is using the controls; past 85% at once;
       • HyperSpin in front, no game, and its log.txt quiet for 15 minutes
         after it reached a wheel: its screen has died, and it is restarted.
-    Never while a game runs, while HyperSpin isn't the front window, or in
-    HyperSpin's first 30 minutes. The restart closes HyperSpin the polite
+    Never while a game runs, during a game test or recording (spindoctor
+    test, generate-media record), while HyperSpin isn't the front window, or
+    in HyperSpin's first 30 minutes. The restart closes HyperSpin the polite
     way (its exit programs run; its Exit_Action, such as shutdown, doesn't),
     waits for LEDBlinky, and starts it again behind a black cover.
     Restart=0 in the settings only watches. Each look, with the memory, its

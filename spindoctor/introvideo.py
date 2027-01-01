@@ -1146,7 +1146,7 @@ def _write_swap_bat(after_intro_minutes: Optional[float] = None) -> Path:
     bat_dir = _swap_bat_dir()
     bat_dir.mkdir(parents=True, exist_ok=True)
     bat_path = bat_dir / SWAP_BAT_FILENAME
-    bat_path.write_bytes(lines.encode("utf-8"))
+    autostart.write_task_bat(bat_path, lines)
     return bat_path
 
 
@@ -1190,9 +1190,7 @@ def _write_swap_vbs(bat_path: Path) -> Path:
         f'rc = ws.Run(Chr(34) & "{bat_path}" & Chr(34), 0, True)\r\n'
         "WScript.Quit(rc)\r\n"
     )
-    vbs_path = bat_path.with_suffix(".vbs")
-    vbs_path.write_text(vbs_content, encoding="utf-8")
-    return vbs_path
+    return autostart.write_task_vbs(bat_path, vbs_content)
 
 
 def _autorun_command(vbs_path: Path) -> str:
@@ -1266,9 +1264,10 @@ def autorun_status() -> AutorunStatus:
     situation after upgrading to a new version extracted into a new
     folder without re-running `install_autorun`. Re-running it fixes a
     stale task in place (same task name, `/F` overwrite — no need to
-    uninstall first). Always not-stale on a non-frozen install: the
-    `.bat` calls bare `spindoctor` there, which isn't tied to any
-    specific folder, so there's nothing version-specific to go stale.
+    uninstall first). On a non-frozen install the `.bat` calls bare
+    `spindoctor`, which isn't tied to any specific folder, so there's
+    nothing version-specific to go stale. A `.vbs` that can't find the
+    `.bat` (:func:`autostart.vbs_misses_bat`) is stale on any install.
 
     Windows-only — raises `autostart.NotSupportedError` elsewhere, same
     as autostart.py.
@@ -1276,15 +1275,14 @@ def autorun_status() -> AutorunStatus:
     registered = autostart.task_exists(name=AUTORUN_TASK_NAME)
     if not registered:
         return AutorunStatus(registered=False, stale=False)
-    stale = False
-    if getattr(sys, "frozen", False):
-        bat_path = _swap_bat_path()
+    bat_path = _swap_bat_path()
+    stale = autostart.vbs_misses_bat(bat_path)
+    if not stale and getattr(sys, "frozen", False):
         if not bat_path.exists():
             stale = True
         else:
             current_exe = _sibling_spindoctor_exe()
-            bat_text = bat_path.read_text(encoding="utf-8", errors="replace")
-            stale = current_exe not in bat_text
+            stale = current_exe not in autostart.read_task_bat(bat_path)
     return AutorunStatus(registered=True, stale=stale)
 
 
@@ -1298,15 +1296,20 @@ def repair_autorun() -> bool:
     in place (the task itself still runs the same `.vbs`, so Task Scheduler
     is left alone), keeping the wait the `.bat` had. Only when the program the `.bat` runs no
     longer exists, so two installs side by side never take the task from
-    each other. Returns True when it rewrote them.
+    each other; a `.vbs` that can't find the `.bat` is rewritten alone.
+    Returns True when it rewrote either.
     """
     if not getattr(sys, "frozen", False):
         return False
-    if not autostart.runs_missing_exe(_swap_bat_path()):
+    bat_path = _swap_bat_path()
+    exe_gone = autostart.runs_missing_exe(bat_path)
+    if not exe_gone and not autostart.vbs_misses_bat(bat_path):
         return False
     if not autostart.task_exists(name=AUTORUN_TASK_NAME):
         return False
     from .startup_wait import bat_minutes
 
-    _write_swap_vbs(_write_swap_bat(bat_minutes(_swap_bat_path())))
+    if exe_gone:
+        _write_swap_bat(bat_minutes(bat_path))
+    _write_swap_vbs(bat_path)
     return True

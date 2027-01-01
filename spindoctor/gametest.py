@@ -38,7 +38,7 @@ import zlib
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Callable, Iterable, Optional
 
 from . import _testrun
@@ -71,6 +71,13 @@ SYSTEM_PROCESSES = frozenset({
     "lockapp.exe", "systemsettings.exe", "powershell.exe", "pwsh.exe",
     "windowsterminal.exe", "openconsole.exe", "hyperspin.exe", "rocketlauncher.exe",
     "taskmgr.exe", "dwm.exe", "ctfmon.exe", "smartscreen.exe",
+})
+
+# Game stores. RocketLauncher hands one a link (steam://...), and the copy that
+# was already running starts the game, as a child of its own.
+STORE_CLIENTS = frozenset({
+    "steam.exe", "epicgameslauncher.exe", "galaxyclient.exe", "origin.exe", "eadesktop.exe",
+    "upc.exe", "ubisoftconnect.exe", "battle.net.exe",
 })
 
 # Words in a pop-up's title that mean something went wrong.
@@ -636,8 +643,12 @@ class LaunchWatch:
     """What RocketLauncher has started, poll by poll.
 
     *owned* collects the processes RocketLauncher started (its new
-    descendants, plus the PIDs its log names), minus helpers; *seen* collects
-    other new programs with a big window (a game Steam started).  Pop-ups
+    descendants, plus the PIDs its log names), minus helpers, and the new
+    programs with a big window that lead back to it some other way
+    (:meth:`_leads_here`: a game Steam started).  *seen* collects the other
+    new programs with a big window.  They are judged like the game, as one
+    may be it, but never ended: one may just as well be something the user
+    or Windows opened.  Pop-ups
     are small windows of a dialog class (``#32770``) or with an error word in
     the title, from those programs, RocketLauncher or WerFault.  *reached*
     collects every new descendant seen, helpers included, for
@@ -659,6 +670,9 @@ class LaunchWatch:
         self.wer_target = wer_target
         self.owned: dict[int, str] = {}
         self.seen: dict[int, str] = {}
+        self.owned_window = False             # one of *owned* has had a big window
+        self.stores = False                   # follow a store that was running before the launch
+        self.programs: frozenset = frozenset()  # the game's own program names, in lower case
         self.reached: dict[int, str] = {}
         self.wer_hits: dict[int, bool] = {}
         # Given the time (update's *now*), a dialog box with no error word in
@@ -729,6 +743,37 @@ class LaunchWatch:
                 error_windows.append(w)  # it went, and took the game with it
         return popups
 
+    def _started(self, alive: dict[int, str], children: dict[int, list[int]],
+                 starts: dict[int, str]) -> dict[int, str]:
+        """The new programs *starts* (PID -> name) started, and those they
+        started in turn.  A start may have ended since; one still running must
+        have kept its name, in case Windows gave its PID to another program."""
+        found: dict[int, str] = {}
+        queue = deque(pid for pid, name in starts.items() if alive.get(pid, name) == name)
+        visited: set[int] = set()
+        while queue:
+            pid = queue.popleft()
+            if pid in visited:
+                continue
+            visited.add(pid)
+            for kid in children.get(pid, ()):
+                if kid not in self.before:
+                    queue.append(kid)
+                    found[kid] = alive[kid]
+        return found
+
+    def _leads_here(self, alive: dict[int, str], children: dict[int, list[int]],
+                    logged_pids: Iterable[int]) -> dict[int, str]:
+        """The new programs that lead back to RocketLauncher though
+        :meth:`update`'s walk misses them: started by one that has ended since
+        (a script, a ``.bat``), or by a store RocketLauncher handed a link to."""
+        starts = {pid: "" for pid in logged_pids}
+        starts.update(self.reached)
+        starts.update(self.owned)
+        if self.stores or any(name.lower() in STORE_CLIENTS for name in self.reached.values()):
+            starts.update({pid: name for pid, name in alive.items() if name.lower() in STORE_CLIENTS})
+        return self._started(alive, children, starts)
+
     def update(self, procs: list[ProcInfo], windows: list[WinInfo],
                logged_pids: Optional[list[int]] = None, now: Optional[float] = None) -> Observation:
         alive = {p.pid: p.name for p in procs}
@@ -762,6 +807,7 @@ class LaunchWatch:
         game_windows: list[WinInfo] = []
         error_windows: list[WinInfo] = []
         boxes_shown: set[int] = set()
+        leads_here: Optional[dict[int, str]] = None
         for w in windows:
             if w.pid in self.before:
                 continue
@@ -774,7 +820,13 @@ class LaunchWatch:
             big = w.width >= 160 and w.height >= 120
             if (not is_rl and not is_wer and w.pid not in self.owned and big
                     and low not in self.helpers and low not in SYSTEM_PROCESSES):
-                self.seen[w.pid] = name
+                if leads_here is None:
+                    leads_here = self._leads_here(alive, children, logged_pids or ())
+                if w.pid in leads_here or low in self.programs:
+                    self.owned[w.pid] = name
+                    self.seen.pop(w.pid, None)
+                else:
+                    self.seen[w.pid] = name
             is_game = w.pid in self.owned or w.pid in self.seen
             if not (is_game or is_rl or is_wer):
                 continue
@@ -796,6 +848,7 @@ class LaunchWatch:
                     boxes_shown.add(w.hwnd)
             elif is_game and big:
                 game_windows.append(w)
+                self.owned_window = self.owned_window or w.pid in self.owned
 
         alive_game = {pid: n for pid, n in list(self.owned.items()) + list(self.seen.items())
                       if alive.get(pid) == n}
@@ -832,21 +885,10 @@ class LaunchWatch:
             starts.setdefault(pid, "")
         starts.update(self.reached)
         starts.update(self.owned)
-        queue = deque(pid for pid, name in starts.items() if alive.get(pid, name) == name)
-        visited: set[int] = set()
-        while queue:
-            pid = queue.popleft()
-            if pid in visited:
-                continue
-            visited.add(pid)
-            for kid in children.get(pid, ()):
-                if kid in self.before:
-                    continue
-                queue.append(kid)
-                name = alive[kid]
-                self.reached[kid] = name
-                if name.lower() not in self.helpers:
-                    self.owned[kid] = name
+        for kid, name in self._started(alive, children, starts).items():
+            self.reached[kid] = name
+            if name.lower() not in self.helpers:
+                self.owned[kid] = name
         return {pid: name for pid, name in self.owned.items() if alive.get(pid) == name}
 
 
@@ -929,6 +971,12 @@ def _names(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
+def _through_pclauncher(item: PlannedGame, log: str) -> bool:
+    """Whether *item* starts through PCLauncher: its plan, or RocketLauncher's *log*, says so."""
+    return (item.emulator.lower() == "pclauncher"
+            or re.search(r"\\Modules\\PCLauncher\\PCLauncher\.ahk", log, re.I) is not None)
+
+
 def _left_running_reason(elapsed: int, names: list[str], pclauncher: bool) -> str:
     """Why a launch failed whose RocketLauncher closed with the game still running."""
     names = list(dict.fromkeys(names))
@@ -1008,6 +1056,7 @@ class Runner:
         p, s = self.platform, self.settings
         fails: list[str] = []
         warns: list[str] = []
+        notes: list[str] = []
         before = {pr.pid: pr.name for pr in p.list_processes()}
         t0 = p.now()
         self.journal.data["current"] = {
@@ -1038,6 +1087,8 @@ class Runner:
                 stopped = True
                 break
             text = read_log(self.rl_log, since=t0)
+            if not watch.stores and _through_pclauncher(item, text):
+                watch.stores, watch.programs = True, self._pclauncher_programs(item)
             state = watch.update(p.list_processes(), p.list_windows(), log_pids(text), p.now())
             if len(watch.owned) != known:
                 known = len(watch.owned)
@@ -1100,6 +1151,14 @@ class Runner:
                 warns.append(f"SpinDoctor closed {_names(closed)}")
             if stuck:
                 warns.append(f"SpinDoctor couldn't close {_names(stuck)}; close it by hand")
+        others = self._left_open(watch)
+        if others:
+            fix = (f"set AppWaitExe={others[0]} in the game's PCLauncher settings" if watch.stores
+                   else "close it by hand")
+            # With the game's own window seen, the other program is no concern of the verdict.
+            (notes if watch.owned_window else warns).append(
+                f"Left running: {_names(others)}, which opened during the launch. Nothing shows that the "
+                f"game started it. If it is the game, {fix}")
         for pid, hit in watch.wer_hits.items():
             if hit:
                 p.terminate(pid)
@@ -1126,7 +1185,7 @@ class Runner:
                 warns.append(f"RocketLauncher logged an error: {errors[0]}")
             if warns:
                 result.status, result.reason = WARN, warns[0]
-        result.details = fails + warns + [f"Log: {e}" for e in errors] + [
+        result.details = fails + warns + notes + [f"Log: {e}" for e in errors] + [
             f"A dialog box went away after {secs} s while the game kept running (not counted): {watch.named(w)}"
             for w, secs in watch.answered]
         result.seconds = int(p.now() - t0)
@@ -1227,10 +1286,31 @@ class Runner:
         couldn't be ended."""
         alive = {pr.pid: pr.name for pr in self.platform.list_processes()}
         unended: dict[int, str] = {}
-        for pid, name in list(watch.owned.items()) + list(watch.seen.items()):
+        for pid, name in watch.owned.items():
             if alive.get(pid) == name and not self.platform.terminate(pid):
                 unended[pid] = name
         return unended
+
+    def _left_open(self, watch: LaunchWatch) -> list[str]:
+        """The names in ``watch.seen`` still running a moment after the close."""
+        def running() -> list[str]:
+            alive = {pr.pid: pr.name for pr in self.platform.list_processes()}
+            return [name for pid, name in watch.seen.items() if alive.get(pid) == name]
+
+        if running():
+            self.platform.sleep(LEFT_RUNNING_GRACE)  # a game that is still closing
+        return running()
+
+    def _pclauncher_programs(self, item: PlannedGame) -> frozenset:
+        """The file names (lower case) PCLauncher's settings give for *item*."""
+        module = self.look.modules_dir() / "PCLauncher" / "PCLauncher.ahk"
+        names = set()
+        for key in ("Application", "AppWaitExe"):
+            value, _ini = self.look.module_setting(module, item.system, win_safe_stem(item.game), [item.game], key)
+            name = PureWindowsPath(value.strip().strip('"')).name.lower()
+            if name.endswith(".exe"):
+                names.add(name)
+        return frozenset(names)
 
     def _left_running(self, item: PlannedGame, watch: LaunchWatch, t0: float,
                       rl_started: Optional[float]) -> tuple[dict[int, str], bool]:
@@ -1244,9 +1324,7 @@ class Runner:
         left = watch.left_running(p.list_processes(), log_pids(text) + waited_pids(text))
         if len(watch.owned) != known:
             self._record(watch.rl_pid, rl_started, watch)  # so a recovery closes them too
-        pclauncher = (item.emulator.lower() == "pclauncher"
-                      or re.search(r"\\Modules\\PCLauncher\\PCLauncher\.ahk", text, re.I) is not None)
-        return left, pclauncher
+        return left, _through_pclauncher(item, text)
 
 
 # ─── play statistics ──────────────────────────────────────────────────────────

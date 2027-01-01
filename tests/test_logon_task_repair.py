@@ -10,19 +10,24 @@ and the GUI points both tasks at itself at launch when theirs no longer exists.
 """
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import Mock
 
+import pytest
+
 import spindoctor.autostart as autostart_mod
-from spindoctor import gui, introvideo
+from spindoctor import _runtime, gui, introvideo
 from spindoctor._runtime import missing_exe_guard
+from spindoctor.config import Config
+from spindoctor.startup_wait import task_lines
 
 REFRESH_BAT = "spindoctor-refresh-wheels.bat"
 
 
-def _home(tmp_path, monkeypatch):
-    home = tmp_path / "home"
+def _home(tmp_path, monkeypatch, name="home"):
+    home = tmp_path / name
     (home / ".spindoctor").mkdir(parents=True)
     monkeypatch.setattr(Path, "home", lambda: home)
     return home / ".spindoctor"
@@ -161,7 +166,7 @@ def test_refresh_task_is_pointed_at_this_exe_when_its_exe_is_gone(tmp_path, monk
     assert str(old) not in text
     assert text.count(f'"{new}" --run-tool spindoctor-') == 3
     assert "if not exist" in text and "set SPINDOCTOR_WAIT=2" in text
-    vbs = (folder / REFRESH_BAT).with_suffix(".vbs").read_text(encoding="utf-8")
+    vbs = (folder / REFRESH_BAT).with_suffix(".vbs").read_text(encoding="utf-16")
     assert str(bat) in vbs
     assert names == [autostart_mod.DEFAULT_LOGON_TASK]
 
@@ -309,3 +314,120 @@ def test_launch_from_source_starts_no_background_work(monkeypatch):
     app._run_background = Mock()
     app._repair_logon_tasks()
     app._run_background.assert_not_called()
+
+
+# ── letters that aren't plain ASCII in the paths ─────────────────────────────
+#
+# cmd.exe reads a .bat in the console's code page, and Windows Script Host reads
+# a .vbs as ANSI or as UTF-16 with a byte order mark. Neither reads UTF-8.
+
+def _enable_both_tasks(tmp_path, monkeypatch):
+    """Enable both tasks the way the CLI and the GUI do; the schtasks arguments."""
+    calls = []
+
+    def run(argv, **_kwargs):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "SUCCESS", "")
+    monkeypatch.setattr(autostart_mod, "_ensure_windows", lambda: None)
+    monkeypatch.setattr(autostart_mod.subprocess, "run", run)
+    (tmp_path / "pool").mkdir(exist_ok=True)
+    introvideo.install_autorun(
+        Config(intro_randomizer_dir=str(tmp_path / "pool"), intro_video_target=str(tmp_path / "intro.mp4")),
+        apply=True)
+    app = _app()
+    autostart_mod.create_logon_task(app._autorefresh_command(app._write_vbs_shim(app._write_refresh_bat())))
+    return calls
+
+
+def _swap_bat_text(exe):
+    return (f'@echo off\r\nif not exist "{exe}" exit /b 2\r\n{task_lines(None)}'
+            f'start /LOW /B /WAIT "" "{exe}" --run-tool spindoctor introvideo swap --apply\r\n'
+            "exit /b %errorlevel%\r\n")
+
+
+def test_tasks_of_a_user_name_with_an_accent_are_written_as_windows_reads_them(tmp_path, monkeypatch):
+    folder = _home(tmp_path, monkeypatch, "José")
+    exe = folder.parent / "Téléchargements" / "spindoctor.exe"
+    _frozen(monkeypatch, exe)
+    monkeypatch.setattr(_runtime, "_CMD_ENCODING", "cp850")
+
+    calls = _enable_both_tasks(tmp_path, monkeypatch)
+
+    swap, refresh = folder / introvideo.SWAP_BAT_FILENAME, folder / REFRESH_BAT
+    assert swap.read_bytes() == _swap_bat_text(exe).encode("cp850")
+    assert b"Jos\x82" in swap.read_bytes() and b"T\x82l\x82chargements" in swap.read_bytes()
+    assert refresh.read_bytes().count(f'"{exe}"'.encode("cp850")) == 4
+    for bat in (swap, refresh):
+        vbs = bat.with_suffix(".vbs").read_bytes()
+        assert vbs.startswith(b"\xff\xfe'\x00")
+        assert f'ws.Run(Chr(34) & "{bat}" & Chr(34), 0, True)\r\n'.encode("utf-16-le") in vbs
+    assert calls == [
+        ["schtasks.exe", "/Create", "/TN", name, "/TR", f'wscript.exe //B "{bat.with_suffix(".vbs")}"',
+         "/SC", "ONLOGON", "/RL", "LIMITED", "/F"]
+        for name, bat in ((introvideo.AUTORUN_TASK_NAME, swap), (autostart_mod.DEFAULT_LOGON_TASK, refresh))]
+    # Nothing left to repair or to enable again.
+    assert introvideo.repair_autorun() is False and _app()._repair_refresh_task() is False
+    assert introvideo.autorun_status().stale is False
+
+
+def test_a_user_name_the_code_page_lacks_is_left_to_windows(tmp_path, monkeypatch):
+    folder = _home(tmp_path, monkeypatch, "João")
+    exe = folder.parent / "Downloads" / "spindoctor.exe"
+    _frozen(monkeypatch, exe)
+    monkeypatch.setattr(_runtime, "_CMD_ENCODING", "cp437")         # a US Windows: no ã
+
+    _enable_both_tasks(tmp_path, monkeypatch)
+
+    swap = folder / introvideo.SWAP_BAT_FILENAME
+    in_bat = str(exe).replace(str(folder.parent), "%USERPROFILE%")
+    assert swap.read_bytes() == _swap_bat_text(in_bat).encode("ascii")
+    assert introvideo.autorun_status().stale is False
+    assert introvideo.repair_autorun() is False and _app()._repair_refresh_task() is False
+    exe.unlink()
+    assert introvideo.repair_autorun() is True and _app()._repair_refresh_task() is True
+
+
+def test_a_folder_no_bat_can_name_is_refused_with_the_reason(tmp_path, monkeypatch):
+    folder = _home(tmp_path, monkeypatch)
+    _frozen(monkeypatch, tmp_path / "Łódź" / "spindoctor.exe")
+    monkeypatch.setattr(_runtime, "_CMD_ENCODING", "cp437")
+    with pytest.raises(ValueError, match="can't hold the letter 'Ł'.*Move SpinDoctor"):
+        _enable_both_tasks(tmp_path, monkeypatch)
+    assert not list(folder.iterdir())
+
+
+def test_tasks_an_earlier_version_wrote_in_utf8_are_repaired(tmp_path, monkeypatch):
+    folder = _home(tmp_path, monkeypatch, "José")
+    exe = folder.parent / "Downloads" / "spindoctor.exe"
+    _frozen(monkeypatch, exe)
+    monkeypatch.setattr(_runtime, "_CMD_ENCODING", "cp850")
+    refresh, swap = _old_refresh_bat(folder, exe), _old_swap_bat(folder, exe)
+    for bat in (refresh, swap):
+        bat.with_suffix(".vbs").write_text(f'rc = ws.Run(Chr(34) & "{bat}" & Chr(34), 0, True)\n', encoding="utf-8")
+    _registered(monkeypatch)
+    assert introvideo.autorun_status().stale is True
+
+    assert introvideo.repair_autorun() is True and _app()._repair_refresh_task() is True
+    for bat in (refresh, swap):
+        assert f'"{exe}"'.encode("cp850") in bat.read_bytes()
+        assert str(bat) in bat.with_suffix(".vbs").read_text(encoding="utf-16")
+    assert introvideo.autorun_status().stale is False
+    assert introvideo.repair_autorun() is False and _app()._repair_refresh_task() is False
+
+
+def test_only_the_vbs_is_repaired_when_the_bat_runs_an_exe_that_exists(tmp_path, monkeypatch):
+    # Two installs side by side: the .bat still runs the one that wrote it.
+    folder = _home(tmp_path, monkeypatch, "José")
+    other = tmp_path / "other" / "spindoctor.exe"
+    other.parent.mkdir()
+    other.write_bytes(b"MZ")
+    _frozen(monkeypatch, tmp_path / "spindoctor" / "spindoctor.exe")
+    monkeypatch.setattr(_runtime, "_CMD_ENCODING", "ascii")
+    _registered(monkeypatch)
+    for bat, repair in ((_old_refresh_bat(folder, other), _app()._repair_refresh_task),
+                        (_old_swap_bat(folder, other), introvideo.repair_autorun)):
+        before = bat.read_bytes()
+        bat.with_suffix(".vbs").write_text(f'rc = ws.Run("{bat}", 0, True)\n', encoding="utf-8")
+        assert repair() is True
+        assert bat.read_bytes() == before
+        assert str(bat) in bat.with_suffix(".vbs").read_text(encoding="utf-16")
