@@ -5949,6 +5949,11 @@ class _SpinDoctorGUI:
         self._run_cli("spindoctor", ["rl-settings", "--restore"]
                       + (["--apply"] if self._global_apply_var.get() else []))
 
+    def _run_play_times(self) -> None:
+        """`play-times`: previews with Apply changes off; on, it writes."""
+        self._run_cli("spindoctor", ["play-times"]
+                      + (["--apply"] if self._global_apply_var.get() else []))
+
     def _run_preflight(self) -> None:
         """One-button "is the cabinet ready for guests?" health check.
 
@@ -6080,6 +6085,15 @@ class _SpinDoctorGUI:
                         ).pack(side="left")
         self.ttk.Label(
             rl_row, text="Puts back the good copy of RocketLauncher.ini saved at the last wheel rebuild.",
+            foreground=_FG_DIM,
+        ).pack(side="left", padx=6)
+        times_row = self.ttk.Frame(health_lf)
+        times_row.pack(anchor="w", padx=6, pady=(0, 6))
+        self.ttk.Button(times_row, text="Fix lost play times",
+                        command=self._run_play_times,
+                        ).pack(side="left")
+        self.ttk.Label(
+            times_row, text="Stops a failed launch from erasing a game's play time, and repairs blank ones.",
             foreground=_FG_DIM,
         ).pack(side="left", padx=6)
 

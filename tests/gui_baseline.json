@@ -718,6 +718,26 @@
     "outcome": "command"
    }
   },
+  "Diagnostics / Cabinet health check / Fix lost play times": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor play-times --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor play-times"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
   "Diagnostics / Cabinet health check / Preflight check": {
    "apply": {
     "commands": [

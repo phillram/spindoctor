@@ -11650,6 +11650,83 @@ def rl_settings_cmd(restore, apply_changes):
         console.print(f"[dim]The replaced file is kept at {escape(str(kept))}[/dim]", highlight=False)
 
 
+# ─── play-times ───────────────────────────────────────────────────────────────
+
+@cli.command("play-times")
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="Write the fix. Without it, shows what would change.")
+def play_times_cmd(apply_changes):
+    """Stop RocketLauncher losing play times, and repair the lost ones.
+
+    \b
+    When a game fails to start, RocketLauncher wipes its saved play time, and
+    the time stays blank after that. This changes RocketLauncher's
+    Lib\\Statistics.ahk so a failed launch saves nothing, and sets blank times
+    to 0 so they count again. Files are backed up first. A script version
+    SpinDoctor doesn't know is left alone. Run it again after updating
+    RocketLauncher.
+    \b
+    Examples:
+      spindoctor play-times
+      spindoctor play-times --apply
+    """
+    from . import play_time_fix as ptf
+    from ._testrun import ActiveRunError, refuse_during_test_run
+    from ._wheels import synthetic_names
+    from .statsclear import rocketlauncher_running
+
+    config = _cfg()
+    if not config.rocketlauncher_dir:
+        err_console.print("[red]rocketlauncher_dir is not set.[/red] Run: "
+                          "spindoctor config set rocketlauncher_dir <path>")
+        sys.exit(1)
+    if apply_changes:
+        if rocketlauncher_running():
+            err_console.print("[red]RocketLauncher is running.[/red] Close the game first: "
+                              "RocketLauncher saves its statistics when the game closes.")
+            sys.exit(1)
+        try:
+            refuse_during_test_run("repair play times")
+        except ActiveRunError as exc:
+            err_console.print(f"[red]Not changed:[/red] {escape(str(exc))}")
+            sys.exit(1)
+    plan = ptf.plan(config.rocketlauncher_dir, shortcut_wheels=synthetic_names(config))
+    console.print(escape(str(ptf.script_path(config.rocketlauncher_dir))), highlight=False)
+    console.print({
+        ptf.FIXED: "  [green]✓[/green] keeps play times when a game fails to start",
+        ptf.NEEDS_FIX: "  [red]✗[/red] a game that fails to start loses its saved play time",
+        ptf.UNKNOWN: "  [yellow]?[/yellow] not a version SpinDoctor knows, so it is left alone",
+        ptf.MISSING: "  [yellow]?[/yellow] not found",
+    }[plan.script])
+    console.print(escape(str(ptf.statistics_dir(config.rocketlauncher_dir))), highlight=False)
+    for game in plan.games:
+        console.print(f"  [red]✗[/red] blank play time: {escape(game)}", highlight=False)
+    for change in plan.statistics:
+        if not change.games:
+            console.print(f"  [red]✗[/red] blank total: {escape(change.path.name)}", highlight=False)
+    for path in plan.mixed_up:
+        console.print(f"  [yellow]![/yellow] {escape(path.name)} has part of another file in it. "
+                      "Restore it from a backup; it is left alone.", highlight=False)
+    for line in plan.unreadable:
+        console.print(f"  [yellow]![/yellow] can't read {escape(line)}", highlight=False)
+    if not (plan.statistics or plan.mixed_up or plan.unreadable):
+        console.print("  [green]✓[/green] no blank play times")
+    if not plan.changes:
+        console.print("Nothing to change.")
+        return
+    if not apply_changes:
+        console.print("[yellow]Dry run:[/yellow] nothing written. Re-run with --apply.")
+        return
+    try:
+        backup = ptf.apply(plan)
+    except OSError as exc:
+        err_console.print(f"[red]Not finished:[/red] {escape(str(exc))}", highlight=False)
+        sys.exit(1)
+    console.print(f"[green]✓[/green] Changed {len(plan.changes)} "
+                  f"file{'' if len(plan.changes) == 1 else 's'}.")
+    console.print(f"[dim]The originals are in {escape(str(backup))}[/dim]", highlight=False)
+
+
 # ─── doctor ───────────────────────────────────────────────────────────────────
 
 @cli.command("doctor")

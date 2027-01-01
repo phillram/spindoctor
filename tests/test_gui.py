@@ -659,9 +659,13 @@ def test_build_sort_wheels_follows_apply_changes(monkeypatch, apply_on):
         app.root.destroy()
 
 
+@pytest.mark.parametrize("label, command", [
+    ("Restore RocketLauncher settings", ["rl-settings", "--restore"]),
+    ("Fix lost play times", ["play-times"]),
+])
 @pytest.mark.parametrize("apply_on", [False, True])
-def test_restore_rocketlauncher_settings_button_follows_apply_changes(monkeypatch, apply_on):
-    """rl-settings had no GUI path: Diagnostics has it now, previewing with Apply changes off."""
+def test_rocketlauncher_repair_buttons_follow_apply_changes(monkeypatch, apply_on, label, command):
+    """Diagnostics' RocketLauncher repairs only preview with Apply changes off."""
     app, _tk = _build_gui_for_test(monkeypatch)
     try:
         app._select_page("Diagnostics")
@@ -676,9 +680,9 @@ def test_restore_rocketlauncher_settings_button_follows_apply_changes(monkeypatc
                 yield from buttons(child)
 
         page = app.root.nametowidget(app._nb.select())
-        [button] = [b for b in buttons(page) if b.cget("text") == "Restore RocketLauncher settings"]
+        [button] = [b for b in buttons(page) if b.cget("text") == label]
         button.invoke()
-        assert calls == [["rl-settings", "--restore"] + ["--apply"] * apply_on]
+        assert calls == [command + ["--apply"] * apply_on]
     finally:
         app.root.destroy()
 

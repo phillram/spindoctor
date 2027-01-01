@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **`play-times` stops RocketLauncher losing play times, and repairs the blank ones.** When a game fails to start, RocketLauncher's `Lib\Statistics.ahk` wipes its saved play time, its wheel's total and the overall one, and they stay blank after that, so the game ranks too low in Most Played. `play-times --apply` changes that script so a failed launch saves nothing and a blank counts as 0, sets blank game times to 0, and works out blank wheel totals again. The originals go in `.spindoctor/play-times/`. A script version SpinDoctor doesn't know is left alone, as are statistics files with part of another file in them. `doctor` has a new **Play times** check; in the GUI it is **Diagnostics → Fix lost play times**, which follows Apply changes.
 - **Videos for the Toolkit wheel.** Every tool `install-tools --add-to-system` can put on a wheel now comes with a 10-second video that shows what it does, and a wheel named Toolkit gets a 90-second one for the main menu. They are installed with the tools, only where there is no video or still yet, so your own are never replaced. `uninstall-tools` removes them only while they are still SpinDoctor's. To add them to tools you already have, install the tools again.
 
 ## [5.0.0] - 2026-12-29
