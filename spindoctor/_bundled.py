@@ -15,8 +15,6 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from ._utils import atomic_write_bytes
-
 ASSETS = Path(__file__).parent / "assets"
 
 
@@ -53,4 +51,4 @@ def copy_media(path: Path, dest: Path) -> None:
     if path.is_file():
         shutil.copy2(path, dest)
     else:
-        atomic_write_bytes(dest, read_media(path))
+        dest.write_bytes(read_media(path))
