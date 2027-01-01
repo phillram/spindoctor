@@ -63,3 +63,34 @@ jobs:
       # Pillow 13.1.0 is published.
       - name: Run pip-audit
         run: pip-audit --skip-editable --ignore-vuln GHSA-rr9w-vmjp-9cg9 --ignore-vuln CVE-2026-137940
+
+  pip-audit-released:
+    # The job above checks the newest packages on Python 3.12. The EXEs are
+    # built from the lock files, and the Windows 7 one from much older packages.
+    name: pip-audit (released EXEs)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install pip-audit
+        run: pip install pip-audit
+
+      # Fix a finding here by refreshing the lock file: see build/README.md.
+      # The ignored one is explained in the job above.
+      - name: Windows 10/11 EXE
+        run: >
+          pip-audit --require-hashes --disable-pip -r build/lock-win10.txt
+          --ignore-vuln GHSA-rr9w-vmjp-9cg9 --ignore-vuln CVE-2026-137940
+
+      # Python 3.8 is the last that runs on Windows 7, and its packages get no
+      # more fixes, so this can't be made to pass. It reports, to keep the risk
+      # in sight (docs/windows-binaries.md tells users).
+      - name: Windows 7 EXE (report only)
+        run: |
+          echo "### Known vulnerabilities in the Windows 7 EXE's packages" >> "$GITHUB_STEP_SUMMARY"
+          pip-audit --require-hashes --disable-pip -r build/lock-win7.txt -f markdown >> "$GITHUB_STEP_SUMMARY" \
+            || echo "::warning::The Windows 7 EXE has packages with known vulnerabilities; see the run's summary."

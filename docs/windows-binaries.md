@@ -15,7 +15,9 @@ Favorites/Recent/Stats EXEs are no longer shipped. The Win7 build uses Python
 Windows 7 RTM, XP and Vista are unsupported.
 
 Application compatibility does not imply OS security support. See the
-[legacy OS guide](windows-10-migration.md).
+[legacy OS guide](windows-10-migration.md). The Win7 build has to use older
+libraries, for pictures and downloads among others, with known security problems
+that won't be fixed for it. Use the Win10 download wherever it runs.
 
 ## Install and first run
 

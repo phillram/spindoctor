@@ -169,15 +169,14 @@ jobs:
           python-version: '3.8.10'
           cache: pip
           cache-dependency-path: |
-            pyproject.toml
-            build/requirements-build.txt
+            build/lock-win7.txt
 
       - name: Install
         shell: bash
         run: |
-          python -m pip install --upgrade pip setuptools wheel
-          pip install -e .[all]
-          pip install -r build/requirements-build.txt
+          python -m pip install --require-hashes --only-binary :all: -r build/lock-win7.txt
+          python -m pip install --no-deps --no-build-isolation -e .
+          python -m pip check
           pip install pytest pytest-xdist
 
       # Run the Tk-construction smoke against Python 3.8.10's bundled
@@ -215,15 +214,14 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: |
-            pyproject.toml
-            build/requirements-build-modern.txt
+            build/lock-win10.txt
 
       - name: Install
         shell: bash
         run: |
-          python -m pip install --upgrade pip setuptools wheel
-          pip install -e .[all]
-          pip install -r build/requirements-build-modern.txt
+          python -m pip install --require-hashes --only-binary :all: -r build/lock-win10.txt
+          python -m pip install --no-deps --no-build-isolation -e .
+          python -m pip check
 
       - name: Build (modern)
         shell: bash
