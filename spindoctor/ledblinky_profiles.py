@@ -2154,13 +2154,29 @@ class ControlsXmlDoc:
 
     def __init__(self, text: str):
         self.text = text
+        # What emulators() and groups_of() found in _read_text. Every edit gives
+        # self.text a new string, so they hold for as long as it is that one.
+        self._read_text: Optional[str] = None
+        self._emulators: dict[str, str] = {}
+        self._groups: dict[str, dict[str, list[str]]] = {}
 
     def emulators(self) -> dict[str, str]:
-        """emu_key -> raw emulator block (first occurrence)."""
-        out = {}
-        for m in _EMU_RE.finditer(self.text):
-            out.setdefault(emu_key(_unescape(m.group(1))), m.group(0))
-        return out
+        """emu_key -> raw emulator block (first occurrence). Not to be changed."""
+        if self._read_text is not self.text:
+            out: dict[str, str] = {}
+            for m in _EMU_RE.finditer(self.text):
+                out.setdefault(emu_key(_unescape(m.group(1))), m.group(0))
+            self._read_text, self._emulators, self._groups = self.text, out, {}
+        return self._emulators
+
+    def groups_of(self, key: str) -> Optional[dict[str, list[str]]]:
+        """:meth:`groups` of the emulator *key*, or None without one. Not to be changed."""
+        block = self.emulators().get(key)
+        if block is None:
+            return None
+        if key not in self._groups:
+            self._groups[key] = self.groups(block)
+        return self._groups[key]
 
     @staticmethod
     def groups(emu_block: str) -> dict[str, list[str]]:
@@ -3026,10 +3042,9 @@ class ProfileBuilder:
             km = self.resolver.for_game(system, rom) or arcade_layout_keymap()
             return build_arcade_group(rom, ctl, self.colors_for(rom), km, self.panel,
                                       set_primary_joystick(self._admin_player0(), joystick), voices)
-        emu = self.doc.emulators().get(system_key(system))
-        if not emu:
+        groups = self.doc.groups_of(system_key(system))
+        if groups is None:
             return None
-        groups = self.doc.groups(emu)
         blocks = groups.get(emu_key(rom)) or groups.get("DEFAULT")
         return blocks[0] if blocks else None
 
