@@ -2232,7 +2232,7 @@
    "dry": {
     "commands": [
      {
-      "exit": 0,
+      "exit": 1,
       "run": "spindoctor ledblinky lwax batch"
      }
     ],
@@ -5304,7 +5304,7 @@
    "run": "spindoctor ledblinky inspect-rom \"Orbit Runner (USA)\""
   },
   "ledblinky lwax batch": {
-   "exit": 0,
+   "exit": 1,
    "run": "spindoctor ledblinky lwax batch"
   },
   "ledblinky lwax batch --apply": {

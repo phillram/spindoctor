@@ -210,3 +210,56 @@ def test_calibration_lights_only_requested_controls(controllers):
 def test_calibration_rejects_unknown_label(controllers):
     with pytest.raises(ValueError):
         lwax_patterns.build_calibration(controllers, labels=["NOPE"])
+
+
+def test_making_the_library_again_only_touches_its_own_files(tmp_path):
+    def batch(**files):
+        return lwax_patterns.Batch({name + ".lwax": data for name, data in files.items()}, [], 0)
+
+    def write(new):
+        plan = lwax_patterns.plan_output(new, tmp_path)
+        lwax_patterns.write_output(new, plan, tmp_path)
+        return plan
+
+    def content(name):
+        path = tmp_path / (name + ".lwax")
+        return path.read_bytes() if path.exists() else None
+
+    (tmp_path / "mine.lwax").write_bytes(b"made by hand")
+    write(batch(fade=b"1", sweep=b"1", renamed=b"1", renamed_signed=b"1"))
+    (tmp_path / "sweep.lwax").write_bytes(b"1 signed")
+    (tmp_path / "renamed_signed.lwax").write_bytes(b"1 signed")
+
+    for _again in range(2):  # a signed file stays safe on every later run too
+        plan = write(batch(fade=b"2", sweep=b"2", rain=b"2"))
+        assert "sweep.lwax" in plan.keep
+        assert content("fade") == content("rain") == b"2"
+        assert content("renamed") is None
+        assert content("sweep") == content("renamed_signed") == b"1 signed"
+        assert content("mine") == b"made by hand"
+
+
+def test_a_library_from_before_the_record_keeps_its_signed_files(tmp_path):
+    (tmp_path / "fade.lwax").write_bytes(b"signed")
+    (tmp_path / "same.lwax").write_bytes(b"new")
+    (tmp_path / "README.md").write_bytes(b"# SpinDoctor LEDBlinky pattern library\n\nold")
+    new = lwax_patterns.Batch({"fade.lwax": b"new", "same.lwax": b"new", "README.md": b"new"}, [], 0)
+    plan = lwax_patterns.plan_output(new, tmp_path)
+    assert (plan.write, plan.remove, plan.keep) == (["README.md", "same.lwax"], [], ["fade.lwax"])
+
+
+def test_the_preview_names_what_it_leaves_alone_and_writes_nothing(tmp_path, home, monkeypatch):
+    from click.testing import CliRunner
+
+    from spindoctor.cli import cli
+
+    monkeypatch.setattr("spindoctor.cli._lwax_input_map_or_exit", lambda _config: lwax_patterns.reference_input_map())
+    signed = tmp_path / "out" / "cute_koi_pond.lwax"
+    signed.parent.mkdir()
+    signed.write_bytes(b"signed")
+    for args in ([], ["--apply"]):
+        result = CliRunner().invoke(cli, ["ledblinky", "lwax", "batch", "--output", str(signed.parent), *args])
+        assert result.exit_code == 0, result.output
+        assert signed.name in result.output
+        assert signed.read_bytes() == b"signed"
+        assert len(list(signed.parent.iterdir())) == (1 if not args else 279)  # 277 + README.md + the record

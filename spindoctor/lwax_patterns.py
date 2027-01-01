@@ -2,8 +2,9 @@
 
 Builds on the generic builders in ``spindoctor.lwax`` plus this cabinet's real
 layout groups to emit a whole library of raw *unsigned* ``.lwax`` files. The
-public entry point is :func:`generate_batch` (controllers, out_dir), used by
-``spindoctor ledblinky lwax batch`` and the GUI, which runs that command.
+public entry points are :func:`build_batch`, :func:`plan_output` and
+:func:`write_output`, used by ``spindoctor ledblinky lwax batch`` and the GUI,
+which runs that command.
 
 Design goals:
 - ~22 effect families x 5 variants, plus a solid-color breathe library and two
@@ -23,10 +24,15 @@ them; runtime playback via Settings.ini does not check the signature.
 from __future__ import annotations
 
 import colorsys
+import hashlib
+import json
 import math
+import os
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
 from pathlib import Path
 
+from ._utils import atomic_write_bytes
 from .lwax import (
     LwaxAnimation,
     build_alternate,
@@ -790,24 +796,99 @@ def slugify(text: str) -> str:
     return "".join(out).strip("_")
 
 
-def generate_batch(controllers, out_dir):
-    """Build the whole color-diverse batch and write every ``.lwax`` file plus
-    a ``README.md`` index into ``out_dir`` (clearing any previous batch first).
+# Names the files the batch wrote in a folder, each with a hash of what it
+# wrote, so that the next one can tell its own files from everything else.
+BATCH_RECORD = "spindoctor-batch.json"
+_README = "README.md"
+_README_TITLE = "# SpinDoctor LEDBlinky pattern library"
 
-    Returns ``(written, palette_used)`` where ``written`` is a list of
-    ``(filename, frame_count, description)`` tuples and ``palette_used`` is how
-    many unique palette colors were consumed. Cabinet-specific: the effects
-    reference this panel's control labels, so ``controllers`` must be this
-    cabinet's parsed ``LEDBlinkyInputMap.xml``.
+
+@dataclass
+class Batch:
+    files: "dict[str, bytes]"  # file name -> content, README.md included
+    written: "list[tuple[str, int, str]]"  # (file name, frame count, description) of each animation
+    palette_used: int  # how many of the unique palette colors it took
+
+
+@dataclass
+class OutputPlan:
+    """What writing a batch into a folder does to the files there."""
+    write: "list[str]" = field(default_factory=list)
+    remove: "list[str]" = field(default_factory=list)  # an earlier batch's, untouched since, not in this one
+    keep: "list[str]" = field(default_factory=list)  # signed or changed since, or never the batch's
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _read_record(out_dir: Path) -> "dict[str, str]":
+    """File name -> hash of the last batch in *out_dir*; empty when there is none."""
+    try:
+        files = json.loads((out_dir / BATCH_RECORD).read_text(encoding="utf-8"))["files"]
+        # Plain names only: nothing in the record may reach outside the folder.
+        return {name: digest for name, digest in files.items() if Path(name).name == name}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def plan_output(batch: Batch, out_dir) -> OutputPlan:
+    """Decide what writing *batch* into *out_dir* may touch.
+
+    A file there is replaced or removed only when it is exactly what a batch
+    wrote: signing one in LEDBlinky's editor changes it under the same name.
     """
     out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    # Clear previously-generated files so renamed variants don't leave stale
-    # leftovers behind (this is a full-batch regenerator, not an incremental one).
-    for pattern in ("*.lwax", "README.txt", "README.md"):
-        for stale in out_dir.glob(pattern):
-            stale.unlink()
+    record = _read_record(out_dir)
+    plan = OutputPlan()
+    for name in sorted(set(batch.files) | set(record)):
+        path = out_dir / name
+        new = batch.files.get(name)
+        if not path.exists():
+            if new is not None:
+                plan.write.append(name)
+            continue
+        current = path.read_bytes() if path.is_file() else None
+        ours = current is not None and (current == new or _sha256(current) == record.get(name))
+        if not ours and name == _README and current is not None:
+            # Versions that kept no record wrote this index too.
+            ours = not record and current.startswith(_README_TITLE.encode("utf-8"))
+        if not ours:
+            plan.keep.append(name)
+        else:
+            (plan.remove if new is None else plan.write).append(name)
+    return plan
 
+
+def write_output(batch: Batch, plan: OutputPlan, out_dir) -> None:
+    """Carry out *plan* in *out_dir*, and record what is the batch's there."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for name in plan.write:
+        atomic_write_bytes(out_dir / name, batch.files[name])
+    for name in plan.remove:
+        (out_dir / name).unlink()
+    atomic_write_bytes(out_dir / BATCH_RECORD, json.dumps(
+        {"files": {name: _sha256(batch.files[name]) for name in plan.write}}, indent=1).encode("utf-8"))
+
+
+def generate_batch(controllers, out_dir):
+    """:func:`build_batch`, written into *out_dir* as :func:`plan_output` allows.
+
+    Returns ``(written, palette_used)`` of the :class:`Batch`.
+    """
+    batch = build_batch(controllers)
+    write_output(batch, plan_output(batch, out_dir), out_dir)
+    return batch.written, batch.palette_used
+
+
+def build_batch(controllers) -> Batch:
+    """Build the whole color-diverse batch: every ``.lwax`` file plus a
+    ``README.md`` index, in memory.
+
+    Cabinet-specific: the effects reference this panel's control labels, so
+    ``controllers`` must be this cabinet's parsed ``LEDBlinkyInputMap.xml``.
+    """
     pal = Palette(MASTER_PALETTE)
     # (family, filename, animation, human description)
     batch: list[tuple[str, str, LwaxAnimation, str]] = []
@@ -1161,16 +1242,13 @@ def generate_batch(controllers, out_dir):
         batch.append(("cute", f"{theme.name}.lwax", build_cute(controllers, theme),
                       f"{family}: {theme.title.lower()} colorway"))
 
-    # --- validate + write ---
+    # --- render + validate ---
+    files: dict[str, bytes] = {}
     written = []
     for family, filename, animation, desc in batch:
         xml_text = animation.render()
         ET.fromstring(xml_text)  # raises if malformed
-        # newline="" so Python's text-mode translation doesn't double the \r on
-        # Windows. open(newline=) works on all versions; write_text(newline=) is
-        # 3.10+ only (this project supports 3.8).
-        with (out_dir / filename).open("w", encoding="utf-8", newline="") as _fh:
-            _fh.write(xml_text)
+        files[filename] = xml_text.encode("utf-8")
         written.append((filename, len(animation.frames), desc))
 
     # --- README.md / index (a short guide, not a per-file manifest) ---
@@ -1210,7 +1288,7 @@ def generate_batch(controllers, out_dir):
         counts[fam] = counts.get(fam, 0) + 1
 
     md = [
-        "# SpinDoctor LEDBlinky pattern library",
+        _README_TITLE,
         "",
         f"{len(written)} raw (**unsigned**) `.lwax` LED animations for this cabinet's "
         "two PAC-LED64 boards, generated by `spindoctor ledblinky lwax batch`.",
@@ -1271,11 +1349,12 @@ def generate_batch(controllers, out_dir):
         "that's `Settings.ini` `[FEOptions] LightFEControls=1` overriding the front-end's "
         "active buttons. Set `LightFEControls=0` for a fully synced panel.",
         "",
-        "Regenerate this whole folder any time with `spindoctor ledblinky lwax batch --apply`.",
+        "Update this folder any time with `spindoctor ledblinky lwax batch --apply`. Files you "
+        "signed or changed, and your own, are left alone.",
     ]
-    (out_dir / "README.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+    files[_README] = (os.linesep.join(md) + os.linesep).encode("utf-8")
 
-    return written, pal.used
+    return Batch(files, written, pal.used)
 
 
 # build_alternate lives in the library; wrap so the call site above reads the

@@ -239,6 +239,27 @@ def test_a_stop_request_ends_the_run_after_the_current_game(tmp_path, home):
 
 # ─── the Custom Wheels guard ──────────────────────────────────────────────────
 
+def test_resuming_keeps_the_play_statistics_gathered_since_the_run_stopped(tmp_path, home):
+    cfg, fake, settings = _setup(tmp_path, GameBehavior(), GameBehavior(), GameBehavior())
+
+    def stop_after_first(number, total, item, result, left):
+        (Path(_testrun.active_run()["run_dir"]) / "stop-request").write_text("", encoding="utf-8")
+
+    plan = gametest.pick_games(cfg, systems=["NES"], all_games=True)
+    stopped = gametest.run_plan(cfg, plan, settings, fake, on_result=stop_after_first)
+    assert not stopped.finished
+
+    # Someone plays: one wheel's statistics change, another's are new.
+    folder = Path(cfg.rocketlauncher_dir) / "Data" / "Statistics"
+    (folder / "NES.ini").write_text("[Alpha]\nNumber_of_Times_Played=7\n", encoding="utf-8")
+    (folder / "Genesis.ini").write_text("[Sonic]\nNumber_of_Times_Played=1\n", encoding="utf-8")
+    played = _stats(cfg)
+
+    summary = gametest.run_plan(cfg, plan, settings, fake, run_dir=stopped.run_dir)
+    assert summary.finished and summary.launched == 2
+    assert _stats(cfg) == played
+
+
 def test_custom_wheels_are_not_rebuilt_during_a_test_run(tmp_path, home):
     from spindoctor import playtime, recent
 

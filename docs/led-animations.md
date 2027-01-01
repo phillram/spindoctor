@@ -27,9 +27,9 @@ Some patterns place things at random; a different **Seed** moves them around.
 
 New animations go to the output folder's `LEDBlinky\lwax` folder, named after
 the theme (`<theme>_custom` once you change a color, or the file name you
-type). The pattern library goes to `Downloads\spindoctor-lwax-patterns` and
-**replaces that folder's contents** each time, so keep files you've signed or
-want to keep somewhere else.
+type). The pattern library goes to `Downloads\spindoctor-lwax-patterns`. Making
+it again updates the files it made there before, and leaves alone any you've
+signed or changed and any it didn't make; the preview lists those.
 
 The animations are laid out for the panel described in your
 `LEDBlinkyInputMap.xml`. SpinDoctor reads it from your LEDBlinky folder (or a

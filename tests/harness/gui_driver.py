@@ -12,14 +12,13 @@ from __future__ import annotations
 
 import os
 import re
-import sys
 import traceback
-import webbrowser
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 from unittest import mock
 
+from . import openers
 from .cabinet import Cabinet
 
 BUTTON_CLASSES = ("TButton", "Button")
@@ -300,14 +299,13 @@ class GuiDriver:
                 "USERPROFILE": str(gui.CONFIG_DIR.parent),
             }),
             mock.patch("spindoctor.autostart.task_exists", return_value=False),
-            mock.patch.object(webbrowser, "open", side_effect=self._opened),
             mock.patch.object(tk.Misc, "wait_window", self._wait_window),
             mock.patch.object(tk.Misc, "grab_set", lambda *a, **k: None),
         ]
-        if sys.platform == "win32":
-            self._patches.append(mock.patch.object(os, "startfile", side_effect=self._opened, create=True))
         for p in self._patches:
             p.start()
+        self._openers = openers.redirect(self._opened)
+        self._openers.__enter__()
         self.app = RecordingGUI(tk, ttk, _Filedialog(cab, self._dialog), _Messagebox(self._dialog), scrolledtext)
         self.root = self.app.root
         self._stub_native_dialogs()
@@ -321,6 +319,7 @@ class GuiDriver:
         try:
             self.root.destroy()
         finally:
+            self._openers.__exit__(None, None, None)
             for p in reversed(self._patches):
                 p.stop()
 
@@ -373,10 +372,9 @@ class GuiDriver:
         if self.current is not None:
             self.current.dialogs.append((kind, title, message))
 
-    def _opened(self, target, *a, **k):
+    def _opened(self, target):
         if self.current is not None:
-            self.current.opened.append(str(target))
-        return True
+            self.current.opened.append(target)
 
     def _wait_window(self, widget=None, *a, **k):
         win = widget if widget is not None else None

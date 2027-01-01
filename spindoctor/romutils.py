@@ -107,7 +107,7 @@ def parse_variant(name: str) -> dict:
 
     v = _VERSION.search(name)
     if v:
-        vm = re.search(r'v\s*([\d.]+)', v.group(0), re.IGNORECASE)
+        vm = re.search(r'v\s*([\d.]+(?:[a-z](?![a-z]))?)', v.group(0), re.IGNORECASE)
         info["version"] = vm.group(1) if vm else v.group(0).strip(" ()")
 
     r = _REVISION.search(name)

@@ -192,3 +192,14 @@ def test_find_latest_manifest_picks_newest(isolated_config, tmp_path):
     latest = find_latest_manifest()
     assert latest is not None
     assert latest.name.endswith("20990101_000000.json")
+
+
+@pytest.mark.parametrize("title", ["Demon's Crest", "Street Fighter Alpha 3", "Sample Racer"])
+@pytest.mark.parametrize("tag", ["(USA) (Beta)", "(USA, Proto)", "(USA) (Demo 2)", "(USA) (demo-playable)", "(USA) [Beta2]"])
+def test_only_a_tag_marks_a_prototype_not_the_title(isolated_config, tmp_path, title, tag):
+    """A title with such a word made every copy count as one, so the preferred
+    region's beta was kept and the finished game retired."""
+    roms = tmp_path / "roms"
+    _make(roms, "snes", f"{title} {tag}.sfc", f"{title} (Japan).sfc")
+    groups = curate_system("snes", _cfg(roms))
+    assert [g.keep.name for g in groups] == [f"{title} (Japan).sfc"]

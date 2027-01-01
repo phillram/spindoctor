@@ -15,7 +15,7 @@ Selection rules (priority order):
      that any candidate matches. ``"World"`` and untagged ROMs are treated
      as wildcards when scoring against the preferences list.
   3. Within the preferred region, prefer the highest revision label
-     (``"Rev 2"`` > ``"Rev 1"`` > no revision), then the highest version
+     (``"Rev 2"`` > ``"Rev 1"`` > ``"Rev B"`` > no revision), then the highest version
      (``"v1.10"`` > ``"v1.2"`` > no version). Pass ``prefer_revision_latest=False``
      to invert this.
   4. Tiebreak by lexicographic filename for determinism.
@@ -49,10 +49,12 @@ RETIRED_SUBFOLDER = "_retired"
 
 DEFAULT_REGION_PREFERENCES: list[str] = ["USA", "World", "Europe", "Japan"]
 
-# Tags from parse_variant that mark a non-final / non-canonical release.
-_PROTO_HINTS = {
-    "proto", "prototype", "demo", "sample", "promo", "beta", "alpha",
-}
+# A (tag) or [tag] of a file name, and the words in one that mark a release
+# that isn't the final game: "(Beta 2)", "(USA, Proto)", "(demo-playable)".
+_TAG = re.compile(r"[(\[]([^)\]]*)[)\]]")
+_PROTO_WORD = re.compile(r"\b(?:proto(?:type)?|demo|sample|promo|beta|alpha)s?(?![a-z])", re.IGNORECASE)
+# What follows "Rev" in a tag: "2", "1.1", "1a", "B", and "ision 2" of "Revision 2".
+_REVISION_LABEL = re.compile(r"(?:ision\b)?[\s.]*(\d[\d.]*(?:[a-z](?![a-z]))?|[a-z]{1,2}\d*(?![a-z]))")
 
 
 # ─── data classes ─────────────────────────────────────────────────────────────
@@ -71,15 +73,12 @@ class CurationGroup:
 
 
 def _is_prototype(info: dict) -> bool:
-    """Return True if any region/tag/patch field marks this ROM as proto-class."""
-    # is_patched is set for translations/hacks too, not just protos — rely
-    # solely on the explicit tag list below.
-    haystacks: list[str] = []
-    haystacks.extend(info.get("regions") or [])
-    haystacks.extend(info.get("tags") or [])
-    haystacks.append(info.get("base", "") or "")
-    blob = " ".join(haystacks).lower()
-    return any(token in blob for token in _PROTO_HINTS)
+    """Return True if a tag in the file name marks this ROM as proto-class.
+
+    Only tags count, not the title: "Demon's Crest" and "Street Fighter Alpha"
+    are finished games.
+    """
+    return any(_PROTO_WORD.search(tag) for tag in _TAG.findall(info.get("base") or ""))
 
 
 def _region_rank(regions: list[str], preferences: list[str]) -> int:
@@ -100,47 +99,53 @@ def _region_rank(regions: list[str], preferences: list[str]) -> int:
     return len(preferences) + 1
 
 
-def _revision_rank(revision: Optional[str]) -> tuple[int, str]:
+def _label_parts(label: str) -> tuple[int, ...]:
+    """*label* as numbers, part by part, so ``1.10`` is newer than ``1.2``,
+    ``1.0b`` than ``1.0a`` and ``B`` than ``A``.
+
+    All numbers and one length, so that a key can be negated for "latest
+    first" and ``1`` equals ``1.0``.
+    """
+    parts = []
+    for part in re.findall(r"\d+|[a-z]+", label.lower()):
+        if part.isdigit():
+            parts.append(int(part))
+        else:
+            number = 0
+            for letter in part:
+                number = number * 27 + ord(letter) - ord("a") + 1
+            parts.append(number)
+    return tuple((parts + [0] * 5)[:5])
+
+
+def _revision_rank(revision: Optional[str]) -> tuple[int, ...]:
     """Sortable key for revision strings — higher = newer.
 
-    ``"Rev 2"`` > ``"Rev 1"`` > ``"Rev A"`` > no revision. Numeric revisions
-    sort numerically; alpha revisions fall back to lexicographic order.
+    ``"Rev 2"`` > ``"Rev 1.1"`` > ``"Rev 1"`` > ``"Rev B"`` > ``"Rev A"`` > no
+    revision.
     """
     if not revision:
-        return (-1, "")
-    rev = revision.strip()
-    # Numeric revision like "2" or "1.1"
-    head = rev.split()[0] if rev else rev
-    try:
-        return (int(float(head)), rev.lower())
-    except ValueError:
-        # Letter revision: A < B < C ...
-        return (0, rev.lower())
+        return (-1, *_label_parts(""))
+    label = _REVISION_LABEL.match(revision.strip().lower())
+    if not label:
+        return (0, *_label_parts(""))
+    return (1 if label.group(1)[0].isdigit() else 0, *_label_parts(label.group(1)))
 
 
 def _version_rank(version: Optional[str]) -> tuple[int, ...]:
-    """Sortable key for ``(v1.1)`` tags — higher = newer, no version lowest.
-
-    Part by part, so ``1.10`` is newer than ``1.2``. Padded, so that it can be
-    negated for "latest first" and ``1`` equals ``1.0``.
-    """
-    parts = [int(n) for n in re.findall(r"\d+", version or "")]
-    return tuple((parts + [0] * 4)[:4]) if parts else (-1, 0, 0, 0)
+    """Sortable key for ``(v1.1)`` tags — higher = newer, no version lowest."""
+    return _label_parts(version) if version else (-1, 0, 0, 0, 0)
 
 
 def _score(info: dict, preferences: list[str], prefer_revision_latest: bool) -> tuple:
     """Lower score wins. Composite of region, revision and version rank, filename."""
     region = _region_rank(info.get("regions") or [], preferences)
-    rev_rank = _revision_rank(info.get("revision"))
-    # Invert revision rank when caller wants oldest first.
-    if prefer_revision_latest:
-        rev_key = (-rev_rank[0], rev_rank[1])
-    else:
-        rev_key = (rev_rank[0], rev_rank[1])
+    revision = _revision_rank(info.get("revision"))
     version = _version_rank(info.get("version"))
-    if prefer_revision_latest:
+    if prefer_revision_latest:  # the lowest score wins, so the newest has to be lowest
+        revision = tuple(-n for n in revision)
         version = tuple(-n for n in version)
-    return (region, rev_key, version, (info.get("base") or "").lower())
+    return (region, revision, version, (info.get("base") or "").lower())
 
 
 def _explain(info: dict, preferences: list[str]) -> str:
