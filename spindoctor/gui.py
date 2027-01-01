@@ -2160,16 +2160,29 @@ class _SpinDoctorGUI:
     def _initial_scan(self) -> None:
         """Deferred startup work: populate system pickers, run health
         checks. Runs from ``after_idle`` so the first frame paints
-        immediately; on a slow NAS-mounted library this avoids a
-        multi-second "is it frozen?" beat at launch.
+        immediately, and reads the disk off the Tk thread: a slow
+        NAS-mounted library must not freeze the window.
         """
-        try:
-            self._refresh_systems()
-        except Exception as exc:  # noqa: BLE001 — never let scan errors kill the GUI
-            self._append_output(f"[startup scan] error: {exc}\n")
-        self._startup_health_checks()
+        scans = getattr(self, "_system_scans", 0)
 
-    def _startup_health_checks(self) -> None:
+        def done(found) -> None:
+            scan, problems = found
+            # A refresh made meanwhile (Setup saved, say) knows better.
+            newest = getattr(self, "_system_scans", 0) == scans
+            try:
+                if newest:
+                    self._refresh_systems(scan=scan)
+            except Exception as exc:  # noqa: BLE001 — never let scan errors kill the GUI
+                self._append_output(f"[startup scan] error: {exc}\n")
+            self._startup_health_checks(problems if newest else None)
+
+        def failed(exc) -> None:
+            self._append_output(f"[startup scan] error: {exc}\n")
+            self._startup_health_checks()
+
+        self._run_background(lambda: (self._scan_systems(), self._startup_problems()), done, failed)
+
+    def _startup_health_checks(self, found: "Optional[tuple[list[str], str]]" = None) -> None:
         """Surface obvious environment problems at first paint.
 
         Two problems used to hide until the user tried to do something:
@@ -2182,41 +2195,22 @@ class _SpinDoctorGUI:
           on the user's first Run click. Now we probe at startup and
           surface a persistent status message.
 
-        Both checks are read-only and fast — no subprocess, no disk
-        writes — so doing them inline during __init__ is fine.
+        *found* is :meth:`_startup_problems`'s answer, when it has been asked.
         """
-        problems: list[str] = []
-        unreadable = ""
-        try:
-            cfg = load_config()
-            ok, errors = cfg.is_valid()
-            unreadable = cfg.load_error
-            if unreadable:
-                problems.append("Your settings couldn't be read, so these are the defaults.")
-                self.messagebox.showerror(
-                    "Settings couldn't be read",
-                    f"{unreadable}\n\nUntil then SpinDoctor shows default settings "
-                    "and saves nothing. Setup has a button that opens the file.",
-                )
-            elif not ok:
-                problems.append(
-                    f"Setup incomplete — {len(errors)} path(s) need "
-                    "attention. Check the Setup tab."
-                )
-        except Exception as exc:  # noqa: BLE001 — surface in UI
-            problems.append(f"Could not read config: {exc}")
-
-        try:
-            resolve_cli_command("spindoctor")
-        except CliNotFoundError as exc:
-            problems.append(f"spindoctor CLI not found — {exc}")
+        problems, unreadable = self._startup_problems() if found is None else found
+        if unreadable:
+            self.messagebox.showerror(
+                "Settings couldn't be read",
+                f"{unreadable}\n\nUntil then SpinDoctor shows default settings "
+                "and saves nothing. Setup has a button that opens the file.",
+            )
 
         if problems:
             # If there's more than one problem, join them with ' · '.
             # The status bar is a single line so a longer string gets
             # truncated visually, but the user can still hover or copy.
             self._set_status(" · ".join(problems))
-        else:
+        elif getattr(self, "_proc", None) is None:    # a command may have been started meanwhile
             self._set_status("Ready.")
 
         # Fresh install — no config.json on disk at all — has nothing
@@ -2231,6 +2225,33 @@ class _SpinDoctorGUI:
                 self._select_tab(setup_idx)
         except Exception:  # noqa: BLE001 — best-effort focus only
             pass
+
+    @staticmethod
+    def _startup_problems() -> "tuple[list[str], str]":
+        """What is wrong with the settings and the CLI, and the error when
+        config.json can't be read. Safe off the Tk thread: a path on a
+        sleeping drive can take seconds to answer."""
+        problems: list[str] = []
+        unreadable = ""
+        try:
+            cfg = load_config()
+            ok, errors = cfg.is_valid()
+            unreadable = cfg.load_error
+            if unreadable:
+                problems.append("Your settings couldn't be read, so these are the defaults.")
+            elif not ok:
+                problems.append(
+                    f"Setup incomplete — {len(errors)} path(s) need "
+                    "attention. Check the Setup tab."
+                )
+        except Exception as exc:  # noqa: BLE001 — surface in UI
+            problems.append(f"Could not read config: {exc}")
+
+        try:
+            resolve_cli_command("spindoctor")
+        except CliNotFoundError as exc:
+            problems.append(f"spindoctor CLI not found — {exc}")
+        return problems, unreadable
 
     # ── First-run wizard ──────────────────────────────────────────────────────
 
@@ -4970,16 +4991,33 @@ class _SpinDoctorGUI:
                     systems_arg = [s.strip() for s in scope.split(",") if s.strip()]
                 else:
                     target_arg = scope
-            try:
-                plans = themes_mod.plan_apply(
-                    cfg, src_path, target=target_arg, systems=systems_arg,
-                )
-            except Exception as exc:  # noqa: BLE001 — surface in UI
+
+            # Both folders are read off the Tk thread. Until the plan is in,
+            # Apply would still carry out the last one.
+            plan_btn.configure(state="disabled")
+            apply_btn.configure(state="disabled")
+            status_var.set("Looking for matching files")
+
+            def finish(show, value) -> None:
+                if not win.winfo_exists():
+                    return
+                plan_btn.configure(state="normal")
+                apply_btn.configure(state="normal")
+                show(value)
+
+            def failed(exc) -> None:
+                status_var.set("The plan failed.")
                 self.messagebox.showerror(
                     "Plan failed", f"{type(exc).__name__}: {exc}",
                 )
-                return
 
+            self._run_background(
+                lambda: themes_mod.plan_apply(cfg, src_path, target=target_arg, systems=systems_arg),
+                lambda plans: finish(lambda found: show_plan(found, src_path, scope), plans),
+                lambda exc: finish(failed, exc),
+            )
+
+        def show_plan(plans, src_path: Path, scope: str) -> None:
             tree.delete(*tree.get_children())
             plans_holder.clear()
             plans_holder.extend(plans)
@@ -5067,9 +5105,10 @@ class _SpinDoctorGUI:
             # registers a second time before the first run's worker
             # thread starts. Two concurrent threads doing file copies
             # would corrupt the manifest. Disable on entry; re-enable in
-            # _on_done's finally clause.
+            # _on_done's finally clause. Plan too: it re-enables Apply.
             try:
                 apply_btn.configure(state="disabled")
+                plan_btn.configure(state="disabled")
             except Exception:  # noqa: BLE001 - widget may not exist yet on first call
                 pass
             # apply_plan does the actual disk copies — on a big theme pack
@@ -5135,6 +5174,7 @@ class _SpinDoctorGUI:
                     # write-protected source) without reopening the dialog.
                     try:
                         apply_btn.configure(state="normal")
+                        plan_btn.configure(state="normal")
                     except Exception:  # noqa: BLE001 - window may be destroyed
                         pass
 
@@ -5146,9 +5186,10 @@ class _SpinDoctorGUI:
 
         btn_row = self.ttk.Frame(win)
         btn_row.pack(fill="x", padx=8, pady=(0, 8))
-        self.ttk.Button(
+        plan_btn = self.ttk.Button(
             btn_row, text="Plan", command=run_plan,
-        ).pack(side="left")
+        )
+        plan_btn.pack(side="left")
         apply_btn = self.ttk.Button(
             btn_row, text="Apply", command=run_apply,
         )
@@ -6308,14 +6349,18 @@ class _SpinDoctorGUI:
             missing_label=f"roms_dir/{system}",
         )
 
-    def _refresh_systems(self, *, notify: bool = False, cfg=None) -> None:
+    @staticmethod
+    def _scan_systems(cfg=None) -> "tuple[list[str], set[str], str]":
+        """The systems, the ones on HyperSpin's wheel (lower case), and why
+        they couldn't be listed, if so. Reads the disk only: safe off the Tk thread."""
+        problem = ""
         try:
             _cfg = load_config() if cfg is None else cfg
             systems = get_systems(_cfg)
         except Exception as exc:  # noqa: BLE001 — surface any config error to UI
             _cfg = None
             systems = []
-            self._set_status(f"Could not list systems: {exc}")
+            problem = f"Could not list systems: {exc}"
 
         # Build the set of system names that are on the HyperSpin wheel so we
         # can badge any orphan folders with "(Not in wheel)" in every dropdown.
@@ -6329,6 +6374,14 @@ class _SpinDoctorGUI:
                 _wheel = {e.system.lower() for e in _mm.entries}
             except Exception:  # noqa: BLE001
                 pass
+        return systems, _wheel, problem
+
+    def _refresh_systems(self, *, notify: bool = False, cfg=None, scan=None) -> None:
+        """Fill every system picker, from *scan* (:meth:`_scan_systems`) or a new one."""
+        self._system_scans = getattr(self, "_system_scans", 0) + 1
+        systems, _wheel, problem = self._scan_systems(cfg) if scan is None else scan
+        if problem:
+            self._set_status(problem)
         self._system_scan = (tuple(systems), frozenset(_wheel))
         self._fill_migrate_systems()
         self._apply_system_filter(notify=notify, initialize=True)
@@ -6455,7 +6508,8 @@ class _SpinDoctorGUI:
         # <<ComboboxSelected>>, so the game list would otherwise stay empty
         # until the user manually picks a system from the dropdown.
         fixexe_game_combo = getattr(self, "_fixexe_game_combo", None)
-        if initialize and fixexe_game_combo is not None and not fixexe_game_combo["values"]:
+        if (initialize and fixexe_game_combo is not None and not fixexe_game_combo["values"]
+                and getattr(self, "_fixexe_looking", None) is None):    # being read already
             if getattr(self, "_games_system_var", None) and self._games_system_var.get():
                 self._refresh_fixexe_games()
 
@@ -10144,51 +10198,15 @@ class _SpinDoctorGUI:
         return frame
 
     def _refresh_fixexe_games(self) -> None:
-        system = self._fixexe_system_var.get().strip()
-        # Scan the ROM directory so games that exist on disk but are not yet
-        # in the HyperSpin XML (e.g. newly installed GOG titles) still appear.
-        games: list[str] = []
-        if system:
-            try:
-                cfg = load_config()
-                system_dir = Path(cfg.roms_dir) / system
-                if not system_dir.exists():
-                    # Try a case-insensitive match in case the ROM folder name
-                    # differs in case from the selected system name.
-                    roms_root = Path(cfg.roms_dir)
-                    system_dir = next(
-                        (p for p in roms_root.iterdir()
-                         if p.is_dir() and p.name.lower() == system.lower()),
-                        system_dir,
-                    )
-                games = sorted(
-                    p.name for p in system_dir.iterdir() if p.is_dir()
-                )
-            except Exception:  # noqa: BLE001
-                games = []
-
-        # Badge any game folder that has no matching entry in the system's
-        # HyperSpin XML.  Other game pickers read from the XML directly so
-        # all their entries are already in the database — only this picker
-        # needs the annotation.
-        _db_names: set[str] = set()
-        if games and system:
-            try:
-                _db_names = {n.lower() for n in self._database_summary(system, cfg.databases_dir)[0]}
-            except Exception:  # noqa: BLE001
-                pass  # missing / bad XML — skip annotation
-        display_games = [
-            g if g.lower() in _db_names else g + _NOT_IN_WHEEL_SUFFIX
-            for g in games
-        ]
-
+        """List the selected system's game folders, read off the Tk thread."""
         combo = getattr(self, "_fixexe_game_combo", None)
         if combo is None:
             return
-        combo["values"] = display_games
-        # Keep the var clean so all three _fixexe_game_var.get() call sites
-        # receive the raw game name without the badge.
-        self._fixexe_game_var.set(games[0] if games else "")
+        system = self._fixexe_system_var.get().strip()
+        # Nothing of the last system stays pickable while this one is read.
+        combo["values"] = []
+        self._fixexe_game_var.set("")
+        self._fixexe_clear_candidates()
         # Strip badge on user selection (one-time binding per combo lifetime).
         if not getattr(combo, "_game_badge_bound", False):
             combo._game_badge_bound = True  # type: ignore[attr-defined]
@@ -10197,35 +10215,98 @@ class _SpinDoctorGUI:
                 if val.endswith(_NOT_IN_WHEEL_SUFFIX):
                     _v.set(val[:-len(_NOT_IN_WHEEL_SUFFIX)])
             combo.bind("<<ComboboxSelected>>", _strip_game_badge, add=True)
+        if not system:
+            return
+
+        def show(found) -> None:
+            games, listed = found
+            combo["values"] = [g if g.lower() in listed else g + _NOT_IN_WHEEL_SUFFIX for g in games]
+            # Keep the var clean so all three _fixexe_game_var.get() call sites
+            # receive the raw game name without the badge.
+            self._fixexe_game_var.set(games[0] if games else "")
+            if games:
+                self._fixexe_load_candidates()
+
+        self._fixexe_look(lambda: self._scan_fixexe_games(system), show)
+
+    def _fixexe_look(self, work, show) -> None:
+        """Run *work* off the Tk thread and *show* its result, unless another
+        system or game has been picked by then."""
+        look = self._fixexe_looking = object()
+
+        def done(found) -> None:
+            if self._fixexe_looking is look:
+                self._fixexe_looking = None
+                show(found)
+
+        def failed(_exc) -> None:
+            if self._fixexe_looking is look:
+                self._fixexe_looking = None
+
+        self._run_background(work, done, failed)
+
+    @staticmethod
+    def _scan_fixexe_games(system: str) -> "tuple[list[str], set[str]]":
+        """*system*'s game folders, and the games in its database (lower case)."""
+        # Scan the ROM directory so games that exist on disk but are not yet
+        # in the HyperSpin XML (e.g. newly installed GOG titles) still appear.
+        try:
+            cfg = load_config()
+            system_dir = Path(cfg.roms_dir) / system
+            if not system_dir.exists():
+                # Try a case-insensitive match in case the ROM folder name
+                # differs in case from the selected system name.
+                roms_root = Path(cfg.roms_dir)
+                system_dir = next(
+                    (p for p in roms_root.iterdir()
+                     if p.is_dir() and p.name.lower() == system.lower()),
+                    system_dir,
+                )
+            games = sorted(
+                p.name for p in system_dir.iterdir() if p.is_dir()
+            )
+        except Exception:  # noqa: BLE001
+            return [], set()
+
+        # The picker badges any game folder that has no matching entry in the
+        # system's HyperSpin XML.  Other game pickers read from the XML directly
+        # so all their entries are already in the database — only this picker
+        # needs the annotation.
+        listed: set[str] = set()
+        if games:
+            try:
+                listed = {n.lower() for n in load_database(system, cfg.databases_dir).games()}
+            except Exception:  # noqa: BLE001
+                pass  # missing / bad XML — skip annotation
+        return games, listed
+
+    def _fixexe_clear_candidates(self) -> None:
+        self._fixexe_looking = None
         lb = getattr(self, "_fixexe_listbox", None)
         if lb is not None:
             lb.delete(0, "end")
         self._fixexe_path_var.set("")
-        if games:
-            self._fixexe_load_candidates()
 
     def _fixexe_load_candidates(self) -> None:
-        """Populate the exe listbox for the selected game."""
+        """Populate the exe listbox for the selected game, read off the Tk thread."""
         system = self._fixexe_system_var.get().strip()
         game = self._fixexe_game_var.get().strip()
         lb = getattr(self, "_fixexe_listbox", None)
         if lb is None:
             return
-        lb.delete(0, "end")
-        self._fixexe_path_var.set("")
+        self._fixexe_clear_candidates()
         if not (system and game):
             return
-        try:
-            cfg = load_config()
-            game_dir = Path(cfg.roms_dir) / system / game
-            paths = list_exe_candidates(game_dir, game)
-        except Exception:  # noqa: BLE001
-            paths = []
-        for p in paths:
-            lb.insert("end", str(p))
-        if paths:
-            lb.selection_set(0)
-            self._fixexe_path_var.set(str(paths[0]))
+
+        def show(paths) -> None:
+            for p in paths:
+                lb.insert("end", str(p))
+            if paths:
+                lb.selection_set(0)
+                self._fixexe_path_var.set(str(paths[0]))
+
+        self._fixexe_look(
+            lambda: list_exe_candidates(Path(load_config().roms_dir) / system / game, game), show)
 
     def _fixexe_on_select(self) -> None:
         lb = getattr(self, "_fixexe_listbox", None)
@@ -10239,6 +10320,9 @@ class _SpinDoctorGUI:
         system = self._fixexe_system_var.get().strip()
         game = self._fixexe_game_var.get().strip()
         exe = self._fixexe_path_var.get().strip()
+        if getattr(self, "_fixexe_looking", None) is not None:
+            self._flash_validation("Still reading the game folders. Try again in a moment.")
+            return
         if not (system and game):
             self._flash_validation("Select a system and game first.")
             return
@@ -12690,6 +12774,7 @@ class _SpinDoctorGUI:
         # built: that runs the CLI, which a page nobody opens shouldn't cost.
         self._led_cute_data = None
         self._led_cute_loading = False
+        self._led_cute_then: "Optional[Callable[[], None]]" = None
         self._led_cute_theme_combo.bind("<Map>", lambda _e: self._load_led_cute_themes(), add="+")
         self._led_cute_theme_combo.configure(postcommand=self._load_led_cute_themes)
 
@@ -12802,12 +12887,17 @@ class _SpinDoctorGUI:
 
     _LED_CUTE_LIST = ["ledblinky", "lwax", "cute", "--list", "--json"]
 
-    def _load_led_cute_themes(self) -> None:
+    def _load_led_cute_themes(self, then: "Optional[Callable[[], None]]" = None) -> None:
         """Fill the theme picker from `lwax cute --list --json`, off the Tk thread.
 
         Runs once: later calls (each time the picker is shown) do nothing.
+        *then* is called once the picker is filled; only the last one given is.
         """
-        if self._led_cute_data is not None or self._led_cute_loading:
+        if self._led_cute_data is not None:
+            return
+        if then is not None:
+            self._led_cute_then = then
+        if self._led_cute_loading:
             return
         self._led_cute_loading = True
 
@@ -12815,11 +12905,17 @@ class _SpinDoctorGUI:
             self._led_cute_loading = False
             if self._led_cute_data is None:
                 self._apply_led_cute_data(data)
+            waiting, self._led_cute_then = self._led_cute_then, None
+            if waiting is not None:
+                waiting()
 
         def failed(exc):
             self._led_cute_loading = False  # the next time it's shown tries again
+            waiting, self._led_cute_then = self._led_cute_then, None
             if self._led_cute_data is not None:
                 return
+            if waiting is not None:
+                self._flash_validation(f"Could not load the cute themes: {exc}")
             try:
                 self._led_cute_theme_combo.configure(values=[])
                 self._led_cute_theme_var.set("")
@@ -12883,19 +12979,12 @@ class _SpinDoctorGUI:
     def _led_cute_slot_name(index: int) -> str:
         return ("Colors", "Colors 2", "Colors 3")[index]
 
-    def _led_cute_args(self) -> "Optional[list[str]]":
+    def _led_cute_args(self, apply: bool) -> "Optional[list[str]]":
         """The `lwax cute` command line for the picker, or None after a validation message.
 
         Only changed slots are passed: the listed hex is rounded from LEDBlinky's
         0-48 scale, so sending an untouched slot back could shift its colors.
         """
-        if self._led_cute_data is None:
-            # Pressed before the background load landed (or after it failed).
-            try:
-                self._apply_led_cute_data(self._cli_json(self._LED_CUTE_LIST))
-            except Exception as exc:  # noqa: BLE001 - shown, not raised
-                self._flash_validation(f"Could not load the cute themes: {exc}")
-                return None
         theme = self._selected_led_cute_theme()
         if theme is None:
             self._flash_validation("Pick a cute theme first.")
@@ -12929,13 +13018,22 @@ class _SpinDoctorGUI:
         name = self._led_cute_name_var.get().strip()
         if name:
             args += ["--name", name]
-        if self._global_apply_var.get():
+        if apply:
             args.append("--apply")
         return args
 
     def _run_led_lwax_cute(self) -> None:
         """Build one cute animation, or a new colorway of one (respects Apply)."""
-        args = self._led_cute_args()
+        self._build_led_cute(bool(self._global_apply_var.get()))
+
+    def _build_led_cute(self, apply: bool) -> None:
+        if self._led_cute_data is None:
+            # Pressed before the themes were in, or after they failed to load.
+            # Apply stays as it was at the press.
+            self._set_status("Loading the cute themes")
+            self._load_led_cute_themes(then=lambda: self._build_led_cute(apply))
+            return
+        args = self._led_cute_args(apply)
         if args is not None:
             self._run_cli("spindoctor", args)
 

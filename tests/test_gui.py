@@ -2828,7 +2828,7 @@ def test_initial_scan_runs_refresh_and_health_checks(monkeypatch):
     app._append_output = Mock()
     calls: list[str] = []
     monkeypatch.setattr(app, "_refresh_systems", lambda *a, **k: calls.append("refresh"))
-    monkeypatch.setattr(app, "_startup_health_checks", lambda: calls.append("health"))
+    monkeypatch.setattr(app, "_startup_health_checks", lambda _found: calls.append("health"))
     app._initial_scan()
     assert calls == ["refresh", "health"]
 
@@ -2844,9 +2844,180 @@ def test_initial_scan_swallows_refresh_exception_but_still_runs_health(monkeypat
         raise OSError("simulated NAS timeout")
 
     monkeypatch.setattr(app, "_refresh_systems", _boom)
-    monkeypatch.setattr(app, "_startup_health_checks", lambda: calls.append("health"))
+    monkeypatch.setattr(app, "_startup_health_checks", lambda _found: calls.append("health"))
     app._initial_scan()
     assert calls == ["refresh-boom", "health"]
+
+
+class _Later:
+    """A ``_run_background`` whose work is done when the test says so."""
+
+    def __init__(self, monkeypatch, app):
+        self.jobs = []
+        monkeypatch.setattr(app, "_run_background", lambda *job: self.jobs.append(job))
+
+    def finish(self):
+        """Do the oldest job there is."""
+        _run_now(*self.jobs.pop(0))
+
+
+def test_startup_reads_the_systems_and_settings_in_the_background(monkeypatch):
+    app = object.__new__(gui._SpinDoctorGUI)
+    later = _Later(monkeypatch, app)
+    shown = []
+    monkeypatch.setattr(app, "_scan_systems", lambda cfg=None: (["NES"], {"nes"}, ""))
+    monkeypatch.setattr(app, "_startup_problems", lambda: (["a path is missing"], ""))
+    monkeypatch.setattr(app, "_refresh_systems", lambda scan=None: shown.append(scan))
+    monkeypatch.setattr(app, "_startup_health_checks", lambda found: shown.append(found))
+    app._initial_scan()
+    assert shown == []          # the window is free until the disk has answered
+    later.finish()
+    assert shown == [(["NES"], {"nes"}, ""), (["a path is missing"], "")]
+
+
+def test_a_slow_startup_scan_never_replaces_a_newer_one(monkeypatch):
+    app = object.__new__(gui._SpinDoctorGUI)
+    later = _Later(monkeypatch, app)
+    systems = [["Old"], ["New"]]
+    monkeypatch.setattr(app, "_scan_systems", lambda cfg=None: (systems.pop(0), set(), ""))
+    monkeypatch.setattr(app, "_startup_problems", lambda: (["old"], ""))
+    for name in ("_fill_migrate_systems", "_apply_system_filter"):
+        monkeypatch.setattr(app, name, lambda **_k: None)
+    checked = []
+    monkeypatch.setattr(app, "_startup_health_checks", checked.append)
+    app._initial_scan()
+    work, done, _failed = later.jobs.pop()
+    found = work()
+    app._refresh_systems()      # Setup was saved while the first scan ran
+    done(found)
+    assert app._system_scan == (("New",), frozenset())
+    assert checked == [None]    # the settings are checked again, not as they were
+
+
+def _fixexe_gui(monkeypatch, roms):
+    """The Fix EXE pickers without their widgets, over the game folders in *roms*."""
+    for folder in roms:
+        (folder / "game.exe").parent.mkdir(parents=True)
+        (folder / "game.exe").write_bytes(b"MZ")
+    app = object.__new__(gui._SpinDoctorGUI)
+    app._fixexe_system_var, app._fixexe_game_var, app._fixexe_path_var = _Value(), _Value(), _Value()
+
+    class Combo(dict):
+        bind = Mock()
+    app._fixexe_game_combo = Combo(values=[])
+    app._fixexe_listbox = Mock()
+    app._global_apply_var = _Value(True)
+    app._flash_validation = Mock()
+    app._run_cli = Mock()
+    return app
+
+
+def test_fix_exe_lists_are_read_in_the_background_and_late_ones_dropped(monkeypatch, tmp_path):
+    app = _fixexe_gui(monkeypatch, [tmp_path / "PC Games" / "Hades", tmp_path / "Steam" / "Celeste"])
+    monkeypatch.setattr(gui, "load_config",
+                        lambda: SimpleNamespace(roms_dir=str(tmp_path), databases_dir=tmp_path / "none"))
+    later = _Later(monkeypatch, app)
+    app._fixexe_system_var.set("PC Games")
+    app._refresh_fixexe_games()
+    app._fixexe_system_var.set("Steam")         # another system before the first one is read
+    app._refresh_fixexe_games()
+    assert app._fixexe_game_combo["values"] == [] and app._fixexe_game_var.get() == ""
+    later.finish()
+    assert app._fixexe_game_combo["values"] == []
+    later.finish()
+    assert app._fixexe_game_combo["values"] == ["Celeste" + gui._NOT_IN_WHEEL_SUFFIX]
+    assert app._fixexe_game_var.get() == "Celeste" and app._fixexe_path_var.get() == ""
+    # Its programs are still being read: nothing may be set to the wrong one.
+    app._run_fixexe()
+    app._run_cli.assert_not_called()
+    app._flash_validation.assert_called_once()
+    later.finish()
+    assert app._fixexe_path_var.get() == str(tmp_path / "Steam" / "Celeste" / "game.exe")
+    assert later.jobs == []
+    app._run_fixexe()
+    app._run_cli.assert_called_once()
+
+
+def _cute_gui(monkeypatch):
+    app = object.__new__(gui._SpinDoctorGUI)
+    app._led_cute_data, app._led_cute_loading, app._led_cute_then = None, False, None
+    app._led_cute_theme_combo, app._led_cute_blurb = Mock(), Mock()
+    app._led_cute_theme_var = _Value()
+    app._global_apply_var = _Value(False)
+    app._set_status = Mock()
+    app._flash_validation = Mock()
+    monkeypatch.setattr(app, "_cli_json", lambda _args: {"themes": []})
+    monkeypatch.setattr(app, "_apply_led_cute_data", lambda data: setattr(app, "_led_cute_data", data))
+    monkeypatch.setattr(app, "_led_cute_args", lambda apply: ["cute"] + ["--apply"] * apply)
+    runs = []
+    monkeypatch.setattr(app, "_run_cli", lambda _bin, args: runs.append(args))
+    return app, runs, _Later(monkeypatch, app)
+
+
+def test_a_cute_press_before_the_themes_are_in_runs_once_as_it_was_pressed(monkeypatch):
+    app, runs, later = _cute_gui(monkeypatch)
+    app._load_led_cute_themes()                 # the page was opened
+    app._run_led_lwax_cute()
+    app._run_led_lwax_cute()
+    assert runs == [] and len(later.jobs) == 1
+    app._global_apply_var.set(True)             # Apply goes on after the press: it stays a preview
+    later.finish()
+    assert runs == [["cute"]] and later.jobs == []
+    app._run_led_lwax_cute()
+    assert runs[1:] == [["cute", "--apply"]]
+
+
+def test_a_cute_press_says_when_the_themes_cant_be_loaded(monkeypatch):
+    app, runs, later = _cute_gui(monkeypatch)
+    monkeypatch.setattr(app, "_cli_json", Mock(side_effect=OSError("no CLI")))
+    app._run_led_lwax_cute()
+    later.finish()
+    assert runs == [] and "no CLI" in app._flash_validation.call_args.args[0]
+    app._load_led_cute_themes()                 # shown again later: that isn't a press
+    later.finish()
+    assert runs == [] and app._flash_validation.call_count == 1
+
+
+def test_theme_plan_runs_in_the_background_with_apply_off(monkeypatch, tmp_path):
+    from spindoctor import themes
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        later = _Later(monkeypatch, app)
+        app._show_theme_apply()
+        win = app.root.winfo_children()[-1]
+
+        def widgets(parent):
+            for child in parent.winfo_children():
+                yield child
+                yield from widgets(child)
+        buttons = {w.cget("text"): w for w in widgets(win) if w.winfo_class() == "TButton"}
+        source = next(w for w in widgets(win) if w.winfo_class() == "TEntry")
+        source.insert(0, str(tmp_path))
+        plan = SimpleNamespace(source=tmp_path / "logo.png", target=tmp_path / "hs" / "logo.png",
+                               target_scope="Frontend", target_bucket="Images")
+        monkeypatch.setattr(themes, "plan_apply", lambda *_a, **_k: [plan])
+        [tree] = [w for w in widgets(win) if w.winfo_class() == "Treeview"]
+        buttons["Plan"].invoke()
+        assert [str(buttons[b].cget("state")) for b in ("Plan", "Apply")] == ["disabled"] * 2
+        assert tree.get_children() == ()
+        later.finish()
+        assert [str(buttons[b].cget("state")) for b in ("Plan", "Apply")] == ["normal"] * 2
+        assert len(tree.get_children()) == 1
+
+        monkeypatch.setattr(app.messagebox, "showerror", Mock())
+        monkeypatch.setattr(themes, "plan_apply", Mock(side_effect=OSError("drive asleep")))
+        buttons["Plan"].invoke()
+        later.finish()
+        assert "drive asleep" in app.messagebox.showerror.call_args.args[1]
+        assert str(buttons["Plan"].cget("state")) == "normal"
+
+        buttons["Plan"].invoke()
+        win.destroy()                           # closed before the plan is in: nothing to show
+        later.finish()
+        assert app.messagebox.showerror.call_count == 1
+    finally:
+        app.root.destroy()
 
 
 def test_persist_meta_pref_writes_to_config(monkeypatch, tmp_path):
