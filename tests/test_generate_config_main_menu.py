@@ -66,3 +66,29 @@ def test_all_systems_name_what_is_added_and_what_goes(cabinet):
 def test_a_staged_menu_starts_from_the_live_one(cabinet, tmp_path):
     _run("--all", "--output-dir", str(tmp_path / "stage"), "--apply")
     assert _menu(tmp_path / "stage" / "Databases") == MENU
+
+
+@pytest.mark.parametrize("command", [
+    ["add-system", "Sega Genesis", "--no-system-media", "--no-game-media"],
+    ["generate-config", "--no-rl", "--no-global-emulators"],
+    ["generate-config", "--no-rl", "--no-global-emulators", "--system", "Sega Genesis"],
+    ["mainmenu", "add", "Sega Genesis"],
+])
+@pytest.mark.parametrize("staged", [False, True])
+@pytest.mark.parametrize("apply", [False, True])
+def test_a_menu_that_cannot_be_read_is_never_replaced(cabinet, tmp_path, command, staged, apply):
+    """A "&" typed in by hand is enough. Taken for an empty menu, it was
+    replaced with one that listed only the new wheel."""
+    (cabinet / "Sega Genesis").mkdir()
+    menu = cabinet / "Main Menu" / "Main Menu.xml"
+    broken = b'<menu>\r\n<game name="SNES"/>\r\n<game name="Pinball & More"/>\r\n</menu>'
+    menu.write_bytes(broken)
+    stage = tmp_path / "stage"
+    args = [*command, *(["--output-dir", str(stage)] if staged else []), *(["--apply"] if apply else [])]
+
+    result = CliRunner().invoke(cli, args)
+
+    assert result.exit_code == 1, result.output
+    assert "can't be read" in " ".join(result.output.split())
+    assert menu.read_bytes() == broken
+    assert not list(stage.rglob("Main Menu.xml"))

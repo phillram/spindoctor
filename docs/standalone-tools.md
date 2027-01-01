@@ -93,6 +93,9 @@ unless it has one.
 `.bat` files included (3.12.0 and older wrote them anyway; `doctor` points out
 any left with no wheel entry). The same goes for the Tools menu, `idle-tour`
 and `hyperspin-watchdog`.
+A `.bat`, its `.ini`, or a wheel entry with a helper's name that doesn't run a
+SpinDoctor command is somebody else's: install stops before writing anything,
+and names it, and uninstall leaves it in place. Rename it to use the helper.
 Existing custom art, videos and stills are preserved; uninstall only removes files
 still matching SpinDoctor's bytes, and the main menu video with the last helper.
 

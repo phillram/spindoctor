@@ -386,11 +386,11 @@ def _add_old_reset_helper(cabinet_paths):
     db.save()
     cabinet_paths["pcl"].mkdir(parents=True, exist_ok=True)
     bat = cabinet_paths["pcl"] / "Reset Button Lights.bat"
-    bat.write_bytes(b"@echo off\r\n")
-    bat.with_suffix(".ini").write_bytes(b"\r\n")
+    bat.write_bytes(b'@echo off\r\nstart "" spindoctor toolkit reset-button-lights\r\nexit\r\n')
+    bat.with_suffix(".ini").write_bytes(b"[Settings]\r\nApplicationPath=" + str(bat).encode() + b"\r\n")
     cabinet_paths["module"].parent.mkdir(parents=True, exist_ok=True)
     cabinet_paths["module"].write_bytes(b"[reset_button_lights]\r\nApplication=own.exe\r\n"
-                                  b"[Reset Button Lights]\r\nApplication=x.bat\r\n")
+                                  b"[Reset Button Lights]\r\nApplication=" + str(bat).encode() + b"\r\n")
     art = cabinet_paths["hs"] / "Media" / "Toolkit" / "Images" / "Wheel" / "Reset Button Lights.png"
     art.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(Path(th.__file__).parent / "assets" / "toolkit_reset-button-lights.png", art)
@@ -421,6 +421,16 @@ def test_uninstalling_it_takes_an_old_reset_button_lights_too(cabinet):  # noqa:
     _install("restart-button-lights", "uninstall-tools")
     assert _games(cabinet) == {"reset_button_lights"}
     assert not bat.exists() and not art.exists()
+
+
+def test_somebody_elses_reset_button_lights_stays(cabinet):  # noqa: F811 (the fixture)
+    bat, art = _add_old_reset_helper(cabinet)
+    bat.write_bytes(b"LEDBlinky.exe 14\r\n")
+    for command in ("install-tools", "uninstall-tools"):
+        _install("restart-button-lights", command)
+        assert "Reset Button Lights" in _games(cabinet)
+        assert bat.read_bytes() == b"LEDBlinky.exe 14\r\n" and art.exists()
+        assert b"[Reset Button Lights]" in cabinet["module"].read_bytes()
 
 
 def test_the_gui_checklist_and_install_list_offer_it():

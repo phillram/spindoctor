@@ -210,7 +210,9 @@ once an original is gone or the copy holds files the original doesn't.
 can contain old paths/credentials. A SpinDoctor snapshot is not a Windows image.
 
 **Already moved manually:** update configuration and system overrides;
-use `repath-system --help` for PCLauncher prefixes. Emulator-internal paths
+use `repath-system --help` for PCLauncher prefixes. It leaves a `Rom_Path` that
+names the wheel's PCLauncher INIs (`Modules\PCLauncher\<system>`) as it is, and
+backs up the RocketLauncher settings it changes. Emulator-internal paths
 (RetroArch, Dolphin, ScummVM, framefiles, virtual drives) are not universally
 rewritten. Regenerate helper scripts and scheduled tasks after moving the EXE.
 

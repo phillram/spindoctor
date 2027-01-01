@@ -534,3 +534,57 @@ def test_ledblinky_all_roms_counts_rocketlaunchers_extensions(tmp_path):
     assert {"sf2", "mk2"} <= {n.lower() for n in names}
     assert scope is None
     assert label.startswith("2 ROM files")
+
+
+def _update_db(cfg, *args):
+    from spindoctor.database import load_database
+
+    save_config(cfg)
+    result = CliRunner().invoke(cli, ["update-db", *args])
+    games = {p.name: sorted(load_database(p.name, cfg.databases_dir).games())
+             for p in cfg.databases_dir.iterdir()}
+    return result.exit_code, " ".join(result.output.split()), games
+
+
+@pytest.mark.parametrize("apply", [[], ["--apply"]])
+def test_remove_orphans_waits_for_a_rom_folder_that_is_not_there(tmp_path, apply):
+    """With its drive unplugged, every game of the wheel looks deleted."""
+    cfg, rl, roms = _cabinet(tmp_path, {"NES": ["Contra", "Zelda"], "SNES": ["Gone", "Mario"]})
+    _touch(roms / "NES", "Contra.nes", "New.nes")   # one of the wheel's two folders
+    _touch(roms / "SNES", "Mario.sfc")
+    unplugged = tmp_path / "usb" / "NES"
+    _emulators_ini(rl, "NES", f"{roms / 'NES'}|{unplugged}", rom_ext="nes")
+    _emulators_ini(rl, "SNES", roms / "SNES", rom_ext="sfc")
+
+    code, said, games = _update_db(cfg, "--all", "--remove-orphans", *apply)
+
+    assert code == 1
+    assert str(unplugged) in said and "kept in 1 system(s): NES" in said
+    # The other wheel, and adding, go ahead.
+    assert games == ({"NES": ["Contra", "New", "Zelda"], "SNES": ["Mario"]} if apply
+                     else {"NES": ["Contra", "Zelda"], "SNES": ["Gone", "Mario"]})
+
+    unplugged.mkdir(parents=True)
+    code, _said, games = _update_db(cfg, "--all", "--remove-orphans", "--apply")
+    assert code == 0
+    assert games == {"NES": ["Contra", "New"], "SNES": ["Mario"]}
+
+
+def test_remove_orphans_waits_for_the_folder_of_a_borrowed_system(tmp_path):
+    cfg, rl, roms = _cabinet(tmp_path, {"Fighting": ["sf2", "gone"]})
+    (roms / "Fighting").mkdir()
+    _emulators_ini(rl, "Fighting", roms / "Fighting", rom_ext="zip")
+    _emulators_ini(rl, "MAME", tmp_path / "usb" / "MAME", rom_ext="zip")
+    _write(rl / "Settings" / "Fighting" / "Games.ini", "[sf2]\nSystem=MAME\n")
+    code, _said, games = _update_db(cfg, "--system", "Fighting", "--remove-orphans", "--apply")
+    assert (code, games) == (1, {"Fighting": ["gone", "sf2"]})
+
+
+@pytest.mark.parametrize("missing", ["roms", "rocketlauncher"])
+def test_remove_orphans_waits_without_rocketlauncher_settings(tmp_path, missing):
+    cfg, rl, roms = _cabinet(tmp_path, {"NES": ["Contra"]})
+    if missing == "rocketlauncher":   # its settings may say the games are somewhere else
+        (roms / "NES").mkdir()
+        cfg.rocketlauncher_dir = str(tmp_path / "usb" / "RocketLauncher")
+    code, _said, games = _update_db(cfg, "--system", "NES", "--remove-orphans", "--apply")
+    assert (code, games) == (1, {"NES": ["Contra"]})

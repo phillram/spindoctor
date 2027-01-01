@@ -6,8 +6,9 @@ import io
 import re
 import shutil
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
-from typing import Collection, Optional
+from typing import Callable, Collection, Optional
 
 from ._compat import et_indent
 from .config import Config, get_rom_extensions, get_system_overrides
@@ -397,57 +398,44 @@ def _is_absolute_path(p: str) -> bool:
     return Path(p).is_absolute() or bool(re.match(r"^[A-Za-z]:[/\\]", p))
 
 
-def _read_first_ini_values(ini_path: Path, keys) -> dict[str, str]:
-    """First values for literal scalar INI keys, ignoring sections and key case."""
-    wanted = {key.lower() for key in keys}
-    values: dict[str, str] = {}
-    try:
-        for line in ini_path.read_text(encoding="utf-8", errors="replace").splitlines():
-            key, sep, value = line.strip().partition("=")
-            low = key.lower()
-            if sep and low in wanted:
-                values.setdefault(low, value.strip())
-                if len(values) == len(wanted):
-                    break
-    except OSError:
-        pass
-    return values
+def _with_rom_path(text: str, section: str, new_rom_path: str) -> str:
+    """*text* with ``Rom_Path`` in ``[section]`` set to *new_rom_path*.
 
-
-def _read_rom_path_from_ini(ini_path: Path) -> Optional[str]:
-    """Return the first ``Rom_Path=`` value found in *ini_path*, or ``None``."""
-    return _read_first_ini_values(ini_path, ("rom_path",)).get("rom_path")
-
-
-def _read_default_emulator_from_ini(ini_path: Path) -> Optional[str]:
-    """Return the Default_Emulator value from *ini_path*, or ``None``."""
-    return _read_first_ini_values(ini_path, ("default_emulator",)).get("default_emulator")
-
-
-def _update_rom_path_in_ini(ini_path: Path, new_rom_path: str) -> bool:
-    """Replace every ``Rom_Path=`` line in *ini_path* with *new_rom_path*.
-
-    The key match is case-insensitive (``rom_path=``, ``ROM_PATH=``, etc. all
-    match) and the replacement is written with canonical capitalization
-    ``Rom_Path=``.  All other lines — ``Default_Emulator``, ``Emu_Path``,
-    ``Module``, ``Pause_Save_State_Keys``, etc. — are preserved exactly.
-
-    Returns ``True`` if at least one replacement was made, ``False`` if no
-    ``Rom_Path=`` line was found.  The caller should fall back to writing a
-    fresh template when ``False`` is returned.
+    The key keeps its spelling and spacing.  Other sections change only where
+    they repeat the old value, as the settings SpinDoctor used to write do in
+    the emulator's section; a different folder there is somebody's own.
     """
-    content, encoding = _read_windows_text_with_encoding(ini_path)
-    # Use a callable replacement to avoid re.subn interpreting backslashes in
-    # Windows paths (e.g. C:\Users\...) as regex backreferences (\U, \N, etc.).
-    replacement = f"Rom_Path={new_rom_path}"
-    new_content, count = re.subn(
-        r"(?im)^rom_path=[^\r\n]*",
-        lambda m: replacement,
-        content,
+    text, changes = set_pclauncher_keys(text, section, {"Rom_Path": new_rom_path})
+    old = changes[0][1] if changes else None
+    if not old:
+        return text
+    return re.sub(
+        r"(?im)^([ \t]*rom_path[ \t]*=[ \t]*)([^\r\n]*)",
+        lambda m: m.group(1) + new_rom_path if m.group(2).strip() == old else m.group(0),
+        text,
     )
-    if count:
-        atomic_write_bytes(ini_path, new_content.encode(encoding, errors="surrogateescape"))
-    return count > 0
+
+
+def _update_rom_path_in_ini(
+    ini_path: Path, new_rom_path: str, backup: Optional[Callable[[Path], object]] = None,
+) -> bool:
+    """Point a system's settings file at *new_rom_path*, everything else kept.
+
+    *backup* is called with the file just before it changes; a file that
+    already has the value is neither backed up nor written.  Returns ``False``
+    when the file has no ``Rom_Path``.
+    """
+    settings = _read_rl_ini(ini_path)
+    section = next((s for s in ("ROMS", "Settings") if "rom_path" in settings.get(s.lower(), {})), None)
+    if section is None:
+        return False
+    text = read_editable_text(ini_path)
+    new_text = _with_rom_path(text, section, new_rom_path)
+    if new_text != text:
+        if backup is not None:
+            backup(ini_path)
+        write_windows_text(ini_path, new_text)
+    return True
 
 
 def _rom_path_dir(element: str, rl_base: Path) -> Path:
@@ -557,31 +545,211 @@ def _rebase_rom_path_value(
     return "|".join(planned)
 
 
-def _uses_pclauncher_placeholders(system_name: str, rl_base: Path) -> bool:
+@dataclass
+class RlIniPlan:
+    """What happens to one RocketLauncher settings file of a system."""
+    path: Path                # the file to write: the live one, or its copy in a staging folder
+    source: Optional[Path]    # the file its settings come from; None for a new one
+    emulator: str             # its Default_Emulator
+    current: Optional[str]    # its Rom_Path now, None without one
+    rom_path: str             # its Rom_Path afterwards
+    old_text: str
+    text: str
+    note: str = ""            # why it is kept
+    warning: str = ""
+
+    @property
+    def changes(self) -> bool:
+        return self.source is None or self.text != self.old_text
+
+    @property
+    def result(self) -> Path:
+        """The file that holds the settings afterwards: one that needs no
+        change isn't copied to the staging folder."""
+        return self.path if self.changes or self.source is None else self.source
+
+
+def _write_rl_ini(plan: RlIniPlan, backup: Optional[Callable[[Path], object]] = None) -> None:
+    """Write *plan*, after *backup* of the file it changes, if it changes one."""
+    if not plan.changes:
+        return
+    if backup is not None and plan.path.exists():
+        backup(plan.path)
+    write_windows_text(plan.path, plan.text, source=plan.source)
+
+
+def _rl_ini_source(system_name: str, rl_dirs) -> "Optional[tuple[Path, str]]":
+    """``(settings file, its Rom_Path section)`` of *system_name* in the first
+    of *rl_dirs* that has one, or None."""
+    for rl_dir in rl_dirs:
+        settings = rl_dir / "Settings"
+        layout = detect_rl_layout(settings, system_name)
+        if layout == "folder":
+            return settings / system_name / "Emulators.ini", "ROMS"
+        if layout == "flat":
+            return settings / f"{system_name}.ini", "Settings"
+    return None
+
+
+def names_pclauncher_folder(rom_path: str, system_name: str) -> bool:
+    """True when a ``Rom_Path`` names ``Modules\\PCLauncher\\<system>``, the folder
+    with one INI per game that ``add-pc-system`` writes: those games aren't
+    found through the folder they are installed in."""
+    want = ("modules", "pclauncher", system_name.casefold())
+    return any(
+        tuple(part.casefold() for part in PureWindowsPath(element.strip()).parts[-3:]) == want
+        for element in rom_path.split("|")
+    )
+
+
+def _uses_pclauncher_placeholders(system_name: str, *rl_dirs: Path) -> bool:
     """True when a PCLauncher system should get the placeholder-INI layout.
 
     That layout (``Rom_Path=Modules\\PCLauncher\\<system>``,
     ``Rom_Extension=ini``, written by :func:`generate_synthetic_system_ini`)
     only works when the per-game placeholder INIs exist.  It is also used for
-    a brand-new system, where there are no existing settings to preserve.
+    a brand-new system, where there are no existing settings to preserve, and
+    never for a system whose settings start another emulator.
     """
-    placeholder_dir = rl_base / "Modules" / "PCLauncher" / system_name
-    try:
-        if placeholder_dir.is_dir() and any(p.is_file() for p in placeholder_dir.glob("*.ini")):
-            return True
-    except OSError:
-        pass
-    return detect_rl_layout(rl_base / "Settings", system_name) == "new"
+    source = _rl_ini_source(system_name, rl_dirs)
+    if source is None:
+        return True
+    emulator = _rl_ini_value(source[0], source[1], "Default_Emulator")
+    if emulator.lower() not in ("", "pclauncher"):
+        return False
+    for rl_dir in rl_dirs:
+        try:
+            if any(p.is_file() for p in (rl_dir / "Modules" / "PCLauncher" / system_name).glob("*.ini")):
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def _derived_rom_path(system_name: str, config: Config, existing_emulator: str = "") -> Path:
+    """Where *system_name*'s games are under ``roms_dir``.
+
+    ``roms_dir/<system>``, unless that folder isn't there and the system
+    shares one that is: MAME variants ("MAME (Vector)", "MAME Atari Classics")
+    never have a folder of their own, and some emulators keep every system's
+    games in one (see :func:`_get_emulator_family_folder`).
+    """
+    roms_dir = Path(config.roms_dir)
+    natural = roms_dir / system_name
+    if natural.exists():
+        return natural
+    for name, emulator in ((system_name, guess_emulator(system_name)), (existing_emulator, existing_emulator)):
+        mame = "MAME" if re.search(r"\bmame\b", name, re.IGNORECASE) else None
+        for shared in (mame, _get_emulator_family_folder(emulator)):
+            if shared and (roms_dir / shared).exists():
+                return roms_dir / shared
+    return natural
+
+
+def _kept_or_moved_rom_path(
+    system_name: str, config: Config, rl_dir: Path, emulator: str, current: str,
+) -> "tuple[Optional[str], str]":
+    """``(new Rom_Path, why it stays)`` for an existing settings file: the path
+    is None when the file is left as it is."""
+    if not config.roms_dir:
+        return None, "roms_dir not set"
+    derived = _derived_rom_path(system_name, config, emulator)
+    if not current:
+        if emulator.lower() == "pclauncher":
+            return None, "PCLauncher needs no Rom_Path"
+        return (str(derived), "") if derived.exists() else (None, f"{derived} not found")
+    here = _rom_path_element_is_dir(current, rl_dir)
+    if here and not (Path(config.roms_dir) / system_name).exists():
+        # A wheel whose games live elsewhere, such as a MAME variant that
+        # shares J:\Games\MAME.
+        return None, "custom path"
+    if here and not _is_absolute_path(current) and re.search(r"\bmame\b", emulator, re.IGNORECASE):
+        return None, "MAME emulator"
+    moved = _rebase_rom_path_value(current, Path(config.roms_dir), rl_dir, system_name)
+    if moved == current:
+        return None, "existing paths"
+    return moved or str(derived), ""
+
+
+def plan_rl_system_ini(
+    system_name: str, config: Config, output_base: Optional[Path] = None,
+) -> "list[RlIniPlan]":
+    """What :func:`generate_rl_system_ini` writes, without writing it."""
+    live = Path(config.rocketlauncher_dir) if config.rocketlauncher_dir else output_base
+    out = output_base or live
+    if not out or not live:
+        raise ValueError(
+            "rocketlauncher_dir not configured. "
+            "Run: spindoctor config set rocketlauncher_dir <path>  "
+            "or pass --output-dir."
+        )
+    guess = guess_emulator(system_name)
+    override = get_system_overrides().get(system_name, {}).get("rom_path")
+    override = override if isinstance(override, str) else ""
+    extensions = "|".join(ext.lstrip(".") for ext in get_rom_extensions(system_name))
+    source = _rl_ini_source(system_name, (out, live))
+
+    if guess == "PCLauncher" and _uses_pclauncher_placeholders(system_name, out, live):
+        return _plan_synthetic_inis(system_name, out, live)
+
+    if source is None:
+        rom_path = override or str(_derived_rom_path(system_name, config))
+        plans = []
+        for name, section in ((Path(system_name) / "Emulators.ini", "ROMS"),
+                              (Path(f"{system_name}.ini"), "Settings")):
+            # No [<emulator>] section: RocketLauncher reads Emu_Path from the
+            # first file that has one, so one without it here would hide the
+            # emulator set up in Global Emulators.ini.
+            text, _changes = set_pclauncher_keys("", section, {
+                "Default_Emulator": guess, "Rom_Path": rom_path, "Rom_Extension": extensions})
+            plans.append(RlIniPlan(out / "Settings" / name, None, guess, None, rom_path, "", text))
+        return plans
+
+    ini, section = source
+    old_text = read_editable_text(ini)
+    values = _read_rl_ini(ini).get(section.lower())
+    emulator = (values or {}).get("default_emulator", "")
+    current = (values or {}).get("rom_path", "")
+    path = out / "Settings" / (Path(system_name) / ini.name if section == "ROMS" else Path(ini.name))
+    plan = RlIniPlan(path, ini, emulator or guess, current or None, current, old_text, old_text)
+
+    if emulator.lower() == "pclauncher" and guess != "PCLauncher":
+        # A wheel of the user's own, such as Toolkit, that the guess knows nothing about.
+        plan.note = "PCLauncher wheel"
+        return [plan]
+    if guess == "PCLauncher" and emulator.lower() in ("", "pclauncher"):
+        plan.warning = (
+            f"no per-game INIs in {live / 'Modules' / 'PCLauncher' / system_name}, so its "
+            "RocketLauncher settings are kept and only Rom_Path is rebased."
+        )
+    if values is None:
+        rom_path: Optional[str] = override or str(_derived_rom_path(system_name, config))
+    elif override:
+        rom_path = override
+    else:
+        rom_path, plan.note = _kept_or_moved_rom_path(system_name, config, live, emulator, current)
+    if rom_path is None or rom_path == current:
+        return [plan]
+    plan.rom_path = rom_path
+    if current:
+        plan.text = _with_rom_path(old_text, section, rom_path)
+    else:
+        add = {"Rom_Path": rom_path} if emulator else {"Default_Emulator": guess, "Rom_Path": rom_path}
+        if values is None:
+            add["Rom_Extension"] = extensions
+        plan.text, _changes = set_pclauncher_keys(old_text, section, add)
+    return [plan]
 
 
 def generate_rl_system_ini(
     system_name: str,
     config: Config,
     output_base: Optional[Path] = None,
+    backup: Optional[Callable[[Path], object]] = None,
 ) -> list[Path]:
     """Write RocketLauncher per-system settings INI file(s).
 
-    **For existing files** only ``Rom_Path=`` is updated in-place.  Every other
+    **For existing files** only ``Rom_Path`` is updated in-place.  Every other
     key — ``Default_Emulator``, ``Emu_Path``, ``Module``,
     ``Pause_Save_State_Keys``, ``Rom_Extension``, and any other emulator section
     — is preserved exactly as written by HyperHQ / RLUI.
@@ -600,7 +768,8 @@ def generate_rl_system_ini(
     subfolders when it moves under ``roms_dir``, and elements with nothing to
     move onto are kept.  The file is left untouched when nothing needs to
     move.  Only when no element exists or can be rebased is the value replaced
-    with the path derived from ``roms_dir``.
+    with the path derived from ``roms_dir``.  A file with no ``Rom_Path`` gets one added when the system
+    has a folder under ``roms_dir``.
 
     **For new systems** (neither file exists) both folder-layout and flat-layout
     files are written from the template so the cabinet works regardless of which
@@ -611,206 +780,55 @@ def generate_rl_system_ini(
     ``Modules/PCLauncher/<system>/`` holds per-game INIs or the system is new.
     Otherwise their existing files are updated in place like any other system.
 
-    Returns the list of paths written (one or two items).
+    With *output_base*, a staging folder, the files written there start from
+    the staged copy, else from the live file, so copying them in later changes
+    nothing but the ``Rom_Path``.  A system that needs no change isn't staged.
+
+    *backup* is called with each existing file just before it changes.
+    Returns the settings files (one or two), written or kept.
     """
-    rl_base = output_base or (Path(config.rocketlauncher_dir) if config.rocketlauncher_dir else None)
-    if not rl_base:
-        raise ValueError(
-            "rocketlauncher_dir not configured. "
-            "Run: spindoctor config set rocketlauncher_dir <path>  "
-            "or pass --output-dir."
-        )
+    plans = plan_rl_system_ini(system_name, config, output_base)
+    for plan in plans:
+        if plan.warning:
+            import sys
+            print(f"WARNING: {system_name}: {plan.warning}", file=sys.stderr)
+        _write_rl_ini(plan, backup)
+    return [plan.result for plan in plans]
 
-    settings_dir = rl_base / "Settings"
-    settings_dir.mkdir(parents=True, exist_ok=True)
 
-    # Per-system rom_path override wins over the default roms_dir/system_name
-    # derivation.  This is how MAME-variant systems (MAME (Vector), MAME
-    # (Vertical), …) that all share a single ROM folder are configured:
-    #   spindoctor config system-override "MAME (Vector)" rom_path J:\Games\MAME
-    ovr = get_system_overrides().get(system_name, {})
-    if isinstance(ovr.get("rom_path"), str) and ovr["rom_path"]:
-        rom_path = ovr["rom_path"]
-        _natural_rom_path = rom_path
-    else:
-        rom_path = str(Path(config.roms_dir) / system_name)
-        # Track the system-derived path before any fallback so that existing-INI
-        # guards can test whether the system has its own folder, independently of
-        # whatever family fallback we may apply below.
-        _natural_rom_path = rom_path
-        # MAME-variant system names (e.g. "MAME (Vector)", "MAME Atari
-        # Classics") never have their own ROM folder — all ROMs live in the
-        # main MAME folder.  Fall back to roms_dir/MAME when the
-        # system-named folder doesn't exist and a "MAME" folder does.
-        if (
-            re.search(r"\bmame\b", system_name, re.IGNORECASE)
-            and not Path(rom_path).exists()
-        ):
-            mame_path = str(Path(config.roms_dir) / "MAME")
-            if Path(mame_path).exists():
-                rom_path = mame_path
-        # Generic emulator-family fallback: when the system's emulator maps to
-        # a shared canonical folder (e.g. "American Laser Games" → emulator
-        # "Daphne Singe" → canonical "Daphne"), use that folder when the
-        # system-named folder doesn't exist but the canonical one does.
-        if not Path(rom_path).exists():
-            _new_family = _get_emulator_family_folder(guess_emulator(system_name))
-            if _new_family:
-                _new_family_path = str(Path(config.roms_dir) / _new_family)
-                if Path(_new_family_path).exists():
-                    rom_path = _new_family_path
-    emulator = guess_emulator(system_name)
+def _plan_synthetic_inis(system_name: str, out: Path, live: Path) -> "list[RlIniPlan]":
+    """What :func:`generate_synthetic_system_ini` writes under *out* for a wheel
+    whose per-game INIs are (or will be) in *live*."""
+    from .rl_rom_paths import _resolve_rom_path  # imports this module
 
-    # PCLauncher systems need Rom_Path pointing to the per-game INI directory
-    # (Modules/PCLauncher/<system>/) and Rom_Extension=ini so RL discovers
-    # games via their placeholder INIs regardless of how game files are laid
-    # out on disk.  generate_synthetic_system_ini already generates exactly
-    # this layout (and always rewrites so stale paths are corrected).
-    #
-    # Only switch to it when those placeholder INIs exist (or the system is
-    # new).  A PCLauncher wheel set up without them launches from its own
-    # Rom_Path, and pointing it at an empty placeholder folder leaves every
-    # game on the wheel unlaunchable — so it is updated in place instead.
-    if emulator == "PCLauncher":
-        if _uses_pclauncher_placeholders(system_name, rl_base):
-            generate_synthetic_system_ini(system_name, rl_base)
-            return [
-                rl_base / "Settings" / system_name / "Emulators.ini",
-                rl_base / "Settings" / f"{system_name}.ini",
-            ]
-        import sys
-        print(
-            f"WARNING: {system_name}: no per-game INIs in "
-            f"{rl_base / 'Modules' / 'PCLauncher' / system_name}, so its "
-            "RocketLauncher settings are kept and only Rom_Path is rebased.",
-            file=sys.stderr,
-        )
-
-    extensions = "|".join(ext.lstrip(".") for ext in get_rom_extensions(system_name))
-    layout = detect_rl_layout(settings_dir, system_name)
-    written: list[Path] = []
-
-    if layout in ("folder", "new"):
-        folder_dir = settings_dir / system_name
-        folder_dir.mkdir(parents=True, exist_ok=True)
-        emu_ini = folder_dir / "Emulators.ini"
-        # Guard: when the existing file already points at a valid directory but
-        # the computed path does not exist, the system has a custom ROM location
-        # (e.g. a MAME variant that shares J:\Games\MAME instead of having its
-        # own J:\Games\MAME (Vector) folder).  Overwriting would break launches.
-        # We only apply this guard when no explicit system_override is set — if
-        # the user configured a rom_path override we always honor it.
-        _skip_update = False
-        _planned_rom_path: Optional[str] = None
-        if not ovr.get("rom_path") and emu_ini.exists() and not output_base:
-            _existing_values = _read_first_ini_values(emu_ini, ("rom_path", "default_emulator"))
-            _current = _existing_values.get("rom_path")
-            if _current and Path(_current).is_dir() and not Path(_natural_rom_path).exists():
-                _skip_update = True
-            if not _skip_update:
-                _existing_emu = _existing_values.get("default_emulator")
-                if _existing_emu and re.search(r"\bmame\b", _existing_emu, re.IGNORECASE):
-                    if _current and not _is_absolute_path(_current):
-                        # Relative path: resolve from RL root (how RocketLauncher
-                        # resolves it on Windows).  Only preserve if it still points
-                        # at a real directory — a stale relative path (e.g. ROMs
-                        # moved from D: to J:) must be updated, not preserved.
-                        try:
-                            if (rl_base / _current).resolve().is_dir():
-                                _skip_update = True
-                        except (OSError, ValueError):
-                            pass
-                    if not _skip_update and not Path(rom_path).exists():
-                        # Computed path doesn't exist (MAME variant, or non-MAME-
-                        # named system like "4-Player Games").  Fall back to
-                        # roms_dir/MAME rather than writing a phantom path.
-                        _mame_fallback = str(Path(config.roms_dir) / "MAME")
-                        if Path(_mame_fallback).exists():
-                            rom_path = _mame_fallback
-                # Generic emulator-family fallback (e.g. existing ini has
-                # Default_Emulator=Daphne Singe → fall back to roms_dir/Daphne).
-                if not _skip_update and not Path(rom_path).exists() and _existing_emu:
-                    _folder_family = _get_emulator_family_folder(_existing_emu)
-                    if _folder_family:
-                        _folder_family_path = str(Path(config.roms_dir) / _folder_family)
-                        if Path(_folder_family_path).exists():
-                            rom_path = _folder_family_path
-            # Rebase the existing value element by element so subfolders
-            # (\roms) and extra |-separated paths (\MultiDisc) survive a
-            # ROM-drive move; leave the file alone when nothing has to move.
-            if not _skip_update and _current and config.roms_dir:
-                _planned_rom_path = _rebase_rom_path_value(_current, Path(config.roms_dir), rl_base, system_name)
-                if _planned_rom_path == _current:
-                    _skip_update = True
-        if not _skip_update:
-            if not (emu_ini.exists() and _update_rom_path_in_ini(emu_ini, _planned_rom_path or rom_path)):
-                emu_ini.write_text("\n".join([
-                    "[ROMS]",
-                    f"Default_Emulator={emulator}",
-                    f"Rom_Path={rom_path}",
-                    f"Rom_Extension={extensions}",
-                    "",
-                    f"[{emulator}]",
-                    f"Rom_Path={rom_path}",
-                    "",
-                ]), encoding="utf-8")
-        written.append(emu_ini)
-
-    if layout in ("flat", "new"):
-        flat_ini = settings_dir / f"{system_name}.ini"
-        _skip_update_flat = False
-        _planned_rom_path_flat: Optional[str] = None
-        if not ovr.get("rom_path") and flat_ini.exists() and not output_base:
-            _existing_values_flat = _read_first_ini_values(flat_ini, ("rom_path", "default_emulator"))
-            _current_flat = _existing_values_flat.get("rom_path")
-            if _current_flat and Path(_current_flat).is_dir() and not Path(_natural_rom_path).exists():
-                _skip_update_flat = True
-            if not _skip_update_flat:
-                _existing_emu_flat = _existing_values_flat.get("default_emulator")
-                if _existing_emu_flat and re.search(r"\bmame\b", _existing_emu_flat, re.IGNORECASE):
-                    if _current_flat and not _is_absolute_path(_current_flat):
-                        try:
-                            if (rl_base / _current_flat).resolve().is_dir():
-                                _skip_update_flat = True
-                        except (OSError, ValueError):
-                            pass
-                    if not _skip_update_flat and not Path(rom_path).exists():
-                        _mame_fallback_flat = str(Path(config.roms_dir) / "MAME")
-                        if Path(_mame_fallback_flat).exists():
-                            rom_path = _mame_fallback_flat
-                # Generic emulator-family fallback for flat-layout INIs.
-                if not _skip_update_flat and not Path(rom_path).exists() and _existing_emu_flat:
-                    _flat_family = _get_emulator_family_folder(_existing_emu_flat)
-                    if _flat_family:
-                        _flat_family_path = str(Path(config.roms_dir) / _flat_family)
-                        if Path(_flat_family_path).exists():
-                            rom_path = _flat_family_path
-            # Same per-element rebase as the folder layout above.
-            if not _skip_update_flat and _current_flat and config.roms_dir:
-                _planned_rom_path_flat = _rebase_rom_path_value(_current_flat, Path(config.roms_dir), rl_base, system_name)
-                if _planned_rom_path_flat == _current_flat:
-                    _skip_update_flat = True
-        if not _skip_update_flat:
-            if not (flat_ini.exists() and _update_rom_path_in_ini(flat_ini, _planned_rom_path_flat or rom_path)):
-                flat_ini.write_text("\n".join([
-                    "[Settings]",
-                    f"Default_Emulator={emulator}",
-                    f"Rom_Path={rom_path}",
-                    f"Rom_Extension={extensions}",
-                    "",
-                    f"[{emulator}]",
-                    f"Rom_Path={rom_path}",
-                    "",
-                ]), encoding="utf-8")
-        written.append(flat_ini)
-
-    return written
+    pclauncher_dir = live / "Modules" / "PCLauncher" / system_name
+    plans = []
+    for name, main in ((Path(system_name) / "Emulators.ini", "ROMS"), (Path(f"{system_name}.ini"), "Settings")):
+        path = out / "Settings" / name
+        source = next((p for p in (path, live / "Settings" / name) if p.exists()), None)
+        old_text = text = read_editable_text(source) if source is not None else ""
+        settings = _read_rl_ini(source) if source is not None else {}
+        for section in (main, "PCLauncher"):
+            have = settings.get(section.lower(), {})
+            values: dict[str, Optional[str]] = {}
+            if section == main and have.get("default_emulator", "").lower() != "pclauncher":
+                values["Default_Emulator"] = "PCLauncher"
+            if not any(_resolve_rom_path(e.strip(), live) == pclauncher_dir
+                       for e in have.get("rom_path", "").split("|")):
+                values["Rom_Path"] = str(pclauncher_dir)
+            if "ini" not in [e.strip().lstrip(".").lower() for e in have.get("rom_extension", "").split("|")]:
+                values["Rom_Extension"] = "ini"
+            text, _changes = set_pclauncher_keys(text, section, values)
+        current = settings.get(main.lower(), {}).get("rom_path") or None
+        plans.append(RlIniPlan(path, source, "PCLauncher", current, str(pclauncher_dir), old_text, text))
+    return plans
 
 
 def generate_synthetic_system_ini(
     system_name: str,
     rocketlauncher_dir: Path,
     rom_path_root: Optional[Path] = None,
+    backup: Optional[Callable[[Path], object]] = None,
 ) -> Path:
     """Write RocketLauncher system settings for a synthetic PCLauncher wheel.
 
@@ -846,48 +864,13 @@ def generate_synthetic_system_ini(
     *rocketlauncher_dir*).  Files written to a staging folder pass the live
     RocketLauncher folder, so once copied in they don't send RocketLauncher
     to the staging folder for the games.
+
+    An existing file keeps everything but those keys, and *backup* is called
+    with it just before it changes.
     """
-    settings_dir = rocketlauncher_dir / "Settings"
-    settings_dir.mkdir(parents=True, exist_ok=True)
-    pclauncher_dir = (rom_path_root or rocketlauncher_dir) / "Modules" / "PCLauncher" / system_name
-
-    # ── 1. Flat layout: Settings/<system>.ini ────────────────────────────────
-    ini_path = settings_dir / f"{system_name}.ini"
-    flat_lines = [
-        "[Settings]",
-        "Default_Emulator=PCLauncher",
-        f"Rom_Path={pclauncher_dir}",
-        "Rom_Extension=ini",
-        "",
-        "[PCLauncher]",
-        f"Rom_Path={pclauncher_dir}",
-        "Rom_Extension=ini",
-        "",
-    ]
-    ini_path.write_text("\n".join(flat_lines), encoding="utf-8")
-
-    # ── 2. Folder layout: Settings/<system>/Emulators.ini ────────────────────
-    # [ROMS] carries Default_Emulator and Rom_Path.
-    # [PCLauncher] carries Rom_Extension=ini explicitly so RL reads it from
-    # the system file rather than falling back to Global Emulators.ini whose
-    # [PCLauncher] section may omit Rom_Extension or set it to a non-ini value.
-    system_folder = settings_dir / system_name
-    system_folder.mkdir(parents=True, exist_ok=True)
-    emulators_ini = system_folder / "Emulators.ini"
-    emulator_lines = [
-        "[ROMS]",
-        "Default_Emulator=PCLauncher",
-        f"Rom_Path={pclauncher_dir}",
-        "Rom_Extension=ini",
-        "",
-        "[PCLauncher]",
-        f"Rom_Path={pclauncher_dir}",
-        "Rom_Extension=ini",
-        "",
-    ]
-    emulators_ini.write_text("\n".join(emulator_lines), encoding="utf-8")
-
-    return ini_path
+    for plan in _plan_synthetic_inis(system_name, rocketlauncher_dir, rom_path_root or rocketlauncher_dir):
+        _write_rl_ini(plan, backup)
+    return rocketlauncher_dir / "Settings" / f"{system_name}.ini"
 
 
 def turn_off_wheel_statistics(system_name: str, rocketlauncher_dir: Path) -> Optional[Path]:
@@ -1751,20 +1734,19 @@ def _read_main_menu_entries(path: Path) -> list[tuple[str, dict]]:
     them back.  A legacy ``<enabled>No</enabled>`` child from older
     SpinDoctor builds comes back as ``enabled="False"``, the form HyperSpin
     reads on the Main Menu.
+
+    Raises :class:`~spindoctor.database.DatabaseParseError` for a file that
+    can't be parsed (a ``&`` typed into it by hand is enough): taken as an
+    empty menu, its next writer would replace every wheel on it.
     """
+    from .database import DatabaseParseError
+
     if not path.exists():
         return []
     try:
         tree = ET.parse(path)
     except ET.ParseError as exc:
-        import sys
-        print(
-            f"WARNING: Main Menu.xml at {path} could not be parsed ({exc}) — "
-            "existing system entries will not be preserved. "
-            "Run: spindoctor doctor  to check your HyperSpin files.",
-            file=sys.stderr,
-        )
-        return []
+        raise DatabaseParseError(f"Failed to parse {path}: {exc}") from exc
     entries: list[tuple[str, dict]] = []
     for g in tree.getroot().findall("game"):
         name = (g.get("name") or "").strip()
@@ -2131,9 +2113,9 @@ def rewrite_pclauncher_application(ini_path: Path, section: str, new_exe: Path) 
     for line in lines:
         stripped = line.rstrip("\r\n")
         eol = line[len(stripped):]
-        header = stripped.lstrip("\ufeff")
-        if header.startswith("[") and header.endswith("]"):
-            in_section = header[1:-1].lower() == section.lower()
+        name = _ini_section_name(line)
+        if name is not None:
+            in_section = name.lower() == section.lower()
             if in_section:
                 section_found = True
         if in_section and re.match(r"(?i)^Application\s*=", stripped):
@@ -2368,9 +2350,9 @@ def repath_pclauncher_system_ini(
     current_section = ""
     for line in lines:
         stripped = line.rstrip("\r\n")
-        header = stripped.lstrip("\ufeff")
-        if header.startswith("[") and header.endswith("]"):
-            current_section = header[1:-1]
+        name = _ini_section_name(line)
+        if name is not None:
+            current_section = name
             continue
         if current_section and re.match(r"(?i)^Application\s*=", stripped):
             old_path = stripped.split("=", 1)[1]
@@ -2402,9 +2384,9 @@ def repath_pclauncher_system_ini(
     for line in lines:
         stripped = line.rstrip("\r\n")
         eol = line[len(stripped):]
-        header = stripped.lstrip("\ufeff")
-        if header.startswith("[") and header.endswith("]"):
-            current_section = header[1:-1]
+        name = _ini_section_name(line)
+        if name is not None:
+            current_section = name
         if current_section in section_changes and re.match(
             r"(?i)^Application\s*=", stripped
         ):
@@ -2930,16 +2912,20 @@ def write_toolkit_module_ini(
     ``FadeTitle`` or ``AppWaitExe`` is needed; PCLauncher will track the
     ``cmd.exe`` PID of the running batch.
 
-    Only the sections for *tool_entries* (and the old names they replace) are
-    replaced; they go at the end.  Everything else, including helpers an
+    Only the sections for *tool_entries* (and the old names they replace, if
+    those are SpinDoctor's) are replaced; they go at the end.  Everything else, including helpers an
     earlier run installed and this one didn't pick, stays byte for byte,
     in the file's own encoding and newlines.
     """
+    from .toolkit_status import not_own
+
     module_ini = rocketlauncher_dir / "Modules" / "PCLauncher" / f"{system_name}.ini"
     base = read_editable_text(module_ini) if module_ini.exists() else ""
     newline = "\n" if base and "\r\n" not in base else "\r\n"
     names = [name for name, _bat in tool_entries]
-    replaced = names + _toolkit_replaced_by(names)
+    old_names = _toolkit_replaced_by(names)
+    others = not_own(old_names, {bat.parent for _name, bat in tool_entries}, module_ini)
+    replaced = names + [name for name in old_names if name not in others]
     base, _found = strip_toolkit_sections(base, replaced)
     if base and not base.endswith("\n"):
         base += newline

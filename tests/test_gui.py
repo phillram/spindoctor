@@ -2191,6 +2191,7 @@ def test_main_menu_hide_and_save_writes_enabled_attribute(monkeypatch, tmp_path)
 
         monkeypatch.setattr(app, "_run_background", inline)
 
+        app._global_apply_var.set(True)
         app._mm_save_order()
         assert captured == ["started"]
 
@@ -2269,6 +2270,7 @@ def test_main_menu_save_migrates_legacy_enabled_child(monkeypatch, tmp_path):
         )
         assert app._mm_data[sony_idx]["enabled"] == "No"
 
+        app._global_apply_var.set(True)
         app._mm_save_order()
 
         re_root = ET.parse(xml_path).getroot()
@@ -5937,6 +5939,7 @@ def test_main_menu_save_never_overlaps_another_write(monkeypatch, tmp_path):
 
         monkeypatch.setattr(app, "_run_background", hold)
 
+        app._global_apply_var.set(True)
         # Another command is running: nothing starts.
         app._proc = Mock()
         app._mm_save_order()
@@ -6007,6 +6010,7 @@ def test_main_menu_save_delivers_worker_result_on_tk_thread(monkeypatch, tmp_pat
                 raise ValueError("invalid menu")
             monkeypatch.setattr(mainmenu, "save_main_menu", fail)
         completions = _capture_background_on_real_thread(monkeypatch, app)
+        app._global_apply_var.set(True)
         app._mm_save_order()
         assert app._mm_save_running
         assert len(completions) == 1

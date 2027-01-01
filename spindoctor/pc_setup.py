@@ -15,7 +15,7 @@ from typing import Callable, Iterable
 from .rl_rom_paths import _resolve_rom_path, _RomLookup
 from .rocketlauncher import _read_rl_ini, _win_safe_stem
 
-STARTS = "starts"            # its program is there, or it is a Steam game or a web address
+STARTS = "starts"            # its program is there, or it is a Steam or Origin game or a web address
 UNKNOWN = "unknown"          # its program is on a drive that isn't connected
 GONE = "gone"                # its program isn't there any more
 NOT_SET_UP = "not set up"    # PCLauncher has no program for it
@@ -40,7 +40,8 @@ class PcSetup:
         return value.strip().strip('"').strip()
 
     def _state(self, get: Callable[[str], str]) -> str:
-        if get("SteamID"):
+        # RLUI writes OriginGame=false for a game that isn't one.
+        if get("SteamID") or get("OriginGame").lower() not in ("", "false"):
             return STARTS
         program = get("DiscImage") or get("Application")
         if not program:

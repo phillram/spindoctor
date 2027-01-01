@@ -801,3 +801,162 @@ def test_new_pclauncher_system_gets_placeholder_layout(tmp_path):
     placeholders = rl / "Modules" / "PCLauncher" / "PC Games"
     for ini in (rl / "Settings" / "PC Games" / "Emulators.ini", rl / "Settings" / "PC Games.ini"):
         assert set(_rom_paths(ini)) == {str(placeholders)}
+
+
+# ── Working settings are edited in place, or not at all ───────────────────────
+
+
+_LAYOUTS = pytest.mark.parametrize("name, section", [
+    ("Sega Saturn/Emulators.ini", "ROMS"), ("Sega Saturn.ini", "Settings")], ids=["folder", "flat"])
+
+
+def _saturn(rl: Path, name: str, text: str) -> Path:
+    ini = rl / "Settings" / name
+    ini.parent.mkdir(parents=True, exist_ok=True)
+    ini.write_bytes(text.replace("\n", "\r\n").encode("utf-8"))
+    return ini
+
+
+@_LAYOUTS
+def test_spaces_around_the_equals_sign_are_read_and_kept(tmp_path, name, section):
+    """RocketLauncher reads ``Rom_Path = x``; taken for a file with no
+    Rom_Path, it was replaced with a template for a guessed emulator."""
+    cfg, rl = _make_config(tmp_path)
+    (Path(cfg.roms_dir) / "Sega Saturn").mkdir()
+    text = (f"; set up by hand\n[{section}]\nDefault_Emulator = SSF\nRom_Path = {{}}\n\n"
+            "[SSF]\nEmu_Path = C:\\SSF\\SSF.exe\nRom_Extension = cue\n")
+    ini = _saturn(rl, name, text.format("J:\\Games\\Sega Saturn"))
+
+    generate_rl_system_ini("Sega Saturn", cfg)
+
+    moved = text.format(Path(cfg.roms_dir) / "Sega Saturn").replace("\n", "\r\n").encode("utf-8")
+    assert ini.read_bytes() == moved
+    generate_rl_system_ini("Sega Saturn", cfg)
+    assert ini.read_bytes() == moved
+
+
+@_LAYOUTS
+@pytest.mark.parametrize("has_folder", [True, False])
+def test_settings_without_a_rom_path_gain_one_line_at_most(tmp_path, name, section, has_folder):
+    cfg, rl = _make_config(tmp_path)
+    folder = Path(cfg.roms_dir) / "Sega Saturn"
+    text = f"[{section}]\nDefault_Emulator=SSF\n{{}}\n[SSF]\nEmu_Path=C:\\SSF\\SSF.exe\n"
+    ini = _saturn(rl, name, text.format(""))
+    if has_folder:
+        folder.mkdir()
+
+    assert generate_rl_system_ini("Sega Saturn", cfg) == [ini]
+
+    added = f"Rom_Path={folder}\n" if has_folder else ""
+    assert ini.read_bytes() == text.format(added).replace("\n", "\r\n").encode("utf-8")
+
+
+def test_another_emulators_rom_path_is_not_overwritten(tmp_path):
+    cfg, rl = _make_config(tmp_path)
+    saturn = Path(cfg.roms_dir) / "Sega Saturn"
+    saturn.mkdir()
+    ini = _saturn(rl, "Sega Saturn/Emulators.ini",
+                  "[ROMS]\nDefault_Emulator=SSF\nRom_Path=J:\\Games\\Sega Saturn\n"
+                  "[SSF]\nRom_Path=J:\\Games\\Sega Saturn\n[Kronos]\nRom_Path=K:\\Hacks\n")
+
+    generate_rl_system_ini("Sega Saturn", cfg)
+
+    assert _rom_paths(ini) == [str(saturn), str(saturn), "K:\\Hacks"]
+
+
+def test_a_new_wheel_finds_its_emulator_in_the_global_settings(tmp_path):
+    """An emulator section without Emu_Path in the wheel's own file ends
+    RocketLauncher's search there: "Could not find an Emu_path"."""
+    from spindoctor.rl_rom_paths import _RomLookup
+
+    cfg, rl = _make_config(tmp_path)
+    (rl / "Settings" / "Global Emulators.ini").write_text(
+        "[MAME]\nEmu_Path=C:\\MAME\\mame.exe\nRom_Extension=zip\n", encoding="utf-8")
+
+    folder_ini, flat_ini = generate_rl_system_ini("MAME", cfg)
+
+    source = _RomLookup(rl).source("MAME")
+    assert (source.emu_path, source.exts) == ("C:\\MAME\\mame.exe", ["zip"])
+    folder_ini.unlink()   # the flat file is the one an older RocketLauncher reads
+    assert _RomLookup(rl).source("MAME").emu_path == "C:\\MAME\\mame.exe"
+    assert flat_ini.exists()
+
+
+@pytest.fixture
+def cabinet(tmp_path):
+    """Live settings for four wheels; the ROMs moved from J: to roms_dir."""
+    cfg, rl = _make_config(tmp_path)
+    cfg.hyperspin_dir = str(tmp_path / "hs")
+    save_config(cfg)
+    for system in ("Sega Saturn", "Sega Dreamcast", "Toolkit", "PC Games"):
+        (tmp_path / "hs" / "Databases" / system).mkdir(parents=True)
+        (Path(cfg.roms_dir) / system).mkdir()
+    placeholders = rl / "Modules" / "PCLauncher" / "PC Games"
+    placeholders.mkdir(parents=True)
+    (placeholders / "Half-Life.ini").write_text("[Half-Life]\n", encoding="utf-8")
+    inis = {
+        "Sega Saturn": "[ROMS]\nDefault_Emulator=SSF\nRom_Path=J:\\Games\\Sega Saturn\n[SSF]\nEmu_Path=C:\\SSF.exe\n",
+        "Sega Dreamcast": f"[ROMS]\nDefault_Emulator=Demul\nRom_Path={Path(cfg.roms_dir) / 'Sega Dreamcast'}\n",
+        "Toolkit": "[ROMS]\nDefault_Emulator = PCLauncher\nRom_Path = J:\\Utilities\n",
+        "PC Games": "[ROMS]\nDefault_Emulator=PCLauncher\nRom_Path=J:\\Games\\PC Games\n"
+                    "[PCLauncher]\nRom_Extension=exe\nPause_Save_State_Keys={F5}\n",
+    }
+    paths = {system: _saturn(rl, f"{system}/Emulators.ini", text) for system, text in inis.items()}
+    paths["PC Games flat"] = _saturn(rl, "PC Games.ini", "[Settings]\nDefault_Emulator=PCLauncher\nRom_Path=old\n")
+    return cfg, rl, paths
+
+
+def _generate(*args):
+    from click.testing import CliRunner
+
+    from spindoctor.cli import cli
+
+    result = CliRunner().invoke(cli, ["generate-config", "--no-main-menu", "--no-global-emulators", *args],
+                                catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    return result.output
+
+
+def test_staged_settings_are_the_live_ones_with_only_rom_path_changed(tmp_path, cabinet):
+    """--output-dir wrote a template for the guessed emulator, which replaced
+    the wheel's working settings once copied in."""
+    cfg, rl, live = cabinet
+    before = {path: path.read_bytes() for path in live.values()}
+    out = tmp_path / "staged"
+
+    _generate("--all", "--output-dir", str(out), "--apply")
+
+    staged = out / "Settings"
+    assert (staged / "Sega Saturn" / "Emulators.ini").read_bytes() == before[live["Sega Saturn"]].replace(
+        b"J:\\Games\\Sega Saturn", str(Path(cfg.roms_dir) / "Sega Saturn").encode())
+    # Nothing to change: nothing to copy in.
+    assert not (staged / "Sega Dreamcast").exists() and not (staged / "Toolkit").exists()
+    # The staged PC wheel points at the live INIs, which the staging folder has no copy of.
+    assert str(rl / "Modules" / "PCLauncher" / "PC Games") in (
+        staged / "PC Games" / "Emulators.ini").read_text(encoding="utf-8")
+    assert {path: path.read_bytes() for path in live.values()} == before
+
+
+def test_every_changed_settings_file_is_backed_up_and_keeps_its_other_keys(cabinet):
+    _cfg, rl, live = cabinet
+    before = {name: path.read_bytes() for name, path in live.items()}
+
+    _generate("--all", "--apply")
+
+    after = {name: path.read_bytes() for name, path in live.items()}
+    changed = {name for name in live if after[name] != before[name]}
+    assert changed == {"Sega Saturn", "PC Games", "PC Games flat"}
+    backups = sorted(path.read_bytes() for path in (rl / "Settings").rglob("*.bak"))
+    assert backups == sorted(before[name] for name in changed)
+    assert b"[PCLauncher]\r\nRom_Extension=ini\r\nPause_Save_State_Keys={F5}\r\n" in after["PC Games"]
+    _generate("--all", "--apply")
+    assert len(list((rl / "Settings").rglob("*.bak"))) == len(changed)
+
+
+def test_a_pc_wheel_set_up_for_another_emulator_keeps_it(cabinet):
+    _cfg, _rl, live = cabinet
+    text = b"[ROMS]\r\nDefault_Emulator=TeknoParrot\r\nRom_Path=C:\\\r\n"
+    live["PC Games"].write_bytes(text)
+    _generate("--system", "PC Games", "--apply")
+    assert b"Default_Emulator=TeknoParrot" in live["PC Games"].read_bytes()
+    assert b"Rom_Extension" not in live["PC Games"].read_bytes()

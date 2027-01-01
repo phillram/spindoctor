@@ -8,12 +8,58 @@ the ``.bat`` files still find SpinDoctor; this only says where they are.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path, PureWindowsPath
-from typing import Optional
+from typing import Iterable, Optional
 
 from . import toolkit_helpers as th
 
 NOT_INSTALLED = "not installed"
+
+#: What every helper install-tools has written runs, however it finds
+#: SpinDoctor: a name from PATH (1.x, and any source install), the tool's own
+#: EXE (2.x), or "<exe>" or %SPINDOCTOR_EXE% with --run-tool <name> (3.x, 4.x).
+_OWN_COMMAND = re.compile(
+    r'\bspindoctor(?:-(?:fav|recent|stats))?(?:\.exe)?"?\s+(?:rebuild|build-wheel|toolkit)\b', re.IGNORECASE)
+
+
+def is_own_file(path: Path) -> bool:
+    """True when *path*, named like a helper's ``.bat`` or the ``.ini`` beside
+    it, is one install-tools wrote, in any version: the ``.bat`` runs a
+    SpinDoctor command, and the ``.ini`` starts such a ``.bat`` (or one that is
+    gone).  A file that can't be read isn't."""
+    from ._text import read_windows_text
+
+    try:
+        text = read_windows_text(path)
+    except OSError:
+        return False
+    if path.suffix.lower() == ".ini":
+        bat = path.with_suffix(".bat")
+        return bat.name.lower() in text.lower() and (not bat.is_file() or is_own_file(bat))
+    lines = (line.strip().lstrip("@").lstrip() for line in text.splitlines())
+    return any(_OWN_COMMAND.search(line) for line in lines if not re.match(r"(?i)rem\b|::", line))
+
+
+def not_own(names: Iterable[str], folders: Iterable[Path],
+            module_ini: Optional[Path] = None) -> "dict[str, Path]":
+    """``{helper name: file}`` for the *names* somebody else uses: one of
+    *folders* has a ``.bat`` or ``.ini`` of that name SpinDoctor didn't write,
+    or the name's section in the wheel's *module_ini* starts another program."""
+    from .rocketlauncher import _read_rl_ini
+
+    sections = _read_rl_ini(module_ini) if module_ini is not None else {}
+    folders = list(folders)
+    out: "dict[str, Path]" = {}
+    for name in names:
+        files = (folder / f"{name}{suffix}" for folder in folders for suffix in (".bat", ".ini"))
+        other = next((p for p in files if p.is_file() and not is_own_file(p)), None)
+        program = sections.get(name.lower(), {}).get("application", "").strip().strip('"')
+        if other is None and program and PureWindowsPath(program).name.lower() != f"{name}.bat".lower():
+            other = module_ini
+        if other is not None:
+            out[name] = other
+    return out
 
 
 def wheel_folder(wheel: str, rl_dir: Path) -> Path:

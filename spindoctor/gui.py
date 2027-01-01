@@ -7897,6 +7897,21 @@ class _SpinDoctorGUI:
         if not self._mm_data:
             self._flash_validation("No systems loaded.")
             return
+        if not self._global_apply_var.get():
+            self._set_status(
+                f"[DRY RUN] Would save the Main Menu order ({len(self._mm_data)} systems). "
+                "Turn on Apply changes and click Save order to commit."
+            )
+            self._append_output(
+                f"[DRY RUN] mainmenu save-order: {xml_path}\n"
+                f"  New order ({len(self._mm_data)} systems):\n"
+                + "".join(
+                    f"  {i:>4}  {row['system']}{' (hidden)' if row['enabled'].strip().lower() == 'no' else ''}\n"
+                    for i, row in enumerate(self._mm_data, start=1)
+                )
+                + "  Nothing written: Apply changes is off.\n"
+            )
+            return
         # Two writers would each read, change and rewrite Main Menu.xml, and
         # the last one to finish would silently undo the other's changes.
         if getattr(self, "_mm_save_running", False):
@@ -7918,8 +7933,7 @@ class _SpinDoctorGUI:
         ):
             return
         # Snapshot the table data BEFORE leaving the main thread — Tk
-        # vars can't be touched from a worker. Order matters: the new
-        # ``entries`` list mirrors this list.
+        # vars can't be touched from a worker.
         data_snapshot = [dict(entry) for entry in self._mm_data]
         self._set_status(f"Saving {xml_path.name}")
 
@@ -7935,19 +7949,20 @@ class _SpinDoctorGUI:
         def _worker():
             from . import mainmenu as _mm_mod
             cfg = load_config()
-            # Load fresh so the saved order preserves each entry's metadata.
+            # Load fresh: each entry keeps its metadata, and a system added
+            # since the table was loaded stays on the menu, at the end.
             menu = _mm_mod.load_main_menu(cfg)
-            by_name = {e.system: e for e in menu.entries}
-            new_entries = []
-            for row in data_snapshot:
-                name = row["system"]
-                entry = by_name.get(name)
-                if entry is None:
-                    continue
-                entry.enabled = (row.get("enabled") or "Yes").strip() or "Yes"
-                new_entries.append(entry)
-            menu.entries = new_entries
-            return _mm_mod.save_main_menu(menu, cfg)
+            enabled = {row["system"]: (row.get("enabled") or "Yes").strip() or "Yes" for row in data_snapshot}
+            for entry in menu.entries:
+                entry.enabled = enabled.get(entry.system, entry.enabled)
+            listed = {entry.system.strip().lower() for entry in menu.entries}
+            order: dict[str, str] = {}
+            for name in enabled:
+                if name.strip().lower() in listed:
+                    order.setdefault(name.strip().lower(), name)
+            late = _mm_mod.set_order(menu, list(order.values()), rest_at_end=True)
+            saved_to = _mm_mod.save_main_menu(menu, cfg)
+            return saved_to, late, [{"system": e.system, "enabled": e.enabled or "Yes"} for e in menu.entries]
 
         def failed(exc):
             if isinstance(exc, OSError):
@@ -7961,18 +7976,27 @@ class _SpinDoctorGUI:
         try:
             self._run_background(
                 _worker,
-                lambda saved: self._mm_save_succeeded(record, saved, data_snapshot),
+                lambda result: self._mm_save_succeeded(record, data_snapshot, *result),
                 failed,
             )
         except Exception:
             self._mm_save_running = False
             raise
 
-    def _mm_save_succeeded(self, record: "_RunRecord", xml_path, saved=None) -> None:
+    def _mm_save_succeeded(self, record: "_RunRecord", saved, xml_path, late, rows) -> None:
+        """*saved* is the table as it was when the save began, *late* the systems
+        it didn't list, and *rows* the menu as written."""
         self._mm_save_running = False
         # Rows moved while the save ran are still unsaved.
-        if saved is None or saved == self._mm_data:
+        if saved == self._mm_data:
             self._mm_dirty = False
+            if rows != self._mm_data:
+                self._mm_data = rows
+                self._mm_repopulate_tree()
+        if late:
+            note = f"Kept at the end, not in the table when it was loaded: {', '.join(late)}\n"
+            record.append(note)
+            self._append_output(note)
         record.append(f"Main Menu order saved to {xml_path}\n")
         record.exit_code = 0
         self._append_output(f"Main Menu order saved to {xml_path}\n")
@@ -10883,7 +10907,7 @@ class _SpinDoctorGUI:
 
         self._help_text(
             mm_lf,
-            text="Refresh to load Main Menu.xml. Reorder with buttons, Alt+Up/Down or a position number. Toggle visible hides or shows a system. Save order writes the changes.",
+            text="Refresh to load Main Menu.xml. Reorder with buttons, Alt+Up/Down or a position number. Toggle visible hides or shows a system. Save order writes the changes when Apply changes is on.",
         ).grid(row=0, column=0, columnspan=2, sticky="ew", padx=6, pady=(6, 8))
 
         # Treeview
