@@ -9242,7 +9242,7 @@ def _intro_clip_length_checks(config: Config) -> "list[Check]":
                     f"MOV are): {shown}{more}. While one of them plays, the swap waits as long as for "
                     f"the longest clip it can read, and at least "
                     f"{_mmss(SWAP_RETRY_ATTEMPTS * SWAP_RETRY_DELAY_SECONDS)}"),
-            fix=("convert them to MP4, or give the logon task a head start: "
+            fix=("convert them to MP4, or have the logon swap wait longer after the intro ends: "
                  "spindoctor introvideo install-autorun --delay-minutes <N> --apply"),
         ))
     return out

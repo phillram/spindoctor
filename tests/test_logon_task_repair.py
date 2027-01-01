@@ -104,7 +104,7 @@ def test_refresh_bat_checks_for_its_exe_before_any_start(tmp_path, monkeypatch):
     lines = _lines(_app()._write_refresh_bat())
     assert lines[1] == f'if not exist "{exe}" exit /b 2'
     starts = [i for i, line in enumerate(lines) if line.startswith("start ")]
-    assert len(starts) == 3 and min(starts) > 1
+    assert len(starts) == 4 and min(starts) > 1         # the wait, then the three wheels
 
 
 def test_swap_bat_checks_for_its_exe_before_start(tmp_path, monkeypatch):
@@ -113,7 +113,8 @@ def test_swap_bat_checks_for_its_exe_before_start(tmp_path, monkeypatch):
     _frozen(monkeypatch, exe)
     lines = _lines(introvideo._write_swap_bat())
     assert lines[1] == f'if not exist "{exe}" exit /b 2'
-    assert lines[2].startswith("start ") and "introvideo swap --apply" in lines[2]
+    starts = [line for line in lines if line.startswith("start ")]
+    assert len(starts) == 2 and "powershell" in starts[0] and "introvideo swap --apply" in starts[1]
 
 
 def test_source_install_bats_have_no_guard(tmp_path, monkeypatch):
@@ -159,7 +160,7 @@ def test_refresh_task_is_pointed_at_this_exe_when_its_exe_is_gone(tmp_path, monk
     text = bat.read_text(encoding="utf-8")
     assert str(old) not in text
     assert text.count(f'"{new}" --run-tool spindoctor-') == 3
-    assert "if not exist" in text
+    assert "if not exist" in text and "set SPINDOCTOR_WAIT=2" in text
     vbs = (folder / REFRESH_BAT).with_suffix(".vbs").read_text(encoding="utf-8")
     assert str(bat) in vbs
     assert names == [autostart_mod.DEFAULT_LOGON_TASK]
@@ -179,6 +180,20 @@ def test_swap_task_is_pointed_at_this_exe_when_its_exe_is_gone(tmp_path, monkeyp
     assert bat.with_suffix(".vbs").is_file()
     assert names == [introvideo.AUTORUN_TASK_NAME]
     assert introvideo.autorun_status().stale is False
+
+
+def test_pointing_a_task_at_this_exe_keeps_its_wait(tmp_path, monkeypatch):
+    folder = _home(tmp_path, monkeypatch)
+    old = tmp_path / "spindoctor" / "old.exe"
+    _frozen(monkeypatch, old)
+    introvideo._write_swap_bat(7)
+    _app()._write_refresh_bat(0)
+    _frozen(monkeypatch, tmp_path / "spindoctor" / "new.exe")
+    old.unlink()
+    _registered(monkeypatch)
+    assert introvideo.repair_autorun() is True and _app()._repair_refresh_task() is True
+    assert "set SPINDOCTOR_WAIT=7" in (folder / introvideo.SWAP_BAT_FILENAME).read_text(encoding="utf-8")
+    assert "set SPINDOCTOR_WAIT=0" in (folder / REFRESH_BAT).read_text(encoding="utf-8")
 
 
 def test_a_task_whose_exe_still_exists_is_left_alone(tmp_path, monkeypatch):

@@ -42,7 +42,8 @@ command writes `HyperSpin Watchdog.bat` and, if missing,
 `HyperSpin Watchdog settings.ini`, and adds the .bat to the `[Startup]` list
 of HyperSpin's Startup Script, after a backup. Without `--apply` it only shows
 what it would do. The watchdog then starts with
-HyperSpin and quits when HyperSpin closes, so it needs no `[Exit]` entry.
+HyperSpin, waits until `StartAfterIntroMinutes` (default 2) after the intro
+video has ended so loading it doesn't make the video stutter, and quits when HyperSpin closes, so it needs no `[Exit]` entry.
 `--self-test` shows what it sees now: the memory in use and the limit,
 HyperSpin's log, and what it would do. It restarts nothing.
 

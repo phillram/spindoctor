@@ -30,6 +30,7 @@ spindoctor doctor
 The first command writes `Idle Tour.bat` and a missing `Idle Tour settings.ini`,
 and adds it to the Startup Script's numbered `[Startup]` list after a backup.
 Without `--apply` it only shows what it would do.
+`--after-intro-minutes N` sets `StartAfterIntroMinutes`.
 Existing settings survive reinstall. Number entries contiguously: the script
 stops at the first gap, and installation refuses to reactivate hidden later
 entries accidentally. `--add-to-system` is not supported for idle tour.
@@ -45,6 +46,7 @@ Section `[IdleTour]` in the helper's settings INI, read at tour startup:
 | Key | Default | Meaning |
 |---|---|---|
 | `Enabled` | `1` | `0` disables |
+| `StartAfterIntroMinutes` | `2` | Minutes after HyperSpin's intro video ends or is skipped before the tour loads, so it never makes the video stutter; `0` = as soon as it has |
 | `GamesPerConsole` / `ConsoleMinutes` | `5` / `5` | First limit reached leaves a console; `0` disables that limit |
 | `ConsolesOnMainMenu` / `MainMenuMinutes` | `5` / `5` | First limit reached opens an eligible console |
 | `TourMaxMinutes` | `0` | Unlimited; set a limit to let Windows eventually blank the display |

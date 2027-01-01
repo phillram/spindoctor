@@ -110,7 +110,11 @@ def test_idle_tour_is_a_helper_that_starts_with_hyperspin():
     assert set(th.WHEEL_HELPERS) | set(th.STARTUP_HELPERS) == set(th.HELPERS)
     body = helper.body()
     assert 'toolkit idle-tour --settings "%~dp0Idle Tour settings.ini"\r\n' in body
-    assert "start " not in body          # shares the hidden console it was started in
+    # SpinDoctor and the wait before it share the hidden console the .bat was
+    # started in: only `start` without /B opens a window over HyperSpin.
+    starts = [line for line in body.split("\r\n") if line.startswith("start ")]
+    assert len(starts) == 1 and " /B " in starts[0] and "powershell" in starts[0]
+    assert "\r\nspindoctor toolkit idle-tour --settings" in body
     assert body.count("\n") == body.count("\r\n")
 
 

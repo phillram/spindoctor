@@ -129,6 +129,8 @@ import time
 from pathlib import Path
 from typing import Callable, NamedTuple, Optional
 
+from .startup_wait import SETTING_TEXT
+
 HYPERSPIN = "HyperSpin.exe"
 ROCKETLAUNCHER = "RocketLauncher.exe"
 MAIN_MENU = "Main Menu"
@@ -228,6 +230,7 @@ DEFAULT_SETTINGS_TEXT = (
     "; SpinDoctor's GUI (Custom Wheels tab) and spindoctor toolkit\r\n"
     "; idle-tour-settings change these values; comments and other lines stay.\r\n"
     "Enabled=1\r\n"
+    + SETTING_TEXT +
     "; When to change wheels, whichever comes first (0 switches a limit off):\r\n"
     ";   in a console:     GamesPerConsole games (the first one shown after the\r\n"
     ";                     tour opened it counts), or ConsoleMinutes;\r\n"
@@ -418,10 +421,10 @@ def setting_text(kind: str, value) -> str:
 _VALUE = re.compile(r"([^=]*=[ \t]*)(.*?)([ \t]*(?:\r\n|\n|\r)?)\Z", re.DOTALL)
 
 
-def set_settings_text(text: str, values: "dict[str, str]") -> str:
+def set_settings_text(text: str, values: "dict[str, str]", *, section: str = SECTION) -> str:
     """*text* with ``key=value`` for each of *values* set where the tour reads
     it (:func:`read_settings`): the first such key, in any case, in an
-    ``[IdleTour]`` section.  Only those lines change, and only their value:
+    ``[IdleTour]`` (or *section*) section.  Only those lines change, and only their value:
     the key's spelling, the spacing and the line end stay.  A key that isn't
     there yet goes after the first ``[IdleTour]`` section's last line, and a
     missing section at the end, in the file's own line ends.  *text* has no
@@ -436,7 +439,7 @@ def set_settings_text(text: str, values: "dict[str, str]") -> str:
     for i, line in enumerate(lines):
         s = line.strip()
         if s.startswith("[") and "]" in s:
-            ours = s[1:s.rindex("]")].strip().lower() == SECTION.lower()
+            ours = s[1:s.rindex("]")].strip().lower() == section.lower()
             in_first = ours and first_end is None
             if in_first:
                 first_end = i + 1
@@ -457,7 +460,7 @@ def set_settings_text(text: str, values: "dict[str, str]") -> str:
         if first_end is None:
             if lines and not lines[-1].endswith(("\n", "\r")):
                 lines[-1] += eol
-            lines.append(f"[{SECTION}]{eol}{added}")
+            lines.append(f"[{section}]{eol}{added}")
         else:
             if not lines[first_end - 1].endswith(("\n", "\r")):
                 lines[first_end - 1] += eol

@@ -14699,6 +14699,18 @@ class _SpinDoctorGUI:
 
         self._build_tool_checklist(startup_frame, STARTUP_HELPERS)
 
+        # Blank keeps what each one's settings file has (2 in a new one).
+        wait_row = self.ttk.Frame(startup_frame)
+        wait_row.pack(fill="x", padx=6, pady=2)
+        self.ttk.Label(wait_row, text="Minutes after the intro video ends:").pack(side="left")
+        self._startup_wait_var = self.tk.StringVar(value="")
+        self.ttk.Spinbox(
+            wait_row, from_=0, to=60, textvariable=self._startup_wait_var, width=6,
+        ).pack(side="left", padx=6)
+        self._help_text(
+            wait_row, text="Blank: keep the current setting (2 when new).",
+        ).pack(side="left", fill="x", expand=True)
+
         startup_btns = self.ttk.Frame(startup_frame)
         startup_btns.pack(fill="x", padx=6, pady=(2, 6))
         self.ttk.Button(
@@ -14728,12 +14740,12 @@ class _SpinDoctorGUI:
         if sys.platform == "win32":
             self._help_text(
                 sched_frame,
-                text="Refresh all wheels at Windows login as the current user, without a console or UAC prompt. Set a delay to let HyperSpin and RocketLauncher start first.",
+                text="Refresh all wheels at Windows login as the current user, without a console or UAC prompt. It waits for HyperSpin's intro video to end first; changes take effect when you click Enable auto-run.",
             ).pack(fill="x", padx=6, pady=(2, 4))
 
             delay_row = self.ttk.Frame(sched_frame)
             delay_row.pack(fill="x", padx=6, pady=2)
-            self.ttk.Label(delay_row, text="Delay after login (minutes):").pack(
+            self.ttk.Label(delay_row, text="Minutes after the intro video ends:").pack(
                 side="left",
             )
             self._tools_delay_var = self.tk.StringVar(value="2")
@@ -15259,10 +15271,15 @@ class _SpinDoctorGUI:
         picked = self._checked_tool_helpers("Add to HyperSpin's startup", STARTUP_HELPERS)
         if picked is None:
             return
+        wait = self._parse_autorun_delay(self._startup_wait_var)
+        if wait == -1:
+            return
         args = ["install-tools"] + self._tool_args(picked)
         outdir = self._tools_outdir_var.get().strip()
         if outdir:
             args += ["--output-dir", outdir]
+        if wait is not None:
+            args += ["--after-intro-minutes", str(wait)]
         # Without --apply nothing is written, the Startup Script included.
         if self._tools_apply():
             args.append("--apply")
@@ -15354,8 +15371,12 @@ class _SpinDoctorGUI:
             "spindoctor-fav", "spindoctor-recent", "spindoctor-stats",
         ))
 
-    def _write_refresh_bat(self) -> Path:
+    def _write_refresh_bat(self, after_intro_minutes: Optional[float] = None) -> Path:
         """Write spindoctor-refresh-wheels.bat and return its path.
+
+        It first waits until *after_intro_minutes* (default 2) after
+        HyperSpin's intro has ended (:mod:`spindoctor.startup_wait`), before
+        any SpinDoctor EXE loads.
 
         Always written to ``~/.spindoctor/`` — the same stable location
         ``config.json`` already uses — regardless of frozen/source
@@ -15382,6 +15403,7 @@ class _SpinDoctorGUI:
         ..." on the cabinet screen at every log on (three of them).
         """
         from ._runtime import missing_exe_guard
+        from .startup_wait import task_lines
 
         bat_dir = Path.home() / ".spindoctor"
         bat_dir.mkdir(parents=True, exist_ok=True)
@@ -15389,6 +15411,7 @@ class _SpinDoctorGUI:
         lines = (
             "@echo off\r\n"
             f"{missing_exe_guard()}"
+            f"{task_lines(after_intro_minutes)}"
             "set FAILED=0\r\n"
             f'start /LOW /B /WAIT "" {fav} rebuild --apply\r\n'
             "if errorlevel 1 set FAILED=1\r\n"
@@ -15399,7 +15422,7 @@ class _SpinDoctorGUI:
             "exit /b %FAILED%\r\n"
         )
         bat_path = self._refresh_bat_path()
-        bat_path.write_text(lines, encoding="utf-8")
+        bat_path.write_bytes(lines.encode("utf-8"))
         return bat_path
 
     def _write_vbs_shim(self, bat_path: Path) -> Path:
@@ -15459,11 +15482,12 @@ class _SpinDoctorGUI:
         Same rule as :func:`spindoctor.introvideo.repair_autorun`: frozen
         installs only, and only when the program the ``.bat`` runs no longer
         exists, so two installs side by side never take the task from each
-        other. Rewrites the ``.bat`` and ``.vbs`` in place; the task still
-        runs the same ``.vbs``, so Task Scheduler and its delay are left
+        other. Rewrites the ``.bat`` and ``.vbs`` in place, keeping its wait;
+        the task still runs the same ``.vbs``, so Task Scheduler is left
         alone. Returns True when it rewrote them.
         """
         from . import autostart
+        from .startup_wait import bat_minutes
 
         if not getattr(sys, "frozen", False):
             return False
@@ -15471,7 +15495,7 @@ class _SpinDoctorGUI:
             return False
         if not autostart.task_exists():
             return False
-        self._write_vbs_shim(self._write_refresh_bat())
+        self._write_vbs_shim(self._write_refresh_bat(bat_minutes(self._refresh_bat_path())))
         return True
 
     def _repair_logon_tasks(self) -> None:
@@ -15617,7 +15641,7 @@ class _SpinDoctorGUI:
         self._append_output(header)
         record.append(header)
         try:
-            bat_path = self._write_refresh_bat()
+            bat_path = self._write_refresh_bat(delay)
             vbs_path = self._write_vbs_shim(bat_path)
             bat_text = (
                 f"[Auto-refresh] wrote launcher bat → {bat_path}\n"
@@ -15627,7 +15651,6 @@ class _SpinDoctorGUI:
             record.append(bat_text)
             result = autostart.create_logon_task(
                 self._autorefresh_command(vbs_path),
-                delay_minutes=delay,
             )
         except autostart.NotSupportedError as exc:
             self._flash_validation(str(exc))
@@ -15785,12 +15808,12 @@ class _SpinDoctorGUI:
         autorun_lf.pack(fill="x", pady=(0, 8))
         self._help_text(
             autorun_lf,
-            text="Swap the intro video at Windows login. Startup order with HyperSpin is not guaranteed. Set a delay to avoid interrupting playback (0 = no delay); changes take effect when you click Enable auto-run.",
+            text="Swap the intro video after each Windows login, once HyperSpin's intro has ended (0 = as soon as it has); the new one plays the next time HyperSpin starts. Changes take effect when you click Enable auto-run.",
         ).pack(fill="x", padx=6, pady=(6, 6))
         delay_row = self.ttk.Frame(autorun_lf)
         delay_row.pack(anchor="w", padx=6, pady=(0, 6))
-        self.ttk.Label(delay_row, text="Delay after login (minutes):").pack(side="left")
-        self._introvideo_autorun_delay_var = self.tk.StringVar(value="1")
+        self.ttk.Label(delay_row, text="Minutes after the intro video ends:").pack(side="left")
+        self._introvideo_autorun_delay_var = self.tk.StringVar(value="2")
         self.ttk.Spinbox(
             delay_row, from_=0, to=60,
             textvariable=self._introvideo_autorun_delay_var, width=6,
