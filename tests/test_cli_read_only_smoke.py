@@ -376,7 +376,7 @@ def test_write_audit_csv_includes_download_log_columns(tmp_path):
     audit_result = SystemAuditResult(system_name="nes", entries=[entry])
 
     download_log = {
-        "mario": {
+        ("nes", "mario"): {
             "wheel": "downloaded",
             "background": "existing",
             "video": "no_url",

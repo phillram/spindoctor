@@ -37,8 +37,9 @@ def test_redact_error_str_removes_sspassword():
     assert password not in result
     assert devpass not in result
     assert "***" in result
-    # Non-sensitive values should survive
-    assert "testuser" in result
+    assert "testuser" not in result and "testdevuser" not in result
+    # What was asked should survive
+    assert "Animal+Crossing" in result
     assert "screenscraper.fr" in result
 
 

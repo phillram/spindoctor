@@ -105,8 +105,8 @@ def test_write_audit_csv_adds_before_columns_alongside_result_columns(tmp_path):
 
     _write_audit_csv(
         [result], path,
-        download_log={"Mario": {"wheel": "downloaded"}},
-        before_log={"Mario": {"wheel": "False"}},
+        download_log={("NES", "Mario"): {"wheel": "downloaded"}},
+        before_log={("NES", "Mario"): {"wheel": "False"}},
     )
 
     with open(path, newline="", encoding="utf-8") as f:
@@ -144,8 +144,8 @@ def test_write_audit_csv_footer_lists_games_with_missing_media(tmp_path):
     _write_audit_csv(
         [result], path,
         download_log={
-            "Mario": {"wheel": "no_url", "background": "downloaded"},
-            "Zelda": {"wheel": "existing"},
+            ("NES", "Mario"): {"wheel": "no_url", "background": "downloaded"},
+            ("NES", "Zelda"): {"wheel": "existing"},
         },
     )
 
@@ -166,7 +166,7 @@ def test_write_audit_csv_omits_footer_when_nothing_is_missing(tmp_path):
 
     _write_audit_csv(
         [result], path,
-        download_log={"Mario": {"wheel": "downloaded"}},
+        download_log={("NES", "Mario"): {"wheel": "downloaded"}},
     )
 
     raw_rows = list(csv.reader(open(path, newline="", encoding="utf-8")))

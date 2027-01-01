@@ -213,7 +213,7 @@ class _Response:
 
 
 def test_a_download_over_a_drawn_title_takes_its_entry_out(cabinet, monkeypatch):
-    monkeypatch.setattr("spindoctor.media._image_readable", lambda _p: None)  # stand-in bytes, not a picture
+    monkeypatch.setattr("spindoctor.media._wrong_reply", lambda *_: "")  # stand-in bytes, not a picture
     _drawn(cabinet, "Alpha")
     bravo = _drawn(cabinet, "Bravo")
     downloader = MediaDownloader(cabinet)

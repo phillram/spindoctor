@@ -139,12 +139,13 @@ class FileCheck:
         return not self.problem
 
 
-def check_file(path: Path, size: Optional[int] = None) -> FileCheck:
+def check_file(path: Path, size: Optional[int] = None, ext: str = "") -> FileCheck:
     """Read the start of *path* and judge it by its extension (see
     :data:`NAMED`; other extensions always count).  *size*, when the caller
-    has it, saves a ``stat``."""
+    has it, saves a ``stat``.  *ext* is the extension a file will get that
+    doesn't have it yet (a download's ``.part``)."""
     path = Path(path)
-    ext = path.suffix.lower()
+    ext = (ext or path.suffix).lower()
     named = NAMED.get(ext)
     try:
         if size is None:

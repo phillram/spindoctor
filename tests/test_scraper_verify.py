@@ -305,11 +305,12 @@ def test_redact_params_masks_secrets():
         "apikey": "abc123",
         "softname": "SpinDoctor",
     })
-    # Non-secret fields pass through unchanged.
+    # The bundled devid is everyone's; seeing it explains a 403.
     assert redacted["devid"] == "SpinDoctor"
-    assert redacted["ssid"] == "testuser"
     assert redacted["softname"] == "SpinDoctor"
-    # Every secret-bearing field is masked.
+    assert scraper._redact_params({"devid": "issued-id"})["devid"] == "***"
+    # Every account field is masked.
+    assert redacted["ssid"] == "***"
     assert redacted["devpassword"] == "***"
     assert redacted["sspassword"] == "***"
     assert redacted["apikey"] == "***"

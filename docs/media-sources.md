@@ -13,7 +13,26 @@ them with `--source` (or `default_metadata_source`).
 | Steam store | `fetch-steam-media` | Nothing | Videos, screenshots, backgrounds, header art and clear logos (wheel; the header banner when a game has no logo Steam names, or its logo shows nothing) for PC games, one game at a time |
 
 `auto` (the default) uses ScreenScraper and TheGamesDB as configured; `both`
-asks ScreenScraper and fills its gaps from TheGamesDB.
+asks ScreenScraper and fills its gaps from TheGamesDB. When one of them fails, the
+run says so and uses the other's answer, which isn't cached: run it again once the
+failed one works to fill in the rest.
+
+Both commands decide the same way which game a ROM is:
+
+- A match you chose, or skipped, before is used again (`match_cache`).
+- A best match of at least `match_threshold` (or `--threshold`) is used.
+- Below that, a run in a terminal asks (`interactive_matching`, `--interactive`),
+  also when there is only one candidate. `--auto-best` takes the best match and
+  lists it, and `--skip-ambiguous` leaves the game out and names the closest one.
+
+`fetch-meta` looks up games with an empty field, or every game with `--all-games`.
+It sets the maker, year, genre, rating, and players to what the source has, over an
+older value too, and lists each value it replaces with the new one, so look at the
+preview before `--apply`.
+
+A download that isn't what its slot holds (an error page, `NOMEDIA`, a picture for a
+video, half a ZIP) counts as failed and replaces nothing. What a file is decides, not
+its name: an FLV named `.mp4` is kept.
 
 Every source's wheel logos come at their own size (LaunchBox's from about 150 to
 over 8,000 pixels wide), and HyperSpin shows wheel pictures at their natural size.

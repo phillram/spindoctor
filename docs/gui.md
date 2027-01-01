@@ -81,7 +81,9 @@ Reorder/remove database entries, rename/clone games, scan new PC installations
 Refresh metadata/artwork for one system, all systems or a saved subset; import
 local media, sync databases, batch-edit metadata, fill theme zips and generate
 configs. Per-game overrides pin provider
-IDs or Steam App IDs; ambiguous matches can be skipped rather than auto-picked.
+IDs or Steam App IDs; ambiguous matches can be skipped rather than auto-picked, for
+metadata and media downloads alike. **Apply selected** downloads the picked Steam
+media for the game that was scanned, or previews it with **Apply changes** off.
 
 ![Metadata and Media](screenshots/05-metadata-media.png)
 

@@ -38,12 +38,11 @@ class _FakeResp:
 
 
 @pytest.fixture(autouse=True)
-def _placeholder_bytes_pass_the_picture_check(monkeypatch):
+def _placeholder_bytes_pass_the_content_check(monkeypatch):
     """These tests stream placeholder bytes (``b"\\x89PNG fake-content"``), not
-    pictures, to test resuming and renaming; the check that fails a download
-    Pillow can't read (tests/test_fetch_media_damaged_png.py) answers as if
-    Pillow weren't installed."""
-    monkeypatch.setattr("spindoctor.media._image_readable", lambda _path: None)
+    media, to test resuming and renaming; the check that fails a download
+    that isn't the media (tests/test_zero_byte_download.py) is off."""
+    monkeypatch.setattr("spindoctor.media._wrong_reply", lambda *_: "")
 
 
 def _make_downloader(tmp_path: Path) -> MediaDownloader:
