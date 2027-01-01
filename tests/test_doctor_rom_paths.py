@@ -800,8 +800,8 @@ def test_wheel_games_are_read_again_after_an_edit_on_a_coarse_clock(tmp_path, mo
 
     monkeypatch.setattr(rl_rom_paths, "_WHEEL_GAMES", {})
     loads = []
-    real_load = rl_rom_paths.load_database
-    monkeypatch.setattr(rl_rom_paths, "load_database", lambda *a: loads.append(a) or real_load(*a))
+    real_load = rl_rom_paths.read_games
+    monkeypatch.setattr(rl_rom_paths, "read_games", lambda *a: loads.append(a) or real_load(*a))
     db = _write(tmp_path / "Databases" / "NES" / "NES.xml",
                 '<menu><game name="Alpha"/><game name="Gamma "/></menu>')
     assert rl_rom_paths._wheel_games("NES", tmp_path / "Databases") == (["Alpha", "Gamma"], {"Gamma": "Gamma "})

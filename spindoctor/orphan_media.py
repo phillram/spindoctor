@@ -21,7 +21,7 @@ from typing import Iterable, Optional
 
 from .audit import RomPathIndex, find_system_roms, scan_roms
 from .config import Config, get_system_overrides, get_systems
-from .database import DatabaseParseError, find_database, load_database
+from .database import DatabaseParseError, find_database, read_games
 from .mainmenu import MAIN_MENU_FOLDER
 from .medialink import _read_hs_video_dir
 from ._utils import win_safe_stem
@@ -94,15 +94,14 @@ def _wheel_names(system_name: str, config: Config) -> set[str]:
     Raises :class:`DatabaseParseError` when there is no list to read."""
     xml_path = find_database(system_name, config.databases_dir)
     if xml_path is None or not xml_path.is_file():
-        # load_database takes a missing file for an empty list.
+        # read_games takes a missing file for an empty list.
         raise DatabaseParseError(f"it has no database in {config.databases_dir / system_name}")
     try:
-        db = load_database(system_name, config.databases_dir)
+        listed = read_games(system_name, config.databases_dir)
     except OSError as exc:
         raise DatabaseParseError(f"Can't read {xml_path}: {exc}") from exc
-    games = db.games()
-    parents = {(game.cloneof or "").strip() for game in games.values()}
-    return {*games, *db.commented_out_names(), *(parents - {""})}
+    parents = {(game.cloneof or "").strip() for game in listed.games.values()}
+    return {*listed.games, *listed.commented_out, *(parents - {""})}
 
 
 def _missing_rom_folder(system_name: str, config: Config, rom_index: RomPathIndex) -> str:

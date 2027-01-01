@@ -9,6 +9,7 @@ from tests.helpers import freeze_time as _freeze_time
 
 from spindoctor import database
 
+import random
 import textwrap
 from dataclasses import replace
 
@@ -352,3 +353,18 @@ def test_atomic_write_handles_short_os_writes(config_home, tmp_path, monkeypatch
     path = tmp_path / "data.xml"
     database._atomic_write_bytes(path, b"complete document")
     assert path.read_bytes() == b"complete document"
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_edits_go_in_as_they_would_one_at_a_time(seed):
+    rng = random.Random(seed)
+    text = "".join(rng.choice("<game>\r\n é") for _ in range(300))
+    spots = sorted(rng.sample(range(301), 40))
+    edits = []
+    for start, end in zip(spots[::2], spots[1::2]):
+        edits += [(start, start, "[in front]")] * rng.randrange(2) + [(start, end, rng.choice(["", "new", "x" * 50]))]
+    one_at_a_time = text
+    for start, end, new in reversed(edits):
+        one_at_a_time = one_at_a_time[:start] + new + one_at_a_time[end:]
+    assert database._with_edits(text, edits) == one_at_a_time
+    assert database._with_edits(text, []) == text

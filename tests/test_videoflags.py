@@ -14,7 +14,10 @@ where it is installed.
 """
 from __future__ import annotations
 
+import builtins
+import io
 import json
+import os
 import shutil
 import struct
 import subprocess
@@ -912,7 +915,7 @@ def test_an_h264_video_isnt_read_again_for_its_picture(tmp_path, monkeypatch):
     folder = tmp_path / "Video"
     _write(folder / "Zany Golf (USA).mp4", mp4(MAIN))
     looked: list = []
-    monkeypatch.setattr(videoflags, "other_picture", lambda path: looked.append(path.name))
+    monkeypatch.setattr(videoflags, "mp4_codecs", lambda fh, end: looked.append(fh.name))
     assert videoflags.find_videos([("Apple IIGS", folder)]).read == 1
     assert not looked
 
@@ -1130,6 +1133,38 @@ def test_doctor_reads_the_videos_once_for_its_three_checks(tmp_path, monkeypatch
     assert names[first:first + 3] == ["Black videos", "Video formats", "Silent videos"]
     assert next(c for c in report.checks if c.name == "Silent videos").status == Status.WARN
     assert len(scans) == 1
+
+
+def test_doctor_opens_each_video_and_picture_once(tmp_path, monkeypatch):
+    media = _sound_cabinet(tmp_path)
+    _write(media / "Commodore 64" / "Video" / "Flash.flv", flv(MAIN))
+    _write(media / "Commodore 64" / "Video" / "Empty.mp4", b"")
+    _write(media / "Commodore 64" / "Images" / "Wheel" / "Core.png", b"\x89PNG\r\n\x1a\n" + bytes(60))
+    opened: list = []
+    real = io.open
+
+    def counted(file, *args, **kwargs):
+        if str(file).lower().endswith((".mp4", ".flv", ".png")):
+            opened.append(str(file))
+        return real(file, *args, **kwargs)
+    monkeypatch.setattr(builtins, "open", counted)
+    monkeypatch.setattr(io, "open", counted)
+    health.run_health_checks(Config(hyperspin_dir=str(media.parent)))
+    assert len([p for p in opened if p.endswith((".mp4", ".flv"))]) >= 3
+    assert sorted(opened) == sorted(set(opened))
+
+
+def test_doctor_reads_a_video_again_that_changed_after_the_first_check(tmp_path):
+    media = tmp_path / "HyperSpin" / "Media"
+    video = _write(media / "NES" / "Video" / "Alpha.mp4", mp4(MAIN))
+    config = Config(hyperspin_dir=str(media.parent))
+    videos = health._VideoScan(config)
+    assert check_black_videos(config, videos).status == Status.OK
+    assert health.check_media_file_contents(config, videos).status == Status.OK
+    before = video.stat()
+    video.write_bytes(b"NOMEDIA ".ljust(before.st_size, b"-"))      # the same size, a newer date
+    os.utime(video, ns=(before.st_atime_ns, before.st_mtime_ns + 2_000_000_000))
+    assert health.check_media_file_contents(config, videos).status == Status.WARN
 
 
 # ─── the real ffmpeg ──────────────────────────────────────────────────────────
