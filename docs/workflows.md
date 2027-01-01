@@ -200,7 +200,8 @@ RocketLauncher and LEDBlinky. A folder inside another one being moved, such as
 Emulators, RocketLauncher or LEDBlinky inside the HyperSpin folder, moves with
 it and keeps its place there. Settings that point into a moved folder, such as
 the MAME program and the startup video, follow too; the plan lists each one. Do not remove originals
-until launch checks pass.
+until launch checks pass. Undoing a copy deletes it, so `migrate --undo` refuses
+once an original is gone or the copy holds files the original doesn't.
 
 ![The Migration page, with its numbered steps](screenshots/14-migration.png)
 

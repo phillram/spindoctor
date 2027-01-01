@@ -284,3 +284,30 @@ def test_cli_self_doctor_exits_zero(tmp_path, isolated_config_dir, monkeypatch):
     result = runner.invoke(cli, ["self-doctor"])
     assert result.exit_code == 0, result.output
     assert "config_dir" in result.output
+
+
+def test_fix_leaves_other_programs_temp_files_alone(tmp_path, isolated_config_dir, monkeypatch):
+    """Only names SpinDoctor's own saves use are its to delete, and a blank
+    setting must not mean the folder the command runs in."""
+    hs, scratch, cwd = tmp_path / "hs", tmp_path / "scratch", tmp_path / "work"
+    databases = hs / "Databases" / "MAME"
+    isolated_config_dir.mkdir(exist_ok=True)
+    for folder in (databases, scratch, cwd):
+        folder.mkdir(parents=True)
+    ours, theirs = [], []
+    for folder in (databases, scratch, isolated_config_dir, cwd):
+        ours.append(folder / "spindoctor-atomic-abc123.tmp")
+        theirs.append(folder / "someone-elses.tmp")
+        _make_old_file(ours[-1], 1)
+        _make_old_file(theirs[-1], 1)
+    theirs.append(cwd / "Media" / "unfinished.part")
+    _make_old_file(theirs[-1], 30)
+    monkeypatch.chdir(cwd)
+
+    sd.run_self_checks(Config(), fix=True)
+    assert all(p.exists() for p in theirs)
+    assert [p.exists() for p in ours] == [True, True, False, True]  # only the settings folder is known
+
+    sd.run_self_checks(Config(hyperspin_dir=str(hs), atomic_tmp_dir=str(scratch)), fix=True)
+    assert all(p.exists() for p in theirs)
+    assert [p.exists() for p in ours] == [False, False, False, True]

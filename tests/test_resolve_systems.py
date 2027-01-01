@@ -156,3 +156,25 @@ def test_update_db_all_skips_synthetic_wheels(tmp_path, monkeypatch):
     combined = "\n".join(lines_without_skip)
     assert "Favorites" not in combined
     assert "Most Played" not in combined
+
+
+# ─── update-db and the Main Menu ──────────────────────────────────────────────
+
+def test_update_db_never_touches_the_main_menu(tmp_path, monkeypatch):
+    """Its entries are wheels, which have no ROM files: as a game list, every
+    one of them is an orphan."""
+    hs, _rl, cfg_file = _build_layout(tmp_path, ["MAME"])
+    monkeypatch.setattr("spindoctor.config.CONFIG_FILE", cfg_file)
+    menu = hs / "Databases" / "Main Menu" / "Main Menu.xml"
+    before = menu.read_bytes()
+    runner = CliRunner()
+
+    result = runner.invoke(cli, ["update-db", "--all", "--remove-orphans", "--apply"])
+    assert result.exit_code == 0, result.output
+    assert menu.read_bytes() == before
+    # The same run does remove a game with no ROM from a real wheel.
+    assert "game1" not in (hs / "Databases" / "MAME" / "MAME.xml").read_text(encoding="utf-8")
+
+    result = runner.invoke(cli, ["update-db", "--system", "main menu", "--remove-orphans", "--apply"])
+    assert result.exit_code == 1
+    assert menu.read_bytes() == before

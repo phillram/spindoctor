@@ -1488,7 +1488,6 @@ def run_plan(
     from . import gametest_cleanup, gametest_hyperspin
     rl_dir = Path(config.rocketlauncher_dir)
     skip_not_games(config, plan)
-    resumed = run_dir is not None
     if run_dir is None:
         run_dir = new_run_dir(_testrun.tests_dir(config))
         _save_run(run_dir, {
@@ -1512,9 +1511,9 @@ def run_plan(
     summary.planned = len(plan.to_launch)
 
     journal = Journal(run_dir / "journal.json", {"run": run_dir.name, "current": {}})
-    manifest = run_dir / "stats-backup" / "manifest.json"
-    if not (resumed and manifest.is_file()):
-        manifest = backup_stats(rl_dir, run_dir / "stats-backup")
+    # A new one when resuming too: games may have been played since the run
+    # stopped. The first stays, in case someone still wants it.
+    manifest = backup_stats(rl_dir, unique_path(run_dir / "stats-backup"))
     journal.data["stats"] = {"manifest": str(manifest), "restored": True}
     journal.save()
     pid = platform.worker_pid()

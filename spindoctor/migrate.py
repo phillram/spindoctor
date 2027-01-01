@@ -22,6 +22,7 @@ accepted on the command line for convenience.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
@@ -560,7 +561,8 @@ def undo_migration(manifest_path: Path) -> dict:
 
     For move-mode migrations: moves each dest back to src and restores the
     pre-migration config snapshot. For keep-source migrations: deletes each
-    destination tree (the source was never touched).
+    destination tree, but only while the source still holds everything in it
+    (the originals may have been deleted by hand since, or the copy used).
 
     When something can't be put back, only the paths of the folders that did go
     back are restored: the rest still points at files that are where the
@@ -580,10 +582,16 @@ def undo_migration(manifest_path: Path) -> dict:
     moves = [MigrateMove(**m) for m in undo_entries(data, "moves", completed, summary["errors"])]
 
     if keep_source:
-        # Just remove the copied destinations.
+        unfinished = set(data.get("pending", []))
         for move in reversed(moves):
+            src = Path(move.src)
             dest = Path(move.dest)
             try:
+                if dest.exists():
+                    reason = _why_keep_copy(src, dest, partial=move.dest in unfinished)
+                    if reason:
+                        summary["errors"].append(f"Kept {dest}: {reason}")
+                        continue
                 if dest.is_dir():
                     shutil.rmtree(dest)
                     summary["destinations_removed"] += 1
@@ -625,6 +633,53 @@ def undo_migration(manifest_path: Path) -> dict:
     finish_undo(manifest_path, data, "moves", completed, summary["errors"])
 
     return summary
+
+
+# Written by the file manager when a folder is only looked at.
+_FOLDER_VIEW_FILES = {"thumbs.db", "desktop.ini", ".ds_store"}
+# FAT drives keep dates to two seconds.
+_COPY_DATE_SLACK = 2.0
+
+
+def _same_as_original(original: Path, copy: Path) -> bool:
+    """Whether *copy* is still what was copied from *original*.
+
+    A copy keeps the size and date, so only files whose dates differ are read.
+    """
+    try:
+        before, after = original.stat(), copy.stat()
+        if before.st_size != after.st_size:
+            return False
+        return (abs(before.st_mtime - after.st_mtime) <= _COPY_DATE_SLACK
+                or _sha1(original) == _sha1(copy))
+    except OSError:
+        return False
+
+
+def _why_keep_copy(src: Path, dest: Path, *, partial: bool) -> Optional[str]:
+    """Why undo must not delete the copy at *dest*, or None when *src* has all of it.
+
+    A *partial* copy was cut off while it was made, so its files only need an
+    original, not the same content.
+    """
+    if not src.exists():
+        return f"the original, {src}, is gone, so this may be the only copy."
+
+    def unreadable(exc: OSError) -> None:
+        raise exc
+
+    if dest.is_dir():
+        copies = [Path(folder) / name for folder, _dirs, names in os.walk(dest, onerror=unreadable)
+                  for name in names if name.lower() not in _FOLDER_VIEW_FILES]
+        pairs = [(src / copy.relative_to(dest), copy) for copy in copies]
+    else:
+        pairs = [(src, dest)]
+    only_here = [copy for original, copy in pairs
+                 if not (original.is_file() if partial else _same_as_original(original, copy))]
+    if not only_here:
+        return None
+    return (f"{len(only_here)} file(s) in it are missing from {src} or differ there, "
+            f"such as {only_here[0]}. Delete the copy by hand if you don't need them.")
 
 
 def _restore_reverted_paths(cfg_before: dict, reverted: list[Path]) -> bool:

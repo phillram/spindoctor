@@ -1,4 +1,4 @@
-"""``curate`` goes by ``(v1.1)`` tags as well as ``(Rev 1)`` ones."""
+"""``curate`` goes by ``(v1.1)`` tags as well as ``(Rev 1)`` and ``(Rev A)`` ones."""
 from __future__ import annotations
 
 import pytest
@@ -12,6 +12,14 @@ from spindoctor.curate import curate_system
     (("FF IX (USA).nes", "FF IX (USA) (v1.1).nes"), "FF IX (USA) (v1.1).nes", "FF IX (USA).nes"),
     (("Taisen (USA) (v1.5).nes", "Taisen (USA) (v1.6).nes"), "Taisen (USA) (v1.6).nes", "Taisen (USA) (v1.5).nes"),
     (("Game (USA) (v1.2).nes", "Game (USA) (v1.10).nes"), "Game (USA) (v1.10).nes", "Game (USA) (v1.2).nes"),
+    (("Game (USA) (v1.0a).nes", "Game (USA) (v1.0b).nes"), "Game (USA) (v1.0b).nes", "Game (USA) (v1.0a).nes"),
+    (("Game (USA) (Rev A).nes", "Game (USA) (Rev B).nes"), "Game (USA) (Rev B).nes", "Game (USA) (Rev A).nes"),
+    (("Game (USA) (Rev B).nes", "Game (USA) (Rev 1).nes"), "Game (USA) (Rev 1).nes", "Game (USA) (Rev B).nes"),
+    (("Game (USA) (Rev 1.1).nes", "Game (USA) (Rev 1.2).nes"),
+     "Game (USA) (Rev 1.2).nes", "Game (USA) (Rev 1.1).nes"),
+    (("Game (USA) (Rev 9).nes", "Game (USA) (Rev 10).nes"), "Game (USA) (Rev 10).nes", "Game (USA) (Rev 9).nes"),
+    (("Game (USA) (Revision 1).nes", "Game (USA) (Revision 2).nes"),
+     "Game (USA) (Revision 2).nes", "Game (USA) (Revision 1).nes"),
     # the region still comes first
     (("Game (USA).nes", "Game (Japan) (v1.1).nes"), "Game (USA).nes", "Game (USA).nes"),
 ])

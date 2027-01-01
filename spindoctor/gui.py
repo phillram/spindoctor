@@ -7374,6 +7374,8 @@ class _SpinDoctorGUI:
             "Undo migration?",
             "Move the folders of this migration back and restore the settings "
             f"from before it?\n\nMigration: {manifest}\n\n"
+            "If it copied them instead of moving them, the copies are deleted, "
+            "except any whose originals are gone or different now.\n\n"
             "This happens right away, even with Apply changes off: undo has "
             "no preview.",
         ):

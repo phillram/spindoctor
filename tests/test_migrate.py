@@ -5,11 +5,16 @@ from tests.helpers import freeze_time as _freeze_time
 
 from spindoctor import migrate
 
+import json
+import os
+import shutil
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 
 import spindoctor.migrate as migrate_mod
+from spindoctor.cli import cli
 from spindoctor.config import Config, load_config, save_config
 from spindoctor.migrate import (
     apply_migration, find_latest_manifest, list_manifests, normalize_components,
@@ -510,3 +515,64 @@ def test_cli_refuses_a_target_inside_the_cabinet(isolated_config, tmp_path):
     assert load_config().rocketlauncher_dir == cfg.rocketlauncher_dir
     assert (Path(cfg.rocketlauncher_dir) / "RocketLauncher.exe").is_file()
     assert not target.exists()
+
+
+def _copied_library(tmp_path):
+    """A ROM folder copied with --keep-source: (original, copy, manifest)."""
+    cfg = _seed_library(tmp_path)
+    target = tmp_path / "new"
+    manifest = apply_migration(plan_migration(cfg, target, ["roms"]), keep_source=True)
+    return Path(cfg.roms_dir), target / "Games", manifest
+
+
+def _originals_deleted(roms, copy):
+    shutil.rmtree(roms)
+
+
+def _original_game_deleted(roms, copy):
+    (roms / "MAME" / "pacman.zip").unlink()
+
+
+def _game_added_to_the_copy(roms, copy):
+    _touch(copy / "MAME" / "galaga.zip")
+
+
+def _copied_game_replaced(roms, copy):
+    _touch(copy / "MAME" / "pacman.zip", "y")  # same size
+    os.utime(copy / "MAME" / "pacman.zip", (1, 1))
+
+
+@pytest.mark.parametrize("change", [
+    _originals_deleted, _original_game_deleted, _game_added_to_the_copy, _copied_game_replaced,
+])
+def test_undo_keeps_a_copy_the_original_no_longer_covers(isolated_config, tmp_path, change):
+    roms, copy, manifest = _copied_library(tmp_path)
+    change(roms, copy)
+    held = {p: p.read_bytes() for p in copy.rglob("*") if p.is_file()}
+
+    result = CliRunner().invoke(cli, ["migrate", "--undo", str(manifest)])
+
+    assert result.exit_code == 1, result.output
+    assert {p: p.read_bytes() for p in copy.rglob("*") if p.is_file()} == held
+    assert manifest.is_file()  # so it can be undone once that is sorted out
+
+
+def test_undo_deletes_a_copy_with_only_new_dates_or_folder_view_files(isolated_config, tmp_path):
+    roms, copy, manifest = _copied_library(tmp_path)
+    os.utime(copy / "MAME" / "pacman.zip", (1, 1))
+    _touch(copy / "MAME" / "Thumbs.db")
+
+    assert undo_migration(manifest)["errors"] == []
+    assert not copy.exists() and (roms / "MAME" / "pacman.zip").is_file()
+
+
+def test_undo_clears_a_copy_that_was_cut_off(isolated_config, tmp_path):
+    """Killed mid-copy, its last file is short, which is no reason to keep it."""
+    roms, copy, manifest = _copied_library(tmp_path)
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data["pending"] = [str(copy)]
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    (copy / "MAME" / "pacman.zip").write_bytes(b"")
+
+    assert undo_migration(manifest)["errors"] == []
+    assert not copy.exists()

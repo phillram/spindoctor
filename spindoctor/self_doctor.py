@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Optional
 
 from .config import CONFIG_DIR
-from ._utils import dir_size as _walk_size, format_bytes
+from ._utils import ATOMIC_TMP_PREFIX, dir_size as _walk_size, format_bytes
 
 
 class Status(str, Enum):
@@ -255,7 +255,7 @@ def check_orphan_part_files(report: SelfDoctorReport, config) -> SelfCheck:
     interrupted. The next download attempt resumes from them via HTTP
     Range, so we keep them for a week. After that, they're more likely
     to be stale than useful — recommend cleanup."""
-    media_dir = getattr(config, "media_dir", None)
+    media_dir = config.media_dir if config.hyperspin_dir else None
     if media_dir is None or not Path(media_dir).exists():
         check = SelfCheck(
             name="part_files", status=Status.INFO,
@@ -309,8 +309,26 @@ def check_orphan_part_files(report: SelfDoctorReport, config) -> SelfCheck:
     return check
 
 
+def _atomic_temps(config) -> list[Path]:
+    """SpinDoctor's own temp files, in the places ``cleanup`` looks for them too.
+
+    Only names an atomic write makes: another program's ``.tmp`` files in these
+    folders are not ours to delete. A blank setting is skipped, as ``Path("")``
+    is the current folder.
+    """
+    places: list[tuple[Path, bool]] = [(CONFIG_DIR, False)]  # (folder, look in its subfolders too)
+    if config.atomic_tmp_dir:
+        places.append((Path(config.atomic_tmp_dir), False))
+    if config.hyperspin_dir:
+        places.append((Path(config.databases_dir), True))
+    pattern = ATOMIC_TMP_PREFIX + "*.tmp"
+    found = {p for folder, deep in places if folder.exists()
+             for p in (folder.rglob(pattern) if deep else folder.glob(pattern)) if p.is_file()}
+    return sorted(found)
+
+
 def check_stale_atomic_writes(report: SelfDoctorReport, config) -> SelfCheck:
-    """Scan for ``*.tmp`` files left behind when an atomic XML/JSON write
+    """Scan for temp files left behind when an atomic XML/JSON write
     was interrupted (power cut, forced shutdown) before the rename could
     complete.
 
@@ -324,36 +342,18 @@ def check_stale_atomic_writes(report: SelfDoctorReport, config) -> SelfCheck:
     stale_bytes = 0
     fresh = 0
 
-    # Search locations (match what cleanup._stale_atomic_writes scans):
-    # 1. User-configured scratch dir (may hold ALL temps when set)
-    # 2. Databases tree (XML writes, default fallback)
-    # 3. Config dir (JSON store writes)
-    configured_tmp = Path(getattr(config, "atomic_tmp_dir", "") or "")
-    db_dir = getattr(config, "databases_dir", None)
-
-    search_items: list[tuple[Path, bool]] = []  # (path, recursive)
-    if configured_tmp and configured_tmp.exists():
-        search_items.append((configured_tmp, False))
-    if db_dir and Path(db_dir).exists():
-        search_items.append((Path(db_dir), True))
-    search_items.append((CONFIG_DIR, False))
-
-    for root, recursive in search_items:
-        pattern_iter = root.rglob("*.tmp") if recursive else root.glob("*.tmp")
-        for p in pattern_iter:
-            if not p.is_file():
-                continue
-            days = _days_since(p)
-            if days is None:
-                continue
-            if days > stale_minutes_threshold:
-                stale.append(p)
-                try:
-                    stale_bytes += p.stat().st_size
-                except OSError:
-                    pass
-            else:
-                fresh += 1
+    for p in _atomic_temps(config):
+        days = _days_since(p)
+        if days is None:
+            continue
+        if days > stale_minutes_threshold:
+            stale.append(p)
+            try:
+                stale_bytes += p.stat().st_size
+            except OSError:
+                pass
+        else:
+            fresh += 1
 
     if not stale and not fresh:
         check = SelfCheck(
@@ -464,7 +464,7 @@ def _apply_safe_fixes(
                     )
 
     if part_check.fixable and part_check.reclaimable_bytes > 0:
-        media_dir = getattr(config, "media_dir", None)
+        media_dir = config.media_dir if config.hyperspin_dir else None
         if media_dir is not None and Path(media_dir).exists():
             for p in Path(media_dir).rglob("*.part"):
                 days = _days_since(p)
@@ -481,31 +481,18 @@ def _apply_safe_fixes(
 
     if atomic_check.fixable and atomic_check.reclaimable_bytes > 0:
         stale_threshold = _ATOMIC_TMP_STALE_MINUTES / (60 * 24)
-        # Mirror the search order used in check_stale_atomic_writes
-        configured_tmp = Path(getattr(config, "atomic_tmp_dir", "") or "")
-        db_dir = getattr(config, "databases_dir", None)
-        search_items: list[tuple[Path, bool]] = []
-        if configured_tmp and configured_tmp.exists():
-            search_items.append((configured_tmp, False))
-        if db_dir and Path(db_dir).exists():
-            search_items.append((Path(db_dir), True))
-        search_items.append((CONFIG_DIR, False))
-        for root, recursive in search_items:
-            pattern_iter = root.rglob("*.tmp") if recursive else root.glob("*.tmp")
-            for p in pattern_iter:
-                if not p.is_file():
-                    continue
-                days = _days_since(p)
-                if days is not None and days > stale_threshold:
-                    try:
-                        p.unlink()
-                        report.fixes_applied.append(
-                            f"Deleted orphan atomic-write temp: {p.name}"
-                        )
-                    except OSError as e:
-                        report.fixes_applied.append(
-                            f"Could not delete {p.name}: {e}"
-                        )
+        for p in _atomic_temps(config):
+            days = _days_since(p)
+            if days is not None and days > stale_threshold:
+                try:
+                    p.unlink()
+                    report.fixes_applied.append(
+                        f"Deleted orphan atomic-write temp: {p.name}"
+                    )
+                except OSError as e:
+                    report.fixes_applied.append(
+                        f"Could not delete {p.name}: {e}"
+                    )
 
 
 # ─── CLI rendering ───────────────────────────────────────────────────────────

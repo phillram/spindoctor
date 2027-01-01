@@ -10317,7 +10317,20 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
         err_console.print("[red]--game requires --system NAME (one system at a time).[/red]")
         sys.exit(1)
     config = _checked_cfg()
-    systems = _resolve_systems(config, system, all_systems)
+    # The Main Menu's entries are wheels, which have no ROM files: every one
+    # would look like an orphan.
+    from .mainmenu import MAIN_MENU_FOLDER
+
+    def is_main_menu(name: str) -> bool:
+        return name.strip().casefold() == MAIN_MENU_FOLDER.casefold()
+
+    if system and not all_systems and is_main_menu(system):
+        err_console.print(
+            "[red]The Main Menu lists wheels, not games, so there are no ROMs to sync it with.[/red]\n"
+            "Use [cyan]spindoctor mainmenu[/cyan] to change what it lists."
+        )
+        sys.exit(1)
+    systems = [s for s in _resolve_systems(config, system, all_systems) if not is_main_menu(s)]
     out_base = Path(output_dir) if output_dir else None
     # casefolded ROM name -> the name as typed, for the --game filter
     wanted = {g.casefold(): g for g in games} if games else None
@@ -14854,6 +14867,9 @@ def ledblinky_lwax_batch(output_dir, apply_changes):
     5 colorways each; see `lwax cute`) are included. The output is
     deterministic.
 
+    Running it again updates the files it made in that folder before. Any it
+    didn't make, or that were signed or changed since, are left alone.
+
     \b
     spindoctor ledblinky lwax batch            :: preview (writes nothing)
     spindoctor ledblinky lwax batch --apply    :: generate into ~/Downloads/...
@@ -14868,24 +14884,40 @@ def ledblinky_lwax_batch(output_dir, apply_changes):
     console.print(f"Input map    : [cyan]{input_map_path}[/cyan]")
     console.print(f"Output dir   : [cyan]{out_dir}[/cyan]")
 
+    try:
+        from .lwax import parse_input_map
+        controllers = parse_input_map(Path(input_map_path))
+        batch = lwax_patterns.build_batch(controllers)
+    except (ValueError, RuntimeError) as e:
+        err_console.print(f"[red]{e}[/red]")
+        sys.exit(1)
+    plan = lwax_patterns.plan_output(batch, out_dir)
+
+    def some(names: list[str]) -> str:
+        more = f" and {len(names) - 10} more" if len(names) > 10 else ""
+        return escape(", ".join(names[:10])) + more
+
+    if plan.remove:
+        console.print(f"{'Removing' if apply_changes else 'Would remove'} [red]{len(plan.remove)}[/red] "
+                      f"file(s) of an earlier batch that this one no longer has: "
+                      f"{some(plan.remove)}")
+    if plan.keep:
+        console.print(f"Leaving [yellow]{len(plan.keep)}[/yellow] file(s) alone that were signed or changed, or "
+                      f"weren't made by this command: {some(plan.keep)}\n"
+                      f"[dim]To get a fresh copy of one, move it away and run this again.[/dim]")
+
     if not apply_changes:
         console.print(
-            "\n[yellow]Would generate ~280 raw (unsigned) .lwax files + README.md "
-            "here[/yellow] (22 effect families x 5, a breathe color library, "
-            "2 color-cycle files, flash-free fill/drain twins and 100 cute_* files)."
+            f"\n[yellow]Would write {len(plan.write)} of the library's {len(batch.files)} files "
+            "here[/yellow]: raw (unsigned) .lwax animations (22 effect families x 5, a breathe "
+            "color library, 2 color-cycle files, flash-free fill/drain twins and 100 cute_* "
+            "files) and a README.md."
         )
         console.print("[dim]Dry-run — pass --apply to write the files.[/dim]")
         return
 
-    try:
-        from .lwax import parse_input_map
-        controllers = parse_input_map(Path(input_map_path))
-        written, palette_used = lwax_patterns.generate_batch(controllers, out_dir)
-    except (ValueError, RuntimeError) as e:
-        err_console.print(f"[red]{e}[/red]")
-        sys.exit(1)
-
-    console.print(f"\n[green]Wrote {len(written)} .lwax files + README.md[/green] to {out_dir}")
+    lwax_patterns.write_output(batch, plan, out_dir)
+    console.print(f"\n[green]Wrote {len(plan.write)} files[/green] to {out_dir}")
     console.print(
         "\n[yellow]These files are not signed yet.[/yellow] For each one you want, open "
         "it in [cyan]LEDBlinkyAnimationEditor.exe[/cyan] and use "
@@ -17760,7 +17792,8 @@ def diff(backup_folder, component):
                    "RocketLauncher, LEDBlinky.")
 @click.option("--undo", "undo_path", default=None,
               help="Path to a manifest under ~/.spindoctor/migrations/ to reverse. "
-                   "Use 'latest' to undo the most recent migration.")
+                   "Use 'latest' to undo the most recent migration. Deletes a "
+                   "--keep-source copy only while the originals are still there.")
 @click.option("--list-manifests", is_flag=True,
               help="List all migration manifests on disk and exit.")
 @click.option("--verbose", is_flag=True, help="Print each file/folder path as it is moved or copied.")

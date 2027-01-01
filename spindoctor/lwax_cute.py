@@ -4,7 +4,7 @@ Twenty patterns (gumballs rolling round the panel, fairy lights, two koi in a
 pond, a sunrise, ...). Every pattern is a function of loop phase with
 whole-number cycles, so each file loops without a seam, and nothing hard-cuts:
 lights fade or glide. Built on the generic :class:`~spindoctor.lwax.LwaxAnimation`
-and used by :func:`spindoctor.lwax_patterns.generate_batch` and
+and used by :func:`spindoctor.lwax_patterns.build_batch` and
 ``spindoctor ledblinky lwax cute``.
 
 Each pattern takes a :class:`CuteTheme`, its colorway:
