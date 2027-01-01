@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Upgrade notes
 
 - **Install the Idle Tour and HyperSpin Watchdog again, and click Enable auto-run again for the intro swap and the wheel refresh,** so they wait for the intro video. Your settings files are kept.
+- **To get the new Favorites and Recompiled backgrounds on a cabinet that already has those wheels,** run `mainmenu add Favorites --apply` and `mainmenu add Recompiled --apply`. That also puts back SpinDoctor's own logo, theme, music and video for the wheel, so if you changed any of those, replace only `<wheel>.png` in `Media\Main Menu\Images\Backgrounds` by hand.
 
 ### Added
 
@@ -19,6 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **Everything SpinDoctor starts with the cabinet now waits until HyperSpin's intro video has ended, and for how long after it is a setting.** The Idle Tour and HyperSpin Watchdog loaded while the intro played, and the intro swap and wheel refresh ran a fixed time after login, which can be in the middle of a long intro; loading SpinDoctor then competes with the video. Their `.bat` files now watch HyperSpin's `log.txt` for the end of the intro (or a skipped one) and wait 2 more minutes before SpinDoctor loads. Set the minutes with `install-tools --after-intro-minutes` or `StartAfterIntroMinutes` in the Idle Tour and Watchdog settings files, with `introvideo install-autorun --delay-minutes` (it used to count from the login), or in the GUI on the Custom Wheels and Intro Video pages.
 - **The Intro Video page shows how long each video is, not its file size.** The Length column shows minutes and seconds, or "-" when the length can't be read (only MP4, M4V and MOV files give one). `introvideo list` still shows the size.
+- **New main menu backgrounds for Favorites and Recompiled.** Both are 1920×1080, the size HyperSpin needs to show the whole picture, and in full color, so smooth areas such as skies have no grain. They add about 5.6 MB to each download.
 
 ## [5.0.0] - 2026-12-29
 
