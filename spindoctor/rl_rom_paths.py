@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Optional
 
-from .database import find_database, load_database
+from .database import find_database, read_games
 from .rocketlauncher import _read_rl_ini
 
 
@@ -542,7 +542,7 @@ def _wheel_games(system: str, databases_dir: Path) -> tuple[list[str], dict[str,
     found = _WHEEL_GAMES.get(key) if key is not None else None
     if found is None:
         try:
-            games = list(load_database(system, databases_dir).games().keys())
+            games = list(read_games(system, databases_dir).games)
         except Exception:  # noqa: BLE001 — DB integrity is check_databases' job
             return [], {}
         found = (games, (_raw_game_names(system, databases_dir) if games else {}))

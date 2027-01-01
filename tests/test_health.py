@@ -145,7 +145,7 @@ def test_check_databases_does_not_crash_on_non_valueerror(tmp_path, monkeypatch)
     def _boom(*a, **k):
         raise PermissionError("file is locked by HyperSpin")
 
-    monkeypatch.setattr(health, "load_database", _boom)
+    monkeypatch.setattr(health, "read_games", _boom)
     result = health.check_databases(cfg)  # must not raise
     assert result.status == health.Status.FAIL
     assert "PermissionError" in result.children[0].detail

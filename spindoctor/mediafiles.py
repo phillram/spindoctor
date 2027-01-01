@@ -139,11 +139,28 @@ class FileCheck:
         return not self.problem
 
 
-def check_file(path: Path, size: Optional[int] = None, ext: str = "") -> FileCheck:
+class Heads:
+    """The first bytes of files a run has opened, so that :func:`check_file`
+    needn't open them again. Kept with the file's size and date: one that has
+    changed since is as good as unread."""
+
+    def __init__(self) -> None:
+        self._kept: dict[str, tuple[int, int, bytes]] = {}
+
+    def keep(self, path, info: os.stat_result, head: bytes) -> None:
+        self._kept[str(path)] = (info.st_size, info.st_mtime_ns, head)
+
+    def get(self, path, info: os.stat_result) -> Optional[bytes]:
+        size, date, head = self._kept.get(str(path), (-1, -1, b""))
+        return head if (size, date) == (info.st_size, info.st_mtime_ns) else None
+
+
+def check_file(path: Path, size: Optional[int] = None, ext: str = "", head: Optional[bytes] = None) -> FileCheck:
     """Read the start of *path* and judge it by its extension (see
     :data:`NAMED`; other extensions always count).  *size*, when the caller
     has it, saves a ``stat``.  *ext* is the extension a file will get that
-    doesn't have it yet (a download's ``.part``)."""
+    doesn't have it yet (a download's ``.part``).  *head* is the file's first
+    :data:`HEAD_BYTES` bytes, when the caller has them: it isn't opened."""
     path = Path(path)
     ext = (ext or path.suffix).lower()
     named = NAMED.get(ext)
@@ -154,8 +171,9 @@ def check_file(path: Path, size: Optional[int] = None, ext: str = "") -> FileChe
             return FileCheck(path.name, size, "")
         if size == 0:
             return FileCheck(path.name, 0, "empty", "empty (0 bytes)")
-        with open(path, "rb") as f:
-            head = f.read(HEAD_BYTES)
+        if head is None:
+            with open(path, "rb") as f:
+                head = f.read(HEAD_BYTES)
     except OSError:
         return FileCheck(path.name, size or 0, "unreadable")
     kind = kind_of(head, size)

@@ -126,7 +126,7 @@ def test_windows_ops_tell_who_has_the_keyboard(monkeypatch, front, focus, want):
     ops._u = User32()
     monkeypatch.setattr(ops, "_class", NAMES.__getitem__)
     monkeypatch.setattr(ops, "_focus", lambda hwnd: (focus != "unknown", None if focus == "unknown" else focus))
-    monkeypatch.setattr(ops._procs, "pids", lambda name: [HS])
+    monkeypatch.setattr(ops._procs, "pids", lambda name, running=None: [HS])
     monkeypatch.setattr(ops._procs, "_main_window", lambda pids: FORM)
     monkeypatch.setattr(ops._procs, "_area", lambda hwnd: 0 if hwnd == OWNER else 1920 * 1080)
     assert ops.keyboard() == want
@@ -136,7 +136,7 @@ def test_windows_ops_tell_who_has_the_keyboard(monkeypatch, front, focus, want):
 def test_windows_ops_read_the_real_keyboard_without_hyperspin(monkeypatch):
     # The real calls; with no HyperSpin there is nothing to give anything to.
     ops = it.WindowsTourOps()
-    monkeypatch.setattr(ops._procs, "pids", lambda name: [])
+    monkeypatch.setattr(ops._procs, "pids", lambda name, running=None: [])
     ok, where = ops.keyboard()
     assert isinstance(ok, bool) and where
     ops.give_keyboard()

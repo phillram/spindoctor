@@ -22,8 +22,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Optional
 
 from .config import Config, get_rom_extensions, get_systems
-from .database import find_database, load_database
+from .database import find_database, games_kept, read_games
 # The RocketLauncher Rom_Path lookup behind check_rom_paths, shared with `audit`.
+from .mediafiles import Heads
 from .rl_rom_paths import _RomLookup, _RomPick, _RomSource, _raw_game_names, _resolve_rom_path, _wheel_games
 from .rocketlauncher import _read_rl_ini, _read_windows_text
 
@@ -327,11 +328,10 @@ def check_databases(config: Config) -> Check:
             ))
             continue
         try:
-            db = load_database(sys_name, config.databases_dir)
-            n = len(db.games())
+            n = len(read_games(sys_name, config.databases_dir).games)
         except Exception as e:  # noqa: BLE001
             # doctor must never crash on one bad/locked/mis-encoded file —
-            # load_database only wraps parse errors as ValueError, but a live
+            # read_games only wraps parse errors as ValueError, but a live
             # cabinet can hand us PermissionError / UnicodeDecodeError too.
             bad += 1
             parent.children.append(Check(
@@ -371,7 +371,7 @@ def _match_cache_in_use(system: str, cached: list[str], config: Config,
         if not config.databases_dir.is_dir():
             return None
         try:
-            used = {name.lower() for name in load_database(system, config.databases_dir).games()}
+            used = {name.lower() for name in read_games(system, config.databases_dir).games}
         except Exception:  # noqa: BLE001 - locked, damaged, or mis-encoded: can't tell
             return None
     left = [name for name in cached if name.lower() not in used]
@@ -1259,7 +1259,7 @@ def check_pc_launchability(config: Config) -> Check:
     for system in pc_systems:
         node = Check(name=system, status=Status.OK)
         try:
-            games = list(load_database(system, config.databases_dir).games().keys())
+            games = list(read_games(system, config.databases_dir).games)
         except Exception:  # noqa: BLE001 — DB integrity is check_databases' job
             games = []
         if not games:
@@ -1410,7 +1410,7 @@ def check_pclauncher_ini_text(config: Config) -> Check:
         games: set[str] = set()
         if wheel and any(k in entries for k in files + folders):
             try:
-                games = {g.lower() for g in load_database(wheel, config.databases_dir).games().keys()}
+                games = {g.lower() for g in read_games(wheel, config.databases_dir).games}
             except Exception:  # noqa: BLE001 — DB integrity is check_databases' job
                 games = set()
         stems = {_win_safe_stem(g).lower() for g in games}
@@ -4291,10 +4291,10 @@ def _hs_listed_games(system: str, databases_dir: Path, parents_only: bool) -> li
     before its art filters: not ``<enabled>No</enabled>``, and with
     *parents_only* not a clone (a ``<cloneof>`` naming another game)."""
     try:
-        games = load_database(system, databases_dir).games()
+        games = read_games(system, databases_dir).games
     except Exception:  # noqa: BLE001 — DB integrity is check_databases' job
         return []
-    raw = _raw_game_names(system, databases_dir) if games else {}
+    raw = _wheel_games(system, databases_dir)[1] if games else {}
     listed: list[tuple[str, str]] = []
     for name, game in games.items():
         if game.enabled == "No":
@@ -4971,7 +4971,7 @@ def _hs_clone_parents(system: str, databases_dir: Path) -> "dict[str, str]":
     """``{clone name.lower(): parent name.lower()}`` from a wheel's database;
     {} when it can't be read."""
     try:
-        games = load_database(system, databases_dir).games()
+        games = read_games(system, databases_dir).games
     except Exception:  # noqa: BLE001 — DB integrity is check_databases' job
         return {}
     parents = {}
@@ -5209,6 +5209,10 @@ class _VideoScan:
         if self._scan is None:
             self._scan = find_videos(video_folders(Path(self.config.media_dir)))
         return self._scan
+
+    def heads(self) -> Heads:
+        """How each video read so far starts."""
+        return self._scan.heads if self._scan is not None else Heads()
 
 
 def check_black_videos(config: Config, videos: Optional[_VideoScan] = None) -> Check:
@@ -9762,7 +9766,7 @@ def check_idle_tour(config: Config) -> Check:
 _BAD_MEDIA_SHOWN = 10
 
 
-def check_media_file_contents(config: Config) -> Check:
+def check_media_file_contents(config: Config, videos: Optional[_VideoScan] = None) -> Check:
     """Media files named as a video or picture that hold neither.
 
     HyperSpin goes by a file's name: ``Media\\<System>\\Video\\<game>.mp4``
@@ -9795,6 +9799,7 @@ def check_media_file_contents(config: Config) -> Check:
         except OSError:
             return []
 
+    heads = videos.heads() if videos is not None else Heads()    # the videos opened already
     read = 0
     bad: dict[str, list[str]] = {}
     other: dict[tuple[str, str], list[str]] = {}    # (folder, note) -> wheel\file
@@ -9803,14 +9808,14 @@ def check_media_file_contents(config: Config) -> Check:
             where = place.name if place.name == "Video" else f"Images\\{place.name}"
             try:
                 with os.scandir(place) as it:
-                    files = sorted(((e.name, e.path, e.stat().st_size) for e in it
+                    files = sorted(((e.name, e.path, e.stat()) for e in it
                                     if os.path.splitext(e.name)[1].lower() in mediafiles.NAMED and e.is_file()),
                                    key=lambda f: f[0].lower())
             except OSError:
                 continue
-            for file_name, path, size in files:
+            for file_name, path, info in files:
                 read += 1
-                found = mediafiles.check_file(Path(path), size)
+                found = mediafiles.check_file(Path(path), info.st_size, head=heads.get(path, info))
                 if found.problem:
                     bad.setdefault(wheel.name, []).append(f"{where}\\{file_name}: {found.problem}")
                 elif found.note:
@@ -9925,60 +9930,61 @@ def run_health_checks(config: Config, fix: bool = False,
             if timer is not None:
                 timer.cancel()
 
-    _safe("Paths", lambda: check_paths(config))
-    _safe("External binaries", lambda: check_binaries(config))
-    _safe("lxml", check_lxml)
-    _safe("Archive support", check_archive_support)
-    _safe("Preview support", check_preview_support)
-    _safe("HyperSpin databases", lambda: check_databases(config))
-    _safe("Wheel wiring", lambda: check_wheel_wiring(config, fix, report.fixes_applied))
-    _safe("PC games", lambda: check_pc_launchability(config))
-    _safe("Casual Games", lambda: check_casual_games(config))
-    _safe("PCLauncher INI text", lambda: check_pclauncher_ini_text(config))
-    _safe("PC game programs", lambda: check_pc_game_programs(config))
-    _safe("Emulator programs", lambda: check_emulator_programs(config))
-    _safe("Game names read as 0", lambda: check_zero_game_names(config))
-    _safe("ROM paths", lambda: check_rom_paths(config, fix, report.fixes_applied))
-    _safe("HyperSpin ROMs only", lambda: check_hyperspin_roms_only(config))
-    _safe("Video redirects", lambda: check_video_redirects(config))
-    _safe("Spaces in game names", lambda: check_game_name_spaces(config))
-    _safe("Wheel art", lambda: check_wheel_art(config))
-    _safe("Letter art", lambda: check_letter_art(config))
-    _safe("Theme video shape", lambda: check_theme_video_shape(config))
-    videos = _VideoScan(config)
-    _safe("Black videos", lambda: check_black_videos(config, videos))
-    _safe("Video formats", lambda: check_video_formats(config, videos))
-    _safe("Silent videos", lambda: check_silent_videos(config, videos))
-    _safe("Match cache", lambda: check_match_cache(config, fix, report.fixes_applied))
-    _safe("Global Emulators.ini", lambda: check_global_emulators(config, fix, report.fixes_applied))
-    _safe("RocketLauncher settings", lambda: check_rocketlauncher_settings(config))
-    _safe("ScummVM game list", lambda: check_scummvm_game_list(config))
-    _safe("Games.ini sections", lambda: check_games_ini_sections(config))
-    _safe("Lightguns", lambda: check_lightguns(config))
-    _safe("Emulator ROM folders", lambda: check_emulator_rom_paths(config))
-    _safe("Daphne keys", lambda: check_daphne_keys(config))
-    _safe("Vectrex overlays", lambda: check_vectrex_overlays(config))
-    _safe("Pause menu", lambda: check_pause_menu(config))
-    _safe("User Functions", lambda: check_user_functions(config))
-    _safe("Coin/Start", lambda: check_coin_start(config))
-    _safe("MAME key maps", lambda: check_mame_key_maps(config))
-    _safe("MAME driving keys", lambda: check_mame_driving_keys(config))
-    _safe("RetroArch cores and hotkeys", lambda: check_retroarch_cores_hotkeys(config))
-    _safe("Keymapper hotkeys", lambda: check_keymapper_hotkeys(config))
-    _safe("Keymapper profiles", lambda: check_keymapper_profiles(config))
-    _safe("Future Pinball scripting", lambda: check_future_pinball_typelib(config))
-    _safe("DOSBox game configs", lambda: check_dosbox_game_configs(config))
-    _safe("Bezel window size", lambda: check_bezel_window(config))
-    _safe("Games unpacked at start", lambda: check_unpack_at_start(config))
-    _safe("EZ Flasher", lambda: check_ez_flasher(config))
-    _safe("LEDBlinky", lambda: check_ledblinky(config))
-    _safe("LED coverage", lambda: check_led_coverage(config))
-    _safe("ServoStik", lambda: check_servostik(config))
-    _safe("Intro video", lambda: check_intro_video(config))
-    _safe("SpinDoctor helpers", lambda: check_refresh_helpers(config))
-    _safe("Idle tour", lambda: check_idle_tour(config))
-    _safe("Orphan media", lambda: check_orphan_media(config))
-    _safe("Media file contents", lambda: check_media_file_contents(config))
-    _safe("Metadata APIs", lambda: check_api_creds(config))
-    _safe("Media folders", lambda: check_media_skeletons(config, fix, report.fixes_applied))
+    with games_kept():
+        _safe("Paths", lambda: check_paths(config))
+        _safe("External binaries", lambda: check_binaries(config))
+        _safe("lxml", check_lxml)
+        _safe("Archive support", check_archive_support)
+        _safe("Preview support", check_preview_support)
+        _safe("HyperSpin databases", lambda: check_databases(config))
+        _safe("Wheel wiring", lambda: check_wheel_wiring(config, fix, report.fixes_applied))
+        _safe("PC games", lambda: check_pc_launchability(config))
+        _safe("Casual Games", lambda: check_casual_games(config))
+        _safe("PCLauncher INI text", lambda: check_pclauncher_ini_text(config))
+        _safe("PC game programs", lambda: check_pc_game_programs(config))
+        _safe("Emulator programs", lambda: check_emulator_programs(config))
+        _safe("Game names read as 0", lambda: check_zero_game_names(config))
+        _safe("ROM paths", lambda: check_rom_paths(config, fix, report.fixes_applied))
+        _safe("HyperSpin ROMs only", lambda: check_hyperspin_roms_only(config))
+        _safe("Video redirects", lambda: check_video_redirects(config))
+        _safe("Spaces in game names", lambda: check_game_name_spaces(config))
+        _safe("Wheel art", lambda: check_wheel_art(config))
+        _safe("Letter art", lambda: check_letter_art(config))
+        _safe("Theme video shape", lambda: check_theme_video_shape(config))
+        videos = _VideoScan(config)
+        _safe("Black videos", lambda: check_black_videos(config, videos))
+        _safe("Video formats", lambda: check_video_formats(config, videos))
+        _safe("Silent videos", lambda: check_silent_videos(config, videos))
+        _safe("Match cache", lambda: check_match_cache(config, fix, report.fixes_applied))
+        _safe("Global Emulators.ini", lambda: check_global_emulators(config, fix, report.fixes_applied))
+        _safe("RocketLauncher settings", lambda: check_rocketlauncher_settings(config))
+        _safe("ScummVM game list", lambda: check_scummvm_game_list(config))
+        _safe("Games.ini sections", lambda: check_games_ini_sections(config))
+        _safe("Lightguns", lambda: check_lightguns(config))
+        _safe("Emulator ROM folders", lambda: check_emulator_rom_paths(config))
+        _safe("Daphne keys", lambda: check_daphne_keys(config))
+        _safe("Vectrex overlays", lambda: check_vectrex_overlays(config))
+        _safe("Pause menu", lambda: check_pause_menu(config))
+        _safe("User Functions", lambda: check_user_functions(config))
+        _safe("Coin/Start", lambda: check_coin_start(config))
+        _safe("MAME key maps", lambda: check_mame_key_maps(config))
+        _safe("MAME driving keys", lambda: check_mame_driving_keys(config))
+        _safe("RetroArch cores and hotkeys", lambda: check_retroarch_cores_hotkeys(config))
+        _safe("Keymapper hotkeys", lambda: check_keymapper_hotkeys(config))
+        _safe("Keymapper profiles", lambda: check_keymapper_profiles(config))
+        _safe("Future Pinball scripting", lambda: check_future_pinball_typelib(config))
+        _safe("DOSBox game configs", lambda: check_dosbox_game_configs(config))
+        _safe("Bezel window size", lambda: check_bezel_window(config))
+        _safe("Games unpacked at start", lambda: check_unpack_at_start(config))
+        _safe("EZ Flasher", lambda: check_ez_flasher(config))
+        _safe("LEDBlinky", lambda: check_ledblinky(config))
+        _safe("LED coverage", lambda: check_led_coverage(config))
+        _safe("ServoStik", lambda: check_servostik(config))
+        _safe("Intro video", lambda: check_intro_video(config))
+        _safe("SpinDoctor helpers", lambda: check_refresh_helpers(config))
+        _safe("Idle tour", lambda: check_idle_tour(config))
+        _safe("Orphan media", lambda: check_orphan_media(config))
+        _safe("Media file contents", lambda: check_media_file_contents(config, videos))
+        _safe("Metadata APIs", lambda: check_api_creds(config))
+        _safe("Media folders", lambda: check_media_skeletons(config, fix, report.fixes_applied))
     return report

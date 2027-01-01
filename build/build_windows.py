@@ -13,10 +13,17 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from spindoctor._bundled import media_module  # noqa: E402
+
 DIST = ROOT / "dist"
 BUILD = ROOT / "build" / "_pyinstaller"
 ICON = ROOT / "spindoctor" / "assets" / "icon.ico"
 ASSETS_DIR = ROOT / "spindoctor" / "assets"
+
+# Read by path while SpinDoctor runs, so these are unpacked at every start.
+# Everything else in assets is only read through spindoctor/_bundled.py.
+UNPACKED_ASSETS = {"icon.ico", "icon.png", "theme_blank.zip"}
 
 # (entry point, executable name, windowed?)
 TARGETS = [
@@ -59,6 +66,25 @@ def iter_bundle_assets() -> list[Path]:
     return [path for path in sorted(ASSETS_DIR.iterdir()) if path.is_file()]
 
 
+def write_media_modules(media_dir: Path) -> list[str]:
+    """Write each wheel media file as a module and return their names.
+
+    A one-file EXE unpacks every data file at each start, even for --version.
+    Modules stay inside the EXE until they're imported.
+    """
+    media_dir.mkdir(parents=True, exist_ok=True)
+    names = []
+    for asset in iter_bundle_assets():
+        if asset.name in UNPACKED_ASSETS:
+            continue
+        name = media_module(asset.name)
+        if name in names:
+            raise SystemExit(f"Two files in {ASSETS_DIR} would both be the module {name}: rename {asset.name}.")
+        (media_dir / f"{name}.py").write_text(f"DATA = {asset.read_bytes()!r}\n", encoding="ascii")
+        names.append(name)
+    return names
+
+
 def run_pyinstaller(shim: Path, name: str, windowed: bool, *, out_dir: Path = None) -> None:
     cmd = [
         sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile",
@@ -69,8 +95,11 @@ def run_pyinstaller(shim: Path, name: str, windowed: bool, *, out_dir: Path = No
     if ICON.exists():
         cmd += ["--icon", str(ICON)]
     for asset in iter_bundle_assets():
-        cmd += ["--add-data", f"{asset}{os.pathsep}spindoctor/assets"]
-    for module in HIDDEN_IMPORTS[name]:
+        if asset.name in UNPACKED_ASSETS:
+            cmd += ["--add-data", f"{asset}{os.pathsep}spindoctor/assets"]
+    media_dir = BUILD / "media"
+    cmd += ["--paths", str(media_dir)]
+    for module in HIDDEN_IMPORTS[name] + write_media_modules(media_dir):
         cmd += ["--hidden-import", module]
     # Test builds only: the harness's guard (tests/harness/frozen_guard_hook.py). Releases never set it.
     hook = os.environ.get("SPINDOCTOR_BUILD_RUNTIME_HOOK", "").strip()

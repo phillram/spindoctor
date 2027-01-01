@@ -138,6 +138,11 @@ MAIN_MENU = "Main Menu"
 SETTINGS_FILE = "Idle Tour settings.ini"
 SECTION = "IdleTour"
 POLL = 0.25          # seconds between looks at HyperSpin
+GAME_POLL = 1.0      # the same while a game runs: there is nothing to do, and the game needs the PC
+#: One list of the running programs answers every question of one look at
+#: HyperSpin: they come within a few ms. An older one is taken again, so no key
+#: is pressed on old news.
+LIST_MS = 50
 #: After giving HyperSpin its keyboard back, this long before the key.
 KEYBOARD_SETTLE_MS = 500
 GONE_MS = 10_000     # HyperSpin gone this long: the tour quits
@@ -885,13 +890,15 @@ class Tour:
     # ── the loop ──────────────────────────────────────────────────────────────
 
     def run(self) -> int:
-        """Look at HyperSpin every :data:`POLL` s until it has been gone for
-        :data:`GONE_MS`; then 0."""
+        """Look at HyperSpin every :data:`POLL` s (:data:`GAME_POLL` during a
+        game) until it has been gone for :data:`GONE_MS`; then 0."""
         self.log(f"started ({self.s.summary()})")
         self.attach(self.ops.hyperspin_pid())
         gone_since: Optional[int] = None
+        wait = POLL
         while True:
-            self.ops.sleep(POLL)
+            self.ops.sleep(wait)
+            wait = POLL
             pid = self.ops.hyperspin_pid()
             if not pid:
                 now = self.ops.tick()
@@ -904,6 +911,8 @@ class Tour:
             if pid != self.hs_pid:
                 self.attach(pid)
             self.step()
+            if self.ops.pids(ROCKETLAUNCHER):
+                wait = GAME_POLL
 
     def attach(self, pid: int) -> None:
         """Follow the HyperSpin with process ID *pid*: its folder, log and keys."""
@@ -1857,6 +1866,21 @@ _EXTENDED = frozenset({0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2
                        0x5B, 0x5C, 0x5D, 0x6F, 0x90, 0xA3, 0xA5})
 
 
+class _Listing:
+    """*listing*'s answer, asked for again once it is :data:`LIST_MS` old."""
+
+    def __init__(self, listing: Callable[[], list], clock: Callable[[], float] = time.monotonic) -> None:
+        self._listing, self._clock = listing, clock
+        self._answer: list = []
+        self._good_until = float("-inf")
+
+    def __call__(self) -> list:
+        if self._clock() >= self._good_until:
+            self._answer = self._listing()
+            self._good_until = self._clock() + LIST_MS / 1000
+        return self._answer
+
+
 class WindowsTourOps:
     """The process, window, input and key calls the tour needs, through ``ctypes``."""
 
@@ -1864,9 +1888,11 @@ class WindowsTourOps:
         import ctypes
         from ctypes import wintypes as w
 
+        from . import _win32
         from .cabinet_power import WindowsOps
 
         self._procs = WindowsOps()
+        self._running = _Listing(_win32.list_processes)
         self._c, self._w = ctypes, w
         u = self._u = ctypes.WinDLL("user32", use_last_error=True)
         k = self._k = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -1930,10 +1956,10 @@ class WindowsTourOps:
         self._mutex = None
 
     def pids(self, name: str) -> "list[int]":
-        return self._procs.pids(name)
+        return self._procs.pids(name, self._running())
 
     def hyperspin_pid(self) -> int:
-        pids = self._procs.pids(HYPERSPIN)
+        pids = self.pids(HYPERSPIN)
         return pids[0] if pids else 0
 
     def image_path(self, pid: int) -> Optional[str]:
@@ -1971,7 +1997,7 @@ class WindowsTourOps:
         keyboard isn't in it.  Another program in front is
         :meth:`foreground`'s business.
         """
-        pids = self._procs.pids(HYPERSPIN)
+        pids = self.pids(HYPERSPIN)
         main = self._procs._main_window(pids)
         front = self._u.GetForegroundWindow()
         if not front:
@@ -1992,7 +2018,7 @@ class WindowsTourOps:
         """Put the keyboard on HyperSpin's window on screen."""
         from .toolkit_screen import bring_to_front
 
-        main = self._procs._main_window(self._procs.pids(HYPERSPIN))
+        main = self._procs._main_window(self.pids(HYPERSPIN))
         if not main:
             return
         if self._u.GetForegroundWindow() != main:

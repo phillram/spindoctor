@@ -3,6 +3,7 @@
 Usage: python build/smoke_standalone.py DIST_DIR
 """
 import atexit
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,9 @@ ASSETS = ROOT / "spindoctor" / "assets"
 sys.path.insert(0, str(ROOT))
 from spindoctor._runtime import stop_worker  # noqa: E402
 from smoke_waits import gui_window_ready, owned_workers, wait_until, worker_identities  # noqa: E402
+
+# The window's icons, and the logo of a helper that is no longer offered.
+NOT_INSTALLED = {"icon.ico", "icon.png", "toolkit_reset-button-lights.png"}
 
 work = Path(tempfile.mkdtemp(prefix="v3-smoke-"))
 atexit.register(shutil.rmtree, work, ignore_errors=True)
@@ -79,6 +83,16 @@ def run(label, argv, env, expect=0, needle=None, cwd=None):
     return out
 
 
+def time_starts(name, exe, env, times=5):
+    """Print how long the EXE takes to start and answer: a cabinet helper pays this at every run."""
+    took = []
+    for _ in range(times):
+        began = time.perf_counter()
+        subprocess.run([str(exe), "--version"], capture_output=True, timeout=180, env=env, stdin=subprocess.DEVNULL)
+        took.append(time.perf_counter() - began)
+    print(f"INFO {name}: --version takes {sorted(took)[times // 2]:.2f} s (middle of {times} runs)", flush=True)
+
+
 def move_exe(source, target):
     """Rename an EXE that just ran: Windows can hold the file a moment after it exits."""
     deadline = time.monotonic() + 30
@@ -98,12 +112,25 @@ def check_media(hs, label, wheel):
     print(f"{'PASS' if ok else 'FAIL'} {label}", flush=True)
 
 
+def check_every_medium(hs, label):
+    """Every media file came out of the EXE as it is in assets."""
+    def digest(path):
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    installed = {digest(path) for path in (hs / "Media").rglob("*") if path.is_file()}
+    missing = [path.name for path in sorted(ASSETS.iterdir())
+               if path.is_file() and path.name not in NOT_INSTALLED and digest(path) not in installed]
+    results[label] = {"ok": not missing, "missing": missing}
+    print(f"{'PASS' if not missing else 'FAIL'} {label} {' '.join(missing)}".rstrip(), flush=True)
+
+
 for name in ("spindoctor-cli", "spindoctor"):
     exe = isolate(name)
     hs, env = make_home(name)
     pre = [exe] if name == "spindoctor-cli" else [exe, "--run-tool", "spindoctor"]
     run(f"{name}: --version", [exe, "--version"], env, needle="version")
     run(f"{name}: cli --version", pre + ["--version"], env, needle="version")
+    time_starts(name, exe, env)
     for tool in ("spindoctor-fav", "spindoctor-recent", "spindoctor-stats"):
         run(f"{name}: {tool} --help", [exe, "--run-tool", tool, "--help"], env, needle="usage")
     run(f"{name}: unknown tool", [exe, "--run-tool", "calc"], env, expect=2, needle="Unknown")
@@ -113,6 +140,14 @@ for name in ("spindoctor-cli", "spindoctor"):
     (hs / "Media" / "Main Menu" / "Video" / "Favorites.mp4").unlink()
     run(f"{name}: fav rebuild worker", [exe, "--run-tool", "spindoctor-fav", "rebuild", "--apply"], env)
     check_media(hs, f"{name}: fav worker reinstalled media", "Favorites")
+    for wheel in ("Most Played", "Recently Played", "Recompiled"):
+        run(f"{name}: mainmenu add {wheel}", pre + ["mainmenu", "add", wheel, "--apply"], env)
+    (hs / "Databases" / "Toolkit").mkdir()
+    (hs / "Databases" / "Toolkit" / "Toolkit.xml").write_text("<menu/>", encoding="utf-8")
+    run(f"{name}: helpers on a wheel", pre + [
+        "install-tools", "--tool", ",".join(path.stem[len("toolkit_"):] for path in ASSETS.glob("toolkit_*.mp4")),
+        "--add-to-system", "Toolkit", "--output-dir", hs.parent / "wheel-helpers", "--apply"], env)
+    check_every_medium(hs, f"{name}: every media file installed")
     # Generated-BAT pattern: cmd must wait for the (possibly windowed) worker,
     # see its output and propagate its exit code.
     bat = exe.parent / "t.bat"
@@ -181,6 +216,9 @@ for name in ("spindoctor-cli", "spindoctor"):
                     wait_until(lambda: b"ROMs directory" in output.read_bytes()
                                and list(temp.glob("_MEI*")), "interactive worker prompt",
                                proc=worker, timeout=60)
+                    unpacked = [f for f in temp.glob("_MEI*/**/*") if f.is_file()]
+                    print(f"INFO {name}: a start unpacks {len(unpacked)} files, "
+                          f"{sum(f.stat().st_size for f in unpacked) / 1e6:.0f} MB", flush=True)
                     finish(worker, label)
                     wait_until(lambda: not alive() and not list(temp.glob("_MEI*")),
                                "original worker exit and extraction cleanup", timeout=10)

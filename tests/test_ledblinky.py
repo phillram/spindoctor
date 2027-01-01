@@ -235,6 +235,22 @@ def test_synth_colors_uses_palette():
     assert "joystick=CCCCCC" in body
 
 
+def test_each_color_is_matched_to_a_name_once(monkeypatch):
+    named = [ledblinky.ColorEntry("Red", 48, 0, 0), ledblinky.ColorEntry("Blue", 0, 0, 48)]
+    matched = []
+    real = ledblinky._nearest_color_name
+    monkeypatch.setattr(ledblinky, "_nearest_color_name",
+                        lambda color, palette: matched.append(color) or real(color, palette=palette))
+    info = parse_listxml(SAMPLE_LISTXML)["1942"]
+    palette = {"button1": "FF0000", "button2": "0000F0", "joystick": "FF0000"}
+    name_color = ledblinky._color_namer(named)
+    for _ in range(100):
+        section = synth_colors_section(info, palette, named_palette=named, name_color=name_color)
+        assert {"P1_BUTTON1=Red", "P1_BUTTON2=Blue", "P1_JOYSTICK=Red"} <= set(section.lines)
+    assert sorted(matched) == ["0000F0", "FF0000"]
+    assert section.lines == synth_colors_section(info, palette, named_palette=named).lines
+
+
 def test_parse_ini_sections_preserves_lines(tmp_path):
     src = tmp_path / "controls.ini"
     src.write_text(

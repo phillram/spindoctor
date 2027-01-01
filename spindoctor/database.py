@@ -8,6 +8,7 @@ comments and doctypes. Both parsers preserve comments inside the root.
 from __future__ import annotations
 
 import codecs
+import hashlib
 import html
 import io
 import re
@@ -15,6 +16,8 @@ import shutil
 import warnings
 import xml.etree.ElementTree as ET
 from bisect import bisect_right
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
@@ -744,6 +747,53 @@ def load_database(system_name: str, databases_dir: Path) -> HyperspinDatabase:
     return db
 
 
+@dataclass(frozen=True)
+class GameList:
+    """What a wheel's database lists, from :func:`read_games`: to read only, as
+    other callers may be handed the same one."""
+    games: dict[str, GameEntry]
+    commented_out: list[str]    # HyperspinDatabase.commented_out_names()
+
+
+# {database file: (digest of its contents, its games)} while games_kept() is on.
+_KEPT_GAMES: ContextVar[Optional[dict[str, tuple[bytes, GameList]]]] = ContextVar("kept_games", default=None)
+
+
+@contextmanager
+def games_kept() -> Iterator[None]:
+    """Inside it, :func:`read_games` loads each database once: for a report
+    whose checks each go through every wheel."""
+    token = _KEPT_GAMES.set({})
+    try:
+        yield
+    finally:
+        _KEPT_GAMES.reset(token)
+
+
+def read_games(system_name: str, databases_dir: Path) -> GameList:
+    """The games of a wheel's database, for a caller that won't save it.
+    Raises what :func:`load_database` raises.
+
+    Kept ones go by the file's contents, not its date, which FAT and exFAT
+    drives keep to 2 seconds. Only the games are kept: a whole loaded database
+    takes about six times the memory."""
+    kept = _KEPT_GAMES.get()
+    xml_path = find_database(system_name, databases_dir) if kept is not None else None
+    digest = b""
+    if kept is not None and xml_path is not None:
+        digest = hashlib.blake2b(xml_path.read_bytes(), digest_size=16).digest()
+        found = kept.get(str(xml_path))
+        if found is not None and found[0] == digest:
+            return found[1]
+    db = load_database(system_name, databases_dir)
+    games = GameList(db.games(), db.commented_out_names())
+    if kept is not None and xml_path is not None:
+        for game in games.games.values():
+            game.xml_template = ""      # only a save needs it
+        kept[str(xml_path)] = (digest, games)
+    return games
+
+
 def _text(el, tag: str) -> str:
     child = el.find(tag)
     if child is not None and child.text:
@@ -1152,11 +1202,22 @@ def _edit_game_fields(text: str, edits: dict) -> Optional[str]:
                 return None
     if done != set(edits):
         return None
-    # From the end, so earlier offsets hold; at one spot, a replaced element
-    # before an insertion, and later fields before earlier ones.
-    for start, end, _order, new in sorted(replacements, key=lambda r: r[:3], reverse=True):
-        text = text[:start] + new + text[end:]
-    return text
+    # At one spot, an insertion comes before a replaced element, and earlier
+    # fields come before later ones.
+    return _with_edits(text, [(start, end, new) for start, end, _order, new in
+                              sorted(replacements, key=lambda r: r[:3])])
+
+
+def _with_edits(text: str, edits: "list[tuple[int, int, str]]") -> str:
+    """*text* with every (start, end, new text) of *edits* in place. They are in
+    the order they come in *text*, and none overlap."""
+    pieces = []
+    done = 0
+    for start, end, new in edits:
+        pieces += (text[done:start], new)
+        done = end
+    pieces.append(text[done:])
+    return "".join(pieces)
 
 
 _DECLARED_ENCODING = re.compile(r"""\A\ufeff?<\?xml[^>]*\bencoding\s*=\s*["']([^"']+)["']""")
@@ -1342,6 +1403,4 @@ def _insert_game_blocks(text: str, existing: list["GameEntry"],
     stamp = _LAST_LIST_UPDATE.search(head)
     if stamp is not None:
         edits.append((stamp.start(2), stamp.end(2), datetime.now().strftime("%Y-%m-%d")))
-    for start, end, replacement in sorted(edits, key=lambda e: e[0], reverse=True):
-        text = text[:start] + replacement + text[end:]
-    return text
+    return _with_edits(text, sorted(edits, key=lambda e: e[0]))

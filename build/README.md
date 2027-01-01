@@ -29,12 +29,16 @@ Do not change Win7 pins without validation on Win7 SP1.
 
 The driver generates shims and invokes one-file PyInstaller per target.
 Only top-level active assets are bundled, never `assets/archive`.
+A one-file EXE unpacks its data files at every start, so only `UNPACKED_ASSETS`
+are data files. Each other asset becomes a Python module, which stays inside the
+EXE: read it through `spindoctor/_bundled.py`, never by its path.
 Inspect `TARGETS`, `HIDDEN_IMPORTS` and `iter_bundle_assets` when adding workers
 or assets. Do not assume a successful Python-source test validates bundling.
 
 The smoke harness copies each EXE alone into an isolated folder with stripped
 PATH and checks worker dispatch, exit codes, media, BAT waiting, GUI readiness
 and worker cleanup using bounded waits.
+It also prints how long each EXE takes to start and how much a start unpacks.
 
 ## Lock files
 

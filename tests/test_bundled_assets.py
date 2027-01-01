@@ -6,14 +6,18 @@ install_system_video, install_system_theme, and install_bundled_system_assets.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import shutil
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from spindoctor import _bundled
 from spindoctor.rocketlauncher import (
     _BACKGROUND_ASSETS,
     _VIDEO_ASSETS,
@@ -26,6 +30,8 @@ from spindoctor.rocketlauncher import (
     install_system_theme,
     install_system_video,
     install_system_wheel_art,
+    install_toolkit_wheel_art,
+    remove_toolkit_wheel_art,
 )
 
 SYNTHETIC = ("Favorites", "Most Played", "Recently Played", "Recompiled")
@@ -401,3 +407,61 @@ class TestFillDefaultTheme:
         status = fill_default_theme(hs, "MAME", dry_run=True)
         assert status == "dry_run"
         assert not self._default_path(hs, "MAME").exists()
+
+
+# ── a one-file EXE, where the media are modules ────────────────────────────────
+
+ASSETS = Path(__file__).resolve().parent.parent / "spindoctor" / "assets"
+
+
+@pytest.fixture
+def packed(tmp_path, monkeypatch):
+    """The small media as build_windows.py puts them in an EXE, with no files left
+    to fall back on.  Returns the names of the modules read."""
+    spec = importlib.util.spec_from_file_location(
+        "build_windows", Path(__file__).resolve().parent.parent / "build" / "build_windows.py")
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+    small = tmp_path / "small"
+    small.mkdir()
+    for name in ("navigate_sound.mp3", "theme_Favorites.zip", "music_Favorites.mp3", "toolkit_refresh-all.png"):
+        shutil.copy2(ASSETS / name, small / name)
+    monkeypatch.setattr(build, "ASSETS_DIR", small)
+    build.write_media_modules(tmp_path / "media")
+    monkeypatch.syspath_prepend(str(tmp_path / "media"))
+    monkeypatch.setattr(_bundled, "ASSETS", tmp_path / "nothing-unpacked")
+    read = []
+    real = importlib.import_module
+    monkeypatch.setattr(_bundled.importlib, "import_module", lambda name: read.append(name) or real(name))
+    return read
+
+
+def test_media_in_an_exe_are_installed_byte_for_byte(tmp_path, packed):
+    hs = _hs_dir(tmp_path)
+    dest, status = install_system_navigate_sound(hs, "Favorites")
+    assert status == "installed" and dest.read_bytes() == (ASSETS / "navigate_sound.mp3").read_bytes()
+    dest, status = install_system_music(hs, "Favorites")
+    assert status == "installed" and dest.name == "Favorites.mp3"
+    assert dest.read_bytes() == (ASSETS / "music_Favorites.mp3").read_bytes()
+    assert install_system_video(hs, "Favorites") == (None, "no_asset")      # not one of this EXE's
+    assert not [name for name in sys.modules if name.startswith("spindoctor_media_")]    # none stays in memory
+
+
+def test_media_in_an_exe_are_read_only_to_be_written(tmp_path, packed):
+    hs = _hs_dir(tmp_path)
+    assert install_system_theme(hs, "Favorites", dry_run=True)[1] == "dry_run"
+    own = hs / "Media" / "Main Menu" / "Themes" / "Favorites.zip"
+    own.parent.mkdir(parents=True)
+    own.write_bytes(b"the cabinet's own")
+    assert install_system_theme(hs, "Favorites")[1] == "skipped"
+    assert packed == [] and own.read_bytes() == b"the cabinet's own"
+
+
+def test_an_exe_removes_only_its_own_logo(tmp_path, packed):
+    hs = _hs_dir(tmp_path)
+    helper = SimpleNamespace(key="refresh-all", name="Refresh All")
+    logo, status = install_toolkit_wheel_art(hs, "Toolkit", helper)
+    assert status == "installed"
+    assert remove_toolkit_wheel_art(hs, "Toolkit", helper, apply=True) == logo and not logo.exists()
+    logo.write_bytes(b"the cabinet's own")
+    assert remove_toolkit_wheel_art(hs, "Toolkit", helper, apply=True) is None and logo.exists()

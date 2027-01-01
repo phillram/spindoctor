@@ -46,6 +46,7 @@ import xml.etree.ElementTree as ET
 import xml.sax.saxutils as _xml_saxutils
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import lru_cache, partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Iterable, Optional
 
@@ -700,6 +701,7 @@ def synth_colors_section(
     info: ControlInfo,
     palette: dict[str, str],
     named_palette: "Optional[list]" = None,
+    name_color: "Optional[Callable[[str], str]]" = None,
 ) -> IniSection:
     """Build a Colors.ini section for *info* using the configured default palette.
 
@@ -715,23 +717,26 @@ def synth_colors_section(
     (``ledcolor1=FF0000``, ``joystick=FFFFFF``, …).  The legacy format is not
     readable by LedBlinky itself; callers should always provide *named_palette*
     when ``Color-RGB.ini`` is available.
+
+    *name_color* is *named_palette*'s :func:`_color_namer`, from a caller that
+    builds many games' sections.
     """
+    if name_color is None and named_palette is not None:
+        name_color = _color_namer(named_palette)
     lines = []
     n = info.num_buttons or 6
     for i in range(1, n + 1):
         key = f"button{i}"
         hex_color = palette.get(key) or palette.get(f"button{((i - 1) % 6) + 1}", "FFFFFF")
-        if named_palette is not None:
-            color_name = _nearest_color_name(hex_color, named_palette)
-            lines.append(f"P1_BUTTON{i}={color_name}")
+        if name_color is not None:
+            lines.append(f"P1_BUTTON{i}={name_color(hex_color)}")
         else:
             lines.append(f"ledcolor{i}={hex_color}")
     for old_key, new_key in (("joystick", "P1_JOYSTICK"), ("start", "P1_START"), ("coin", "P1_COIN")):
         if old_key in palette:
             hex_color = palette[old_key]
-            if named_palette is not None:
-                color_name = _nearest_color_name(hex_color, named_palette)
-                lines.append(f"{new_key}={color_name}")
+            if name_color is not None:
+                lines.append(f"{new_key}={name_color(hex_color)}")
             else:
                 lines.append(f"{old_key}={hex_color}")
     return IniSection(name=info.rom_name, lines=lines)
@@ -869,9 +874,11 @@ def generate_for_roms(
     def synth_controls(rom: str, info: ControlInfo, nl: str) -> str:
         return _library.render_section(rom, synth_controls_section(info).lines, nl)
 
+    name_color = _color_namer(named_palette) if named_palette is not None else None
+
     def synth_colors(rom: str, info: ControlInfo, nl: str) -> str:
         section = synth_colors_section(info, config.ledblinky_default_colors,
-                                       named_palette=named_palette)
+                                       named_palette=named_palette, name_color=name_color)
         return _library.render_section(rom, section.lines, nl)
 
     # (kind, live file, library file, synthesizer)
@@ -2206,6 +2213,12 @@ def _nearest_color_name(hex_code: str, palette: "list[ColorEntry]") -> str:
     return best_name
 
 
+def _color_namer(palette: "list[ColorEntry]") -> "Callable[[str], str]":
+    """:func:`_nearest_color_name` in *palette*, remembering each color's answer:
+    thousands of games share a handful of colors."""
+    return lru_cache(maxsize=None)(partial(_nearest_color_name, palette=palette))
+
+
 @dataclass
 class NormalizeResult:
     """Return value from :func:`normalize_colors_ini`."""
@@ -2285,6 +2298,7 @@ def normalize_colors_ini(
     _, palette = parse_color_rgb_ini(color_rgb_path)
     if not palette:
         raise ValueError(f"{COLOR_RGB_NAME} contains no color entries")
+    name_color = _color_namer(palette)
 
     text = _read_editable_text(colors_ini_path)
     lines = text.splitlines(keepends=True)
@@ -2310,14 +2324,14 @@ def normalize_colors_ini(
                     m = _LEDCOLOR_RE.match(key_s)
                     if m:
                         new_key = f"P1_BUTTON{m.group(1)}"
-                        color_name = _nearest_color_name(val_s, palette)
+                        color_name = name_color(val_s)
                         new_buf.append(f"{new_key}={color_name}{eol}")
                         key_changes.append((key_s, new_key, color_name))
                         kc += 1
                         continue
                     mapped = _LEGACY_KEY_MAP.get(key_s.lower())
                     if mapped:
-                        color_name = _nearest_color_name(val_s, palette)
+                        color_name = name_color(val_s)
                         new_buf.append(f"{mapped}={color_name}{eol}")
                         key_changes.append((key_s, mapped, color_name))
                         kc += 1
@@ -2743,7 +2757,7 @@ def fill_default_colors(
         ``Colors.ini`` is absent.
     """
     from .config import get_systems
-    from .database import find_database, load_database
+    from .database import find_database, read_games
 
     result = FillDefaultsResult(dry_run=dry_run)
 
@@ -2816,10 +2830,10 @@ def fill_default_colors(
         if db_path is None:
             continue
         try:
-            db = load_database(sys_name, Path(config.databases_dir))
+            games = read_games(sys_name, Path(config.databases_dir)).games
         except Exception:
             continue
-        for rom_name in db.games():
+        for rom_name in games:
             roms_checked += 1
             if rom_name in existing_sections:
                 # ROM already has a Colors.ini section.  Check for override.
@@ -4550,12 +4564,12 @@ def _wheel_game_names(config: Config, system: str) -> "Optional[list[str]]":
     """The game names in a wheel's HyperSpin database, or None if it can't be read."""
     if not config.databases_dir or not Path(config.databases_dir).exists():
         return None
-    from .database import find_database, load_database
+    from .database import find_database, read_games
 
     if find_database(system, Path(config.databases_dir)) is None:
         return None
     try:
-        return list(load_database(system, Path(config.databases_dir)).games())
+        return list(read_games(system, Path(config.databases_dir)).games)
     except Exception:  # noqa: BLE001 - an unreadable database means "unknown"
         return None
 

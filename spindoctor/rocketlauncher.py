@@ -14,6 +14,7 @@ from ._compat import et_indent
 from .config import Config, get_rom_extensions, get_system_overrides
 from .mainmenu import _main_menu_path
 from . import video_box
+from ._bundled import copy_media, find_media, read_media
 from ._utils import atomic_write_bytes
 from ._text import (
     read_editable_text,
@@ -1113,7 +1114,7 @@ def _install_asset(
     if dry_run:
         return dest, "dry_run"
     dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(src, dest)
+    copy_media(src, dest)
     return dest, "overwritten" if already_exists else "installed"
 
 
@@ -1121,12 +1122,9 @@ def _resolve_asset(
     registry: dict[str, str],
     system_name: str,
 ) -> Optional[Path]:
-    """Return the absolute path to the bundled asset, or None if not registered."""
+    """Return the bundled asset (see :func:`find_media`), or None if not registered."""
     filename = registry.get(system_name)
-    if not filename:
-        return None
-    src = Path(__file__).parent / "assets" / filename
-    return src if src.exists() else None
+    return find_media(filename) if filename else None
 
 
 def install_system_wheel_art(
@@ -1160,9 +1158,8 @@ def install_system_wheel_art(
 def _toolkit_art(hyperspin_dir: Path, system_name: str, helper) -> "tuple[Optional[Path], Path]":
     """The bundled logo for an `install-tools` helper (None if there's none) and
     where it goes: ``<hyperspin_dir>/Media/<system>/Images/Wheel/<name>.png``."""
-    src = Path(__file__).parent / "assets" / f"toolkit_{helper.key}.png"
     dest = hyperspin_dir / "Media" / system_name / "Images" / "Wheel" / f"{helper.name}.png"
-    return (src if src.is_file() else None), dest
+    return find_media(f"toolkit_{helper.key}.png"), dest
 
 
 def install_toolkit_wheel_art(hyperspin_dir: Path, system_name: str, helper) -> "tuple[Optional[Path], str]":
@@ -1186,7 +1183,7 @@ def remove_toolkit_wheel_art(hyperspin_dir: Path, system_name: str, helper, *, a
     """
     src, dest = _toolkit_art(hyperspin_dir, system_name, helper)
     try:
-        if src is None or not dest.is_file() or dest.read_bytes() != src.read_bytes():
+        if src is None or not dest.is_file() or dest.read_bytes() != read_media(src):
             return None
         if apply:
             dest.unlink()
@@ -1198,9 +1195,8 @@ def remove_toolkit_wheel_art(hyperspin_dir: Path, system_name: str, helper, *, a
 def _toolkit_video(hyperspin_dir: Path, system_name: str, name: str, asset: str) -> "tuple[Optional[Path], Path]":
     """A bundled Toolkit video (None if there's none) and where it goes:
     ``<hyperspin_dir>/Media/<system>/Video/<name>.mp4``."""
-    src = Path(__file__).parent / "assets" / asset
     dest = hyperspin_dir / "Media" / system_name / "Video" / f"{name}.mp4"
-    return (src if src.is_file() else None), dest
+    return find_media(asset), dest
 
 
 def _install_toolkit_video(src: "Optional[Path]", dest: Path) -> "tuple[Optional[Path], str]":
@@ -1215,8 +1211,10 @@ def _install_toolkit_video(src: "Optional[Path]", dest: Path) -> "tuple[Optional
 
 def _remove_toolkit_video(src: "Optional[Path]", dest: Path, *, apply: bool) -> Optional[Path]:
     try:
-        if (src is None or not dest.is_file() or dest.stat().st_size != src.stat().st_size
-                or dest.read_bytes() != src.read_bytes()):
+        if src is None or not dest.is_file():
+            return None
+        video = read_media(src)
+        if dest.stat().st_size != len(video) or dest.read_bytes() != video:
             return None
         if apply:
             dest.unlink()

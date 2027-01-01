@@ -57,6 +57,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Iterable, Optional
 
 from ._utils import _replace_when_free
+from .mediafiles import HEAD_BYTES, Heads
 
 if TYPE_CHECKING:
     from .media_scan import ImportResult
@@ -368,6 +369,21 @@ def shows_black(path: Path) -> bool:
     return compat is not None and bool(compat & SET5)
 
 
+def _other_picture_in(fh, end: int) -> Optional[str]:
+    """:func:`other_picture` of the MP4 open in *fh*."""
+    codecs = mp4_codecs(fh, end)
+    picture = codecs[0] if codecs else None
+    return picture if picture and picture != H264 else None
+
+
+def _sound_in(fh, end: int) -> Optional[str]:
+    """:func:`sound_codec` of the MP4 open in *fh*."""
+    try:
+        return _mp4_sound(fh, end)
+    except struct.error:
+        return None
+
+
 def other_picture(path: Path) -> Optional[str]:
     """The codec of *path*'s picture when HyperSpin can't play it: an MP4 /
     M4V / MOV whose first video track isn't H.264 (``"MPEG-4 Part 2"``,
@@ -377,11 +393,9 @@ def other_picture(path: Path) -> Optional[str]:
         return None
     try:
         with open(path, "rb") as fh:
-            codecs = mp4_codecs(fh, os.fstat(fh.fileno()).st_size)
+            return _other_picture_in(fh, os.fstat(fh.fileno()).st_size)
     except OSError:
         return None
-    picture = codecs[0] if codecs else None
-    return picture if picture and picture != H264 else None
 
 
 def sound_codec(path: Path) -> Optional[str]:
@@ -393,8 +407,8 @@ def sound_codec(path: Path) -> Optional[str]:
         return None
     try:
         with open(path, "rb") as fh:
-            return _mp4_sound(fh, os.fstat(fh.fileno()).st_size)
-    except (OSError, struct.error):
+            return _sound_in(fh, os.fstat(fh.fileno()).st_size)
+    except OSError:
         return None
 
 
@@ -607,6 +621,7 @@ class Scan:
     other: list[OtherVideo] = field(default_factory=list)          # the picture isn't H.264
     silent: list[SilentVideo] = field(default_factory=list)
     unplayed: list[UnplayedVideo] = field(default_factory=list)    # not looked at: the .flv plays
+    heads: Heads = field(default_factory=Heads, repr=False, compare=False)    # how each one read starts
 
     def other_by_wheel(self) -> dict[str, list[OtherVideo]]:
         """:attr:`other`, wheel by wheel, in the order they were found."""
@@ -660,17 +675,33 @@ def find_videos(folders: Iterable[tuple[str, Path]]) -> Scan:
                 scan.unplayed.append(UnplayedVideo(system, path))
                 continue
             scan.read += 1
-            compat = compat_byte(path)
+            _look_at(system, path, scan)
+    return scan
+
+
+def _look_at(system: str, path: Path, scan: Scan) -> None:
+    """Add what is wrong with the video *path* to *scan*: :func:`compat_byte`,
+    :func:`other_picture`, and :func:`plays_silent` with the file opened once."""
+    suffix = path.suffix.lower()
+    try:
+        with open(path, "rb") as fh:
+            info = os.fstat(fh.fileno())
+            scan.heads.keep(path, info, fh.read(HEAD_BYTES))
+            end = info.st_size
+            compat = compat_in(fh, end, flv=suffix == ".flv")
+            if compat is not None and compat & SET5:
+                scan.black.append(BlackVideo(system, path))
+            if suffix not in SOUND_EXTENSIONS:
+                return
             if compat is None:                       # not H.264, or not a video at all
-                picture = other_picture(path)
+                picture = _other_picture_in(fh, end)
                 if picture:
                     scan.other.append(OtherVideo(system, path, picture))
-            elif compat & SET5:
-                scan.black.append(BlackVideo(system, path))
-            codec = plays_silent(path)
-            if codec:
+            codec = _sound_in(fh, end)
+            if codec and codec != AAC:
                 scan.silent.append(SilentVideo(system, path, codec))
-    return scan
+    except OSError:
+        return                                       # can't be read: nothing to say about it
 
 
 @dataclass

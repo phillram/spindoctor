@@ -381,6 +381,26 @@ def test_upsert_groups_replaces_dedupes_and_adds_emulators():
     ET.fromstring(text)   # still well-formed
 
 
+def test_groups_are_looked_for_once_per_edit(monkeypatch):
+    class Counted:
+        scans = 0
+
+        def finditer(self, text):
+            Counted.scans += 1
+            return real.finditer(text)
+    real = lp._EMU_RE
+    doc = lp.ControlsXmlDoc(CONTROLS_XML)
+    monkeypatch.setattr(lp, "_EMU_RE", Counted())
+    for _ in range(50):         # one for each game of a wheel
+        assert set(doc.groups_of("SEGA_NAOMI")) == set(lp.ControlsXmlDoc.groups(doc.emulators()["SEGA_NAOMI"]))
+        assert doc.groups_of("NO_SUCH_SYSTEM") is None
+    assert Counted.scans == 1
+    doc.upsert_groups("Sega Naomi", [lp.GroupXml(name="brand_new")])
+    assert lp.emu_key("brand_new") in doc.groups_of("SEGA_NAOMI")
+    doc.upsert_groups("No Such System", [lp.GroupXml(name="DEFAULT")])
+    assert "DEFAULT" in doc.groups_of("NO_SUCH_SYSTEM")
+
+
 # ── end to end ────────────────────────────────────────────────────────────────
 
 def test_plan_profiles_end_to_end(cabinet):
