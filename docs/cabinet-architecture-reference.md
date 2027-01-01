@@ -129,6 +129,14 @@ Rom_Extension=zip|7z|txt
 Module=MAME.ahk
 ```
 
+RocketLauncher takes an emulator's keys from the first file with its section, so
+an `[MAME]` section without `Emu_Path` in a system's own file hides the one in
+`Global Emulators.ini`, and no game starts. `generate-config` writes no emulator
+section for a new wheel. In existing settings it changes `Rom_Path` (and for a PC
+wheel what its per-game INIs need), and keeps every other line. Each changed file
+is backed up. With `--output-dir`, only files that would change are written, as
+edited copies of the live ones.
+
 System emulator definitions and `Games.ini` overrides can supersede defaults.
 Check the effective selection, not just the global entry. `audit` uses
 RocketLauncher ROM paths where configured; `check-archive-ext` compares archive

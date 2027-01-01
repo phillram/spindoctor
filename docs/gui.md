@@ -19,6 +19,9 @@ without being pulled back down, then return to the bottom to resume following.
 actions, not a universal write lock: configuration, lists and helper-file
 generation can save without it. Undo on most pages asks first and then acts,
 even with it off. Console commands use their own arguments.
+**Save order** on Main menu order, like the one for games, only shows the new
+order while it is off. A system added to the menu since the table was loaded is
+kept, at the end.
 Read warnings before scheduling or invoking live cabinet actions.
 See [command safety](commands.md#safety).
 

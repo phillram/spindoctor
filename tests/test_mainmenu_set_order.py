@@ -6,6 +6,8 @@ from a text file, one system per line, and keeps hidden wheels hidden.
 """
 from __future__ import annotations
 
+import xml.etree.ElementTree as ET
+
 import pytest
 from click.testing import CliRunner
 
@@ -202,3 +204,57 @@ def test_reorder_says_what_is_wrong(tmp_path, monkeypatch, args, expected):
     result = CliRunner().invoke(cli, ["mainmenu", "reorder", *args])
     assert result.exit_code == 1
     assert expected in result.output
+
+
+# ── the GUI's Save order, without a window ───────────────────────────────────
+
+def _gui(monkeypatch, tmp_path, apply_changes=True):
+    from types import SimpleNamespace
+
+    from spindoctor import gui
+
+    menu = tmp_path / "hs" / "Databases" / "Main Menu" / "Main Menu.xml"
+    menu.parent.mkdir(parents=True)
+    menu.write_text('<menu><game name="MAME"/><game name="NES"/><game name="SNES"/></menu>', encoding="utf-8")
+    monkeypatch.setattr(gui, "load_config", lambda: config_mod.Config(hyperspin_dir=str(tmp_path / "hs")))
+    app = gui._SpinDoctorGUI.__new__(gui._SpinDoctorGUI)
+    app.said = []
+    app._global_apply_var = SimpleNamespace(get=lambda: apply_changes)
+    app.messagebox = SimpleNamespace(askyesno=lambda *_a, **_k: True)
+    app._proc, app._run_history = None, []
+    app._mm_repopulate_tree = app._refresh_logs_tab = lambda: None
+    app._set_status = app._append_output = app._flash_status = app.said.append
+    app._run_background = lambda work, done, _failed: done(work())
+    app._mm_refresh()
+    return app, menu
+
+
+def test_gui_save_order_keeps_systems_added_since_the_table_was_loaded(monkeypatch, tmp_path):
+    app, menu = _gui(monkeypatch, tmp_path)
+    app._mm_data.insert(0, app._mm_data.pop())   # SNES first
+    app._mm_data[1]["enabled"] = "No"            # MAME hidden
+    app._mm_dirty = True
+    menu.write_text('<menu><game name="MAME"/><game name="Toolkit" exe="true"/>'
+                    '<game name="SNES"/></menu>', encoding="utf-8")   # Toolkit added, NES taken off
+
+    app._mm_save_order()
+
+    saved = [dict(g.attrib) for g in ET.parse(menu).getroot()]
+    assert saved == [{"name": "SNES"}, {"name": "MAME", "enabled": "False"}, {"name": "Toolkit", "exe": "true"}]
+    assert [row["system"] for row in app._mm_data] == ["SNES", "MAME", "Toolkit"]
+    assert not app._mm_dirty
+    assert any("Kept at the end" in line and "Toolkit" in line for line in app.said)
+
+
+def test_gui_save_order_only_previews_while_apply_is_off(monkeypatch, tmp_path):
+    app, menu = _gui(monkeypatch, tmp_path, apply_changes=False)
+    before = menu.read_bytes()
+    app._mm_data.reverse()
+    app._mm_dirty = True
+
+    app._mm_save_order()
+
+    assert menu.read_bytes() == before
+    assert list(menu.parent.iterdir()) == [menu]
+    assert app._mm_dirty and [row["system"] for row in app._mm_data] == ["SNES", "NES", "MAME"]
+    assert any("DRY RUN" in line for line in app.said)

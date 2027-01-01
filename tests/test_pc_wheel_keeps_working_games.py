@@ -111,3 +111,21 @@ def test_another_program_than_the_pick_is_not_stale(wheel, overwrite):
     wheel.run("pc-rename", "--apply", *extra)
     assert "OR2006C2C.EXE" in wheel.own()["OutRun"] and "FadeTitle=OutRun" in wheel.own()["OutRun"]
     assert ("Old Folder" in wheel.own()["Moved"]) is not overwrite
+
+
+def test_an_origin_game_stays_on_the_wheel(wheel):
+    gone = f"Application={wheel.dirs['roms'] / wheel.system / 'Gone' / 'game.exe'}\n"
+    wheel(["New/New.exe"], ["Dead Space", "Gone"],
+          {"Dead Space": "OriginGame=true\nFadeTitle=Dead Space", "Gone": gone + "OriginGame=false"})
+    wheel.run("add-pc-system", "--apply")
+    assert wheel.games() == ["Dead Space", "New"]
+    assert sorted(wheel.own()) == ["Dead Space", "New"]
+
+
+def test_the_wheels_settings_are_backed_up_before_they_change(wheel):
+    wheel(["New/New.exe"], [])
+    before = wheel.settings()
+    wheel.run("add-pc-system", "--apply")
+    assert wheel.settings() != before and "Rom_Extension=ini" in wheel.settings()
+    saved, = wheel.dirs["backups"].rglob("Emulators.ini*")
+    assert saved.read_text(encoding="utf-8") == before

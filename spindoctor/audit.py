@@ -426,6 +426,38 @@ def find_system_roms(
     return SystemRoms(roms=scan_roms(system_name, Path(config.roms_dir)))
 
 
+def missing_rom_folders(system_name: str, config: Config, game_names: Iterable[str] = (),
+                        rom_index: Optional[RomPathIndex] = None) -> list[str]:
+    """Folders :func:`find_system_roms` looks in that can't be listed now.
+
+    With one of them on a drive that isn't connected, every game kept there
+    looks deleted, so nothing may be removed for having no ROM.  *game_names*
+    adds the folders of the systems their ``Games.ini`` ``System=`` names.
+    """
+    look = (rom_index if rom_index is not None else RomPathIndex(config)).look
+    roms = Path(config.roms_dir) / system_name
+    folders: list[tuple[str, Optional[Path]]] = [(str(roms), roms)]
+    if look is not None and not get_system_overrides().get(system_name, {}).get("recursive_scan"):
+        if not look.rl_dir.is_dir():  # its settings say where the games are
+            return [str(look.rl_dir)]
+        own = look.source(system_name)
+        if own is not None and own.exts and any(folder is not None for _el, folder in own.folders):
+            folders = list(own.folders)
+        overrides = look.game_overrides(system_name)
+        for name in game_names:
+            emulator, other = overrides.get(name.lower(), ("", ""))
+            borrowed = look.source(other, emulator) if other else None
+            folders += borrowed.folders if borrowed is not None else []
+    out: list[str] = []
+    for element, folder in folders:
+        if folder is not None and (look.listing(folder) is not None if look is not None else folder.is_dir()):
+            continue
+        shown = element if folder is None or element == str(folder) else f"{element} ({folder})"
+        if shown not in out:
+            out.append(shown)
+    return out
+
+
 def system_rom_files(system_name: str, config: Config,
                      rom_index: Optional[RomPathIndex] = None) -> list[Path]:
     """Every file of *system_name* that RocketLauncher could launch, every format

@@ -419,8 +419,10 @@ def test_uninstall_tools_add_to_system_also_removes_legacy_pcl_files(cabinet):
     # version of install-tools would have done before this fix).
     pcl_dir = rl / "Modules" / "PCLauncher" / "Toolkit"
     pcl_dir.mkdir(parents=True)
-    (pcl_dir / "Refresh Favorites.bat").write_text("@echo off\r\n", encoding="utf-8")
-    (pcl_dir / "Refresh Favorites.ini").write_text("[Settings]\r\n", encoding="utf-8")
+    (pcl_dir / "Refresh Favorites.bat").write_text(
+        "@echo off\r\nspindoctor-fav rebuild --apply\r\n", encoding="utf-8")
+    (pcl_dir / "Refresh Favorites.ini").write_text(
+        f"[Settings]\r\nApplicationPath={pcl_dir / 'Refresh Favorites.bat'}\r\n", encoding="utf-8")
 
     toolkit_dir = cabinet["hs"] / "Databases" / "Toolkit"
     toolkit_dir.mkdir(parents=True)
@@ -448,7 +450,8 @@ def test_uninstall_tools_add_to_system_skips_missing_db(cabinet):
     # delete — only the DB step is skipped.
     pcl_dir = cabinet["rl"] / "Modules" / "PCLauncher" / "Toolkit"
     pcl_dir.mkdir(parents=True)
-    (pcl_dir / "Refresh Favorites.bat").write_text("@echo off\r\n", encoding="utf-8")
+    (pcl_dir / "Refresh Favorites.bat").write_text(
+        "@echo off\r\nspindoctor-fav rebuild --apply\r\n", encoding="utf-8")
 
     runner = CliRunner()
     result = runner.invoke(
@@ -588,3 +591,81 @@ def test_install_tools_add_to_system_requires_apply_to_mutate_xml(cabinet):
     db = HyperspinDatabase("Toolkit", db_path)
     db.load()
     assert db.games() == {}, "database must not be mutated without --apply"
+
+
+# ── files of the same name that somebody else wrote ──────────────────────────
+
+def _toolkit(cabinet, game=""):
+    db = cabinet["hs"] / "Databases" / "Toolkit" / "Toolkit.xml"
+    db.parent.mkdir(parents=True)
+    db.write_text(f"<menu>{game}</menu>", encoding="utf-8")
+    return cabinet["rl"] / "Modules" / "PCLauncher" / "Toolkit"
+
+
+def _files(cabinet):
+    return {p: p.read_bytes() for d in ("hs", "rl") for p in cabinet[d].rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("line", [
+    "spindoctor-fav rebuild --apply",                                                    # 1.x, source installs
+    '"C:\\SpinDoctor\\spindoctor-fav.exe" rebuild --apply',                              # 2.x
+    'start "" /B /WAIT "C:\\SD 3\\SD.exe" --run-tool spindoctor-fav rebuild --apply',     # 3.x
+    'start "" /B /WAIT %SPINDOCTOR_EXE% --run-tool spindoctor-fav rebuild --apply',      # 4.x
+])
+@pytest.mark.parametrize("wheel", [[], ["--add-to-system", "Toolkit"]])
+def test_helpers_of_every_version_are_updated_and_removed(cabinet, line, wheel):
+    folder = _toolkit(cabinet)
+    if not wheel:
+        folder = cabinet["rl"] / "Modules" / "HyperLaunch" / "Tools" / "spindoctor"
+    folder.mkdir(parents=True)
+    bat = folder / "Refresh Favorites.bat"
+    old = f"@echo off\r\n{line}\r\nif errorlevel 1 pause\r\n".encode()
+    for command in (["install-tools"], ["uninstall-tools"]):
+        bat.write_bytes(old)
+        result = CliRunner().invoke(
+            cli, [*command, "--tool", "refresh-favorites", *wheel, "--apply"], catch_exceptions=False)
+        assert result.exit_code == 0, result.output
+        assert bat.exists() == (command == ["install-tools"])
+        assert not bat.exists() or bat.read_bytes() != old
+
+
+@pytest.mark.parametrize("apply", [[], ["--apply"]])
+@pytest.mark.parametrize("wheel", [[], ["--add-to-system", "Toolkit"]])
+def test_a_bat_of_the_same_name_is_left_alone(cabinet, wheel, apply):
+    folder = _toolkit(cabinet, '<game name="Refresh All"/>')
+    module = folder.with_suffix(".ini")
+    if not wheel:
+        folder = cabinet["rl"] / "Modules" / "HyperLaunch" / "Tools" / "spindoctor"
+    folder.mkdir(parents=True)
+    (folder / "Refresh All.bat").write_bytes(
+        b"@echo off\r\nREM like spindoctor-fav rebuild, but mine\r\ncall D:\\scripts\\sync.cmd\r\n")
+    (folder / "Refresh All.ini").write_bytes(b"[Settings]\r\nApplicationPath=Refresh All.bat\r\n")
+    module.parent.mkdir(parents=True, exist_ok=True)
+    module.write_bytes(b"[Refresh All]\r\nApplication=Refresh All.bat\r\n")
+    before = _files(cabinet)
+
+    picks = ["--tool", "refresh-favorites,refresh-all", *wheel, *apply]
+    result = CliRunner().invoke(cli, ["install-tools", *picks], catch_exceptions=False)
+    assert result.exit_code == 1
+    assert "aren't SpinDoctor's" in " ".join(result.output.split())
+    assert _files(cabinet) == before
+
+    result = CliRunner().invoke(cli, ["uninstall-tools", *wheel, *apply], catch_exceptions=False)
+    assert result.exit_code == 0
+    assert "left alone, not SpinDoctor's: Refresh All" in " ".join(result.output.split())
+    assert _files(cabinet) == before
+
+
+@pytest.mark.parametrize("apply", [[], ["--apply"]])
+def test_a_wheel_entry_that_starts_another_program_is_left_alone(cabinet, apply):
+    """A "Restart Cabinet" set up by hand needs no .bat file."""
+    folder = _toolkit(cabinet, '<game name="Restart Cabinet"/>')
+    folder.parent.mkdir(parents=True)
+    folder.with_suffix(".ini").write_bytes(
+        b"[Restart Cabinet]\r\nApplication=C:\\Windows\\System32\\shutdown.exe\r\nParameters=/r /t 0\r\n")
+    before = _files(cabinet)
+    for command, code in (("install-tools", 1), ("uninstall-tools", 0)):
+        result = CliRunner().invoke(cli, [command, "--tool", "restart-cabinet", "--add-to-system", "Toolkit", *apply],
+                                    catch_exceptions=False)
+        assert result.exit_code == code, result.output
+        assert _files(cabinet) == before

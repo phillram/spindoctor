@@ -5784,6 +5784,10 @@ def install_tools(tools, output_dir, add_to_system, after_intro_minutes, apply_c
     you can launch like any other.
 
     \b
+    A .bat (or, on a wheel, a PCLauncher setup) of the same name that isn't
+    SpinDoctor's is never replaced: the command then stops and writes nothing.
+
+    \b
     Previews by default; pass --apply to write.
 
     \b
@@ -5796,6 +5800,7 @@ def install_tools(tools, output_dir, add_to_system, after_intro_minutes, apply_c
     """
     from . import toolkit_helpers as th
     from ._utils import atomic_write_bytes
+    from .toolkit_status import not_own
 
     picked = _picked_helpers(tools, required=True)
     startup = [h for h in picked if h.startup]
@@ -5811,6 +5816,16 @@ def install_tools(tools, output_dir, add_to_system, after_intro_minutes, apply_c
                           "HyperSpin:[/red] " + ", ".join(h.key for h in th.STARTUP_HELPERS))
         sys.exit(2)
     config = _cfg()
+    module_ini: Optional[Path] = None
+
+    def _stop_if_taken() -> None:
+        taken = not_own((h.name for h in picked), [out], module_ini)
+        if taken:
+            err_console.print("[red]Nothing was written: these aren't SpinDoctor's, and would be replaced.[/red]")
+            for name, path in taken.items():
+                err_console.print(f"  {name}: {escape(str(path))}")
+            err_console.print("Rename or move them first, or leave those helpers out of --tool.")
+            sys.exit(1)
 
     if add_to_system:
         # Wheel-integration mode: bats live next to the per-game INIs
@@ -5844,6 +5859,8 @@ def install_tools(tools, output_dir, add_to_system, after_intro_minutes, apply_c
                 f"\"{add_to_system}\"[/cyan]) before adding tool entries to it."
             )
             sys.exit(1)
+        module_ini = Path(config.rocketlauncher_dir) / "Modules" / "PCLauncher" / f"{add_to_system}.ini"
+        _stop_if_taken()
         if not apply_changes:
             # A preview writes nothing, the .bat files included: older
             # versions left them in the wheel's folder with no wheel entry
@@ -5874,6 +5891,12 @@ def install_tools(tools, output_dir, add_to_system, after_intro_minutes, apply_c
             "[red]No --output-dir and rocketlauncher_dir is unset.[/red]"
         )
         sys.exit(1)
+    if not add_to_system:
+        _stop_if_taken()
+    # Helpers the picked ones took over go with this install, unless the name is somebody else's.
+    stale = th.replaced_by(h.name for h in picked)
+    others = not_own(stale, [out], module_ini)
+    stale = [name for name in stale if name not in others]
 
     if not apply_changes and not add_to_system:
         # Like every other cabinet writer, a preview writes nothing.
@@ -5885,7 +5908,7 @@ def install_tools(tools, output_dir, add_to_system, after_intro_minutes, apply_c
         console.print(
             f"Would write {len(bats)} helper(s) to [cyan]{out}[/cyan]: " + ", ".join(bats)
         )
-        for _stale_stem in th.replaced_by(h.name for h in picked):
+        for _stale_stem in stale:
             for _suffix in (".bat", ".ini"):
                 if (out / f"{_stale_stem}{_suffix}").is_file():
                     console.print(f"[yellow]would remove[/yellow] stale {_stale_stem}{_suffix}")
@@ -5906,9 +5929,8 @@ def install_tools(tools, output_dir, add_to_system, after_intro_minutes, apply_c
         f"[cyan]{out}[/cyan]: " + ", ".join(p.name for p in written_bats)
     )
 
-    # Remove files for helpers taken over by one picked in this install.
     # Other helpers are left working until their replacement is installed.
-    for _stale_stem in th.replaced_by(h.name for h in picked):
+    for _stale_stem in stale:
         for _suffix in (".bat", ".ini"):
             _stale_path = out / f"{_stale_stem}{_suffix}"
             if _stale_path.is_file():
@@ -5973,7 +5995,7 @@ def install_tools(tools, output_dir, add_to_system, after_intro_minutes, apply_c
 
     # Remove wheel entries for helpers taken over by the picked helpers.
     removed_db: list[str] = []
-    for _stale_stem in th.replaced_by(h.name for h in picked):
+    for _stale_stem in stale:
         if _stale_stem in db.games():
             db.remove_game(_stale_stem)
             removed_db.append(_stale_stem)
@@ -6037,7 +6059,7 @@ def install_tools(tools, output_dir, add_to_system, after_intro_minutes, apply_c
     rl_dir = Path(config.rocketlauncher_dir)
     from .rocketlauncher import write_toolkit_module_ini
     tool_entries = [(bat_path.stem, bat_path) for bat_path in written_bats]
-    module_ini = write_toolkit_module_ini(add_to_system, tool_entries, rl_dir)
+    write_toolkit_module_ini(add_to_system, tool_entries, rl_dir)
     console.print(
         f"[green]+[/green] wrote PCLauncher module INI → "
         f"[cyan]{module_ini}[/cyan]"
@@ -6128,6 +6150,10 @@ def uninstall_tools(tools, add_to_system, apply_changes):
       skipped.
 
     \b
+    A .bat or .ini of the same name that SpinDoctor didn't write is left
+    alone, along with its wheel entry.
+
+    \b
     Examples:
       spindoctor uninstall-tools --add-to-system Toolkit
       spindoctor uninstall-tools --add-to-system Toolkit --apply
@@ -6135,6 +6161,7 @@ def uninstall_tools(tools, add_to_system, apply_changes):
       spindoctor uninstall-tools --apply
     """
     from . import toolkit_helpers as th
+    from .toolkit_status import is_own_file, not_own
 
     picked = _picked_helpers(tools, required=False)
     # Remove the picked helpers and those they took over, in stable order.
@@ -6143,6 +6170,12 @@ def uninstall_tools(tools, add_to_system, apply_changes):
              else [h.name for h in th.HELPERS] + list(th.MERGED))
     config = _cfg()
     verb = "removed" if apply_changes else "would remove"
+
+    def _leave_others(names: "list[str]", folders: "list[Path]", module_ini: Optional[Path] = None) -> "list[str]":
+        others = not_own(names, folders, module_ini)
+        for name, path in others.items():
+            console.print(f"[dim]left alone, not SpinDoctor's: {name} ({escape(str(path))})[/dim]")
+        return [name for name in names if name not in others]
 
     if add_to_system:
         # ── Wheel-integration mode: mirror of install-tools --add-to-system ───
@@ -6176,8 +6209,10 @@ def uninstall_tools(tools, add_to_system, apply_changes):
             for stem in stems:
                 for suffix in (".bat", ".ini"):
                     p = search_dir / (stem + suffix)
-                    if p.exists():
+                    if p.exists() and is_own_file(p):
                         pending_files.append(p)
+        module_ini = rl_dir / "Modules" / "PCLauncher" / f"{add_to_system}.ini"
+        stems = _leave_others(stems, search_dirs, module_ini)
 
         if pending_files:
             console.print(
@@ -6199,7 +6234,6 @@ def uninstall_tools(tools, add_to_system, apply_changes):
 
         # ── Clean up PCLauncher module INI sections ───────────────────────────
         from .rocketlauncher import strip_toolkit_sections
-        module_ini = rl_dir / "Modules" / "PCLauncher" / f"{add_to_system}.ini"
         if module_ini.exists():
             content, found_sections = strip_toolkit_sections(
                 read_editable_text(module_ini), stems,
@@ -6299,6 +6333,7 @@ def uninstall_tools(tools, add_to_system, apply_changes):
         out = (Path(config.rocketlauncher_dir) / "Modules" / "HyperLaunch"
                / "Tools" / "spindoctor")
 
+        stems = _leave_others(stems, [out])
         pending_files = [
             out / (stem + ".bat")
             for stem in stems
@@ -10429,7 +10464,10 @@ def _commented_out_in(config, system: str, names) -> list[str]:
                    "(default: on; --no-add-missing to skip). A ROM whose "
                    "<game> entry is commented out (<!-- -->) is hidden on "
                    "purpose and left out.")
-@click.option("--remove-orphans", is_flag=True)
+@click.option("--remove-orphans", is_flag=True,
+              help="Remove entries with no matching ROM. Skipped, with exit "
+                   "code 1, for a system whose ROM folder isn't there, such "
+                   "as one on a drive that isn't connected.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Commit XML writes (default: dry-run preview).")
 @click.option("--output-dir", type=click.Path(), default=None)
@@ -10491,9 +10529,10 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
 
     _print_dry_run(apply_changes)
 
-    from .audit import RomPathIndex, audit_system, build_stub_entry
+    from .audit import RomPathIndex, audit_system, build_stub_entry, missing_rom_folders
 
     grand_added = grand_removed = grand_in_sync = 0
+    not_removed: "list[str]" = []  # systems whose orphans were left alone
     rom_index = RomPathIndex(config)
 
     for sys_name in systems:
@@ -10538,7 +10577,16 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
                 if not config.is_ignored(e.rom_name, sys_name)
                 and (wanted is None or e.rom_name.casefold() in wanted)
             ]
-            if orphans:
+            missing = missing_rom_folders(
+                sys_name, config, (e.rom_name for e in orphans), rom_index) if orphans else []
+            if missing:
+                err_console.print(
+                    f"  [red]✗[/red] {len(orphans)} entries have no ROM, but none "
+                    f"{'were' if apply_changes else 'would be'} removed: this folder isn't there, "
+                    f"or can't be read: {escape(', '.join(missing))}"
+                )
+                not_removed.append(sys_name)
+            elif orphans:
                 console.print(f"  Removing [cyan]{len(orphans)}[/cyan] orphan entries…")
                 for entry in orphans:
                     if not apply_changes:
@@ -10552,7 +10600,7 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
         if apply_changes and (added or removed):
             saved = _save_system_db(db, config, sys_name, out_base)
             console.print(f"  [green]Saved:[/green] {saved}")
-        elif not added and not removed:
+        elif not added and not removed and sys_name not in not_removed:
             console.print("  [green]Database already in sync.[/green]")
             grand_in_sync += 1
 
@@ -10578,6 +10626,14 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
             f"[red]{unmatched_games} --game name(s) matched no ROM file "
             "(file name without its extension).[/red]"
         )
+    if not_removed:
+        err_console.print(
+            f"[red]Entries with no ROM were kept in {len(not_removed)} system(s): "
+            f"{escape(', '.join(not_removed))}.[/red]\n"
+            "Connect the drive with their games, or correct Rom_Path in RocketLauncher, "
+            "then run this again."
+        )
+    if unmatched_games or not_removed:
         sys.exit(1)
 
 
@@ -10713,18 +10769,14 @@ def generate_config(all_systems, system, gen_rl, gen_menu, gen_stubs,
     """
     config = _checked_cfg()
 
-    from .config import get_system_overrides as _get_sys_overrides
     from .rocketlauncher import (
         SKIP_GENERATE_CONFIG,
-        _read_default_emulator_from_ini,
-        _rebase_rom_path_value,
-        _uses_pclauncher_placeholders,
         generate_global_emulators_ini,
         generate_hs_main_menu,
         generate_rl_system_ini,
         generate_system_db_stubs,
-        guess_emulator,
         plan_hs_main_menu,
+        plan_rl_system_ini,
         upsert_main_menu_system,
     )
 
@@ -10774,26 +10826,6 @@ def generate_config(all_systems, system, gen_rl, gen_menu, gen_stubs,
             + (f" [dim]— {len(skipped_managed)} managed/pseudo skipped[/dim]"
                if skipped_managed else "")
         )
-        def _read_existing_rom_path(ini_path: Path) -> Optional[str]:
-            from .rocketlauncher import _read_rom_path_from_ini
-
-            return _read_rom_path_from_ini(ini_path)
-
-        def _find_existing_ini(rl_base: Path, sys_name: str) -> Optional[Path]:
-            """Return the INI path that currently holds the system's Rom_Path.
-
-            Checks the folder-layout Emulators.ini first (the layout used by
-            HyperHQ-configured cabinets), then falls back to the flat .ini.
-            Returns None when neither exists (new system).
-            """
-            folder_ini = rl_base / "Settings" / sys_name / "Emulators.ini"
-            if folder_ini.exists():
-                return folder_ini
-            flat_ini = rl_base / "Settings" / f"{sys_name}.ini"
-            if flat_ini.exists():
-                return flat_ini
-            return None
-
         tbl = Table(box=box.SIMPLE, show_header=True)
         tbl.add_column("System", style="cyan")
         tbl.add_column("Emulator")
@@ -10807,152 +10839,45 @@ def generate_config(all_systems, system, gen_rl, gen_menu, gen_stubs,
             tbl.add_column("New Rom_Path")
             tbl.add_column("Status")
 
-        rl_base_dry = out_base or (Path(config.rocketlauncher_dir) if config.rocketlauncher_dir else None)
         for sys_name in systems:
-            emulator = guess_emulator(sys_name)
-
-            # Guard: if an existing Emulators.ini already declares PCLauncher
-            # as the default emulator but guess_emulator doesn't know this
-            # system (e.g. user-named Toolkit / Tools wheels), skip it.
-            # Overwriting with generate-config's default (RetroArch) would
-            # break all PCLauncher-launched entries in that wheel.
-            if rl_base_dry and emulator != "PCLauncher":
-                existing_emu_ini = rl_base_dry / "Settings" / sys_name / "Emulators.ini"
-                if existing_emu_ini.exists():
-                    try:
-                        txt = existing_emu_ini.read_text(encoding="utf-8", errors="replace")
-                        if "Default_Emulator=PCLauncher" in txt:
-                            skip_row = [
-                                sys_name,
-                                "[dim]PCLauncher (existing — skipped)[/dim]",
-                            ]
-                            if apply_changes:
-                                skip_row += ["[dim]preserved[/dim]", ""]
-                            else:
-                                skip_row += ["", "", "[dim]skipped[/dim]"]
-                            tbl.add_row(*skip_row)
-                            continue
-                    except OSError:
-                        pass
-
-            if not apply_changes:
-                _ovr = _get_sys_overrides().get(sys_name, {})
-                _ovr_rom = _ovr.get("rom_path") if isinstance(_ovr.get("rom_path"), str) else ""
-                new_rom_path = (
-                    _ovr_rom if _ovr_rom
-                    else (str(Path(config.roms_dir) / sys_name) if config.roms_dir else "")
-                )
-                # Mirror the MAME-variant fallback from generate_rl_system_ini:
-                # if the system name contains "MAME" and its named folder doesn't
-                # exist but roms_dir/MAME does, the real write will use that path.
-                if (
-                    not _ovr_rom
-                    and config.roms_dir
-                    and re.search(r"\bmame\b", sys_name, re.IGNORECASE)
-                    and not Path(new_rom_path).exists()
-                ):
-                    _mame_path = str(Path(config.roms_dir) / "MAME")
-                    if Path(_mame_path).exists():
-                        new_rom_path = _mame_path
-                # PCLauncher systems with placeholder INIs (or new ones) are
-                # pointed at Modules/PCLauncher/<system>/ by the real write.
-                _pc_placeholders = bool(
-                    emulator == "PCLauncher"
-                    and rl_base_dry
-                    and _uses_pclauncher_placeholders(sys_name, rl_base_dry)
-                )
-                if _pc_placeholders:
-                    new_rom_path = str(rl_base_dry / "Modules" / "PCLauncher" / sys_name)
-                existing_ini = (
-                    _find_existing_ini(rl_base_dry, sys_name)
-                    if rl_base_dry else None
-                )
-                current_rom_path = (
-                    _read_existing_rom_path(existing_ini)
-                    if existing_ini else None
-                )
-                # Check whether the existing file declares a MAME emulator —
-                # generate_rl_system_ini will preserve its path unconditionally.
-                _existing_emu_dry = (
-                    _read_default_emulator_from_ini(existing_ini)
-                    if existing_ini else None
-                )
-                _existing_uses_mame = bool(
-                    _existing_emu_dry
-                    and re.search(r"\bmame\b", _existing_emu_dry, re.IGNORECASE)
-                )
-                if current_rom_path is None:
-                    current_str = "[dim](new)[/dim]"
-                    status = "[green]new[/green]"
-                elif current_rom_path == new_rom_path:
-                    current_str = f"[dim]{current_rom_path}[/dim]"
-                    status = "[dim]no change[/dim]"
-                elif not _ovr_rom and not out_base and _existing_uses_mame:
-                    # Existing file has a MAME-family emulator — generate-config
-                    # will preserve the ROM path (absolute or relative) as-is.
-                    current_str = f"[dim]{current_rom_path}[/dim]"
-                    status = "[dim]preserved (MAME emulator)[/dim]"
-                elif (
-                    not _ovr_rom
-                    and not out_base
-                    and current_rom_path
-                    and Path(current_rom_path).is_dir()
-                    and not Path(new_rom_path).exists()
-                ):
-                    # Guard: current path is a working directory but the
-                    # computed new path doesn't exist — generate_rl_system_ini
-                    # will preserve the current path.
-                    current_str = f"[dim]{current_rom_path}[/dim]"
-                    status = "[dim]preserved (custom path)[/dim]"
+            try:
+                plans = plan_rl_system_ini(sys_name, config, out_base)
+                baks: "list[Path]" = []
+                if apply_changes:
+                    generate_rl_system_ini(
+                        sys_name, config, out_base,
+                        backup=lambda ini: baks.append(_backup_if_exists(ini)),
+                    )
+            except (OSError, ValueError) as e:
+                tbl.add_row(sys_name, "", *([f"[red]{escape(str(e))}[/red]", ""] if apply_changes
+                                            else ["", "", f"[red]{escape(str(e))}[/red]"]))
+                _gen_rl_errors.append((sys_name, str(e)))
+                continue
+            changed = [p for p in plans if p.changes]
+            # The file RocketLauncher reads first, unless only the other one changes.
+            plan = (changed or plans)[0]
+            note = f" ({plan.note})" if plan.note else ""
+            if apply_changes:
+                if changed:
+                    written_str = escape(", ".join(str(p.path) for p in changed))
+                    bak_str = escape(", ".join(b.name for b in baks if b is not None))
+                    if all(p.source is None for p in changed):
+                        bak_str = "new"
+                    bak_str = f"[dim]{bak_str}[/dim]"
                 else:
-                    # Mirror the per-element rebase in generate_rl_system_ini
-                    # so the preview shows the value that will be written.
-                    _planned = (
-                        _rebase_rom_path_value(current_rom_path, Path(config.roms_dir), rl_base_dry, sys_name)
-                        if not _ovr_rom and not out_base and not _pc_placeholders
-                        and config.roms_dir and rl_base_dry
-                        else None
-                    )
-                    if _planned == current_rom_path:
-                        current_str = f"[dim]{current_rom_path}[/dim]"
-                        status = "[dim]preserved (existing paths)[/dim]"
-                    else:
-                        if _planned is not None:
-                            new_rom_path = _planned
-                        current_str = f"[yellow]{current_rom_path}[/yellow]"
-                        status = "[green]update[/green]"
-                tbl.add_row(sys_name, emulator, current_str, new_rom_path, status)
+                    kept = escape(", ".join(str(p.result) for p in plans))
+                    written_str, bak_str = f"[dim]unchanged{note}: {kept}[/dim]", ""
+                tbl.add_row(sys_name, escape(plan.emulator), written_str, bak_str)
             else:
-                try:
-                    # Back up whichever file(s) already exist before
-                    # generate_rl_system_ini overwrites them.
-                    rl_base_live = out_base or (
-                        Path(config.rocketlauncher_dir) if config.rocketlauncher_dir else None
-                    )
-                    existing_target = (
-                        _find_existing_ini(rl_base_live, sys_name)
-                        if rl_base_live else None
-                    )
-                    bak = _backup_if_exists(existing_target) if existing_target else None
-                    written = generate_rl_system_ini(sys_name, config, out_base)
-                    written_str = ", ".join(str(p) for p in written)
-                    # Most wheels need no change; drop their backup rather than
-                    # leaving one identical copy per system on every --apply.
-                    try:
-                        if bak and existing_target.read_bytes() == bak.read_bytes():
-                            bak.unlink()
-                            bak = None
-                            written_str = f"[dim]unchanged: {existing_target}[/dim]"
-                    except OSError:
-                        pass
-                    if bak:
-                        bak_str = f"[dim]{bak.name}[/dim]"
-                    else:
-                        bak_str = "" if existing_target and existing_target.exists() else "[dim]new[/dim]"
-                    tbl.add_row(sys_name, emulator, written_str, bak_str)
-                except ValueError as e:
-                    tbl.add_row(sys_name, emulator, f"[red]{e}[/red]", "")
-                    _gen_rl_errors.append((sys_name, str(e)))
+                current = escape(plan.current or "")
+                if plan.source is None:
+                    current, status = "[dim](new)[/dim]", "[green]new[/green]"
+                elif not changed:
+                    current = f"[dim]{current}[/dim]"
+                    status = f"[dim]preserved{note}[/dim]" if note else "[dim]no change[/dim]"
+                else:
+                    current, status = f"[yellow]{current}[/yellow]", "[green]update[/green]"
+                tbl.add_row(sys_name, escape(plan.emulator), current, escape(plan.rom_path), status)
         console.print(tbl)
 
     if gen_menu:
@@ -11277,7 +11202,8 @@ def mainmenu_add(system, apply, output_dir):
     _synthetic_names = SKIP_GENERATE_CONFIG - {"Main Menu"}
     if system in _synthetic_names and config.rocketlauncher_dir and apply:
         rl_dir = Path(config.rocketlauncher_dir)
-        sys_ini = generate_synthetic_system_ini(system, rl_dir)
+        sys_ini = generate_synthetic_system_ini(
+            system, rl_dir, backup=lambda ini: _generate_config_backup(ini, config))
         folder_ini = rl_dir / "Settings" / system / "Emulators.ini"
         console.print(f"  [green]✓[/green] RL settings: {sys_ini}")
         console.print(f"  [green]✓[/green] RL settings: {folder_ini}")
@@ -16200,10 +16126,15 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
                 )
             else:
                 from .rocketlauncher import generate_synthetic_system_ini as _gen_rl_sys_ini
+
+                def _backup_rl_settings(ini: Path) -> None:
+                    if not rl_out:
+                        console.print(f"  [dim]↳ Backed up previous: {_generate_config_backup(ini, config)}[/dim]")
+
                 try:
                     # Rom_Path names the live PCLauncher folder, where staged
                     # INIs end up once copied in.
-                    _gen_rl_sys_ini(system_name, _rl_dir, rom_path_root=_live_rl)
+                    _gen_rl_sys_ini(system_name, _rl_dir, rom_path_root=_live_rl, backup=_backup_rl_settings)
                     console.print(f"  [green]+[/green] wrote {_folder_ini}")
                     console.print(f"  [green]+[/green] wrote {_flat_ini}")
                 except Exception as _e:  # noqa: BLE001
@@ -16952,6 +16883,10 @@ def repath_system(system_name, new_rom_path, apply_changes):
     1. Modules\\PCLauncher\\<System>.ini — rewrites Application= for every game
        whose path contains the system name as a directory component.
     2. Settings\\<System>\\Emulators.ini — updates Rom_Path= to the new folder.
+       A Rom_Path of Modules\\PCLauncher\\<System> stays: it is where
+       add-pc-system puts the wheel's INIs, not where the games are.
+
+    Each file is backed up before it changes.
 
     Only Application= (and Rom_Path=) are changed — FadeTitle=, AppWaitExe=,
     ExitMethod=, PostExit=, and all other per-game keys survive verbatim.
@@ -16970,7 +16905,9 @@ def repath_system(system_name, new_rom_path, apply_changes):
     import shutil as _shutil
     from datetime import datetime as _dt
     from .rocketlauncher import (
+        _rl_ini_value,
         _update_rom_path_in_ini,
+        names_pclauncher_folder,
         repath_pclauncher_system_ini,
     )
 
@@ -17037,24 +16974,37 @@ def repath_system(system_name, new_rom_path, apply_changes):
 
     # ── 2. Emulators.ini(s) ──────────────────────────────────────────────────
     emu_inis = [
-        rl_base / "Settings" / system_name / "Emulators.ini",   # folder layout
-        rl_base / "Settings" / f"{system_name}.ini",             # flat layout
+        (rl_base / "Settings" / system_name / "Emulators.ini", "ROMS"),   # folder layout
+        (rl_base / "Settings" / f"{system_name}.ini", "Settings"),        # flat layout
     ]
     console.print("\n[blue bold]Emulators.ini — Rom_Path[/blue bold]")
     found_any_emu = False
-    for emu_ini in emu_inis:
+    for emu_ini, section in emu_inis:
         if not emu_ini.exists():
             continue
         found_any_emu = True
-        if apply_changes:
-            changed = _update_rom_path_in_ini(emu_ini, new_rom_path)
+        current = _rl_ini_value(emu_ini, section, "Rom_Path")
+        # RocketLauncher finds these games through their INIs, which don't move.
+        rom_path = "|".join(dict.fromkeys(
+            element.strip() if names_pclauncher_folder(element, system_name) else new_rom_path
+            for element in current.split("|")
+        ))
+        if current and rom_path == current:
+            why = "already there" if current == new_rom_path else "its games are found through their PCLauncher INIs"
+            console.print(f"  [dim]kept Rom_Path={escape(current)} in {emu_ini}: {why}[/dim]")
+        elif apply_changes:
+            baks: "list[Path]" = []
+            changed = _update_rom_path_in_ini(
+                emu_ini, rom_path, backup=lambda ini: baks.append(_generate_config_backup(ini, config)))
             verb_str = "updated" if changed else "no Rom_Path= found in"
             color = "green" if changed else "dim"
             console.print(f"  [{color}]{verb_str}[/{color}] {emu_ini}")
+            for bak in baks:
+                console.print(f"  [dim]↳ Backed up to: {bak}[/dim]")
         else:
             console.print(
                 f"  [yellow]would update[/yellow] "
-                f"Rom_Path= → [green]{new_rom_path}[/green] in {emu_ini}"
+                f"Rom_Path= → [green]{rom_path}[/green] in {emu_ini}"
             )
     if not found_any_emu:
         console.print(

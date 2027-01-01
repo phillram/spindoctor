@@ -1306,3 +1306,88 @@ def test_undefined_ansi_bytes_are_lossless_for_edits_but_printable_in_diagnostic
     rocketlauncher._read_windows_text(path).encode("utf-8")
     rocketlauncher.rewrite_pclauncher_application(path, "Game", Path("new/game.exe"))
     assert b"; unknown byte \x81\r\n" in path.read_bytes()
+
+
+_NEXT_HEADER_SPACED = (
+    b"[Game A]\r\nApplication=D:\\Games\\Taito\\a\\a.exe\r\n"
+    b"[Game B] \r\nApplication=D:\\Games\\Taito\\b\\b.exe\r\nWorkingFolder=D:\\Games\\Taito\\b\r\n"
+)
+
+
+def test_a_space_after_the_next_header_does_not_join_two_games(tmp_path):
+    """RocketLauncher reads ``[Game B] `` as Game B; taken for a line of
+    Game A, its program was replaced with Game A's."""
+    ini = _write_bytes(tmp_path / "Taito.ini", _NEXT_HEADER_SPACED)
+
+    assert rewrite_pclauncher_application(ini, "Game A", PureWindowsPath(r"D:\Games\Taito\a\new.exe"))
+    assert ini.read_bytes() == _NEXT_HEADER_SPACED.replace(b"a.exe", b"new.exe")
+
+    assert rewrite_pclauncher_application(ini, "Game B", PureWindowsPath(r"D:\Games\Taito\b\new.exe"))
+    assert ini.read_bytes() == _NEXT_HEADER_SPACED.replace(b"a.exe", b"new.exe").replace(b"b.exe", b"new.exe")
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_repath_gives_each_game_its_own_path_when_a_header_ends_in_a_space(tmp_path, apply):
+    ini = _write_bytes(tmp_path / "Taito.ini", _NEXT_HEADER_SPACED)
+
+    changes, skipped = repath_pclauncher_system_ini(ini, "Taito", "J:\\Taito", apply=apply)
+
+    assert [(game, new) for game, _old, new in changes] == [
+        ("Game A", "J:\\Taito\\a\\a.exe"), ("Game B", "J:\\Taito\\b\\b.exe")]
+    assert skipped == []
+    want = _NEXT_HEADER_SPACED.replace(b"=D:\\Games\\Taito\\a\\", b"=J:\\Taito\\a\\").replace(
+        b"Application=D:\\Games\\Taito\\b\\", b"Application=J:\\Taito\\b\\")
+    assert ini.read_bytes() == (want if apply else _NEXT_HEADER_SPACED)
+
+
+@pytest.fixture
+def taito(tmp_path, isolated_config):
+    """``repath-system "Taito"`` on the two settings files, folder and flat."""
+    from click.testing import CliRunner
+
+    from spindoctor.cli import cli
+    from spindoctor.config import save_config
+
+    for name in ("roms", "hs"):
+        (tmp_path / name).mkdir()
+    save_config(Config(roms_dir=str(tmp_path / "roms"), hyperspin_dir=str(tmp_path / "hs"),
+                       rocketlauncher_dir=str(tmp_path / "rl")))
+    settings = tmp_path / "rl" / "Settings"
+    (settings / "Taito").mkdir(parents=True)
+    inis = {settings / "Taito" / "Emulators.ini": "ROMS", settings / "Taito.ini": "Settings"}
+
+    def run(rom_path, *extra):
+        for ini, section in inis.items():
+            ini.write_bytes(f"[{section}]\r\nDefault_Emulator=PCLauncher\r\nRom_Path={rom_path}\r\n".encode())
+        result = CliRunner().invoke(cli, ["repath-system", "Taito", "--rom-path", "J:\\Taito", *extra],
+                                    catch_exceptions=False)
+        assert result.exit_code == 0, result.output
+        return " ".join(result.output.split())
+
+    run.values = lambda: [line.split("=", 1)[1] for ini in inis
+                          for line in ini.read_text().splitlines() if line.startswith("Rom_Path")]
+    run.backups = lambda: [p.read_bytes() for p in settings.rglob("*.bak")]
+    return run
+
+
+@pytest.mark.parametrize("apply", [[], ["--apply"]])
+@pytest.mark.parametrize("rom_path", ["Modules\\PCLauncher\\Taito", "C:\\RocketLauncher\\modules\\pclauncher\\taito"])
+def test_repath_leaves_the_folder_of_a_wheels_inis(taito, rom_path, apply):
+    """add-pc-system points Rom_Path at the wheel's INIs. Sent to the games
+    folder instead, RocketLauncher found none of them."""
+    assert "kept Rom_Path" in taito(rom_path, *apply)
+    assert taito.values() == [rom_path] * 2
+    assert taito.backups() == []
+
+
+def test_repath_backs_up_both_settings_files(taito):
+    assert "would update" in taito("D:\\Games\\Taito")
+    assert taito.values() == ["D:\\Games\\Taito"] * 2 and taito.backups() == []
+    assert "Backed up to" in taito("D:\\Games\\Taito", "--apply")
+    assert taito.values() == ["J:\\Taito"] * 2
+    assert len(taito.backups()) == 2 and all(b"Rom_Path=D:\\Games\\Taito" in b for b in taito.backups())
+
+
+def test_repath_moves_only_the_games_folder_of_a_mixed_rom_path(taito):
+    taito("Modules\\PCLauncher\\Taito|D:\\Games\\Taito", "--apply")
+    assert taito.values() == ["Modules\\PCLauncher\\Taito|J:\\Taito"] * 2
