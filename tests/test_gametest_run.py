@@ -313,6 +313,29 @@ def test_json_plan(tmp_path, home):
     assert {s["system"] for s in data["skipped_systems"]} == {"PC Games", "Direct", "Favorites", "Orphan"}
 
 
+@pytest.mark.parametrize("option, note", [("--resume", "no unfinished test run"), ("--only-failed", "No earlier test run")])
+def test_json_output_is_only_json_when_there_is_nothing_to_do(tmp_path, home, capsys, option, note):
+    save_config(build_cabinet(tmp_path))
+    cli.main(["test", option, "--json"], standalone_mode=False)
+    out, err = capsys.readouterr()
+    assert json.loads(out) == {"games": [], "skipped_systems": []}
+    assert note in err
+
+
+def test_json_output_is_only_json_when_resuming(tmp_path, home, capsys):
+    cfg = build_cabinet(tmp_path)
+    save_config(cfg)
+    plan = gametest.pick_games(cfg, systems=["NES"], all_games=True)
+    run_dir = _testrun.tests_dir(cfg) / "20260101-000000"
+    run_dir.mkdir(parents=True)
+    (run_dir / "run.json").write_text("{}", encoding="utf-8")
+    gametest._write_csv(run_dir / "plan.csv", gametest.PLAN_FIELDS, gametest.plan_rows(plan))
+    cli.main(["test", "--resume", "--json"], standalone_mode=False)
+    out, err = capsys.readouterr()
+    assert [g["Game"] for g in json.loads(out)["games"]] == ["Alpha", "Bravo", "Charlie", "Missing"]
+    assert "Resuming test run" in err
+
+
 def test_launching_needs_windows(tmp_path, home, monkeypatch):
     save_config(build_cabinet(tmp_path))
     monkeypatch.setattr(sys, "platform", "linux")

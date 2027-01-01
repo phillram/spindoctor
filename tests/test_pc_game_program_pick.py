@@ -5,9 +5,13 @@ configuration tool, its uninstaller or a console-window hider.
 """
 from __future__ import annotations
 
+import json
+
 import pytest
+from click.testing import CliRunner
 
 from spindoctor.audit import scan_roms
+from spindoctor.cli import cli
 from spindoctor.config import Config, save_config
 from spindoctor.rocketlauncher import _pick_best_exe, is_helper_program
 
@@ -39,3 +43,12 @@ def test_the_game_is_picked_not_its_helpers(isolated_config, tmp_path, folder, h
 def test_helper_words_count_only_as_whole_words():
     assert is_helper_program("AH3 Input Config") and is_helper_program("LocEditor")
     assert not is_helper_program("Reconfigured") and not is_helper_program("Raiden3")
+
+
+def test_the_program_list_is_json_whatever_the_folder_is_called(isolated_config, tmp_path):
+    exe = tmp_path / "PC Games" / "Halo [bold] Edition" / "halo.exe"
+    exe.parent.mkdir(parents=True)
+    exe.touch()
+    save_config(Config(hyperspin_dir=str(tmp_path), roms_dir=str(tmp_path)))
+    result = CliRunner().invoke(cli, ["pc-fix-exe", "PC Games", "Halo [bold] Edition", "--list-candidates"])
+    assert json.loads(result.output) == [str(exe)]

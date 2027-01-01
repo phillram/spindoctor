@@ -12095,6 +12095,16 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
             _print_test_recovery(report)
         return
 
+    # With --json, stdout holds the JSON and nothing else.
+    notes = err_console if as_json else console
+
+    def nothing_to_do(message: str) -> None:
+        notes.print(message)
+        if as_json:
+            click.echo(json.dumps(
+                {"run_dir": None, "finished": True, "counts": {}, "results": []} if apply_changes
+                else {"games": [], "skipped_systems": []}, indent=2))
+
     run_dir = None
     selection = {"systems": list(systems), "all_systems": all_systems, "genres": list(genres),
                  "games": list(games), "all": all_games, "count": count,
@@ -12102,12 +12112,12 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
     if resume:
         unfinished = [(d, info) for d, info in gametest.list_runs(root) if not info.get("finished")]
         if not unfinished:
-            console.print("There's no unfinished test run to resume.")
+            nothing_to_do("There's no unfinished test run to resume.")
             return
         run_dir, info = unfinished[0]
         plan = gametest.plan_from_rows(gametest.read_csv(run_dir / "plan.csv"))
         seconds = seconds or info.get("seconds")
-        console.print(f"Resuming test run {escape(run_dir.name)}.")
+        notes.print(f"Resuming test run {escape(run_dir.name)}.")
     elif only_failed:
         # The newest run that launched anything, as the PowerShell tester did.
         latest = None
@@ -12117,13 +12127,13 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
                 latest = (d, rows)
                 break
         if latest is None:
-            console.print("No earlier test run launched any games.")
+            nothing_to_do("No earlier test run launched any games.")
             return
         failed = [(r["System"], r["Game"]) for r in latest[1] if r.get("Status") == gametest.FAIL]
         if not failed:
-            console.print(f"Nothing failed in the newest run ({escape(latest[0].name)}).")
+            nothing_to_do(f"Nothing failed in the newest run ({escape(latest[0].name)}).")
             return
-        console.print(f"Re-testing {len(failed)} games that failed in run {escape(latest[0].name)}.")
+        notes.print(f"Re-testing {len(failed)} games that failed in run {escape(latest[0].name)}.")
         plan = gametest.recheck(config, failed)
         selection = {"only_failed": latest[0].name}
     else:
@@ -12163,7 +12173,7 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
         err_console.print(f"[red]{escape(str(exc))}[/red]")
         sys.exit(1)
     if report is not None:
-        _print_test_recovery(report, err_console if as_json else console)
+        _print_test_recovery(report, notes)
     if gametest.rocketlauncher_running(platform):
         err_console.print("[red]RocketLauncher is already running (a game is open).[/red] "
                           "Close it and run the test again.")
@@ -12171,7 +12181,7 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
     if not as_json:
         _print_test_plan(plan, verbose)
     if not plan.to_launch:
-        console.print("Nothing to launch: no games matched, or none of them can launch.")
+        nothing_to_do("Nothing to launch: no games matched, or none of them can launch.")
         return
     settings = gametest.settings_from_config(config, seconds)
     if not as_json:
@@ -16410,7 +16420,8 @@ def pc_fix_exe(system_name, game, exe_path, list_candidates, apply_changes):
 
     if list_candidates:
         paths = [str(p) for p in list_exe_candidates(game_dir, game)]
-        console.print(_json.dumps(paths))
+        # Not through the console, which would read a folder like [bold] as markup.
+        click.echo(_json.dumps(paths))
         return
 
     # ── determine new exe ─────────────────────────────────────────────────────
