@@ -2210,9 +2210,12 @@ def test_main_menu_hide_and_save_writes_enabled_attribute(monkeypatch, tmp_path)
 
         monkeypatch.setattr(app, "_run_background", inline)
 
+        app._reload_changed_views = Mock()
         app._global_apply_var.set(True)
         app._mm_save_order()
         assert captured == ["started"]
+        # The other lists are read again, and a read from before the save is dropped.
+        app._reload_changed_views.assert_called_once_with()
 
         # Round-trip: re-read the file. Visible entries carry no enabled
         # attribute; hidden entries carry enabled="False". No <enabled>
@@ -2419,6 +2422,23 @@ def test_flash_status_sets_message_and_schedules_revert(monkeypatch):
     assert scheduled[-1][0] == 1234
     scheduled[-1][1]()
     assert app._status_var.get() == "Ready."
+
+    # Nor does it clear a plain status set since.
+    app._flash_status("Saved.")
+    app._set_status("Running: spindoctor audit")
+    scheduled[-1][1]()
+    assert app._status_var.get() == "Running: spindoctor audit"
+
+    # While a command runs, what is running comes back.
+    app._proc, app._running_status = object(), "Running: spindoctor audit"
+    app._flash_status("Copied.")
+    scheduled[-1][1]()
+    assert app._status_var.get() == "Running: spindoctor audit"
+
+    # An error waits for the next message.
+    timers = len(scheduled)
+    app._flash_status("Save failed", revert_after_ms=None)
+    assert len(scheduled) == timers
 
 
 def test_flash_validation_rings_bell_and_sets_status(monkeypatch):
@@ -4590,11 +4610,19 @@ class _FakeProc:
 
 
 def test_undo_runs_are_recorded_as_writes_not_dry_runs(monkeypatch):
-    # Every CLI --undo restores files immediately, without --apply.
     app = _process_gui(monkeypatch)
     monkeypatch.setattr(gui.subprocess, "Popen", lambda *_a, **_k: _FakeProc())
-    app._run_cli("spindoctor", ["curate", "--undo"])
-    assert app._run_history[-1].dry_run is False
+    for args, dry_run in [
+        (["curate", "--undo"], False),
+        (["theme-apply", "--undo=latest"], False),
+        (["theme-apply", "--revert-system", "MAME"], False),
+        (["check-videos", "--undo"], True),   # the one that waits for --apply
+        (["check-videos", "--undo", "--apply"], False),
+        (["curate", "--help"], None),
+    ]:
+        app._proc = None
+        app._run_cli("spindoctor", args)
+        assert app._run_history[-1].dry_run is dry_run, args
 
 
 def test_sidecar_restore_with_apply_off_is_a_preview(monkeypatch, tmp_path):
@@ -6187,6 +6215,7 @@ def test_main_menu_save_never_overlaps_another_write(monkeypatch, tmp_path):
             workers.append(lambda: _run_now(work, on_done, on_error))
 
         monkeypatch.setattr(app, "_run_background", hold)
+        monkeypatch.setattr(app, "_reload_changed_views", Mock())
 
         app._global_apply_var.set(True)
         # Another command is running: nothing starts.
@@ -6620,3 +6649,376 @@ def test_passwords_and_keys_stay_out_of_everything_a_run_shows(monkeypatch, tmp_
              repr(app._set_status.call_args_list)]
     assert "hunter2" not in "".join(shown)
     assert "***" in record.argv_str
+
+
+# ─── Shared by every page: wheel, closing, errors, results, and refreshing ───
+
+def test_the_wheel_over_a_dropdown_or_number_box_scrolls_the_page(monkeypatch):
+    # It stepped the value: scrolling a page turned a preset into another
+    # command, and picked another system in the sidebar.
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app.root.geometry("960x540")
+        app.root.update()
+        app._select_page("Games")
+        app.root.update()
+        container = app._nb.nametowidget(app._nb.select())
+        canvas = next(w for w in container.winfo_children() if w.winfo_class() == "Canvas")
+        boxes = [w for w in _descendants(app.root) if w.winfo_class() in ("TCombobox", "TSpinbox")]
+        assert {w.winfo_class() for w in boxes} == {"TCombobox", "TSpinbox"}
+        for box in boxes:
+            if box.winfo_class() == "TCombobox":
+                box["values"] = ("one", "two", "three")
+                box.set("two")
+            before = box.get()
+            for delta in (-120, 120):
+                box.event_generate("<MouseWheel>", delta=delta)
+            for button in (4, 5):
+                box.event_generate(f"<Button-{button}>")
+            assert box.get() == before, box
+        canvas.yview_moveto(0)
+        box = next(w for w in _descendants(container) if w.winfo_class() == "TCombobox")
+        box.event_generate("<MouseWheel>", delta=-240)
+        app.root.update()
+        assert canvas.yview()[0] > 0
+    finally:
+        app.root.destroy()
+
+
+def _running_gui(monkeypatch):
+    """A `_process_gui` whose commands start and finish without a real process."""
+    app = _process_gui(monkeypatch)
+    app._global_savelog_var = _Value(False)
+    app.started = Mock(return_value=_FakeProc())
+    monkeypatch.setattr(gui, "resolve_cli_command", lambda binary: [binary])
+    monkeypatch.setattr(gui.subprocess, "Popen", app.started)
+    return app
+
+
+def _closing_gui(monkeypatch, config_home, answer):
+    app = _setup_gui(monkeypatch, config_home, mame_executable="C:/mame.exe")
+    app.root = Mock()
+    app.root.geometry.return_value = "800x600+10+10"
+    app.messagebox.askyesno = Mock(return_value=answer)
+    return app
+
+
+@pytest.mark.parametrize("answer", [True, False])
+def test_closing_asks_before_it_loses_changes(monkeypatch, config_home, answer):
+    app = _closing_gui(monkeypatch, config_home, answer)
+    app._setup_vars["mame_executable"].set("D:/mame.exe")
+    app._mm_dirty = True
+    app._gwm_dirty, app._gwm_loaded_system, app._gwm_drafts = True, "MAME", {"Atari 2600": []}
+    app._on_close()
+    message = app.messagebox.askyesno.call_args.args[1]
+    assert "Setup: 1 field\n" in message
+    assert "main menu" in message
+    assert "the game order of Atari 2600, MAME" in message
+    assert app.root.destroy.called is answer
+
+
+@pytest.mark.parametrize("state,shown", [
+    (dict(_proc=SimpleNamespace(poll=lambda: None, terminate=Mock()), _run_label="spindoctor migrate"),
+     "spindoctor migrate"),
+    (dict(_mm_save_running=True), "Saving Main Menu.xml"),
+    (dict(_file_job="Applying a theme pack"), "Applying a theme pack"),
+])
+def test_closing_asks_while_files_are_being_changed(monkeypatch, config_home, state, shown):
+    app = _closing_gui(monkeypatch, config_home, False)
+    for name, value in state.items():
+        setattr(app, name, value)
+    app._on_close()
+    assert f"Still running: {shown}\n" in app.messagebox.askyesno.call_args.args[1]
+    app.root.destroy.assert_not_called()
+    if "_proc" in state:
+        state["_proc"].terminate.assert_not_called()
+
+
+def test_closing_with_nothing_to_lose_does_not_ask(monkeypatch, config_home):
+    app = _closing_gui(monkeypatch, config_home, False)
+    app._on_close()
+    app.messagebox.askyesno.assert_not_called()
+    app.root.destroy.assert_called_once()
+
+
+def test_a_job_of_the_window_itself_blocks_a_command(monkeypatch):
+    app = _running_gui(monkeypatch)
+    app._file_job = "Applying a theme pack"
+    assert app._run_cli("spindoctor", ["theme-apply", "--undo", "latest"]) is False
+    assert "Applying a theme pack" in app.messagebox.showinfo.call_args.args[1]
+    app.started.assert_not_called()
+
+
+def test_an_error_in_a_click_is_shown_once(monkeypatch, capsys):
+    app = _process_gui(monkeypatch)
+    app.root = Mock()
+    app._status_var = _Value()
+    error = ValueError("broken button")
+    for _ in range(3):   # a resize can repeat it many times a second
+        app._show_unexpected_error(ValueError, error, None)
+    assert len(app._run_history) == 1
+    assert app._run_history[0].tag() == "FAIL 1"
+    assert "ValueError: broken button" in app._run_history[0].joined_output()
+    assert "ValueError: broken button" in capsys.readouterr().err
+
+
+def test_a_page_that_cannot_be_built_says_why_and_can_be_tried_again(monkeypatch):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        inner = app.ttk.Frame(app.root)
+        tries = []
+
+        def build(parent):
+            tries.append(1)
+            if len(tries) == 1:
+                raise OSError("the drive is gone")
+            return app.ttk.Frame(parent)
+
+        app._lazy_pages["Extra"] = (inner, build)
+        app._ensure_page_built("Extra")
+        assert any("the drive is gone" in str(w.cget("text")) for w in _descendants(inner)
+                   if w.winfo_class() == "TLabel")
+        assert "the drive is gone" in app._run_history[-1].joined_output()
+        next(w for w in _descendants(inner) if w.winfo_class() == "TButton").invoke()
+        assert len(tries) == 2
+        assert "Extra" not in app._lazy_pages
+        assert not [w for w in _descendants(inner) if w.winfo_class() == "TButton"]
+
+        # A click that fails goes the same way.
+        app.root.after(0, lambda: 1 / 0)
+        app.root.update()
+        assert "ZeroDivisionError" in app._run_history[-1].joined_output()
+    finally:
+        app.root.destroy()
+
+
+def test_the_window_opens_when_the_settings_file_is_locked(monkeypatch):
+    from spindoctor.config import Config
+
+    first = []
+
+    def load_config():
+        if not first:
+            first.append(1)
+            raise PermissionError("in use by another program")
+        return Config()
+
+    monkeypatch.setattr(gui, "load_config", load_config)
+    app, _tk = _build_gui_for_test(monkeypatch)
+    app.root.destroy()
+
+
+@pytest.mark.parametrize("args,rc,stopped,tag,status", [
+    (["curate", "--all"], 0, False, "DRY-RUN", "dry run OK"),
+    (["curate", "--all"], 1, False, "FAIL 1", "FAILED (exit 1)"),
+    (["curate", "--all"], -15, True, "STOPPED", "stopped"),
+    (["curate", "--all", "--apply"], 1, True, "STOPPED", "stopped"),
+    (["doctor"], 2, False, "PROBLEMS", "found problems"),
+    (["test", "--all", "--apply"], 2, False, "PROBLEMS", "found problems"),
+    (["doctor"], 1, False, "FAIL 1", "FAILED (exit 1)"),
+    (["audit"], 2, False, "FAIL 2", "FAILED (exit 2)"),
+])
+def test_a_run_ends_with_what_happened(monkeypatch, args, rc, stopped, tag, status):
+    app = _running_gui(monkeypatch)
+    app._run_cli("spindoctor", args)
+    app._stop_requested = stopped
+    app._on_proc_done(gui._DoneMarker(rc, None, app._proc))
+    record = app._run_history[-1]
+    assert record.tag() == tag
+    assert any(status in str(call) for call in app._set_status.call_args_list)
+    # Some previews save a list or a report, so it can't say that nothing was written.
+    assert "nothing was written" not in record.joined_output()
+    assert ("turn on Apply changes" in record.joined_output()) is (tag == "DRY-RUN")
+
+
+def test_a_mistyped_check_command_is_a_failure_not_a_finding(monkeypatch):
+    app = _running_gui(monkeypatch)
+    app._run_cli("spindoctor", ["doctor", "--nope"])
+    app._run_history[-1].append("\nUsage: spindoctor doctor [OPTIONS]\nError: No such option: --nope\n")
+    app._on_proc_done(gui._DoneMarker(2, None, app._proc))
+    assert app._run_history[-1].tag() == "FAIL 2"
+
+
+def test_commands_are_told_the_width_of_the_output_panel(monkeypatch):
+    app = _running_gui(monkeypatch)
+    app._px = lambda n: n
+    app._output = SimpleNamespace(winfo_width=lambda: 1016)
+    app._named_font = lambda _name: SimpleNamespace(measure=lambda _c: 10)
+    app._run_cli("spindoctor", ["stats"])
+    env = app.started.call_args.kwargs["env"]
+    assert env["COLUMNS"] == "100"
+    assert env["SPINDOCTOR_PROGRESS"] == "lines"
+
+
+def _rename_in(path, old, new):
+    text = path.read_text(encoding="utf-8")
+    assert f'name="{old}"' in text
+    path.write_text(text.replace(f'name="{old}"', f'name="{new}"'), encoding="utf-8")
+
+
+def test_lists_and_folders_follow_a_command_or_a_setup_save(monkeypatch, tmp_path, config_home):
+    from spindoctor import config, mainmenu
+    from tests.harness.cabinet import build_cabinet, write_config
+
+    cab = build_cabinet(tmp_path / "Cab")
+    write_config(cab, backup_dir="C:/Backups")
+    monkeypatch.setattr(gui, "CONFIG_FILE", config.CONFIG_FILE)
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app.root.update()
+        monkeypatch.setattr(app, "_run_background", _run_now)
+        app._refresh_systems()
+        app._mm_refresh()
+        app._gwm_system_var.set("MAME")
+        app._gwm_load()
+        names = [row["name"] for row in app._gwm_data]
+        gone, kept = names[0], names[1]
+        app._rename_system_var.set("MAME")
+        app._refresh_rename_games()
+        app._rename_game_var.set(gone)
+        app._gwm_tree.selection_set("2")
+        menu = [row["system"] for row in app._mm_data]
+        typed, followed = app._scrub_backup_var, app._backup_target_var
+        assert followed.get() == "C:/Backups"
+        typed.set("D:/Mine")
+
+        database = cab.hyperspin / "Databases" / "MAME" / "MAME.xml"
+        _rename_in(database, gone, "zz renamed")
+        cfg = config.load_config()
+        main_menu = mainmenu.load_main_menu(cfg)
+        mainmenu.remove_system(main_menu, menu[-1])
+        mainmenu.save_main_menu(main_menu, cfg)
+        cfg.backup_dir = "E:/Backups"
+        config.save_config(cfg)
+        app._reload_changed_views()
+
+        assert [row["system"] for row in app._mm_data] == menu[:-1]
+        assert [row["name"] for row in app._gwm_data] == ["zz renamed"] + names[1:]
+        assert app._gwm_data[app._gwm_selected_index()]["name"] == kept
+        assert "zz renamed" in app._rename_game_combo["values"]
+        # Not the next game in the list: that one would be renamed instead.
+        assert app._rename_game_var.get() == ""
+        assert followed.get() == "E:/Backups"
+        assert typed.get() == "D:/Mine"
+
+        # Empty means every game on these two, so a game that is gone keeps its name.
+        for system_var, combo, game_var in [
+                (app._meta_system_var, app._meta_game_combo, app._meta_game_var),
+                (app._uc_system_var, app._uc_game_combo, app._uc_game_var)]:
+            system_var.set("MAME")
+            combo["values"] = [*combo["values"][:1], "zz renamed"]
+            game_var.set("zz renamed")
+        _rename_in(database, "zz renamed", "zz again")
+        app._reload_changed_views()
+        for combo, game_var in [(app._meta_game_combo, app._meta_game_var),
+                                (app._uc_game_combo, app._uc_game_var)]:
+            assert "zz again" in combo["values"] and "zz renamed" not in combo["values"]
+            assert game_var.get() == "zz renamed"
+        _rename_in(database, "zz again", "zz renamed")
+        app._reload_changed_views()
+
+        # A choice made for the selected wheels and not applied yet stays.
+        app._ws_refresh()
+        app._ws_tree.selection_set("0")
+        app.root.update()
+        chosen = next(label for _mode, label in app._WHEEL_START_CHOICES if label != app._ws_mode_var.get())
+        app._ws_mode_var.set(chosen)
+        picked = app._ws_rows[0].name
+        main_menu = mainmenu.load_main_menu(config.load_config())
+        mainmenu.remove_system(main_menu, app._ws_rows[-1].name)
+        mainmenu.save_main_menu(main_menu, config.load_config())
+        app._reload_changed_views()
+        app.root.update()
+        assert [row.name for row in app._ws_selected()] == [picked]
+        assert app._ws_mode_var.get() == chosen
+
+        # A settings file that can't be read gives the defaults: nothing is emptied.
+        saved = config.CONFIG_FILE.read_text(encoding="utf-8")
+        before = (list(app._mm_data), list(app._gwm_data), app._rename_game_combo["values"], followed.get())
+        config.CONFIG_FILE.write_text('{"roms_dir": "C:/Games",}', encoding="utf-8")
+        app._reload_changed_views()
+        assert (list(app._mm_data), list(app._gwm_data), app._rename_game_combo["values"],
+                followed.get()) == before
+        config.CONFIG_FILE.write_text(saved, encoding="utf-8")
+
+        # Nothing of the old folders stays listed once they are gone from Setup.
+        app._color_tree.insert("", "end", iid="Old color")
+        cfg = config.load_config()
+        cfg.ledblinky_dir = str(tmp_path / "No colors here")
+        config.save_config(cfg)
+        app._reload_changed_views()
+        assert app._color_tree.get_children() == ()
+
+        # An order that isn't saved yet stays.
+        app._gwm_data.reverse()
+        app._gwm_dirty = app._mm_dirty = True
+        unsaved = list(app._gwm_data)
+        _rename_in(database, "zz renamed", gone)
+        app._reload_changed_views()
+        assert app._gwm_data == unsaved
+    finally:
+        app.root.destroy()
+
+
+def test_lists_are_read_again_after_a_write_not_after_a_preview(monkeypatch):
+    app = _running_gui(monkeypatch)
+    app._reload_changed_views = Mock()
+    for args, rc, reloads in [(["curate", "--all"], 0, 0), (["curate", "--all", "--apply"], 1, 1)]:
+        app._run_cli("spindoctor", args)
+        app._on_proc_done(gui._DoneMarker(rc, None, app._proc))
+        assert app._reload_changed_views.call_count == reloads, args
+
+
+def test_lists_wait_until_an_open_dropdown_is_closed(monkeypatch):
+    # Tk picks by position from the list it opened with: refilled meanwhile,
+    # a click took the game next to it.
+    app = _process_gui(monkeypatch)
+    app._current_system_combo = object()
+    later = []
+    app.root = SimpleNamespace(after=lambda _ms, fn, *args: later.append(lambda: fn(*args)))
+    app._dropdown_open = Mock(side_effect=[True, True, False])
+    app._run_background = lambda _work, on_done, _on_error: on_done(
+        (None, ([], set()), None, None, {}, None))
+    app._lazy_pages = {"Systems": None, "Games": None}
+    app._system_scan = ((), frozenset())
+    app._show_game_names, app._show_new_folders = Mock(), Mock()
+    app._reload_changed_views()
+    later.pop()()
+    app._show_game_names.assert_not_called()
+    later.pop()()
+    app._show_game_names.assert_called_once()
+    assert not later
+
+
+def test_an_open_dropdown_is_noticed(monkeypatch):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._select_page("Games")
+        app.root.update()
+        assert not app._dropdown_open()
+        combo = app._current_system_combo
+        combo["values"] = ("one", "two")
+        app.root.tk.call("ttk::combobox::Post", combo)
+        app.root.update()
+        if not combo.instate(["pressed"]):
+            pytest.skip("this desktop doesn't open dropdowns from a script")
+        assert app._dropdown_open()
+        app.root.tk.call("ttk::combobox::Unpost", combo)
+        app.root.update()
+        assert not app._dropdown_open()
+    finally:
+        app.root.destroy()
+
+
+def test_a_saved_order_is_not_called_unsaved_after_another_system_is_picked(monkeypatch):
+    app = _running_gui(monkeypatch)
+    app.messagebox.askyesno = Mock(return_value=True)
+    app._global_apply_var = _Value(True)
+    rows = [{"name": "b", "description": ""}, {"name": "a", "description": ""}]
+    app._gwm_loaded_system, app._gwm_data, app._gwm_dirty, app._gwm_drafts = "MAME", rows, True, {}
+    app._gwm_save_order()
+    # Picking another system while it is being saved keeps the order aside.
+    app._gwm_drafts["MAME"] = rows
+    app._gwm_loaded_system, app._gwm_data, app._gwm_dirty = "Atari 2600", [], False
+    app._on_proc_done(gui._DoneMarker(0, app._proc_on_complete, app._proc))
+    assert app._unsaved_changes() == []
