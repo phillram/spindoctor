@@ -2938,6 +2938,51 @@ def test_fix_exe_lists_are_read_in_the_background_and_late_ones_dropped(monkeypa
     app._run_cli.assert_called_once()
 
 
+def test_fix_exe_keeps_a_program_picked_before_the_list_is_in(monkeypatch, tmp_path):
+    app = _fixexe_gui(monkeypatch, [tmp_path / "PC Games" / "Hades"])
+    monkeypatch.setattr(gui, "load_config", lambda: SimpleNamespace(roms_dir=str(tmp_path)))
+    own = str(tmp_path / "elsewhere" / "launcher.exe")
+    app.filedialog = SimpleNamespace(askopenfilename=lambda **_k: own)
+    later = _Later(monkeypatch, app)
+    app._fixexe_system_var.set("PC Games")
+    app._fixexe_game_var.set("Hades")
+    app._fixexe_load_candidates()
+    app._fixexe_browse()
+    app._run_fixexe()                           # no need to wait: the program is known
+    later.finish()
+    app._fixexe_listbox.insert.assert_called_once()
+    assert app._fixexe_path_var.get() == own
+    app._run_fixexe()
+    assert [c.args[1] for c in app._run_cli.call_args_list] == [
+        ["pc-fix-exe", "PC Games", "Hades", "--apply", "--exe", own]] * 2
+
+
+def test_fix_exe_list_is_read_again_when_setup_changes_during_the_first_read(monkeypatch, tmp_path):
+    app = _fixexe_gui(monkeypatch, [tmp_path / "new" / "PC Games" / "Hades"])
+    roms = ["old"]
+    monkeypatch.setattr(gui, "load_config",
+                        lambda: SimpleNamespace(roms_dir=str(tmp_path / roms[0]), databases_dir=tmp_path / "none"))
+    later = _Later(monkeypatch, app)
+    app._games_system_var = app._fixexe_system_var
+    app._games_system_var.set("PC Games")
+    app._system_scan = (("PC Games",), frozenset())
+    monkeypatch.setattr(app, "_push_current_system", lambda **_k: None)
+    app._refresh_fixexe_games()
+    work, done, failed = later.jobs.pop()
+    found = work()                              # the old folder, which isn't there
+    later.jobs.append((lambda: found, done, failed))
+    roms[0] = "new"                             # saved in Setup, which refreshes the pickers
+    app._apply_system_filter(initialize=True)
+    while later.jobs:
+        later.finish()
+    assert app._fixexe_game_var.get() == "Hades"
+    # A read that the refresh itself began isn't begun twice.
+    app._fixexe_game_combo["values"] = []
+    monkeypatch.setattr(app, "_push_current_system", lambda **_k: app._refresh_fixexe_games())
+    app._apply_system_filter(initialize=True)
+    assert len(later.jobs) == 1
+
+
 def _cute_gui(monkeypatch):
     app = object.__new__(gui._SpinDoctorGUI)
     app._led_cute_data, app._led_cute_loading, app._led_cute_then = None, False, None
@@ -3004,6 +3049,17 @@ def test_theme_plan_runs_in_the_background_with_apply_off(monkeypatch, tmp_path)
         later.finish()
         assert [str(buttons[b].cget("state")) for b in ("Plan", "Apply")] == ["normal"] * 2
         assert len(tree.get_children()) == 1
+
+        asked = []
+
+        def no(*_args, **_kwargs):
+            # Neither button works behind the question: a plan would turn Apply on again.
+            asked.append([str(buttons[b].cget("state")) for b in ("Plan", "Apply")])
+            return False
+        monkeypatch.setattr(app.messagebox, "askyesno", no)
+        buttons["Apply"].invoke()
+        assert asked == [["disabled"] * 2]
+        assert [str(buttons[b].cget("state")) for b in ("Plan", "Apply")] == ["normal"] * 2
 
         monkeypatch.setattr(app.messagebox, "showerror", Mock())
         monkeypatch.setattr(themes, "plan_apply", Mock(side_effect=OSError("drive asleep")))

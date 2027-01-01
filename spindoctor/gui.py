@@ -5092,6 +5092,14 @@ class _SpinDoctorGUI:
                     "there are no matches to apply.",
                 )
                 return
+            # Guard against double-click: the messagebox spins the event loop,
+            # so a second click could register before the first run's worker
+            # thread starts. Two concurrent threads doing file copies
+            # would corrupt the manifest. Disabled before the question;
+            # re-enabled on No, or in _on_done's finally clause. Plan too:
+            # when it's done it re-enables Apply.
+            apply_btn.configure(state="disabled")
+            plan_btn.configure(state="disabled")
             if not self.messagebox.askyesno(
                 "Confirm apply",
                 f"Replace {len(plans_holder)} file(s) on disk? Every "
@@ -5099,18 +5107,9 @@ class _SpinDoctorGUI:
                 "~/.spindoctor/themes/ — reversible via the Logs & "
                 "Manifests viewer (or `theme-apply --undo latest`).",
             ):
+                apply_btn.configure(state="normal")
+                plan_btn.configure(state="normal")
                 return
-            # Guard against double-click: the user can click Apply, then
-            # the messagebox-askyesno spins the event loop and the click
-            # registers a second time before the first run's worker
-            # thread starts. Two concurrent threads doing file copies
-            # would corrupt the manifest. Disable on entry; re-enable in
-            # _on_done's finally clause. Plan too: it re-enables Apply.
-            try:
-                apply_btn.configure(state="disabled")
-                plan_btn.configure(state="disabled")
-            except Exception:  # noqa: BLE001 - widget may not exist yet on first call
-                pass
             # apply_plan does the actual disk copies — on a big theme pack
             # this can take many seconds. Run it on a worker thread so
             # the Tk event loop keeps drawing; marshal results back to
@@ -6411,6 +6410,7 @@ class _SpinDoctorGUI:
 
     def _apply_system_filter(self, *, notify: bool = False, initialize: bool = False) -> None:
         systems, _wheel = getattr(self, "_system_scan", ((), frozenset()))
+        looking = getattr(self, "_fixexe_looking", None)
         # Case-insensitive substring match against the system name.
         # When the filter is empty, every system shows — matches the
         # behavior before the filter existed.
@@ -6507,9 +6507,11 @@ class _SpinDoctorGUI:
         # with a pre-selected system.  Setting a var via .set() does NOT fire
         # <<ComboboxSelected>>, so the game list would otherwise stay empty
         # until the user manually picks a system from the dropdown.
+        # Not when the push above began to read it; one begun earlier may be
+        # reading a folder that Setup has just replaced.
         fixexe_game_combo = getattr(self, "_fixexe_game_combo", None)
         if (initialize and fixexe_game_combo is not None and not fixexe_game_combo["values"]
-                and getattr(self, "_fixexe_looking", None) is None):    # being read already
+                and getattr(self, "_fixexe_looking", None) is looking):
             if getattr(self, "_games_system_var", None) and self._games_system_var.get():
                 self._refresh_fixexe_games()
 
@@ -10301,7 +10303,8 @@ class _SpinDoctorGUI:
         def show(paths) -> None:
             for p in paths:
                 lb.insert("end", str(p))
-            if paths:
+            # A program picked with Browse or typed in the meantime stays.
+            if paths and not self._fixexe_path_var.get().strip():
                 lb.selection_set(0)
                 self._fixexe_path_var.set(str(paths[0]))
 
@@ -10320,7 +10323,7 @@ class _SpinDoctorGUI:
         system = self._fixexe_system_var.get().strip()
         game = self._fixexe_game_var.get().strip()
         exe = self._fixexe_path_var.get().strip()
-        if getattr(self, "_fixexe_looking", None) is not None:
+        if getattr(self, "_fixexe_looking", None) is not None and not exe:
             self._flash_validation("Still reading the game folders. Try again in a moment.")
             return
         if not (system and game):
