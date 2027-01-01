@@ -108,6 +108,8 @@ class VideoStatus:
     #: Why HyperSpin can't play it (:func:`intro_problem`); None when it can.
     #: The swap never picks a video with a problem.
     problem: Optional[str] = None
+    #: Length in seconds (:func:`video_duration_seconds`); None when unknown.
+    seconds: Optional[float] = None
 
 
 @dataclass
@@ -871,13 +873,14 @@ def pool_clip_lengths(config: Config) -> ClipLengths:
 
 def list_videos(config: Config) -> "list[VideoStatus]":
     """Every enabled (pool root) and disabled (``Disabled\\``) video, sorted
-    by name, each with why HyperSpin can't play it, if it can't."""
+    by name, each with its length and why HyperSpin can't play it, if it can't."""
     pool = _pool_dir(config)
     out = []
     for folder, enabled in ((pool, True), (_disabled_dir(pool), False)):
         for name, size in _list_dir_videos(folder).items():
             out.append(VideoStatus(filename=name, enabled=enabled, size_bytes=size,
-                                   problem=_pool_problem(folder / name)))
+                                   problem=_pool_problem(folder / name),
+                                   seconds=video_duration_seconds(folder / name)))
     out.sort(key=lambda v: v.filename.lower())
     return out
 

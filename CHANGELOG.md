@@ -18,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 - **Everything SpinDoctor starts with the cabinet now waits until HyperSpin's intro video has ended, and for how long after it is a setting.** The Idle Tour and HyperSpin Watchdog loaded while the intro played, and the intro swap and wheel refresh ran a fixed time after login, which can be in the middle of a long intro; loading SpinDoctor then competes with the video. Their `.bat` files now watch HyperSpin's `log.txt` for the end of the intro (or a skipped one) and wait 2 more minutes before SpinDoctor loads. Set the minutes with `install-tools --after-intro-minutes` or `StartAfterIntroMinutes` in the Idle Tour and Watchdog settings files, with `introvideo install-autorun --delay-minutes` (it used to count from the login), or in the GUI on the Custom Wheels and Intro Video pages.
+- **The Intro Video page shows how long each video is, not its file size.** The Length column shows minutes and seconds, or "-" when the length can't be read (only MP4, M4V and MOV files give one). `introvideo list` still shows the size.
 
 ## [5.0.0] - 2026-12-29
 
