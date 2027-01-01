@@ -11,8 +11,10 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from click.testing import CliRunner
+
 import spindoctor.cli as cli_mod
-from spindoctor.config import Config
+from spindoctor.config import Config, save_config
 
 SYSTEMS = ("Sega Dreamcast", "Sony Playstation", "Nintendo 64")
 
@@ -113,3 +115,22 @@ def test_sidecar_backups_without_backup_dir_are_never_overwritten(tmp_path, monk
     assert second == ini.parent / "Emulators.20260614_174635_2.bak"
     # Both stay visible to `backup sidecar list`.
     assert cli_mod._find_sidecars(ini) == [second, first]
+
+
+def test_a_wheel_that_cant_be_written_fails_the_run_but_not_the_others(tmp_path, monkeypatch, isolated_config):
+    rl = _rl_tree(tmp_path)
+    for system in SYSTEMS:
+        (tmp_path / "roms" / system).mkdir(parents=True)
+    save_config(Config(rocketlauncher_dir=str(rl), hyperspin_dir=str(tmp_path), roms_dir=str(tmp_path / "roms")))
+    written = []
+
+    def write(system, config, out_base=None, backup=None):
+        if system == SYSTEMS[0]:
+            raise ValueError("no emulator for this wheel")
+        written.append(system)
+        return []
+    monkeypatch.setattr("spindoctor.rocketlauncher.generate_rl_system_ini", write)
+    result = CliRunner().invoke(cli_mod.cli, [
+        "generate-config", "--all", "--no-main-menu", "--no-global-emulators", "--apply"])
+    assert result.exit_code == 1, result.output
+    assert sorted(written) == sorted(SYSTEMS[1:]) and "1 system(s) failed to write" in result.output

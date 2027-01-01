@@ -353,6 +353,27 @@ def cli():
     """
 
 
+_PART_FAILED = "spindoctor.part_failed"
+
+
+def _mark_failed() -> None:
+    """Part of a change didn't work: carry on, then exit with 1.
+
+    The GUI, batch files and scheduled tasks only see the exit code. A command
+    that only reports lists what it couldn't read and still exits with 0.
+    """
+    ctx = click.get_current_context(silent=True)
+    if ctx is not None:
+        ctx.meta[_PART_FAILED] = True
+
+
+@cli.result_callback()
+@click.pass_context
+def _exit_code(ctx, _result, **_options):
+    if ctx.meta.get(_PART_FAILED):
+        sys.exit(1)   # not ctx.exit, which a command run by another command would only return
+
+
 # ─── config ───────────────────────────────────────────────────────────────────
 
 @cli.group("config")
@@ -2257,6 +2278,8 @@ def find_orphan_media(system, all_systems, apply_changes, verbose):
     if grand_total == 0:
         console.print(f"\n[yellow]No orphan media found, but {skipped} wheel(s) weren't fully checked.[/yellow]"
                       if skipped else "\n[green]Clean — no orphan media.[/green]")
+        if apply_changes and skipped:
+            _mark_failed()
         return
 
     console.print(f"\n[yellow]{grand_total}[/yellow] orphan(s) total.")
@@ -2281,6 +2304,8 @@ def find_orphan_media(system, all_systems, apply_changes, verbose):
     console.print(f"[green]✓[/green] deleted {deleted}")
     for e in errors:
         err_console.print(f"  [red]✗[/red] {e}")
+    if errors or skipped:
+        _mark_failed()
 
 
 @cli.command("check-discs")
@@ -3294,6 +3319,7 @@ def _print_clear_wheel_summary(target_system: str, summary, apply_changes: bool)
     console.print(grid)
     for e in summary.errors:
         console.print(f"[red]ERROR:[/red] {e}")
+        _mark_failed()
 
 
 def _warn_rocketlauncher_dir(config) -> None:
@@ -3523,6 +3549,7 @@ def introvideo_remove(filenames, apply_changes):
                 f"[red]skipped:[/red] {result.filename} — a file with that "
                 "name already exists in Disabled\\"
             )
+            _mark_failed()
             continue
         any_moved = True
         verb = "Would move" if not apply_changes else "[green]-[/green] Moved"
@@ -3561,6 +3588,7 @@ def introvideo_restore(filenames, apply_changes):
                 f"[red]skipped:[/red] {result.filename} — a file with that "
                 "name already exists in the pool"
             )
+            _mark_failed()
             continue
         any_moved = True
         verb = "Would restore" if not apply_changes else "[green]+[/green] Restored"
@@ -4696,6 +4724,7 @@ def scrub_cmd(scrub_favorites, scrub_stats, scrub_hs_favorites, backup_dir,
             if result_hs.errors:
                 for err in result_hs.errors:
                     console.print(f"  [red]{err}[/red]")
+                _mark_failed()
 
     # ── Statistics ───────────────────────────────────────────────────────────
     if stats_plan is not None:
@@ -4725,6 +4754,7 @@ def scrub_cmd(scrub_favorites, scrub_stats, scrub_hs_favorites, backup_dir,
                             f.unlink()
                         except OSError as exc:
                             console.print(f"  [red]Error deleting {rel}: {exc}[/red]")
+                            _mark_failed()
             else:
                 console.print("[bold]Statistics:[/bold] No Statistics.ini files found.")
 
@@ -4803,6 +4833,7 @@ def scrub_restore_cmd(backup_path: Path, apply_changes: bool):
     if apply_changes:
         if errors:
             console.print(f"[yellow]Restore finished with {errors} error(s).[/yellow]")
+            _mark_failed()
         else:
             console.print(
                 f"[green]✓ Restored {len(files)} file(s) from "
@@ -5401,6 +5432,7 @@ def theme_pack_create(output_dir, target):
         console.print(f"  [red]✗[/red] {path.name}: {err}")
     if result.skipped:
         console.print(f"  [yellow]{len(result.skipped)} file(s) skipped.[/yellow]")
+        _mark_failed()
 
 
 @cli.command("theme-fill")
@@ -7361,6 +7393,7 @@ def cleanup_run(
         console.print(f"[red]{len(grand_failed)} file(s) could not be removed:[/red]")
         for path, err in grand_failed[:10]:
             console.print(f"  [red]·[/red] {path}: {err}")
+        _mark_failed()
 
 
 # ─── match ────────────────────────────────────────────────────────────────────
@@ -7595,6 +7628,7 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
     # Consolidated cross-system summary, printed after the loop below —
     # (system_name, game_name, reason).
     all_unresolved: list[tuple[str, str, str]] = []
+    asked = went_wrong = 0   # games looked up, and lookups that failed
 
     for sys_name in systems:
         console.print(f"\n[blue bold]{sys_name}[/blue bold]")
@@ -7623,6 +7657,7 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
                     err_console.print(
                         f"[red]Game '{game_filter}' not found in {sys_name} database.[/red]"
                     )
+                    _mark_failed()
                     continue
             else:
                 targets = game_targets
@@ -7646,6 +7681,7 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
                     prog.advance(task)
                     continue
                 prog.update(task, description=f"[dim]{game.name[:40]}[/dim]")
+                asked += 1
                 try:
                     cands = client.fetch_with_search(game.name, sys_name,
                                                      threshold=match_thresh)
@@ -7656,6 +7692,7 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
                         fetch_errors.append(game.name)
                 except MetadataError as e:
                     fetch_errors.append(game.name)
+                    went_wrong += 1
                     err_str = str(e)
                     console.print(f"  [red]Error [{game.name}]:[/red] {err_str}")
                     if _is_fatal_scraper_error(err_str):
@@ -7664,6 +7701,7 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
                             "resolution to protect API quota.[/red bold]"
                         )
                         scraper_aborted = True
+                        _mark_failed()
                 prog.advance(task)
 
         # ── Phase 2: resolve ambiguous matches ────────────────────────────────
@@ -7726,6 +7764,8 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
         console.print(f"  [yellow bold]Games with unresolved metadata ({len(all_unresolved)}):[/yellow bold]")
         for sys_name, gname, reason in all_unresolved:
             console.print(f"    {escape(f'[{sys_name}] {gname}')}: [yellow]{reason}[/yellow]")
+    if went_wrong and went_wrong == asked:
+        _mark_failed()
 
     # A dry run writes nothing, the automatic export included.
     _auto_export_audit(config, systems, game_filter=game_filter or None, auto=apply_changes)
@@ -7865,6 +7905,7 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
     before_log: dict[tuple[str, str], dict[str, str]] = {}
     # → LaunchBox platform whose version lent the wheel logo.
     borrow_log: dict[tuple[str, str], str] = {}
+    asked = went_wrong = 0   # games looked up, and lookups that failed
 
     for sys_name in systems:
         console.print(f"\n[blue bold]{sys_name}[/blue bold]")
@@ -7883,6 +7924,7 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                 err_console.print(
                     f"[red]Game '{game_filter}' not found in {sys_name} database.[/red]"
                 )
+                _mark_failed()
                 continue
 
         def _media_status(base: Path) -> dict:
@@ -7963,6 +8005,7 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                     # types are all found, so a quota-limited source last
                     # in the list is asked only for what the others lack.
                     client.wanted_types = set(needed[game.name])
+                asked += 1
                 try:
                     meta = client.fetch_with_search(game.name, sys_name,
                                                     threshold=match_thresh)
@@ -7994,6 +8037,7 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                 except MetadataError as e:
                     err_str = str(e)
                     meta_errors[game.name] = err_str
+                    went_wrong += 1
                     if verbose:
                         prog.console.print(f"    [red]→ error: {e}[/red]")
                     total_fail += len(media_types)
@@ -8016,6 +8060,8 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                     else:
                         consecutive_net_errors = 0
                 prog.advance(task)
+        if scraper_aborted:
+            _mark_failed()
 
         # ── Settle which game each one is, and flatten the download jobs ────
         settled, ambiguous = _settle_matches(
@@ -8255,6 +8301,12 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                 f"No URL: [yellow]{sum(1 for r in all_results if not r.success and not r.skipped and 'No URL' in (r.error or ''))}[/yellow]  "
                 f"Failed: [red]{sum(1 for r in all_results if not r.success and not r.skipped and 'No URL' not in (r.error or ''))}[/red]"
             )
+        # A file its source no longer has is listed, and doesn't fail a whole
+        # wheel: it fails again on every run, and the GUI's full refresh would
+        # never get past it.
+        if any(r.not_saved or (game_filter and not r.success and not r.skipped
+                               and "No URL" not in (r.error or "")) for r in all_results):
+            _mark_failed()
         _print_source_errors(failed_sources)
         download_log.update(((sys_name, gname), log) for gname, log in download_log_sys.items())
 
@@ -8275,6 +8327,8 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
         console.print(f"  [yellow bold]Games with missing media ({len(missing_by_game)}):[/yellow bold]")
         for (sys_name, gname), missing in missing_by_game.items():
             console.print(f"    {escape(f'[{sys_name}] {gname}')}: [yellow]{', '.join(missing)}[/yellow]")
+    if went_wrong and went_wrong == asked:
+        _mark_failed()
 
     _auto_export_audit(
         config, systems,
@@ -8574,6 +8628,7 @@ def fetch_steam_media(system, game, steam_id_raw, types,
                     f"    [red]--{mt}-index {idx_flag} out of range[/red] "
                     f"(1–{len(cands)})."
                 )
+                _mark_failed()
                 continue
             chosen = cands[idx_flag - 1]
             console.print(f"    Using candidate {idx_flag}: {chosen.url}")
@@ -8635,6 +8690,7 @@ def fetch_steam_media(system, game, steam_id_raw, types,
                 console.print(f"    [yellow]⚠ {result.warning}[/yellow]")
         else:
             console.print(f"    [red]failed:[/red]  {result.error}")
+            _mark_failed()
 
     console.print(SEP)
     if not apply_changes:
@@ -9193,6 +9249,8 @@ def _gen_staged(stage, errors: list, *, config: Optional[Config] = None, put_in:
         err_console.print(f"[red]{escape(line)}[/red]")
     if len(errors) > 20:
         err_console.print(f"[red]… and {len(errors) - 20} more.[/red]")
+    if errors:
+        _mark_failed()
     if not stage.items:
         shutil.rmtree(stage.folder, ignore_errors=True)
         console.print("Nothing was made.")
@@ -9218,6 +9276,7 @@ def _gen_staged(stage, errors: list, *, config: Optional[Config] = None, put_in:
                   + (f", {left} left out (their places are filled)" if left else "") + ".")
     for path, why in result.skipped if result else ():
         console.print(f"  [yellow]left out:[/yellow] {escape(path.name)}: {escape(why)}")
+        _mark_failed()
     if result:
         _gen_print_stills(plan, result)
     _print_import_videos(result)
@@ -10134,6 +10193,7 @@ def generate_media_remove(systems, all_systems, games, kinds, apply_changes):
             console.print(f"  [yellow]left alone (changed since):[/yellow] {escape(str(path))}")
         for line in result.errors:
             err_console.print(f"  [red]{escape(line)}[/red]")
+            _mark_failed()
     if not removed:
         console.print("No placeholders to remove.")
     elif not apply_changes:
@@ -10168,6 +10228,7 @@ def generate_media_tidy(systems, all_systems, games, apply_changes):
             found = placeholders.tidy(folder, names) if apply_changes else placeholders.stale(folder, names)
         except OSError as exc:
             err_console.print(f"[red]{escape(system)}: {escape(str(exc))}[/red]")
+            _mark_failed()
             continue
         if not found:
             continue
@@ -10265,6 +10326,7 @@ def generate_media_put_in(batch, systems, games, stage_dir, all_batches, overwri
     console.print(f"[green]{len(result.imported)} file(s) put in.[/green]")
     for path, why in result.skipped:
         console.print(f"  [yellow]left out:[/yellow] {escape(path.name)}: {escape(why)}")
+        _mark_failed()
     _gen_print_stills(going, result, names=not verbose)
     _print_import_videos(result)
     _print_record_error(result)
@@ -10315,6 +10377,7 @@ def _gen_put_in_all(config, systems, games, stage_dir, verbose, apply_changes, o
     console.print(f"[green]{len(result.imported)} file(s) put in.[/green]")
     for path, why in result.skipped:
         console.print(f"  [yellow]left out:[/yellow] {escape(path.name)}: {escape(why)}")
+        _mark_failed()
     _gen_print_stills(going, result, names=not verbose)
     _print_import_videos(result)
     _print_record_error(result)
@@ -10957,6 +11020,7 @@ def generate_config(all_systems, system, gen_rl, gen_menu, gen_stubs,
                     console.print(f"  [green]✓[/green] {status}: {p}")
             except ValueError as e:
                 console.print(f"  [red]{e}[/red]")
+                _mark_failed()
 
     if gen_stubs:
         console.print("\n[blue bold]Database stubs[/blue bold]")
@@ -10981,6 +11045,7 @@ def generate_config(all_systems, system, gen_rl, gen_menu, gen_stubs,
         )
         for sys_name, err in _gen_rl_errors:
             console.print(f"  [red]✗[/red] [cyan]{sys_name}[/cyan]: {err}")
+        _mark_failed()
 
 
 # ─── mainmenu ─────────────────────────────────────────────────────────────────
@@ -12095,6 +12160,16 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
             _print_test_recovery(report)
         return
 
+    # With --json, stdout holds the JSON and nothing else.
+    notes = err_console if as_json else console
+
+    def nothing_to_do(message: str) -> None:
+        notes.print(message)
+        if as_json:
+            click.echo(json.dumps(
+                {"run_dir": None, "finished": True, "counts": {}, "results": []} if apply_changes
+                else {"games": [], "skipped_systems": []}, indent=2))
+
     run_dir = None
     selection = {"systems": list(systems), "all_systems": all_systems, "genres": list(genres),
                  "games": list(games), "all": all_games, "count": count,
@@ -12102,12 +12177,12 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
     if resume:
         unfinished = [(d, info) for d, info in gametest.list_runs(root) if not info.get("finished")]
         if not unfinished:
-            console.print("There's no unfinished test run to resume.")
+            nothing_to_do("There's no unfinished test run to resume.")
             return
         run_dir, info = unfinished[0]
         plan = gametest.plan_from_rows(gametest.read_csv(run_dir / "plan.csv"))
         seconds = seconds or info.get("seconds")
-        console.print(f"Resuming test run {escape(run_dir.name)}.")
+        notes.print(f"Resuming test run {escape(run_dir.name)}.")
     elif only_failed:
         # The newest run that launched anything, as the PowerShell tester did.
         latest = None
@@ -12117,13 +12192,13 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
                 latest = (d, rows)
                 break
         if latest is None:
-            console.print("No earlier test run launched any games.")
+            nothing_to_do("No earlier test run launched any games.")
             return
         failed = [(r["System"], r["Game"]) for r in latest[1] if r.get("Status") == gametest.FAIL]
         if not failed:
-            console.print(f"Nothing failed in the newest run ({escape(latest[0].name)}).")
+            nothing_to_do(f"Nothing failed in the newest run ({escape(latest[0].name)}).")
             return
-        console.print(f"Re-testing {len(failed)} games that failed in run {escape(latest[0].name)}.")
+        notes.print(f"Re-testing {len(failed)} games that failed in run {escape(latest[0].name)}.")
         plan = gametest.recheck(config, failed)
         selection = {"only_failed": latest[0].name}
     else:
@@ -12163,7 +12238,7 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
         err_console.print(f"[red]{escape(str(exc))}[/red]")
         sys.exit(1)
     if report is not None:
-        _print_test_recovery(report, err_console if as_json else console)
+        _print_test_recovery(report, notes)
     if gametest.rocketlauncher_running(platform):
         err_console.print("[red]RocketLauncher is already running (a game is open).[/red] "
                           "Close it and run the test again.")
@@ -12171,7 +12246,7 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
     if not as_json:
         _print_test_plan(plan, verbose)
     if not plan.to_launch:
-        console.print("Nothing to launch: no games matched, or none of them can launch.")
+        nothing_to_do("Nothing to launch: no games matched, or none of them can launch.")
         return
     settings = gametest.settings_from_config(config, seconds)
     if not as_json:
@@ -13281,6 +13356,7 @@ def ledblinky_fix(apply_changes, output_dir, no_backup, menus):
         console.print("\n[red]Errors:[/red]")
         for e in result["errors"]:
             console.print(f"  • {e}")
+        _mark_failed()
 
     if apply_changes and result["backup"]:
         console.print(
@@ -15659,6 +15735,7 @@ def _print_dl_result(slot: str, r) -> None:
         console.print(f"  [green]+[/green] {slot}: {r.path}")
     else:
         console.print(f"  [red]✗[/red] {slot}: {r.error}")
+        _mark_failed()
 
 
 # ─── add-pc-system / pc-rename ────────────────────────────────────────────────
@@ -16355,6 +16432,7 @@ def pc_rename(system_name, no_pclauncher, overwrite_pclauncher, no_interactive,
             )
         except ValueError as e:
             err_console.print(f"[red]{e}[/red]")
+            _mark_failed()
         else:
             console.print(f"[green]+[/green] wrote {len(written)} INI(s) → {module_dir}")
             if current_titles:
@@ -16410,7 +16488,8 @@ def pc_fix_exe(system_name, game, exe_path, list_candidates, apply_changes):
 
     if list_candidates:
         paths = [str(p) for p in list_exe_candidates(game_dir, game)]
-        console.print(_json.dumps(paths))
+        # Not through the console, which would read a folder like [bold] as markup.
+        click.echo(_json.dumps(paths))
         return
 
     # ── determine new exe ─────────────────────────────────────────────────────

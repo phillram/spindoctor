@@ -754,6 +754,7 @@ class DownloadResult:
     warning: str = ""
     file_size_bytes: Optional[int] = None
     duration_secs: Optional[float] = None
+    not_saved: bool = False   # it couldn't be written on this PC: a full drive, a file in use
 
 
 class MediaDownloader:
@@ -971,7 +972,7 @@ class MediaDownloader:
                                   success=False, error="ffmpeg HLS download timed out")
         except OSError as exc:
             return DownloadResult(game_name=label, media_type=media_type,
-                                  success=False, error=f"OSError: {exc}")
+                                  success=False, error=f"OSError: {exc}", not_saved=True)
         finally:
             try:
                 tmp.unlink(missing_ok=True)
@@ -1207,7 +1208,7 @@ class MediaDownloader:
                 # the next run can resume.
                 return DownloadResult(
                     game_name=label, media_type=media_type,
-                    success=False, error=f"OSError: {e}",
+                    success=False, error=f"OSError: {e}", not_saved=True,
                 )
             finally:
                 if resp is not None:

@@ -178,7 +178,7 @@ def test_a_logo_without_a_header_is_the_only_wheel_candidate(monkeypatch):
 # ── fetch-steam-media ────────────────────────────────────────────────────────
 
 
-def _run(tmp_path, monkeypatch, session, *args):
+def _run(tmp_path, monkeypatch, session, *args, code=0):
     from spindoctor.cli import cli
     from spindoctor.config import Config, save_config
 
@@ -192,7 +192,7 @@ def _run(tmp_path, monkeypatch, session, *args):
         "--types", "wheel", *args,
     ])
     out = unstyle(result.output)
-    assert result.exit_code == 0, out
+    assert result.exit_code == code, out
     return out
 
 
@@ -222,3 +222,12 @@ def test_fetch_steam_media_wheel_index_picks_logo_or_banner(
 
     assert got == [(url, "wheel", "Hexen Deathkings.png")]
     assert f"Using candidate {index}: {url}" in out
+
+
+@pytest.mark.parametrize("index", ["1", "9"], ids=["download fails", "no such candidate"])
+def test_fetch_steam_media_fails_when_it_got_nothing(tmp_path, config_home, monkeypatch, index):
+    from spindoctor.media import DownloadResult, MediaDownloader
+
+    monkeypatch.setattr(MediaDownloader, "download_to_path", lambda *_a, **_kw: DownloadResult(
+        "Hexen Deathkings", "wheel", success=False, error="404 Not Found"))
+    _run(tmp_path, monkeypatch, _Session({STORE_LOGO: PNG}), "--wheel-index", index, "--apply", code=1)
