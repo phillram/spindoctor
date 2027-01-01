@@ -55,8 +55,9 @@ def _match_newlines(text: str, old: str) -> str:
     return text
 
 
-def write_windows_text(path: Path, text: str, source: Optional[Path] = None) -> None:
-    """Write exact text atomically, retaining an existing source's encoding/BOM."""
+def encode_windows_text(path: Path, text: str, source: Optional[Path] = None) -> bytes:
+    """The bytes :func:`write_windows_text` writes, for a caller that must know
+    *text* fits the file's encoding (else UnicodeEncodeError) before it writes."""
     original = source or path
     encoding = "utf-8"
     bom = ""
@@ -68,6 +69,11 @@ def write_windows_text(path: Path, text: str, source: Optional[Path] = None) -> 
     # utf-8-sig supplies its own BOM. UTF-16 endian codecs need it explicitly.
     if encoding == "utf-8-sig":
         bom = ""
-    payload = (bom + text.lstrip("\ufeff")).encode(encoding, errors="surrogateescape")
+    return (bom + text.lstrip("\ufeff")).encode(encoding, errors="surrogateescape")
+
+
+def write_windows_text(path: Path, text: str, source: Optional[Path] = None) -> None:
+    """Write exact text atomically, retaining an existing source's encoding/BOM."""
+    payload = encode_windows_text(path, text, source)
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_bytes(path, payload)

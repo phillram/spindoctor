@@ -804,6 +804,16 @@ SpinDoctor wrote the file. Keep that backup when clearing old `.bak` files.
 `ledblinky prune --apply` copies it into the library when it removes entries,
 and `profiles` uses that copy once the backup is gone.
 
+`profiles` decides which buttons light and the keys they answer to. A game's
+other settings stay as they are: colors and Exit/Pause lights changed in its
+`LEDBlinkyControls.xml` group, an arcade game's voices, and every other line of
+its `Controls.ini` and `Colors.ini` entries. Two things still come from elsewhere:
+a game's own `Colors.ini` entry sets its colors on an arcade wheel, and the
+Favorites, Most Played, and Recently Played groups are copied afresh from each
+game's wheel. All three files are checked before the first is written, so a
+name that a file's encoding can't hold stops the run with nothing changed, and
+a file that turns out to be locked puts the others back.
+
 `ledblinky profiles` can derive emulator/ROM controls and AHK-remapped admin
 keys; inspect coverage rather than assuming every emulator has a MAME schema.
 Where an emulator's own keys can't be read (PC game launchers, Flash players),

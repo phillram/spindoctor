@@ -14110,6 +14110,9 @@ def ledblinky_profiles(apply_changes, no_backup, verbose):
       - A wheel's section is named as LEDBlinky looks it up, cut at the last
         dot (Nokia_N-Gage_2 for Nokia N-Gage 2.0); one under the whole name
         is renamed, its groups kept.
+      - Colors and Exit / Pause lights you changed for one game stay, and so
+        do an arcade game's voices. On an arcade wheel, a game's own
+        Colors.ini entry sets its colors.
 
     \b
     Examples:
@@ -14122,8 +14125,8 @@ def ledblinky_profiles(apply_changes, no_backup, verbose):
     try:
         builder = lp.plan_profiles(config)
         result = builder.write(dry_run=not apply_changes, backup=not no_backup)
-    except (ValueError, FileNotFoundError) as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+    except (ValueError, OSError) as exc:
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
 
     table = Table(show_header=True, header_style="bold", box=None)
@@ -19222,6 +19225,8 @@ def lightgun_audit():
 @click.option("--verbose", is_flag=True, help="Print the INI path and Pre/Post launch commands written.")
 def lightgun_configure(system, target, extra_args, apply_changes, verbose):
     """Wire DemulShooter pre/post-launch hooks into a system's RL INI."""
+    from rich.text import Text
+
     from . import lightgun as lg
 
     config = _cfg()
@@ -19254,21 +19259,27 @@ def lightgun_configure(system, target, extra_args, apply_changes, verbose):
     grid.add_row("[cyan]Post_Launch_App:[/cyan]", plan.post_launch_command)
     console.print(grid)
     for note in plan.notes:
-        console.print(f"  [yellow]·[/yellow] {note}")
+        console.print("  [yellow]·[/yellow]", Text(note))  # quotes a command: no markup
     for warning in plan.warnings:
         console.print(f"\n[bold yellow]Warning:[/bold yellow] {escape(warning)}")
 
+    back_up = (plan.replace_pre or plan.replace_post) and config.backup_before_modify
     if not apply_changes:
+        if back_up:
+            console.print("  [dim]The INI is backed up first.[/dim]")
         console.print("\n[yellow]DRY RUN[/yellow] — re-run with --apply "
                       "to write the INI.")
         return
 
+    backup = _generate_config_backup(plan.ini_path, config) if back_up else None
     written = lg.apply_wire_plan(plan, config)
     config.set_lightgun(system, True)
     save_config(config)
     console.print(f"\n[green]✓[/green] Wrote DemulShooter hooks to "
                   f"[cyan]{written}[/cyan] and marked '{system}' as a "
                   "lightgun system in spindoctor config.")
+    if backup:
+        console.print(f"[dim]Backup: {escape(str(backup))}[/dim]")
     if verbose:
         console.print(f"[dim][verbose] INI: {plan.ini_path}[/dim]")
         console.print(f"[dim][verbose] Pre_Launch_App={plan.pre_launch_command}[/dim]")

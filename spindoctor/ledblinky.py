@@ -47,7 +47,7 @@ import xml.sax.saxutils as _xml_saxutils
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Iterable, Optional
+from typing import TYPE_CHECKING, Callable, Iterable, Optional
 
 from ._text import read_editable_text as _read_editable_text, write_windows_text as _write_windows_text
 from .config import CONFIG_DIR, Config
@@ -161,20 +161,15 @@ def run_mame_listxml(
 ) -> bytes:
     """Run ``mame -listxml`` and return raw XML bytes.
 
-    If ``cache_path`` is provided and is fresh (newer than the MAME binary),
-    the cached XML is returned instead.
+    If ``cache_path`` is provided and is current for the MAME binary
+    (:func:`_listxml_cache_matches`), the cached XML is returned instead.
     """
     # Resolve a bare "mame" through PATH: Path("mame").exists() is False, which
     # would make any cache look fresh forever.
     mame_path = Path(_resolved_mame_path(mame_executable))
-    use_cache = (
-        cache_path is not None
-        and cache_path.exists()
-        and (not mame_path.exists()
-             or cache_path.stat().st_mtime >= mame_path.stat().st_mtime)
-    )
-    if use_cache:
+    if cache_path is not None and _listxml_cache_matches(cache_path, mame_path):
         return cache_path.read_bytes()
+    stamp = _listxml_stamp(mame_path)   # the program about to run
 
     cmd = [mame_executable, "-listxml"]
     if rom_filter:
@@ -199,18 +194,59 @@ def run_mame_listxml(
     # A MAME that crashed part-way leaves a truncated dump; use what there is
     # this time, but don't cache it as fresh.
     if cache_path is not None and proc.returncode == 0:
-        _write_listxml_cache(cache_path, proc.stdout)
+        _write_listxml_cache(cache_path, proc.stdout + stamp)
 
     return proc.stdout
+
+
+# A cached dump ends with this XML comment: the size and date of the program
+# that wrote it.
+_LISTXML_STAMP_RE = re.compile(rb"<!-- spindoctor: program size=\d+ date=\d+ -->\s*\Z")
+
+
+def _listxml_stamp(program: Path) -> bytes:
+    """The comment that ties a cached dump to *program* as it is now (b"" if it's missing)."""
+    try:
+        st = program.stat()
+    except OSError:
+        return b""
+    return b"\n<!-- spindoctor: program size=%d date=%d -->\n" % (st.st_size, st.st_mtime_ns)
+
+
+def _listxml_cache_matches(cache: Path, program: Path) -> bool:
+    """Whether *cache* holds the list of *program* as it is now.
+
+    A new MAME build keeps the date it was made, which can be older than the
+    cache, so the dates alone can't tell an upgrade. Dumps cached before they
+    were stamped only have the dates to go by. Without the program, any cache
+    is the best there is.
+    """
+    try:
+        cached = cache.stat()
+        if not program.exists():
+            return True
+        with open(cache, "rb") as fh:
+            fh.seek(max(0, cached.st_size - 200))
+            stamp = _LISTXML_STAMP_RE.search(fh.read())
+        if stamp:
+            return stamp.group(0).strip() == _listxml_stamp(program).strip()
+        return cached.st_mtime >= program.stat().st_mtime
+    except OSError:
+        return False
+
+
+def listxml_cache_current(program: str) -> bool:
+    """Whether *program*'s ``-listxml`` is cached and came from the file it is now."""
+    return _listxml_cache_matches(listxml_cache_path(program), Path(_resolved_mame_path(program)))
 
 
 def _write_listxml_cache(cache_path: Path, data: bytes) -> None:
     """Write the dump through a temp file + rename.
 
     Every system and every SpinDoctor process shares one cache file per MAME
-    binary, and the freshness check trusts any file newer than the binary, so
-    a half-written dump must never land under the real name. The cache is
-    only a speed-up: if it can't be written, the caller still has the data.
+    binary, so a half-written dump must never land under the real name. The
+    cache is only a speed-up: if it can't be written, the caller still has
+    the data.
     """
     tmp = cache_path.with_name(f"{cache_path.name}.{os.getpid()}.tmp")
     try:
@@ -488,7 +524,7 @@ def load_listxml_for_program(
     warnings: "list[str] | None" = None,
 ) -> dict[str, ControlInfo]:
     """``-listxml`` of *program*, parsed: from the cache (one file per program,
-    see :func:`listxml_cache_path`) when it is newer than the program, else by
+    see :func:`listxml_cache_path`) while that is current, else by
     running it. *system_name* is for messages. Parsed results stay in memory
     for the run, shared between copies of one build. Callers must not modify
     the returned dict; ``{}`` when *program* is empty or fails."""
@@ -527,12 +563,10 @@ def load_cached_listxml(program: str) -> dict[str, ControlInfo]:
         memo = _listxml_memo.get(key)
         if memo is not None:
             return memo
-        cache = listxml_cache_path(program)
-        mame = Path(_resolved_mame_path(program))
+        if not listxml_cache_current(program):
+            return {}
         try:
-            if not cache.exists() or (mame.exists() and cache.stat().st_mtime < mame.stat().st_mtime):
-                return {}
-            info = parse_listxml(cache.read_bytes())
+            info = parse_listxml(listxml_cache_path(program).read_bytes())
         except OSError:
             return {}
         if info:
@@ -2392,7 +2426,7 @@ def _split_ini_by_sections(
     current_lines: "list[str]" = []
 
     for line in text.splitlines(keepends=True):
-        m = re.match(r"^\[([^\]]+)\]", line.rstrip("\r\n"))
+        m = re.match(r"^[ \t]*\[([^\]]+)\]", line.rstrip("\r\n"))
         if m:
             result.append((current_name, current_header, current_lines))
             current_name = m.group(1).strip()
@@ -2403,6 +2437,59 @@ def _split_ini_by_sections(
 
     result.append((current_name, current_header, current_lines))
     return result
+
+
+def _end_last_line(text: str) -> str:
+    """*text* with its last line ended, so a line added after it starts on its own."""
+    if not text or text.endswith("\n"):
+        return text
+    return text + ("\r\n" if "\r\n" in text else "\n")
+
+
+_INI_KEY_LINE_RE = re.compile(r"^(\s*([^=;#\s][^=]*?)\s*=[ \t]*)([^\r\n]*?)([ \t]*[\r\n]*)$")
+
+
+def _set_section_keys(
+    text: str,
+    wanted: "Callable[[str, dict[str, str]], dict[str, str]]",
+) -> "tuple[str, list[str]]":
+    """Set keys in the sections of INI *text* and leave every other line alone.
+
+    *wanted* is given a section's name and its keys (upper case → value) and
+    returns the keys to set there. A key the section has is changed where it
+    stands; the others are added after its last line. Two sections of one name
+    are each edited, so it doesn't matter which of them a program reads.
+
+    Returns the new text and the names of the sections that changed.
+    """
+    sections = _split_ini_by_sections(_end_last_line(text))
+    newline = "\r\n" if "\r\n" in text else "\n"
+    parts: "list[str]" = []
+    changed: "list[str]" = []
+    for name, header, body in sections:
+        if name is None or header is None:
+            parts.extend(body)
+            continue
+        found = [_INI_KEY_LINE_RE.match(line) for line in body]
+        have = {m.group(2).upper(): m.group(3) for m in found if m}
+        values = {key.upper(): (key, value) for key, value in wanted(name, have).items()}
+        lines: "list[str]" = []
+        for line, m in zip(body, found):
+            if m and m.group(2).upper() in values:
+                value = values[m.group(2).upper()][1]
+                if m.group(3) != value:
+                    line = m.group(1) + value + m.group(4)
+            lines.append(line)
+        end = len(lines)
+        while end and not lines[end - 1].strip():
+            end -= 1
+        lines[end:end] = [f"{key}={value}{newline}"
+                          for upper, (key, value) in values.items() if upper not in have]
+        if lines != body:
+            changed.append(name)
+        parts.append(header)
+        parts.extend(lines)
+    return ("".join(parts) if changed else text), changed
 
 
 def _uniform_section_color(body_lines: "list[str]") -> "Optional[str]":
@@ -2515,7 +2602,7 @@ def _rewrite_colors_ini_with_overrides(
 
     Returns ``(new_text, count_of_sections_updated)``.
     """
-    sections = _split_ini_by_sections(text)
+    sections = _split_ini_by_sections(_end_last_line(text))
     parts: "list[str]" = []
     updated = 0
 
@@ -2945,79 +3032,11 @@ def _patch_admin_buttons_in_text(
     ``P{admin_player}_BUTTON*`` keys are touched; all other lines are
     preserved verbatim.
     """
-    admin_keys: dict[str, str] = {
+    admin_keys = {
         f"P{admin_player}_BUTTON{i}": color
         for i, color in enumerate(button_colors, start=1)
     }
-
-    lines = text.splitlines(keepends=True)
-    result: list[str] = []
-    in_section = False
-    current_section_name: str = ""
-    seen_keys: set[str] = set()
-    section_changed = False
-    modified_sections: list[str] = []
-
-    def _flush_missing() -> "list[str]":
-        missing = []
-        for i, color in enumerate(button_colors, start=1):
-            key = f"P{admin_player}_BUTTON{i}"
-            if key not in seen_keys:
-                missing.append(f"{key}={color}\n")
-        return missing
-
-    for line in lines:
-        stripped = line.strip()
-
-        # Section header — flush any missing keys for the outgoing section
-        if stripped.startswith("[") and stripped.endswith("]") and len(stripped) > 2:
-            if in_section:
-                missing = _flush_missing()
-                if missing:
-                    section_changed = True
-                    result.extend(missing)
-                if section_changed:
-                    modified_sections.append(current_section_name)
-            in_section = True
-            current_section_name = stripped[1:-1]
-            seen_keys = set()
-            section_changed = False
-            result.append(line)
-            continue
-
-        if in_section:
-            # Replace matching admin button keys in-place
-            m = re.match(r"^(P\d+_BUTTON\d+)\s*=\s*(.+)", stripped)
-            if m:
-                key = m.group(1)
-                if key in admin_keys:
-                    new_val = admin_keys[key]
-                    old_val = m.group(2).strip()
-                    if old_val != new_val:
-                        ending = (
-                            "\r\n" if line.endswith("\r\n")
-                            else "\n" if line.endswith("\n")
-                            else ""
-                        )
-                        result.append(f"{key}={new_val}{ending}")
-                        section_changed = True
-                    else:
-                        result.append(line)
-                    seen_keys.add(key)
-                    continue
-
-        result.append(line)
-
-    # End of file — flush missing keys for the last section
-    if in_section:
-        missing = _flush_missing()
-        if missing:
-            section_changed = True
-            result.extend(missing)
-        if section_changed:
-            modified_sections.append(current_section_name)
-
-    return "".join(result), modified_sections
+    return _set_section_keys(text, lambda name, have: admin_keys)
 
 
 # ─── In-game admin LED controls (LEDBlinkyControls.xml UI_* controls) ─────────
@@ -4335,108 +4354,35 @@ def sync_player_colors(
         if multi_keys:
             controls_multi[rom.lower()] = multi_keys
 
-    # Rewrite Colors.ini in-place, section by section.
-    colors_text = _read_editable_text(colors_ini_path)
-    sections = _split_ini_by_sections(colors_text)
-    parts: list[str] = []
-
-    for section_name, header_line, body_lines in sections:
-        if section_name is None:
-            parts.extend(body_lines)
-            continue
-
-        assert header_line is not None
-        parts.append(header_line)
-
-        rom_lower = section_name.lower()
-        if rom_lower not in controls_multi:
-            # No multi-player controls.ini entry for this ROM — leave as-is.
-            parts.extend(body_lines)
+    def _mirrored(rom: str, have: "dict[str, str]") -> "dict[str, str]":
+        """The player 2+ keys to set in *rom*'s Colors.ini section."""
+        needed = controls_multi.get(rom.lower())   # e.g. {"P2_BUTTON1", "P2_JOYSTICK"}
+        if not needed:
             result.roms_skipped_no_controls += 1
-            continue
-
-        needed_keys = controls_multi[rom_lower]  # e.g. {"P2_BUTTON1", "P2_JOYSTICK"}
-
-        # Parse existing Colors.ini body: build { "P1_BUTTON1": "Red", ... }
-        existing_colors: dict[str, str] = {}
-        for line in body_lines:
-            m = _PLAYER_KEY_RE.match(line.strip())
-            if m:
-                key = f"P{m.group(1)}_{m.group(2).upper()}"
-                existing_colors[key] = m.group(3)
-
-        # Build P1 lookup: strip player prefix → { "BUTTON1": "Red", ... }
-        p1_colors: dict[str, str] = {}
-        for key, color in existing_colors.items():
-            if key.upper().startswith("P1_"):
-                suffix = key[3:].upper()  # e.g. "BUTTON1"
-                p1_colors[suffix] = color
-
-        # Determine which keys to add (and which existing lines to replace
-        # when override=True).
-        existing_upper = {k.upper() for k in existing_colors}
-        to_write: list[str] = []      # all lines to append (new + replacements)
-        to_replace: set[str] = set()  # uppercase key names whose old lines to drop
-        new_count = 0                 # genuinely new keys (not previously present)
-        override_count = 0            # existing keys being replaced
-
-        for full_key in sorted(needed_keys):
-            upper = full_key.upper()
-            already_present = upper in existing_upper
-            if already_present and not override:
-                # Key already present and caller did not request an override —
-                # skip silently; this is the normal path for idempotent runs.
+            return {}
+        to_write: "dict[str, str]" = {}
+        for key in sorted(needed):
+            if key in have and not override:
                 continue
-            # e.g. "P3_BUTTON1" → suffix "BUTTON1"
-            # needed_keys are built from _CONTROLS_PLAYER_KEY_RE which always
-            # emits "P<n>_<KEY>", so the underscore is guaranteed to be present.
-            suffix = upper[upper.index("_") + 1:]
-            color = p1_colors.get(suffix)
-            if color is None:
-                continue  # P1 key absent — nothing to mirror from
-            if already_present:
-                to_replace.add(upper)
-                override_count += 1
-            else:
-                new_count += 1
-            to_write.append(f"{full_key}={color}\n")
-
+            color = have.get("P1_" + key.split("_", 1)[1])
+            if color is not None:   # else nothing to mirror from
+                to_write[key] = color
         if not to_write:
-            parts.extend(body_lines)
             result.roms_skipped_complete += 1
-            continue
-
-        # Insert additions (and replacements) before any trailing blank lines.
-        non_trailing = list(body_lines)
-        trailing: list[str] = []
-        while non_trailing and non_trailing[-1].strip() == "":
-            trailing.insert(0, non_trailing.pop())
-
-        # Strip old lines for keys being overridden.
-        if to_replace:
-            filtered: list[str] = []
-            for line in non_trailing:
-                m = _PLAYER_KEY_RE.match(line.strip())
-                if m:
-                    existing_upper_key = f"P{m.group(1)}_{m.group(2).upper()}"
-                    if existing_upper_key.upper() in to_replace:
-                        continue  # drop — replacement written below
-                filtered.append(line)
-            non_trailing = filtered
-
-        parts.extend(non_trailing)
-        parts.extend(to_write)
-        parts.extend(trailing)
-
+            return {}
+        replaced = sum(key in have for key in to_write)
         result.roms_updated += 1
-        result.keys_added += new_count
-        result.keys_overwritten += override_count
-        result.details.append((section_name, [line.rstrip("\n") for line in to_write]))
+        result.keys_added += len(to_write) - replaced
+        result.keys_overwritten += replaced
+        result.details.append((rom, [f"{key}={color}" for key, color in to_write.items()]))
+        return to_write
+
+    new_text, _changed = _set_section_keys(_read_editable_text(colors_ini_path), _mirrored)
 
     if not dry_run and result.roms_updated > 0:
         if backup:
             result.backup_path = _backup(colors_ini_path, _config_backup_dir(config))
-        _write_windows_text(colors_ini_path, "".join(parts))
+        _write_windows_text(colors_ini_path, new_text)
 
     return result
 

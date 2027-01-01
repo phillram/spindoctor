@@ -102,14 +102,15 @@ def _mame_path(value: str, folder: Path) -> Optional[Path]:
     return folder if value.strip() in ("", ".") else _resolve_rom_path(value.strip(), folder)
 
 
-def _mame_ini_values(folder: Path, exe: str) -> dict[str, str]:
+def _mame_ini_values(folder: Path, exe: str, name: str = "") -> dict[str, str]:
     """Merge main INIs in search order, including the initial inipath bootstrap.
 
     This does not evaluate orientation/source/driver INIs or command-line
     overrides. The configuration name of custom builds cannot be inferred;
-    the supported stock families use mame.ini and hbmame.ini respectively.
+    the supported stock families use mame.ini and hbmame.ini respectively,
+    unless *name* gives another.
     """
-    name = "hbmame.ini" if exe.lower().startswith("hbmame") else "mame.ini"
+    name = name or ("hbmame.ini" if exe.lower().startswith("hbmame") else "mame.ini")
 
     def read(path):
         try:
@@ -247,15 +248,15 @@ def _cached_mame_drivers(folder: Path, exe: str) -> dict[str, tuple[str, str]]:
     Kept per cache file and date: wheels with their own MAME options read the
     same executable's cache again.
     """
-    from .ledblinky import listxml_cache_path, load_cached_listxml
+    from .ledblinky import listxml_cache_current, listxml_cache_path, load_cached_listxml
 
     binary = folder / exe
     cache = listxml_cache_path(str(binary))
     try:
-        stamp = cache.stat().st_mtime_ns
-        if not binary.is_file() or stamp < binary.stat().st_mtime_ns:
+        if not binary.is_file() or not listxml_cache_current(str(binary)):
             return {}
-        key = (os.path.normcase(str(cache)), stamp, cache.stat().st_size)
+        found = cache.stat()
+        key = (os.path.normcase(str(cache)), found.st_mtime_ns, found.st_size)
     except (OSError, ValueError):
         return {}
     if key in _DRIVERS_READ:

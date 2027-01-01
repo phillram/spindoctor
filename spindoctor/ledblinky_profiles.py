@@ -50,8 +50,8 @@ from .ledblinky import (
 from .ledblinky_library import Library, RawIni, find_community_controls, render_section
 from .mame_pedals import PEDAL
 from .rl_rom_paths import _RomLookup
-from .coin_start import _mame_params, _mame_path, wheel_mame_options
-from ._text import read_editable_text, read_windows_text, write_windows_text
+from .coin_start import _mame_ini_values, _mame_params, _mame_path, wheel_mame_options
+from ._text import encode_windows_text, read_editable_text, read_windows_text
 
 INPUT_MAP_NAME = "LEDBlinkyInputMap.xml"
 CONTROLS_INI_FILE = "Controls.ini"
@@ -440,12 +440,15 @@ def _mame_cfg_ports(path: Path) -> dict[str, Optional[list[str]]]:
 class MameIndex:
     """Keymaps from a MAME-family folder: ctrlr file, cfg/default.cfg, cfg/<game>.cfg.
 
+    The folders and the ctrlr file are the ones MAME's INI names
+    (``cfg_directory``, ``ctrlrpath``, ``ctrlr``).
+
     Only ports one of those files remaps count. A port left on MAME's built-in
     key (P2 Button 1 = A, P2 Button 4 = W, ...) was never set up for the panel,
     and lighting it would light whichever button happens to send that letter.
     *params*: a wheel's own MAME parameters
-    (:func:`~spindoctor.coin_start.wheel_mame_options`); its ``-cfg_directory``
-    and ``-ctrlr`` win over the INI's.
+    (:func:`~spindoctor.coin_start.wheel_mame_options`); they win over the
+    INI's.
 
     A pedal (``(1, "PEDAL2")``) counts only for a game whose own cfg names it:
     the folder-wide files set pedal keys whatever the game.  Its keys are the
@@ -454,21 +457,23 @@ class MameIndex:
 
     def __init__(self, folder: Path, exe: str, params: str = ""):
         self.folder = folder
-        own = _mame_params(params)
-        self.cfg_label = own.get("cfg_directory") or "cfg"
+        options: dict[str, str] = {}
+        # MESS and renamed builds read an INI named after themselves; "" is the stock name.
+        for name in (Path(exe).stem.replace("64", "") + ".ini", "", "mame.ini", "hbmame.ini", "mess.ini"):
+            options = _mame_ini_values(folder, exe, name)
+            if options:
+                break
+        options.update(_mame_params(params))
+        self.cfg_label = options.get("cfg_directory") or "cfg"
         self.cfg = _mame_path(self.cfg_label, folder) or folder / "cfg"
         self.base: dict[str, list[str]] = {}
-        ctrlr = ""
-        ini = folder / (Path(exe).stem.replace("64", "") + ".ini")
-        for cand in (ini, folder / "mame.ini", folder / "hbmame.ini", folder / "mess.ini"):
-            if cand.is_file():
-                # [ \t], not \s: a blank "ctrlr" line must not run on into the next one.
-                m = re.search(r"^ctrlr[ \t]+(\S[^\r\n]*?)[ \t]*$", _read_text(cand), re.M)
-                ctrlr = m.group(1) if m else ""
-                break
-        ctrlr = own.get("ctrlr", ctrlr)
+        ctrlr = options.get("ctrlr", "")
         if ctrlr and ctrlr.lower() != "none":
-            self.base.update(_mame_cfg_ports(folder / "ctrlr" / f"{ctrlr}.cfg"))
+            for base in (options.get("ctrlrpath") or "ctrlr").split(";"):
+                where = _mame_path(base, folder)
+                if where is not None and (where / f"{ctrlr}.cfg").is_file():
+                    self.base.update(_mame_cfg_ports(where / f"{ctrlr}.cfg"))
+                    break
         self.base.update(_mame_cfg_ports(self.cfg / "default.cfg"))
         # Folder-wide pedal keys, kept out of the ports every game inherits.
         self.pedals = {p: self.base.pop(p) for p in [p for p in self.base if PEDAL.match(p)]}
@@ -1764,6 +1769,24 @@ class KeymapResolver:
         #: player a MESS keypad key belongs to.
         self.panel: dict[str, str] = {}
 
+    def mame_index(self, launcher: Optional[Launcher], system: str) -> Optional[MameIndex]:
+        """The key maps of *system*'s MAME, or None when it runs on something else."""
+        if (launcher is None or launcher.folder is None or not launcher.folder.is_dir()
+                or not launcher.exe.lower().startswith(("mame", "hbmame", "mess"))):
+            return None
+        folder = launcher.folder
+        # The wheel's own -cfg_directory / -ctrlr (RocketLauncher's MAME module).
+        own_key = (launcher.emulator.lower(), system.lower())
+        if own_key not in self._mame_own:
+            if self._roms is None:
+                self._roms = _RomLookup(self.rl.rl_dir)
+            self._mame_own[own_key] = wheel_mame_options(self._roms, folder, launcher.exe, system,
+                                                         launcher.emulator)
+        key = (folder, self._mame_own[own_key])
+        if key not in self._mame:
+            self._mame[key] = MameIndex(folder, launcher.exe, key[1])
+        return self._mame[key]
+
     def for_launcher(self, launcher: Optional[Launcher], system: str,
                      game: Optional[str] = None) -> Optional[Keymap]:
         """Keymap for *launcher*; with *game*, only a game-specific keymap (else None)."""
@@ -1779,18 +1802,8 @@ class KeymapResolver:
             if km is not None:
                 km.labels = dict(CONSOLE_LABELS.get(system, {}))
             return km
-        if exe.startswith(("mame", "hbmame", "mess")):
-            # The wheel's own -cfg_directory / -ctrlr (RocketLauncher's MAME module).
-            own_key = (launcher.emulator.lower(), system.lower())
-            if own_key not in self._mame_own:
-                if self._roms is None:
-                    self._roms = _RomLookup(self.rl.rl_dir)
-                self._mame_own[own_key] = wheel_mame_options(self._roms, folder, launcher.exe, system,
-                                                             launcher.emulator)
-            key = (folder, self._mame_own[own_key])
-            if key not in self._mame:
-                self._mame[key] = MameIndex(folder, launcher.exe, key[1])
-            idx = self._mame[key]
+        idx = self.mame_index(launcher, system)
+        if idx is not None:
             if system in MESS_DRIVERS:
                 # Console run through MESS/MAME: one driver for the whole wheel.
                 km = idx.driver_keymap(MESS_DRIVERS[system], self.panel) if not game else None
@@ -1973,14 +1986,52 @@ def read_ini_sections(path: Path) -> dict[str, dict[str, str]]:
     if not path.is_file():
         return out
     cur: Optional[dict[str, str]] = None
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in read_windows_text(path).splitlines():
         m = re.match(r"\s*\[(.+?)\]\s*$", line)
         if m:
             cur = out.setdefault(m.group(1).lower(), {})
-        elif cur is not None and "=" in line and not line.lstrip().startswith(";"):
+        elif cur is not None and _ini_key(line) is not None:
             k, v = line.split("=", 1)
             cur[k.strip()] = v.strip()
     return out
+
+
+def _ini_key(line: str) -> Optional[str]:
+    """The key an INI *line* sets, or None."""
+    return line.split("=", 1)[0].strip() if "=" in line and not line.lstrip().startswith(";") else None
+
+
+def _edit_section(text: str, old: dict[str, str], new: dict[str, str], newline: str,
+                  add: bool = True) -> str:
+    """A section's *text* with only the lines changed whose keys differ between *old* and *new*.
+
+    With *add*, each key new to the section goes after the one it follows in *new*.
+    """
+    if not text.endswith("\n"):
+        text += newline
+    lines: list[tuple[Optional[str], str]] = []
+    for line in text.splitlines(keepends=True):
+        key = _ini_key(line)
+        if key in old and key not in new:
+            continue
+        if key in old and old[key] != new[key]:
+            ending = line[len(line.rstrip("\r\n")):]
+            line = f"{line.split('=', 1)[0]}={new[key]}{ending}"
+        lines.append((key, line))
+    keys = list(new)
+    for n, key in enumerate(keys):
+        if key in old or not add:
+            continue
+        at = {k: i for i, (k, _line) in enumerate(lines)}
+        where = next((at[k] + 1 for k in reversed(keys[:n]) if k in at), None)
+        if where is None:
+            where = next((at[k] for k in keys[n + 1:] if k in at), None)
+        if where is None:
+            where = len(lines)
+            while where > 1 and not lines[where - 1][1].strip():
+                where -= 1
+        lines.insert(where, (key, f"{key}={new[key]}{newline}"))
+    return "".join(line for _key, line in lines)
 
 
 _UNKNOWN_LABEL_RE = re.compile(r"unknown|\?\?|not used|unused", re.I)
@@ -2005,6 +2056,23 @@ def set_primary_joystick(player0: str, control: Optional[str]) -> str:
     if not control:
         return player0
     return re.sub(r'name="CONTROL_JOY\w+"', f'name="{control}"', player0, count=1)
+
+
+def _with_buttons(values: dict[str, str], players: Iterable[int], numbers: Iterable[int]) -> dict[str, str]:
+    """A Controls.ini entry with each player's ``P<n>_BUTTON<number>``, missing ones put in number order."""
+    keys = list(values)
+    for p in players:
+        for number in numbers:
+            key = f"P{p}_BUTTON{number}"
+            if key in values:
+                continue
+            at = [(int(m.group(1)), i) for i, k in enumerate(keys)
+                  for m in [re.fullmatch(rf"P{p}_BUTTON(\d+)", k)] if m]
+            where = next((i + 1 for n, i in sorted(at, reverse=True) if n < number), None)
+            if where is None:
+                where = next((i for i, k in enumerate(keys) if k.startswith(f"P{p}_")), len(keys))
+            keys.insert(where, key)
+    return {k: values.get(k, "1") for k in keys}
 
 
 def community_button_labels(section: dict[str, str]) -> dict[int, str]:
@@ -2179,6 +2247,15 @@ def _existing_controls(group: Optional[ET.Element]) -> list[ET.Element]:
                                      if p.get("number") != "0" for c in p.iter("control")]
 
 
+def _own_group(groups: dict[str, list[str]], game: str) -> tuple[Optional[ET.Element], str]:
+    """*game*'s group and its admin block; "" for a block that lights no admin button."""
+    blocks = groups.get(emu_key(game))
+    if not blocks:
+        return None, ""
+    group, player0 = parse_group(blocks[0])
+    return group, player0 if _always_lit(player0) else ""
+
+
 def build_console_group(name: str, keymap: Keymap, panel: dict[str, str],
                         existing: Optional[ET.Element], player0: str) -> GroupXml:
     """A console profile: one control per keymap action that reaches a panel LED."""
@@ -2252,16 +2329,25 @@ def build_arcade_group(game: str, controls: dict[str, str], colors: dict[str, st
                        keymap: Keymap, panel: dict[str, str], player0: str,
                        voices: Optional[dict[int, str]] = None,
                        default_colors: Optional[dict[str, str]] = None,
-                       description: str = "") -> GroupXml:
+                       description: str = "", existing: Optional[ET.Element] = None) -> GroupXml:
     """A per-game arcade profile from a Controls.ini section and the emulator's keys.
 
     Controls.ini lists no pedals, so the keymap's pedals (those a MAME game's
     own cfg names) follow the listed controls; one on keys a listed control
     lights already is left out.
+
+    *existing* is the group the game has now: its voices stay, and its colors
+    where *colors* has none.
     """
     voices = voices or {}
     default_colors = default_colors or {}
-    g = GroupXml(name=group_name(game), voice=description, player0=player0,
+    old = _existing_controls(existing)
+    # A U+FFFD is an accent that an earlier version misread: take it afresh.
+    old_voices = {c.get("name"): c.get("voice") for c in old if "\ufffd" not in (c.get("voice") or "")}
+    old_colors = {c.get("name"): c.get("color") for c in old}
+    old_voice = "" if existing is None else existing.get("voice") or ""
+    g = GroupXml(name=group_name(game), voice=old_voice if old_voice and "\ufffd" not in old_voice else description,
+                 player0=player0,
                  num_players=max(1, min(int(controls.get("numPlayers") or 1), 2)),
                  alternating=controls.get("alternating", "0") or "0")
     pedals = [f"P{p}_{act}" for p, act in sorted(keymap.keys) if re.fullmatch(r"PEDAL[23]?", act)]
@@ -2283,9 +2369,9 @@ def build_arcade_group(game: str, controls: dict[str, str], colors: dict[str, st
             continue
         if act.startswith("PEDAL") and all(k in lit for k in keys if k in panel):
             continue    # a listed control on the same key lights it already
-        color = (colors.get(key) or colors.get(f"P1_{act}") or default_colors.get(name)
+        color = (colors.get(key) or colors.get(f"P1_{act}") or old_colors.get(name) or default_colors.get(name)
                  or default_colors.get(f"P1_{act}") or "White")
-        g.controls.append(ControlXml(p, name, voice, color, keys))
+        g.controls.append(ControlXml(p, name, old_voices.get(name) or voice, color, keys))
         lit.update(keys)
     return g
 
@@ -2369,9 +2455,15 @@ def load_db_file(path: Path) -> Optional[list[DbGame]]:
     """Games in a HyperSpin database XML (``None`` if there's no such file)."""
     if not path.is_file():
         return None
-    text = path.read_text(encoding="utf-8", errors="replace")
+    data = path.read_bytes()
+    text = ""
     try:
-        root = ET.fromstring(text.encode("utf-8"))
+        try:
+            root = ET.fromstring(data)
+        except (ET.ParseError, ValueError, LookupError):
+            # Saved in the old Windows encoding, or not in the one it declares.
+            text = read_windows_text(path)
+            root = ET.fromstring(text)
         games = root.iter("game")
         return [DbGame(g.get("name") or "", g.findtext("description") or "",
                        g.findtext("cloneof") or "") for g in games]
@@ -2565,39 +2657,37 @@ class ProfileBuilder:
         Only ROMs in *library* (lower-cased names from the arcade wheels) are
         touched, so games nobody launches don't churn Controls.ini.
         """
-        mame = self.resolver.system_launcher("MAME")
-        mame_cfg = mame.folder / "cfg" if mame and mame.folder else None
+        mame = self.resolver.mame_index(self.resolver.system_launcher("MAME"), "MAME")
         for rom, sec in self.community.items():
             cur = self.controls.get(rom)
             if rom not in library or cur is None or "P1NumButtons" not in sec:
                 continue
             if emu_key(rom) in self._mame_groups:
                 continue  # LEDBlinky uses the XML group, not Controls.ini
-            if mame_cfg and any(p.startswith("P1_BUTTON") for p in _mame_cfg_ports(mame_cfg / f"{rom}.cfg")):
+            if mame and any(p.startswith("P1_BUTTON") for p in _mame_cfg_ports(mame.cfg / f"{rom}.cfg")):
                 continue  # the cabinet remapped this game's buttons: trust that
 
             labels = community_button_labels(sec)
-            want = len(labels)
             have = len([k for k in cur if re.fullmatch(r"P1_BUTTON\d+", k)])
             if int(sec.get("P1NumButtons") or 0) == have:
                 continue
-            new = {k: v for k, v in cur.items() if not re.fullmatch(r"P\d_BUTTON\d+", k)}
             players = sorted({int(m.group(1)) for k in cur for m in [re.match(r"P(\d)_", k)] if m} or {1})
-            ordered: dict[str, str] = {k: new[k] for k in ("numPlayers", "alternating") if k in new}
-            for p in players:
-                for b in sorted(labels)[:want]:
-                    ordered[f"P{p}_BUTTON{b}"] = "1"
-                for k, v in new.items():
-                    if k.startswith(f"P{p}_"):
-                        ordered[k] = v
-            if ordered == cur:
+
+            def unused(key: str) -> bool:
+                m = re.fullmatch(r"P(\d)_BUTTON(\d+)", key)
+                return bool(m) and int(m.group(1)) in players and int(m.group(2)) not in labels
+
+            # Only these players' buttons change: the entry's other lines stay,
+            # and so do the colors of a player the game doesn't have (the slot
+            # `admin-buttons set` gives the cabinet's own buttons).
+            new = _with_buttons({k: v for k, v in cur.items() if not unused(k)}, players, sorted(labels))
+            if new == cur:
                 continue
-            self._controls_new[rom] = ordered
+            self._controls_new[rom] = new
             col = dict(self.colors.get(rom, {}))
             fill = col.get("P1_BUTTON1") or "Red"
-            col = {k: v for k, v in col.items()
-                   if not re.fullmatch(r"P\d_BUTTON\d+", k) or k in ordered}
-            for k in ordered:
+            col = {k: v for k, v in col.items() if not unused(k)}
+            for k in new:
                 if re.fullmatch(r"P\d_BUTTON\d+", k) and k not in col:
                     col[k] = col.get("P1_" + k.split("_", 1)[1]) or fill
             self._colors_new[rom] = col
@@ -2632,7 +2722,10 @@ class ProfileBuilder:
                 self._controls_new[name] = dict(self.donor_controls(donor) or {})
                 if name[:-1] not in regional or name < regional[name[:-1]]:
                     regional[name[:-1]] = name
-                self._colors_new[game.name.lower()] = dict(self.donor_colors(donor))
+                # Colors the game has already win over the donor's.
+                own_colors = self.colors.get(name, {})
+                self._colors_new[name] = {**own_colors, **{k: v for k, v in self.donor_colors(donor).items()
+                                                           if k not in own_colors}}
                 self.result.controls_ini_added.append((game.name, donor))
                 added[system] = added.get(system, 0) + 1
             if len(left) == len(pending):
@@ -2726,12 +2819,14 @@ class ProfileBuilder:
         """Per-game groups for wheels where each game is its own MAME driver."""
         launcher = self.resolver.system_launcher(system)
         existing, player0 = self._default_block(system)
+        player0 = player0 or self._admin_player0()
+        old_groups = self.doc.groups(self.doc.emulators().get(system_key(system), ""))
         groups = []
         for game in load_db(self.config, system) or []:
             km = self.resolver.for_game(system, game.name)
             if km is not None:
-                groups.append(build_console_group(group_name(game.name), km, self.panel, None,
-                                                  player0 or self._admin_player0()))
+                old, old_p0 = _own_group(old_groups, game.name)
+                groups.append(build_console_group(group_name(game.name), km, self.panel, old, old_p0 or player0))
         if existing is None:
             groups.append(GroupXml(name="DEFAULT", player0=self._admin_player0(), default_attrs=True))
         self.doc.upsert_groups(system, groups)
@@ -2784,10 +2879,14 @@ class ProfileBuilder:
             base = _SUFFIX_RE.sub("", game.name).lower()
             community = self.community_for(game.name)
             voices = community_button_labels(community)
-            colors = self.colors_for(game.name) or self.colors_for(base)
-            groups.append(build_arcade_group(game.name, ctl, colors, km, self.panel,
-                                             set_primary_joystick(player0, community_joystick(community)),
-                                             voices, default_colors, game.description))
+            old, old_p0 = _own_group(existing_groups, game.name)
+            own_colors = self.colors_for(game.name)
+            # Colors.ini has the last word on a game it lists. Any other game's
+            # colors are only in its group, so those go before a parent's.
+            groups.append(build_arcade_group(
+                game.name, ctl, own_colors or ({} if old is not None else self.colors_for(base)), km, self.panel,
+                set_primary_joystick(old_p0 or player0, community_joystick(community)),
+                voices, default_colors, game.description, existing=old))
         self.doc.upsert_groups(system, groups)
         src = f"{launcher.emulator} ({launcher.folder.name if launcher and launcher.folder else '?'})" if launcher else "?"
         note = []
@@ -2940,9 +3039,11 @@ class ProfileBuilder:
             members = collection_members(self.config, system)
         groups: list[GroupXml] = []
         raw: list[str] = []
+        unresolved = 0
         for target, src_sys, src_rom in members:
             g = self.resolved_group(src_sys, src_rom)
             if g is None:
+                unresolved += 1
                 self.result.unresolved_roms.append((system, target))
                 continue
             if isinstance(g, GroupXml):
@@ -2951,7 +3052,11 @@ class ProfileBuilder:
             else:
                 raw.append(re.sub(r'groupName="[^"]*"', f"groupName={quoteattr(group_name(target))}", g, count=1))
         # Rebuild the collection's emulator section from scratch: members change.
+        # Its DEFAULT isn't a copy of anything, so it stays.
         key = system_key(system)
+        default = self.doc.groups(self.doc.emulators().get(key, "")).get("DEFAULT")
+        if default and not any(emu_key(target) == "DEFAULT" for target, _sys, _rom in members):
+            raw.insert(0, default[0])
         m = self.doc._emu_span(key)
         if m is not None:
             self.doc.text = self.doc.text[:m.start()] + self.doc.text[m.end():]
@@ -2965,44 +3070,55 @@ class ProfileBuilder:
             block = block[:line_start] + "".join(r if r.endswith("\n") else r + "\n" for r in raw) + block[line_start:]
             self.doc.text = self.doc.text[:m.start()] + block + self.doc.text[m.end():]
         self.result.actions.append(SystemAction(system, "collection groups (copied from source system)",
-                                                len(groups) + len(raw), "source profiles"))
+                                                len(members) - unresolved, "source profiles"))
 
     # -- write ----------------------------------------------------------------
 
     def _rewrite_ini(self, path: Path, new: dict[str, dict[str, str]]) -> Optional[str]:
+        """*path* with the entries in *new* as given there, or None when it has them already.
+
+        Only lines whose key changed are touched, in every copy of a repeated
+        entry; keys an entry lacks are added to its first copy.
+        """
+        if not new:
+            return None
+        old = read_ini_sections(path)
+        new = {name: values for name, values in new.items() if old.get(name) != values}
         if not new:
             return None
         raw = RawIni(read_editable_text(path))
-        replacements: dict[str, str] = {}
-        for name, text in raw.sections:
+        edited: set[str] = set()
+        for i, (name, text) in enumerate(raw.sections):
             low = name.lower()
-            if low not in new or low in replacements:
-                continue
-            values = dict(new[low])
-            lines = text.splitlines(keepends=True)
-            out = [lines[0]]
-            for line in lines[1:]:
-                stripped = line.strip()
-                if "=" not in line or stripped.startswith((";", "#")):
-                    out.append(line)
-                    continue
-                key, _, old_value = line.partition("=")
-                if key.strip() in values:
-                    value = values.pop(key.strip())
-                    ending = line[len(line.rstrip("\r\n")):]
-                    out.append(line if old_value.rstrip("\r\n") == value
-                               else f"{key}={value}{ending}")
-            if values and out and not out[-1].endswith(("\n", "\r")):
-                out.append(raw.newline)
-            out.extend(f"{key}={value}{raw.newline}" for key, value in values.items())
-            replacements[low] = "".join(out)
+            if low in new:
+                raw.sections[i] = (name, _edit_section(text, old.get(low, {}), new[low], raw.newline,
+                                                       add=low not in edited))
+                edited.add(low)
         additions = {
             name: render_section(name, (f"{k}={v}" for k, v in values.items()), raw.newline)
-            for name, values in new.items() if name not in raw
+            for name, values in new.items() if name not in edited
         }
-        return raw.render(add=additions, replace=replacements)
+        return raw.render(add=additions)
+
+    def _encode(self, path: Path, text: str) -> bytes:
+        """What to write to *path*; ValueError when the file can't hold it."""
+        try:
+            data = encode_windows_text(path, text)
+        except UnicodeEncodeError as exc:
+            bad = exc.object[exc.start:exc.end]
+            line = next((ln.strip() for ln in text.splitlines() if bad in ln), bad)
+            raise ValueError(f"{path.name} is saved in an old Windows encoding that has no {bad!r} "
+                             f"(for the line {line[:120]}). Nothing was written. "
+                             f"Save {path.name} as UTF-8, or take that name out, and run this again.") from exc
+        if path.suffix.lower() == ".xml":
+            try:
+                ET.fromstring(text.encode("utf-8", "replace").decode("utf-8"))
+            except ET.ParseError as exc:
+                raise ValueError(f"The new {path.name} would be broken XML ({exc}). Nothing was written.") from exc
+        return data
 
     def write(self, dry_run: bool, backup: bool = True) -> ProfilesResult:
+        """Write the changed files, or nothing at all when one of them can't be written as planned."""
         self.result.dry_run = dry_run
         xml_text = None
         if self.doc.text != self._xml_original:
@@ -3010,18 +3126,26 @@ class ProfileBuilder:
         outputs = [(self.xml_path, xml_text),
             (self.controls_path, self._rewrite_ini(self.controls_path, self._controls_new)),
             (self.colors_path, self._rewrite_ini(self.colors_path, self._colors_new))]
-        for path, text in outputs:
-            if text is None:
-                continue
-            if path.suffix.lower() == ".xml":
-                ET.fromstring(text.encode("utf-8"))  # refuse to write a broken file
-            if not dry_run:
-                if backup:
-                    b = _backup(path, _config_backup_dir(self.config))
-                    if b:
-                        self.result.backups.append(b)
-                write_windows_text(path, text)
-            self.result.written.append(path)
+        # The files go together, so encode them all, then back them all up,
+        # before the first one changes.
+        ready = [(path, self._encode(path, text)) for path, text in outputs if text is not None]
+        if backup and not dry_run:
+            for path, _data in ready:
+                b = _backup(path, _config_backup_dir(self.config))
+                if b:
+                    self.result.backups.append(b)
+        done: list[tuple[Path, bytes]] = []
+        try:
+            for path, data in ready:
+                if not dry_run:
+                    before = path.read_bytes()
+                    atomic_write_bytes(path, data)
+                    done.append((path, before))
+                self.result.written.append(path)
+        except OSError:
+            for path, before in done:
+                atomic_write_bytes(path, before)
+            raise
         return self.result
 
 

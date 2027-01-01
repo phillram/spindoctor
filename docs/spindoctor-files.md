@@ -16,7 +16,7 @@ GUI access. The EXE's folder is not the configuration directory.
 | `metadata_cache/` | Provider responses without your ScreenScraper account (taken out of older files at the next fetch), default TTL 30 days; safe to rebuild |
 | `match_cache/` | Saved match decisions; deleting re-prompts, does not undo XML edits. `doctor --fix` removes those of games that are neither on the wheel nor in its ROM folders, and keeps a wheel's whole list when either can't be read |
 | `media_pick_cache/`, `pc_titles_cache/` | Media/title choices; deleting re-prompts |
-| `mame_listxml_cache/` | Shared per-MAME controls dump; safe to regenerate |
+| `mame_listxml_cache/` | Shared per-MAME controls dump, read from MAME again once its program changes; safe to regenerate |
 | `ledblinky_library/` | Preserved custom/pruned controls and colors, **not disposable cache** |
 | `spindoctor-path.txt` | Where SpinDoctor was last opened from, for cabinet helpers whose EXE was moved; updated at each start, never in backups |
 | `gui.lock` | OS-backed single-instance lock; remaining file after a crash is harmless |

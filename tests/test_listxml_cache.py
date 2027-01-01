@@ -165,6 +165,38 @@ def test_newer_mame_binary_invalidates_cache_and_memo(mame):
     assert len(mame.calls) == 2
 
 
+def test_upgrade_dated_before_the_cache_invalidates_it(mame):
+    """A new build keeps the date it was made, often older than the cache."""
+    ledblinky.load_listxml_for_system(mame.cfg, "MAME")
+    mame.exe.write_bytes(b"MZ newer build")
+    older = time.time() - 1800
+    os.utime(str(mame.exe), (older, older))
+    assert not ledblinky_library.listxml_cache_fresh(mame.cfg)
+    assert ledblinky.load_cached_listxml(str(mame.exe)) == {}
+    mame.xml = LISTXML.replace(b"</mame>", b'<machine name="dkong"><input players="1"/></machine></mame>')
+
+    assert "dkong" in ledblinky.load_listxml_for_system(mame.cfg, "MAME")
+    assert len(mame.calls) == 2
+
+    # Current again, for a later run too.
+    ledblinky._listxml_memo.clear()
+    assert "dkong" in ledblinky.load_cached_listxml(str(mame.exe))
+    assert "dkong" in ledblinky.load_listxml_for_system(mame.cfg, "MAME")
+    assert len(mame.calls) == 2
+
+
+@pytest.mark.parametrize("cache_age, calls", [(60, 0), (7200, 1)])
+def test_cache_written_by_an_older_version_goes_by_its_date(mame, cache_age, calls):
+    """Older versions saved MAME's output as it was: nothing in it names the program."""
+    cache = ledblinky.listxml_cache_path(str(mame.exe))
+    cache.parent.mkdir(parents=True)
+    cache.write_bytes(LISTXML)
+    when = time.time() - cache_age
+    os.utime(str(cache), (when, when))
+    assert "galaga" in ledblinky.load_listxml_for_system(mame.cfg, "MAME")
+    assert len(mame.calls) == calls
+
+
 def test_different_mame_binaries_get_different_cache_files(mame, tmp_path):
     # A different build: copies with the same name, size and date share one parse,
     # and two files written in one clock tick would look like copies.
