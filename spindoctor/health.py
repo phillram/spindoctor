@@ -174,6 +174,9 @@ def _check_path(name: str, path_str: str, *, optional: bool = False) -> Check:
 
 
 def check_paths(config: Config) -> Check:
+    if config.load_error:
+        # The paths are blank only because the file with them can't be read.
+        return Check(name="Settings", status=Status.FAIL, detail=config.load_error)
     parent = Check(name="Paths", status=Status.OK)
     parent.children.append(_check_path("roms_dir", config.roms_dir))
     parent.children.append(_check_path("hyperspin_dir", config.hyperspin_dir))

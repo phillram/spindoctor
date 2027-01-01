@@ -21,12 +21,13 @@ def complete_step(path, data, entry):
     checkpoint(path, data)
 
 
-def undo_entries(data, key, completed, errors):
+def undo_entries(data, key, completed, errors, compares=False):
     """Reconcile write-ahead intents without guessing about partial moves.
 
     A pending copy belongs to this operation and can be removed. A pending
     move with both paths still present may be a cross-drive partial move:
-    retain it for manual investigation rather than deleting either copy.
+    retain it for manual investigation rather than deleting either copy,
+    unless the caller *compares* the two places itself.
     """
     pending = set(data.get("pending", []))
     from pathlib import Path
@@ -44,7 +45,7 @@ def undo_entries(data, key, completed, errors):
             completed.add(entry["dest"])
         elif copying and entry.get("backup"):
             yield entry
-        elif dest_exists and (copying or not src_exists or src == dest):
+        elif dest_exists and (copying or compares or not src_exists or src == dest):
             yield entry
         else:
             errors.append(f"Interrupted operation requires investigation: {src} -> {dest}")

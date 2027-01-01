@@ -14,6 +14,9 @@ from typing import Optional
 CONFIG_DIR = Path.home() / ".spindoctor"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 
+# Settings that are passwords or keys: never printed, logged, or shown.
+SECRET_SETTINGS = ("screenscraper_pass", "screenscraper_devpassword", "thegamesdb_key")
+
 ROM_EXTENSIONS: dict[str, list[str]] = {
     # Unknown systems fall back to this.  Broad enough to cover compressed
     # ROM dumps, CD images, and raw binary formats so that cabinets with
@@ -163,6 +166,10 @@ DEFAULT_LEDBLINKY_COLORS: dict[str, str] = {
 
 @dataclass
 class Config:
+    # Why config.json couldn't be read, when these are the defaults standing in
+    # for it. Not a setting (no annotation, so no field); save_config refuses it.
+    load_error = ""
+
     # Directories
     roms_dir: str = ""
     hyperspin_dir: str = ""
@@ -408,6 +415,8 @@ class Config:
     # ── validation ─────────────────────────────────────────────────────────────
 
     def is_valid(self) -> tuple[bool, list[str]]:
+        if self.load_error:
+            return False, [self.load_error]
         errors = []
         if not self.roms_dir:
             errors.append("roms_dir is not set")
@@ -503,34 +512,104 @@ def reset_override_cache() -> None:
     _GAME_OVERRIDE_CACHE = None
 
 
+class ConfigUnreadableError(OSError):
+    """``config.json`` holds settings that can't be read, so it isn't written over."""
+
+
+def _parse_config(raw: bytes) -> Config:
+    """Raises ``ValueError`` saying where *raw* goes wrong."""
+    try:
+        data = json.loads(raw.decode("utf-8-sig"))  # some editors save with a BOM
+    except UnicodeDecodeError as exc:
+        line = raw.count(b"\n", 0, exc.start) + 1
+        raise ValueError(f"line {line}: it isn't saved as UTF-8 text") from exc
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"line {exc.lineno}, column {exc.colno}: {exc.msg}") from exc
+    if not isinstance(data, dict):
+        raise ValueError("the settings aren't inside one pair of { }")
+    return Config.from_dict(data)
+
+
+def config_problem() -> str:
+    """What is wrong with ``config.json`` and where; "" when it is fine or not there."""
+    if not CONFIG_FILE.exists():
+        return ""
+    with open(CONFIG_FILE, "rb") as f:
+        raw = f.read()
+    try:
+        _parse_config(raw)
+    except ValueError as exc:
+        return str(exc)
+    return ""
+
+
+def _describe_problem(problem: str) -> str:
+    return (f"{CONFIG_FILE} is unreadable ({problem}). Fix it in a text editor, "
+            "or delete it to start again with default settings.")
+
+
+def refuse_unreadable_config() -> None:
+    """Raise :class:`ConfigUnreadableError` when ``config.json`` can't be written without losing settings."""
+    try:
+        problem = config_problem()
+    except OSError:
+        return  # in use or not allowed: the save says so, if it still is
+    if problem:
+        raise ConfigUnreadableError(_describe_problem(problem))
+
+
+def _keep_copy(raw: bytes) -> str:
+    """Copy the unreadable file once per version of it; returns a note saying where."""
+    from ._utils import unique_path
+
+    try:
+        for copy in CONFIG_FILE.parent.glob("config.corrupt-*.json"):
+            if copy.read_bytes() == raw:
+                return f" A copy is in {copy}."
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        backup = unique_path(CONFIG_FILE.with_suffix(f".corrupt-{stamp}.json"))
+        shutil.copy2(CONFIG_FILE, backup)
+        backup.touch()  # self-doctor --fix deletes by age, which starts now
+    except OSError:
+        return ""
+    return f" Backed up to {backup}."
+
+
 def load_config() -> Config:
-    if CONFIG_FILE.exists():
-        try:
-            with open(CONFIG_FILE, "r", encoding="utf-8") as f:
-                return Config.from_dict(json.load(f))
-        except (ValueError, TypeError, AttributeError) as exc:
-            # Preserve the corrupt file so the user can recover hand-edited
-            # values; falling through to Config() would overwrite it on the
-            # next save with no trace of what was there.
-            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-            from ._utils import unique_path
-            backup = unique_path(CONFIG_FILE.with_suffix(f".corrupt-{stamp}.json"))
-            try:
-                shutil.copy2(CONFIG_FILE, backup)
-                backup_note = f" Backed up to {backup}."
-            except OSError:
-                backup_note = ""
-            print(
-                f"spindoctor: warning — {CONFIG_FILE} is unreadable ({exc}); "
-                f"using defaults.{backup_note}",
-                file=sys.stderr,
-            )
-    return Config()
+    """The saved settings, or the defaults when there is no ``config.json``.
+
+    The defaults also stand in for a file that can't be read, so that commands
+    can still say what is wrong; ``load_error`` marks those, and
+    :func:`save_config` won't write them over the file.
+    """
+    if not CONFIG_FILE.exists():
+        return Config()
+    with open(CONFIG_FILE, "rb") as f:
+        raw = f.read()
+    try:
+        return _parse_config(raw)
+    except ValueError as exc:
+        config = Config()
+        config.load_error = _describe_problem(str(exc))
+        print(
+            f"spindoctor: warning — using default settings: {config.load_error}{_keep_copy(raw)}",
+            file=sys.stderr,
+        )
+        return config
 
 
 def save_config(config: Config) -> None:
+    """Write *config* to ``config.json``.
+
+    Raises :class:`ConfigUnreadableError` when the file holds something that
+    can't be read, or when *config* stands in for such a file: its settings
+    would be lost.
+    """
     from ._utils import atomic_write_bytes
     from ._errors import humanize_oserror
+    refuse_unreadable_config()
+    if config.load_error:
+        raise ConfigUnreadableError(config.load_error)
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     try:
         atomic_write_bytes(CONFIG_FILE, json.dumps(config.to_dict(), indent=2).encode("utf-8"))

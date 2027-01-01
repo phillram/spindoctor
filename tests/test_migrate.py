@@ -5,6 +5,7 @@ from tests.helpers import freeze_time as _freeze_time
 
 from spindoctor import migrate
 
+import errno
 import json
 import os
 import shutil
@@ -163,6 +164,13 @@ def test_preserve_names_collision_is_skipped(isolated_config, tmp_path):
 # ─── apply / undo round trips ─────────────────────────────────────────────────
 
 
+def _on_another_drive(monkeypatch):
+    """Make the target another drive, where a folder can't just be renamed."""
+    def rename(src, dest):
+        raise OSError(errno.EXDEV, "Invalid cross-device link", src)
+    monkeypatch.setattr(os, "rename", rename)
+
+
 def test_apply_moves_and_updates_config(isolated_config, tmp_path):
     cfg = _seed_library(tmp_path)
     target = tmp_path / "new"
@@ -194,15 +202,15 @@ def test_undo_after_an_interrupted_move_restores_the_reverted_paths(
     before = (cfg.roms_dir, cfg.hyperspin_dir, cfg.emulators_dir)
     target = tmp_path / "new"
     plan = plan_migration(cfg, target, ["roms", "hyperspin", "emulators"])
-    real_move = migrate_mod.shutil.move
+    real_rename = os.rename
 
-    def move(src, dest):
+    def rename(src, dest):
         if src == cfg.emulators_dir:
             _touch(Path(dest) / "MAME" / "half-copied.exe")
-            raise OSError("drive unplugged")
-        return real_move(src, dest)
-    monkeypatch.setattr(migrate_mod.shutil, "move", move)
-    with pytest.raises(OSError, match="drive unplugged"):
+            raise KeyboardInterrupt
+        return real_rename(src, dest)
+    monkeypatch.setattr(os, "rename", rename)
+    with pytest.raises(KeyboardInterrupt):
         apply_migration(plan)
     assert load_config().roms_dir == str(target / "Games")
 
@@ -432,13 +440,14 @@ def test_interrupted_migration_repoints_folders_that_moved_with_hyperspin(
     and everything inside it, and leave roms_dir where the ROMs still are."""
     cfg = _seed_nested_library(tmp_path)
     plan = plan_migration(cfg, tmp_path / "new", ["hyperspin", "roms"])
-    real_move = migrate_mod.shutil.move
+    _on_another_drive(monkeypatch)
+    real_copy = migrate_mod.copy_tree
 
-    def move(src, dest):
-        if src == cfg.roms_dir:
+    def copy(src, dest, **kwargs):
+        if src == Path(cfg.roms_dir):
             raise OSError("disk full")
-        return real_move(src, dest)
-    monkeypatch.setattr(migrate_mod.shutil, "move", move)
+        return real_copy(src, dest, **kwargs)
+    monkeypatch.setattr(migrate_mod, "copy_tree", copy)
 
     with pytest.raises(OSError, match="disk full"):
         apply_migration(plan)
@@ -576,3 +585,151 @@ def test_undo_clears_a_copy_that_was_cut_off(isolated_config, tmp_path):
 
     assert undo_migration(manifest)["errors"] == []
     assert not copy.exists()
+
+
+def _held(*folders):
+    return {p: p.read_bytes() for folder in folders for p in folder.rglob("*") if p.is_file()}
+
+
+def _in_use(monkeypatch, name):
+    """A program has the file open, so it can be read but not deleted."""
+    real_unlink = os.unlink
+
+    def unlink(path, *args, **kwargs):
+        if Path(path).name == name:
+            raise PermissionError(errno.EACCES, "in use", str(path))
+        return real_unlink(path, *args, **kwargs)
+    monkeypatch.setattr(os, "unlink", unlink)
+
+
+def _migrate(*args):
+    return CliRunner().invoke(cli, ["migrate", *args], env={"COLUMNS": "500"})
+
+
+def test_a_file_in_use_doesnt_stop_a_move_to_another_drive(isolated_config, tmp_path, monkeypatch):
+    cfg = _seed_library(tmp_path)
+    old, target = tmp_path / "old", tmp_path / "new"
+    before = _held(old)
+    _on_another_drive(monkeypatch)
+
+    with monkeypatch.context() as patch:
+        _in_use(patch, "pacman.zip")
+        result = _migrate("--target", str(target), "--include", "roms,emulators", "--apply")
+    assert result.exit_code == 0, result.output
+    in_use = Path(cfg.roms_dir) / "MAME" / "pacman.zip"
+    assert f"1 file(s) in {cfg.roms_dir}, such as {in_use}, couldn't be deleted" in result.output
+    assert _held(Path(cfg.roms_dir)) == {in_use: b"x"}
+    assert (target / "Games" / "MAME" / "pacman.zip").is_file()
+    assert (target / "Emulators" / "MAME" / "mame.exe").is_file()
+    assert load_config().roms_dir == str(target / "Games")
+
+    result = _migrate("--undo", "latest")
+    assert result.exit_code == 0, result.output
+    assert _held(old) == before
+    assert _held(target) == {}
+    assert load_config() == cfg
+    assert list_manifests() == []
+
+
+def test_undo_leaves_behind_only_what_it_cant_delete(isolated_config, tmp_path, monkeypatch):
+    cfg = _seed_library(tmp_path)
+    before = _held(tmp_path / "old")
+    _on_another_drive(monkeypatch)
+    apply_migration(plan_migration(cfg, tmp_path / "new", ["roms"]))
+    _in_use(monkeypatch, "pacman.zip")
+
+    result = _migrate("--undo", "latest")
+    assert result.exit_code == 0, result.output
+    in_use = tmp_path / "new" / "Games" / "MAME" / "pacman.zip"
+    assert str(in_use) in result.output
+    assert _held(tmp_path / "old") == before
+    assert _held(tmp_path / "new") == {in_use: b"x"}
+    assert load_config() == cfg
+
+
+def test_a_failed_copy_to_another_drive_leaves_the_library_where_it_was(
+    isolated_config, tmp_path, monkeypatch,
+):
+    cfg = _seed_library(tmp_path)
+    before = _held(tmp_path / "old")
+    _on_another_drive(monkeypatch)
+    real_copy = shutil.copy2
+
+    def copy(src, dest, **kwargs):
+        if Path(src).name == "pacman.zip":
+            Path(dest).write_bytes(b"")
+            raise OSError(errno.ENOSPC, "No space left on device", str(src))
+        return real_copy(src, dest, **kwargs)
+    monkeypatch.setattr(shutil, "copy2", copy)
+
+    result = _migrate("--target", str(tmp_path / "new"), "--include", "roms", "--apply")
+    assert result.exit_code == 1
+    assert "pacman.zip" in result.output
+    assert _held(tmp_path / "old") == before
+    assert not (tmp_path / "new" / "Games").exists()
+    assert load_config() == cfg
+    assert _migrate("--undo", "latest").exit_code == 0
+
+
+@pytest.mark.parametrize("stopped", ["copying", "deleting"])
+def test_undo_finishes_a_move_an_older_version_left_halfway(isolated_config, tmp_path, stopped):
+    """Its record says the move never ended, and both folders hold files."""
+    cfg = _seed_library(tmp_path)
+    roms, moved = Path(cfg.roms_dir), tmp_path / "new" / "Games"
+    before = _held(roms)
+    manifest = apply_migration(plan_migration(cfg, tmp_path / "new", ["roms"]), update_config=False)
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data["pending"] = [str(moved)]
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    if stopped == "copying":
+        shutil.copytree(moved, roms)
+        (moved / "MAME" / "pacman.zip").write_bytes(b"")
+        (moved / "SNES" / "Chrono Trigger.sfc").unlink()
+    else:
+        _touch(roms / "MAME" / "pacman.zip")
+
+    assert undo_migration(manifest)["errors"] == []
+    assert _held(roms) == before
+    assert not moved.exists() and not manifest.exists()
+
+
+def test_undo_keeps_settings_changed_since_the_migration(isolated_config, tmp_path):
+    cfg = _seed_library(tmp_path)
+    apply_migration(plan_migration(cfg, tmp_path / "new", ["roms", "emulators"]))
+    now = load_config()
+    now.match_threshold = 0.5
+    now.add_ignore("pacman", "MAME")
+    now.mame_executable = str(tmp_path / "new" / "Emulators" / "MAME" / "mame.exe")
+    now.hyperspin_dir = str(tmp_path / "elsewhere")
+    save_config(now)
+
+    assert _migrate("--undo", "latest").exit_code == 0
+
+    after = load_config()
+    assert (after.roms_dir, after.emulators_dir) == (cfg.roms_dir, cfg.emulators_dir)
+    assert Path(after.mame_executable) == Path(cfg.emulators_dir) / "MAME" / "mame.exe"
+    assert after.hyperspin_dir == str(tmp_path / "elsewhere")
+    assert after.match_threshold == 0.5
+    assert after.is_ignored("pacman", "MAME")
+
+
+def test_undo_restores_paths_migrated_to_a_relative_target(isolated_config, tmp_path, monkeypatch):
+    cfg = _seed_library(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    undo_migration(apply_migration(plan_migration(cfg, Path("new"), ["roms"])))
+    assert load_config() == cfg
+
+
+@pytest.mark.parametrize("undo", [False, True])
+def test_migration_stops_before_moving_when_config_json_cant_be_read(isolated_config, tmp_path, undo):
+    """The new paths couldn't be saved in it."""
+    from spindoctor import config
+
+    cfg = _seed_library(tmp_path)
+    plan = plan_migration(cfg, tmp_path / "new", ["roms"])
+    manifest = apply_migration(plan) if undo else None
+    config.CONFIG_FILE.write_text("{oops", encoding="utf-8")
+    before = _held(tmp_path / "old", tmp_path / "new")
+    with pytest.raises(config.ConfigUnreadableError):
+        undo_migration(manifest) if undo else apply_migration(plan)
+    assert _held(tmp_path / "old", tmp_path / "new") == before

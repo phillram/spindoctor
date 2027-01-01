@@ -14,8 +14,11 @@ from __future__ import annotations
 import json
 
 import pytest
+from click.testing import CliRunner
 
 from spindoctor import config as config_mod
+from spindoctor import self_doctor
+from spindoctor.cli import cli
 from spindoctor.config import Config
 
 
@@ -157,6 +160,63 @@ def test_load_config_handles_corrupt_json(isolated_config, capsys):
     # Backup file was created next to the original.
     backups = list(isolated_config.parent.glob("config.corrupt-*.json"))
     assert len(backups) == 1
+
+
+_ONE_COMMA_MISSING = '{\n  "roms_dir": "D:/ROMs"\n  "hyperspin_dir": "D:/HyperSpin"\n}\n'
+
+
+@pytest.mark.parametrize("args", [
+    ["config", "set", "match_threshold", "0.9"],
+    ["config", "init"],
+    ["ignore", "add", "--system", "MAME", "pacman"],
+    ["ignore", "clear", "--yes"],
+])
+def test_a_typo_in_config_json_never_loses_the_settings(isolated_config, args):
+    isolated_config.parent.mkdir(parents=True)
+    isolated_config.write_text(_ONE_COMMA_MISSING, encoding="utf-8")
+
+    for _ in range(2):
+        result = CliRunner().invoke(cli, args, input="\n" * 20)
+        assert result.exit_code == 1, result.output
+        assert "line 3, column 3" in result.output
+        assert isolated_config.read_text(encoding="utf-8") == _ONE_COMMA_MISSING
+    # One copy of it is enough, however many commands run.
+    assert len(list(isolated_config.parent.glob("config.corrupt-*.json"))) == 1
+
+
+def test_defaults_standing_in_for_an_unreadable_file_are_not_saved_later(isolated_config):
+    """The file may be fixed, or deleted, between the load and the save."""
+    isolated_config.parent.mkdir(parents=True)
+    isolated_config.write_text(_ONE_COMMA_MISSING, encoding="utf-8")
+    cfg = config_mod.load_config()
+    isolated_config.write_text('{"roms_dir": "D:/ROMs"}', encoding="utf-8")
+
+    with pytest.raises(config_mod.ConfigUnreadableError):
+        config_mod.save_config(cfg)
+    assert config_mod.load_config().roms_dir == "D:/ROMs"
+
+
+@pytest.mark.parametrize("command", [["config", "show"], ["doctor"], ["self-doctor"]])
+def test_commands_say_where_config_json_goes_wrong(isolated_config, monkeypatch, command):
+    monkeypatch.setattr(self_doctor, "CONFIG_DIR", isolated_config.parent)
+    isolated_config.parent.mkdir(parents=True)
+    isolated_config.write_text(_ONE_COMMA_MISSING, encoding="utf-8")
+    result = CliRunner().invoke(cli, command, env={"COLUMNS": "400"})
+    assert result.exit_code != 0, result.output
+    # In the report itself, besides the warning every command prints.
+    assert result.output.count("line 3, column 3") >= 2
+    assert "roms_dir is not set" not in result.output
+
+
+@pytest.mark.parametrize("key", ["screenscraper_pass", "screenscraper_devpassword", "thegamesdb_key"])
+def test_config_commands_never_print_a_password_or_key(isolated_config, key):
+    runner = CliRunner()
+    saved = runner.invoke(cli, ["config", "set", key, "hunter2-secret"])
+    shown = runner.invoke(cli, ["config", "show"])
+    assert getattr(config_mod.load_config(), key) == "hunter2-secret"
+    assert saved.exit_code == shown.exit_code == 0
+    assert "hunter2" not in saved.output + shown.output
+    assert "***" in saved.output and "***" in shown.output
 
 
 def test_load_config_handles_wrong_type(isolated_config):

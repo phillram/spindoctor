@@ -50,6 +50,8 @@ them, as on a new installation; it adds an explanation to most boxes.
 
 Save paths and scraper credentials, test credentials, browse/open folders, or
 start the wizard. Folder drag-and-drop requires the optional GUI dependency.
+Saving writes only the fields you changed, so paths a migration updated stay.
+Output, History, and saved logs show `***` in place of a password or key.
 
 ![Setup](screenshots/01-setup.png)
 

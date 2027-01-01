@@ -1,5 +1,6 @@
 """Write-ahead recovery survives failure inside the filesystem operation."""
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -31,16 +32,16 @@ def test_move_intent_survives_interruption_inside_move(cabinet, tmp_path, monkey
     cfg = cabinet
     src = Path(cfg.roms_dir) / "NES" / "old.nes"
     manifests = tmp_path / "manifests"
-    real_move = shutil.move
+    real_rename = os.rename
 
-    def interrupted(source, dest, *args, **kwargs):
+    def interrupted(source, dest):
         records = list(tmp_path.rglob("*.json"))
         records = [p for p in records if p.name != "config.json"]
         assert len(records) == 1
         record = json.loads(records[0].read_text(encoding="utf-8"))
         assert str(dest) in record["pending"]
         if after_move:
-            real_move(source, dest, *args, **kwargs)
+            real_rename(source, dest)
         raise SystemExit("simulated interruption")
 
     if operation == "rename":
@@ -67,10 +68,10 @@ def test_move_intent_survives_interruption_inside_move(cabinet, tmp_path, monkey
         apply = lambda: migrate.apply_migration(plan, update_config=False)
         undo = migrate.undo_migration
 
-    monkeypatch.setattr(shutil, "move", interrupted)
+    monkeypatch.setattr(os, "rename", interrupted)
     with pytest.raises(SystemExit, match="simulated interruption"):
         apply()
-    monkeypatch.setattr(shutil, "move", real_move)
+    monkeypatch.setattr(os, "rename", real_rename)
     records = [p for p in tmp_path.rglob("*.json") if p.name != "config.json"]
     assert len(records) == 1
     result = undo(records[0])

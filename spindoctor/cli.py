@@ -28,7 +28,8 @@ from rich.table import Table
 
 from . import __app_name__, __version__
 from .config import (
-    Config, MEDIA_TYPES, get_game_override, get_systems, load_config, save_config,
+    Config, ConfigUnreadableError, MEDIA_TYPES, SECRET_SETTINGS, get_game_override, get_systems,
+    load_config, save_config,
 )
 from .database import GameEntry, HyperspinDatabase, load_database
 from ._utils import _WIN_FILENAME_FORBIDDEN, atomic_write_bytes, unique_path, win_safe_folder
@@ -131,8 +132,9 @@ def _check_config(config: Config) -> None:
     ok, errors = config.is_valid()
     if not ok:
         for e in errors:
-            err_console.print(f"[red]Config error:[/red] {e}")
-        err_console.print("Run [cyan]spindoctor config set[/cyan] to configure paths.")
+            err_console.print(f"[red]Config error:[/red] {escape(e)}")
+        if not config.load_error:
+            err_console.print("Run [cyan]spindoctor config set[/cyan] to configure paths.")
         sys.exit(1)
 
 
@@ -326,13 +328,15 @@ def _game_move_options(func):
 # ─── root command ─────────────────────────────────────────────────────────────
 
 class _SpinDoctorGroup(click.Group):
-    """Turns a wheel database that can't be read into an error message, not a traceback."""
+    """Turns a wheel database or settings file that can't be read into an error message, not a traceback."""
 
     def invoke(self, ctx):
         from .database import DatabaseParseError
 
         try:
             return super().invoke(ctx)
+        except ConfigUnreadableError as exc:
+            raise click.ClickException(str(exc)) from exc
         except DatabaseParseError as exc:
             raise click.ClickException(
                 f"{exc}\nThis wheel's database can't be read. Restore it from a backup or fix it in HyperHQ."
@@ -360,21 +364,27 @@ def config_group():
     """
 
 
+def _shown_setting(key: str, value):
+    """*value* as it may be printed: a password or key of the person's own is hidden."""
+    return "***" if key in SECRET_SETTINGS and value != getattr(Config, key) and value else value
+
+
 @config_group.command("show")
 def config_show():
     """Display current configuration."""
     config = _cfg()
+    if config.load_error:
+        _check_config(config)
     tbl = Table(title="SpinDoctor Configuration", box=box.ROUNDED)
     tbl.add_column("Key", style="cyan")
     tbl.add_column("Value")
 
-    sensitive = {"screenscraper_pass", "thegamesdb_key"}
     for key, val in config.to_dict().items():
         if key == "ignore_lists":
             n = sum(len(v) for v in val.values())
             tbl.add_row(key, f"[dim]{n} entries across {len(val)} system(s)[/dim]")
             continue
-        display = "***" if key in sensitive and val else (str(val) or "[dim]<not set>[/dim]")
+        display = _shown_setting(key, str(val)) or "[dim]<not set>[/dim]"
         tbl.add_row(key, display)
     console.print(tbl)
 
@@ -476,9 +486,7 @@ def config_set(key: str, value: str):
                                 HyperSpin's Media and Databases always are
     """
     config = _cfg()
-    if not hasattr(config, key) or key in (
-        "ignore_lists", "databases_dir", "media_dir", "ledblinky_default_colors",
-    ):
+    if key not in config.to_dict() or key in ("ignore_lists", "ledblinky_default_colors"):
         err_console.print(f"[red]Unknown config key:[/red] {key}")
         sys.exit(1)
     # Per-key validation: catch out-of-range values at set time so the
@@ -561,7 +569,7 @@ def config_set(key: str, value: str):
             sys.exit(1)
     setattr(config, key, new_val)
     save_config(config)
-    console.print(f"[green]✓[/green] Set [cyan]{key}[/cyan] = {new_val!r}")
+    console.print(f"[green]✓[/green] Set [cyan]{key}[/cyan] = {_shown_setting(key, new_val)!r}")
 
 
 # Wizard fields: (key, prompt label, hardcoded Windows default, allow_blank).
@@ -591,6 +599,8 @@ def config_init():
     wizard refines rather than overwrites.
     """
     config = _cfg()
+    if config.load_error:
+        _check_config(config)
     console.print(Panel.fit(
         "[bold]SpinDoctor first-run setup[/bold]\n"
         "Press [cyan]Enter[/cyan] to keep a value already set. "
@@ -6970,11 +6980,11 @@ def ignore_clear(system: Optional[str]):
     config = _cfg()
     if system:
         config.ignore_lists.pop(system, None)
-        console.print(f"[green]✓[/green] Cleared ignore list for {system}.")
     else:
         config.ignore_lists.clear()
-        console.print("[green]✓[/green] All ignore lists cleared.")
     save_config(config)
+    console.print(f"[green]✓[/green] Cleared ignore list for {system}." if system
+                  else "[green]✓[/green] All ignore lists cleared.")
 
 
 # ─── cleanup ──────────────────────────────────────────────────────────────────
@@ -17481,7 +17491,7 @@ def backup_restore(backup_path, include, use_current_paths, overwrite, apply_cha
       spindoctor backup restore --backup E:\\... --overwrite --apply
     """
     from .backup import (
-        apply_restore, format_bytes, plan_restore,
+        apply_restore, format_bytes, plan_restore, restore_shortage,
     )
 
     backup_root = Path(backup_path).expanduser()
@@ -17533,6 +17543,9 @@ def backup_restore(backup_path, include, use_current_paths, overwrite, apply_cha
             sys.exit(1)
 
     if not apply_changes:
+        shortage = restore_shortage(plan)
+        if shortage:
+            console.print(f"\n[red]{escape(shortage)}[/red]")
         console.print(
             "\n[yellow]Dry-run.[/yellow] Re-run with [cyan]--apply[/cyan] to execute."
         )
@@ -17560,7 +17573,7 @@ def backup_restore(backup_path, include, use_current_paths, overwrite, apply_cha
             from ._errors import humanize_oserror
             msg = humanize_oserror(e, action="restore from the backup") if isinstance(e, OSError) else str(e)
             err_console.print(
-                f"[red]Aborted:[/red] {msg}"
+                f"[red]Aborted:[/red] {escape(msg)}"
             )
             sys.exit(1)
 
@@ -17981,9 +17994,11 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
             f"removed {summary['destinations_removed']} copied destination(s)"
         )
         if summary["config_restored"]:
-            console.print("  [green]+[/green] config restored from snapshot")
+            console.print("  [green]+[/green] config points at the old folders again")
+        for leftover in summary.get("leftovers", []):
+            console.print(f"  [yellow]![/yellow] {escape(leftover)}")
         for err in summary["errors"]:
-            console.print(f"  [red]✗[/red] {err}")
+            console.print(f"  [red]✗[/red] {escape(err)}")
         if summary["errors"]:
             sys.exit(1)
         return
@@ -18102,6 +18117,8 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
     console.print(
         f"  Run [cyan]spindoctor migrate --undo {manifest}[/cyan] to revert."
     )
+    for leftover in plan.leftovers:
+        console.print(f"[yellow]{escape(leftover)}[/yellow]")
     if "roms" in components and not keep_source and not no_update_config:
         console.print(
             "\n[yellow]Next step:[/yellow] RocketLauncher's per-system INIs still "
