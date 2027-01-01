@@ -12,6 +12,7 @@ mysterious failures deep inside scrape/match loops.
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 from click.testing import CliRunner
@@ -204,7 +205,9 @@ def test_commands_say_where_config_json_goes_wrong(isolated_config, monkeypatch,
     result = CliRunner().invoke(cli, command, env={"COLUMNS": "400"})
     assert result.exit_code != 0, result.output
     # In the report itself, besides the warning every command prints.
-    assert result.output.count("line 3, column 3") >= 2
+    # A long path in front of it can put the words on two lines of a tree or table.
+    unwrapped = re.sub(r"[\s│├└─]+", "", result.output)
+    assert unwrapped.count("line3,column3") >= 2
     assert "roms_dir is not set" not in result.output
 
 

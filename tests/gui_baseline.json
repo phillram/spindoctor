@@ -4125,10 +4125,7 @@
     ]
    },
    "dry": {
-    "outcome": "window",
-    "windows": [
-     "Restore Main Menu.xml from backup"
-    ]
+    "outcome": "ui"
    }
   },
   "Systems / Main menu order / Save order": {
