@@ -502,8 +502,9 @@ def test_a_file_that_couldnt_be_put_in_waits_for_another_try(cabinet, monkeypatc
         return copy(src, dst, **kw)
     with monkeypatch.context() as locked:
         locked.setattr(media_scan.shutil, "copy2", no_bravo)
-        first = _run("put-in", "--all", "--apply").output
-    assert "1 file(s) put in" in first and "Access is denied" in first
+        first = _run("put-in", "--all", "--apply")
+    assert first.exit_code == 1, first.output
+    assert "1 file(s) put in" in first.output and "Access is denied" in first.output
     assert "1 waiting" in _run("stages").output
     assert "1 file(s) put in" in _run("put-in", "--all", "--apply").output
     assert (cabinet.media_dir / "NES" / "Images" / "Wheel" / "Bravo.png").read_bytes() == b"Bravo"

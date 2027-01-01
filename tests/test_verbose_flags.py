@@ -317,6 +317,25 @@ def test_cleanup_run_verbose_prints_full_paths(tmp_path, monkeypatch):
     assert not cache_file.exists()
 
 
+def test_cleanup_run_fails_when_a_file_stays(tmp_path, monkeypatch):
+    home = _reset(monkeypatch, tmp_path)
+    (tmp_path / "roms").mkdir()
+    for name in ("MAME", "NES"):
+        (home / "match_cache").mkdir(exist_ok=True)
+        (home / "match_cache" / f"{name}.json").write_text("{}", encoding="utf-8")
+    save_config(Config(roms_dir=str(tmp_path / "roms"), hyperspin_dir=str(_make_hs(tmp_path))))
+    unlink = Path.unlink
+
+    def locked(path, *args, **kw):
+        if path.name == "MAME.json":
+            raise PermissionError(13, "in use by another program")
+        return unlink(path, *args, **kw)
+    monkeypatch.setattr(Path, "unlink", locked)
+    result = CliRunner().invoke(cli, ["cleanup", "run", "--include", "match-cache", "--apply", "--yes"])
+    assert result.exit_code == 1 and "1 file(s) could not be removed" in _flat(result.output)
+    assert [p.name for p in (home / "match_cache").iterdir()] == ["MAME.json"]
+
+
 # ─── ledblinky fill-defaults --verbose ────────────────────────────────────────
 
 def test_ledblinky_fill_defaults_verbose_prints_path(tmp_path, monkeypatch):

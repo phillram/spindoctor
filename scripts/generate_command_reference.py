@@ -27,6 +27,9 @@ Windows binary users substitute `spindoctor-cli` for `spindoctor`.
   writers.
 - Undo, restore, scheduling and live Toolkit actions have command-specific
   gates, not one universal Apply policy.
+- A command that changes something exits with 1 when any part of it failed,
+  after doing the rest, and History shows it as failed. Reports list what they
+  couldn't read and exit with 0.
 - Toolkit shutdown/restart, exit-to-Windows, resolution and LED-board reset are
   **live actions**, not dry runs. Shutdown/restart force-close Windows apps.
 - `curate --action delete`, orphan-media deletion, scrub and cleanup can remove

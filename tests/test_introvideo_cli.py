@@ -80,6 +80,16 @@ def test_introvideo_remove_not_found_reports_cleanly(cabinet):
     assert "not found" in result.output.lower()
 
 
+@pytest.mark.parametrize("flags", [["--apply"], []])
+def test_introvideo_remove_fails_when_disabled_has_that_name(cabinet, flags):
+    disabled = cabinet["pool_dir"] / "Disabled" / "Existing.mp4"
+    disabled.parent.mkdir(exist_ok=True)
+    disabled.write_bytes(b"another video")
+    result = CliRunner().invoke(cli, ["introvideo", "remove", "Existing.mp4", *flags])
+    assert result.exit_code == 1 and "skipped" in result.output
+    assert (cabinet["pool_dir"] / "Existing.mp4").exists() and disabled.read_bytes() == b"another video"
+
+
 def test_introvideo_restore_moves_back_to_pool(cabinet):
     runner = CliRunner()
     remove = runner.invoke(cli, ["introvideo", "remove", "Existing.mp4", "--apply"])

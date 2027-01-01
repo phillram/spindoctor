@@ -253,6 +253,20 @@ def test_scrub_restore_apply_writes_files(tmp_path):
     assert target.read_text() == '{"entries": []}'
 
 
+def test_scrub_restore_that_misses_a_file_restores_the_rest_and_fails(tmp_path):
+    backup = tmp_path / "scrub-20260101-120000"
+    backup.mkdir()
+    (backup / "b.json").write_text("b", encoding="utf-8")
+    (backup / "manifest.json").write_text(json.dumps({"files": [
+        {"original": str(tmp_path / "a.json"), "backup": "a.json"},   # not in the backup any more
+        {"original": str(tmp_path / "b.json"), "backup": "b.json"},
+    ]}), encoding="utf-8")
+
+    result = CliRunner().invoke(cli, ["scrub-restore", str(backup), "--apply"])
+    assert result.exit_code == 1 and "1 error(s)" in result.output
+    assert (tmp_path / "b.json").read_text(encoding="utf-8") == "b"
+
+
 def test_scrub_restore_missing_manifest_exits(tmp_path):
     """scrub-restore fails clearly when manifest.json is missing."""
     backup = tmp_path / "not-a-backup"

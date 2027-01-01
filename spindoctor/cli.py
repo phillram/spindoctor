@@ -353,6 +353,27 @@ def cli():
     """
 
 
+_PART_FAILED = "spindoctor.part_failed"
+
+
+def _mark_failed() -> None:
+    """Part of a change didn't work: carry on, then exit with 1.
+
+    The GUI, batch files and scheduled tasks only see the exit code. A command
+    that only reports lists what it couldn't read and still exits with 0.
+    """
+    ctx = click.get_current_context(silent=True)
+    if ctx is not None:
+        ctx.meta[_PART_FAILED] = True
+
+
+@cli.result_callback()
+@click.pass_context
+def _exit_code(ctx, _result, **_options):
+    if ctx.meta.get(_PART_FAILED):
+        sys.exit(1)   # not ctx.exit, which a command run by another command would only return
+
+
 # ─── config ───────────────────────────────────────────────────────────────────
 
 @cli.group("config")
@@ -2281,6 +2302,8 @@ def find_orphan_media(system, all_systems, apply_changes, verbose):
     console.print(f"[green]✓[/green] deleted {deleted}")
     for e in errors:
         err_console.print(f"  [red]✗[/red] {e}")
+    if errors:
+        _mark_failed()
 
 
 @cli.command("check-discs")
@@ -3294,6 +3317,7 @@ def _print_clear_wheel_summary(target_system: str, summary, apply_changes: bool)
     console.print(grid)
     for e in summary.errors:
         console.print(f"[red]ERROR:[/red] {e}")
+        _mark_failed()
 
 
 def _warn_rocketlauncher_dir(config) -> None:
@@ -3523,6 +3547,7 @@ def introvideo_remove(filenames, apply_changes):
                 f"[red]skipped:[/red] {result.filename} — a file with that "
                 "name already exists in Disabled\\"
             )
+            _mark_failed()
             continue
         any_moved = True
         verb = "Would move" if not apply_changes else "[green]-[/green] Moved"
@@ -3561,6 +3586,7 @@ def introvideo_restore(filenames, apply_changes):
                 f"[red]skipped:[/red] {result.filename} — a file with that "
                 "name already exists in the pool"
             )
+            _mark_failed()
             continue
         any_moved = True
         verb = "Would restore" if not apply_changes else "[green]+[/green] Restored"
@@ -4696,6 +4722,7 @@ def scrub_cmd(scrub_favorites, scrub_stats, scrub_hs_favorites, backup_dir,
             if result_hs.errors:
                 for err in result_hs.errors:
                     console.print(f"  [red]{err}[/red]")
+                _mark_failed()
 
     # ── Statistics ───────────────────────────────────────────────────────────
     if stats_plan is not None:
@@ -4725,6 +4752,7 @@ def scrub_cmd(scrub_favorites, scrub_stats, scrub_hs_favorites, backup_dir,
                             f.unlink()
                         except OSError as exc:
                             console.print(f"  [red]Error deleting {rel}: {exc}[/red]")
+                            _mark_failed()
             else:
                 console.print("[bold]Statistics:[/bold] No Statistics.ini files found.")
 
@@ -4803,6 +4831,7 @@ def scrub_restore_cmd(backup_path: Path, apply_changes: bool):
     if apply_changes:
         if errors:
             console.print(f"[yellow]Restore finished with {errors} error(s).[/yellow]")
+            _mark_failed()
         else:
             console.print(
                 f"[green]✓ Restored {len(files)} file(s) from "
@@ -5401,6 +5430,7 @@ def theme_pack_create(output_dir, target):
         console.print(f"  [red]✗[/red] {path.name}: {err}")
     if result.skipped:
         console.print(f"  [yellow]{len(result.skipped)} file(s) skipped.[/yellow]")
+        _mark_failed()
 
 
 @cli.command("theme-fill")
@@ -7361,6 +7391,7 @@ def cleanup_run(
         console.print(f"[red]{len(grand_failed)} file(s) could not be removed:[/red]")
         for path, err in grand_failed[:10]:
             console.print(f"  [red]·[/red] {path}: {err}")
+        _mark_failed()
 
 
 # ─── match ────────────────────────────────────────────────────────────────────
@@ -9193,6 +9224,8 @@ def _gen_staged(stage, errors: list, *, config: Optional[Config] = None, put_in:
         err_console.print(f"[red]{escape(line)}[/red]")
     if len(errors) > 20:
         err_console.print(f"[red]… and {len(errors) - 20} more.[/red]")
+    if errors:
+        _mark_failed()
     if not stage.items:
         shutil.rmtree(stage.folder, ignore_errors=True)
         console.print("Nothing was made.")
@@ -9218,6 +9251,7 @@ def _gen_staged(stage, errors: list, *, config: Optional[Config] = None, put_in:
                   + (f", {left} left out (their places are filled)" if left else "") + ".")
     for path, why in result.skipped if result else ():
         console.print(f"  [yellow]left out:[/yellow] {escape(path.name)}: {escape(why)}")
+        _mark_failed()
     if result:
         _gen_print_stills(plan, result)
     _print_import_videos(result)
@@ -10134,6 +10168,7 @@ def generate_media_remove(systems, all_systems, games, kinds, apply_changes):
             console.print(f"  [yellow]left alone (changed since):[/yellow] {escape(str(path))}")
         for line in result.errors:
             err_console.print(f"  [red]{escape(line)}[/red]")
+            _mark_failed()
     if not removed:
         console.print("No placeholders to remove.")
     elif not apply_changes:
@@ -10168,6 +10203,7 @@ def generate_media_tidy(systems, all_systems, games, apply_changes):
             found = placeholders.tidy(folder, names) if apply_changes else placeholders.stale(folder, names)
         except OSError as exc:
             err_console.print(f"[red]{escape(system)}: {escape(str(exc))}[/red]")
+            _mark_failed()
             continue
         if not found:
             continue
@@ -10265,6 +10301,7 @@ def generate_media_put_in(batch, systems, games, stage_dir, all_batches, overwri
     console.print(f"[green]{len(result.imported)} file(s) put in.[/green]")
     for path, why in result.skipped:
         console.print(f"  [yellow]left out:[/yellow] {escape(path.name)}: {escape(why)}")
+        _mark_failed()
     _gen_print_stills(going, result, names=not verbose)
     _print_import_videos(result)
     _print_record_error(result)
@@ -10315,6 +10352,7 @@ def _gen_put_in_all(config, systems, games, stage_dir, verbose, apply_changes, o
     console.print(f"[green]{len(result.imported)} file(s) put in.[/green]")
     for path, why in result.skipped:
         console.print(f"  [yellow]left out:[/yellow] {escape(path.name)}: {escape(why)}")
+        _mark_failed()
     _gen_print_stills(going, result, names=not verbose)
     _print_import_videos(result)
     _print_record_error(result)
@@ -10957,6 +10995,7 @@ def generate_config(all_systems, system, gen_rl, gen_menu, gen_stubs,
                     console.print(f"  [green]✓[/green] {status}: {p}")
             except ValueError as e:
                 console.print(f"  [red]{e}[/red]")
+                _mark_failed()
 
     if gen_stubs:
         console.print("\n[blue bold]Database stubs[/blue bold]")
@@ -10981,6 +11020,7 @@ def generate_config(all_systems, system, gen_rl, gen_menu, gen_stubs,
         )
         for sys_name, err in _gen_rl_errors:
             console.print(f"  [red]✗[/red] [cyan]{sys_name}[/cyan]: {err}")
+        _mark_failed()
 
 
 # ─── mainmenu ─────────────────────────────────────────────────────────────────
@@ -13291,6 +13331,7 @@ def ledblinky_fix(apply_changes, output_dir, no_backup, menus):
         console.print("\n[red]Errors:[/red]")
         for e in result["errors"]:
             console.print(f"  • {e}")
+        _mark_failed()
 
     if apply_changes and result["backup"]:
         console.print(
@@ -16365,6 +16406,7 @@ def pc_rename(system_name, no_pclauncher, overwrite_pclauncher, no_interactive,
             )
         except ValueError as e:
             err_console.print(f"[red]{e}[/red]")
+            _mark_failed()
         else:
             console.print(f"[green]+[/green] wrote {len(written)} INI(s) → {module_dir}")
             if current_titles:
