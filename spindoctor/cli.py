@@ -10539,9 +10539,10 @@ def _commented_out_in(config, system: str, names) -> list[str]:
                    "<game> entry is commented out (<!-- -->) is hidden on "
                    "purpose and left out.")
 @click.option("--remove-orphans", is_flag=True,
-              help="Remove entries with no matching ROM. Skipped, with exit "
-                   "code 1, for a system whose ROM folder isn't there, such "
-                   "as one on a drive that isn't connected.")
+              help="Remove entries with no matching ROM. A game PCLauncher "
+                   "has a program set for needs no ROM and stays. Skipped, "
+                   "with exit code 1, for a system whose ROM folder isn't "
+                   "there, such as one on a drive that isn't connected.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Commit XML writes (default: dry-run preview).")
 @click.option("--output-dir", type=click.Path(), default=None)
@@ -10571,6 +10572,9 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
     Without --game, a disc file an .m3u in its folder plays as part of
     another game ("Game (Disc 2)" in "Game (Disc 1).m3u") is not added; the
     run says how many it left out.
+
+    --remove-orphans keeps games that start from a PCLauncher INI, such as
+    Modules/PCLauncher/<System>.ini, and names those whose program is gone.
     """
     if games and (not system or all_systems):
         err_console.print("[red]--game requires --system NAME (one system at a time).[/red]")
@@ -10604,6 +10608,7 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
     _print_dry_run(apply_changes)
 
     from .audit import RomPathIndex, audit_system, build_stub_entry, missing_rom_folders
+    from .pc_setup import GONE, NOT_SET_UP, PcSetup
 
     grand_added = grand_removed = grand_in_sync = 0
     not_removed: "list[str]" = []  # systems whose orphans were left alone
@@ -10616,9 +10621,17 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
 
         added = removed = 0
 
+        # Games without a ROM file that PCLauncher starts: no orphans.
+        set_up: "dict[str, str]" = {}
+        if result.db_only and (remove_orphans or wanted is not None):
+            setup = PcSetup(sys_name, config, rom_index.look)
+            states = {e.rom_name: setup.without_rom(e.rom_name) for e in result.db_only
+                      if wanted is None or e.rom_name.casefold() in wanted}
+            set_up = {name: state for name, state in states.items() if state != NOT_SET_UP}
+
         if wanted is not None:
             unmatched_games += _report_update_db_games(
-                wanted, result, db, add_missing, remove_orphans)
+                wanted, result, db, add_missing, remove_orphans, set_up)
 
         if add_missing:
             roms_to_add = [
@@ -10650,7 +10663,19 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
                 e for e in result.db_only
                 if not config.is_ignored(e.rom_name, sys_name)
                 and (wanted is None or e.rom_name.casefold() in wanted)
+                and e.rom_name not in set_up
             ]
+            if set_up:
+                console.print(f"  [dim]· kept {len(set_up)} game(s) with no ROM file: "
+                              "they start from their PCLauncher settings[/dim]")
+            gone = [name for name, state in set_up.items() if state == GONE]
+            if gone:
+                more = f" and {len(gone) - 10} more" if len(gone) > 10 else ""
+                console.print(
+                    f"  [yellow]![/yellow] {len(gone)} of them can't start, as the program isn't there: "
+                    f"{escape('; '.join(gone[:10]))}{more}. Correct its path in RocketLauncher, or take "
+                    "the game off the wheel with [cyan]spindoctor game remove[/cyan]."
+                )
             missing = missing_rom_folders(
                 sys_name, config, (e.rom_name for e in orphans), rom_index) if orphans else []
             if missing:
@@ -10729,13 +10754,14 @@ def _leave_out_playlist_discs(roms_to_add, result, apply_changes) -> list:
     return keep
 
 
-def _report_update_db_games(wanted, result, db, add_missing, remove_orphans) -> int:
-    """Say what ``update-db --game`` does with each named ROM.
+def _report_update_db_games(wanted, result, db, add_missing, remove_orphans, set_up) -> int:
+    """Say what ``update-db --game`` does with each named ROM. Those in *set_up*
+    have no ROM file and need none: PCLauncher starts them.
 
     Returns how many names matched no ROM file and no entry to remove.
     """
     roms = {e.rom_name.casefold(): e.rom_name for e in result.roms_only}
-    orphans = {e.rom_name.casefold(): e.rom_name for e in result.db_only}
+    orphans = {e.rom_name.casefold(): e.rom_name for e in result.db_only if e.rom_name not in set_up}
     listed = {name.casefold(): name for name in db.games()}
     ignored = {e.rom_name.casefold(): e.rom_name for e in result.entries if e.ignored}
     hidden = {e.rom_name.casefold(): e.rom_name for e in result.commented_out_roms}
