@@ -347,3 +347,53 @@ def test_sidecars_follow_rocketlauncher_nested_backup_layout(tmp_path):
     (central / "Settings" / "NES" / "Emulators.ini.20260102_120000.bak").write_bytes(b"other")
     config = Config(rocketlauncher_dir=str(rl), backup_dir=str(tmp_path / "backups"))
     assert find_sidecars(target, config) == [own]
+
+
+def test_copies_of_the_game_list_are_never_offered_for_the_wheel_settings(tmp_path, monkeypatch):
+    """Both are called MAME.<date>.bak when the copy leaves the extension out."""
+    import spindoctor.cli as cli_module
+
+    hyperspin, copies = tmp_path / "HyperSpin", tmp_path / "backups" / "HyperSpin"
+    settings = hyperspin / "Settings" / "MAME.ini"
+    database = hyperspin / "Databases" / "MAME" / "MAME.xml"
+    for path in (settings, database, copies / "x"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text("[exe info]\nexe=mame.exe\n", encoding="utf-8")
+    database.write_text("<menu/>", encoding="utf-8")
+    of_database = copies / "MAME.20260101_120000.bak"
+    of_database.write_bytes(b'\xef\xbb\xbf<!-- list -->\r\n<?xml version="1.0"?><menu/>')
+    of_settings = copies / "MAME.20260102_120000.bak"
+    of_settings.write_text("<!-- Paste Output Below Here -->\n; wheel\n[exe info]\n", encoding="utf-8")
+    # RocketLauncher can have a Settings/MAME.ini of its own.
+    others = tmp_path / "backups" / "RocketLauncher" / "Settings" / "MAME.ini.20260103_120000.bak"
+    others.parent.mkdir(parents=True)
+    others.write_text("[Settings]\n", encoding="utf-8")
+    config = Config(hyperspin_dir=str(hyperspin), rocketlauncher_dir=str(tmp_path / "RocketLauncher"),
+                    backup_dir=str(tmp_path / "backups"))
+
+    assert find_sidecars(settings, config) == [of_settings]
+    assert find_sidecars(database, config) == [of_database]
+
+    monkeypatch.setattr(cli_module, "_cfg", lambda: config)
+    result = CliRunner().invoke(cli, ["backup", "sidecar", "restore", str(settings),
+                                      "--from", str(of_database), "--apply"])
+    assert result.exit_code == 1, result.output
+    assert "Refusing" in result.output
+    assert settings.read_text(encoding="utf-8").startswith("[exe info]")
+
+
+def test_copies_of_emulator_settings_and_the_main_menu_are_found(tmp_path):
+    from spindoctor import boot_intros
+    from spindoctor.cli import _generate_config_backup
+
+    config = Config(hyperspin_dir=str(tmp_path / "HyperSpin"), emulators_dir=str(tmp_path / "Emulators"),
+                    rocketlauncher_dir=str(tmp_path / "RocketLauncher"), backup_dir=str(tmp_path / "backups"))
+    menu = tmp_path / "HyperSpin" / "Databases" / "Main Menu" / "Main Menu.xml"
+    emulator = tmp_path / "Emulators" / "PCSX2" / "inis" / "PCSX2_ui.ini"
+    for path, content in ((menu, "<menu/>"), (emulator, "[UI]\n")):
+        path.parent.mkdir(parents=True)
+        path.write_text(content, encoding="utf-8")
+
+    of_menu, of_emulator = _generate_config_backup(menu, config), boot_intros._backup(emulator, config)
+    assert find_sidecars(menu, config) == [of_menu]
+    assert find_sidecars(emulator, config) == [of_emulator]

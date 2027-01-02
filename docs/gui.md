@@ -186,7 +186,13 @@ takes over the screen. Works without internet.
 ### Backup & Restore
 
 Select components and destination, create/list/inspect snapshots, or preview a
-restore. Changed drive letters require the current-paths option and careful review.
+restore. With every box checked, the backup also has HyperSpin itself
+(`HyperSpin.exe`, `Settings`). **Scan** marks backups that are incomplete,
+unfinished, damaged, or unchecked (made by an older version). Before a restore, a
+question names each part, how many files it replaces, how many it keeps because
+the backup doesn't have them, and the parts that won't be restored.
+Changed drive letters require the current-paths option and careful review.
+[Guide](workflows.md#backup--restore).
 
 ![Backup and Restore](screenshots/13-backup-restore.png)
 

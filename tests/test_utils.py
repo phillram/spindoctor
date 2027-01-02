@@ -10,7 +10,10 @@ from pathlib import Path
 from spindoctor import _utils
 from spindoctor._text import write_windows_text
 
+import ntpath
+import os
 import shutil
+from types import SimpleNamespace
 
 from tests.helpers import write_bytes as _write_bytes
 
@@ -211,6 +214,63 @@ def test_copy_tree_copies_the_rest_and_names_every_file_it_could_not(tmp_path, m
     assert len(list((tmp_path / "got" / "Many").iterdir())) == 699
 
 
+@pytest.mark.parametrize("written,kept", [(b"whole", True), (b"who\0\0", False), (b"who", False)])
+def test_copy_tree_keeps_a_copy_only_when_it_is_whole(tmp_path, monkeypatch, written, kept):
+    """A drive can refuse a file's date. Windows makes a copy full size before it fills it."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.txt").write_bytes(b"whole")
+
+    def refused(_src, dest):
+        Path(dest).write_bytes(written)
+        raise PermissionError(13, "Access is denied")
+    monkeypatch.setattr(shutil, "copy2", refused)
+    if kept:
+        _utils.copy_tree(tmp_path / "src", tmp_path / "got", sturdy=True)
+    else:
+        with pytest.raises(shutil.Error):
+            _utils.copy_tree(tmp_path / "src", tmp_path / "got", sturdy=True)
+    assert [p.name for p in (tmp_path / "got").iterdir()] == ["a.txt"] * kept
+
+
+@pytest.mark.parametrize("sturdy", [True, False])
+def test_copy_tree_uses_other_names_and_long_paths_only_when_asked(tmp_path, monkeypatch, sturdy):
+    """After a kill, undoing a migration knows half a file by its own name."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.txt").write_bytes(b"whole")
+    copied, lengthened, real_copy2 = [], [], shutil.copy2
+    monkeypatch.setattr(shutil, "copy2", lambda a, b: (copied.append(Path(b).name), real_copy2(a, b)))
+    monkeypatch.setattr(_utils, "long_path", lambda path: (lengthened.append(path), os.fspath(path))[1])
+    _utils.copy_tree(tmp_path / "src", tmp_path / "got", sturdy=sturdy)
+    assert [name.startswith(_utils.ATOMIC_TMP_PREFIX) for name in copied] == [sturdy]
+    assert bool(lengthened) is sturdy
+    assert (tmp_path / "got" / "a.txt").read_bytes() == b"whole"
+
+
+def test_dir_size_names_folders_as_they_were_given(tmp_path, monkeypatch):
+    """Windows's long form of a path has no ".." in it, and the caller compares paths."""
+    (tmp_path / "src" / "sub").mkdir(parents=True)
+    monkeypatch.setattr(_utils, "long_path", os.path.abspath)
+    top, seen = os.path.join(str(tmp_path), "other", "..", "src"), []
+    (tmp_path / "other").mkdir()
+    _utils.dir_size(Path(top), ignore=lambda folder, _names: seen.append(folder) or [])
+    assert seen == [top, os.path.join(top, "sub")]
+
+
+@pytest.mark.parametrize("path,long", [
+    ("M:/Arcade/ROMs", "\\\\?\\M:\\Arcade\\ROMs"),
+    ("M:\\", "\\\\?\\M:\\"),
+    ("\\\\nas\\arcade\\ROMs", "\\\\?\\UNC\\nas\\arcade\\ROMs"),
+    ("\\\\?\\M:\\ROMs", "\\\\?\\M:\\ROMs"),
+])
+def test_long_paths_on_windows(monkeypatch, path, long):
+    monkeypatch.setattr(_utils, "os", SimpleNamespace(name="nt", fspath=os.fspath, path=ntpath))
+    assert _utils.long_path(path) == long
+    plain = ntpath.normpath(path).replace("\\\\?\\", "")
+    assert _utils.plain_path(long) == plain
+    assert _utils.plain_path(f"[WinError 5] Access is denied: {long!r}") == (
+        "[WinError 5] Access is denied: " + repr(plain))
+
+
 def test_copy_tree_stops_handing_out_files_when_interrupted(tmp_path, monkeypatch):
     src = tmp_path / "src"
     _sample_tree(src)
@@ -320,3 +380,23 @@ def test_copy_tree_can_copy_links_as_links(tmp_path):
     _utils.copy_tree(src, tmp_path / "followed")
     assert not os.path.islink(tmp_path / "followed" / "link.txt")
     assert (tmp_path / "followed" / "linkdir" / "f.txt").read_bytes() == b"x"
+
+
+def test_a_link_back_to_its_own_folder_ends(tmp_path):
+    """Followed, it would be copied into itself until the path is too long."""
+    import os
+
+    src = tmp_path / "src"
+    _write_bytes(src / "a" / "f.txt", b"12345")
+    _write_bytes(tmp_path / "elsewhere" / "g.txt", b"123")
+    try:
+        os.symlink(src, src / "a" / "loop", target_is_directory=True)
+        os.symlink(tmp_path / "elsewhere", src / "linked", target_is_directory=True)
+    except OSError:
+        pytest.skip("this account can't make symlinks")
+    with pytest.raises(shutil.Error) as caught:
+        _utils.copy_tree(src, tmp_path / "got")
+    assert [Path(e[0]).name for e in caught.value.args[0]] == ["loop"]
+    assert _tree(tmp_path / "got") == {"a": None, "a/f.txt": b"12345", "linked": None, "linked/g.txt": b"123"}
+    assert dir_size(src) == 5
+    assert dir_size(src, follow_links=True) == 8

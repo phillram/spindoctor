@@ -12,7 +12,9 @@ Before posting an issue or sharing a report:
 4. Review screenshots, including unrelated windows; launch tests can capture the
    whole monitor. Masked credential fields do not sanitize the rest of the image.
 
-`config.json`, rescue copies and settings backups can contain credentials.
+`config.json`, rescue copies, and settings backups can contain credentials. In a
+backup they are in the `Settings` folder, and in the `manifest.json` of one made by an
+older version.
 Manifests, logs, caches and library lists can reveal private paths/content.
 Review a **copy**; do not destroy recovery records or the preserved LEDBlinky
 library to sanitize a report. [Storage map](spindoctor-files.md).

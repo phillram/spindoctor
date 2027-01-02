@@ -37,7 +37,7 @@ from .config import (
 from .database import GameEntry, HyperspinDatabase, load_database
 from ._utils import _WIN_FILENAME_FORBIDDEN, atomic_write_bytes, unique_path, win_safe_folder
 from ._text import read_editable_text, write_windows_text
-from .backup import find_sidecars as _find_sidecars, sidecar_pattern as _sidecar_pattern
+from .backup import find_sidecars as _find_sidecars, is_sidecar_of as _is_sidecar_of
 from .wheel_start import MODES as WHEEL_START_MODES
 
 if TYPE_CHECKING:
@@ -17393,6 +17393,17 @@ def backup_group():
     """
 
 
+def _print_some(title: str, lines: list, *, style: str = "yellow", most: int = 10, where: str = "") -> None:
+    """A heading and the first few of *lines*, which can be thousands."""
+    if not lines:
+        return
+    console.print(f"\n[{style}]{title}[/{style}]")
+    for line in lines[:most]:
+        console.print(f"  · {escape(line)}")
+    if len(lines) > most:
+        console.print(f"  · and {len(lines) - most} more{where}")
+
+
 @backup_group.command("create")
 @click.option("--target", type=click.Path(file_okay=False), default=None,
               help="Destination folder for the backup. A new dated subfolder "
@@ -17400,18 +17411,24 @@ def backup_group():
                    "created under it. Defaults to backup_dir from config.")
 @click.option("--include", default="all",
               help="Comma-separated components to back up. Choices: roms, "
-                   "databases, media, emulators, rocketlauncher, ledblinky, "
-                   "settings, all. Aliases: games→roms, hyperspin→databases+media, "
-                   "config→settings. Default: all.")
+                   "databases, media, hyperspin-app (HyperSpin.exe, Settings, and "
+                   "the rest of the HyperSpin folder), emulators, rocketlauncher, "
+                   "ledblinky, settings, all. Aliases: games→roms, "
+                   "hyperspin→databases+media, config→settings. Default: all.")
 @click.option("--label", default=None,
               help="Optional suffix appended to the backup folder name (e.g. "
-                   "'pre-migration', 'weekly').")
+                   "'pre-migration', 'weekly'). Characters a folder name can't "
+                   "have become '_'.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Execute the backup. Without this flag, prints a dry-run plan.")
 @click.option("--verbose", is_flag=True,
               help="Print each file/folder being copied.")
 def backup_create(target, include, label, apply_changes, verbose):
     """Create a new backup of selected library components.
+
+    A file that can't be read doesn't stop the rest: the backup is marked
+    incomplete, with the reasons, and the command exits with code 1. The same
+    goes for a component whose folder isn't there, such as an unplugged drive.
 
     \b
     Examples:
@@ -17466,12 +17483,18 @@ def backup_create(target, include, label, apply_changes, verbose):
     if plan.skipped:
         console.print("\n[yellow]Skipped:[/yellow]")
         for s in plan.skipped:
-            console.print(f"  [dim]· {s}[/dim]")
+            console.print(f"  [dim]· {escape(s)}[/dim]")
 
     if plan.empty:
+        if plan.problems:
+            err_console.print("\n[red]Nothing could be backed up.[/red]")
+            sys.exit(1 if apply_changes else 0)
         console.print("\n[green]Nothing to back up.[/green]")
         return
 
+    left_out_of = "Not in this backup:"
+    if not apply_changes:
+        _print_some(left_out_of, plan.left_out, most=len(plan.left_out) if verbose else 10)
     console.print(_transfer_plan_table(plan.items, "Backup plan"))
     console.print(f"Backup root: [bold]{plan.backup_root}[/bold]")
     total = plan.total_bytes
@@ -17487,6 +17510,8 @@ def backup_create(target, include, label, apply_changes, verbose):
             sys.exit(1)
 
     if not apply_changes:
+        if plan.problems:
+            console.print("\n[red]This backup would be incomplete:[/red] see Skipped above.")
         console.print(
             "\n[yellow]Dry-run.[/yellow] Re-run with [cyan]--apply[/cyan] to execute."
         )
@@ -17517,9 +17542,16 @@ def backup_create(target, include, label, apply_changes, verbose):
             )
             sys.exit(1)
 
-    console.print(f"\n[green]✓[/green] Backup complete: {backup_root}")
+    _print_some(left_out_of, plan.left_out, where=". All are in the backup's manifest.json.")
+    if plan.problems:
+        _print_some("These are missing from it:", plan.problems, style="red",
+                    where=". All are in the backup's manifest.json.")
+        err_console.print(f"\n[red]Backup incomplete:[/red] {escape(str(backup_root))}")
+        console.print("  Everything else was copied. Fix the above, and back up again.")
+        sys.exit(1)
+    console.print(f"\n[green]✓[/green] Backup complete: {escape(str(backup_root))}")
     console.print(
-        f"  Run [cyan]spindoctor backup restore --backup \"{backup_root}\"[/cyan] "
+        f"  Run [cyan]spindoctor backup restore --backup \"{escape(str(backup_root))}\"[/cyan] "
         f"to restore."
     )
 
@@ -17532,8 +17564,18 @@ def backup_create(target, include, label, apply_changes, verbose):
               help="Emit JSON instead of a human-readable table — used by "
                    "the GUI's Backup & Restore tab.")
 def backup_list(target, as_json):
-    """List backups under a target folder."""
-    from .backup import format_bytes, list_backups, read_manifest
+    """List backups under a target folder.
+
+    \b
+    The status says whether a backup can be trusted:
+      complete    everything it should have was copied
+      incomplete  some files or folders couldn't be copied (see `backup info`)
+      unfinished  it was cut off, or is still being made
+      unchecked   an older version of SpinDoctor made it, and didn't note
+                  whether everything was copied
+      damaged     its manifest.json can't be read
+    """
+    from .backup import configured_folders, cut_off_restores, describe_backup, format_bytes, list_backups
 
     config = _cfg()
     resolved_target = target or getattr(config, "backup_dir", "") or ""
@@ -17544,47 +17586,32 @@ def backup_list(target, as_json):
         )
         sys.exit(1)
     target_root = Path(resolved_target).expanduser()
-    backups = list_backups(target_root)
+    backups = [describe_backup(b) for b in list_backups(target_root)]
     if as_json:
         # The GUI's _scan_backup_folders consumes this shape: a list of
         # dicts with at least ``name`` + ``path`` so the restore combobox
         # can populate without re-implementing directory traversal.
-        entries: list[dict] = []
-        for b in backups:
-            entry = {"name": b.name, "path": str(b)}
-            try:
-                data = read_manifest(b)
-                entry["timestamp"] = data.get("timestamp", "")
-                entry["components"] = [
-                    i["component"] for i in data.get("items", [])
-                ]
-                entry["size_bytes"] = sum(
-                    i.get("size_bytes", 0) for i in data.get("items", [])
-                )
-            except (FileNotFoundError, ValueError):
+        for entry in backups:
+            if entry["status"] == "damaged":
                 entry["malformed"] = True
-            entries.append(entry)
-        click.echo(json.dumps(entries, indent=2))
+        click.echo(json.dumps(backups, indent=2))
         return
     if not backups:
-        console.print(f"[yellow]No backups found under {target_root}.[/yellow]")
-        return
-
-    tbl = Table(title=f"Backups under {target_root}", box=box.SIMPLE)
-    tbl.add_column("Backup", style="cyan")
-    tbl.add_column("Timestamp")
-    tbl.add_column("Components")
-    tbl.add_column("Size", justify="right")
-    for b in backups:
-        try:
-            data = read_manifest(b)
-            comps = ", ".join(i["component"] for i in data.get("items", []))
-            size = sum(i.get("size_bytes", 0) for i in data.get("items", []))
-            tbl.add_row(b.name, data.get("timestamp", ""), comps or "[dim]none[/dim]",
-                        format_bytes(size))
-        except (FileNotFoundError, ValueError):
-            tbl.add_row(b.name, "[red]?[/red]", "[red]malformed manifest[/red]", "")
-    console.print(tbl)
+        console.print(f"[yellow]No backups found under {escape(str(target_root))}.[/yellow]")
+    else:
+        tbl = Table(title=f"Backups under {target_root}", box=box.SIMPLE)
+        tbl.add_column("Backup", style="cyan")
+        tbl.add_column("Status")
+        tbl.add_column("Timestamp")
+        tbl.add_column("Components")
+        tbl.add_column("Size", justify="right")
+        for b in backups:
+            color = {"complete": "default", "unchecked": "yellow"}.get(b["status"], "red")
+            tbl.add_row(escape(b["name"]), f"[{color}]{b['status']}[/{color}]",
+                        escape(b["timestamp"]), escape(", ".join(b["components"])) or "[dim]none[/dim]",
+                        format_bytes(b["size_bytes"]))
+        console.print(tbl)
+    _print_some("Restores that were cut off:", cut_off_restores(configured_folders(config)), style="red")
 
 
 @backup_group.command("info")
@@ -17593,33 +17620,40 @@ def backup_list(target, as_json):
               help="Path to a backup folder (created by `backup create`).")
 def backup_info(backup_path):
     """Show what's inside a backup."""
-    from .backup import format_bytes, read_manifest
+    from .backup import STATUS_NOTES, format_bytes, read_manifest
 
     backup_root = Path(backup_path).expanduser()
     try:
         data = read_manifest(backup_root)
-    except (FileNotFoundError, ValueError) as e:
-        err_console.print(f"[red]{e}[/red]")
+    except (OSError, ValueError) as e:
+        err_console.print(f"[red]{escape(str(e))}[/red]")
         sys.exit(1)
 
     console.print(Panel(f" {backup_root.name} ", style="bold blue"))
     console.print(f"Created: [cyan]{data.get('timestamp', '?')}[/cyan]")
     console.print(f"Path:    [dim]{backup_root}[/dim]")
+    status = data["status"]
+    color = {"complete": "default", "unchecked": "yellow"}.get(status, "red")
+    console.print(f"Status:  [{color}]{status}[/{color}]")
+    if STATUS_NOTES[status]:
+        console.print(f"  {STATUS_NOTES[status]}")
 
-    items = data.get("items", [])
+    items = data["items"]
     if not items:
         console.print("\n[yellow]Backup contains no components.[/yellow]")
-        return
-
-    tbl = Table(title="Components", box=box.SIMPLE)
-    tbl.add_column("Component", style="cyan")
-    tbl.add_column("Original source", style="yellow")
-    tbl.add_column("Size", justify="right")
-    for i in items:
-        tbl.add_row(i["component"], i["src"], format_bytes(i.get("size_bytes", 0)))
-    console.print(tbl)
-    total = sum(i.get("size_bytes", 0) for i in items)
-    console.print(f"Total: [bold]{format_bytes(total)}[/bold]")
+    else:
+        tbl = Table(title="Components", box=box.SIMPLE)
+        tbl.add_column("Component", style="cyan")
+        tbl.add_column("Original source", style="yellow")
+        tbl.add_column("Size", justify="right")
+        for i in items:
+            tbl.add_row(i["component"], str(i.get("src", "?")), format_bytes(i["size_bytes"]))
+        console.print(tbl)
+        total = sum(i["size_bytes"] for i in items)
+        console.print(f"Total: [bold]{format_bytes(total)}[/bold]")
+    _print_some("Missing from it:", data["problems"], style="red",
+                where=". All are in the backup's manifest.json.")
+    _print_some("Never in it:", data["left_out"], where=". All are in the backup's manifest.json.")
 
 
 @backup_group.command("restore")
@@ -17635,14 +17669,26 @@ def backup_info(backup_path):
                    "~/.spindoctor/config.json instead of the path recorded "
                    "in the backup manifest. Useful when drive letters changed.")
 @click.option("--overwrite", is_flag=True,
-              help="Replace existing destination folders. Without this flag, "
-                   "restore aborts if any destination is non-empty.")
+              help="Replace the files in existing destination folders. Files that "
+                   "aren't in the backup stay. Without this flag, restore aborts if "
+                   "any destination is non-empty, except SpinDoctor's own settings.")
+@click.option("--json", "as_json", is_flag=True,
+              help="Emit the plan as JSON and change nothing — used by the GUI's "
+                   "restore question.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Execute the restore. Without this flag, prints a dry-run plan.")
 @click.option("--verbose", is_flag=True,
               help="Print each file/folder being restored.")
-def backup_restore(backup_path, include, use_current_paths, overwrite, apply_changes, verbose):
+def backup_restore(backup_path, include, use_current_paths, overwrite, as_json, apply_changes, verbose):
     """Restore from a backup back to the library paths.
+
+    Files that aren't in the backup stay where they are. SpinDoctor's own
+    settings are merged into the current ones: without --overwrite, files newer
+    than the backup's stay. Folder settings that differ from the backup's are
+    kept with --use-current-paths, and wherever the backup's folder doesn't exist.
+
+    A component that can't be restored doesn't stop the others; the command
+    then exits with code 1.
 
     \b
     Examples:
@@ -17663,7 +17709,8 @@ def backup_restore(backup_path, include, use_current_paths, overwrite, apply_cha
       spindoctor backup restore --backup E:\\... --overwrite --apply
     """
     from .backup import (
-        apply_restore, format_bytes, plan_restore, restore_shortage,
+        STATUS_NOTES, MoveByHand, PartlyRestored, apply_restore, cut_off_restores, format_bytes, is_in_the_way,
+        moved_folders, plan_restore, restore_effect, restore_shortage, settings_kept,
     )
 
     backup_root = Path(backup_path).expanduser()
@@ -17671,24 +17718,55 @@ def backup_restore(backup_path, include, use_current_paths, overwrite, apply_cha
     if include:
         components = [c.strip() for c in include.split(",") if c.strip()]
 
-    config_for_routing = _cfg() if use_current_paths else None
+    config = _cfg()
 
     try:
         plan = plan_restore(
             backup_root,
             components=components,
-            use_current_config=config_for_routing,
+            use_current_config=config if use_current_paths else None,
         )
-    except (FileNotFoundError, ValueError) as e:
-        err_console.print(f"[red]{e}[/red]")
+    except (OSError, ValueError) as e:
+        err_console.print(f"[red]{escape(str(e))}[/red]")
         sys.exit(1)
 
+    effects = {i.component: restore_effect(i, overwrite=overwrite) for i in plan.items}
+    in_the_way = [i.dest for i in plan.items if is_in_the_way(i)]
+    notes = [f"SpinDoctor's settings: {line}." for line in settings_kept(plan, overwrite=overwrite)]
+    notes += cut_off_restores(i.dest for i in plan.items)
+    if not use_current_paths:
+        moved = moved_folders(plan, config)
+        if moved:
+            notes.append("The backup's folders aren't the ones SpinDoctor uses now. Without \"Use current "
+                         "config paths\" (--use-current-paths), files go to: " + "; ".join(moved) + ".")
+    if as_json:
+        click.echo(json.dumps({
+            "backup": str(backup_root),
+            "status": plan.status,
+            "status_note": STATUS_NOTES[plan.status],
+            "parts": [{"component": i.component, "to": i.dest, "size_bytes": i.size_bytes,
+                       "replaced": effects[i.component].replaced,
+                       "changed": len(effects[i.component].changed),
+                       "kept": effects[i.component].kept,
+                       "newer": len(effects[i.component].newer)} for i in plan.items],
+            "not_chosen": plan.not_chosen,
+            "skipped": plan.skipped,
+            "in_the_way": [] if overwrite else in_the_way,
+            "notes": notes,
+            "shortage": restore_shortage(plan),
+        }, indent=2))
+        return
+
     console.print(Panel(f" backup restore ← {backup_root.name} ", style="bold blue"))
+    if plan.status != "complete":
+        color = "yellow" if plan.status == "unchecked" else "red"
+        console.print(f"[{color}]This backup is {plan.status}.[/{color}] {STATUS_NOTES[plan.status]}"
+                      + (" See [cyan]backup info[/cyan] for which." if plan.problems else ""))
 
     if plan.skipped:
         console.print("[yellow]Skipped:[/yellow]")
         for s in plan.skipped:
-            console.print(f"  [dim]· {s}[/dim]")
+            console.print(f"  [dim]· {escape(s)}[/dim]")
 
     if plan.empty:
         console.print("\n[green]Nothing to restore.[/green]")
@@ -17696,21 +17774,32 @@ def backup_restore(backup_path, include, use_current_paths, overwrite, apply_cha
 
     console.print(_transfer_plan_table(plan.items, "Restore plan", "From backup", "Restored to"))
     console.print(f"Total to restore: [bold]{format_bytes(plan.total_bytes)}[/bold]")
+    for item in plan.items:
+        effect = effects[item.component]
+        rest = ("the rest of that folder" if item.component == "hyperspin-app" else
+                f"{effect.kept} file(s) the backup doesn't have")
+        newer = f"{len(effect.newer)} newer than the backup's, and " if effect.newer else ""
+        console.print(f"  · {item.component}: replaces {effect.replaced} file(s), keeps {newer}{rest}")
+        if effect.changed:
+            some = ", ".join(effect.changed[:5])
+            more = f", and {len(effect.changed) - 5} more" if len(effect.changed) > 5 else ""
+            console.print(f"    [yellow]Not the same as the backup's: {len(effect.changed)}:[/yellow] "
+                          f"{escape(some)}{more}")
+    for note in notes:
+        console.print(f"[yellow]{escape(note)}[/yellow]")
 
     # Warn about clobbering
-    clobbers = [i for i in plan.items if Path(i.dest).exists()
-                and (Path(i.dest).is_file() or any(Path(i.dest).iterdir()))]
-    if clobbers and not overwrite:
+    if in_the_way and not overwrite:
         console.print(
             "\n[red]The following destinations already exist[/red] "
-            "(pass [cyan]--overwrite[/cyan] to replace them):"
+            "(pass [cyan]--overwrite[/cyan] to replace the files in them):"
         )
-        for c in clobbers:
-            console.print(f"  · {c.dest}")
+        for dest in in_the_way:
+            console.print(f"  · {escape(dest)}")
         if apply_changes:
             err_console.print(
-                "[red]Aborted:[/red] re-run with --overwrite or remove the "
-                "existing folders first."
+                "[red]Aborted:[/red] nothing was changed. Re-run with --overwrite "
+                "(in the GUI: \"Overwrite existing folders at the destination\")."
             )
             sys.exit(1)
 
@@ -17722,6 +17811,11 @@ def backup_restore(backup_path, include, use_current_paths, overwrite, apply_cha
             "\n[yellow]Dry-run.[/yellow] Re-run with [cyan]--apply[/cyan] to execute."
         )
         return
+
+    from ._errors import humanize_oserror
+
+    def _why(exc) -> str:
+        return humanize_oserror(exc) if isinstance(exc, OSError) else str(exc)
 
     with _make_progress(bold=True, count=True, elapsed=True) as progress:
         task = progress.add_task("Restoring", total=len(plan.items))
@@ -17740,18 +17834,27 @@ def backup_restore(backup_path, include, use_current_paths, overwrite, apply_cha
                 progress.update(task, advance=1)
 
         try:
-            restored = apply_restore(plan, overwrite=overwrite, progress_cb=_cb)
+            apply_restore(plan, overwrite=overwrite, progress_cb=_cb)
         except (OSError, ValueError) as e:
-            from ._errors import humanize_oserror
-            msg = humanize_oserror(e, action="restore from the backup") if isinstance(e, OSError) else str(e)
-            err_console.print(
-                f"[red]Aborted:[/red] {escape(msg)}"
-            )
-            sys.exit(1)
+            if not plan.failed:
+                err_console.print(f"[red]Aborted:[/red] {escape(_why(e))}")
+                sys.exit(1)
 
-    console.print(f"\n[green]✓[/green] Restored {restored} component(s).")
+    if plan.restored:
+        console.print(f"\n[green]✓[/green] Restored {len(plan.restored)} component(s): "
+                      f"{', '.join(plan.restored)}.")
     for note in plan.notes:
         console.print(f"[yellow]{escape(note)}[/yellow]")
+    for component, exc in plan.failed:
+        rest = ("" if isinstance(exc, MoveByHand) else
+                "The rest of it is restored." if isinstance(exc, PartlyRestored)
+                else "Nothing of it was replaced.")
+        err_console.print(f"[red]✗ {component}:[/red] {escape(_why(exc))} {rest}")
+    by_hand = {component for component, exc in plan.failed if isinstance(exc, MoveByHand)}
+    for note in cut_off_restores(i.dest for i in plan.items if i.component not in by_hand):
+        err_console.print(f"[red]{escape(note)}[/red]")
+    if plan.failed:
+        sys.exit(1)
 
 
 # ─── per-modify sidecar backups (.YYYYMMDD_HHMMSS.bak files) ─────────────────
@@ -17848,11 +17951,11 @@ def backup_sidecar_restore(file, source, apply_changes):
             f"got {source.name}."
         )
         sys.exit(1)
-    pat = _sidecar_pattern(file)
-    if not pat.match(source.name):
+    if not _is_sidecar_of(file, source):
         err_console.print(
             f"[red]Refusing:[/red] {source.name} doesn't look like a "
-            f"sidecar of {file.name} (expected ``{file.stem}.YYYYMMDD_HHMMSS.bak``)."
+            f"sidecar of {file.name} (expected ``{file.stem}.YYYYMMDD_HHMMSS.bak``, "
+            f"with the same kind of contents)."
         )
         sys.exit(1)
     if not apply_changes:
@@ -17894,11 +17997,12 @@ def backup_sidecar_restore(file, source, apply_changes):
 # ─── diff (compare backup to live tree) ──────────────────────────────────────
 
 
-def _diff_index(root: Path) -> dict:
+def _diff_index(root: Path, ignore=None) -> dict:
     """``{matching key: (relative path, (size, whole-second mtime))}`` for every
     file under *root*. Keys match as paths do here (any letter case on
     Windows); a linked folder isn't entered. A plain walk: a backup holds
-    hundreds of thousands of files, and a Path for each took most of a minute."""
+    hundreds of thousands of files, and a Path for each took most of a minute.
+    *ignore* is as for ``copy_tree``."""
     import os
 
     idx: dict = {}
@@ -17907,6 +18011,10 @@ def _diff_index(root: Path) -> dict:
         prefix, folder = pending.pop()
         try:
             with os.scandir(folder) as entries:
+                if ignore:
+                    entries = list(entries)
+                    skip = ignore(folder, [e.name for e in entries])
+                    entries = [e for e in entries if e.name not in skip]
                 for entry in entries:
                     rel = prefix + entry.name
                     try:
@@ -17948,12 +18056,12 @@ def diff(backup_folder, component):
       spindoctor diff E:\\Backups\\spindoctor-backup-20260101_120000
       spindoctor diff E:\\Backups\\spindoctor-backup-20260101_120000 --component databases
     """
-    from .backup import read_manifest, resolve_snapshot_path
+    from .backup import not_copied, read_manifest, resolve_snapshot_path
 
     backup_root = Path(backup_folder).expanduser()
     try:
         manifest = read_manifest(backup_root)
-    except (FileNotFoundError, ValueError) as exc:
+    except (OSError, ValueError) as exc:
         err_console.print(f"[red]Could not read manifest:[/red] {exc}")
         sys.exit(1)
 
@@ -18000,7 +18108,7 @@ def diff(backup_folder, component):
             console.print()
             continue
 
-        live_idx = _diff_index(live_root)
+        live_idx = _diff_index(live_root, not_copied(comp, item.get("without") or ()))
         snap_idx = _diff_index(snap_root)
 
         live_keys = set(live_idx)
