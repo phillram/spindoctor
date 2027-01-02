@@ -122,6 +122,49 @@ def test_detect_lightgun_install_lists_every_demulshooter(tmp_path):
     assert not install.demulshooter_from_config
 
 
+def test_both_programs_of_one_release_are_one_install(tmp_path, config_home):
+    """Detect asked which one to use."""
+    cfg, (exe, other) = _two_demulshooters(tmp_path)
+    other.unlink()
+    _touch(exe.with_name("DemulShooterX64.exe"))
+    install = detect_lightgun_install(cfg)
+    assert install.demulshooter_candidates == [install.demulshooter_exe] == [exe]
+    save_config(cfg)
+    assert "Pick the one" not in CliRunner().invoke(cli, ["lightgun", "detect"]).output
+
+
+@pytest.mark.parametrize("value", ["..\\Guns\\DemulShooter.exe", "..\\Guns"])
+def test_detect_uses_the_path_in_rocketlaunchers_settings(tmp_path, config_home, value):
+    cfg, exes = _two_demulshooters(tmp_path)
+    own = tmp_path / "Guns" / "DemulShooter.exe"
+    _touch(own)
+    _touch(tmp_path / "rl" / "Settings" / "RocketLauncher.ini", f"[DemulShooter]\nDemulShooter_Path={value}\n")
+    assert detect_lightgun_install(cfg).demulshooter_exe == own
+    save_config(cfg)
+    shown = " ".join(unstyle(CliRunner().invoke(cli, ["lightgun", "detect"]).output).split())
+    assert "(from RocketLauncher's settings)" in shown and "Pick the one" not in shown
+    cfg.demulshooter_path = str(exes[1])
+    assert detect_lightgun_install(cfg).demulshooter_exe == exes[1]
+
+
+def test_detect_and_configure_say_how_to_point_at_demulshooter(tmp_path, config_home):
+    """Configure said to install it, although it was there in another folder."""
+    save_config(Config(roms_dir=str(tmp_path), hyperspin_dir=str(tmp_path / "hs"),
+                       rocketlauncher_dir=str(tmp_path / "rl")))
+    for args in (["detect"], ["configure", "--system", "Sega Naomi"]):
+        shown = unstyle(CliRunner().invoke(cli, ["lightgun", *args]).output)
+        assert "spindoctor config set demulshooter_path" in " ".join(shown.split())
+
+
+def test_a_wheel_named_arcade_guns_is_not_the_program(tmp_path):
+    cfg = Config(roms_dir=str(tmp_path), hyperspin_dir=str(tmp_path / "hs"))
+    _touch(tmp_path / "hs" / "Databases" / "Arcade Guns" / "Arcade Guns.xml")
+    assert detect_lightgun_install(cfg).arcade_guns_dir is None
+    program = tmp_path / "hs" / "Tools" / "Arcade Guns"
+    _touch(program / "ArcadeGuns.exe")
+    assert detect_lightgun_install(cfg).arcade_guns_dir == program
+
+
 def test_detect_lightgun_install_applies_demulshooter_path(tmp_path):
     """detect, audit and configure all go through detect_lightgun_install,
     so the configured exe must win there, not only in configure."""

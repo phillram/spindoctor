@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **`admin-leds randomize --game` takes a game whose name has a comma.** It works like `--game` in `admin-leds set`: one game each time, and you can repeat it.
 - **Bulk edit works on all systems.** With All systems on it always failed, as `batch-edit` had no `--all`. It now edits every system, asks first, and names them. Merged wheels, the Toolkit, and the Main Menu are left out. If one system can't be edited, the others still are, and the exit code is 1.
 - **Bulk edit can list games without changing them.** A filter or a report without a change was refused. It now lists the games that match, and the report is a CSV that `batch-edit --from-csv` can read.
 - **One saved ID can be removed on its own.** Empty its box and save, or give `config game-override set` an empty value (`--thegamesdb-id ""`). The game's other IDs stay. Before, only all of them could be cleared.
@@ -23,6 +24,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **Recoloring everything says how much it changes.** With Apply changes on, **Make them one color** and **Randomize colors** now ask with the number of games and wheels. The `colors unify` and `colors randomize` previews show them too.
+- **Fill default colors says where its colors work.** LEDBlinky reads them only for wheels with MAME in the name, so a fill for a console changed nothing and didn't say so. It now points to `ledblinky profiles` for other wheels, tells you to run full MAME setup first for new MAME games, and refuses a wheel that doesn't exist. It used to answer "every ROM already has an entry".
+- **Light a button in games that have no control for it yet** starts off, as in the command line.
+- **Extra args are added to DemulShooter's default ones.** Typing any used to drop `-noresize`. To change the default itself, set `demulshooter_extra_args`.
 - **A full metadata refresh adds new ROMs first.** They were added last, so new games got no details or media until a second refresh. A preview adds nothing, and now says that new games are looked up once they are in the database.
 - **The Source boxes start at your default source, and each run says which source it asks.** They always started at ScreenScraper and TheGamesDB together, whatever Setup said.
 - **Games without a sure match are listed with their closest matches and IDs.** The output only counted them. Save the right ID for the game, then run again to use it.
@@ -46,6 +51,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **Color names with `&`, `"`, or brackets work everywhere.** Such a name from an older version or a text editor could make `LEDBlinkyControls.xml` unreadable when you used it for the in-game buttons, and `[x]` was missing from the output. Wheel names with `&` no longer show as `&amp;`.
+- **`admin-leds randomize --games` changes only the games you name.** Every other game on the wheel got new colors too.
+- **The LEDBlinky color list stays up to date and keeps your selection.** A preview cleared the selection, so Apply asked you to pick a color again. A brightness change or a restore showed the old colors until you restarted SpinDoctor. An empty list now says why it is empty.
+- **LEDBlinky's Restore from starts with the newest backup that has LEDBlinky's files.** It started with the folder around the backups, which gave an error.
+- **Full MAME setup with Overwrite says what it replaces and names every backup.** It named only the copy made after the first step, not the one with your original.
+- **Inspect ROM finds a console game's own colors.** It said the game had no entry, and left lowercase names out of the heading.
+- **Make them one color no longer says "already all White" for a wheel or game without lights.** It says that no lights are set up yet, and which command sets them up.
+- **Smaller LEDBlinky fixes.** Random colors for the in-game buttons never pick a color that is stored as black under another name. Pause off with Search or a mouse button on is refused, as those light through Pause. Animation test labels work in lowercase. The page no longer says that making the pattern library replaces the files you signed or changed.
+- **SpinDoctor finds DemulShooter in more places.** It uses the path in RocketLauncher's own settings, and says how to set `demulshooter_path` when it finds nothing. DemulShooter's two programs in one folder count as one install, and each system gets the one that knows its target, whichever you picked.
+- **`doctor` understands more light gun setups.** A system that uses RocketLauncher's own DemulShooter switch no longer fails with "game runs with no gun". A mistyped target such as `modle2` is a warning with the closest match. The suggested fix includes `--target` where the wheel's name doesn't give one.
+- **`lightgun configure` warns when DemulShooter would start twice,** because RocketLauncher's own switch already starts it for that system.
+- **Smaller light gun fixes.** A wheel named "Arcade Guns" isn't taken for the Arcade Guns program. Audit says "not needed" for MAME, Model 3, and Dreamcast, and shows RocketLauncher's own switch. The guide now says that we haven't confirmed that RocketLauncher reads the two settings **Configure system** writes.
 - **Yes/no settings take on, off, yes, no, 1, and 0, and refuse anything else.** `config set backup_before_modify on` turned backups off, because only `true`, `yes`, and `1` counted as on, and every other word as off. Check yours with `spindoctor config show`. `config set --help` also lists the settings it left out, such as `ffmpeg_path` and `region_preferences`.
 - **Setup names every path that looks wrong.** Save said "Config validates" for a file as the ROMs folder, a folder as the MAME program, or a HyperSpin folder without `Databases`. It still saves, as a drive may be unplugged, but a message lists each problem. `config init` and `config set` do the same. Setup, both wizards, and `doctor` now agree that the Emulators and RocketLauncher folders are required too, so `doctor` fails when one is missing.
 - **Saving Setup no longer freezes the window on a slow network drive.** The folders are checked in the background.

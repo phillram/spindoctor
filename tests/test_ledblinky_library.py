@@ -347,6 +347,17 @@ def test_setup_uses_the_wheel_scope(cab):
     assert "galaga" in _names(cab.controls.read_bytes())
 
 
+def test_setup_with_overwrite_says_what_it_replaces_and_where_the_original_is(cab):
+    """It named only the copy made after step 1 had changed the file."""
+    assert "Would replace existing: 1 controls, 1 colors" in _run("setup", "--overwrite")
+    out = _run("setup", "--overwrite", "--apply")
+    assert "Replaced existing: 1 controls, 1 colors" in out
+    originals = [b for b in cab.tmp.rglob("*.bak") if b.read_bytes() in (CONTROLS, COLORS)]
+    assert len(originals) == 2
+    shown = out.replace(" ", "")        # a long path wraps
+    assert all(b.name in shown for b in originals)
+
+
 # ── prune, and adding everything back ─────────────────────────────────────────
 
 

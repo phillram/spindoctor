@@ -758,7 +758,7 @@ def build_calibration(controllers, labels=None, duration_ms=500):
     """
     anim = LwaxAnimation(controllers)
     wired = set(anim.labels)
-    target = [l for l in (labels if labels is not None else ADMIN_LABELS)]
+    target = anim.as_wired(labels if labels is not None else ADMIN_LABELS)
     unknown = [l for l in target if l not in wired]
     if unknown:
         raise ValueError(f"Unknown control label(s): {unknown}")

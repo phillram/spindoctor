@@ -5316,20 +5316,29 @@ def check_lightguns(config: Config) -> Check:
 
     A system whose RocketLauncher User Functions start the gun software
     (``Lightgun.exe`` or DemulShooter) for the system or its emulators is
-    wired too, and passes; one where only some games' files do is INFO.
+    wired too, and passes; one where only some games' files do is INFO.  So is
+    one that uses RocketLauncher's own ``DemulShooterEnabled`` switch.
 
     Diagnosis only — wiring a system needs a DemulShooter path and a `-target`
     choice, so there is no safe blanket auto-fix; each finding names the exact
     ``lightgun configure`` command instead.  A system DemulShooter has no
     target for (MAME, Supermodel, Dreamcast) needs no hook: INFO with how its
-    emulator reads the guns.  A hook with a default ``-target`` older releases
-    wrote that DemulShooter rejects (``mame``, ``supermodel``, ``dolphin``)
-    is a WARN.
+    emulator reads the guns.  A hook with a ``-target`` DemulShooter doesn't
+    know is a WARN: one older releases wrote by default (``mame``,
+    ``supermodel``, ``dolphin``), or a mistyped one.
     """
     from .lightgun import (
-        RETIRED_DEFAULT_TARGETS, audit_system_wiring, index_user_functions,
-        no_demulshooter_reason,
+        DEMULSHOOTER_X64_TARGETS, DEMULSHOOTER_X86_TARGETS, RETIRED_DEFAULT_TARGETS,
+        audit_system_wiring, demulshooter_switch, guess_demulshooter_target,
+        index_user_functions, no_demulshooter_reason, similar_target,
     )
+
+    def configure(system: str, target: Optional[str]) -> str:
+        """The command that wires *system*, which needs a target when its name gives none."""
+        if not (target or guess_demulshooter_target(system) or no_demulshooter_reason(system)):
+            target = "<target>"
+        return (f'spindoctor lightgun configure --system "{system}"'
+                + (f" --target {target}" if target else "") + " --apply")
 
     systems = config.lightgun_systems()
     if not systems:
@@ -5362,8 +5371,11 @@ def check_lightguns(config: Config) -> Check:
     user_functions = index_user_functions(Path(config.rocketlauncher_dir))
     for system in systems:
         node = Check(name=system, status=Status.OK)
+        switch = None
         try:
             status = audit_system_wiring(system, config, user_functions=user_functions)
+            if status is not None and not (status.is_wired or status.wired_via_user_functions):
+                switch = demulshooter_switch(Path(config.rocketlauncher_dir), system)
         except OSError as e:
             node.status = Status.INFO
             node.detail = f"unreadable: {e}"
@@ -5382,6 +5394,13 @@ def check_lightguns(config: Config) -> Check:
                 node.status = Status.INFO
                 node.detail = (f"wired via User Functions for {n} game{'s' if n != 1 else ''} "
                                f"only ({where}); its other games may run with no gun")
+        elif switch is not None:
+            every_game, where = switch
+            node.status = Status.OK if every_game else Status.INFO
+            node.detail = ("RocketLauncher starts DemulShooter itself "
+                           + (f"(DemulShooterEnabled in {where})" if every_game else
+                              f"for some games only (DemulShooterEnabled in {where}); "
+                              "its other games may run with no gun"))
         elif (status is None or not status.is_wired) and no_demulshooter_reason(system):
             # configure would refuse: the emulator reads the guns itself.
             node.status = Status.INFO
@@ -5391,32 +5410,44 @@ def check_lightguns(config: Config) -> Check:
             node.status = Status.FAIL
             node.detail = ("marked lightgun but no DemulShooter Pre_Launch_App or User "
                            "Functions gun wiring — game runs with no gun")
-            node.fix = f'spindoctor lightgun configure --system "{system}" --apply'
+            node.fix = configure(system, None)
+            if "<target>" in node.fix:
+                node.detail += ("; SpinDoctor can't tell its DemulShooter target from the name "
+                                "(docs/lightgun.md lists them)")
         else:
+            typed = (status.target or "").lower()
+            known = typed in DEMULSHOOTER_X86_TARGETS | DEMULSHOOTER_X64_TARGETS
+            retired = typed in RETIRED_DEFAULT_TARGETS
+            use = typed if known else RETIRED_DEFAULT_TARGETS[typed] if retired else similar_target(typed)
             if status.post_launch is None:
                 node.children.append(Check(
                     name="teardown", status=Status.WARN,
                     detail="no DemulShooter Post_Launch_App — DemulShooter may keep running after exit",
-                    fix=f'spindoctor lightgun configure --system "{system}" --apply',
+                    fix=configure(system, use),
                 ))
-            retired = (status.target or "").lower()
             if status.target is None:
                 node.children.append(Check(
                     name="target", status=Status.INFO,
                     detail="wired, but -target could not be parsed",
                 ))
-            elif retired in RETIRED_DEFAULT_TARGETS:
-                instead = RETIRED_DEFAULT_TARGETS[retired]
+            elif retired:
                 node.children.append(Check(
                     name="target", status=Status.WARN,
                     detail=(f"-target {status.target} isn't a DemulShooter target: "
                             "DemulShooter exits at start"
-                            + (f"; use {instead}" if instead
+                            + (f"; use {use}" if use
                                else "; the emulator reads light guns itself")),
-                    fix=(f'spindoctor lightgun configure --system "{system}" '
-                         f"--target {instead} --apply" if instead
+                    fix=(configure(system, use) if use
                          else "Remove the DemulShooter Pre_Launch_App and "
                               f"Post_Launch_App from {status.ini_path}"),
+                ))
+            elif not known:
+                node.children.append(Check(
+                    name="target", status=Status.WARN,
+                    detail=(f"-target {status.target} isn't a target SpinDoctor knows, and DemulShooter "
+                            "exits at start on one it doesn't know"
+                            + (f"; did you mean {use}?" if use else " (docs/lightgun.md lists them)")),
+                    fix=configure(system, use),
                 ))
             else:
                 node.children.append(Check(

@@ -310,6 +310,13 @@ def test_cli_making_an_animation_again_keeps_the_signed_one(cli_config):
 
 
 @pytest.mark.parametrize("command", [["fade", "--color", "FF0000", "--color", "0000FF"], ["calibrate"]])
+def test_cli_labels_are_matched_without_case(cli_config, command):
+    result = CliRunner().invoke(cli, ["ledblinky", "lwax", *command, "--labels", "p1b1,Exit"])
+    assert result.exit_code == 0, result.output
+    assert "P1B1" in result.output and "EXIT" in result.output
+
+
+@pytest.mark.parametrize("command", [["fade", "--color", "FF0000", "--color", "0000FF"], ["calibrate"]])
 @pytest.mark.parametrize("name", ["../../mine", "sub/mine", "sub\\mine", "C:mine", ""])
 def test_cli_animation_name_stays_in_the_folder(cli_config, command, name):
     result = CliRunner().invoke(cli, ["ledblinky", "lwax", *command, "--name", name, "--apply"])

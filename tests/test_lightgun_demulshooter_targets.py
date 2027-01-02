@@ -20,6 +20,8 @@ from spindoctor.backup import find_sidecars
 from spindoctor.cli import cli
 from spindoctor.config import Config, load_config, save_config
 from spindoctor.lightgun import (
+    DEMULSHOOTER_X64_TARGETS,
+    DEMULSHOOTER_X86_TARGETS,
     LightgunInstall,
     NoDemulShooterTarget,
     demulshooter_default_targets,
@@ -27,18 +29,6 @@ from spindoctor.lightgun import (
     no_demulshooter_reason,
     plan_wire_system,
 )
-
-# The -target values DemulShooter's command-line parsers accept
-# (DemulShooter/Program.cs and DemulShooterX64/Program.cs, _SystemTargets).
-DEMULSHOOTER_TARGETS = {
-    "arcadepc", "chihiro", "coastal", "demul057", "demul058", "demul07a",
-    "dolphin5", "es4", "gamewax", "globalvr", "konami", "lindbergh", "model2",
-    "ppmarket", "rawthrill", "ringedge2", "ringwide", "ttx", "windows",
-}
-DEMULSHOOTERX64_TARGETS = {
-    "alls", "arcadepc", "es3", "flycast", "rpcs3", "rawthrill", "seganu", "windows",
-}
-
 
 @pytest.fixture(autouse=True)
 def _no_system_scan_roots(monkeypatch):
@@ -79,7 +69,7 @@ def _node(check, name):
 def test_every_default_target_is_one_demulshooter_accepts():
     targets = demulshooter_default_targets()
     assert targets
-    assert set(targets) <= DEMULSHOOTER_TARGETS | DEMULSHOOTERX64_TARGETS
+    assert set(targets) <= DEMULSHOOTER_X86_TARGETS | DEMULSHOOTER_X64_TARGETS
 
 
 @pytest.mark.parametrize("system, expected", [
@@ -145,18 +135,42 @@ def test_flycast_runs_demulshooterx64_from_the_same_folder(tmp_path):
     assert plan.post_launch_command == 'taskkill /IM "DemulShooterX64.exe" /F'
 
 
-def test_flycast_without_demulshooterx64_is_refused(tmp_path):
-    cfg, _ini = _cabinet(tmp_path, "Flycast")
-    with pytest.raises(ValueError, match="DemulShooterX64.exe"):
-        plan_wire_system("Flycast", cfg, _install(tmp_path))
+@pytest.mark.parametrize("system, has, needs", [
+    ("Flycast", "DemulShooter.exe", "DemulShooterX64.exe"),
+    ("Sega Naomi", "DemulShooterX64.exe", "only in DemulShooter.exe"),
+])
+def test_a_target_whose_program_is_missing_is_refused(tmp_path, system, has, needs):
+    cfg, _ini = _cabinet(tmp_path, system)
+    with pytest.raises(ValueError, match=needs):
+        plan_wire_system(system, cfg, _install(tmp_path, has))
 
 
-def test_a_demulshooter_exe_target_keeps_demulshooter_exe(tmp_path):
+@pytest.mark.parametrize("picked", [["DemulShooter.exe", "DemulShooterX64.exe"],
+                                    ["DemulShooterX64.exe", "DemulShooter.exe"]])
+def test_a_demulshooter_exe_target_runs_demulshooter_exe(tmp_path, picked):
+    """With the 64-bit program picked, it got that one, which exits at start."""
     cfg, _ini = _cabinet(tmp_path, "Sega Model 2")
-    install = _install(tmp_path, "DemulShooter.exe", "DemulShooterX64.exe")
+    install = _install(tmp_path, *picked)
     plan = plan_wire_system("Sega Model 2", cfg, install)
-    assert plan.pre_launch_command.startswith(f'"{install.demulshooter_exe}" -target=model2')
+    exe = install.demulshooter_exe.with_name("DemulShooter.exe")
+    assert plan.pre_launch_command.startswith(f'"{exe}" -target=model2')
     assert plan.post_launch_command == 'taskkill /IM "DemulShooter.exe" /F'
+
+
+@pytest.mark.parametrize("saved, extra, args", [
+    ("", [], "-noresize"), ("", ["--extra-args", "-v"], "-noresize -v"),
+    ("", ["--extra-args", "-v -noresize"], "-v -noresize"),
+    ("-widescreen", ["--extra-args", "-v"], "-widescreen -v"),
+])
+def test_extra_args_are_added_to_the_default_ones(tmp_path, config_home, saved, extra, args):
+    """Typing any dropped -noresize."""
+    cfg, ini = _cabinet(tmp_path, "Sega Model 2")
+    cfg.demulshooter_path = str(_install(tmp_path).demulshooter_exe)
+    cfg.demulshooter_extra_args = saved
+    save_config(cfg)
+    result = CliRunner().invoke(cli, ["lightgun", "configure", "--system", "Sega Model 2", "--apply", *extra])
+    assert result.exit_code == 0, result.output
+    assert f"-target=model2 {args}\n" in ini.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("apply_flag", [[], ["--apply"]])
@@ -302,3 +316,62 @@ def test_doctor_flags_targets_older_releases_wrote_that_demulshooter_rejects(
     if fix:
         assert "isn't a DemulShooter target" in node.detail
         assert fix in node.fix
+
+
+@pytest.mark.parametrize("target, says, fix", [
+    ("modle2", "did you mean model2?", '--system "Gun Games" --target model2 --apply'),
+    ("zzz", "docs/lightgun.md lists them", '--system "Gun Games" --target <target> --apply'),
+])
+def test_doctor_flags_a_made_up_target(tmp_path, target, says, fix):
+    cfg, _ini = _cabinet(tmp_path, "Gun Games",
+                         f'[Settings]\nPre_Launch_App="C:\\T\\DemulShooter.exe" -target={target}\n')
+    cfg.set_lightgun("Gun Games", True)
+    node = _node(health.check_lightguns(cfg), "Gun Games")
+    assert _node(node, "target").status == health.Status.WARN
+    assert says in _node(node, "target").detail
+    assert fix in _node(node, "target").fix and fix in _node(node, "teardown").fix
+
+
+def test_doctors_fix_names_the_target_when_the_wheels_name_has_none(tmp_path):
+    """The command it gave stopped with an error that asks for --target."""
+    cfg, _ini = _cabinet(tmp_path, "Gun Games (Sinden)")
+    for system in ("Gun Games (Sinden)", "Sega Naomi"):
+        cfg.set_lightgun(system, True)
+    check = health.check_lightguns(cfg)
+    assert "--target <target> --apply" in _node(check, "Gun Games (Sinden)").fix
+    assert _node(check, "Sega Naomi").fix == 'spindoctor lightgun configure --system "Sega Naomi" --apply'
+
+
+@pytest.mark.parametrize("name, body, status, says", [
+    ("Demul.ini", "[Settings]\nDemulShooterEnabled=true\n", health.Status.OK, "RocketLauncher starts DemulShooter itself"),
+    ("Sega Naomi.ini", "[settings]\ndemulshooterenabled = True\n", health.Status.OK, "itself"),
+    ("Demul.ini", "[Settings]\nDemulShooterEnabled=false\n[ninjaslt]\nDemulShooterEnabled=true\n",
+     health.Status.INFO, "for some games only"),
+    ("Demul.ini", "[Settings]\nDemulShooterEnabled=false\n", health.Status.FAIL, "game runs with no gun"),
+])
+def test_doctor_and_audit_see_rocketlaunchers_own_switch(tmp_path, config_home, name, body, status, says):
+    cfg, _ini = _cabinet(tmp_path, "Sega Naomi", "[Settings]\nDefault_Emulator=Demul\nRom_Path=C:\\Roms\n")
+    rl = Path(cfg.rocketlauncher_dir)
+    _write(rl / "Settings" / "Global Emulators.ini",
+           "[Demul]\nEmu_Path=C:\\demul\\demul.exe\nRom_Extension=zip\nModule=Demul.ahk\n")
+    _write(rl / "Modules" / "Demul" / name, body)
+    cfg.set_lightgun("Sega Naomi", True)
+    node = _node(health.check_lightguns(cfg), "Sega Naomi")
+    assert node.status == status and says in node.detail
+    assert bool(node.fix) is (status == health.Status.FAIL)
+
+    save_config(cfg)
+    shown = unstyle(CliRunner().invoke(cli, ["lightgun", "audit"], env={"COLUMNS": "250"}).output)
+    assert ("RocketLauncher's own switch" in shown) is (status != health.Status.FAIL)
+
+    install = LightgunInstall(demulshooter_exe=tmp_path / "DemulShooter.exe")
+    warned = " ".join(plan_wire_system("Sega Naomi", cfg, install).warnings)
+    assert ("would start it a second time" in warned) is (status != health.Status.FAIL)
+
+
+def test_audit_says_when_a_system_needs_no_hook(tmp_path, config_home):
+    cfg, _ini = _cabinet(tmp_path, "MAME")
+    cfg.set_lightgun("MAME", True)
+    save_config(cfg)
+    shown = unstyle(CliRunner().invoke(cli, ["lightgun", "audit"], env={"COLUMNS": "250"}).output)
+    assert shown.count("not needed") == 2 and "none" not in shown

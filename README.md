@@ -7,7 +7,7 @@ A GUI and CLI librarian for HyperSpin + RocketLauncher cabinets.
 - Make missing wheel pictures, videos and screenshots on the PC, without internet.
 - Manage systems, PC games, wheel order and first/last/random wheel starts.
 - Build Favorites, Recently Played and Most Played wheels.
-- Configure LEDBlinky profiles, colors and animations, and Sinden/DemulShooter hooks.
+- Configure LEDBlinky profiles, colors and animations, and the hooks that start DemulShooter for light guns.
 - Launch-test games with screenshots and HTML reports; manage intro videos and cabinet helpers.
 - Back up, restore and migrate libraries, with command-specific recovery.
 

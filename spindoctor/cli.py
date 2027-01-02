@@ -13028,7 +13028,7 @@ def _print_sync_player_counts(result, verbose, detail_verb):
             console.print(f"[dim]  … {len(result.details) - _SAMPLE} more[/dim]")
 
 
-def _print_generate_counts(result, verbose: bool) -> None:
+def _print_generate_counts(result, verbose: bool, applied: bool) -> None:
     """The counts ``ledblinky generate`` and ``setup`` print after step 1."""
     console.print(
         f"  From SpinDoctor's library: [cyan]{result.controls_from_library}[/cyan] controls, "
@@ -13042,6 +13042,12 @@ def _print_generate_counts(result, verbose: bool) -> None:
         f"  Kept existing: [dim]{result.controls_existing_kept}[/dim] controls, "
         f"[dim]{result.colors_existing_kept}[/dim] colors"
     )
+    if result.controls_replaced or result.colors_replaced:
+        console.print(
+            f"  [yellow]{'Replaced' if applied else 'Would replace'} existing[/yellow]: "
+            f"[yellow]{result.controls_replaced}[/yellow] controls, "
+            f"[yellow]{result.colors_replaced}[/yellow] colors, including any you changed yourself"
+        )
     if result.skipped_no_input:
         console.print(
             f"  No data (not in the library, no -listxml input): "
@@ -13126,7 +13132,7 @@ def ledblinky_generate(system, all_roms, overwrite, apply_changes, output_dir, v
         label = "[green]wrote[/green]" if apply_changes else "[yellow]would write[/yellow]"
         console.print(f"\n{label} controls.ini → {result.controls_path}")
         console.print(f"{label} Colors.ini   → {result.colors_path}")
-    _print_generate_counts(result, verbose)
+    _print_generate_counts(result, verbose, apply_changes)
     # Warn if Color-RGB.ini was missing (colors written in legacy format)
     has_legacy_warning = any("ledcolor=" in w or "P1_BUTTON1=" in w for w in result.warnings)
     if not has_legacy_warning and result.colors_synthesized:
@@ -13222,10 +13228,12 @@ def ledblinky_setup(all_roms, overwrite, apply_changes, no_backup, verbose):
         console.print(f"{label} Colors.ini   → {gen_result.colors_path}")
     else:
         console.print("[green]Nothing missing[/green]: controls.ini and Colors.ini are left as they are.")
-    _print_generate_counts(gen_result, verbose)
+    _print_generate_counts(gen_result, verbose, apply_changes)
     if verbose:
         console.print(f"[dim][verbose] controls → {gen_result.controls_path}[/dim]")
         console.print(f"[dim][verbose] colors   → {gen_result.colors_path}[/dim]")
+    for b in gen_result.backups:
+        console.print(f"[dim]Backup of the file before this step: {b}[/dim]")
 
     # ── 2/2: Sync player colors ────────────────────────────────────────────────
     console.rule("[bold blue]2/2  Sync player colors[/bold blue]")
@@ -13237,7 +13245,7 @@ def ledblinky_setup(all_roms, overwrite, apply_changes, no_backup, verbose):
             backup=not no_backup,
         )
     except (ValueError, FileNotFoundError) as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
 
     _print_sync_player_counts(sync_result, verbose, "added")
@@ -13273,6 +13281,9 @@ def ledblinky_inspect_rom(rom_name):
       spindoctor ledblinky inspect-rom 1942
     """
     from datetime import datetime as _dt
+
+    from rich.text import Text
+
     from . import ledblinky as lb
 
     config = _cfg()
@@ -13286,39 +13297,47 @@ def ledblinky_inspect_rom(rom_name):
         lines.append(text)
         console.print(text)
 
-    _pr(f"\n[blue bold]LEDBlinky ROM Inspection — [{rom_name}][/blue bold]")
+    heading = escape(f"[{rom_name}]")
+    _pr(f"\n[blue bold]LEDBlinky ROM Inspection — {heading}[/blue bold]")
 
     # Colors.ini
     _pr(f"\n[bold]Colors.ini[/bold]  {data['colors_ini_path']}")
     if data["colors_entry"]:
-        _pr(f"  [green]✓ Found[/green] [{rom_name}] — {len(data['colors_entry'])} key(s):")
+        _pr(f"  [green]✓ Found[/green] {heading} — {len(data['colors_entry'])} key(s):")
         for line in data["colors_entry"]:
-            _pr(f"    [dim]{line}[/dim]")
+            _pr(f"    [dim]{escape(line)}[/dim]")
+    elif not data["ini_read"]:
+        _pr("  [dim]No entry, and none is needed: LEDBlinky reads this file only for wheels with MAME "
+            "in the name[/dim]")
     else:
         _pr("  [red]✗ NOT FOUND[/red] — LEDBlinky will use DEFAULT colors")
 
     # controls.ini
     _pr(f"\n[bold]controls.ini[/bold]  {data['controls_ini_path']}")
     if data["controls_entry"]:
-        _pr(f"  [green]✓ Found[/green] [{rom_name}] — {len(data['controls_entry'])} key(s):")
+        _pr(f"  [green]✓ Found[/green] {heading} — {len(data['controls_entry'])} key(s):")
         for line in data["controls_entry"]:
-            _pr(f"    [dim]{line}[/dim]")
+            _pr(f"    [dim]{escape(line)}[/dim]")
+    elif not data["ini_read"]:
+        _pr("  [dim]No entry, and none is needed[/dim]")
     else:
         _pr("  [yellow]⚠ NOT FOUND[/yellow] — LEDBlinky won't know which buttons this game uses")
 
     # LEDBlinkyControls.xml
     _pr(f"\n[bold]LEDBlinkyControls.xml[/bold]  {data['xml_path']}")
     if data["xml_emulators"]:
-        _pr(f"  Emulators in XML: {', '.join(data['xml_emulators'])}")
+        _pr(f"  Emulators in XML: {escape(', '.join(data['xml_emulators']))}")
     if data["xml_rom_entries"]:
         _pr("  [green]✓ ROM entry found:[/green]")
         for entry in data["xml_rom_entries"]:
-            _pr(f"    tag={entry['tag']}  emulator={entry['emulator']}")
+            _pr(f"    tag={entry['tag']}  emulator={escape(entry['emulator'])}")
             for k, v in entry["attrs"].items():
-                _pr(f"      {k}={v}")
+                _pr(f"      {k}={escape(v)}")
+            for control, color in entry["colors"].items():
+                _pr(f"      [dim]{control}: {escape(color)}[/dim]")
     else:
         _pr(
-            f"  [yellow]⚠ No entry for [{rom_name}][/yellow] — "
+            f"  [yellow]⚠ No entry for {heading}[/yellow] — "
             f"LEDBlinky uses DEFAULT control group. "
             f"Colors.ini overrides may not apply."
         )
@@ -13327,7 +13346,7 @@ def ledblinky_inspect_rom(rom_name):
     _pr("\n[bold]MAME listxml[/bold]")
     if data["listxml"]:
         lx = data["listxml"]
-        _pr(f"  [green]✓ Found[/green] — {lx['description']}")
+        _pr(f"  [green]✓ Found[/green] — {escape(lx['description'])}")
         _pr(f"    Players: {lx['players']}  Buttons: {lx['buttons']}  "
             f"Controls: {', '.join(lx['controls']) or 'none'}")
     else:
@@ -13338,7 +13357,7 @@ def ledblinky_inspect_rom(rom_name):
     _pr(f"  Path: {data['log_path']}")
     if data["log_path"] and Path(str(data["log_path"])).exists():
         _pr(
-            f"  [green]✓ Log exists[/green] — open it and search for [{rom_name}] "
+            f"  [green]✓ Log exists[/green] — open it and search for {heading} "
             f"to see what name LEDBlinky received when the game last launched."
         )
     else:
@@ -13352,15 +13371,15 @@ def ledblinky_inspect_rom(rom_name):
         _pr("\n[bold]Diagnostics[/bold]")
         for w in data["warnings"]:
             if "NOT FOUND" in w or "NOT found" in w or "not found" in w:
-                _pr(f"  [yellow]⚠[/yellow] {w}")
+                _pr(f"  [yellow]⚠[/yellow] {escape(w)}")
             elif "case" in w.lower():
-                _pr(f"  [red]✗[/red] {w}")
+                _pr(f"  [red]✗[/red] {escape(w)}")
             else:
-                _pr(f"  [dim]·[/dim] {w}")
+                _pr(f"  [dim]·[/dim] {escape(w)}")
 
     # Summary guidance
     _pr("\n[bold]What to check next[/bold]")
-    if not data["colors_entry"]:
+    if not data["colors_entry"] and data["ini_read"]:
         _pr(
             "  1. Run [cyan]spindoctor ledblinky colors normalize --apply[/cyan] "
             "to ensure Colors.ini is in native format, then re-run generate+randomize."
@@ -13374,7 +13393,8 @@ def ledblinky_inspect_rom(rom_name):
     _pr(
         "  3. Open the LEDBlinky log and search for the game name to verify "
         "what name RocketLauncher sends to LEDBlinky at game launch. "
-        "The name must exactly match the Colors.ini section header."
+        + ("The name must exactly match the Colors.ini section header." if data["ini_read"] else
+           "It must match the groupName above, where a space is an underscore.")
     )
     _pr(
         "  4. In LEDBlinky's main UI, check Settings → 'Use Color File' is enabled."
@@ -13387,9 +13407,7 @@ def ledblinky_inspect_rom(rom_name):
             out_dir = Path(config.output_dir) / "diagnostics"
             out_dir.mkdir(parents=True, exist_ok=True)
             report_path = out_dir / f"inspect-rom-{rom_name}-{stamp}.txt"
-            # Strip Rich markup for the saved file
-            import re as _re
-            plain = _re.sub(r"\[/?[^\]]+\]", "", "\n".join(lines))
+            plain = "\n".join(Text.from_markup(line).plain for line in lines)
             report_path.write_text(plain, encoding="utf-8")
             console.print(f"\n[dim]Report saved: {report_path}[/dim]")
         except OSError as exc:
@@ -14131,7 +14149,7 @@ def ledblinky_colors_list():
     tbl.add_column("B (0-48)", justify="right")
     tbl.add_column("Hex (#RRGGBB)")
     for e in entries:
-        tbl.add_row(e.name, str(e.r), str(e.g), str(e.b), e.to_hex())
+        tbl.add_row(escape(e.name), str(e.r), str(e.g), str(e.b), e.to_hex())
 
     console.print(tbl)
     console.print(f"\n[dim]{len(entries)} color definitions in {path}[/dim]")
@@ -14193,11 +14211,11 @@ def ledblinky_colors_edit(color_name, new_name, hex_color, rgb_values, apply_cha
         for e in entries:
             if e.name == color_name:
                 console.print(
-                    f"[cyan]{e.name}[/cyan]  "
+                    f"[cyan]{escape(e.name)}[/cyan]  "
                     f"R={e.r}  G={e.g}  B={e.b}  ({e.to_hex()})"
                 )
                 return
-        console.print(f"[red]Color '{color_name}' not found in {lb.COLOR_RGB_NAME}.[/red]")
+        console.print(f"[red]Color '{escape(color_name)}' not found in {lb.COLOR_RGB_NAME}.[/red]")
         raise SystemExit(1)
 
     # ── Mutual exclusion ─────────────────────────────────────────────────────
@@ -14213,7 +14231,7 @@ def ledblinky_colors_edit(color_name, new_name, hex_color, rgb_values, apply_cha
             tmp = lb.ColorEntry.from_hex("_", hex_color)
             new_r, new_g, new_b = tmp.r, tmp.g, tmp.b
         except ValueError as exc:
-            console.print(f"[red]Error:[/red] {exc}")
+            console.print(f"[red]Error:[/red] {escape(str(exc))}")
             raise SystemExit(1) from exc
 
     elif rgb_values:
@@ -14257,7 +14275,7 @@ def ledblinky_colors_edit(color_name, new_name, hex_color, rgb_values, apply_cha
 
     if result.new_name != color_name:
         console.print(
-            f"  Name: [yellow]{color_name}[/yellow] → [green]{result.new_name}[/green]"
+            f"  Name: [yellow]{escape(color_name)}[/yellow] → [green]{escape(result.new_name)}[/green]"
         )
     if new_r is not None:
         preview = lb.ColorEntry("_", new_r, new_g, new_b).to_hex()
@@ -14328,7 +14346,7 @@ def ledblinky_colors_add(name, hex_color, rgb_values, apply_changes, no_backup):
             tmp = lb.ColorEntry.from_hex("_", hex_color)
             r, g, b = tmp.r, tmp.g, tmp.b
         except ValueError as exc:
-            console.print(f"[red]Error:[/red] {exc}")
+            console.print(f"[red]Error:[/red] {escape(str(exc))}")
             raise SystemExit(1) from exc
     else:
         parts = [p.strip() for p in rgb_values.split(",")]
@@ -14347,7 +14365,7 @@ def ledblinky_colors_add(name, hex_color, rgb_values, apply_changes, no_backup):
         result = lb.add_color(config, name, r, g, b,
                               dry_run=not apply_changes, backup=not no_backup)
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1) from exc
 
     verb = "would add" if result.dry_run else "added"
@@ -14399,7 +14417,7 @@ def ledblinky_colors_normalize(apply_changes, no_backup, verbose):
             backup=not no_backup,
         )
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
 
     verb = "would convert" if result.dry_run else "converted"
@@ -14480,7 +14498,7 @@ def ledblinky_colors_brightness(scale_pct, apply_changes, no_backup, verbose):
             backup=not no_backup,
         )
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
 
     verb = "would scale" if result.dry_run else "scaled"
@@ -14511,7 +14529,7 @@ def ledblinky_colors_brightness(scale_pct, apply_changes, no_backup, verbose):
                 new_hex = f"#{round(nr/48*255):02X}{round(ng/48*255):02X}{round(nb/48*255):02X}"
                 changed = "→" if (or_, og, ob) != (nr, ng, nb) else "="
                 console.print(
-                    f"[dim]  {name:<20s}  {or_:2d},{og:2d},{ob:2d} ({old_hex})  "
+                    f"[dim]  {escape(f'{name:<20s}')}  {or_:2d},{og:2d},{ob:2d} ({old_hex})  "
                     f"{changed}  {nr:2d},{ng:2d},{nb:2d} ({new_hex})[/dim]"
                 )
 
@@ -14556,7 +14574,7 @@ def ledblinky_colors_randomize(seed, apply_changes, no_backup, verbose):
             seed=seed,
         )
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
 
     verb = "would update" if result.dry_run else "updated"
@@ -14569,6 +14587,8 @@ def ledblinky_colors_randomize(seed, apply_changes, no_backup, verbose):
     console.print(
         f"  Sections {verb:13s}: [green]{result.sections_updated}[/green]"
     )
+    if result.wheels:
+        console.print(f"  Wheels           : {escape(', '.join(f'{s} ({n})' for s, n in result.wheels.items()))}")
     if result.sections_skipped_old_format:
         console.print(
             f"  [yellow]Sections skipped (old format): "
@@ -14613,7 +14633,8 @@ def ledblinky_colors_randomize(seed, apply_changes, no_backup, verbose):
             )
             for sec_name, btn_color, cs_color in shown:
                 console.print(
-                    f"[dim]  {sec_name:<30s}  buttons={btn_color}  coin/start={cs_color}[/dim]"
+                    f"[dim]  {sec_name:<30s}  buttons={escape(str(btn_color))}  "
+                    f"coin/start={escape(str(cs_color))}[/dim]"
                 )
             if len(result.updated_details) > _VERBOSE_SAMPLE:
                 console.print(
@@ -14669,7 +14690,7 @@ def ledblinky_colors_unify(color, system, games, keep_admin, apply_changes, no_b
             dry_run=not apply_changes, backup=not no_backup,
         )
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
 
     if result.games:
@@ -14677,22 +14698,22 @@ def ledblinky_colors_unify(color, system, games, keep_admin, apply_changes, no_b
     else:
         scope = result.system or "every wheel"
     verb = "would change" if result.dry_run else "changed"
-    console.print(f"\n[blue bold]One color[/blue bold]  [cyan]{result.color}[/cyan] for {scope}"
+    console.print(f"\n[blue bold]One color[/blue bold]  [cyan]{escape(result.color)}[/cyan] for {escape(scope)}"
                   + ("  (Exit / Pause / Select kept)" if result.keep_admin else ""))
     if result.controls_xml_path is not None:
         console.print(f"\n[bold]LEDBlinkyControls.xml[/bold]  {result.controls_xml_path}")
         if result.system and result.emulator is None:
-            console.print(f"  [yellow]No section for {result.system} — nothing to change "
+            console.print(f"  [yellow]No section for {escape(result.system)} — nothing to change "
                           "there.[/yellow]")
         else:
             if result.emulator:
-                console.print(f"  Section        : [cyan]{result.emulator}[/cyan]")
+                console.print(f"  Section        : [cyan]{escape(result.emulator)}[/cyan]")
             if result.xml_groups_added:
                 console.print(f"  New game groups: [green]{result.xml_groups_added}[/green] "
                               "(copied from the wheel's DEFAULT)")
             if result.games_without_group:
                 console.print(f"  [dim]No group of their own (MAME: Colors.ini only): "
-                              f"{', '.join(result.games_without_group)}[/dim]")
+                              f"{escape(', '.join(result.games_without_group))}[/dim]")
             console.print(f"  Buttons {verb:12s}: [green]{result.xml_controls_changed}[/green] "
                           f"in [green]{result.xml_groups_changed}[/green] group(s)")
     if result.colors_ini_path is not None:
@@ -14704,8 +14725,11 @@ def ledblinky_colors_unify(color, system, games, keep_admin, apply_changes, no_b
                           f"{result.ini_sections_old_format} (run 'ledblinky colors "
                           "normalize' first).[/yellow]")
     elif result.system and result.wheel_games is None:
-        console.print(f"\n[dim]Colors.ini: no readable database for {result.system}, "
+        console.print(f"\n[dim]Colors.ini: no readable database for {escape(result.system)}, "
                       "so no ROM sections to change.[/dim]")
+    if result.wheels_changed:
+        console.print(f"\nGames {verb}: [green]{result.games_changed}[/green] on "
+                      f"[green]{result.wheels_changed}[/green] wheel(s)")
     if result.own_color_games and not result.games:
         console.print(f"\nGames with colors of their own: [yellow]{result.own_color_games}[/yellow] "
                       f"({'would be replaced' if result.dry_run else 'replaced'})")
@@ -14714,11 +14738,18 @@ def ledblinky_colors_unify(color, system, games, keep_admin, apply_changes, no_b
     if verbose and result.replaced:
         console.print("\n[dim]Colors replaced:[/dim]")
         for old, n in sorted(result.replaced.items(), key=lambda kv: (-kv[1], kv[0])):
-            console.print(f"[dim]  {old:<20s} {n}[/dim]")
+            console.print(f"[dim]  {escape(f'{old:<20s}')} {n}[/dim]")
 
-    if not result.changes:
+    if not (result.changes or result.already or result.ini_sections_old_format):
+        if result.kept_dark:
+            console.print("\n[dim]Nothing to change: every button there is dark on purpose.[/dim]")
+        else:
+            first = "setup" if result.system and lb.is_mame_named(result.system) else "profiles"
+            console.print(f"\n[yellow]Nothing to change: no lights are set up yet for {escape(scope)}.[/yellow] "
+                          f"Run `spindoctor ledblinky {first}` to set them up.")
+    elif not result.changes:
         console.print("\n[dim]Nothing to change — already all "
-                      f"{result.color}.[/dim]")
+                      f"{escape(result.color)}.[/dim]")
     elif result.dry_run:
         console.print("\n[yellow]Dry-run — pass [bold]--apply[/bold] to commit. "
                       "Restart LEDBlinky to see it.[/yellow]")
@@ -14775,7 +14806,7 @@ def ledblinky_colors_sync_players(apply_changes, no_backup, override, verbose):
             override=override,
         )
     except (ValueError, FileNotFoundError) as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
 
     console.print(
@@ -14923,10 +14954,16 @@ def ledblinky_fill_defaults(
 ):
     """Add default Colors.ini entries for ROMs with no LED mapping.
 
-    When a ROM has no entry in Colors.ini, LedBlinky treats all of its buttons
-    as inactive and turns them off (black).  Use this command to append a
-    uniform default entry for every ROM that is not already covered, so
+    When a MAME ROM has no entry in Colors.ini, LedBlinky treats all of its
+    buttons as inactive and turns them off (black).  Use this command to append
+    a uniform default entry for every ROM that is not already covered, so
     unmapped buttons glow a steady color instead of going dark.
+
+    LEDBlinky reads Colors.ini only for wheels with MAME in the name.  For a
+    console or any other wheel, run `ledblinky profiles` to set up the lights.
+
+    Run `ledblinky setup` first: it gives MAME games their real buttons and
+    colors, but skips games that are in Colors.ini already.
 
     With --players 2 --buttons 8 each generated entry looks like::
 
@@ -14985,7 +15022,7 @@ def ledblinky_fill_defaults(
             backup=not no_backup,
         )
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
 
     verb_add = "would add" if result.dry_run else "added"
@@ -15001,11 +15038,11 @@ def ledblinky_fill_defaults(
         f"players=[cyan]{n_players}[/cyan], " if n_players > 1 else ""
     )
     admin_desc = (
-        f", admin=[cyan]{admin_buttons}×{admin_color}[/cyan]"
+        f", admin=[cyan]{admin_buttons}×{escape(admin_color)}[/cyan]"
         if admin_buttons > 0 else ""
     )
     color_desc = (
-        f"({players_desc}color=[cyan]{default_color}[/cyan], "
+        f"({players_desc}color=[cyan]{escape(default_color)}[/cyan], "
         f"buttons=[cyan]{n_buttons}[/cyan]{admin_desc})"
     )
 
@@ -15015,16 +15052,16 @@ def ledblinky_fill_defaults(
             f"new entr{'y' if result.roms_added == 1 else 'ies'} {color_desc}"
         )
     if result.roms_overridden:
-        no_keys_note = " [no new keys]" if no_add_keys else ""
+        no_keys_note = " (no new keys)" if no_add_keys else ""
         console.print(
             f"  {verb_ovr:12s} : [green]{result.roms_overridden}[/green] "
             f"uniform entr{'y' if result.roms_overridden == 1 else 'ies'} "
-            f"→ [cyan]{default_color}[/cyan]{no_keys_note}"
+            f"→ [cyan]{escape(default_color)}[/cyan]{no_keys_note}"
         )
         if result.colors_lost:
             console.print(
                 f"  colors lost    : [yellow]{sum(result.overridden_colors.values())}[/yellow] "
-                f"of them had another color: {result.colors_lost}"
+                f"of them had another color: {escape(result.colors_lost)}"
             )
     if result.roms_skipped_mixed:
         console.print(
@@ -15032,7 +15069,9 @@ def ledblinky_fill_defaults(
             f"entr{'y' if result.roms_skipped_mixed == 1 else 'ies'} "
             f"(mixed colors — not overridden)"
         )
-    if result.roms_added == 0 and result.roms_overridden == 0:
+    if result.roms_checked == 0:
+        console.print("\n[yellow]Nothing to change: no games were found in the wheel databases.[/yellow]")
+    elif result.roms_added == 0 and result.roms_overridden == 0:
         console.print(
             "\n[dim]Nothing to change — every ROM already has a Colors.ini entry.[/dim]"
         )
@@ -15040,6 +15079,23 @@ def ledblinky_fill_defaults(
             console.print(
                 "[dim]  (some entries have mixed colors and were intentionally skipped)[/dim]"
             )
+    if result.dry_run and result.roms_added_mame:
+        console.print(
+            f"\n[yellow]{result.roms_added_mame} of the new entries are for MAME games.[/yellow] If you haven't run "
+            "`spindoctor ledblinky setup --apply` since you added them, do that first: it gives them their real "
+            "buttons and colors, but skips games that are in Colors.ini already."
+        )
+    if system and not lb.is_mame_named(system):
+        console.print(
+            "\n[yellow]LEDBlinky reads Colors.ini only for wheels with MAME in the name[/yellow], so its entries "
+            f"alone light nothing on {escape(system)}. Run `spindoctor ledblinky profiles` to set up its lights."
+        )
+    elif result.roms_not_mame:
+        console.print(
+            f"\n[yellow]{result.roms_not_mame} of the entries are for games on wheels without MAME in the "
+            "name.[/yellow] LEDBlinky doesn't read Colors.ini for those wheels, so they light nothing by "
+            "themselves. Run `spindoctor ledblinky profiles` to set up their lights."
+        )
 
     if result.dry_run and (result.roms_added or result.roms_overridden):
         console.print(
@@ -15160,11 +15216,11 @@ def ledblinky_admin_buttons_set(
             backup=not no_backup,
         )
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
 
     colors_display = ", ".join(
-        f"[cyan]{c}[/cyan]" for c in result.button_colors
+        f"[cyan]{escape(c)}[/cyan]" for c in result.button_colors
     )
     verb = "would update" if result.dry_run else "updated"
     console.print(
@@ -15232,9 +15288,9 @@ def ledblinky_admin_leds_group(ctx):
 def _print_admin_led_result(result, scope_label):
     """Shared summary printer for the mutating admin-leds subcommands."""
     console.print(f"\n[blue bold]LEDBlinkyControls.xml[/blue bold]  {result.controls_xml_path}")
-    console.print(f"  Scope: [cyan]{scope_label}[/cyan]")
+    console.print(f"  Scope: [cyan]{escape(scope_label)}[/cyan]")
     for friendly, summary in result.requested.items():
-        console.print(f"  [cyan]{friendly}[/cyan] → {summary}")
+        console.print(f"  [cyan]{friendly}[/cyan] → {escape(summary)}")
     verb = "would change" if result.dry_run else "changed"
     kc = getattr(result, "keycode_changes", 0)
     parts = [f"[green]{result.active_changes}[/green] alwaysActive",
@@ -15261,7 +15317,7 @@ def _print_admin_led_states(states, indent="  "):
     """Render one list of AdminLedControlState lines."""
     for st in states:
         if st.always_active_count:
-            colors = ", ".join(f"{c}×{n}" for c, n in st.colors.items())
+            colors = escape(", ".join(f"{c}×{n}" for c, n in st.colors.items()))
             console.print(
                 f"{indent}[cyan]{st.friendly:<7}[/cyan] ({st.control}): "
                 f"[green]lit[/green] in {st.always_active_count} groups — {colors}"
@@ -15293,7 +15349,7 @@ def ledblinky_admin_leds_show(emulator, by_console):
         else:
             states = lb.read_admin_led_state(_cfg(), emulator=emulator)
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
 
     console.print(f"[blue bold]In-game admin LED controls[/blue bold]  {path}")
@@ -15445,18 +15501,23 @@ def ledblinky_admin_leds_set(exit_, pause_, select_, search_off, lmouse_off,
 @click.option("--emulator", default=None,
               help="Limit to one emulator's games (default: every game).")
 @click.option("--games", default=None, metavar="ROM1,ROM2,...",
-              help="Force true per-game variety for these ROMs: each gets its "
-                   "own control group (cloned from the emulator's DEFAULT) so it "
-                   "draws its own random colors. A name that isn't on the wheel is "
-                   "refused. Requires --emulator.")
+              help="Only these ROMs, and force true per-game variety for them: "
+                   "each gets its own control group (cloned from the emulator's "
+                   "DEFAULT) so it draws its own random colors. Every other game "
+                   "stays as it is. A name that isn't on the wheel is refused. "
+                   "Requires --emulator.")
+@click.option("--game", "one_game", multiple=True, metavar="GAME",
+              help="Same as --games for one game whose name may have a comma. "
+                   "Repeat for more games.")
 @_apply_backup_options("Commit writes (default: dry-run).", "Skip the automatic .bak backup.")
-def ledblinky_admin_leds_randomize(buttons, seed, emulator, games, apply_changes, no_backup):
+def ledblinky_admin_leds_randomize(buttons, seed, emulator, games, one_game, apply_changes, no_backup):
     """Assign a random admin color per control group (per-game variety).
 
     Each control group gets its own random colors from Color-RGB.ini. Games
     that share their emulator's DEFAULT group all get that group's colors, so
     per-game variety only shows for games with their own control group — pass
-    ``--games`` (with ``--emulator``) to force specific ROMs to get their own.
+    ``--games`` (with ``--emulator``) to force specific ROMs to get their own,
+    and to change only those.
     Only colors change: a button turned off with ``admin-leds set`` stays dark.
     Re-run ``admin-leds set`` any time to go back to uniform colors.
 
@@ -15467,7 +15528,7 @@ def ledblinky_admin_leds_randomize(buttons, seed, emulator, games, apply_changes
     """
     from . import ledblinky as lb
     button_list = [b.strip() for b in buttons.split(",") if b.strip()] if buttons else None
-    game_list = [g.strip() for g in games.split(",") if g.strip()] if games else None
+    game_list = [g.strip() for g in [*(games or "").split(","), *one_game] if g.strip()]
     if not apply_changes:
         console.print("[yellow bold][DRY RUN][/yellow bold] No files will be written.")
     try:
@@ -15480,7 +15541,10 @@ def ledblinky_admin_leds_randomize(buttons, seed, emulator, games, apply_changes
         raise SystemExit(1)
     if result.groups_added:
         console.print(f"  [green]{result.groups_added}[/green] new per-game group(s) created")
-    _print_admin_led_result(result, emulator or "all emulators")
+    scope = emulator or "all emulators"
+    if game_list:
+        scope = f"{', '.join(game_list)} on {emulator}"
+    _print_admin_led_result(result, scope)
 
 
 @ledblinky_admin_leds_group.command("add")
@@ -15512,7 +15576,7 @@ def ledblinky_admin_leds_add(emulator, exit_, pause_, select_, apply_changes, no
             dry_run=not apply_changes, backup=not no_backup,
         )
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
     _print_admin_led_result(result, emulator or "all emulators")
 
@@ -15539,7 +15603,7 @@ def ledblinky_admin_leds_remove(emulator, apply_changes, no_backup):
             dry_run=not apply_changes, backup=not no_backup,
         )
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
     _print_admin_led_result(result, emulator or "all emulators")
 
@@ -15635,7 +15699,7 @@ def ledblinky_lwax_fade(hex_colors, labels, steps_per_leg, duration_ms, name, ou
 
     out_path = _lwax_output_path(config, output_path, name)
 
-    target_labels = label_list if label_list is not None else animation.labels
+    target_labels = animation.as_wired(label_list) if label_list is not None else animation.labels
     console.print(f"Input map    : [cyan]{input_map_path}[/cyan]")
     console.print(f"Controllers  : {len(controllers)} ({', '.join(c.name + ' Id=' + c.id for c in controllers)})")
     console.print(f"Controls     : [cyan]{len(target_labels)}[/cyan] ({', '.join(sorted(target_labels))})")
@@ -20354,21 +20418,30 @@ def lightgun_detect(apply_changes, verbose):
                  str(install.sinden_software_dir) if install.has_sinden
                  else "[red]not found[/red]")
     grid.add_row("[cyan]DemulShooter:[/cyan]",
-                 (str(install.demulshooter_exe)
-                  + (" [dim](demulshooter_path)[/dim]" if install.demulshooter_from_config else ""))
+                 (escape(str(install.demulshooter_exe))
+                  + (" [dim](demulshooter_path)[/dim]" if install.demulshooter_from_config else
+                     " [dim](from RocketLauncher's settings)[/dim]"
+                     if install.demulshooter_from_rocketlauncher else ""))
                  if install.has_demulshooter
                  else "[red]not found[/red]")
     grid.add_row("[cyan]Arcade Guns Utility:[/cyan]",
                  str(install.arcade_guns_dir) if install.arcade_guns_dir
                  else "[dim]not found[/dim]")
     console.print(grid)
-    if len(install.demulshooter_candidates) > 1 and not install.demulshooter_from_config:
-        console.print(f"\n[yellow]{len(install.demulshooter_candidates)} DemulShooter "
-                      "executables found[/yellow] — the first is used. Pick the one "
+    if not (install.has_sinden and install.has_demulshooter):
+        console.print("\n[dim]Searched: the HyperSpin, RocketLauncher, and emulators folders, Program Files, "
+                      "and your local programs, a few folders deep.[/dim]")
+    if not install.has_demulshooter:
+        console.print("If DemulShooter is in another folder, run [cyan]spindoctor config set "
+                      "demulshooter_path <path to DemulShooter.exe>[/cyan].")
+    if (len(install.demulshooter_candidates) > 1
+            and not (install.demulshooter_from_config or install.demulshooter_from_rocketlauncher)):
+        console.print(f"\n[yellow]DemulShooter is in {len(install.demulshooter_candidates)} "
+                      "folders[/yellow] — the first is used. Pick the one "
                       "your cabinet runs with [cyan]spindoctor config set "
                       "demulshooter_path <path>[/cyan]:")
         for exe in install.demulshooter_candidates:
-            console.print(f"  · {exe}")
+            console.print(f"  · {escape(str(exe))}")
 
     unreadable: dict[str, OSError] = {}
     wiring = lg.detect_lightgun_wiring(config, unreadable)
@@ -20423,9 +20496,10 @@ def lightgun_audit():
 
     install = lg.detect_lightgun_install(config)
     if not install.has_demulshooter:
-        console.print("[red]DemulShooter not found on this PC.[/red] "
+        console.print("[red]DemulShooter wasn't found.[/red] "
                       "Audit will still report INI status, but configure "
-                      "will fail until DemulShooter is installed.")
+                      "will fail until it is installed, or [cyan]spindoctor config set "
+                      "demulshooter_path <path to DemulShooter.exe>[/cyan] says where it is.")
 
     tbl = Table(box=box.ROUNDED)
     tbl.add_column("System", style="cyan")
@@ -20438,8 +20512,11 @@ def lightgun_audit():
                       if config.rocketlauncher_dir else None)
     unreadable: dict[str, OSError] = {}
     for s in systems:
+        switch = None
         try:
             status = lg.audit_system_wiring(s, config, user_functions=user_functions)
+            if status and not (status.is_wired or status.wired_via_user_functions):
+                switch = lg.demulshooter_switch(Path(config.rocketlauncher_dir), s)
         except OSError as e:
             unreadable[s] = e
             tbl.add_row(s, "[red]can't read[/red]", "—", "—", "—", "—")
@@ -20447,12 +20524,15 @@ def lightgun_audit():
         if not status:
             tbl.add_row(s, "[red]missing[/red]", "—", "—", "—", "—")
             continue
-        # No hooks are needed when User Functions cover every launch choice.
-        uf_only = status.user_functions_system_wide and not status.is_wired
+        # No hooks are needed when User Functions cover every launch choice, when
+        # RocketLauncher starts DemulShooter itself, or when nothing needs it.
+        no_hooks = ("none" if status.user_functions_system_wide else
+                    "RocketLauncher's own switch" + ("" if switch[0] else ", some games") if switch else
+                    "not needed" if lg.no_demulshooter_reason(s) else "")
         pre = ("[green]wired[/green]" if status.pre_launch
-               else "[dim]none[/dim]" if uf_only else "[red]none[/red]")
+               else f"[dim]{no_hooks}[/dim]" if no_hooks else "[red]none[/red]")
         post = ("[green]wired[/green]" if status.post_launch
-                else "[dim]none[/dim]" if uf_only else "[yellow]none[/yellow]")
+                else f"[dim]{no_hooks}[/dim]" if no_hooks and not status.is_wired else "[yellow]none[/yellow]")
         uf_label = ("[green]wired[/green]" if status.user_functions_system_wide
                     else "[yellow]partial[/yellow]")
         uf = (f"{uf_label} ({escape(status.user_functions_where())})"
@@ -20470,8 +20550,8 @@ def lightgun_audit():
 @click.option("--target", default=None,
               help="DemulShooter -target value. Auto-detected for known systems.")
 @click.option("--extra-args", default=None,
-              help="Extra args appended to DemulShooter command "
-                   "(default: from config or '-noresize').")
+              help="Arguments to add to the default ones "
+                   "(demulshooter_extra_args in the settings, or '-noresize').")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Write the INI changes. Without this flag, dry-run only.")
 @click.option("--verbose", is_flag=True, help="Print the INI path and Pre/Post launch commands written.")
@@ -20485,9 +20565,8 @@ def lightgun_configure(system, target, extra_args, apply_changes, verbose):
     # detect_lightgun_install applies the demulshooter_path override.
     install = lg.detect_lightgun_install(config)
 
-    args = (extra_args
-            or config.demulshooter_extra_args
-            or lg.DEFAULT_DEMULSHOOTER_ARGS)
+    args = lg.with_extra_args(
+        config.demulshooter_extra_args or lg.DEFAULT_DEMULSHOOTER_ARGS, extra_args)
     try:
         plan = lg.plan_wire_system(
             system, config, install,
@@ -20500,7 +20579,7 @@ def lightgun_configure(system, target, extra_args, apply_changes, verbose):
                       "start DemulShooter for this system anyway.")
         return
     except ValueError as e:
-        err_console.print(f"[red]{e}[/red]")
+        err_console.print(f"[red]{escape(str(e))}[/red]")
         sys.exit(1)
 
     console.print(Panel(f" Lightgun configure: {system} ", style="bold blue"))

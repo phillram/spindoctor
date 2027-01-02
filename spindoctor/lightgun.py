@@ -83,9 +83,15 @@ NO_DEMULSHOOTER_TARGET: dict[str, str] = {
                 "mouse bindings."),
 }
 
-# Targets only DemulShooterX64.exe accepts (64-bit emulators and games):
-# DemulShooter.exe rejects them.
-DEMULSHOOTER_X64_TARGETS = frozenset({"alls", "es3", "flycast", "rpcs3", "seganu"})
+# The targets each program accepts; it exits at start on any other.
+DEMULSHOOTER_X86_TARGETS = frozenset({
+    "arcadepc", "chihiro", "coastal", "demul057", "demul058", "demul07a",
+    "dolphin5", "es4", "gamewax", "globalvr", "konami", "lindbergh", "model2",
+    "ppmarket", "rawthrill", "ringedge2", "ringwide", "ttx", "windows",
+})
+DEMULSHOOTER_X64_TARGETS = frozenset({
+    "alls", "arcadepc", "es3", "flycast", "rpcs3", "rawthrill", "seganu", "windows",
+})
 
 # Default targets older releases wrote that DemulShooter rejects, with the
 # target to use instead (None: the emulator reads light guns itself).
@@ -133,16 +139,35 @@ def demulshooter_default_targets() -> list[str]:
     return list(dict.fromkeys(t for _hint, t in DEMULSHOOTER_TARGET_MAP if t))
 
 
+def similar_target(target: str) -> Optional[str]:
+    """The target DemulShooter knows that a mistyped *target* looks like."""
+    import difflib
+
+    close = difflib.get_close_matches(
+        target.lower(), sorted(DEMULSHOOTER_X86_TARGETS | DEMULSHOOTER_X64_TARGETS), n=1)
+    return close[0] if close else None
+
+
+def with_extra_args(default: str, extra: Optional[str]) -> str:
+    """The *default* arguments, then *extra*; one that is in both comes once."""
+    extra = (extra or "").strip()
+    given = extra.lower().split()
+    return " ".join([*(arg for arg in default.split() if arg.lower() not in given), extra]).strip()
+
+
 def _exe_for_target(exe: Path, target: str) -> Path:
-    """*exe*, or DemulShooterX64.exe beside it for a target only that accepts."""
-    if (target.lower() not in DEMULSHOOTER_X64_TARGETS
-            or exe.name.lower() == "demulshooterx64.exe"):
+    """*exe*, or the other DemulShooter program beside it for a target only
+    that one accepts."""
+    accepts, other, name = DEMULSHOOTER_X86_TARGETS, DEMULSHOOTER_X64_TARGETS, "DemulShooterX64.exe"
+    if exe.name.lower() == "demulshooterx64.exe":
+        accepts, other, name = other, accepts, "DemulShooter.exe"
+    if target.lower() in accepts or target.lower() not in other:
         return exe
-    x64 = exe.with_name("DemulShooterX64.exe")
-    if x64.is_file():
-        return x64
+    beside = exe.with_name(name)
+    if beside.is_file():
+        return beside
     raise ValueError(
-        f"DemulShooter's '{target}' target runs only in DemulShooterX64.exe, "
+        f"DemulShooter's '{target}' target runs only in {name}, "
         f"and there is none beside {exe}. Use a DemulShooter release that "
         "has both programs in that folder."
     )
@@ -156,10 +181,12 @@ class LightgunInstall:
     sinden_software_dir: Optional[Path] = None
     demulshooter_exe: Optional[Path] = None
     arcade_guns_dir: Optional[Path] = None
-    # Every DemulShooter executable found, in scan order.  More than one
-    # means demulshooter_exe is a guess unless demulshooter_path is set.
+    # One DemulShooter executable for each folder that has any, in scan order.
+    # More than one means demulshooter_exe is a guess unless demulshooter_path
+    # or RocketLauncher's own settings name it.
     demulshooter_candidates: list[Path] = field(default_factory=list)
     demulshooter_from_config: bool = False
+    demulshooter_from_rocketlauncher: bool = False
 
     @property
     def has_sinden(self) -> bool:
@@ -181,8 +208,9 @@ def detect_lightgun_install(config: Config,
     The Sinden software is recognized by its files (``Lightgun.exe`` next
     to ``Lightgun.exe.config``), not by a folder name: a wheel called
     ``Gun Games (Sinden)`` has "sinden" in its database and media paths.
-    A configured ``demulshooter_path`` that exists wins over the scan, so
-    ``detect``, ``audit`` and ``configure`` all report the same exe.
+    A configured ``demulshooter_path`` that exists wins, then the path in
+    RocketLauncher's own settings, then the scan, so ``detect``, ``audit`` and
+    ``configure`` all report the same exe.
     """
     from .tools_audit import default_scan_roots
 
@@ -193,8 +221,8 @@ def detect_lightgun_install(config: Config,
 
     arcadeguns_hints = ("arcade guns", "arcadeguns")
     sinden_files = {"lightgun.exe", "lightgun.exe.config"}
-    demul_exes = {"demulshooter.exe", "demulshooterx64.exe"}
-    wanted_names = sinden_files | demul_exes
+    demul_exes = ("demulshooter.exe", "demulshooterx64.exe")
+    wanted_names = sinden_files.union(demul_exes)
     seen: set[str] = set()
 
     # default_scan_roots lists hyperspin_dir\Tools *and* hyperspin_dir
@@ -210,9 +238,9 @@ def detect_lightgun_install(config: Config,
         # Bounded walk — Sinden + DemulShooter live ≤4 levels deep.
         for depth, dirpath, filenames in _bounded_walk(root, max_depth=4, include_files=True):
             lower = str(dirpath).lower()
-            if not install.arcade_guns_dir and any(
-                h in lower for h in arcadeguns_hints
-            ):
+            # A program, not just the name: a wheel can be called that too.
+            if (not install.arcade_guns_dir and any(h in lower for h in arcadeguns_hints)
+                    and any(name.lower().endswith(".exe") for name in filenames)):
                 install.arcade_guns_dir = dirpath
             try:
                 # Only stat the handful of names we actually look for: the
@@ -226,20 +254,40 @@ def detect_lightgun_install(config: Config,
             if (not install.sinden_software_dir and "lightgun.exe" in files
                     and "lightgun.exe.config" in files):
                 install.sinden_software_dir = dirpath
-            for name, f in files.items():
-                key = str(f).lower()
-                if name in demul_exes and key not in seen:
-                    seen.add(key)
-                    install.demulshooter_candidates.append(f)
+            # A release has both programs in one folder: that is one install.
+            exe = next((files[name] for name in demul_exes if name in files), None)
+            if exe is not None and str(exe).lower() not in seen:
+                seen.add(str(exe).lower())
+                install.demulshooter_candidates.append(exe)
 
     if install.demulshooter_candidates:
         install.demulshooter_exe = install.demulshooter_candidates[0]
-    if config.demulshooter_path:
-        forced = Path(config.demulshooter_path)
-        if forced.is_file():
-            install.demulshooter_exe = forced
-            install.demulshooter_from_config = True
+    forced = Path(config.demulshooter_path) if config.demulshooter_path else None
+    if forced is not None and forced.is_file():
+        install.demulshooter_exe = forced
+        install.demulshooter_from_config = True
+    elif config.rocketlauncher_dir:
+        own = _rocketlauncher_demulshooter(Path(config.rocketlauncher_dir))
+        if own is not None:
+            install.demulshooter_exe = own
+            install.demulshooter_from_rocketlauncher = True
     return install
+
+
+def _rocketlauncher_demulshooter(rocketlauncher_dir: Path) -> Optional[Path]:
+    """The DemulShooter program RocketLauncher's own settings name, if it exists."""
+    from .rl_rom_paths import _resolve_rom_path
+    from .rocketlauncher import _rl_ini_value
+
+    raw = _rl_ini_value(rocketlauncher_dir / "Settings" / "RocketLauncher.ini",
+                        "DemulShooter", "DemulShooter_Path").strip().strip('"')
+    path = _resolve_rom_path(raw, rocketlauncher_dir) if raw else None
+    if path is None:
+        return None
+    for exe in (path, path / "DemulShooter.exe", path / "DemulShooterX64.exe"):
+        if exe.is_file():
+            return exe
+    return None
 
 
 def _bounded_walk(root: Path, max_depth: int, include_files: bool = False):
@@ -584,6 +632,37 @@ def audit_system_wiring(system_name: str, config: Config,
     return status
 
 
+def demulshooter_switch(rocketlauncher_dir: Path, system_name: str) -> Optional[tuple[bool, str]]:
+    """RocketLauncher's own DemulShooter switch for *system_name*: whether it
+    is on for every game, and the settings files it is on in.  None when off.
+
+    A module that has it (Demul 0.7 and Sega Model 2) starts DemulShooter
+    itself when ``DemulShooterEnabled`` is true in the game's section of its
+    INI, or in ``[Settings]`` for a game that has none.
+    """
+    from .rl_rom_paths import _RomLookup
+
+    key = "demulshooterenabled"
+    found = system_settings_ini(rocketlauncher_dir, system_name)
+    if found is None:
+        return None
+    look = _RomLookup(rocketlauncher_dir)
+    every_game, where = True, []
+    for emulator in _system_emulators(rocketlauncher_dir, system_name, _read_windows_text(found[0])):
+        source = look.source(system_name, emulator) if emulator else None
+        module = look.module_file(source) if source is not None else None
+        value, ini = (look.module_setting(module, system_name, "", ["settings"], key)
+                      if module is not None else ("", None))
+        if value.lower() == "true":
+            where.append(str(ini))
+            continue
+        every_game = False
+        if module is not None:
+            where += [str(ini) for ini in (module.parent / f"{system_name}.ini", module.with_suffix(".ini"))
+                      if any(keys.get(key, "").lower() == "true" for keys in look._rl_ini(ini).values())]
+    return (every_game, ", ".join(dict.fromkeys(where))) if where else None
+
+
 def detect_lightgun_wiring(config: Config, unreadable: Optional[dict[str, OSError]] = None,
                            ) -> dict[str, str]:
     """Every system already wired for light guns → how, sorted by name.
@@ -671,8 +750,9 @@ def plan_wire_system(
         )
     if not install.has_demulshooter:
         raise ValueError(
-            "DemulShooter is not installed. "
-            "Install it under your tools tree before wiring lightgun systems."
+            "DemulShooter wasn't found in the folders SpinDoctor searches. If it "
+            "is installed somewhere else, run: spindoctor config set "
+            "demulshooter_path <path to DemulShooter.exe>."
         )
 
     target = target_override or guess_demulshooter_target(system_name)
@@ -744,6 +824,13 @@ def plan_wire_system(
                 "(directly or through a helper script), this Pre_Launch_App starts "
                 "it a second time: keep only one of the two."
             )
+    switch = demulshooter_switch(Path(config.rocketlauncher_dir), system_name)
+    if switch is not None:
+        plan.warnings.append(
+            f"RocketLauncher already starts DemulShooter itself for {'' if switch[0] else 'some games of '}"
+            f"'{system_name}' (DemulShooterEnabled in {switch[1]}). This Pre_Launch_App "
+            "would start it a second time: keep only one of the two."
+        )
     return plan
 
 

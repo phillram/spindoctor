@@ -794,6 +794,9 @@ class GenerateResult:
     added: list[str] = field(default_factory=list)
     #: Names of the ROMs counted in ``skipped_no_input``.
     no_data: list[str] = field(default_factory=list)
+    #: Existing entries an overwrite gives other values (counted as synthesized too).
+    controls_replaced: int = 0
+    colors_replaced: int = 0
     backups: list[Path] = field(default_factory=list)
 
 
@@ -926,6 +929,13 @@ def generate_for_roms(
     result.colors_from_library = counts["colors_lib"]
     result.added = [rom for rom in rom_list if rom.lower() in added]
 
+    def values(section: str) -> list[str]:
+        return [ln.strip() for ln in section.splitlines()[1:] if ln.strip()]
+
+    result.controls_replaced, result.colors_replaced = (
+        sum(values(new) != values(live.entries()[low]) for low, new in swaps[kind].items())
+        for kind, live, _stored, _synth in files)
+
     result.controls_path = ledblinky_file(base, CONTROLS_INI_NAME)
     result.colors_path = ledblinky_file(base, COLORS_INI_NAME)
     if dry_run:
@@ -993,9 +1003,11 @@ def inspect_rom(config: Config, rom_name: str) -> dict:
     ``controls_entry``  — list of ``"key=value"`` strings from controls.ini, or ``[]``
     ``xml_path``        — Path to LEDBlinkyControls.xml
     ``xml_emulators``   — list of emulator names found in the XML
-    ``xml_rom_entries`` — list of ``{"emulator": ..., "attrs": {...}}`` for any
-                          ``<game>``/``<rom>`` XML elements whose ``name`` attribute
-                          matches *rom_name* (case-insensitive)
+    ``xml_rom_entries`` — list of ``{"emulator": ..., "attrs": {...}}`` for each
+                          ``<controlGroup>`` of the game (and any other element with
+                          its name), with ``"colors"``: control name -> color
+    ``ini_read``        — whether LEDBlinky reads the two INI files for the game:
+                          not when all its groups are on wheels without MAME in the name
     ``log_path``        — path to LEDBlinky's log (``LEDBlinky.log`` on current
                           installs), or a guessed path if none is present
     ``listxml``         — ``{"players": N, "buttons": N, "controls": [...]}`` or ``None``
@@ -1010,6 +1022,7 @@ def inspect_rom(config: Config, rom_name: str) -> dict:
         "xml_path": None,
         "xml_emulators": [],
         "xml_rom_entries": [],
+        "ini_read": True,
         "log_path": None,
         "listxml": None,
         "warnings": [],
@@ -1080,30 +1093,25 @@ def inspect_rom(config: Config, rom_name: str) -> dict:
             tree = _ET.parse(xml_path)
             root = tree.getroot()
             # Collect emulator names
-            emulators = []
-            for el in root.iter():
-                if el.tag.lower() in ("emulator", "game") and el.get("name"):
-                    # "emulator" tag = top-level emulator entries
-                    if el.tag.lower() == "emulator":
-                        emulators.append(el.get("name"))
-            result["xml_emulators"] = emulators
-            # Search for rom_name as game/rom entry under any emulator
-            lower = rom_name.lower()
+            emulators = [(el.get("emuname") or el.get("name"), el) for el in root.iter("emulator")
+                         if el.get("emuname") or el.get("name")]
+            result["xml_emulators"] = [name for name, _el in emulators]
+            # The game's control group in any emulator section
+            wanted = (game_group_name(rom_name).lower(), rom_name.lower())
             xml_entries = []
-            for el in root.iter():
-                n = el.get("name") or el.get("romName") or ""
-                if n.lower() == lower and el.tag.lower() not in ("emulator",):
-                    # find parent emulator name
-                    parent_name = ""
-                    for anc in root.iter():
-                        if el in list(anc):
-                            parent_name = anc.get("name") or anc.tag
-                    xml_entries.append({
-                        "tag": el.tag,
-                        "emulator": parent_name,
-                        "attrs": dict(el.attrib),
-                    })
+            for name, emu in emulators:
+                for el in emu.iter():
+                    n = el.get("groupName") or el.get("name") or el.get("romName") or ""
+                    if el is not emu and n.lower() in wanted:
+                        xml_entries.append({
+                            "tag": el.tag,
+                            "emulator": name,
+                            "attrs": dict(el.attrib),
+                            "colors": {c.get("name", ""): c.get("color", "") for c in el.iter("control")
+                                       if c.get("color")},
+                        })
             result["xml_rom_entries"] = xml_entries
+            result["ini_read"] = not xml_entries or any(is_mame_named(e["emulator"]) for e in xml_entries)
             if not xml_entries:
                 result["warnings"].append(
                     f"LEDBlinkyControls.xml: no entry for [{rom_name}] found. "
@@ -1135,7 +1143,7 @@ def inspect_rom(config: Config, rom_name: str) -> dict:
 
     # MAME listxml
     listxml = load_listxml_all(config, warnings=result["warnings"])
-    info = listxml.get(rom_name)
+    info = listxml.get(rom_name) or listxml.get(rom_name.lower())
     if info:
         result["listxml"] = {
             "description": info.description,
@@ -1150,6 +1158,11 @@ def inspect_rom(config: Config, rom_name: str) -> dict:
             f"either MAME is not configured, or this ROM is not in MAME's database."
         )
 
+    if not result["ini_read"]:
+        # What the two files and MAME lack says nothing about this game.
+        result["warnings"] = [w for w in result["warnings"]
+                              if not w.startswith(("Colors.ini: no section", "controls.ini: no section",
+                                                   "MAME listxml: no entry"))]
     return result
 
 
@@ -1957,15 +1970,16 @@ def _replace_color_in_controls_xml(
     """
     if not path.exists():
         return "", 0
-    text = _read_editable_text(path)
-    # Callable replacement so a backslash/escape sequence in new_name is
-    # written literally rather than interpreted as a regex backreference.
-    new_text, count = re.subn(
-        rf'color="{re.escape(old_name)}"',
-        lambda m: f'color="{new_name}"',
-        text,
-    )
-    return new_text, count
+    count = 0
+
+    def _one(m):
+        nonlocal count
+        if _xml_unescape(m.group(1)) != old_name:
+            return m.group(0)
+        count += 1
+        return f'color="{_xml_attr(new_name)}"'
+
+    return re.sub(r'\bcolor="([^"]*)"', _one, _read_editable_text(path)), count
 
 
 @dataclass
@@ -2453,6 +2467,11 @@ class FillDefaultsResult:
     overridden_rom_names: "list[str]" = field(default_factory=list)
     #: Of those, the games that have another color now: {that color: how many}.
     overridden_colors: "dict[str, int]" = field(default_factory=dict)
+    #: New entries for games on a wheel LEDBlinky reads Colors.ini for
+    #: (:func:`is_mame_named`); the others light nothing by themselves.
+    roms_added_mame: int = 0
+    #: Changed entries, new or not, for games on no such wheel.
+    roms_not_mame: int = 0
 
     @property
     def colors_lost(self) -> str:
@@ -2710,10 +2729,11 @@ def fill_default_colors(
     """Add default ``Colors.ini`` entries for ROMs that have no LED mapping yet.
 
     SpinDoctor's ``ledblinky generate`` populates ``Colors.ini`` from MAME
-    data.  ROMs from other systems (consoles, non-MAME arcade boards) have no
-    entry, so LedBlinky treats all their buttons as inactive and turns them
-    off.  This function closes that gap by appending a uniform default entry
-    for every ROM in the HyperSpin databases that is not already covered.
+    data.  This function appends a uniform default entry for every ROM in the
+    HyperSpin databases that is not already covered.  LEDBlinky reads
+    ``Colors.ini`` only for wheels with MAME in the name: for any other wheel
+    the entries are there for ``ledblinky profiles``, which sets its lights up
+    in ``LEDBlinkyControls.xml``.
 
     With ``n_players=2`` and ``n_buttons=8`` each generated entry looks like::
 
@@ -2799,9 +2819,11 @@ def fill_default_colors(
     Raises
     ------
     ValueError
-        If ``ledblinky_dir`` or ``databases_dir`` is not configured, or
-        ``Colors.ini`` is absent.
+        If ``ledblinky_dir`` or ``databases_dir`` is not configured,
+        ``Colors.ini`` is absent, or *system* has no database.
     """
+    from difflib import get_close_matches
+
     from .config import get_systems
     from .database import find_database, read_games
 
@@ -2862,8 +2884,14 @@ def fill_default_colors(
     # only appear in Favorites / Recently Played / Most Played are covered too.
     if system:
         systems_to_scan = [system]
+        if find_database(system, Path(config.databases_dir)) is None:
+            wheels = {s.lower(): s for s in get_systems(config)}
+            near = get_close_matches(system.lower(), list(wheels), n=1)
+            raise ValueError(f"No wheel named {system!r} has a database in {config.databases_dir}"
+                             + (f" (did you mean {wheels[near[0]]}?)." if near else "."))
     else:
         systems_to_scan = list(get_systems(config))
+    on_mame_wheel: "set[str]" = set()
 
     new_entries: list[str] = []
     new_entry_names: list[str] = []
@@ -2879,6 +2907,8 @@ def fill_default_colors(
             games = read_games(sys_name, Path(config.databases_dir)).games
         except Exception:
             continue
+        if is_mame_named(sys_name):
+            on_mame_wheel.update(games)
         for rom_name in games:
             roms_checked += 1
             if rom_name in existing_sections:
@@ -2921,6 +2951,8 @@ def fill_default_colors(
     result.roms_added = len(new_entries)
     result.roms_overridden = len(roms_to_override)
     result.added_rom_names = new_entry_names
+    result.roms_added_mame = sum(rom in on_mame_wheel for rom in new_entry_names)
+    result.roms_not_mame = sum(rom not in on_mame_wheel for rom in [*new_entry_names, *roms_to_override])
     result.overridden_rom_names = sorted(roms_to_override)
 
     needs_write = bool(new_entries) or bool(roms_to_override)
@@ -3264,7 +3296,8 @@ def _summarize_admin_led_text(text: str) -> "list[AdminLedControlState]":
                 st.inactive_count += 1
             cm = re.search(r'\bcolor="([^"]*)"', attrs)
             if cm and cm.group(1):
-                st.colors[cm.group(1)] = st.colors.get(cm.group(1), 0) + 1
+                color = _xml_unescape(cm.group(1))
+                st.colors[color] = st.colors.get(color, 0) + 1
         states.append(st)
     return states
 
@@ -3296,7 +3329,7 @@ def read_admin_led_state_by_emulator(
     text = _read_editable_text(xml_path)
     out: "list[tuple[str, list[AdminLedControlState]]]" = []
     for m in re.finditer(r'<emulator emuname="([^"]+)"[^>]*>(.*?)</emulator>', text, re.S):
-        out.append((m.group(1), _summarize_admin_led_text(m.group(2))))
+        out.append((_xml_unescape(m.group(1)), _summarize_admin_led_text(m.group(2))))
     return out
 
 
@@ -3329,13 +3362,13 @@ def _emulator_in_text(text: str, system: str) -> "Optional[str]":
 
     LEDBlinky takes the wheel's name with spaces as underscores, cut at its
     last dot (``Tiger Game.com`` -> ``Tiger_Game``), and compares it without
-    case; the uncut name is tried after that.  Returned as written in the
-    file, so it can be passed on as ``emulator``."""
+    case; the uncut name is tried after that.  Returned in the file's
+    spelling, as plain text, so it can be passed on as ``emulator``."""
     wanted = [wheel_section_name(system).lower(), system.strip().replace(" ", "_").lower()]
-    names = re.findall(r'<emulator emuname="([^"]+)"', text)
+    names = [_xml_unescape(n) for n in re.findall(r'<emulator emuname="([^"]+)"', text)]
     for w in wanted:
         for n in names:
-            if _xml_unescape(n).lower() == w:
+            if n.lower() == w:
                 return n
     return None
 
@@ -3355,7 +3388,7 @@ def list_admin_led_emulators(config: Config) -> "list[str]":
     """Return every ``emuname`` declared in LEDBlinkyControls.xml, sorted."""
     xml_path = _require_controls_xml(config)
     text = _read_editable_text(xml_path)
-    return sorted(set(re.findall(r'<emulator emuname="([^"]+)"', text)))
+    return sorted({_xml_unescape(n) for n in re.findall(r'<emulator emuname="([^"]+)"', text)})
 
 
 def _palette_names(config: Config) -> "list[str]":
@@ -3386,10 +3419,9 @@ def _scoped_region(text: str, emulator: "Optional[str]") -> "tuple[str, str, str
     None. controlGroup edits are confined to *region*."""
     if not emulator:
         return "", text, ""
-    m = re.search(
-        rf'(<emulator emuname="{re.escape(emulator)}"[^>]*>)(.*?)(</emulator>)',
-        text, re.S,
-    )
+    plain = _xml_unescape(emulator)
+    m = next((m for m in re.finditer(r'<emulator emuname="([^"]*)"[^>]*>(.*?)</emulator>', text, re.S)
+              if _xml_unescape(m.group(1)) == plain), None)
     if not m:
         raise ValueError(
             f"Emulator {emulator!r} not found in LEDBlinkyControls.xml."
@@ -3493,8 +3525,8 @@ def _recolor_admin_in_block(
         # color (only when lighting)
         if not turn_off:
             cm = re.search(r'\bcolor="([^"]*)"', ctrl)
-            if cm and cm.group(1) != str(value):
-                ctrl = ctrl[:cm.start(1)] + str(value) + ctrl[cm.end(1):]
+            if cm and _xml_unescape(cm.group(1)) != str(value):
+                ctrl = ctrl[:cm.start(1)] + _xml_attr(str(value)) + ctrl[cm.end(1):]
                 counts["cc"] += 1
         return ctrl
 
@@ -3516,10 +3548,10 @@ def _set_admin_color_in_block(block: str, friendly: str, color: str) -> "tuple[s
         nonlocal changed
         ctrl = m.group(0)
         cm = re.search(r'\bcolor="([^"]*)"', ctrl)
-        if cm is None or cm.group(1) == color:
+        if cm is None or _xml_unescape(cm.group(1)) == color:
             return ctrl
         changed += 1
-        return ctrl[:cm.start(1)] + color + ctrl[cm.end(1):]
+        return ctrl[:cm.start(1)] + _xml_attr(color) + ctrl[cm.end(1):]
 
     # Only the first matching per-group control element, as above.
     block = re.sub(rf'<control\s+name="{re.escape(control)}"[^>]*/>', _rewrite, block, count=1)
@@ -3602,6 +3634,11 @@ def set_admin_led_controls(
     both = set(off_buttons) & set(on_buttons)
     if both:
         raise ValueError(f"Can't turn {', '.join(sorted(both))} both on and off.")
+    if on_buttons and str(updates.get("pause", "")).lower() == "off":
+        raise ValueError(
+            f"Can't turn pause off and {', '.join(on_buttons)} on: that button lights through Pause's control, "
+            "so it needs Pause lit. Nothing was changed."
+        )
     _validate_admin_colors(
         config, [v for v in updates.values() if isinstance(v, str) and v.lower() != "off"]
     )
@@ -3872,7 +3909,7 @@ def _refuse_games_not_on_wheel(config: Config, text: str, emulator: str, games: 
 
     _pre, region, _post = _scoped_region(text, emulator)
     known = {_xml_unescape(n).lower() for n in re.findall(r'<controlGroup\b[^>]*?\bgroupName="([^"]*)"', region)}
-    section = f'<emulator emuname="{emulator}"'
+    section = f'<emulator emuname="{_xml_attr(_xml_unescape(emulator))}"'
     wheels = [_wheel_game_names(config, s) for s in get_systems(config) if _emulator_in_text(section, s)]
     if not wheels or None in wheels:
         return
@@ -3883,16 +3920,6 @@ def _refuse_games_not_on_wheel(config: Config, text: str, emulator: str, games: 
             f"{' and '.join(missing)} isn't on the {_xml_unescape(emulator)} wheel, so nothing was changed. "
             "Use the game's name as the wheel's database lists it."
         )
-
-
-def _clone_default_for_games(region: str, games: "list[str]") -> "tuple[str, list[str]]":
-    """Within one emulator's body *region*, give each ROM in *games* its own
-    control group by cloning the emulator's ``DEFAULT`` group (renamed), unless a
-    group with that name already exists. Returns ``(new_region, cloned_games)``.
-    See :func:`_ensure_game_groups`.
-    """
-    region, _names, cloned = _ensure_game_groups(region, games)
-    return region, cloned
 
 
 def randomize_admin_led_controls(
@@ -3912,9 +3939,10 @@ def randomize_admin_led_controls(
     share their emulator's DEFAULT group, so they all get that group's colors —
     per-*game* variety only appears for games that have their own group.
 
-    Pass ``games`` (with ``emulator``) to force true per-game variety: each named
+    Pass ``games`` (with ``emulator``) to recolor only those games: each named
     ROM first gets its own control group cloned from the emulator's DEFAULT (if
-    it doesn't have one already), so it then draws its own random colors.
+    it doesn't have one already), so it then draws its own random colors, and
+    every other group stays as it is.
 
     ``buttons`` defaults to all of ``exit``/``pause``/``select``. Active state
     (alwaysActive) and keys are left unchanged; only ``color=`` is randomized,
@@ -3935,7 +3963,8 @@ def randomize_admin_led_controls(
         )
     if games and not emulator:
         raise ValueError("--games requires --emulator (DEFAULT groups are per-emulator).")
-    palette = [c for c in _palette_names(config) if c.lower() not in ("black", "whie")]
+    is_dark = _dark_color_test(config)
+    palette = [c for c in _palette_names(config) if not is_dark(c)]
     if not palette:
         raise ValueError(
             "No usable colors found in Color-RGB.ini to randomize from."
@@ -3946,12 +3975,14 @@ def randomize_admin_led_controls(
 
     # Optionally clone DEFAULT into a dedicated group per named game first, so
     # each ends up with its own (independently-randomized) control group.
+    only_groups = None
     if games:
         _refuse_games_not_on_wheel(config, text, emulator, games)
         pre, region, post = _scoped_region(text, emulator)
-        region, cloned = _clone_default_for_games(region, games)
+        region, names, cloned = _ensure_game_groups(region, games)
         result.groups_added = len(cloned)
         text = pre + region + post
+        only_groups = {_xml_unescape(n).lower() for n in names.values()}
 
     def _fn(block):
         # Deterministic per-group: draw a fresh color per requested button that
@@ -3964,7 +3995,7 @@ def randomize_admin_led_controls(
             result.color_changes += cc
         return block
 
-    text, result.groups_changed = _transform_control_groups(text, emulator, _fn)
+    text, result.groups_changed = _transform_control_groups(text, emulator, _fn, groups=only_groups)
     _write_xml(result, xml_path, text, config, dry_run, backup)
     return result
 
@@ -4162,6 +4193,7 @@ class RandomizeColorsResult:
     seed: Optional[int] = None
     palette_size: int = 0        # number of non-black colors available to draw from
     kept_dark: int = 0           # keys left alone because they are dark on purpose
+    wheels: "dict[str, int]" = field(default_factory=dict)  # wheel -> its games that were recolored
     # Per-section detail for --verbose output: (section_name, button_colors, coin_start_colors)
     updated_details: "list[tuple[str, str, str]]" = field(default_factory=list)
 
@@ -4299,6 +4331,7 @@ def randomize_entry_colors(
     result.sections_skipped = sections_skipped
     result.sections_skipped_old_format = sections_skipped_old_format
     result.updated_details = updated_details
+    result.wheels = _mame_wheels_listing(config, {name.lower() for name, _b, _c in updated_details})
 
     if not dry_run and sections_updated > 0:
         if backup:
@@ -4501,6 +4534,10 @@ class UnifyColorsResult:
     ini_keys_changed: int = 0
     ini_sections_old_format: int = 0   # ledcolorN= hex sections (not changed)
     kept_dark: int = 0                 # lit-able buttons left dark on purpose
+    already: int = 0                   # buttons that have the color now
+    #: Wheels that change, and their games that do (0 with *games* given).
+    wheels_changed: int = 0
+    games_changed: int = 0
     #: old color -> how many buttons had it (what the run replaces)
     replaced: "dict[str, int]" = field(default_factory=dict)
     xml_backup_path: Optional[Path] = None
@@ -4556,6 +4593,7 @@ def _unify_group_block(block: str, color: str, is_dark, keep_admin: bool,
             return ctrl
         old = _xml_unescape(cm.group(1))
         if old == color:
+            result.already += 1
             return ctrl
         im = re.search(r'\binputCodes="([^"]*)"', ctrl)
         has_keys = bool(im and im.group(1).replace("|", "").strip())
@@ -4602,6 +4640,7 @@ def _unify_colors_ini_text(text: str, sections: "Optional[set[str]]", color: str
             player_keys = True
             old = m.group(2)
             if not old or old == color:
+                result.already += bool(old)
                 new_body.append(line)
                 continue
             if is_dark(old):
@@ -4635,6 +4674,52 @@ def _wheel_game_names(config: Config, system: str) -> "Optional[list[str]]":
         return list(read_games(system, Path(config.databases_dir)).games)
     except Exception:  # noqa: BLE001 - an unreadable database means "unknown"
         return None
+
+
+def _mame_wheels_listing(config: Config, roms: "set[str]") -> "dict[str, int]":
+    """The wheels LEDBlinky treats as MAME that list any of *roms* (lower
+    case), and how many of them: the only wheels it reads Colors.ini for."""
+    from .config import get_systems
+
+    if not getattr(config, "databases_dir", None):
+        return {}
+    counts = {s: sum(g.lower() in roms for g in _wheel_game_names(config, s) or [])
+              for s in get_systems(config) if is_mame_named(s)}
+    return {s: n for s, n in counts.items() if n}
+
+
+def _count_recolored(config: Config, system: "Optional[str]", before: str, after: str,
+                     roms: "set[str]") -> "tuple[int, int]":
+    """How many wheels get other colors, and how many of their games do.
+
+    *before* and *after* are LEDBlinkyControls.xml's text. A game without a
+    group of its own has its wheel's DEFAULT. *roms* (lower case) are the
+    changed Colors.ini sections, which count on MAME wheels only."""
+    from .config import get_systems
+
+    def blocks(text: str) -> "dict[str, dict[str, str]]":
+        out: "dict[str, dict[str, str]]" = {}
+        for m in _EMULATOR_BLOCK_RE.finditer(text):
+            groups = out.setdefault(_xml_unescape(m.group(1)), {})
+            for block in _CONTROLGROUP_RE.findall(m.group(2)):
+                gm = _GROUP_NAME_RE.match(block)
+                if gm:
+                    groups.setdefault(_xml_unescape(gm.group(1)).lower(), block)
+        return out
+
+    old, new = blocks(before), blocks(after)
+    wheels = games = 0
+    for wheel in [system] if system else get_systems(config):
+        section = _emulator_in_text(before, wheel)
+        groups, now = old.get(section or "", {}), new.get(section or "", {})
+        changed = {name for name, block in groups.items() if now.get(name) != block}
+        listed = _wheel_game_names(config, wheel) or []
+        names = [(g.lower(), game_group_name(g).lower()) for g in listed]
+        n = sum((group if group in groups else "default") in changed or (is_mame_named(wheel) and rom in roms)
+                for rom, group in names)
+        games += n
+        wheels += bool(n or changed)
+    return wheels, games
 
 
 def unify_colors(
@@ -4712,9 +4797,10 @@ def unify_colors(
             )
 
     # ── LEDBlinkyControls.xml ────────────────────────────────────────────────
+    before = text = ""
     if xml_path.exists():
         result.controls_xml_path = xml_path
-        text = _read_editable_text(xml_path)
+        before = text = _read_editable_text(xml_path)
         emulator = None
         only_groups = None
         cloned_groups = set()
@@ -4744,6 +4830,7 @@ def unify_colors(
                 if backup:
                     result.xml_backup_path = _backup(xml_path, _config_backup_dir(config))
                 _write_windows_text(xml_path, text)
+    after = text
 
     # ── Colors.ini ───────────────────────────────────────────────────────────
     if ini_path.exists():
@@ -4761,4 +4848,7 @@ def unify_colors(
                     result.ini_backup_path = _backup(ini_path, _config_backup_dir(config))
                 _write_windows_text(ini_path, new_text)
 
+    if not games and result.changes:
+        result.wheels_changed, result.games_changed = _count_recolored(
+            config, system, before, after, result.own_sections)
     return result
