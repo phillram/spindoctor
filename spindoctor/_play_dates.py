@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 
 # January to December per Windows language: the month's name, and after a "/"
@@ -164,6 +164,18 @@ def _numeric_date(text: str) -> Optional[tuple[int, int, int]]:
     if mark == "." or a > 12 or a == b:
         return c, b, a
     return (c, a, b) if b > 12 else None
+
+
+def possible_play_dates(value: str) -> list[datetime]:
+    """Each time *value* can mean: two, 12 hours apart, when its 12-hour time
+    has no AM/PM sign; none when it can't be read."""
+    when = parse_play_date(value)
+    if when is None:
+        return []
+    hour, _minute, _second, sign = _TIME_RE.search(value).groups()
+    if _hour(12, sign) == 0 or _hour(1, sign) == 13 or not 1 <= int(hour) <= 12:
+        return [when]
+    return [when, when + timedelta(hours=-12 if int(hour) == 12 else 12)]
 
 
 def parse_play_date(value: str) -> Optional[datetime]:

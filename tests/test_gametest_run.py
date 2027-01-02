@@ -9,7 +9,10 @@ the job: it closes what was left running and puts the statistics back.
 from __future__ import annotations
 
 import json
+import re
+import shutil
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -28,9 +31,10 @@ from tests.gametest_helpers import (
 FAST = dict(game_seconds=5, launch_timeout=20, close_timeout=5, cooldown=1)
 
 
-def _stats(cfg) -> dict:
-    folder = Path(cfg.rocketlauncher_dir) / "Data" / "Statistics"
-    return {p.name: p.read_text(encoding="utf-8") for p in sorted(folder.glob("*.ini"))}
+def _stats(where) -> dict:
+    """Of a folder, or of the one where the cabinet *where* has them."""
+    folder = where if isinstance(where, Path) else Path(where.rocketlauncher_dir) / "Data" / "Statistics"
+    return {p.name: p.read_bytes() for p in sorted(folder.glob("*.ini"))}
 
 
 def _setup(tmp_path, *behaviors):
@@ -191,13 +195,348 @@ def test_recover_finds_a_rocketlauncher_started_before_its_pid_was_written(tmp_p
     old = fake.add_proc("RocketLauncher.exe", 100, started=10.0)
     rl = fake.add_proc("RocketLauncher.exe", WORKER_PID, started=2000.0)
     emu = fake.add_proc("nestopia.exe", rl, started=2003.0)
-    _journal_run(tmp_path, cfg, {"launch_at": 2000.0, "processes": []}, restored=False)
-    (Path(cfg.rocketlauncher_dir) / "Data" / "Statistics" / "NES.ini").write_text("dirty", encoding="utf-8")
+    _journal_run(tmp_path, cfg, {"launch_at": 2000.0, "processes": []})
     report = gametest.recover(cfg, fake)
     assert report.closed == ["nestopia.exe", "RocketLauncher.exe"]
     assert old in fake.procs and emu not in fake.procs
-    assert report.stats_restored == (1, 0)
-    assert "Number_of_Times_Played=1" in _stats(cfg)["NES.ini"]
+
+
+# ─── what a recovery does to the play statistics ──────────────────────────────
+
+def _rl_table(section, key, rows, with_system):
+    lines = [f"[{section}]"]
+    rows = sorted(rows, key=lambda r: -r[2])
+    for i in range(1, 11):
+        system, game, value = rows[i - 1] if i <= len(rows) else ("", "", -3)
+        lines += [f"{i}_System={system}"] * with_system
+        lines += [f"{i}_Name={game}", f"{i}_Description={game}", f"{i}_{key}={value}"]
+    return lines + [""]
+
+
+def _average(count, total):
+    return total // count if count else ""
+
+
+def _write_plays(cfg, plays, sign="%p", older_layout=False, others=50) -> None:
+    """The statistics files RocketLauncher has after *plays*: ``(system, game,
+    when, seconds)``, oldest first. *sign*: of the dates, none in many Windows
+    languages. *others*: seconds only the totals still hold."""
+    rl = Path(cfg.rocketlauncher_dir)
+    for old in (*(rl / "Data" / "Statistics").glob("*.ini"), *(rl / "Settings" / "Global Statistics").glob("*.ini")):
+        old.unlink()
+    folder = rl / "Settings" / "Global Statistics" if older_layout else rl / "Data" / "Statistics"
+    folder.mkdir(parents=True, exist_ok=True)
+    wheels: dict = {}
+    last: dict = {}
+    for system, game, when, seconds in plays:
+        date = datetime.fromtimestamp(when).strftime(f"%A %B %d, %Y %I:%M:%S {sign}").strip()
+        count, total, _last = wheels.setdefault(system, {}).get(game, (0 if older_layout else -2, 0, ""))
+        wheels[system][game] = (count + 1, total + seconds, date)
+        last.pop((system, game), None)
+        last[system, game] = date
+
+    def tables(rows, with_system):
+        return [line for section, key, value in (
+            ("TopTen_Time_Played", "Time_Played", lambda count, total, _last: total),
+            ("TopTen_Times_Played", "Times_Played", lambda count, total, _last: count),
+            ("Top_Ten_Average_Time_Played", "Time_Played", lambda count, total, _last: _average(count, total)),
+        ) for line in _rl_table(section, key, [(s, g, value(*v)) for s, g, v in rows], with_system)]
+
+    everything = [(s, g, v) for s, games in wheels.items() for g, v in games.items()]
+    for system, games in wheels.items():
+        total = sum(v[1] for v in games.values()) + others
+        lines = ["[General]", f"System_Total_Played_Time={total}", ""]
+        lines += tables([r for r in everything if r[0] == system], False)
+        for game, (count, total, date) in games.items():
+            lines += [f"[{game}]", f"Number_of_Times_Played={count}", f"Last_Time_Played={date}",
+                      f"Average_Time_Played={_average(count, total)}", f"Total_Time_Played={total}", ""]
+        (folder / f"{system}.ini").write_bytes("\r\n".join(lines).rstrip("\r\n").encode())
+    totals = [(s, sum(v[1] for v in games.values()) + others) for s, games in wheels.items()]
+    lines = ["[General]", f"Total_Global_Played_Time={sum(n for _s, n in totals)}", "", "[Last_Played_Games]"]
+    recent = [(*key, date) for key, date in reversed(list(last.items()))]
+    for i in range(1, 11):
+        system, game, date = recent[i - 1] if i <= len(recent) else ("", "", "")
+        lines += [f"{i}_System={system}", f"{i}_Name={game}", f"{i}_Description={game}", f"{i}_Date={date}"]
+    lines += ["", "[TopTen_System_Most_Played]"]
+    totals.sort(key=lambda row: -row[1])
+    for i in range(1, 11):
+        system, seconds = totals[i - 1] if i <= len(totals) else ("", "")
+        lines += [f"{i}_Name={system}", f"{i}_Time_Played={seconds}"]
+    lines += ["", *tables(everything, True)]
+    (folder / "Global Statistics.ini").write_bytes("\r\n".join(lines).rstrip("\r\n").encode())
+
+
+T0 = 1_767_200_000.0
+DAY = 86400
+# By the cabinet's clock, in any time zone: an afternoon hour and one past midnight.
+EVENING = datetime(2025, 12, 31, 20, 5).timestamp()
+MIDNIGHT = datetime(2026, 1, 1, 0, 5).timestamp()
+# Played last: galaga, Alpha, Bravo. No two games were played as often, so their order in a table is certain.
+BEFORE = [*[("NES", "Alpha", T0 - n * DAY, 100) for n in (20, 19, 18, 17, 16)],
+          *[("NES", "Bravo", T0 - n * DAY, 300) for n in (11, 10, 9, 8)],
+          ("NES", "Alpha", T0 - 7.5 * DAY, 100), *[("MAME", "galaga", T0 - n * DAY, 70) for n in (7, 6, 5)]]
+LATER = [("NES", "Bravo", T0 + DAY, 300), ("PC Games", "Doom", T0 + 3 * DAY, 4000)]
+
+
+@pytest.mark.parametrize("play, later, launch, layout", [
+    # A game played before, and one never played: both with others' plays since.
+    (("NES", "Alpha", T0 + 4, 20), [LATER[0], ("MAME", "pacman", T0 + 2 * DAY, 60), LATER[1]], {}, {}),
+    (("NES", "Charlie", T0 + 4, 20), LATER, {}, {}),
+    (("NES", "Alpha", T0 + 4, 20), [], {}, {}),
+    (("NES", "Charlie", T0 + 4, 20), [], {}, {}),
+    (("NES", "Charlie", T0 + 4, 20), LATER, {}, {"older_layout": True}),
+    # It was the last one in its file, and a new game follows it there now.
+    (("NES", "Bravo", T0 + 4, 20), [("NES", "Charlie", T0 + DAY, 300)], {}, {}),
+    # RocketLauncher saved when the play ended.
+    (("NES", "Alpha", T0 + 2004, 2000), LATER, {}, {}),
+    # A Windows language without AM and PM.
+    (("NES", "Alpha", EVENING + 4, 20), LATER, {"launch_at": EVENING}, {"sign": ""}),
+    (("NES", "Alpha", MIDNIGHT + 4, 20), LATER, {"launch_at": MIDNIGHT}, {"sign": ""}),
+    # A big game was unpacked first; the second record is an older version's.
+    (("NES", "Alpha", T0 + 400, 20), LATER, {"start_by": T0 + 450}, {}),
+    (("NES", "Alpha", T0 + 400, 20), LATER, {"timeout": 420}, {}),
+    # Launched from a wheel whose Games.ini points to MAME, now or when it was launched.
+    (("MAME", "galaga", T0 + 4, 20), LATER, {"system": "Shooters"}, {}),
+    (("MAME", "1942", T0 + 4, 20), LATER, {"system": "Shooters", "stats_system": "MAME"}, {}),
+])
+def test_a_late_recovery_takes_out_only_the_launch_that_was_cut_off(tmp_path, home, play, later, launch, layout):
+    cfg = build_cabinet(tmp_path)
+    folder = Path(cfg.rocketlauncher_dir) / ("Settings/Global Statistics" if layout.get("older_layout") else "Data/Statistics")
+    games = Path(cfg.rocketlauncher_dir) / "Settings" / "Shooters" / "Games.ini"
+    games.parent.mkdir()
+    games.write_text("[galaga]\nSystem=MAME\n", encoding="utf-8")
+    launch = dict(launch)
+    cfg.test_launch_timeout = launch.pop("timeout", 20)
+    _write_plays(cfg, BEFORE, **layout)
+    run_dir = _journal_run(tmp_path, cfg, {"system": play[0], "game": play[1], "launch_at": T0, **launch}, restored=False)
+    _write_plays(cfg, [*BEFORE, *later], **layout)
+    wanted = _stats(folder)
+    _write_plays(cfg, [*BEFORE, play, *later], **layout)
+    found = _stats(folder)
+    report = gametest.recover(cfg, None)
+    assert _stats(folder) == wanted
+    copy = run_dir / "stats-before-recovery"
+    assert _stats(copy / "stats" / folder.relative_to(cfg.rocketlauncher_dir)) == found
+    assert any(str(copy) in m for m in report.messages)
+    assert _testrun.active_run() is None
+
+
+def test_a_recovery_fills_in_the_totals_the_test_launch_blanked(tmp_path, home):
+    cfg = build_cabinet(tmp_path)
+    _write_plays(cfg, BEFORE, others=0)
+    _journal_run(tmp_path, cfg, {"system": "NES", "game": "Alpha", "launch_at": T0}, restored=False)
+    _write_plays(cfg, [*BEFORE, *LATER], others=0)
+    wanted = _stats(cfg)
+    _write_plays(cfg, [*BEFORE, ("NES", "Alpha", T0 + 4, 20), *LATER], others=0)
+    for name in ("NES.ini", "Global Statistics.ini"):
+        path = Path(cfg.rocketlauncher_dir) / "Data" / "Statistics" / name
+        path.write_bytes(re.sub(rb"(Total_(?:Global_)?Played_Time=)\d+", rb"\1", path.read_bytes()))
+    gametest.recover(cfg, None)
+    assert _stats(cfg) == wanted
+
+
+@pytest.mark.parametrize("name", ["NES.ini", "Global Statistics.ini"])
+@pytest.mark.parametrize("damage", [
+    lambda data: b"", lambda data: b"\0" * len(data), lambda data: data[:len(data) // 2], None,
+], ids=["empty", "zero bytes", "cut short", "gone"])
+def test_a_recovery_puts_damaged_statistics_back(tmp_path, home, name, damage):
+    """What a power cut leaves of a file RocketLauncher was writing."""
+    cfg = build_cabinet(tmp_path)
+    _write_plays(cfg, BEFORE)
+    before = _stats(cfg)
+    _journal_run(tmp_path, cfg, {"system": "NES", "game": "Alpha", "launch_at": T0}, restored=False)
+    later = [("MAME", "pacman", T0 + DAY, 60)]
+    _write_plays(cfg, [*BEFORE, *later])
+    wanted = {**_stats(cfg), name: before[name]}
+    _write_plays(cfg, [*BEFORE, ("NES", "Alpha", T0 + 4, 20), *later])
+    path = Path(cfg.rocketlauncher_dir) / "Data" / "Statistics" / name
+    data = path.read_bytes()
+    path.unlink()
+    if damage:
+        path.write_bytes(damage(data))
+    report = gametest.recover(cfg, None)
+    assert "Damaged" in report.messages[0] and str(path) in report.messages[0]
+    after = _stats(cfg)
+    assert after[name] == before[name] and after["MAME.ini"] == wanted["MAME.ini"]
+    if name != "NES.ini":   # else its launch went with the damaged file, and is still in the other one
+        assert after == wanted
+
+
+@pytest.mark.parametrize("damaged, later, says", [
+    # Galaga was played since, on a wheel whose file the power cut took.
+    ("MAME.ini", [("MAME", "galaga", T0 + DAY, 60)], "Took the test launch of Alpha (NES) out"),
+    # A wheel that had no statistics when the test began.
+    ("PC Games.ini", [("PC Games", "Doom", T0 + DAY, 4000)], "Took the test launch of Alpha (NES) out"),
+    # The launch's own file, with a later play of another game, and of the same one.
+    ("NES.ini", [("NES", "Bravo", T0 + DAY, 300)], "It may still count the test launch of Alpha (NES)"),
+    ("NES.ini", [("NES", "Alpha", T0 + DAY, 300)], "It may still count the test launch of Alpha (NES)"),
+])
+def test_a_recovery_keeps_plays_that_only_the_global_file_still_has(tmp_path, home, damaged, later, says):
+    cfg = build_cabinet(tmp_path)
+    folder = Path(cfg.rocketlauncher_dir) / "Data" / "Statistics"
+    _write_plays(cfg, BEFORE)
+    before = _stats(cfg)
+    _journal_run(tmp_path, cfg, {"system": "NES", "game": "Alpha", "launch_at": T0}, restored=False)
+    _write_plays(cfg, [*BEFORE, *later])
+    wanted = _stats(cfg)["Global Statistics.ini"]
+    _write_plays(cfg, [*BEFORE, ("NES", "Alpha", T0 + 4, 20), *later])
+    found = _stats(cfg)["Global Statistics.ini"]
+    (folder / damaged).write_bytes(b"\0" * 200)
+
+    message = "\n".join(gametest.recover(cfg, None).messages)
+    after = _stats(cfg)
+    assert says in message and str(folder / damaged) in message
+    assert after["Global Statistics.ini"] == (found if damaged == "NES.ini" else wanted)
+    assert after["NES.ini"] == before["NES.ini"] and after["MAME.ini"] == before["MAME.ini"]
+    assert _testrun.active_run() is None
+
+
+def test_a_recovery_that_stops_halfway_names_what_it_put_back(tmp_path, home, monkeypatch):
+    cfg = build_cabinet(tmp_path)
+    _write_plays(cfg, BEFORE)
+    _journal_run(tmp_path, cfg, {"system": "NES", "game": "Alpha", "launch_at": T0}, restored=False)
+    for name in ("MAME.ini", "NES.ini"):
+        (Path(cfg.rocketlauncher_dir) / "Data" / "Statistics" / name).write_bytes(b"")
+    real_write, written = gametest.atomic_write_bytes, []
+
+    def in_use(path, *args, **kwargs):
+        if Path(path).suffix == ".ini" and any(p.suffix == ".ini" for p in written):
+            raise PermissionError(13, "in use", str(path))
+        written.append(Path(path))
+        return real_write(path, *args, **kwargs)
+    monkeypatch.setattr(gametest, "atomic_write_bytes", in_use)
+    with pytest.raises(_testrun.ActiveRunError) as caught:
+        gametest.recover(cfg, None)
+    put_back = [p for p in written if p.suffix == ".ini"]
+    assert len(put_back) == 1 and f"put back as they were before the test: {put_back[0]}." in str(caught.value)
+
+
+def _undecodable_global(folder):
+    (folder / "Global Statistics.ini").write_bytes(b"\xff\xfe[")
+
+
+def _mixed_encodings(folder):
+    """A game name the encoding of ``Global Statistics.ini`` has no letters for."""
+    path = folder / "Global Statistics.ini"
+    path.write_bytes(path.read_bytes().replace(b"[General]", b"; caf\xe9\r\n[General]"))
+    path = folder / "MAME.ini"
+    path.write_bytes(path.read_bytes().replace(b"galaga", "\u014ckami".encode()))
+
+
+@pytest.mark.parametrize("current, later, says, change", [
+    # The same game again, a play the run didn't start, and a record without the game.
+    ({"system": "NES", "game": "Alpha", "launch_at": T0}, [("NES", "Alpha", T0 + 4, 20), ("NES", "Alpha", T0 + DAY, 800)],
+     "can't be taken out alone", None),
+    ({"system": "NES", "game": "Alpha", "launch_at": T0}, [("NES", "Alpha", T0 + DAY, 800)], "can't be taken out alone", None),
+    ({"system": "NES", "game": "Alpha", "launch_at": T0}, [("NES", "Bravo", T0 + DAY, 300)], "wasn't found among them", None),
+    ({}, [("NES", "Alpha", T0 + 4, 20), ("PC Games", "Doom", T0 + DAY, 4000)], "wasn't found among them", None),
+    # A file that can't be read, and one that can't hold what belongs in it.
+    *[({"system": "NES", "game": "Alpha", "launch_at": T0}, [("NES", "Alpha", T0 + 4, 20), *LATER],
+       "can't be taken out alone", change) for change in (_undecodable_global, _mixed_encodings)],
+])
+def test_a_recovery_that_cannot_take_out_the_launch_says_how_to_go_back(
+        tmp_path, home, current, later, says, change):
+    cfg = build_cabinet(tmp_path)
+    save_config(cfg)
+    folder = Path(cfg.rocketlauncher_dir) / "Data" / "Statistics"
+    change = change or (lambda folder: None)
+    _write_plays(cfg, BEFORE)
+    change(folder)
+    before = _stats(cfg)
+    _journal_run(tmp_path, cfg, current, restored=False)
+    _write_plays(cfg, [*BEFORE, *later])
+    change(folder)
+    found = _stats(cfg)
+    message = "\n".join(gametest.recover(cfg, None).messages)
+    assert _stats(cfg) == found
+    assert says in message and _testrun.active_run() is None
+    # Its command puts back what was there before the test, and the other folder it names what is there now.
+    new = set(found) - set(before)
+    assert all(str(folder / name) in message for name in new)
+    command = re.search(r'^spindoctor (scrub-restore) "(.+)" (--apply)$', message, re.M).groups()
+    current_ones = re.search(r"current ones is in (.+stats-before-recovery)\.", message).group(1)
+    for args, stats in ((command, before), (["scrub-restore", current_ones, "--apply"], found)):
+        result = CliRunner().invoke(cli, args)
+        assert result.exit_code == 0, result.output
+        assert {**found, **stats} == _stats(cfg)
+
+
+@pytest.mark.parametrize("later", [[], LATER])
+def test_a_recovery_that_cannot_write_the_statistics_can_be_run_again(tmp_path, home, monkeypatch, later):
+    from spindoctor import statsclear
+
+    cfg = build_cabinet(tmp_path)
+    _write_plays(cfg, BEFORE)
+    _journal_run(tmp_path, cfg, {"system": "NES", "game": "Alpha", "launch_at": T0}, restored=False)
+    _write_plays(cfg, [*BEFORE, *later])
+    wanted = _stats(cfg)
+    _write_plays(cfg, [*BEFORE, ("NES", "Alpha", T0 + 4, 20), *later])
+    real = gametest.atomic_write_bytes
+
+    def locked(path, data):
+        if Path(path).name == "Global Statistics.ini":
+            raise PermissionError(13, "in use", str(path))
+        real(path, data)
+
+    with monkeypatch.context() as patch:
+        for module in (gametest, statsclear):
+            patch.setattr(module, "atomic_write_bytes", locked)
+        with pytest.raises(_testrun.ActiveRunError, match="couldn't be"):
+            gametest.recover(cfg, None)
+    assert _testrun.active_run() is not None
+    gametest.recover(cfg, None)
+    assert _stats(cfg) == wanted and _testrun.active_run() is None
+
+
+@pytest.mark.parametrize("damage, says", [
+    (lambda run, rl: _testrun.active_file().write_bytes(b"\0" * 80), "is damaged"),
+    (lambda run, rl: run.rename(run.with_name("moved")), "wasn't found"),
+    (lambda run, rl: (run / "journal.json").write_bytes(b"\0" * 80), "missing or damaged"),
+    (lambda run, rl: shutil.rmtree(run / "stats-backup"), "can't be read"),
+    (lambda run, rl: rl.rename(rl.with_name("other drive")), "RocketLauncher folder wasn't found"),
+])
+def test_a_recovery_that_cannot_do_its_work_says_so_and_keeps_the_marker(tmp_path, home, monkeypatch, damage, says):
+    cfg = build_cabinet(tmp_path)
+    save_config(cfg)
+    monkeypatch.setattr(sys, "platform", "linux")
+    run_dir = _journal_run(tmp_path, cfg, {"system": "NES", "game": "Alpha", "launch_at": T0}, restored=False)
+    _write_plays(cfg, BEFORE)
+    damage(run_dir, Path(cfg.rocketlauncher_dir))
+    found = _stats(cfg)
+    result = CliRunner().invoke(cli, ["test", "--recover"])
+    output = " ".join(result.output.split())
+    assert result.exit_code == 1, result.output
+    assert says in output and "active.json" in output and "Finished" not in output
+    assert _testrun.active_run() is not None and _stats(cfg) == found
+
+
+def test_damaged_lines_in_the_results_are_left_out_and_counted(tmp_path, home):
+    """What a power cut leaves: zero bytes, half a row, and text that isn't any."""
+    cfg, fake, settings = _setup(tmp_path, *[GameBehavior()] * 3)
+    plan = gametest.pick_games(cfg, systems=["NES"], all_games=True)
+    run_dir = gametest.run_plan(cfg, plan, settings, fake).run_dir
+    results = run_dir / "results.csv"
+    missing, alpha, bravo, charlie = gametest.read_csv(results)
+    alpha["Details"] = 'two\nlines, "quoted"'
+    gametest._write_csv(results, gametest.RESULT_FIELDS, [missing, alpha])
+    with open(results, "ab") as fh:
+        fh.write(b'NES,Bravo,FAIL,"cut sh\r\n' + b"\0" * 64 + b"\r\n" + b"NES,Br\xff,PASS\r\n")
+    gametest._write_csv(results, gametest.RESULT_FIELDS, [charlie], append=True)
+    with open(results, "ab") as fh:
+        fh.write(b"NES,Delta,PA")
+    damaged = []
+    assert gametest.read_csv(results, damaged) == [missing, alpha, charlie]
+    assert len(damaged) == 4
+
+    # A recovery finishes, and --resume tests the lost game again.
+    _testrun.set_active(run_dir, {"pid": 1})
+    assert "Left out 4 damaged lines in results.csv." in gametest.recover(cfg, fake).messages
+    assert _testrun.active_run() is None
+    fake.behaviors = [GameBehavior()]
+    gametest.run_plan(cfg, plan, settings, fake, run_dir=run_dir)
+    damaged = []
+    assert [r["Game"] for r in gametest.read_csv(results, damaged)] == ["Missing", "Alpha", "Charlie", "Bravo"]
+    assert not damaged and (run_dir / "results-damaged.csv").is_file()
 
 
 def test_recover_with_nothing_to_do(home, tmp_path):
@@ -361,12 +700,14 @@ def test_recover_option_puts_the_stats_back(tmp_path, home, monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")  # no process steps, stats only
     result = CliRunner().invoke(cli, ["test", "--recover"])
     assert result.exit_code == 0 and "No interrupted test run" in result.output
-    _journal_run(tmp_path, cfg, {}, restored=False)
-    (Path(cfg.rocketlauncher_dir) / "Data" / "Statistics" / "NES.ini").write_text("dirty", encoding="utf-8")
+    _write_plays(cfg, BEFORE)
+    before = _stats(cfg)
+    _journal_run(tmp_path, cfg, {"system": "NES", "game": "Alpha", "launch_at": T0}, restored=False)
+    _write_plays(cfg, [*BEFORE, ("NES", "Alpha", T0 + 4, 20)])
     result = CliRunner().invoke(cli, ["test", "--recover"])
     assert result.exit_code == 0, result.output
     assert "Finished an interrupted test run" in result.output
-    assert "Number_of_Times_Played=1" in _stats(cfg)["NES.ini"]
+    assert _stats(cfg) == before
     assert _testrun.active_run() is None
 
 

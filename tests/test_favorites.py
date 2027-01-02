@@ -5,7 +5,7 @@ import pytest
 
 from spindoctor.config import Config, save_config
 from spindoctor.favorites import (
-    FavoriteStore, _resolve_target_names, FavoriteEntry,
+    FavoriteStore, FavoritesUnreadableError, _resolve_target_names, FavoriteEntry,
     add, clear_native_favorites, load_store, rebuild, remove, save_store,
     sync_native, _read_text_robust, _find_favorites_txt, _parse_favorites_txt,
 )
@@ -903,3 +903,98 @@ def test_standalone_version_flag_reports_version(capsys):
         fav_mod.main(["--version"])
     assert exc.value.code == 0
     assert __version__ in capsys.readouterr().out
+
+
+# ─── a favorites.json that can't be read ─────────────────────────────────────
+
+_ENTRY = ('{"system": "Super Nintendo", "rom_name": "Tetris", '
+          '"display_name": "Tetris", "added": "2026-01-01T00:00:00"}')
+
+
+@pytest.mark.parametrize("damaged, names", [
+    ("", "it is empty"),
+    ("\0" * 40, "it is empty"),
+    ('{"target_system": "Favorites",\n "entries": [' + _ENTRY + ',\n', "line 3, column 1"),
+    ('{"entries": [' + _ENTRY + ', {"system": "Super Nintendo", "display_name": "Mario"}]}',
+     'favorite 2: "rom_name" is missing'),
+    ('{"target_system": "Favorites", "entires": [' + _ENTRY + ']}', 'no "entries" list'),
+])
+def test_an_unreadable_store_is_never_saved_over_and_never_empties_the_wheel(
+    config_home, tmp_path, monkeypatch, capsys, damaged, names,
+):
+    from click.testing import CliRunner
+
+    from spindoctor import favorites as fav
+    from spindoctor.cli import cli
+
+    _cfg(*_build_layout(tmp_path))
+    (tmp_path / "rl").mkdir()
+    config_home.mkdir(exist_ok=True)
+    path = config_home / "favorites.json"
+    path.write_text('{"entries": [' + _ENTRY + ']}', encoding="utf-8")
+    monkeypatch.setattr(fav, "FAVORITES_FILE", path)
+    monkeypatch.setattr(fav.load_store, "__defaults__", (path,))
+    monkeypatch.setattr(fav.save_store, "__defaults__", (path, None))
+    assert fav.main(["rebuild", "--apply"]) == 0
+    wheel = tmp_path / "hs" / "Databases" / "Favorites" / "Favorites.xml"
+    built = wheel.read_bytes()
+    assert b'name="Tetris"' in built
+
+    path.write_text(damaged, encoding="utf-8")
+    capsys.readouterr()
+    for args in (
+        ["add", "Super Nintendo", "Tetris", "--wheel", "favorites", "--apply"],
+        ["remove", "Super Nintendo", "Tetris", "--wheel", "favorites", "--apply"],
+        ["sync"], ["rebuild", "--apply"], ["clear", "--apply"], ["list"],
+    ):
+        result = CliRunner().invoke(cli, ["fav"] + args)
+        said = " ".join(result.output.split())
+        assert (result.exit_code, names in said) == (1, True), (args, said)
+        assert fav.main(args) == 1, args     # the login refresh runs this one
+        assert names in capsys.readouterr().err
+    result = CliRunner().invoke(cli, ["scrub", "--favorites", "--apply"])
+    assert result.exit_code == 1 and names in " ".join(result.output.split())
+
+    assert path.read_text(encoding="utf-8") == damaged
+    assert wheel.read_bytes() == built
+    copies = list(config_home.glob("favorites.corrupt-*.json"))
+    assert [c.read_text(encoding="utf-8") for c in copies] == [damaged]
+
+
+def test_a_store_that_cannot_be_opened_stops_the_command(tmp_path, monkeypatch):
+    path = tmp_path / "favorites.json"
+    path.write_text('{"entries": [' + _ENTRY + ']}', encoding="utf-8")
+
+    def locked(_self):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(type(path), "read_bytes", locked)
+    with pytest.raises(FavoritesUnreadableError, match="favorites.json"):
+        load_store(path)
+
+
+@pytest.mark.parametrize("text, names", [
+    ("{}", []), ('{"target_system": "Favorites", "entries": null}', []),
+    ('{"entries": [' + _ENTRY.replace('"display_name": "Tetris"', '"display_name": null') + ']}', ["Tetris"]),
+])
+def test_a_whole_store_with_nothing_in_a_field_is_read(tmp_path, text, names):
+    path = tmp_path / "favorites.json"
+    path.write_text(text, encoding="utf-8")
+    store = load_store(path)
+    assert [e.display_name for e in store.entries] == names
+    save_store(store, path)     # nothing is lost, so it may be saved over
+    assert load_store(path) == store
+
+
+def test_a_store_damaged_after_it_was_read_is_not_saved_over(tmp_path):
+    path = tmp_path / "favorites.json"
+    path.write_text('{"entries": [' + _ENTRY, encoding="utf-8")
+    with pytest.raises(OSError, match="favorites.json is unreadable"):
+        save_store(FavoriteStore(), path)
+    assert path.read_text(encoding="utf-8") == '{"entries": [' + _ENTRY
+
+
+def test_a_store_saved_with_a_bom_is_read(tmp_path):
+    path = tmp_path / "favorites.json"
+    path.write_text('{"entries": [' + _ENTRY + ']}', encoding="utf-8-sig")
+    assert [e.rom_name for e in load_store(path).entries] == ["Tetris"]

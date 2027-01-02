@@ -43,10 +43,13 @@ writes ``Random.ini`` at all.
 """
 from __future__ import annotations
 
+import filecmp
+import itertools
 import json
 import math
 import os
 import random
+import re
 import shutil
 import struct
 import subprocess
@@ -54,9 +57,11 @@ import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from . import autostart, videoflags
+from ._runtime import process_running
+from ._utils import _replace_when_free
 from .config import Config
 
 DISABLED_SUBFOLDER = "Disabled"
@@ -118,20 +123,23 @@ class AddResult:
     copied: bool
     already_present: bool
     problem: Optional[str] = None  # why HyperSpin can't play the source, if it can't
+    in_disabled: bool = False      # *dest*, the same video, is in Disabled: nothing was copied
 
 
 @dataclass
 class RemoveResult:
     filename: str
     moved: bool
-    reason: Optional[str] = None  # "not_found" | "conflict" (set iff not moved)
+    reason: Optional[str] = None  # "not_found" (set iff not moved)
+    new_name: str = ""            # its name there: another one when the first was taken
 
 
 @dataclass
 class RestoreResult:
     filename: str
     moved: bool
-    reason: Optional[str] = None  # "not_found" | "conflict" (set iff not moved)
+    reason: Optional[str] = None  # "not_found" (set iff not moved)
+    new_name: str = ""            # its name there: another one when the first was taken
 
 
 @dataclass
@@ -141,6 +149,9 @@ class SwapResult:
     pool_size: int         # the enabled videos HyperSpin can play, picked from
     #: Enabled videos left out because HyperSpin can't play them: (name, why).
     skipped: "list[tuple[str, str]]" = field(default_factory=list)
+    #: The copy, in ``Disabled\\``, of the intro this replaces; None when the
+    #: pool has that video already, or there was none.
+    kept: Optional[Path] = None
 
 
 @dataclass
@@ -150,6 +161,7 @@ class AutorunResult:
     task_name: str
     registered: bool
     output: str = ""
+    minutes: Optional[float] = None    # the wait after HyperSpin's intro
 
 
 @dataclass
@@ -206,6 +218,28 @@ def _find_case_insensitive(d: Path, filename: str) -> Optional[Path]:
         if p.is_file() and p.name.lower() == target:
             return p
     return None
+
+
+def _names(folder: Path) -> "set[str]":
+    """Every name in *folder*, lower case, as Windows compares them."""
+    try:
+        return {p.name.lower() for p in folder.iterdir()}
+    except OSError:
+        return set()
+
+
+def _numbered(name: str, number: int) -> str:
+    return f"{Path(name).stem}_{number}{Path(name).suffix}" if number > 1 else name
+
+
+def _name_in(folder: Path, name: str, other: Path) -> str:
+    """The name a video called *name* gets when it moves to *folder* from
+    *other*: its own, or when that is taken the first ``<name>_2``, ``_3`` …
+    neither has."""
+    if name.lower() not in _names(folder):
+        return name
+    used = _names(folder) | _names(other)
+    return next(n for n in (_numbered(name, i) for i in itertools.count(2)) if n.lower() not in used)
 
 
 # ── clip length ───────────────────────────────────────────────────────────────
@@ -589,6 +623,9 @@ _COPY_PIX_FMTS = frozenset({"yuv420p", "yuvj420p"})
 #: The file ffmpeg writes, beside the pool's videos: not a video extension,
 #: so a swap that runs meanwhile never picks it.
 _PART_SUFFIX = ".part"
+#: What ``convert`` calls the MP4 ffmpeg is writing: ``<name>.mp4.<its process>.part``.
+_LEFTOVER_RE = re.compile(r".+\.mp4\.(\d+)\.part", re.IGNORECASE)
+_STOP_CHECK_SECONDS = 0.25
 _CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 #: Codecs by ffprobe's name, for messages.
 _CODEC_NAMES = {
@@ -745,19 +782,36 @@ def convert_command(ffmpeg: str, source: Path, out: Path, plan: ConvertPlan, *,
     return cmd + ["-movflags", "+faststart", "-f", "mp4", str(out)]
 
 
-def _run_ffmpeg(cmd: "list[str]", timeout: float) -> Optional[str]:
+def _run_ffmpeg(cmd: "list[str]", timeout: float,
+                stopped: "Callable[[], bool]" = lambda: False) -> Optional[str]:
     """None when ffmpeg finished, else why not. Runs at normal priority:
     below it, other work on the PC could leave ffmpeg a sixth of the
-    processor, and one clip took 20 minutes instead of 11."""
+    processor, and one clip took 20 minutes instead of 11.
+
+    Once *stopped* says so it ends ffmpeg and raises ``KeyboardInterrupt``,
+    as Ctrl+C does; either way ffmpeg is gone when this returns."""
     try:
-        done = subprocess.run(cmd, capture_output=True, timeout=timeout,
-                              creationflags=_CREATE_NO_WINDOW)
-    except subprocess.TimeoutExpired:
-        return f"ffmpeg took longer than {int(timeout)} seconds"
+        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                creationflags=_CREATE_NO_WINDOW)
     except OSError as exc:
         return f"couldn't run ffmpeg: {exc}"
-    if done.returncode != 0:
-        lines = [ln.strip() for ln in (done.stderr or b"").decode("utf-8", "replace").splitlines() if ln.strip()]
+    until = time.monotonic() + timeout
+    try:
+        while True:
+            try:
+                _out, err = proc.communicate(timeout=_STOP_CHECK_SECONDS)
+                break
+            except subprocess.TimeoutExpired:
+                if stopped():
+                    raise KeyboardInterrupt
+                if time.monotonic() > until:
+                    return f"ffmpeg took longer than {int(timeout)} seconds"
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.communicate()
+    if proc.returncode != 0:
+        lines = [ln.strip() for ln in (err or b"").decode("utf-8", "replace").splitlines() if ln.strip()]
         return f"ffmpeg failed: {lines[-1][:200] if lines else 'no reason given'}"
     return None
 
@@ -765,10 +819,31 @@ def _run_ffmpeg(cmd: "list[str]", timeout: float) -> Optional[str]:
 _LEFT = "not converted, left as it is: "
 
 
-def convert_video(config: Config, plan: ConvertPlan, ffmpeg: str, ffprobe: str) -> Optional[str]:
-    """Convert one pool video as *plan* says: None when done, else why not.
+def remove_leftovers(config: Config) -> "list[str]":
+    """Remove the partial MP4s of conversions that were cut off, and return
+    their names. Only ones named as :func:`convert_video` names them, whose
+    SpinDoctor no longer runs: a browser leaves ``.part`` files here too."""
+    removed = []
+    pool = _pool_dir(config)
+    for path in sorted(pool.iterdir()) if pool.is_dir() else ():
+        match = _LEFTOVER_RE.fullmatch(path.name)
+        if match is None or not path.is_file() or process_running(int(match.group(1))):
+            continue
+        try:
+            path.unlink()
+            removed.append(path.name)
+        except OSError:
+            pass
+    return removed
 
-    ffmpeg writes ``<output>.part`` beside it. Only when that file is one
+
+def convert_video(config: Config, plan: ConvertPlan, ffmpeg: str, ffprobe: str,
+                  stopped: "Callable[[], bool]" = lambda: False) -> Optional[str]:
+    """Convert one pool video as *plan* says: None when done, else why not.
+    Raises ``KeyboardInterrupt``, with ffmpeg ended and its file removed, once
+    *stopped* says so.
+
+    ffmpeg writes ``<output>.<pid>.part`` beside it. Only when that file is one
     HyperSpin plays (:func:`intro_problem`) and as long as the original
     (by ffprobe, within half a second or 1%) does it become ``<output>``, and
     the original moves to ``Disabled\\``: never deleted, ``restore`` puts
@@ -780,11 +855,12 @@ def convert_video(config: Config, plan: ConvertPlan, ffmpeg: str, ffprobe: str) 
         return plan.blocked
     pool = _pool_dir(config)
     source, final = pool / plan.filename, pool / plan.output
-    part = pool / (plan.output + _PART_SUFFIX)
+    part = pool / f"{plan.output}.{os.getpid()}{_PART_SUFFIX}"
     timeout = max(600.0, plan.seconds * 30)
     try:
         for clear in (False, True):
-            why = _run_ffmpeg(convert_command(ffmpeg, source, part, plan, clear_flags=clear), timeout)
+            why = _run_ffmpeg(convert_command(ffmpeg, source, part, plan, clear_flags=clear),
+                              timeout, stopped)
             if why:
                 return _LEFT + why
             problem = _pool_problem(part)
@@ -897,7 +973,10 @@ def list_videos(config: Config) -> "list[VideoStatus]":
 def add_videos(
     config: Config, sources: "list[Path]", *, apply: bool = False,
 ) -> "list[AddResult]":
-    """Copy each of *sources* into the pool root. Never overwrites an existing file.
+    """Copy each of *sources* into the pool root. Never overwrites an existing
+    file: a different video with the name of one in the pool or ``Disabled\\``
+    gets a free one, ``<name>_2``. A video that is in ``Disabled\\`` already
+    isn't copied: it only has to be restored.
 
     Every source is validated up front — before any copy happens — so a
     missing file anywhere in the batch aborts cleanly with nothing copied,
@@ -910,20 +989,31 @@ def add_videos(
             raise IntroVideoError(f"Source video not found: {source}")
 
     results = []
+    disabled = _names(_disabled_dir(pool))
+    coming: "dict[str, Path]" = {}      # names this run gives out, lower case -> the source
     for source in sources:
-        existing = _find_case_insensitive(pool, source.name)
-        already_present = existing is not None
-        dest = existing if existing is not None else pool / source.name
-        copied = False
-        if apply:
-            if not already_present:
+        for number in itertools.count(1):
+            dest = pool / _numbered(source.name, number)
+            key = dest.name.lower()
+            existing = coming.get(key) or _find_case_insensitive(pool, dest.name)
+            already_present = existing is not None and filecmp.cmp(source, existing, shallow=False)
+            if already_present or not (existing or key in disabled or dest.exists()):
+                break
+        put_aside = None if already_present else next(
+            (video for video in map(_disabled_dir(pool).joinpath, _list_dir_videos(_disabled_dir(pool)))
+             if filecmp.cmp(source, video, shallow=False)), None)
+        if put_aside is not None:
+            dest = put_aside
+        elif already_present:
+            dest = _find_case_insensitive(pool, dest.name) or dest
+        else:
+            coming[key] = source
+            if apply:
                 pool.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, dest)
-                copied = True
-        else:
-            copied = not already_present
-        results.append(AddResult(dest=dest, copied=copied, already_present=already_present,
-                                 problem=_pool_problem(source)))
+        results.append(AddResult(dest=dest, copied=not (already_present or put_aside),
+                                 already_present=already_present, problem=_pool_problem(source),
+                                 in_disabled=put_aside is not None))
     return results
 
 
@@ -933,7 +1023,8 @@ def remove_videos(
 ) -> "list[RemoveResult]":
     """Move each named, currently-enabled video into ``Disabled\\``.
 
-    The video file is never deleted — ``restore`` moves it back later.
+    The video file is never deleted — ``restore`` moves it back later. One
+    whose name ``Disabled\\`` has already gets a free one, ``<name>_2``.
     """
     pool = _pool_dir(config)
     disabled = _disabled_dir(pool)
@@ -943,14 +1034,11 @@ def remove_videos(
         if match is None:
             results.append(RemoveResult(filename=filename, moved=False, reason="not_found"))
             continue
-        dest = disabled / match.name
-        if _find_case_insensitive(disabled, match.name) is not None:
-            results.append(RemoveResult(filename=filename, moved=False, reason="conflict"))
-            continue
+        name = _name_in(disabled, match.name, pool)
         if apply:
             disabled.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(match), str(dest))
-        results.append(RemoveResult(filename=filename, moved=True))
+            shutil.move(str(match), str(disabled / name))
+        results.append(RemoveResult(filename=filename, moved=True, new_name=name))
     return results
 
 
@@ -958,7 +1046,8 @@ def remove_videos(
 def restore_videos(
     config: Config, filenames: "list[str]", *, apply: bool = False,
 ) -> "list[RestoreResult]":
-    """Move each named, currently-disabled video back to the pool root."""
+    """Move each named, currently-disabled video back to the pool root, under
+    a free name, ``<name>_2``, when the pool has one called that already."""
     pool = _pool_dir(config)
     disabled = _disabled_dir(pool)
     results = []
@@ -967,14 +1056,11 @@ def restore_videos(
         if match is None:
             results.append(RestoreResult(filename=filename, moved=False, reason="not_found"))
             continue
-        dest = pool / match.name
-        if _find_case_insensitive(pool, match.name) is not None:
-            results.append(RestoreResult(filename=filename, moved=False, reason="conflict"))
-            continue
+        name = _name_in(pool, match.name, disabled)
         if apply:
             pool.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(match), str(dest))
-        results.append(RestoreResult(filename=filename, moved=True))
+            shutil.move(str(match), str(pool / name))
+        results.append(RestoreResult(filename=filename, moved=True, new_name=name))
     return results
 
 
@@ -1004,6 +1090,49 @@ def _named_video(pool: Path, enabled: "list[str]", filename: str) -> str:
     return name
 
 
+def _path_key(path: Path) -> str:
+    return os.path.normcase(os.path.realpath(path))
+
+
+def _intro_to_keep(pool: Path, place: Path) -> Optional[Path]:
+    """Where the intro in *place* has to be copied before a swap replaces it:
+    a free name in ``Disabled\\``. None when there is no intro there, or the
+    pool has the same video under any name."""
+    if not place.is_file():
+        return None
+    disabled = _disabled_dir(pool)
+    for folder in (pool, disabled):
+        for name in _list_dir_videos(folder):
+            video = folder / name
+            if _path_key(video) != _path_key(place) and filecmp.cmp(place, video, shallow=False):
+                return None
+    return disabled / _name_in(disabled, place.name, pool)
+
+
+def _keep_intro(pool: Path, place: Path) -> Optional[Path]:
+    dest = _intro_to_keep(pool, place)
+    if dest is not None:
+        part = dest.with_name(f"{dest.name}.{os.getpid()}{_PART_SUFFIX}")
+        with open(place, "rb") as intro:        # in use: an OSError, and the swap waits
+            try:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with open(part, "wb") as copy:
+                    shutil.copyfileobj(intro, copy)
+                shutil.copystat(place, part)
+                _replace_when_free(str(part), dest)
+            except OSError as exc:
+                raise IntroVideoError(
+                    f"The intro HyperSpin plays now, {place}, couldn't be copied to {dest.parent} ({exc}), "
+                    "so no other was put in its place. Check that SpinDoctor can write to that folder."
+                ) from exc
+            finally:
+                try:
+                    part.unlink()
+                except OSError:
+                    pass
+    return dest
+
+
 def swap_video(
     config: Config, filename: Optional[str] = None, *, apply: bool = False,
     rng: "Optional[random.Random]" = None,
@@ -1012,7 +1141,10 @@ def swap_video(
     ``intro_video_target``; with *filename*, copy that enabled video.
 
     The copy is made beside the target and takes its place once whole, so
-    one cut short (a full drive, a log-off) leaves the intro as it was.
+    one cut short (a full drive, a log-off) leaves the intro as it was. An
+    intro that isn't in the pool, such as the one HyperSpin came with, is
+    first copied to ``Disabled\\`` (:attr:`SwapResult.kept`). A target inside
+    the pool folder is never picked itself.
 
     A *filename* that isn't an enabled pool video, or that HyperSpin can't
     play, raises :class:`IntroVideoError` and leaves the target as it is:
@@ -1040,11 +1172,14 @@ def swap_video(
     """
     pool = _pool_dir(config)
     target = _target_file(config)
+    place = Path(os.path.realpath(target))      # through a link, as a copy goes
     candidates: "list[str]" = []
     skipped: "list[tuple[str, str]]" = []
     names = sorted(_list_dir_videos(pool).keys())
     if filename is not None:
         names = [_named_video(pool, names, filename)]
+    else:
+        names = [n for n in names if _path_key(pool / n) != _path_key(place)]
     for name in names:
         problem = _pool_problem(pool / name)
         if problem is None:
@@ -1055,18 +1190,26 @@ def swap_video(
         return SwapResult(picked=None, target=target, pool_size=0, skipped=skipped)
     picker = rng if rng is not None else random
     picked = picker.choice(candidates)
-    if apply:
+    kept: Optional[Path] = None
+    replaces = _path_key(pool / picked) != _path_key(place)
+    if not apply:
+        try:
+            kept = _intro_to_keep(pool, place) if replaces else None
+        except OSError:
+            pass                # in use: the swap itself waits until it can tell
+    else:
         attempts = swap_retry_attempts(target, pool)
         last_exc: Optional[OSError] = None
         # Named for this process, as a swap by hand can run while the log-on
         # one still waits. Left behind by a shutdown, `cleanup` finds it.
-        place = Path(os.path.realpath(target))      # through a link, as a copy goes
         part = place.with_name(f"{place.name}.{os.getpid()}{_PART_SUFFIX}")
         copied = False
         try:
             for attempt in range(attempts):
                 try:
                     if not copied:
+                        if replaces:
+                            kept = _keep_intro(pool, place) or kept     # a retry finds it kept
                         shutil.copy2(pool / picked, part)
                         copied = True
                     os.replace(part, place)
@@ -1087,7 +1230,8 @@ def swap_video(
                 f"{attempts} attempts, {SWAP_RETRY_DELAY_SECONDS}s "
                 f"apart — still in use? ({last_exc})"
             ) from last_exc
-    return SwapResult(picked=picked, target=target, pool_size=len(candidates), skipped=skipped)
+    return SwapResult(picked=picked, target=target, pool_size=len(candidates), skipped=skipped,
+                      kept=kept)
 
 
 # ── Windows logon auto-run ───────────────────────────────────────────────────
@@ -1201,7 +1345,8 @@ def install_autorun(
     config: Config, *, apply: bool = False, delay_minutes: Optional[float] = None,
 ) -> AutorunResult:
     """Register a Windows logon task that runs `introvideo swap --apply`
-    *delay_minutes* (default 2) after HyperSpin's intro video has ended.
+    *delay_minutes* (default: the wait it has now, else 2) after HyperSpin's
+    intro video has ended.
 
     The task itself starts at log-on with no Task Scheduler delay; its .bat
     does the waiting, without loading SpinDoctor.
@@ -1215,7 +1360,7 @@ def install_autorun(
     """
     from .startup_wait import check_minutes
 
-    minutes = check_minutes(delay_minutes)
+    minutes = autorun_minutes() if delay_minutes is None else check_minutes(delay_minutes)
     _pool_dir(config)
     _target_file(config)
     bat_path = _swap_bat_path()
@@ -1223,7 +1368,7 @@ def install_autorun(
     if not apply:
         return AutorunResult(
             bat_path=bat_path, vbs_path=vbs_path,
-            task_name=AUTORUN_TASK_NAME, registered=False,
+            task_name=AUTORUN_TASK_NAME, registered=False, minutes=minutes,
         )
 
     bat_path = _write_swap_bat(minutes)
@@ -1233,8 +1378,15 @@ def install_autorun(
     )
     return AutorunResult(
         bat_path=bat_path, vbs_path=vbs_path, task_name=AUTORUN_TASK_NAME,
-        registered=True, output=result.output,
+        registered=True, output=result.output, minutes=minutes,
     )
+
+
+def autorun_minutes() -> float:
+    """The wait the logon task's `.bat` was written with, or the default."""
+    from .startup_wait import bat_minutes
+
+    return bat_minutes(_swap_bat_path())
 
 
 def uninstall_autorun(*, apply: bool = False) -> AutorunResult:
@@ -1307,9 +1459,7 @@ def repair_autorun() -> bool:
         return False
     if not autostart.task_exists(name=AUTORUN_TASK_NAME):
         return False
-    from .startup_wait import bat_minutes
-
     if exe_gone:
-        _write_swap_bat(bat_minutes(bat_path))
+        _write_swap_bat(autorun_minutes())
     _write_swap_vbs(bat_path)
     return True

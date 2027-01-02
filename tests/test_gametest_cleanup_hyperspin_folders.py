@@ -117,5 +117,5 @@ def test_a_recovery_of_an_older_run_leaves_them_too(tmp_path, home):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text(text, encoding="utf-8")
     report = gametest.recover(cfg, None)
-    assert "Checked for files the games created: 1 removed." in report.messages
-    assert (tmp_path / VIDEO).exists() and (tmp_path / LIST).exists() and not (tmp_path / SAVE).exists()
+    assert any("since the test began: 1," in m for m in report.messages)
+    assert [Path(r["Path"]).name for r in gametest.read_csv(run_dir / "cleanup.csv")] == ["Alpha.srm"]

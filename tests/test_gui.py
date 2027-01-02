@@ -2654,6 +2654,34 @@ def test_flash_validation_rings_bell_and_sets_status(monkeypatch):
     assert app._status_var.get() == "Pick a system first."
 
 
+# ─── auto-run keeps the wait it was set to ───────────────────────────────────
+
+
+def test_enable_auto_run_keeps_the_wait_set_before(monkeypatch, tmp_path):
+    from spindoctor import introvideo
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(
+        autostart_mod, "create_logon_task",
+        lambda command, **_k: autostart_mod.TaskCreateResult("task", command, "SUCCESS"))
+    introvideo._write_swap_bat(2.5)
+    object.__new__(gui._SpinDoctorGUI)._write_refresh_bat(7)
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        monkeypatch.setattr(app, "_run_cli", Mock())
+        app._introvideo_install_autorun()
+        assert app._run_cli.call_args.args[1] == ["introvideo", "install-autorun", "--delay-minutes", "2.5"]
+        if sys.platform == "win32":
+            assert app._tools_delay_var.get() == "7"
+        else:
+            app._tools_delay_var = _Value("")   # its page part is Windows only
+        app._schedule_autorefresh()
+        assert "set SPINDOCTOR_WAIT=7" in app._refresh_bat_path().read_text(encoding="utf-8")
+    finally:
+        app.root.destroy()
+
+
 # ─── auto-run status must not read "enabled" after a failed enable ───────────
 
 
@@ -5351,9 +5379,13 @@ def test_test_games_shows_the_last_run_and_the_recover_banner(monkeypatch, tmp_p
         app._test_open_report()
         assert opened == [run_dir / "screenshots/NES/Bravo.png", run_dir / "report.html"]
         assert app._test_banner.winfo_manager() == ""
+        with open(run_dir / "results.csv", "ab") as fh:
+            fh.write(b"NES,Ch\xff\0\0\0")  # a power cut
         _testrun.set_active(run_dir, {"pid": 1})
         app._refresh_test_results()
         assert app._test_banner.winfo_manager() == "pack"
+        assert len(app._test_tree.get_children()) == 2
+        assert "1 damaged line left out" in app._test_run_label.cget("text")
     finally:
         app.root.destroy()
 
@@ -6855,6 +6887,81 @@ def test_setup_save_keeps_paths_a_migration_changed(monkeypatch, config_home):
     saved = load_config()
     assert (saved.roms_dir, saved.mame_executable) == ("E:/Games", "D:/mame.exe")
     assert app._setup_vars["roms_dir"].get() == "E:/Games"
+
+
+def test_setup_saves_paths_without_quotes_and_refuses_part_of_one(monkeypatch, config_home):
+    from spindoctor.config import load_config
+
+    app = _setup_gui(monkeypatch, config_home, roms_dir="C:/Games", backup_dir="old/relative")
+    app.messagebox = Mock()
+    app._setup_vars["roms_dir"].set('"D:\\My Games"')
+    app._save_setup()
+    assert load_config().roms_dir == app._setup_vars["roms_dir"].get() == "D:\\My Games"
+    assert load_config().backup_dir == "old/relative"      # not touched, so not a reason to refuse
+    app.messagebox.showerror.assert_not_called()
+
+    app._setup_vars["roms_dir"].set("Games")
+    app._save_setup()
+    assert load_config().roms_dir == "D:\\My Games"
+    assert "ROMs directory: Games isn't a full path" in app.messagebox.showerror.call_args[0][1]
+
+
+@pytest.mark.parametrize("step", ["load_config", "save_config"])
+@pytest.mark.parametrize("error", [PermissionError(13, "Permission denied"), RuntimeError("something else")])
+def test_a_setup_save_that_fails_says_so(monkeypatch, config_home, step, error):
+    app = _setup_gui(monkeypatch, config_home, roms_dir="C:/Games")
+    app.messagebox = Mock()
+    app._setup_vars["roms_dir"].set("D:/Games")
+    monkeypatch.setattr(gui, step, Mock(side_effect=error))
+    app._save_setup()
+    app.messagebox.showerror.assert_called_once()
+    app._flash_status.assert_not_called()
+
+
+def test_setup_says_it_saved_a_folder_that_needs_a_login(monkeypatch, config_home):
+    from spindoctor import config
+
+    app = _setup_gui(monkeypatch, config_home, roms_dir="C:/Games")
+    app._setup_vars["roms_dir"].set("//nas/Share/Games")
+    real = config.Path.exists
+
+    def exists(self):
+        if self.name == "Games":
+            raise PermissionError(13, "The user name or password is incorrect")
+        return real(self)
+    monkeypatch.setattr(config.Path, "exists", exists)
+    app._save_setup()
+    assert config.load_config().roms_dir == "//nas/Share/Games"
+    assert "roms_dir can't be opened" in app._flash_status.call_args[0][0]
+    app._refresh_systems.assert_called_once()
+
+
+def test_the_wizard_never_saves_a_blank_or_missing_folder_over_a_good_one(monkeypatch, config_home, tmp_path):
+    from spindoctor.config import load_config
+
+    roms, new = tmp_path / "Games", tmp_path / "New"
+    roms.mkdir()
+    new.mkdir()
+    saved = {"roms_dir": str(roms), "hyperspin_dir": "E:/HyperSpin"}     # E: isn't plugged in now
+    app = _setup_gui(monkeypatch, config_home, **saved)
+    app.messagebox = Mock()
+    for bad in ("", "  ", str(tmp_path / "Gone"), "Games"):
+        assert app._save_wizard_paths(saved, {**saved, "roms_dir": bad}) is None
+        assert load_config().roms_dir == str(roms)
+    assert app.messagebox.showerror.call_count == 4
+
+    assert app._save_wizard_paths(saved, {**saved, "roms_dir": f'"{new}"'}) == {"roms_dir": str(new)}
+    assert (load_config().roms_dir, load_config().hyperspin_dir) == (str(new), "E:/HyperSpin")
+    assert app._setup_vars["roms_dir"].get() == str(new)
+
+
+def test_the_wizard_does_not_open_with_blank_folders_when_the_settings_cannot_be_read(monkeypatch):
+    app = _process_gui(monkeypatch)
+    app.messagebox, app.tk = Mock(), Mock()
+    monkeypatch.setattr(gui, "load_config", Mock(side_effect=PermissionError(13, "Permission denied")))
+    app._show_first_run_wizard()
+    app.messagebox.showerror.assert_called_once()
+    app.tk.Toplevel.assert_not_called()
 
 
 def test_opening_setup_shows_what_was_saved_elsewhere(monkeypatch, config_home):

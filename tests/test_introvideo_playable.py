@@ -286,6 +286,14 @@ def test_cli_add_warns(cabinet, tmp_path):
     assert "Convert it into one: spindoctor introvideo convert --apply" in out
 
 
+def test_cli_add_of_a_video_in_disabled_suggests_no_conversion(cabinet, tmp_path):
+    """Nothing was copied, and convert doesn't look there."""
+    _cfg, pool_dir, _target = cabinet
+    _write(pool_dir / "Disabled" / "Dragon.mkv", MKV)
+    out = _run("add", str(_write(tmp_path / "in" / "Dragon.mkv", MKV)), "--apply")
+    assert "Restore it instead" in out and "introvideo convert" not in out
+
+
 # ── doctor ────────────────────────────────────────────────────────────────────
 
 def _child(check, name):

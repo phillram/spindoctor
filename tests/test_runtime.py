@@ -201,6 +201,28 @@ def test_stop_worker_ends_one_file_child_before_launcher(monkeypatch):
     assert killed == [99] and proc.waited and not proc.terminated
 
 
+def test_stop_worker_leaves_a_number_windows_gave_to_another_program(monkeypatch, tmp_path):
+    """The worker ends while the stop waits for it, and its number is used again."""
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(_runtime.tempfile, "gettempdir", lambda: str(tmp_path))
+    (tmp_path / "spindoctor-stop-99").write_text("", encoding="utf-8")
+    found = [[99, 98], [98]]
+    monkeypatch.setattr(_runtime, "_child_pids", lambda pid, name: found.pop(0))
+    killed = []
+    monkeypatch.setattr(_runtime, "_terminate_pid", killed.append)
+    proc = _FakeProc(["spindoctor-gui.exe"])
+    waits = []
+
+    def wait(timeout=None):
+        waits.append(timeout)
+        if len(waits) == 1:
+            raise subprocess.TimeoutExpired("spindoctor", timeout)
+
+    proc.wait = wait
+    _runtime.stop_worker(proc)
+    assert killed == [98] and len(waits) == 2 and not proc.terminated
+
+
 def test_stop_worker_without_child_terminates_directly(monkeypatch):
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(_runtime, "_child_pids", lambda pid, name: [])

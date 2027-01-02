@@ -42,6 +42,8 @@ One GUI instance per user is allowed by default.
 
 **Setup → Run first-run wizard**, also available in **Help → First-run setup**,
 saves core paths and runs a health check. It does not install cabinet software.
+A blank or missing folder is refused, so it can't replace one that is set; **Skip**
+leaves your settings as they are.
 
 ## Pages
 

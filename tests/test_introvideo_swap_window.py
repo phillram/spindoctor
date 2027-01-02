@@ -12,6 +12,7 @@ import random
 import shutil
 import struct
 import time
+from pathlib import Path
 
 import pytest
 
@@ -158,6 +159,41 @@ def test_swap_gives_up_after_the_clip_length_plus_margin(pool, monkeypatch):
     with pytest.raises(iv.IntroVideoError, match="after 165 attempts"):
         iv.swap_video(cfg, apply=True, rng=random.Random(1))
     assert calls["copy"] == 165 and calls["sleep"] == 164
+
+
+def test_swap_waits_to_keep_an_intro_that_is_in_use(pool, monkeypatch):
+    cfg, pool_dir, target = pool
+    _mp4(pool_dir / "next.mp4", 30.0)
+    own = _mp4(target, 10.0).read_bytes()
+    sleeps = []
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+
+    def locked(path, *args):
+        if Path(path) == target and len(sleeps) < 3:
+            raise PermissionError(13, "Permission denied", str(path))
+        return open(path, *args)
+
+    monkeypatch.setattr(iv, "open", locked, raising=False)
+    assert iv.swap_video(cfg, apply=True).kept.read_bytes() == own
+    assert len(sleeps) == 3
+
+
+def test_swap_does_not_wait_for_a_disabled_folder_it_cannot_write_to(pool, monkeypatch):
+    cfg, pool_dir, target = pool
+    _mp4(pool_dir / "next.mp4", 30.0)
+    own = _mp4(target, 10.0).read_bytes()
+    sleeps = []
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+
+    def refuse(_src, dest):
+        raise PermissionError(13, "Permission denied", str(dest))
+
+    monkeypatch.setattr(iv, "_replace_when_free", refuse)
+    disabled = pool_dir / iv.DISABLED_SUBFOLDER
+    with pytest.raises(iv.IntroVideoError) as failed:
+        iv.swap_video(cfg, apply=True)
+    assert f"couldn't be copied to {disabled}" in str(failed.value) and "in use" not in str(failed.value)
+    assert not sleeps and target.read_bytes() == own and not list(disabled.iterdir())
 
 
 # ── doctor ────────────────────────────────────────────────────────────────────

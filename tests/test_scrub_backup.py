@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
+import pytest
 from click.testing import CliRunner
 
 from spindoctor.cli import cli
@@ -123,32 +125,21 @@ def test_scrub_backup_creates_manifest_json(tmp_path, monkeypatch):
 
 # ─── CLI: scrub --backup-dir (dry-run) ───────────────────────────────────────
 
-def test_scrub_backup_dir_works_in_dry_run(tmp_path, monkeypatch):
-    """--backup-dir creates a snapshot even without --apply (dry-run mode).
-
-    The backup is created so users can capture state before deciding to apply.
-    No data is deleted in dry-run mode.
-    """
+def test_scrub_preview_makes_no_backup_folder(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(
         "spindoctor.config.CONFIG_FILE", tmp_path / ".spindoctor" / "config.json"
     )
     rl = tmp_path / "rl"
-    rl.mkdir()
+    _make_stat_file(rl, "classic", "MAME")
     _write_cfg(tmp_path, str(rl), str(tmp_path / "hs"))
     backup_dir = tmp_path / "backups"
-    backup_dir.mkdir()
 
-    runner = CliRunner()
-    result = runner.invoke(cli, ["scrub", "--stats", "--backup-dir", str(backup_dir)])
+    result = CliRunner().invoke(cli, ["scrub", "--stats", "--backup-dir", str(backup_dir)])
     assert result.exit_code == 0
     assert "DRY RUN" in result.output
-    # A snapshot folder should now be created even in dry-run
-    subdirs = list(backup_dir.iterdir())
-    assert len(subdirs) == 1, f"Expected snapshot folder, got: {subdirs}"
-    assert subdirs[0].name.startswith("scrub-")
-    # Output should mention snapshot / dry-run
-    assert "snapshot" in result.output.lower() or "dry-run" in result.output.lower()
+    assert "Would back up 1 file(s)" in result.output
+    assert not backup_dir.exists()
 
 
 # ─── CLI: scrub --stats with actual files (regression: is_relative_to Python 3.8) ──
@@ -498,3 +489,147 @@ def test_scrub_hs_favorites_backup_includes_files(tmp_path, monkeypatch):
     backed_names = [Path(e["backup"]).name for e in manifest["files"]]
     assert "Super Nintendo_Favorites.ini" in backed_names
     assert "Super Nintendo.xml" in backed_names
+
+
+# ─── a scrub and its restore, on a cabinet with its three wheels ─────────────
+
+@pytest.fixture
+def cabinet(tmp_path, monkeypatch):
+    """Favorites, Recently Played and Most Played built, with a theme of the
+    user's own in each, and play statistics for one console."""
+    from spindoctor import favorites as fav
+    from spindoctor.one_launch import BEGIN, END
+
+    hs, rl, cfg_file = _build_hs_layout(tmp_path)
+    monkeypatch.setattr("spindoctor.config.CONFIG_FILE", cfg_file)
+    store = cfg_file.parent / "favorites.json"
+    store.write_text(json.dumps({"target_system": "Favorites", "entries": [{
+        "system": "Super Nintendo", "rom_name": "Kirby", "display_name": "Kirby",
+        "added": "2026-01-01T00:00:00"}]}), encoding="utf-8")
+    monkeypatch.setattr(fav, "FAVORITES_FILE", store)
+    monkeypatch.setattr(fav.load_store, "__defaults__", (store,))
+    monkeypatch.setattr(fav.save_store, "__defaults__", (store, None))
+    monkeypatch.setattr("spindoctor.statsclear.rocketlauncher_running", lambda: False)
+    for wheel in ("Favorites", "Recently Played", "Most Played"):
+        for path, text in (
+            (hs / "Databases" / wheel / f"{wheel}.xml", f"<menu><game name='{wheel} game'/></menu>"),
+            (hs / "Media" / wheel / "Themes" / "default.zip", f"{wheel} theme"),
+            (rl / "Modules" / "PCLauncher" / wheel / "Kirby.ini", "[Kirby]\n"),
+            (rl / "Settings" / wheel / "Games.ini",
+             f"[Mine]\nSystem=\n\n{BEGIN}\n[Kirby]\nSystem=Super Nintendo\n{END}\n"),
+        ):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+    _write_fav_files(hs, "Super Nintendo", ini=True, txt=True, xml_fav=True)
+    _make_stat_file(rl, "newer", "Super Nintendo")
+    return tmp_path
+
+
+def _files(root: Path) -> dict:
+    return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*"))
+            if p.is_file() and "backups" not in p.parts and not p.name.endswith(".bak")}
+
+
+def _scrub(cabinet, *args):
+    result = CliRunner().invoke(
+        cli, ["scrub", *args, "--backup-dir", str(cabinet / "backups"), "--apply"])
+    assert result.exit_code == 0, result.output
+    return next((cabinet / "backups").glob("scrub-*"))
+
+
+def test_restore_puts_back_everything_a_scrub_deleted(cabinet):
+    before = _files(cabinet)
+    folder = _scrub(cabinet, "--favorites", "--stats", "--hs-favorites")
+    assert str(Path("hs/Media/Most Played/Themes/default.zip")) not in _files(cabinet)
+
+    result = CliRunner().invoke(cli, ["scrub-restore", str(folder), "--apply"])
+    assert result.exit_code == 0, result.output
+    assert _files(cabinet) == before
+
+
+def test_restore_copies_newer_statistics_before_it_replaces_them(cabinet):
+    folder = _scrub(cabinet, "--stats")
+    stats = cabinet / "rl" / "Data" / "Statistics" / "Super Nintendo.ini"
+    stats.write_text("[Kirby]\nNumber_of_Times_Played=99\n", encoding="utf-8")
+    newer = stats.read_bytes()
+
+    preview = CliRunner().invoke(cli, ["scrub-restore", str(folder)])
+    assert "1 file(s) changed since the backup" in " ".join(preview.output.split())
+    assert stats.read_bytes() == newer and len(list((cabinet / "backups").iterdir())) == 1
+
+    result = CliRunner().invoke(cli, ["scrub-restore", str(folder), "--apply"])
+    assert result.exit_code == 0, result.output
+    assert b"TimesPlayed=7" in stats.read_bytes()
+    kept = next((cabinet / "backups").glob("before-restore-*"))
+    result = CliRunner().invoke(cli, ["scrub-restore", str(kept), "--apply"])
+    assert result.exit_code == 0, result.output
+    assert stats.read_bytes() == newer
+
+
+def test_restore_puts_back_the_favorite_marks_and_keeps_later_edits(cabinet):
+    folder = _scrub(cabinet, "--hs-favorites")
+    wheel = cabinet / "hs" / "Databases" / "Super Nintendo"
+    edited = ('<menu><!-- mine --><game name="Kirby" index="a"><description>Kirby 2</description></game>'
+              '<game name="F-Zero"/></menu>')
+    (wheel / "Super Nintendo.xml").write_text(edited, encoding="utf-8")
+    (wheel / "favorites.txt").write_bytes(b"F-Zero\r\n")
+
+    result = CliRunner().invoke(cli, ["scrub-restore", str(folder), "--apply"])
+    assert result.exit_code == 0, result.output
+    assert (wheel / "Super Nintendo.xml").read_text(encoding="utf-8") == edited.replace(
+        'name="Kirby"', 'name="Kirby" favorite="1"')
+    assert (wheel / "favorites.txt").read_bytes() == b"F-Zero\r\nKirby\r\n"
+    assert (wheel / "Super Nintendo_Favorites.ini").exists()
+
+
+def test_restore_takes_the_newest_backup_in_the_folder_and_names_it(cabinet):
+    backups = cabinet / "backups"
+    for stamp, text in (("20260101_120000", "old"), ("20260102_120000", "new"), ("20260103_120000", None)):
+        (backups / f"scrub-{stamp}").mkdir(parents=True)
+        if text:
+            (backups / f"scrub-{stamp}" / "a.txt").write_text(text, encoding="utf-8")
+            (backups / f"scrub-{stamp}" / "manifest.json").write_text(json.dumps(
+                {"files": [{"original": str(cabinet / "a.txt"), "backup": "a.txt"}]}), encoding="utf-8")
+
+    result = CliRunner().invoke(cli, ["scrub-restore", str(backups), "--apply"])
+    assert result.exit_code == 0, result.output
+    assert "scrub-20260102_120000" in result.output.replace("\n", "")
+    assert (cabinet / "a.txt").read_text(encoding="utf-8") == "new"
+
+
+@pytest.mark.parametrize("busy", ["game", "launch test"])
+def test_a_full_scrub_is_refused_while_a_game_or_launch_test_runs(cabinet, monkeypatch, busy):
+    from spindoctor import _testrun
+
+    if busy == "game":
+        monkeypatch.setattr("spindoctor.statsclear.rocketlauncher_running", lambda: True)
+    else:
+        def refuse(what):
+            raise _testrun.ActiveRunError(f"A launch test is running; can't {what}.")
+        monkeypatch.setattr(_testrun, "refuse_during_test_run", refuse)
+    before = _files(cabinet)
+    result = CliRunner().invoke(cli, ["scrub", "--backup-dir", str(cabinet / "backups"), "--apply"])
+    assert result.exit_code == 1 and "Not changed" in result.output
+    assert _files(cabinet) == before and not (cabinet / "backups").exists()
+
+
+@pytest.mark.parametrize("fails", ["at the start", "halfway"])
+def test_nothing_is_scrubbed_when_the_backup_cant_be_made(cabinet, monkeypatch, fails):
+    if fails == "at the start":
+        (cabinet / "backups").write_text("a file, not a folder", encoding="utf-8")
+    before = _files(cabinet)
+    if fails == "halfway":
+        real, copied = shutil.copy2, []
+
+        def copy2(src, dst):
+            if copied:
+                raise OSError(28, "No space left on device")
+            copied.append(dst)
+            return real(src, dst)
+
+        monkeypatch.setattr(shutil, "copy2", copy2)
+    result = CliRunner().invoke(
+        cli, ["scrub", "--backup-dir", str(cabinet / "backups" / "here"), "--apply"])
+    assert result.exit_code == 1 and "Not changed" in result.output
+    assert _files(cabinet) == before
+    assert not list(cabinet.glob("backups/here/*"))     # no half-made backup

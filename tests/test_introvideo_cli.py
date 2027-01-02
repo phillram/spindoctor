@@ -65,6 +65,17 @@ def test_introvideo_add_already_present_is_noop(cabinet):
     assert "already in pool" in result.output
 
 
+def test_introvideo_add_of_a_video_in_disabled_says_to_restore_it(cabinet, tmp_path):
+    source = tmp_path / "Other name.mp4"
+    source.write_bytes((cabinet["pool_dir"] / "Existing.mp4").read_bytes())
+    runner = CliRunner()
+    runner.invoke(cli, ["introvideo", "remove", "Existing.mp4", "--apply"])
+    result = runner.invoke(cli, ["introvideo", "add", str(source), "--apply"])
+    assert result.exit_code == 0, result.output
+    assert 'introvideo restore "Existing.mp4" --apply' in result.output
+    assert [p.name for p in cabinet["pool_dir"].iterdir()] == ["Disabled"]
+
+
 def test_introvideo_remove_moves_to_disabled_not_deleted(cabinet):
     runner = CliRunner()
     result = runner.invoke(cli, ["introvideo", "remove", "Existing.mp4", "--apply"])
@@ -81,13 +92,14 @@ def test_introvideo_remove_not_found_reports_cleanly(cabinet):
 
 
 @pytest.mark.parametrize("flags", [["--apply"], []])
-def test_introvideo_remove_fails_when_disabled_has_that_name(cabinet, flags):
+def test_introvideo_remove_names_the_free_name_it_uses(cabinet, flags):
     disabled = cabinet["pool_dir"] / "Disabled" / "Existing.mp4"
     disabled.parent.mkdir(exist_ok=True)
     disabled.write_bytes(b"another video")
     result = CliRunner().invoke(cli, ["introvideo", "remove", "Existing.mp4", *flags])
-    assert result.exit_code == 1 and "skipped" in result.output
-    assert (cabinet["pool_dir"] / "Existing.mp4").exists() and disabled.read_bytes() == b"another video"
+    assert result.exit_code == 0 and "as Existing_2.mp4" in " ".join(result.output.split())
+    assert disabled.with_name("Existing_2.mp4").exists() is bool(flags)
+    assert disabled.read_bytes() == b"another video"
 
 
 def test_introvideo_restore_moves_back_to_pool(cabinet):
@@ -129,17 +141,16 @@ def test_introvideo_remove_multiple_filenames_in_one_call(cabinet):
 def test_introvideo_swap_dry_run_then_apply(cabinet):
     # A single enabled video makes the random pick deterministic.
     runner = CliRunner()
-    before = cabinet["target"].exists()
-    assert not before
+    cabinet["target"].write_bytes(b"not in the pool")
 
     dry = runner.invoke(cli, ["introvideo", "swap"])
     assert dry.exit_code == 0, dry.output
-    assert "Existing.mp4" in dry.output
-    assert not cabinet["target"].exists()
+    assert "Existing.mp4" in dry.output and "Would first copy the intro that is there" in dry.output
+    assert cabinet["target"].read_bytes() == b"not in the pool"
 
     applied = runner.invoke(cli, ["introvideo", "swap", "--apply"])
     assert applied.exit_code == 0, applied.output
-    assert cabinet["target"].exists()
+    assert (cabinet["pool_dir"] / "Disabled" / "Intro.mp4").read_bytes() == b"not in the pool"
     assert cabinet["target"].read_bytes() == (cabinet["pool_dir"] / "Existing.mp4").read_bytes()
 
 
@@ -222,8 +233,15 @@ def test_introvideo_install_autorun_apply_registers_task(cabinet, tmp_path, monk
     assert result.exit_code == 0, result.output
     assert calls["name"] == "SpinDoctor Intro Swap"
     assert "wscript.exe" in calls["command"]
-    assert (fake_home / ".spindoctor" / "spindoctor-intro-swap.bat").exists()
+    bat = fake_home / ".spindoctor" / "spindoctor-intro-swap.bat"
+    assert "set SPINDOCTOR_WAIT=2\n" in bat.read_text(encoding="utf-8")
     assert (fake_home / ".spindoctor" / "spindoctor-intro-swap.vbs").exists()
+
+    # Registering it again without a wait, as after an upgrade, keeps the one it has.
+    runner.invoke(cli, ["introvideo", "install-autorun", "--delay-minutes", "7", "--apply"])
+    result = runner.invoke(cli, ["introvideo", "install-autorun", "--apply"])
+    assert result.exit_code == 0 and "swaps 7 minute(s)" in " ".join(result.output.split())
+    assert "set SPINDOCTOR_WAIT=7\n" in bat.read_text(encoding="utf-8")
 
 
 def test_introvideo_uninstall_autorun_apply_removes_task(cabinet, monkeypatch):

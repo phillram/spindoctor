@@ -26,13 +26,15 @@ written as ``N_Name=`` / ``N_Description=`` / ``N_Time_Played=-3``.
 from __future__ import annotations
 
 import fnmatch
+import os
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
-from ._text import read_windows_text_with_encoding
+from ._play_dates import possible_play_dates
+from ._text import decode_windows_text, read_windows_text_with_encoding
 from ._utils import atomic_write_bytes
 from .playtime import balanced_name, stat_files
 from .recent import _parse_time
@@ -368,8 +370,12 @@ class _Survivors:
         return (s, _disc_free(description)) not in self.left_disc_free
 
 
-def plan_stats_clear(rl_dir: Path, selection: StatsSelection) -> StatsClearPlan:
-    """Work out every file change without writing anything."""
+def plan_stats_clear(rl_dir: Path, selection: StatsSelection,
+                     earlier: Optional[dict] = None) -> StatsClearPlan:
+    """Work out every file change without writing anything.
+
+    With *earlier* (the files as they were, ``{file_key(path): bytes}``) a
+    selected game isn't cleared: it goes back to what it was there."""
     plan = StatsClearPlan()
     systems = _Patterns(selection.systems)
     games = _Patterns(selection.games)
@@ -380,6 +386,7 @@ def plan_stats_clear(rl_dir: Path, selection: StatsSelection) -> StatsClearPlan:
     totals: dict = {}  # system -> total after the change
     changed_totals: dict = {}
     survivors = _Survivors()
+    returning: set = set()  # (system, game) that goes back to what it was
 
     for path in files:
         if _is_global_file(path):
@@ -389,6 +396,8 @@ def plan_stats_clear(rl_dir: Path, selection: StatsSelection) -> StatsClearPlan:
         wheel = _load(path, system, plan.skipped)
         if wheel is None:
             continue
+        if earlier is not None and earlier.get(file_key(path)) == wheel.data:
+            in_scope = False
         game_blocks = [b for b in wheel.blocks if _is_game(b)]
         gone = []
         for b in game_blocks:
@@ -402,17 +411,35 @@ def plan_stats_clear(rl_dir: Path, selection: StatsSelection) -> StatsClearPlan:
             gone.append(b)
         gone_ids = {id(b) for b in gone}
         staying = [b for b in game_blocks if id(b) not in gone_ids]
-        left.extend((system, b) for b in staying)
+        back = _games_in((earlier or {}).get(file_key(path)))
+        back = {name: block for name, block in back.items() if name in {_exact(b.name) for b in gone}}
+        for b in gone:
+            block = back.get(_exact(b.name))
+            if block is not None:
+                block.lines = block.lines[:block.content_end()]
+                if not block.lines[-1].endswith("\n"):  # it was the last one in its file
+                    block.lines[-1] += wheel.nl
+                block.lines += b.lines[b.content_end():]
+        left.extend((system, b) for b in [*staying, *back.values()])
         general = next((b for b in wheel.blocks if b.key == "general"), None)
         if not gone:
             totals[system] = _num(general.values().get("system_total_played_time")) if general else 0
             continue
 
-        new_total = sum(_num(b.values().get("total_time_played")) for b in staying)
+        cleared = [ClearedGame(system, balanced_name(b.name), _seconds(b) - _seconds(back.get(_exact(b.name))))
+                   for b in gone]
+        old_total = general.values().get("system_total_played_time", "") if general else ""
+        if earlier is not None and re.fullmatch(r"\d+", old_total):
+            new_total = max(0, int(old_total) - sum(c.seconds for c in cleared))
+        else:
+            new_total = sum(_seconds(b) for b in [*staying, *back.values()])
         totals[system] = changed_totals[system] = new_total
+        # Not the games that go back: the tables hold their newer values.
         survivors.add(system, gone, staying)
+        returning |= {(system.casefold(), name) for name in back}
 
-        blocks = [b for b in wheel.blocks if id(b) not in gone_ids]
+        blocks = [back.get(_exact(b.name)) if id(b) in gone_ids else b for b in wheel.blocks]
+        blocks = [b for b in blocks if b is not None]
         if general is not None:
             _set_key(general, "System_Total_Played_Time", str(new_total), wheel.nl)
         for b in blocks:
@@ -426,14 +453,13 @@ def plan_stats_clear(rl_dir: Path, selection: StatsSelection) -> StatsClearPlan:
             ]
             for e in kept_entries:
                 e.system = system
-            candidates = [_candidate(system, g, field_name) for g in staying]
+            candidates = [_candidate(system, g, field_name) for g in [*staying, *back.values()]]
             _replace_body(b, _table_lines(_top_up(kept_entries, candidates), value_key,
                                           with_system=False, empty_value=str(_MISSING)), wheel.nl)
         new_bytes = _encode(wheel, _join(blocks, wheel.ending))
         plan.changes.append(FileChange(
             path=path, system=system, old_bytes=wheel.data, new_bytes=new_bytes,
-            cleared=[ClearedGame(system, balanced_name(b.name), _num(b.values().get("total_time_played")))
-                     for b in gone],
+            cleared=cleared,
         ))
 
     plan.unmatched_systems = systems.unmatched()
@@ -443,16 +469,18 @@ def plan_stats_clear(rl_dir: Path, selection: StatsSelection) -> StatsClearPlan:
     if plan.changes:
         for path in files:
             if _is_global_file(path):
-                change = _plan_global(path, plan, left, totals, changed_totals, survivors.gone)
+                change = _plan_global(path, plan, left, totals, changed_totals, survivors.gone,
+                                      returning, earlier)
                 if change is not None:
                     plan.changes.append(change)
     return plan
 
 
 def _plan_global(path: Path, plan: StatsClearPlan, left: list, totals: dict,
-                 changed_totals: dict, gone: Callable) -> Optional[FileChange]:
+                 changed_totals: dict, gone: Callable, returning: set,
+                 earlier: Optional[dict]) -> Optional[FileChange]:
     wheel = _load(path, "", plan.skipped)
-    if wheel is None:
+    if wheel is None or (earlier is not None and earlier.get(file_key(path)) == wheel.data):
         return None
 
     for b in wheel.blocks:
@@ -461,8 +489,10 @@ def _plan_global(path: Path, plan: StatsClearPlan, left: list, totals: dict,
             if re.fullmatch(r"-?\d+", raw or ""):
                 _set_key(b, "Total_Global_Played_Time",
                          str(max(0, int(raw) - plan.cleared_seconds)), wheel.nl)
+            elif earlier is not None:  # a launch that failed blanked it, as it does a wheel's total
+                _set_key(b, "Total_Global_Played_Time", str(sum(totals.values())), wheel.nl)
         elif b.key == "last_played_games":
-            _plan_last_played(b, left, gone, wheel.nl)
+            _plan_last_played(b, left, gone, returning, wheel.nl)
         elif b.key == "topten_system_most_played":
             changed = {s.casefold(): t for s, t in changed_totals.items()}
             entries = []
@@ -499,9 +529,10 @@ def _plan_global(path: Path, plan: StatsClearPlan, left: list, totals: dict,
     return FileChange(path=path, system="", old_bytes=wheel.data, new_bytes=new_bytes)
 
 
-def _plan_last_played(block: _Block, left: list, gone: Callable, nl: str) -> None:
+def _plan_last_played(block: _Block, left: list, gone: Callable, returning: set, nl: str) -> None:
     """Drop cleared games' launches; fill the free slots with older launches of
-    games that are left, newest first, so the list stays in date order."""
+    games that are left, newest first, so the list stays in date order. The
+    launch a *returning* game had before goes back among the others."""
     kept = [e for e in _read_entries(block, "Date") if not gone(e.system, e.description)]
     dates = [_parse_time(e.value) for e in kept if e.value]
     oldest: Optional[datetime] = min((d for d in dates if d), default=None)
@@ -513,15 +544,21 @@ def _plan_last_played(block: _Block, left: list, gone: Callable, nl: str) -> Non
         for system, g in left:
             raw = g.values().get("last_time_played") or g.values().get("last_played") or ""
             when = _parse_time(raw) if raw else None
-            if when is None or (oldest is not None and when >= oldest):
+            if when is None:
+                continue
+            if oldest is not None and when >= oldest and (system.casefold(), _exact(g.name)) not in returning:
                 continue
             if (system.casefold(), _exact(g.name)) in listed:
                 continue
             entry = _candidate(system, g, "last_time_played")
             entry.value = raw
             extra.append((when, entry))
-        extra.sort(key=lambda pair: pair[0], reverse=True)
-    rows = (kept + [e for _, e in extra])[:_SLOTS]
+    rows = [(_parse_time(e.value), e) for e in kept]
+    for when, entry in sorted(extra, key=lambda pair: pair[0], reverse=True):
+        # Put in, not sorted in: without an AM/PM sign the list's own order is surer than its dates.
+        place = next((i for i, (other, _e) in enumerate(rows) if other and other < when), len(rows))
+        rows.insert(place, (when, entry))
+    rows = [e for _, e in rows[:_SLOTS]]
     body = []
     for i in range(1, _SLOTS + 1):
         e = rows[i - 1] if i <= len(rows) else None
@@ -532,6 +569,151 @@ def _plan_last_played(block: _Block, left: list, gone: Callable, nl: str) -> Non
             f"{i}_Date={e.value if e else ''}",
         ]
     _replace_body(block, body, nl)
+
+
+# ─── taking back one launch ───────────────────────────────────────────────────
+
+# Seconds after a launch in which its play can begin, unless the run waited longer.
+_LAUNCH_WINDOW = 300
+
+
+def file_key(path) -> str:
+    return os.path.normcase(str(path))
+
+
+def read_stats(rl_dir: Path) -> dict:
+    """``{file_key(path): bytes}`` of every statistics file."""
+    return {file_key(p): p.read_bytes() for p in stat_files(Path(rl_dir))}
+
+
+def _games_in(data: Optional[bytes]) -> dict:
+    """``{game: its block}`` of a statistics file's content."""
+    if not data:
+        return {}
+    return {_exact(b.name): b for b in _split_blocks(decode_windows_text(data)[0]) if _is_game(b)}
+
+
+def _seconds(block: Optional[_Block]) -> int:
+    return _num(block.values().get("total_time_played")) if block else 0
+
+
+def _parts(data: bytes) -> set:
+    """What RocketLauncher never takes out of a statistics file: its sections
+    and each game's values. ``ValueError`` when it isn't text."""
+    text = decode_windows_text(data)[0]
+    if "\0" in text:
+        raise ValueError("zero bytes")
+    parts: set = set()
+    for b in _split_blocks(text):
+        if b.name is not None:
+            parts.add((_exact(b.name), ""))
+            if _is_game(b):
+                parts |= {(_exact(b.name), key) for key in b.values()}
+    return parts
+
+
+def damaged_since(paths: Iterable[Path], before: dict) -> list:
+    """The files among *paths* that lack something they had in *before*
+    (:func:`read_stats`): a power cut leaves them empty, full of zero bytes, or
+    cut short."""
+    damaged = []
+    for path in paths:
+        try:
+            had = _parts(before[file_key(path)])
+        except ValueError:
+            continue        # damaged already then
+        try:
+            whole = had <= _parts(path.read_bytes())
+        except (FileNotFoundError, ValueError):
+            whole = False
+        if not whole:
+            damaged.append(path)
+    return damaged
+
+
+def _is_that_play(path: Path, before: Optional[_Block], now: Optional[_Block],
+                  launched: float, start_by: float) -> bool:
+    """Whether *now* is *before* plus one play, and that play is the one of the
+    game launched at *launched*, which had until *start_by* to open."""
+    if now is None:
+        return False
+    values = now.values()
+    # A game's first play is saved as -1 in Data/Statistics (playtime.RL_STORED_COUNT_OFFSET).
+    unplayed = -2 if path.parent.name.casefold() == "statistics" else 0
+    count = _num(before.values().get("number_of_times_played")) if before else unplayed
+    if _num(values.get("number_of_times_played")) != count + 1:
+        return False
+    date = values.get("last_time_played") or values.get("last_played") or ""
+    window = max(_LAUNCH_WINDOW, start_by - launched)
+    # The date may be the play's start or its end.
+    return any(-5 <= when.timestamp() - launched - played <= window
+               for when in possible_play_dates(date) or filter(None, [_parse_time(date)])
+               for played in (0, max(0, _seconds(now) - _seconds(before))))
+
+
+def _listed_since(before: Optional[bytes], now: Optional[bytes]) -> set:
+    """``{(system, game, date)}`` of the plays that ``Global Statistics.ini``
+    lists as the last ones *now*, and didn't in *before*."""
+    def listed(data: Optional[bytes]) -> set:
+        return {(e.system.strip().casefold(), _exact(e.description or e.name), e.value.strip())
+                for b in _split_blocks(decode_windows_text(data or b"")[0]) if b.key == "last_played_games"
+                for e in _read_entries(b, "Date")}
+
+    return listed(now) - listed(before)
+
+
+def only_global_lists(rl_dir: Path, before: dict, system: str, game: str) -> bool:
+    """Whether *game* was played since *before* by ``Global Statistics.ini``
+    alone: its wheel's file was damaged, and put back."""
+    now = read_stats(rl_dir)
+    return any((s, g) == (system.casefold(), _exact(game)) for key, data in now.items() if _is_global_file(Path(key))
+               for s, g, _date in _listed_since(before.get(key), data))
+
+
+ONLY_THE_LAUNCH = "only the launch"     # nothing else was played
+WITH_OTHERS = "with others"             # the launch was saved, and so were later plays
+NOT_FOUND = "not found"                 # later plays only: no sign of the launch
+UNCLEAR = "unclear"
+
+
+def what_was_played(rl_dir: Path, before: dict, system: str, game: str,
+                    launched: float, start_by: float) -> str:
+    """What was saved since *before* (:func:`read_stats`), when *game* of
+    *system* was launched at *launched* and had until *start_by* to open: one
+    of the constants above."""
+    now = read_stats(rl_dir)
+    changed: set = set()
+    found = []
+    recent: set = set()
+    try:
+        for key in set(before) | set(now):
+            path = Path(key)
+            if before.get(key) == now.get(key):
+                continue
+            if _is_global_file(path):
+                recent |= _listed_since(before.get(key), now.get(key))
+                continue
+            old, new = _games_in(before.get(key)), _games_in(now.get(key))
+            for name in set(old) | set(new):
+                a, b = old.get(name), new.get(name)
+                if a and b and a.values() == b.values():
+                    continue
+                if (_system_of(path).casefold(), name) == (system.casefold(), _exact(game)):
+                    found.append(_is_that_play(path, a, b, launched, start_by))
+                else:
+                    changed.add((key, name))
+    except UnicodeDecodeError:
+        return UNCLEAR
+    if not all(found):
+        return UNCLEAR
+    # Plays that only this list still has, as a power cut took them from their wheel's file.
+    until = launched + max(_LAUNCH_WINDOW, start_by - launched)
+    changed |= {(s, g) for s, g, date in recent if (s, g) != (system.casefold(), _exact(game))
+                or not (found or any(launched - 5 <= when.timestamp() <= until
+                                     for when in possible_play_dates(date) or filter(None, [_parse_time(date)])))}
+    if not changed:
+        return ONLY_THE_LAUNCH
+    return WITH_OTHERS if found else NOT_FOUND
 
 
 # ─── applying ─────────────────────────────────────────────────────────────────

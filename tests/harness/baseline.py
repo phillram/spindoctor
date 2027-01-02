@@ -136,7 +136,7 @@ def _setup_for(preset: str):
     if preset.startswith("diff <BACKUP_FOLDER>"):
         return [_BACKUP[0]], {"<BACKUP_FOLDER>": _BACKUP[1]}
     if preset.startswith("scrub-restore"):
-        return ([["scrub", "--stats", "--backup-dir", "<STAGING>/Scrub"]],
+        return ([["scrub", "--stats", "--backup-dir", "<STAGING>/Scrub", "--apply"]],
                 {"<BACKUP_PATH>": "<NEWEST:root:Staging/Scrub/scrub-*>"})
     if "--undo <MANIFEST>" in preset and preset.startswith("batch-edit"):
         return ([["batch-edit", "--system", "<SYSTEM>", "--set", "genre=Harness Check", "--apply"]],

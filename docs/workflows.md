@@ -55,8 +55,13 @@ Prime*" --backup-dir <folder> --apply` (or pick what to clear with `--system`
 and `--game`; `*` and `?` work). It edits RocketLauncher's files in place:
 each wheel's file loses those games and its total and top-ten lists are
 rebuilt, and `Global Statistics.ini` follows. Run it with RocketLauncher
-closed, then run the two rebuilds above. `scrub-restore` puts the backed-up
-files back. In the GUI it's **Custom Wheels → Reset wheel data (scrub)**:
+closed, then run the two rebuilds above. `scrub-restore <folder>` puts back
+everything that run changed or deleted, wheels and themes included; give it
+the `scrub-<timestamp>` folder, or the folder that is in for the newest one.
+Files that changed since the scrub, such as newer play statistics, are first
+copied to a `before-restore-<timestamp>` folder beside it, which
+`scrub-restore` takes too. HyperSpin's own favorites are marked again in the
+databases you have now, so later edits stay. In the GUI it's **Custom Wheels → Reset wheel data (scrub)**:
 Play statistics of "Every game except these", with the games' names.
 
 ![Reset wheel data (scrub): what to clear, which games, the backup folder, and Restore](screenshots/07-custom-wheels-reset.png)
@@ -402,9 +407,19 @@ RocketLauncher statistics are backed up and restored after each game.
 `--cleanup report` lists new files (default); `remove` backs up and removes
 eligible new files, never pre-existing ones; `off` disables tracking.
 HyperSpin's `Media` and `Databases` are never looked in: games don't write
-there, and another program may add wheel media or lists during a run.
+there, and another program may add wheel media or lists during a run. Neither
+are SpinDoctor's own settings, results, backup, temporary, and output folders.
 Use **Stop after this game** for a clean end. After a crash/forced stop, run
 `spindoctor test --recover`; ranked-wheel rebuilds refuse unfinished runs.
+
+A recovery can come days later, so it takes only the launch that was cut off
+out of the play statistics, and keeps what was played since. When it can't tell
+them apart (the same game was played again), it leaves the statistics alone and
+says how to go back to those from before the test. A statistics file that a power
+cut damaged is put back as it was before the test. A copy of them all from before
+the recovery is in the run folder, in `stats-before-recovery`. New files are only
+listed, also after a `remove` run. When it can't do its work (the run folder's
+drive is unplugged), it says why, ends with an error, and can be run again.
 
 ![The Test games page](screenshots/11-test-games.png)
 
@@ -422,11 +437,14 @@ spindoctor introvideo install-autorun
 ```
 
 Repeat modifying commands with `--apply`. Remove/restore retires/re-enables
-pool files without permanent deletion. Swap overwrites the configured target
+pool files without permanent deletion. A video never replaces another one: if
+its name is taken, it is added, removed, or restored as `<name>_2`. Swap overwrites the configured target
 with a copy, and picks only videos HyperSpin can play: an FLV, or an MP4 with
 H.264 video and AAC sound, judged by the file's contents, not its name. `list`
 shows why it skips any other, such as an MKV renamed `.mp4`. The copy is made
-beside the target first, so a swap cut short leaves the old intro whole.
+beside the target first, so a swap cut short leaves the old intro whole. An
+intro that isn't in the pool, such as the one HyperSpin came with, is first
+copied to `Disabled\`; `restore` puts it in rotation.
 
 Swap picks at random. To use one video, name it: `spindoctor introvideo swap
 "Capcom Intro.mp4"`, or select it on the GUI's Intro Video page and click
@@ -434,7 +452,7 @@ Swap picks at random. To use one video, name it: `spindoctor introvideo swap
 until the next swap: auto-run picks at random at every login, so turn it off
 (`introvideo uninstall-autorun`, or **Disable auto-run**) to keep your choice.
 Auto-run waits for the intro HyperSpin is playing to end, then `--delay-minutes`
-more (2 by default), before it loads.
+more (2 at first; enabling it again keeps the wait it has), before it loads.
 
 `spindoctor introvideo convert` shows how each video HyperSpin can't play would
 become `<name>.mp4`, and `--apply` converts them with ffmpeg (the GUI's
@@ -453,8 +471,9 @@ become `<name>.mp4`, and `--apply` converts them with ffmpeg (the GUI's
 A converted file must read as one HyperSpin plays and be as long as the
 original, or nothing changes. The original then moves to `Disabled\`, never
 deleted (`restore` puts it back). Re-encoding takes a while and uses most of the
-processor, so convert when nobody is playing. You can stop it at any time: a
-finished video stays converted, and the next run does the rest.
+processor, so convert when nobody is playing. You can stop it at any time: that
+ends ffmpeg and removes the partial file, a finished video stays converted, and
+the next run does the rest.
 
 Videos downloaded from YouTube are usually AV1 or VP9 with Opus sound. yt-dlp
 can fetch H.264 with AAC sound instead, which needs no conversion:
@@ -482,7 +501,7 @@ command-specific, not universal guarantees.
 | Batch edit / rename / clone | Owning command's `--undo <manifest>`. A field changed again after a batch edit keeps its new value and is listed |
 | Misplaced / restructure | Owning command's undo; manifests live in the ROM tree |
 | Theme swap | `theme-apply --undo latest` |
-| Scrub | `scrub-restore` using its backup |
+| Scrub | `scrub-restore` using its backup, made by `--backup-dir` (a preview makes none) |
 | Backup snapshot | `backup restore`, inspect first |
 | Permanent delete / discarded recovery data | Independent backup only |
 

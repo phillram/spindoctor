@@ -10,10 +10,19 @@ spindoctor config set default_metadata_source auto
 spindoctor config set region_preferences "USA,World,Europe,Japan"
 ```
 
-Settings save immediately, without `--apply`. The wizard requires existing
-folders and offers current values on re-run. `config set` handles scalar/list
-values; use dedicated commands for mappings. `config show` hides passwords and
-keys but shows your user names and folders, so review it before sharing.
+Settings save immediately, without `--apply`. Both wizards offer the current
+values on re-run. The GUI's never puts a blank or missing folder in place of one
+that is set. `config set` handles scalar/list values; use dedicated commands for
+mappings. `config show` hides passwords and keys but shows your user names and
+folders, so review it before sharing.
+
+Type a folder or file as a full path, such as `D:\Games`: part of one is refused,
+as it would depend on where SpinDoctor is started. `mame_executable` and
+`ffmpeg_path` can also be just a name, such as `mame.exe`, of a program on PATH.
+Quotes around a path, which Windows' **Copy as path** adds, are left out.
+
+A setting SpinDoctor doesn't know, added by hand or by another version, stays in
+`config.json` when it saves.
 
 If a hand edit leaves `config.json` unreadable, `spindoctor doctor` says which line
 and column is wrong, and the GUI says so when it opens. Until you fix or delete the
@@ -118,7 +127,7 @@ don't matter), `match` for cached match decisions, and
 | `test_hyperspin_timeout`, `test_skip_intro_video` | `180` seconds, `true` |
 | `test_ignore_hyperspin_log` | Empty list of harmless log substrings; HyperSpin 1.5's `Error intializing joysticks` is left out without it while HyperSpin's `[P1 Joystick]` and `[P2 Joystick]` are `Enabled=false` ([troubleshooting](troubleshooting.md#launch-tests)) |
 | `test_cleanup` | `report`; alternatives `remove`, `off` |
-| `test_cleanup_skip` | `cache`, `RocketLauncher\Data\Statistics`; statistics/extraction folders and HyperSpin's `Media` and `Databases` also protected, whatever the list says |
+| `test_cleanup_skip` | `cache`, `RocketLauncher\Data\Statistics`; statistics/extraction folders, HyperSpin's `Media` and `Databases`, and SpinDoctor's own folders also protected, whatever the list says |
 
 See [launch tests](workflows.md#launch-tests) before enabling cleanup removal.
 

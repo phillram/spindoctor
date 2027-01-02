@@ -6,6 +6,7 @@ PowerShell tester would give, word for word.
 """
 from __future__ import annotations
 
+import json
 import struct
 import zlib
 from pathlib import Path
@@ -46,6 +47,7 @@ def _running(fake):
 
 def test_a_game_that_runs_passes_and_is_closed_with_the_exit_key(tmp_path):
     runner, fake, run_dir = _runner(tmp_path, GameBehavior(log="12:00:00:000 | RL | INFO | +0 | ok\n"))
+    (runner.rl_dir / "Settings" / "NES" / "Games.ini").write_text("[Alpha]\nSystem=Famicom\n", encoding="utf-8")
     result = runner.launch(ALPHA)
     assert (result.status, result.reason) == ("PASS", "Opened and ran normally")
     assert fake.launches == [[str(runner.rl_exe), "NES", "Alpha"]]
@@ -55,9 +57,10 @@ def test_a_game_that_runs_passes_and_is_closed_with_the_exit_key(tmp_path):
     assert result.screenshot.startswith("screenshots/NES/Alpha.")
     assert (run_dir / result.log).read_text(encoding="utf-8").startswith("12:00:00:000")
     assert 5 <= result.seconds <= 12
-    # The journal named RocketLauncher and the emulator while they ran.
+    # The journal named RocketLauncher, the emulator, and the system the play is filed under.
     names = [p["name"] for p in runner.journal.data["current"]["processes"]]
     assert names == ["RocketLauncher.exe", "nestopia.exe"]
+    assert runner.journal.data["current"]["stats_system"] == "Famicom"
 
 
 def test_nothing_opening_is_a_did_not_start_failure(tmp_path):
@@ -263,8 +266,11 @@ def test_a_game_that_ignores_the_exit_key_is_forced_closed(tmp_path):
 
 
 def test_unpacking_with_7z_extends_the_launch_timeout(tmp_path):
-    runner, _fake, _ = _runner(tmp_path, GameBehavior(unzip_for=25))
+    runner, _fake, run_dir = _runner(tmp_path, GameBehavior(unzip_for=25))
     assert runner.launch(ALPHA).status == "PASS"
+    # A recovery has to know how late the game could open.
+    current = json.loads((run_dir / "journal.json").read_text(encoding="utf-8"))["current"]
+    assert 30 < current["start_by"] - current["launch_at"] < 120
 
 
 def test_helper_windows_are_not_the_game(tmp_path):

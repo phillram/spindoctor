@@ -10,7 +10,8 @@ closes the game with the system's exit key and moves on.
 
 RocketLauncher records every launch in its play statistics, which the
 Recently Played and Most Played wheels are built from.  A run backs those
-files up first and puts them back after every game.
+files up first and puts them back after every game.  A recovery takes out only
+the launch that was cut off: games may have been played since.
 
 A run can be killed at any moment: the GUI's Stop ends the worker with
 ``TerminateProcess``, so no ``finally`` runs.  Anything that changes
@@ -32,6 +33,7 @@ import json
 import os
 import random
 import re
+import shutil
 import struct
 import time
 import zlib
@@ -1059,8 +1061,10 @@ class Runner:
         notes: list[str] = []
         before = {pr.pid: pr.name for pr in p.list_processes()}
         t0 = p.now()
-        self.journal.data["current"] = {
-            "system": item.system, "game": item.game, "launch_at": t0, "processes": []}
+        deadline = t0 + s.launch_timeout
+        current = self.journal.data["current"] = {
+            "system": item.system, "game": item.game, "launch_at": t0, "processes": [],
+            "start_by": deadline + s.popup_grace, "stats_system": _stats_system(self.rl_dir, item.system, item.game)}
         self.journal.save()
         try:
             proc = p.start([str(self.rl_exe), item.system, item.game], str(self.rl_dir))
@@ -1073,7 +1077,6 @@ class Runner:
         known = 0
         started = ended_early = stopped = False
         opened_at = judge_at = 0.0
-        deadline = t0 + s.launch_timeout
         state: Optional[Observation] = None
         while True:
             p.sleep(1)
@@ -1105,6 +1108,10 @@ class Runner:
             now = p.now()
             if state.busy and deadline < now + 10:
                 deadline = now + 10  # still unpacking
+                if deadline + s.popup_grace > current["start_by"]:
+                    # A minute ahead, so this isn't saved every second.
+                    current["start_by"] = deadline + s.popup_grace + 60
+                    self.journal.save()
             # A dialog box in its grace holds off the verdict, by up to the grace time.
             boxes = bool(watch.pending) and now < (judge_at if started else deadline) + s.popup_grace
             if not started:
@@ -1410,19 +1417,69 @@ class Journal:
 
 def _write_csv(path: Path, fields: list[str], rows: list[dict], append: bool = False) -> None:
     new = not append or not path.exists()
+    cut_short = not new and path.read_bytes()[-1:] not in (b"", b"\n")
     with open(path, "a" if append else "w", newline="", encoding="utf-8-sig" if new else "utf-8") as fh:
+        if cut_short:
+            fh.write("\r\n")
         writer = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
         if new:
             writer.writeheader()
         writer.writerows(rows)
 
 
-def read_csv(path: Path) -> list[dict]:
+# What a power cut leaves in a file: zero bytes, or bytes that aren't text.
+_NOT_TEXT = re.compile("[\0\udc80-\udcff]")
+
+
+def _csv_row(text: str) -> Optional[list[str]]:
+    """The fields of one CSV row, or None when *text* isn't a whole one."""
+    if _NOT_TEXT.search(text) or text.count('"') % 2:
+        return None
     try:
-        with open(path, newline="", encoding="utf-8-sig") as fh:
-            return list(csv.DictReader(fh))
+        rows = list(csv.reader(io.StringIO(text, newline="")))
+    except csv.Error:
+        return None
+    return rows[0] if len(rows) == 1 else None
+
+
+def read_csv(path: Path, damaged: Optional[list[str]] = None) -> list[dict]:
+    """The rows of a run folder's CSV file.  Lines a power cut damaged are
+    left out, and added to *damaged* when it is given."""
+    try:
+        data = path.read_bytes()
     except OSError:
         return []
+    bad: list[str] = [] if damaged is None else damaged
+    fields: Optional[list[str]] = None
+    rows: list[dict] = []
+    row_lines: list[str] = []  # of a row whose quoted text goes on
+    for line in io.StringIO(data.decode("utf-8-sig", errors="surrogateescape"), newline=""):
+        if not row_lines and not line.strip():
+            continue
+        alone = _csv_row(line)
+        if fields is None:
+            fields = alone or []  # without the header, no line can be read
+            if alone is None:
+                bad.append(line)
+            continue
+        if row_lines and alone is not None and len(alone) == len(fields):
+            bad += row_lines  # that row was cut short, and this is the next one
+            row_lines = []
+        row_lines.append(line)
+        values = _csv_row("".join(row_lines))
+        if values is not None and len(values) == len(fields):
+            rows.append(dict(zip(fields, values)))
+        elif values is None and not _NOT_TEXT.search(line):
+            continue
+        else:
+            bad += row_lines
+        row_lines = []
+    bad += row_lines
+    return rows
+
+
+def damaged_lines(count: int) -> str:
+    return f"{count} damaged line{'' if count == 1 else 's'}"
 
 
 def read_run(run_dir: Path) -> dict:
@@ -1440,7 +1497,10 @@ def write_results_json(run_dir: Path) -> None:
     """``results.json`` and ``report.html`` from ``run.json`` and ``results.csv``."""
     from .gametest_report import write_report
 
-    data = {"run": read_run(run_dir), "results": read_csv(run_dir / "results.csv")}
+    damaged: list[str] = []
+    data = {"run": read_run(run_dir), "results": read_csv(run_dir / "results.csv", damaged)}
+    if damaged:
+        data["damaged_lines"] = len(damaged)
     atomic_write_bytes(run_dir / "results.json", json.dumps(data, indent=2).encode("utf-8"))
     write_report(run_dir, data)
 
@@ -1580,7 +1640,11 @@ def run_plan(
                    for g in plan.games if not g.launch]
         _write_csv(run_dir / "results.csv", RESULT_FIELDS, skipped)
     summary = RunSummary(run_dir)
-    rows = read_csv(run_dir / "results.csv")
+    damaged: list[str] = []
+    rows = read_csv(run_dir / "results.csv", damaged)
+    if damaged:
+        shutil.copy2(run_dir / "results.csv", unique_path(run_dir / "results-damaged.csv"))
+        _write_csv(run_dir / "results.csv", RESULT_FIELDS, rows)
     done = {(r["System"], r["Game"]) for r in rows}
     for r in rows:
         summary.counts[r["Status"]] = summary.counts.get(r["Status"], 0) + 1
@@ -1753,15 +1817,131 @@ def _close_leftovers(platform, current: dict) -> list[str]:
     return names
 
 
+def _cannot_recover(why: str, hint: str = "") -> _testrun.ActiveRunError:
+    return _testrun.ActiveRunError(
+        f"Can't finish the interrupted run: {why} RocketLauncher's play statistics may still hold a test launch. "
+        f"{hint}To go on without finishing it, delete {_testrun.active_file()}.")
+
+
+def _stats_system(rl_dir: Path, system: str, game: str) -> str:
+    """The system RocketLauncher files *game*'s plays under: the one a
+    ``System=`` in the wheel's ``Games.ini`` sends it to, else the wheel's own."""
+    from .one_launch import _Sources
+
+    try:
+        return _Sources(rl_dir).resolve(system, game).system
+    except OSError:
+        return system
+
+
+def _undo_launch(run_dir: Path, rl_dir: Path, manifest: Path, before: dict, files: list[Path],
+                 current: dict, untouched: bool, report: RecoveryReport) -> None:
+    """Take the interrupted launch out of the play statistics.  *before* is
+    what they were when the run started, in *files*; *untouched*: they still
+    were when the recovery began, so only the game it closed can have changed
+    them.
+
+    Anyone may have played since the run stopped.  Their plays stay, and when
+    the launch can't be told apart from them nothing is changed."""
+    from . import statsclear as sc
+    from .playtime import stat_files
+
+    if sc.read_stats(rl_dir) == before:
+        report.messages.append("The play statistics are as they were before the test.")
+        return
+    wheel, game = current.get("system") or "", current.get("game") or ""
+    system = current.get("stats_system") or _stats_system(rl_dir, wheel, game)
+    launched = current.get("launch_at") or 0
+    copy = backup_stats(rl_dir, unique_path(run_dir / "stats-before-recovery")).parent
+    kept = f"A copy of them from before this is in {copy}."
+    damaged: list[Path] = []
+
+    def put_back() -> str:
+        return (f"Damaged play statistics, put back as they were before the test: {', '.join(map(str, damaged))}. "
+                "What was played since is missing from them.") if damaged else ""
+
+    try:
+        for path in [] if untouched else sc.damaged_since(files, before):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_bytes(path, before[sc.file_key(path)])
+            damaged.append(path)
+    except OSError as exc:
+        raise _cannot_recover(f"the play statistics couldn't be changed ({exc}).",
+                              f"{put_back()} Close RocketLauncher and try again. ".lstrip()) from exc
+    if damaged:
+        report.messages.append(put_back())
+    empty = [p for p in stat_files(rl_dir) if sc.file_key(p) not in before and not p.read_bytes().strip(b"\0 \r\n")]
+    if empty:
+        report.messages.append(f"Damaged play statistics that are new since the test: {', '.join(map(str, empty))}. "
+                               "What was played there is gone from them.")
+    played = sc.ONLY_THE_LAUNCH if untouched else sc.what_was_played(
+        rl_dir, before, system, game, launched, current["start_by"])
+    plan = None
+    if played == sc.WITH_OTHERS:
+        try:
+            plan = sc.plan_stats_clear(rl_dir, sc.StatsSelection((system,), (game,)), earlier=before)
+        except UnicodeError:
+            plan = None
+        if plan is None or plan.skipped:
+            plan, played = None, sc.UNCLEAR
+
+    if played == sc.ONLY_THE_LAUNCH:
+        try:
+            report.stats_restored = restore_stats(rl_dir, manifest)
+        except OSError:
+            pass        # the check below sees what is missing
+        if sc.read_stats(rl_dir) != before:
+            raise _cannot_recover("some of the play statistics couldn't be put back.",
+                                  "Close RocketLauncher and try again. ")
+        report.messages.append(f"Put RocketLauncher's play statistics back. {kept}")
+    elif plan is not None:
+        errors = sc.apply_stats_clear(plan)
+        if errors:
+            for c in plan.changes:      # so the next recovery finds the launch again
+                try:
+                    if c.path.read_bytes() == c.new_bytes:
+                        atomic_write_bytes(c.path, c.old_bytes)
+                except OSError:
+                    pass
+            raise _cannot_recover(f"the play statistics couldn't be changed ({errors[0]}).",
+                                  "Close RocketLauncher and try again. ")
+        report.stats_restored = (len(plan.changes), 0)
+        report.messages.append(f"Took the test launch of {game} ({wheel}) out of the play statistics. "
+                               f"What was played since stays. {kept}")
+    else:
+        which = f" of {game} ({wheel})" if game else ""
+        new = [p for p in stat_files(rl_dir) if sc.file_key(p) not in before]
+        if played != sc.NOT_FOUND:
+            why = (f"The play statistics changed since the test stopped, and its launch{which} can't be taken out "
+                   "alone, so they were left as they are.")
+        elif sc.only_global_lists(rl_dir, before, system, game):
+            why = (f"Games were played since the test stopped. Global Statistics.ini has those plays, so it was left "
+                   f"as it is. It may still count the test launch{which}.")
+        else:
+            why = (f"Games were played since the test stopped, and a test launch{which} wasn't found among them, "
+                   "so they were left as they are.")
+        report.messages += [
+            why + " To go back to those from before the test, without anything "
+            f"played since, restore {manifest.parent} under Restore from scrub backup on the Custom Wheels "
+            "page, or run:",
+            f'spindoctor scrub-restore "{manifest.parent}" --apply',
+            (f"and delete what wasn't there then: {', '.join(map(str, new))}. " if new else "")
+            + f"A copy of the current ones is in {copy}. The same command with that folder brings them back."]
+
+
 def recover(config: Config, platform) -> Optional[RecoveryReport]:
     """Finish a run that didn't end (killed, crashed, power cut).  None when
     there is nothing to recover.  Raises :class:`_testrun.ActiveRunError`
-    when the run is in fact still going.
+    when the run is in fact still going, or when it can't be finished: the
+    pointer to it then stays.
 
     Each step is safe to repeat: close what the run left running (only
     programs whose PID, name *and* start time match the journal, and
-    HyperSpin when the run opened it), put the play statistics back, mark
-    the run interrupted (``--resume`` carries on), and clear the pointer to it."""
+    HyperSpin when the run opened it), take its launch out of the play
+    statistics, list the files created since it began, mark the run
+    interrupted (``--resume`` carries on), and clear the pointer to it."""
+    from .statsclear import file_key, read_stats
+
     active = _testrun.active_run()
     if active is None:
         return None
@@ -1774,8 +1954,29 @@ def recover(config: Config, platform) -> Optional[RecoveryReport]:
         if worker["pid"] in alive and _same_process(platform, alive, entry):
             raise _testrun.ActiveRunError(
                 f"A test run is already running (process {worker['pid']}, {run_dir}).")
+    if not active.get("run_dir"):
+        raise _cannot_recover("the file that names it is damaged.")
+    if not run_dir.is_dir():
+        raise _cannot_recover(f"its folder wasn't found: {run_dir}.", "Connect its drive and try again. ")
     report = RecoveryReport(run_dir)
     journal = Journal.load(run_dir / "journal.json")
+    stats = journal.data.get("stats") or {}
+    if not journal.data:
+        raise _cannot_recover(f"its record is missing or damaged: {journal.path}.")
+    undo_launch = bool(stats) and not stats.get("restored", False)
+    if undo_launch:
+        manifest = Path(stats.get("manifest") or run_dir / "stats-backup" / "manifest.json")
+        try:
+            saved = json.loads(manifest.read_text(encoding="utf-8"))
+            before = {file_key(e["original"]): (manifest.parent / e["backup"]).read_bytes() for e in saved["files"]}
+            files = [Path(e["original"]) for e in saved["files"]]
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise _cannot_recover(f"the play statistics from before the test can't be read ({exc}).") from exc
+        rl_dir = Path(saved.get("rocketlauncher_dir") or config.rocketlauncher_dir)
+        if not rl_dir.is_dir():
+            raise _cannot_recover(f"the RocketLauncher folder wasn't found: {rl_dir}.",
+                                  "Connect its drive and try again. ")
+        untouched = read_stats(rl_dir) == before
     report.closed = _close_leftovers(platform, journal.data.get("current") or {})
     hs_entry = journal.data.get("hyperspin") or {}
     if platform is not None and hs_entry.get("started_by_us"):
@@ -1786,13 +1987,11 @@ def recover(config: Config, platform) -> Optional[RecoveryReport]:
             gametest_hyperspin.close(config, platform, hs_entry)
             report.closed.append("HyperSpin.exe")
         journal.data["hyperspin"] = {}
-    stats = journal.data.get("stats") or {}
-    manifest = Path(stats.get("manifest") or run_dir / "stats-backup" / "manifest.json")
-    if not stats.get("restored", False) and manifest.is_file():
-        rl_dir = Path(json.loads(manifest.read_text(encoding="utf-8")).get("rocketlauncher_dir")
-                      or config.rocketlauncher_dir)
-        report.stats_restored = restore_stats(rl_dir, manifest)
-        report.messages.append("Put RocketLauncher's play statistics back.")
+    if undo_launch:
+        current = dict(journal.data.get("current") or {})
+        # An older version didn't save it.
+        current.setdefault("start_by", (current.get("launch_at") or 0) + config.test_launch_timeout)
+        _undo_launch(run_dir, rl_dir, manifest, before, files, current, untouched, report)
     swept = None
     clean = journal.data.get("cleanup") or {}
     if clean.get("mode") in ("report", "remove"):
@@ -1801,15 +2000,15 @@ def recover(config: Config, platform) -> Optional[RecoveryReport]:
         # No watcher survived the kill: a full listing against the saved baseline.
         cleaner = Cleanup(config, run_dir, clean["mode"], clean.get("roots") or [],
                           clean.get("skip") or [], since=clean.get("since") or 0)
-        cleaner.finish("recovery")
+        found = cleaner.finish("recovery", list_only=True)
         swept = cleaner.summary()
-        verb = "removed" if clean["mode"] == "remove" else "found"
-        report.messages.append(f"Checked for files the games created: {swept[verb]} {verb}.")
-    if journal.data:
-        journal.data.setdefault("stats", {})["restored"] = True
-        journal.data["current"] = {}
-        journal.data["cleanup"] = {}
-        journal.save()
+        report.messages.append(
+            f"Files and folders created since the test began: {found}"
+            + (f", listed in {run_dir / 'cleanup.csv'}. None were removed: some may be yours." if found else "."))
+    journal.data.setdefault("stats", {})["restored"] = True
+    journal.data["current"] = {}
+    journal.data["cleanup"] = {}
+    journal.save()
     if (run_dir / "run.json").is_file():
         info = read_run(run_dir)
         if swept is not None:
@@ -1817,6 +2016,10 @@ def recover(config: Config, platform) -> Optional[RecoveryReport]:
         info["interrupted"] = True
         info["ended"] = info.get("ended") or datetime.now().isoformat(timespec="seconds")
         _save_run(run_dir, info)
+        damaged: list[str] = []
+        read_csv(run_dir / "results.csv", damaged)
+        if damaged:
+            report.messages.append(f"Left out {damaged_lines(len(damaged))} in results.csv.")
         write_results_json(run_dir)
     _testrun.clear_active()
     return report

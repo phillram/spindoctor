@@ -27,12 +27,16 @@ import warnings
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
+from html import unescape
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from . import __app_name__, __version__, one_launch
-from .config import CONFIG_DIR, Config, load_config
+from .config import (
+    CONFIG_DIR, Config, ConfigUnreadableError, keep_unreadable_copy, load_config, parse_json,
+)
 from .database import GameEntry, HyperspinDatabase, load_database
+from ._errors import humanize_oserror
 from ._text import read_windows_text, read_windows_text_with_encoding
 from ._utils import atomic_write_bytes, win_safe_folder
 from ._wheels import mark_synthetic, print_ledblinky_refresh, validate_target
@@ -74,25 +78,76 @@ class FavoriteStore:
 
 # ─── persistence ──────────────────────────────────────────────────────────────
 
-def load_store(path: Path = FAVORITES_FILE) -> FavoriteStore:
-    if not path.exists():
-        return FavoriteStore()
+class FavoritesUnreadableError(ConfigUnreadableError):
+    """``favorites.json`` holds favorites that can't be read: it isn't written
+    over, and no wheel is built without them."""
+
+
+def _parse_store(raw: bytes) -> FavoriteStore:
+    """Raises ``ValueError`` saying where *raw* goes wrong."""
+    if not raw.strip(b"\0\r\n\t "):
+        raise ValueError("it is empty")
+    data = parse_json(raw)
+    saved = data.get("entries") if isinstance(data, dict) else ""
+    if saved is None and set(data) <= {"entries", "target_system"}:     # else it may be misspelled
+        saved = []
+    if not isinstance(saved, list):
+        raise ValueError('it has no "entries" list')
+    target = data.get("target_system", DEFAULT_FAV_SYSTEM)
+    if not isinstance(target, str) or not target.strip():
+        raise ValueError('"target_system" isn\'t a wheel name')
+    known = FavoriteEntry.__dataclass_fields__
+    entries = []
+    for number, entry in enumerate(saved, 1):
+        if not isinstance(entry, dict):
+            raise ValueError(f"favorite {number} isn't inside one pair of {{ }}")
+        if entry.get("display_name") is None:
+            entry["display_name"] = entry.get("rom_name")
+        for name in known:
+            if not isinstance(entry.get(name), str):
+                raise ValueError(f'favorite {number}: "{name}" is missing or isn\'t text')
+        for name in entry:
+            if name not in known:
+                raise ValueError(f'favorite {number}: SpinDoctor doesn\'t know "{name}"')
+        entries.append(FavoriteEntry(**entry))
+    return FavoriteStore(entries=entries, target_system=target)
+
+
+def favorites_problem(path: Path) -> str:
+    """What is wrong with *path* and where; "" when it is fine or not there."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError) as exc:
-        warnings.warn(
-            f"favorites.json is unreadable or corrupt ({exc}); returning empty store. "
-            "Your existing favorites have NOT been modified — fix or delete the file "
-            f"at {path} before running any write operation.",
-            RuntimeWarning,
-            stacklevel=2,
-        )
+        _parse_store(path.read_bytes())
+    except FileNotFoundError:
+        return ""
+    except ValueError as exc:
+        return str(exc)
+    return ""
+
+
+def _describe_problem(path: Path, problem: str) -> str:
+    return (f"{path.name} is unreadable ({problem}), so your favorites were left as they are. "
+            f"To go on, fix {path} in a text editor, or delete it: the list then starts empty, and "
+            "a rebuild adds the favorites marked in HyperSpin.")
+
+
+def load_store(path: Path = FAVORITES_FILE) -> FavoriteStore:
+    """The saved favorites; none when there is no file yet.
+
+    Raises :class:`FavoritesUnreadableError` for a file that can't be read, as
+    an empty store in its place would empty the Favorites wheel.
+    """
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
         return FavoriteStore()
-    entries = [FavoriteEntry(**e) for e in data.get("entries", [])]
-    return FavoriteStore(
-        entries=entries,
-        target_system=data.get("target_system", DEFAULT_FAV_SYSTEM),
-    )
+    except OSError as exc:
+        raise FavoritesUnreadableError(
+            humanize_oserror(exc, action=f"read {path.name}")) from exc
+    try:
+        return _parse_store(raw)
+    except ValueError as exc:
+        raise FavoritesUnreadableError(
+            _describe_problem(path, str(exc)) + keep_unreadable_copy(path, raw)) from exc
 
 
 def save_store(store: FavoriteStore, path: Path = FAVORITES_FILE,
@@ -104,7 +159,16 @@ def save_store(store: FavoriteStore, path: Path = FAVORITES_FILE,
     ``path.parent`` (the original default).
     :func:`~spindoctor.database.resolve_atomic_tmp_dir` handles the
     same-filesystem check so a cross-drive directory is silently ignored.
+
+    Raises :class:`FavoritesUnreadableError` when the file holds something that
+    can't be read: its favorites would be lost.
     """
+    try:
+        problem = favorites_problem(path)
+    except OSError:
+        problem = ""  # in use or not allowed: the save says so, if it still is
+    if problem:
+        raise FavoritesUnreadableError(_describe_problem(path, problem))
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "target_system": store.target_system,
@@ -933,6 +997,70 @@ def clear_native_favorites(
     return summary
 
 
+_GAME_TAG_RE = re.compile(r"""<game\b(?:[^<>"']|"[^"]*"|'[^']*')*>""")
+_NAME_ATTR_RE = re.compile(r"""\sname\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+_FAVORITE_ATTR_RE = re.compile(r"""\sfavorite\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+
+
+def _tag_name(tag: str) -> str:
+    found = _NAME_ATTR_RE.search(tag)
+    return unescape(found.group(1) or found.group(2) or "") if found else ""
+
+
+def _is_marked(tag: str) -> bool:
+    found = _FAVORITE_ATTR_RE.search(tag)
+    return bool(found) and "1" in (found.group(1), found.group(2))
+
+
+def restore_native_marks(saved: Path, xml_path: Path, config: Config) -> tuple[int, int]:
+    """Mark the games *saved*, an earlier copy of a wheel's database, has
+    ``favorite="1"`` on. Every other byte of *xml_path* stays, so edits made
+    since do too; it is backed up first, as :func:`clear_native_favorites`
+    does. Returns ``(games marked, games no longer there)``."""
+    from .startup_script import backup
+
+    before = read_windows_text_with_encoding(saved)[0]
+    wanted = {_tag_name(tag) for tag in _GAME_TAG_RE.findall(before) if _is_marked(tag)}
+    content, encoding = read_windows_text_with_encoding(xml_path)
+    there: set[str] = set()
+    marked = 0
+
+    def mark(match: "re.Match[str]") -> str:
+        nonlocal marked
+        tag = match.group(0)
+        name = _tag_name(tag)
+        if name not in wanted:
+            return tag
+        there.add(name)
+        if _is_marked(tag):
+            return tag
+        marked += 1
+        has = _FAVORITE_ATTR_RE.search(tag)
+        if has:
+            return tag[:has.start()] + ' favorite="1"' + tag[has.end():]
+        end = _NAME_ATTR_RE.search(tag).end()
+        return tag[:end] + ' favorite="1"' + tag[end:]
+
+    updated = _GAME_TAG_RE.sub(mark, content)
+    if updated != content:
+        data = updated.encode(encoding, errors="surrogateescape")
+        backup(xml_path, config)
+        atomic_write_bytes(xml_path, data, config.effective_atomic_tmp_dir)
+    return marked, len(wanted - there)
+
+
+def restore_favorites_list(saved: Path, path: Path, tmp_dir: Optional[Path]) -> int:
+    """Add the names in *saved*, an earlier copy of a wheel's own favorites
+    list, that *path* doesn't have any more; returns how many."""
+    data, text, encoding = _read_wheel_list(path)
+    have = {line.strip().casefold() for line in text.lstrip("﻿").splitlines()}
+    names = [name for name in _parse_favorites_txt(_read_text_robust(saved))
+             if name.casefold() not in have]
+    if names:
+        atomic_write_bytes(path, _with_names(path, data, text, encoding, names), tmp_dir)
+    return len(names)
+
+
 def _find_favorites_txt(sys_dir: Path) -> "Optional[Path]":
     """Return the ``favorites.txt`` file in *sys_dir* if one exists.
 
@@ -1146,22 +1274,28 @@ def _add_to_wheel_list(
             atomic_write_bytes(path, (name + "\r\n").encode("utf-8"), tmp_dir)
         return path, True, True
     data, text, encoding = _read_wheel_list(path)
-    body = text.lstrip("﻿")
-    if name in _parse_favorites_txt(body):
+    if name in _parse_favorites_txt(text.lstrip("﻿")):
         return path, False, False
+    extended = _with_names(path, data, text, encoding, [name])
+    if not dry_run:
+        atomic_write_bytes(path, extended, tmp_dir)
+    return path, True, False
+
+
+def _with_names(path: Path, data: bytes, text: str, encoding: str, names: list[str]) -> bytes:
+    """A list's *data* with a line for each of *names* added at the end."""
+    body = text.lstrip("﻿")
     newline = _list_newline(body)
-    added = name + newline
+    added = "".join(name + newline for name in names)
     if body and not body.endswith(("\n", "\r")):
         added = newline + added
     try:
-        extra = added.encode(_APPEND_CODEC.get(encoding, encoding))
+        return data + added.encode(_APPEND_CODEC.get(encoding, encoding))
     except UnicodeEncodeError:
+        what = f"'{names[0]}'" if len(names) == 1 else "A name to add"
         raise WheelFavoritesError(
-            f"'{name}' can't be written in {path.name}'s {encoding} encoding; left as it is."
+            f"{what} can't be written in {path.name}'s {encoding} encoding; left as it is."
         )
-    if not dry_run:
-        atomic_write_bytes(path, data + extra, tmp_dir)
-    return path, True, False
 
 
 def _remove_from_wheel_list(
@@ -1442,8 +1576,14 @@ def main(argv: Optional[list[str]] = None) -> int:
     enable_windows_utf8_console()
     args = _build_parser().parse_args(argv)
     config = load_config()
-    store = load_store()
+    try:
+        return _run_command(args, config, load_store())
+    except FavoritesUnreadableError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
 
+
+def _run_command(args: argparse.Namespace, config: Config, store: FavoriteStore) -> int:
     _tmp_dir = config.effective_atomic_tmp_dir
 
     if args.cmd in ("add", "remove"):
@@ -1514,11 +1654,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                 "PCLauncher INIs will be written.",
                 file=sys.stderr,
             )
-        # Banner first: the sync below saves favorites.json (an intentional
-        # store import that runs regardless of --apply); only the wheel
-        # rebuild is gated by --apply.
         if not args.apply:
-            print("[DRY RUN] No wheel files will be written. "
+            print("[DRY RUN] No files will be written. "
                   "Re-run with --apply to commit.")
         _prog, _log = _stdout_sync_progress()
         src_cache: dict[str, Optional[HyperspinDatabase]] = {}
@@ -1529,8 +1666,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         for w in sync_warns:
             print(f"WARNING: {w}", file=sys.stderr)
         if synced > 0:
-            save_store(store, tmp_dir=_tmp_dir)
-            print(f"  synced {synced} favorite(s) from HyperSpin per-system lists.")
+            if args.apply:
+                save_store(store, tmp_dir=_tmp_dir)
+            print(f"  {'synced' if args.apply else 'would sync'} {synced} "
+                  "favorite(s) from HyperSpin per-system lists.")
         else:
             print(
                 "  sync: 0 found in HyperSpin per-system lists — add favorites "

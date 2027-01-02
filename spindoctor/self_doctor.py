@@ -21,7 +21,6 @@ answers "is my SpinDoctor install OK?".
 """
 from __future__ import annotations
 
-import json
 import time
 from dataclasses import dataclass, field
 from enum import Enum
@@ -29,6 +28,7 @@ from pathlib import Path
 from typing import Optional
 
 from .config import CONFIG_DIR, config_problem
+from .favorites import favorites_problem
 from ._utils import ATOMIC_TMP_PREFIX, dir_size as _walk_size, format_bytes
 
 
@@ -114,8 +114,8 @@ def check_config_dir_exists(report: SelfDoctorReport) -> None:
 
 def check_config_corruption(report: SelfDoctorReport) -> None:
     """The two JSON files SpinDoctor writes at runtime — config.json and
-    favorites.json — must parse as objects. SpinDoctor won't save settings over
-    a broken config.json, so nothing in it changes until it is fixed."""
+    favorites.json — must be readable. SpinDoctor won't save over a broken
+    one, so nothing in it changes until it is fixed."""
     for name in ("config.json", "favorites.json"):
         p = CONFIG_DIR / name
         if not p.exists():
@@ -124,8 +124,7 @@ def check_config_corruption(report: SelfDoctorReport) -> None:
             if name == "config.json":
                 problem = config_problem()
             else:
-                data = json.loads(p.read_text(encoding="utf-8"))
-                problem = "" if isinstance(data, dict) else f"not a JSON object (got {type(data).__name__})"
+                problem = favorites_problem(p)
         except (OSError, ValueError) as e:
             problem = str(e)
         report.add(SelfCheck(
@@ -137,8 +136,8 @@ def check_config_corruption(report: SelfDoctorReport) -> None:
 
 
 def check_rescue_copies(report: SelfDoctorReport) -> SelfCheck:
-    """``config.corrupt-<stamp>.json`` rescue copies accumulate when the
-    config goes corrupt and gets auto-rescued. After 30 days they're
+    """``config.corrupt-<stamp>.json`` and ``favorites.corrupt-<stamp>.json``
+    rescue copies accumulate when those files can't be read. After 30 days they're
     very unlikely to be referenced — recommend cleanup."""
     if not CONFIG_DIR.exists():
         check = SelfCheck(name="rescue_copies", status=Status.OK,
@@ -148,7 +147,7 @@ def check_rescue_copies(report: SelfDoctorReport) -> SelfCheck:
     stale: list[Path] = []
     stale_bytes = 0
     fresh = 0
-    for p in CONFIG_DIR.glob("config.corrupt-*.json"):
+    for p in CONFIG_DIR.glob("*.corrupt-*.json"):
         days = _days_since(p)
         if days is None:
             continue
@@ -435,7 +434,7 @@ def _apply_safe_fixes(
     explicitly created between check and fix.
     """
     if rescue_check.fixable and rescue_check.reclaimable_bytes > 0:
-        for p in CONFIG_DIR.glob("config.corrupt-*.json"):
+        for p in CONFIG_DIR.glob("*.corrupt-*.json"):
             days = _days_since(p)
             if days is not None and days > _RESCUE_COPY_STALE_DAYS:
                 try:
