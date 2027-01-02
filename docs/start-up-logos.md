@@ -40,11 +40,12 @@ spindoctor boot-intros off melonds-ds --game-files --apply
   without the logo.
 - **Close the emulators first.** RetroArch, melonDS, PCSX2 and others write their
   settings back when they close, over a change made while they ran.
-- **In the GUI:** the Intro Video page's **Console start-up logos** list shows only
-  the emulators whose logo can be turned both on and off now, each with its current
+- **In the GUI:** the Intro Video page's **Console start-up logos** list shows
+  the emulators whose logo can be turned on or off now, each with its current
   state (**Start-up logo now**), and **Turn on / Turn off selected** and **All on /
-  All off** switch them. An emulator still missing its boot ROM or BIOS is only
-  named below the list. The Apply switch decides between a preview and writing, as
+  All off** switch them. A logo that is on without its boot ROM or BIOS says "file
+  missing": turn it off, as Dolphin doesn't start those games. Emulators that can't
+  turn theirs on yet are named below the list, with the reason. The Apply switch decides between a preview and writing, as
   everywhere else.
 
 ![Console start-up logos: three emulators, two with the logo on and one with it off](screenshots/08-intro-video-start-up-logos.png)

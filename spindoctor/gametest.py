@@ -26,7 +26,6 @@ with fakes.
 from __future__ import annotations
 
 import csv
-import fnmatch
 import hashlib
 import io
 import json
@@ -180,6 +179,7 @@ class PlannedGame:
 class Plan:
     games: list[PlannedGame] = field(default_factory=list)
     skipped_systems: list[tuple[str, str]] = field(default_factory=list)  # (system, why)
+    unmatched: list[tuple[str, str]] = field(default_factory=list)  # (--game name that gave no game, why)
 
     @property
     def to_launch(self) -> list[PlannedGame]:
@@ -284,17 +284,21 @@ def pick_games(
     With ``--game`` patterns or ``--all`` every matching game is listed, and
     the ones that can't launch say why.  Random picks (``count`` in total,
     ``per_system`` per wheel) only draw from games that can launch, as the
-    PowerShell tester's Quick mode did.  Without ``--system`` a genre or game
+    PowerShell tester's Quick mode did.  A game named in full is no random
+    pick: it is listed on top of them, and a name that gives no game goes into
+    ``Plan.unmatched`` with the reason.  Without ``--system`` a genre or game
     pattern searches every wheel.  Entries that aren't games
     (:mod:`spindoctor.not_games`: Shut Down Cabinet and the like) are never
     launched, even on a wheel that is named."""
     from ._wheels import synthetic_names
     from .edit import genre_matches
+    from .genmedia import name_matches
     from .not_games import NotGames, not_a_game
 
     systems = list(systems or [])
     genres = [g for g in (genres or []) if g.strip()]
-    patterns = [p.strip().lower() for p in (games or []) if p.strip()]
+    patterns = [p.strip() for p in (games or []) if p.strip()]
+    typed = {p.lower() for p in patterns}
     if not systems and not all_systems:
         if not (genres or patterns):
             raise PlanError("Name the wheels to test with --system, or use --all-systems.")
@@ -310,7 +314,11 @@ def pick_games(
     skip_list = {s.strip().lower() for s in config.test_skip_systems}
 
     plan = Plan()
-    pools: list[list[PlannedGame]] = []
+    everything: list[PlannedGame] = []
+    chance: list[PlannedGame] = []
+    found: set[str] = set()         # patterns that gave a game
+    left_out: dict[str, str] = {}   # ... and why others that fit one didn't
+    read: list[str] = []
     for system in wheels:
         low = system.lower()
         chosen = include_skipped or low in named
@@ -330,12 +338,23 @@ def pick_games(
         if why:
             plan.skipped_systems.append((system, why))
             continue
-        entries = [e for e in _wheel_entries(config, system) if e.enabled != "No"]
+        in_wheel = _wheel_entries(config, system)
+        entries = [e for e in in_wheel if e.enabled != "No"]
         if genres:
             entries = [e for e in entries if any(genre_matches(e.genre, g) for g in genres)]
         if patterns:
-            entries = [e for e in entries
-                       if any(fnmatch.fnmatchcase(e.name.lower(), p) for p in patterns)]
+            kept = {id(e) for e in entries}
+            wanted: set[int] = set()
+            for p in patterns:
+                fits = [e for e in in_wheel if name_matches(p, e.name)]
+                wanted.update(id(e) for e in fits)
+                if any(id(e) in kept for e in fits):
+                    found.add(p)
+                elif fits:
+                    left_out[p] = (f"it is turned off in the game list of {system}"
+                                   if all(e.enabled == "No" for e in fits) else "its genre isn't the one picked")
+            entries = [e for e in entries if id(e) in wanted]
+        read.append(system)
         if not entries:
             continue
         raw = _raw_game_names(system, config.databases_dir)
@@ -354,18 +373,20 @@ def pick_games(
         if all_games or (patterns and count is None and per_system is None):
             plan.games.extend(checked)
             continue
-        ok = [g for g in checked if g.launch]
+        ok = [g for g in checked if g.launch and g.game.lower() not in typed]
         if per_system is not None:
-            picked = rng.sample(ok, min(per_system, len(ok)))
-            order = {id(g): i for i, g in enumerate(checked)}
-            plan.games.extend(sorted(picked, key=lambda g: order[id(g)]))
+            chosen_ids = {id(g) for g in rng.sample(ok, min(per_system, len(ok)))}
+            plan.games.extend(g for g in checked if id(g) in chosen_ids or g.game.lower() in typed)
         else:
-            pools.append(ok)
-    if count is not None and pools:
-        everything = [g for pool in pools for g in pool]
-        picked = rng.sample(everything, min(count, len(everything)))
-        order = {id(g): i for i, g in enumerate(everything)}
-        plan.games.extend(sorted(picked, key=lambda g: order[id(g)]))
+            everything.extend(checked)
+            chance.extend(ok)
+    if count is not None:
+        chosen_ids = {id(g) for g in rng.sample(chance, min(count, len(chance)))}
+        plan.games.extend(g for g in everything if id(g) in chosen_ids or g.game.lower() in typed)
+    if read:
+        where = read[0] if len(read) == 1 else "the wheels picked"
+        plan.unmatched = [(p, left_out.get(p) or f"no game on {where} has that name")
+                          for p in patterns if p not in found]
     from .gametest_notes import add_notes
 
     add_notes(config, plan.games, look)
@@ -1578,6 +1599,34 @@ def new_run_dir(root: Path) -> Path:
     return path
 
 
+def about_seconds(games: int, settings: RunSettings) -> int:
+    """Roughly how long *games* launches take."""
+    return games * (settings.game_seconds + 15)
+
+
+def active_state() -> tuple[str, str]:
+    """``("running" or "interrupted", kind)`` of the run that hasn't finished
+    (kind "test", or "capture" for a recording); ``("", "")`` without one."""
+    from . import _win32
+
+    run = _testrun.active_run()
+    if run is None:
+        return "", ""
+    kind = read_run(Path(run["run_dir"])).get("kind", "test") if run.get("run_dir") else "test"
+    try:
+        going = _testrun.is_going_on({p.pid for p in _win32.list_processes()}, _win32.process_start_time)
+    except OSError:  # not Windows, where no game can run
+        going = False
+    return "running" if going else "interrupted", kind
+
+
+def saved_cleanup(info: dict) -> str:
+    """What the run of *info* (``run.json``) did with new files; "" when it doesn't say."""
+    summary = info.get("cleanup")
+    mode = info.get("cleanup_mode") or (summary.get("mode") if isinstance(summary, dict) else "")
+    return mode if mode in ("report", "remove", "off") else ""
+
+
 def rocketlauncher_running(platform) -> bool:
     names = {"rocketlauncher.exe", "rocketlaunchergame.exe"}
     return any(p.name.lower() in names for p in platform.list_processes())
@@ -1606,14 +1655,16 @@ def run_plan(
 
     *on_result* gets ``(number, total, game, result, seconds left)`` after each
     game.  Ctrl+C ends the run cleanly; the run folder then says it isn't
-    finished, and ``--resume`` carries on.
+    finished, and ``--resume`` carries on.  So does a file in the run folder:
+    ``_testrun.STOP_NOW`` closes the open game, ``STOP_AFTER_GAME`` lets it
+    get its result first.
 
     With *with_hyperspin*, HyperSpin is opened first and its startup judged
     (:mod:`spindoctor.gametest_hyperspin`; *on_hyperspin* gets the result),
     and closed again at the end unless *leave_hyperspin_open*.
 
-    *cleanup* (``report`` / ``remove`` / ``off``, default ``test_cleanup``)
-    decides what happens to files the games create
+    *cleanup* (``report`` / ``remove`` / ``off``, default that of the run
+    carried on, else ``test_cleanup``) decides what happens to files the games create
     (:mod:`spindoctor.gametest_cleanup`).
 
     *runner_class* launches the games, and *kind* and *run_info* go into
@@ -1625,13 +1676,14 @@ def run_plan(
     version is skipped too."""
     from . import gametest_cleanup, gametest_hyperspin
     rl_dir = Path(config.rocketlauncher_dir)
+    mode = cleanup or (saved_cleanup(read_run(run_dir)) if run_dir else "") or config.test_cleanup
     skip_not_games(config, plan)
     if run_dir is None:
         run_dir = new_run_dir(_testrun.tests_dir(config))
         _save_run(run_dir, {
             "started": datetime.now().isoformat(timespec="seconds"), "ended": "",
             "finished": False, "interrupted": False, "seconds": settings.game_seconds,
-            "selection": selection or {}, "kind": kind, **(run_info or {}),
+            "selection": selection or {}, "kind": kind, "cleanup_mode": mode, **(run_info or {}),
         })
         _write_csv(run_dir / "plan.csv", PLAN_FIELDS, plan_rows(plan))
         skipped = [{"System": g.system, "Game": g.game, "Status": SKIPPED, "Reason": g.reason,
@@ -1658,30 +1710,39 @@ def run_plan(
     manifest = backup_stats(rl_dir, unique_path(run_dir / "stats-backup"))
     journal.data["stats"] = {"manifest": str(manifest), "restored": True}
     journal.save()
+    stop_file, after_file = run_dir / _testrun.STOP_NOW, run_dir / _testrun.STOP_AFTER_GAME
+    for file in (stop_file, after_file):  # of the run this one carries on
+        try:
+            file.unlink()
+        except FileNotFoundError:
+            pass
+
+    def no_more_games() -> bool:
+        return stop_file.exists() or after_file.exists()
+
     pid = platform.worker_pid()
     _testrun.set_active(run_dir, {"pid": pid, "started": platform.start_time(pid)})
-    stop_file = run_dir / "stop-request"
     n = 0
     cleaner = None
     try:
-        try:
-            stop_file.unlink()
-        except FileNotFoundError:
-            pass
-        mode = cleanup or config.test_cleanup
         if mode in ("report", "remove"):
             roots = gametest_cleanup.watched_roots(config)
             images = [platform.image_path(p.pid) for p in platform.list_processes()]
             skip = gametest_cleanup.skip_folders(config, roots, [i for i in images if i])
             cleaner = gametest_cleanup.Cleanup(config, run_dir, mode, roots, skip, since=time.time(),
-                                               watcher_factory=platform.watch_folder)
+                                               watcher_factory=platform.watch_folder, stop_requested=stop_file.exists)
             journal.data["cleanup"] = {"mode": mode, "roots": roots, "skip": skip, "since": cleaner.since}
             journal.save()
-            cleaner.start()
+            if not cleaner.start(no_more_games):
+                cleaner = None  # stopped before the first game, so there is nothing to look for
+                journal.data["cleanup"] = {}
+                journal.save()
         runner = runner_class(config, settings, platform, run_dir, journal, stop_requested=stop_file.exists)
-        if with_hyperspin:
+        hs = None
+        if with_hyperspin and not no_more_games():
             hs = gametest_hyperspin.start_and_check(config, settings, platform, run_dir, journal,
-                                                   play_intro=play_intro)
+                                                   play_intro=play_intro, stop_requested=no_more_games)
+        if hs is not None:
             info = read_run(run_dir)
             info["hyperspin"] = hs
             _save_run(run_dir, info)
@@ -1690,7 +1751,7 @@ def run_plan(
                 on_hyperspin(hs)
         t_start = platform.now()
         for item in remaining:
-            if stop_file.exists():
+            if no_more_games():
                 break
             n += 1
             journal.data["stats"]["restored"] = False

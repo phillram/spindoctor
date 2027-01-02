@@ -117,20 +117,14 @@ def test_plan_copies_h264_and_reencodes_the_rest(pool, monkeypatch):
 
 def test_plan_leaves_out_what_it_cant_convert(pool, monkeypatch):
     cfg, pool_dir = pool
-    for name in ("Bad Apple.mkv", "Broken.mkv", "Song.mkv", "Twice.mkv", "Old.avi"):
+    for name in ("Broken.mkv", "Song.mkv", "Old.avi"):
         (pool_dir / name).write_bytes(MKV)
-    (pool_dir / "Bad Apple.mp4").write_bytes(playable())          # the name it would take
-    (pool_dir / "Disabled").mkdir()
-    (pool_dir / "Disabled" / "Twice.mkv").write_bytes(MKV)
-    _fake_probe(monkeypatch, {"Bad Apple.mkv": (AV1_4K, OPUS), "Broken.mkv": None, "Song.mkv": (None, OPUS),
-                              "Twice.mkv": (H264, OPUS), "Old.avi": (H264, OPUS)})
+    _fake_probe(monkeypatch, {"Broken.mkv": None, "Song.mkv": (None, OPUS), "Old.avi": (H264, OPUS)})
     blocked = {p.filename: p.blocked for p in iv.plan_conversions(cfg, "ffprobe")}
     assert blocked == {
-        "Bad Apple.mkv": "Bad Apple.mp4 is in the pool already",
         "Broken.mkv": "ffprobe can't read it",
         "Old.avi": None,
         "Song.mkv": "it has no picture",
-        "Twice.mkv": "Disabled\\ has a Twice.mkv already",
     }
 
 
@@ -544,16 +538,25 @@ def test_real_other_pictures_are_reencoded_and_fitted(pool, tools, name, video, 
     assert (pool_dir / "Disabled" / name).exists()
 
 
-def test_two_videos_that_would_make_the_same_mp4(pool, monkeypatch):
-    """Song.avi and Song.mkv both became Song.mp4: the second one's went over
-    the first one's."""
+def test_videos_of_one_name_each_get_their_own_mp4(pool, monkeypatch):
+    """Only one was converted, and the others had to be renamed by hand first."""
     cfg, pool_dir = pool
-    for name in ("Song.avi", "song.mkv"):
+    for name in ("Song.avi", "song.mkv", "Twice.mkv"):
         (pool_dir / name).write_bytes(MKV + name.encode())
-    _fake_probe(monkeypatch, {"Song.avi": (H264, OPUS), "song.mkv": (H264, OPUS)})
+    (pool_dir / "twice.mp4").write_bytes(playable())
+    (pool_dir / "Disabled").mkdir()
+    (pool_dir / "Disabled" / "Twice.mkv").write_bytes(b"another")
+    _fake_probe(monkeypatch, {name: (H264, OPUS) for name in ("Song.avi", "song.mkv", "Twice.mkv")})
+    _fake_ffmpeg(monkeypatch, playable(), playable(), playable())
     plans = iv.plan_conversions(cfg, "ffprobe")
-    assert [(p.filename, p.blocked) for p in plans] == [
-        ("Song.avi", None), ("song.mkv", "Song.avi becomes song.mp4 too: rename one of them first")]
+    assert [(p.filename, p.output, p.original) for p in plans] == [
+        ("Song.avi", "Song.mp4", "Song.avi"), ("song.mkv", "song_2.mp4", "song.mkv"),
+        ("Twice.mkv", "Twice_2.mp4", "Twice_2.mkv")]
+    assert [iv.convert_video(cfg, p, "ffmpeg", "ffprobe") for p in plans] == [None, None, None]
+    assert (pool_dir / "Disabled" / "Twice.mkv").read_bytes() == b"another"
+    assert (pool_dir / "Disabled" / "Twice_2.mkv").read_bytes() == MKV + b"Twice.mkv"
+    assert sorted(p.name for p in pool_dir.iterdir() if p.is_file()) == [
+        "Song.mp4", "Twice_2.mp4", "song_2.mp4", "twice.mp4"]
 
 
 def test_convert_never_overwrites_an_mp4_that_came_since_the_plan(pool, monkeypatch):

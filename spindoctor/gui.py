@@ -25,6 +25,7 @@ import atexit
 import difflib
 import os
 import queue
+import random
 import re
 import shutil
 import functools
@@ -222,7 +223,7 @@ _SYSTEM_FOLLOWERS: tuple[tuple[str, str], ...] = (
     ("_repath_system_var", ""),
     ("_lg_system_var", ""),
     ("_test_system_var", "_refresh_test_genres"),
-    ("_gm_system_var", ""),
+    ("_gm_system_var", "_gm_preview_soon"),
 )
 # Each game dropdown with its system: (system var, dropdown, game var, whether
 # an empty box is safe). On the last two no game means every game.
@@ -904,6 +905,15 @@ _SCAN_ONLY_FOOTERS: dict[str, str] = {
 
 # Commands that end with 2 when they ran fine and found something wrong.
 _CHECK_COMMANDS: frozenset[str] = frozenset({"doctor", "self-doctor", "test"})
+
+
+def _whole_number(text: str, low: int, high: Optional[int] = None) -> Optional[int]:
+    """*text* as a whole number from *low* to *high*, else None.  ``isdigit``
+    alone also takes "²", which ``int`` refuses."""
+    text = text.strip()
+    if not (text.isascii() and text.isdigit()) or int(text) < low or (high is not None and int(text) > high):
+        return None
+    return int(text)
 
 
 def _launches_games(args: Sequence[str]) -> bool:
@@ -1722,6 +1732,7 @@ class _SpinDoctorGUI:
         self._led_restore_given: Optional[str] = None
         # ((folder, its date), the newest backup in it with LEDBlinky's files)
         self._led_newest_backup: tuple = (None, "")
+        self._boot_intros_shown_for: Optional[tuple] = None
 
         # Setup-tab field vars; populated in _build_setup_tab().
         self._setup_vars: dict[str, "tk_mod.StringVar"] = {}
@@ -3518,6 +3529,10 @@ class _SpinDoctorGUI:
                 self._ensure_page_built(page)
             if page == "Setup":
                 self._refresh_setup_form()
+            elif page == "Test games" and getattr(self, "_test_tree", None) is not None:
+                self._refresh_test_results()
+            elif page == "Generate Media" and getattr(self, "_gm_stage_combo", None) is not None:
+                self._gm_refresh_stages()       # History's undo lets a batch wait again
         except Exception:  # noqa: BLE001 - widget race during teardown
             pass
 
@@ -4343,7 +4358,8 @@ class _SpinDoctorGUI:
         import webbrowser
         webbrowser.open(url)
 
-    def _open_path(self, path: Path, *, missing_label: str) -> None:
+    def _open_path(self, path: Path, *, missing_label: str,
+                   hint: str = "set the corresponding path in the Setup tab first.") -> None:
         """Open *path* in the OS's file explorer / Finder / xdg-open.
 
         Falls back to a warning dialog when the path doesn't exist —
@@ -4353,8 +4369,7 @@ class _SpinDoctorGUI:
         """
         if not path.exists():
             self._flash_validation(
-                f"{missing_label} doesn't exist on disk: {path} — "
-                "set the corresponding path in the Setup tab first."
+                f"{missing_label} doesn't exist on disk: {path} — {hint}"
             )
             return
         try:
@@ -6915,10 +6930,11 @@ class _SpinDoctorGUI:
             if _source_choice(cfg.default_metadata_source) != given and var.get() == given:
                 box[1] = _source_choice(cfg.default_metadata_source)
                 var.set(box[1])
-        if ("Intro Video" not in self._lazy_pages
-                and self._introvideo_shown_for != (cfg.intro_randomizer_dir, cfg.intro_video_target)):
-            self._show_introvideo_setup_note(cfg)
-            self._refresh_introvideo_list()
+        if "Intro Video" not in self._lazy_pages:
+            if self._introvideo_shown_for != (cfg.intro_randomizer_dir, cfg.intro_video_target):
+                self._refresh_introvideo_list()
+            if self._boot_intros_shown_for != (cfg.rocketlauncher_dir, cfg.emulators_dir):
+                self._refresh_boot_intros_list()
         if "LEDBlinky" not in self._lazy_pages:
             self._reload_led_lists(cfg)
 
@@ -14774,7 +14790,7 @@ class _SpinDoctorGUI:
             text=("Games open full screen: leave the cabinet alone while a test runs. "
                   "RocketLauncher's play statistics are put back after every game, so test "
                   "launches stay out of Recently Played and Most Played. Stop after this game "
-                  "ends a run cleanly; Stop ends it within a minute either way."),
+                  "lets the open game finish its test first; Stop closes it at once."),
         )
         self._test_warning.pack(anchor="w", pady=(0, 8))
 
@@ -14782,8 +14798,6 @@ class _SpinDoctorGUI:
         self._test_banner = self.ttk.Frame(frame)
         self._test_banner_label = self.ttk.Label(
             self._test_banner, style="Warn.TLabel", justify="left", wraplength=self._px(700),
-            text=("A test run was interrupted. Its game may still be open, and RocketLauncher's "
-                  "play statistics may still hold test launches."),
         )
         self._test_banner_label.pack(side="left")
         self.ttk.Button(self._test_banner, text="Recover now",
@@ -14811,7 +14825,8 @@ class _SpinDoctorGUI:
         self.ttk.Entry(grid, textvariable=self._test_games_var, width=48).grid(
             row=1, column=1, sticky="w", padx=6, pady=2)
         self._help_text(
-            grid, text="Genre and names take * and ? wildcards; separate several names with |.",
+            grid, text="Genre and names take * and ? wildcards; separate several names with |. A name "
+                       "without wildcards is always tested; the random number is for the rest.",
         ).grid(row=2, column=1, sticky="ew", padx=6)
 
         count_row = self.ttk.Frame(pick)
@@ -14849,7 +14864,7 @@ class _SpinDoctorGUI:
         self.ttk.Button(btn_row, text="Resume last run",
                         command=lambda: self._test_launch(["test", "--resume"])).pack(side="left", padx=6)
         self.ttk.Button(btn_row, text="Re-test failed",
-                        command=lambda: self._test_launch(["test", "--only-failed"])).pack(side="left")
+                        command=self._test_again_failed).pack(side="left")
         self.ttk.Button(btn_row, text="Stop after this game",
                         command=self._test_stop_after_game).pack(side="left", padx=6)
         self._global_apply_var.trace_add("write", lambda *_a: self._label_test_run_btn())
@@ -14895,7 +14910,9 @@ class _SpinDoctorGUI:
         self._test_run_btn.configure(text="Launch games" if apply else "Show games")
 
     def _refresh_test_genres(self) -> None:
-        """Fill the genre list from the sidebar system's database."""
+        """Fill the genre list from the sidebar system's database, and clear a
+        genre that system doesn't have (it would match no game), but not a
+        typed pattern."""
         genres: set[str] = set()
         system = self._test_system_var.get().strip()
         if system:
@@ -14904,6 +14921,20 @@ class _SpinDoctorGUI:
             except Exception:  # noqa: BLE001 - a missing database just means no suggestions
                 genres = set()
         self._test_genre_combo.configure(values=[""] + sorted(genres, key=str.lower))
+        picked = self._test_genre_var.get().strip()
+        if (picked and genres and not self._test_all_var.get() and not set("*?") & set(picked)
+                and picked.lower() not in {genre.strip().lower() for genre in genres}):
+            self._test_genre_var.set("")
+
+    def _test_run_options(self) -> Optional[list[str]]:
+        """``--seconds``, ``--with-hyperspin``, and ``--cleanup`` as chosen;
+        None (after saying why) when the seconds aren't a number."""
+        seconds = _whole_number(self._test_seconds_var.get(), 1, 3600)
+        if seconds is None:
+            self._flash_validation("Seconds per game must be a whole number from 1 to 3600.")
+            return None
+        return (["--seconds", str(seconds)] + (["--with-hyperspin"] if self._test_hs_var.get() else [])
+                + ["--cleanup", self._test_cleanup_var.get() or "report"])
 
     def _test_args(self) -> Optional[list[str]]:
         """``spindoctor test`` arguments for the page's choices (without --apply)."""
@@ -14926,35 +14957,91 @@ class _SpinDoctorGUI:
         if pick == "all":
             args.append("--all")
         else:
-            n = self._test_n_var.get().strip()
-            if not n.isdigit() or int(n) < 1:
+            n = _whole_number(self._test_n_var.get(), 1)
+            if n is None:
                 self._flash_validation("The number of games must be a whole number, 1 or more.")
                 return None
-            args += ["--count" if pick == "count" else "--per-system", n]
-        seconds = self._test_seconds_var.get().strip()
-        if not seconds.isdigit() or not 1 <= int(seconds) <= 3600:
-            self._flash_validation("Seconds per game must be a whole number from 1 to 3600.")
-            return None
-        args += ["--seconds", seconds]
-        if self._test_hs_var.get():
-            args.append("--with-hyperspin")
+            args += ["--count" if pick == "count" else "--per-system", str(n)]
         if self._test_skipped_var.get():
             args.append("--include-skipped")
-        args += ["--cleanup", self._test_cleanup_var.get() or "report"]
-        return args
+        if pick != "all":
+            # The same seed while the choices stay the same: Launch games then
+            # launches the random games Show games listed.
+            if getattr(self, "_test_seed", ([], ""))[0] != args:
+                self._test_seed = (list(args), self._new_test_seed())
+            args += ["--seed", self._test_seed[1]]
+        options = self._test_run_options()
+        return None if options is None else args + options
+
+    @staticmethod
+    def _new_test_seed() -> str:
+        return str(random.randrange(1, 1000000))
 
     def _test_run(self) -> None:
         args = self._test_args()
         if args is not None:
             self._test_launch(args)
 
+    def _test_again_failed(self) -> None:
+        options = self._test_run_options()
+        if options is not None:
+            self._test_launch(["test", "--only-failed"] + options)
+
     def _test_launch(self, args: list[str]) -> None:
+        """List the games ``spindoctor ARGS`` picks.  With Apply changes on,
+        count them, ask, and launch them."""
         args = list(args)
-        if self._global_apply_var.get():
-            args.append("--apply")
         if self._global_verbose_var is not None and self._global_verbose_var.get():
             args.append("--verbose")
-        self._run_cli("spindoctor", args, on_complete=self._test_done)
+        if not self._global_apply_var.get():
+            self._run_cli("spindoctor", args, on_complete=self._test_done)
+            return
+        if getattr(self, "_test_counting", False) or self._refused_as_busy():
+            return
+
+        def launched(rc: int) -> None:
+            if "--seed" in args and rc in (0, 2):
+                self._test_seed = ([], "")      # other random games next time
+            self._test_done(rc)
+
+        def ask(plan: dict) -> None:
+            self._test_counting = False
+            self._set_status("Ready.")
+            # With no game to launch, the command says why.
+            if not any(not g["Reason"] for g in plan["games"]) or self.messagebox.askyesno(
+                    "Launch games", self._test_question(plan, failed="--only-failed" in args)):
+                self._run_cli("spindoctor", args + ["--apply"], on_complete=launched)
+
+        def failed(_exc: Exception) -> None:
+            self._test_counting = False
+            self._set_status("Ready.")
+            self._run_cli("spindoctor", args, on_complete=self._test_done)      # launches nothing, and says what is wrong
+
+        self._test_counting = True
+        self._set_status("Counting the games to launch")
+        self._run_background(lambda: self._cli_json(args + ["--json"], timeout=None), ask, failed)
+
+    @staticmethod
+    def _test_question(plan: dict, *, failed: bool = False) -> str:
+        """What to ask before the games of *plan* (``test --json``) are launched."""
+        from .playtime import format_duration
+
+        games = [g for g in plan["games"] if not g["Reason"]]
+        n, systems = len(games), sorted({g["System"] for g in games}, key=str.lower)
+        where = ", ".join(systems) if len(systems) <= 3 else f"{len(systems)} systems"
+        which = f"{n} game{'' if n == 1 else 's'}"
+        if plan.get("resumes"):
+            text = f"Carry on the test of {plan['resumes']}? It has {which} left"
+        elif failed:
+            text = f"Launch again the {which} that failed ({where})? That takes"
+        else:
+            text = f"Launch {which} on {where}? That takes"
+        text += (", " if plan.get("resumes") else " ") + f"about {format_duration(plan['about_seconds'])}."
+        text += ("\n\nThey open full screen, one after another, so leave the cabinet alone meanwhile. "
+                 "Stop ends it at any time.")
+        if plan.get("cleanup") == "remove":
+            text += "\n\nNew files the games create are backed up, then removed."
+        return text
 
     def _test_done(self, _rc: int) -> None:
         self._refresh_test_results()
@@ -14962,33 +15049,36 @@ class _SpinDoctorGUI:
     def _test_recover(self) -> None:
         self._run_cli("spindoctor", ["test", "--recover"], on_complete=self._test_done)
 
-    def _test_request_stop(self) -> bool:
-        """Ask the running test to stop after closing its game; False when
-        there's no run to ask."""
-        from ._testrun import active_run
+    def _test_request_stop(self, *, after_game: bool = False) -> bool:
+        """Ask the running test to close its game and stop, or with
+        *after_game* to stop once that game has its result; False when there's
+        no run to ask (a new one may not have begun, and an old one be left)."""
+        from . import _testrun, gametest
 
-        run = active_run()
-        if not run or not run.get("run_dir"):
+        run = _testrun.active_run()
+        if not run or not run.get("run_dir") or gametest.active_state()[0] != "running":
             return False
+        name = _testrun.STOP_AFTER_GAME if after_game else _testrun.STOP_NOW
         try:
-            (Path(run["run_dir"]) / "stop-request").write_text("", encoding="utf-8")
+            (Path(run["run_dir"]) / name).write_text("", encoding="utf-8")
         except OSError:
             return False
         return True
 
     def _test_stop_after_game(self) -> None:
-        if getattr(self, "_test_run_active", False) and self._test_request_stop():
+        if getattr(self, "_test_run_active", False) and self._test_request_stop(after_game=True):
             self._set_status("Stopping after this game")
         else:
             # Generate Media's recordings use this button too, so name both.
             self._flash_validation("Nothing is launching games: no test run or recording is going.")
 
     def _stop_test_worker(self, proc) -> None:
-        """Give a stopping test run time to close its game, then end it."""
+        """Give a stopping test run time to close its game and HyperSpin (up to
+        25 and 40 seconds more when they don't react), then end it."""
         try:
-            grace = load_config().test_close_timeout + 30
+            grace = load_config().test_close_timeout + 75
         except Exception:  # noqa: BLE001
-            grace = 60
+            grace = 100
         try:
             proc.wait(timeout=grace)
         except subprocess.TimeoutExpired:
@@ -14999,11 +15089,16 @@ class _SpinDoctorGUI:
         from . import _testrun, gametest
 
         cfg = load_config()
-        running = bool(getattr(self, "_test_run_active", False))
-        if _testrun.active_run() is not None and not running:
+        state, kind = gametest.active_state()
+        if state == "interrupted" and not getattr(self, "_test_run_active", False):
+            self._test_banner_label.configure(
+                text=f"{'A recording' if kind == 'capture' else 'A test run'} was interrupted. Its game may "
+                     "still be open, and RocketLauncher's play statistics may still count its last launch.")
             self._test_banner.pack(fill="x", pady=(0, 8), after=self._test_warning)
         else:
             self._test_banner.pack_forget()
+        selected = [(self._test_last_run, r.get("System"), r.get("Game"))
+                    for r in map(self._test_rows.get, self._test_tree.selection()) if r]
         self._test_tree.delete(*self._test_tree.get_children())
         self._test_rows = {}
         runs = gametest.list_runs(_testrun.tests_dir(cfg))
@@ -15023,6 +15118,8 @@ class _SpinDoctorGUI:
             self._test_tree.insert("", "end", iid=iid, tags=(r.get("Status", ""),), values=(
                 r.get("Status", ""), r.get("System", ""), r.get("Game", ""), r.get("Reason", ""),
                 r.get("Seconds", "")))
+            if (run_dir, r.get("System"), r.get("Game")) in selected:
+                self._test_tree.selection_set(iid)
         tally: dict[str, int] = {}
         for r in rows:
             tally[r.get("Status", "")] = tally.get(r.get("Status", ""), 0) + 1
@@ -15038,7 +15135,8 @@ class _SpinDoctorGUI:
         if row is None or self._test_last_run is None:
             return
         if row.get("Screenshot"):
-            self._open_path(self._test_last_run / row["Screenshot"], missing_label="The screenshot")
+            self._open_path(self._test_last_run / row["Screenshot"], missing_label="The screenshot",
+                            hint="it was moved or deleted.")
         else:
             self._flash_validation(f"No screenshot for {row.get('Game', 'this game')}.")
 
@@ -15046,13 +15144,14 @@ class _SpinDoctorGUI:
         if self._test_last_run is None:
             self._flash_validation("No test runs yet.")
             return
-        self._open_path(self._test_last_run / "report.html", missing_label="The report")
+        self._open_path(self._test_last_run / "report.html", missing_label="The report",
+                        hint="a run writes it when it ends. Resume last run finishes one that was cut off.")
 
     def _test_open_folder(self) -> None:
         if self._test_last_run is None:
             self._flash_validation("No test runs yet.")
             return
-        self._open_path(self._test_last_run, missing_label="The run folder")
+        self._open_path(self._test_last_run, missing_label="The run folder", hint="it was moved or deleted.")
 
     # ── Generate Media tab ────────────────────────────────────────────────────
 
@@ -15116,8 +15215,8 @@ class _SpinDoctorGUI:
         box.pack(fill="x", pady=(0, 8))
         self.ttk.Label(
             box, style="Warn.TLabel", justify="left", wraplength=self._px(860),
-            text=("Games open full screen: leave the cabinet alone while it records. Any key, panel button "
-                  "or mouse click stops it. It won't start while HyperSpin or a game is open."),
+            text=("Games open full screen: leave the cabinet alone while it records. Any key, panel button, "
+                  "or mouse click stops it, except one on Stop after this game. It won't start while HyperSpin or a game is open."),
         ).pack(anchor="w", padx=6, pady=(4, 2))
         row = self.ttk.Frame(box)
         row.pack(fill="x", padx=6, pady=2)
@@ -15328,6 +15427,10 @@ class _SpinDoctorGUI:
         """Run ``spindoctor generate-media``, with ``--apply`` when it is on."""
         args = ["generate-media"] + args
         live = apply and bool(self._global_apply_var.get())
+        verbose = getattr(self, "_global_verbose_var", None)
+        if (verbose is not None and verbose.get()
+                and args[1] in ("wheel-pictures", "record", "placeholders", "launch-screens", "put-in")):
+            args.append("--verbose")
         putin = getattr(self, "_gm_putin_var", None)
         if (live and args[1] in ("wheel-pictures", "record", "placeholders", "menu-video", "launch-screens")
                 and putin is not None and putin.get()):
@@ -15586,11 +15689,21 @@ class _SpinDoctorGUI:
         back.convert("RGB").save(out, "PNG")
         self._gm_preview_image = self.tk.PhotoImage(master=self.root,
                                                     data=base64.b64encode(out.getvalue()).decode("ascii"))
-        self._gm_preview_label.configure(image=self._gm_preview_image, text="")
+        notes = []
+        if font is not None and titleart.lacks_letters(font, text.upper()):
+            notes.append(f"{self._gm_font_var.get()} doesn't have all of these letters, so another font on this PC "
+                         "is used where it has them.")
+        if self._gm_target_var.get() != "logo":
+            notes.append("A batch gives all its titles the same letter size, so a short one can come out smaller "
+                         "than here.")
+        self._gm_preview_label.configure(image=self._gm_preview_image, text="\n".join(notes), compound="top")
 
     def _gm_wheel_pictures(self) -> None:
         logo = self._gm_target_var.get() == "logo"
-        if logo:
+        every = bool(self._gm_all_var.get())
+        if logo and every:
+            args = ["--system", "Main Menu"]
+        elif logo:
             system = self._gm_system_var.get().strip()
             if not system:
                 self._flash_validation("Pick the wheel in the sidebar: its Main Menu logo is drawn.")
@@ -15615,7 +15728,7 @@ class _SpinDoctorGUI:
             args.append("--no-copy")
         if self._gm_hidden_var.get():
             args.append("--show-hidden")
-        again = self._gm_remake("logo") if logo else []
+        again = self._gm_remake("logo") if logo and not every else []
         if again is not None:
             self._gm_run(args + again)
 
@@ -15631,7 +15744,7 @@ class _SpinDoctorGUI:
                 ("--settle", self._gm_settle_var, "Then for a picture", 0, 600),
                 ("--minutes", self._gm_minutes_var, "Stop after minutes", 0, 10000)):
             text = var.get().strip()
-            if not text.isdigit() or not low <= int(text) <= high:
+            if _whole_number(text, low, high) is None:
                 self._flash_validation(f"{label} must be a whole number from {low} to {high}.")
                 return None
             args += [option, text]
@@ -15835,9 +15948,19 @@ class _SpinDoctorGUI:
         return ""
 
     def _gm_review(self) -> None:
+        from . import genmedia
+
         name = self._gm_chosen_stage()
-        if name:
-            self._open_path(self._gm_root() / name / "review.html", missing_label="The review page")
+        if not name:
+            return
+        page = self._gm_root() / name / genmedia.REVIEW_FILE
+        try:
+            if not page.is_file():      # a run that was cut off didn't get to it
+                genmedia.Stage.load(page.parent).write_review()
+        except (genmedia.GenMediaError, OSError) as exc:
+            self._report_action_error("generate-media look", "Couldn't make the review page", str(exc))
+            return
+        self._open_path(page, missing_label="The review page")
 
     def _gm_put_in(self) -> None:
         name = self._gm_chosen_stage()
@@ -17338,7 +17461,7 @@ class _SpinDoctorGUI:
         logos_lf.pack(fill="both", expand=True, pady=(0, 8))
         self._help_text(
             logos_lf,
-            text="The emulators here can play a console's own start-up logo (Game Boy, PlayStation, Dreamcast…) before each game and have the boot ROM or BIOS it needs, so the logo can be turned on and off. An emulator still missing that file isn't listed: 'boot-intros list' in Console names the file. Close the emulators first.",
+            text="The emulators here can play a console's own start-up logo (Game Boy, PlayStation, Dreamcast…) before each game, so the logo can be turned on and off. Below the list are the ones that can't turn it on yet, such as one without the boot ROM or BIOS it needs. Close the emulators first.",
         ).pack(fill="x", padx=6, pady=(6, 6))
         logos_frame = self.ttk.Frame(logos_lf)
         logos_frame.pack(fill="both", expand=True, padx=6, pady=(0, 4))
@@ -17385,7 +17508,6 @@ class _SpinDoctorGUI:
             command=lambda: self._boot_intros_set(False, selected=False),
         ).pack(side="left", padx=(6, 0))
 
-        self._show_introvideo_setup_note(load_config())
         self._refresh_introvideo_list()
         self._refresh_introvideo_autorun_status()
         self._refresh_boot_intros_list()
@@ -17395,32 +17517,48 @@ class _SpinDoctorGUI:
         tree = getattr(self, "_boot_intros_tree", None)
         if tree is None:
             return
-        tree.delete(*tree.get_children())
-        self._boot_intros_names = {}
-        note = getattr(self, "_boot_intros_note", None)
-        if note is not None:
-            note.configure(text="")
         from .boot_intros import survey
 
-        try:
-            found = survey(load_config())
-        except Exception as exc:  # a broken settings file must not break the page
-            tree.insert("", "end", text=f"Could not read emulator settings: {exc}", values=("", ""))
-            return
-        # Only what can be switched both ways now; the rest waits for a file.
-        shown = [t for t in found.targets if t.switchable]
-        waiting = [t for t in found.targets if not t.switchable]
-        if not shown:
-            tree.insert("", "end", text="No emulator here can turn its start-up logo on and off",
-                        values=("", ""))
-        for t in shown:
-            logo = {True: "On", False: "Off", None: "Mixed"}[t.state]
-            iid = tree.insert("", "end", text=t.label, values=(t.setting.consoles, logo))
-            # The label is what 'boot-intros on/off' picks this row alone by.
-            self._boot_intros_names[iid] = t.label
-        if waiting and note is not None:
-            note.configure(text=f"{len(waiting)} more need a boot ROM or BIOS file first: "
-                                + ", ".join(t.label for t in waiting) + ".")
+        cfg = load_config()
+        self._boot_intros_shown_for = (cfg.rocketlauncher_dir, cfg.emulators_dir)
+        request = self._boot_intros_request = getattr(self, "_boot_intros_request", 0) + 1
+        note = getattr(self, "_boot_intros_note", None)
+        if not tree.get_children():
+            tree.insert("", "end", text="Reading the emulators' settings…", values=("", ""))
+
+        def done(found):
+            if request != self._boot_intros_request:
+                return
+            old = getattr(self, "_boot_intros_names", {})
+            picked = {old.get(iid) for iid in tree.selection()} - {None}
+            tree.delete(*tree.get_children())
+            self._boot_intros_names = {}
+            if isinstance(found, Exception):  # a broken settings file must not break the page
+                tree.insert("", "end", text=f"Could not read emulator settings: {found}", values=("", ""))
+                if note is not None:
+                    note.configure(text="")
+                return
+            # What can be switched now. A logo that is on without its file counts:
+            # turning it off is what lets those games start again.
+            shown = [t for t in found.targets if t.switchable or (not t.problem and t.state is not False)]
+            if not shown:
+                tree.insert("", "end", text="No emulator here can turn its start-up logo on and off",
+                            values=("", ""))
+            for t in shown:
+                logo = {True: "On", False: "Off", None: "Mixed"}[t.state]
+                if t.waits_for:
+                    logo += ", file missing"
+                iid = tree.insert("", "end", text=t.label, values=(t.setting.consoles, logo))
+                # The label is what 'boot-intros on/off' picks this row alone by.
+                self._boot_intros_names[iid] = t.label
+            again = [iid for iid, label in self._boot_intros_names.items() if label in picked]
+            if again:
+                tree.selection_set(again)
+            waiting = [f"{t.label}: {t.waits_for}." for t in found.targets if t.waits_for]
+            if note is not None:
+                note.configure(text="Can't turn the logo on yet. " + " ".join(waiting) if waiting else "")
+
+        self._run_background(lambda: survey(cfg), done, done)
 
     def _boot_intros_set(self, turn_on: bool, *, selected: bool) -> None:
         args = ["boot-intros", "on" if turn_on else "off"]
@@ -17440,9 +17578,9 @@ class _SpinDoctorGUI:
             on_complete=lambda _rc: self._refresh_boot_intros_list(),
         )
 
-    def _show_introvideo_setup_note(self, cfg) -> None:
-        """Name the intro settings still to be filled in on Setup, if any."""
-        self._introvideo_shown_for = (cfg.intro_randomizer_dir, cfg.intro_video_target)
+    def _show_introvideo_setup_note(self, cfg, problem: Optional[str] = None) -> None:
+        """Name the intro settings still to be filled in on Setup, if any, or
+        say that HyperSpin can't play the intro it has now (*problem*)."""
         missing = [label for label, value in (
             ("'Intro video pool directory'", cfg.intro_randomizer_dir),
             ("'Intro video target file'", cfg.intro_video_target),
@@ -17450,6 +17588,11 @@ class _SpinDoctorGUI:
         note = self._introvideo_setup_note
         if missing:
             note.configure(text=f"Set {' and '.join(missing)} on the Setup tab first.")
+        elif problem:
+            note.configure(text=f"HyperSpin can't play the intro it has now: {Path(cfg.intro_video_target).name} "
+                                f"is {problem}. It may stay on a black screen until a key is pressed. Turn on "
+                                "Apply changes and click Swap now to put in one it can play.")
+        if missing or problem:
             note.pack(anchor="w", pady=(0, 10), before=self._introvideo_list_frame)
         else:
             note.pack_forget()
@@ -17458,30 +17601,52 @@ class _SpinDoctorGUI:
         tree = getattr(self, "_introvideo_tree", None)
         if tree is None:
             return
-        tree.delete(*tree.get_children())
-        self._introvideo_videos = {}
-        from .introvideo import IntroVideoError, list_videos
+        from .introvideo import list_videos, target_problem
         from .scraper import _fmt_duration
 
         config = load_config()
-        try:
-            videos = list_videos(config)
-        except IntroVideoError as exc:
-            tree.insert("", "end", text=str(exc), values=("", ""))
-            return
+        self._introvideo_shown_for = (config.intro_randomizer_dir, config.intro_video_target)
+        request = self._introvideo_request = getattr(self, "_introvideo_request", 0) + 1
+        if not tree.get_children():
+            tree.insert("", "end", text="Reading the videos…", values=("", ""))
 
-        if not videos:
-            tree.insert(
-                "", "end", text=f"No videos found in {config.intro_randomizer_dir}",
-                values=("", ""),
-            )
-            return
-        for v in videos:
-            status = "enabled" if v.enabled else "disabled"
-            length = _fmt_duration(v.seconds) if v.seconds is not None else "-"
-            plays = "yes" if v.problem is None else f"no: {v.problem}"
-            iid = tree.insert("", "end", text=v.filename, values=(status, length, plays))
-            self._introvideo_videos[iid] = v
+        def work():
+            problem = target_problem(config) if config.intro_video_target else None
+            try:
+                return list_videos(config), problem
+            except Exception as exc:  # noqa: BLE001 - shown in the list
+                return exc, problem
+
+        def done(result):
+            if request != self._introvideo_request:
+                return
+            videos, problem = result
+            self._show_introvideo_setup_note(config, problem)
+            old = getattr(self, "_introvideo_videos", {})
+            picked = {(old[iid].filename, old[iid].enabled) for iid in tree.selection() if iid in old}
+            tree.delete(*tree.get_children())
+            self._introvideo_videos = {}
+            if isinstance(videos, Exception):
+                tree.insert("", "end", text=str(videos), values=("", ""))
+                return
+            if not videos:
+                tree.insert(
+                    "", "end", text=f"No videos found in {config.intro_randomizer_dir}",
+                    values=("", ""),
+                )
+                return
+            for v in videos:
+                status = "enabled" if v.enabled else "disabled"
+                length = _fmt_duration(v.seconds) if v.seconds is not None else "-"
+                plays = "yes" if v.problem is None else f"no: {v.problem}"
+                iid = tree.insert("", "end", text=v.filename, values=(status, length, plays))
+                self._introvideo_videos[iid] = v
+            again = [iid for iid, v in self._introvideo_videos.items() if (v.filename, v.enabled) in picked]
+            if again:
+                tree.selection_set(again)
+                tree.see(again[0])
+
+        self._run_background(work, done, lambda exc: done((exc, None)))
 
     def _refresh_introvideo_autorun_status(self, *, op_failed: bool = False) -> None:
         # op_failed=True is passed after a failed Enable auto-run (e.g. access
@@ -17528,24 +17693,30 @@ class _SpinDoctorGUI:
 
         self._run_background(work, done, lambda _exc: None)
 
+    def _introvideo_args(self, command: str, filenames: "list[str]") -> "list[str]":
+        """*command* for *filenames*; one that starts with a dash would be read as an option."""
+        apply = ["--apply"] if self._global_apply_var.get() else []
+        if any(name.startswith("-") for name in filenames):
+            return ["introvideo", command, *apply, "--", *filenames]
+        return ["introvideo", command, *filenames, *apply]
+
     def _introvideo_add(self) -> None:
+        from .introvideo import VIDEO_EXTENSIONS
+
         cfg = load_config()
         folder = cfg.intro_randomizer_dir
         paths = self.filedialog.askopenfilenames(
             title="Select intro video(s) to add",
             initialdir=folder if folder else str(Path.home()),
             filetypes=[
-                ("Video files", "*.mp4 *.avi *.wmv *.mkv *.mov *.m4v *.flv"),
+                ("Video files", " ".join(f"*{ext}" for ext in sorted(VIDEO_EXTENSIONS))),
                 ("All files", "*.*"),
             ],
         )
         if not paths:
             return
-        args = ["introvideo", "add"] + [str(Path(p)) for p in paths]
-        if self._global_apply_var.get():
-            args.append("--apply")
         self._run_cli(
-            "spindoctor", args,
+            "spindoctor", self._introvideo_args("add", [str(Path(p)) for p in paths]),
             on_complete=lambda _rc: self._refresh_introvideo_list(),
         )
 
@@ -17564,11 +17735,8 @@ class _SpinDoctorGUI:
         # as every other command this tab shells out to. Removing only
         # moves the file into Disabled\ — it's never deleted, and
         # 'Restore selected' reverses it.
-        args = ["introvideo", "remove"] + filenames
-        if self._global_apply_var.get():
-            args.append("--apply")
         self._run_cli(
-            "spindoctor", args,
+            "spindoctor", self._introvideo_args("remove", filenames),
             on_complete=lambda _rc: self._refresh_introvideo_list(),
         )
 
@@ -17582,11 +17750,8 @@ class _SpinDoctorGUI:
         if not filenames:
             self._flash_validation("Pick one or more disabled videos in the list first.")
             return
-        args = ["introvideo", "restore"] + filenames
-        if self._global_apply_var.get():
-            args.append("--apply")
         self._run_cli(
-            "spindoctor", args,
+            "spindoctor", self._introvideo_args("restore", filenames),
             on_complete=lambda _rc: self._refresh_introvideo_list(),
         )
 
@@ -17604,10 +17769,10 @@ class _SpinDoctorGUI:
         if not picked[0].enabled:
             self._flash_validation("That video is disabled. Click Restore selected first.")
             return
-        args = ["introvideo", "swap", picked[0].filename]
-        if self._global_apply_var.get():
-            args.append("--apply")
-        self._run_cli("spindoctor", args)
+        self._run_cli(
+            "spindoctor", self._introvideo_args("swap", [picked[0].filename]),
+            on_complete=lambda _rc: self._refresh_introvideo_list(),
+        )
 
     def _introvideo_swap(self) -> None:
         """Manually trigger one swap right now — pick a random enabled
@@ -17618,7 +17783,10 @@ class _SpinDoctorGUI:
         args = ["introvideo", "swap"]
         if self._global_apply_var.get():
             args.append("--apply")
-        self._run_cli("spindoctor", args)
+        self._run_cli(
+            "spindoctor", args,
+            on_complete=lambda _rc: self._refresh_introvideo_list(),
+        )
 
     def _introvideo_convert(self) -> None:
         """Convert the enabled videos HyperSpin can't play (the list's
@@ -17647,7 +17815,7 @@ class _SpinDoctorGUI:
         self._run_cli(
             "spindoctor", args,
             on_complete=lambda rc: self._refresh_introvideo_autorun_status(
-                op_failed=(rc != 0),
+                op_failed=(rc != 0 and "--apply" in args),      # a refused preview changed nothing
             ),
         )
 

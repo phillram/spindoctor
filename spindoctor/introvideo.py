@@ -66,7 +66,7 @@ from .config import Config
 
 DISABLED_SUBFOLDER = "Disabled"
 VIDEO_EXTENSIONS = frozenset({
-    ".mp4", ".avi", ".wmv", ".mkv", ".mov", ".m4v", ".flv",
+    ".mp4", ".avi", ".wmv", ".mkv", ".mov", ".m4v", ".flv", ".webm",
 })
 
 #: Windows Task Scheduler task name for the logon-triggered swap. Distinct
@@ -161,18 +161,17 @@ class AutorunResult:
     task_name: str
     registered: bool
     output: str = ""
+    removed: bool = False              # uninstall: there was a task, and it's gone
     minutes: Optional[float] = None    # the wait after HyperSpin's intro
 
 
 @dataclass
 class AutorunStatus:
     registered: bool
-    stale: bool = False  # registered, but the .bat no longer references
-                          # the currently-running spindoctor.exe (or the
-                          # .bat is simply missing) — re-running
+    stale: bool = False  # registered, but what it runs is missing or out of
+                          # date (see autorun_status): re-running
                           # install_autorun fixes it. Always False when
-                          # not registered, or on a non-frozen install
-                          # (nothing version-specific to go stale there).
+                          # not registered.
 
 
 def _pool_dir(config: Config) -> Path:
@@ -202,11 +201,14 @@ def _disabled_dir(pool: Path) -> Path:
 def _list_dir_videos(d: Path) -> "dict[str, int]":
     """{filename (on-disk casing): size_bytes} — non-recursive, video exts only."""
     out: "dict[str, int]" = {}
-    if not d.exists():
-        return out
-    for p in d.iterdir():
-        if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS:
-            out[p.name] = p.stat().st_size
+    try:
+        if not d.exists():
+            return out
+        for p in d.iterdir():
+            if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS:
+                out[p.name] = p.stat().st_size
+    except OSError as exc:
+        raise IntroVideoError(f"Can't read the folder {d} ({exc.strerror or exc}).") from exc
     return out
 
 
@@ -644,6 +646,7 @@ class ConvertPlan:
     filename: str                       # the pool video HyperSpin can't play
     problem: str                        # why it can't (intro_problem)
     output: str = ""                    # the MP4 it becomes, in the pool
+    original: str = ""                  # the name it gets in Disabled
     picture: str = ""                   # e.g. "AV1 3840x2160"
     copy_picture: bool = False          # H.264 already: copied as it is, nothing lost
     size: "Optional[tuple[int, int]]" = None    # re-encoded to this size; None keeps the size
@@ -703,10 +706,10 @@ def plan_conversions(
     quality that looks the same (:data:`CONVERT_VIDEO`), fitted into
     *max_size* (HyperSpin's screen; None keeps the size). The sound is
     copied when it's AAC and converted to AAC otherwise. The MP4 is
-    ``<name>.mp4`` in the pool; the original goes to ``Disabled\\``. A
-    video is left out (:attr:`ConvertPlan.blocked`) when ffprobe can't
-    read it or either name is taken, also by another one of this run
-    (``a.avi`` and ``a.mkv``).
+    ``<name>.mp4`` in the pool, or ``<name>_2.mp4`` when that is taken, also
+    by another one of this run (``a.avi`` and ``a.mkv``); the original goes
+    to ``Disabled\\``, under a free name too. A video ffprobe can't read is
+    left out (:attr:`ConvertPlan.blocked`).
     """
     pool = _pool_dir(config)
     disabled = _disabled_dir(pool)
@@ -717,7 +720,7 @@ def plan_conversions(
         by_lower = {n.lower(): n for n in enabled}
         names = [by_lower.get(n.lower(), n) for n in filenames]
     plans = []
-    makes: "dict[str, str]" = {}        # an MP4 of this run, lower case -> the video it comes from
+    taken = _names(pool)                # names in the pool, and the MP4s of this run, lower case
     for name in names:
         if name not in enabled:
             plans.append(ConvertPlan(name, "", blocked="not in the pool (enabled videos only)"))
@@ -727,7 +730,7 @@ def plan_conversions(
             if filenames is not None:
                 plans.append(ConvertPlan(name, "", blocked="HyperSpin plays it already"))
             continue
-        plan = ConvertPlan(name, problem, output=Path(name).stem + ".mp4")
+        plan = ConvertPlan(name, problem, original=_name_in(disabled, name, pool))
         plans.append(plan)
         if problem.startswith("can't be read"):
             plan.blocked = problem
@@ -749,15 +752,10 @@ def plan_conversions(
         plan.sound = _codec(audio) if audio else ""
         plan.copy_sound = audio is None or audio.get("codec_name") == "aac"
         plan.downmix = not plan.copy_sound and int(audio.get("channels") or 0) > 2
-        taken = _find_case_insensitive(pool, plan.output)
-        if taken is not None and taken.name.lower() != name.lower():
-            plan.blocked = f"{taken.name} is in the pool already"
-        elif _find_case_insensitive(disabled, name) is not None:
-            plan.blocked = f"Disabled\\ has a {name} already"
-        elif plan.output.lower() in makes:
-            plan.blocked = f"{makes[plan.output.lower()]} becomes {plan.output} too: rename one of them first"
-        else:
-            makes[plan.output.lower()] = name
+        mp4 = Path(name).stem + ".mp4"
+        plan.output = next(n for n in (_numbered(mp4, i) for i in itertools.count(1))
+                           if n.lower() == name.lower() or n.lower() not in taken)
+        taken.add(plan.output.lower())
     return plans
 
 
@@ -875,8 +873,9 @@ def convert_video(config: Config, plan: ConvertPlan, ffmpeg: str, ffprobe: str,
             return f"{_LEFT}the MP4 ffmpeg made isn't as long as the original"
         disabled = _disabled_dir(pool)
         disabled.mkdir(parents=True, exist_ok=True)
+        plan.original = _name_in(disabled, plan.filename, pool)
         if plan.output.lower() == plan.filename.lower():
-            shutil.move(str(source), str(disabled / plan.filename))     # frees the name first
+            shutil.move(str(source), str(disabled / plan.original))     # frees the name first
             try:
                 os.replace(part, final)
             except OSError as exc:
@@ -888,7 +887,7 @@ def convert_video(config: Config, plan: ConvertPlan, ffmpeg: str, ffprobe: str,
                 return f"{_LEFT}{taken.name} is in the pool already"
             os.replace(part, final)
             try:
-                shutil.move(str(source), str(disabled / plan.filename))
+                shutil.move(str(source), str(disabled / plan.original))
             except OSError as exc:
                 return f"{plan.output} is in the pool, but the original couldn't move to Disabled\\: {exc}"
         return None
@@ -979,7 +978,8 @@ def add_videos(
     isn't copied: it only has to be restored.
 
     Every source is validated up front — before any copy happens — so a
-    missing file anywhere in the batch aborts cleanly with nothing copied,
+    missing file anywhere in the batch, or one that isn't a video by its name
+    (the pool's list would never show it), aborts cleanly with nothing copied,
     rather than leaving earlier files in the batch copied but the rest
     silently skipped.
     """
@@ -987,6 +987,11 @@ def add_videos(
     for source in sources:
         if not source.exists() or not source.is_file():
             raise IntroVideoError(f"Source video not found: {source}")
+        if source.suffix.lower() not in VIDEO_EXTENSIONS:
+            raise IntroVideoError(
+                f"{source.name} isn't a video SpinDoctor takes, so nothing was added. "
+                f"Pick files that end in {', '.join(sorted(VIDEO_EXTENSIONS))}."
+            )
 
     results = []
     disabled = _names(_disabled_dir(pool))
@@ -1136,6 +1141,7 @@ def _keep_intro(pool: Path, place: Path) -> Optional[Path]:
 def swap_video(
     config: Config, filename: Optional[str] = None, *, apply: bool = False,
     rng: "Optional[random.Random]" = None,
+    on_wait: "Optional[Callable[[OSError, float], None]]" = None,
 ) -> SwapResult:
     """Pick a random enabled video HyperSpin can play and copy it over
     ``intro_video_target``; with *filename*, copy that enabled video.
@@ -1164,11 +1170,13 @@ def swap_video(
     still be holding ``intro_video_target`` open playing the *previous*
     intro video at the exact moment the logon-triggered swap runs, for the
     clip's whole length. :func:`swap_retry_attempts` sizes the window from
-    that clip's length (3 minutes at least). Raises
+    that clip's length (3 minutes at least), and *on_wait* hears once why
+    it waits and for how many seconds at most. Raises
     :class:`IntroVideoError` (not the raw ``OSError``) if every attempt
     fails, so the CLI reports it clearly and — once wired through the
     logon task's bat/vbs — Task Scheduler's Last Result reflects the
-    real failure instead of silently reporting success.
+    real failure instead of silently reporting success. A target whose
+    folder is missing, or that is a folder, raises it at once.
     """
     pool = _pool_dir(config)
     target = _target_file(config)
@@ -1188,6 +1196,13 @@ def swap_video(
             skipped.append((name, problem))
     if not candidates:
         return SwapResult(picked=None, target=target, pool_size=0, skipped=skipped)
+    if place.is_dir() or not place.parent.is_dir():
+        raise IntroVideoError(
+            (f"{target} is a folder, not a video file. " if place.is_dir()
+             else f"The folder {target.parent} doesn't exist, so the intro can't be put there. ")
+            + "Set the full path of the video HyperSpin plays when it starts ('Intro video target "
+              "file' on Setup, or `spindoctor config set intro_video_target <path>`)."
+        )
     picker = rng if rng is not None else random
     picked = picker.choice(candidates)
     kept: Optional[Path] = None
@@ -1217,6 +1232,8 @@ def swap_video(
                     break
                 except OSError as exc:
                     last_exc = exc
+                    if attempt == 0 and on_wait is not None:
+                        on_wait(exc, (attempts - 1) * SWAP_RETRY_DELAY_SECONDS)
                     if attempt < attempts - 1:
                         time.sleep(SWAP_RETRY_DELAY_SECONDS)
         finally:
@@ -1402,24 +1419,31 @@ def uninstall_autorun(*, apply: bool = False) -> AutorunResult:
     output = autostart.delete_logon_task(name=AUTORUN_TASK_NAME) if exists else ""
     return AutorunResult(
         bat_path=bat_path, vbs_path=vbs_path, task_name=AUTORUN_TASK_NAME,
-        registered=False, output=output,
+        registered=False, output=output, removed=exists,
     )
+
+
+def autorun_on() -> bool:
+    """Whether the next login swaps the intro, as far as can be told."""
+    try:
+        return autostart.task_exists(name=AUTORUN_TASK_NAME)
+    except RuntimeError:        # not Windows, or Task Scheduler didn't answer
+        return False
 
 
 def autorun_status() -> AutorunStatus:
     """Whether the logon task is registered, and whether it's stale.
 
-    "Stale" means the task is registered but the generated `.bat` no
-    longer reflects the currently-running install: either the file is
-    missing outright, or (frozen installs only) it doesn't reference this
-    executable's embedded CLI worker — the
-    situation after upgrading to a new version extracted into a new
-    folder without re-running `install_autorun`. Re-running it fixes a
+    "Stale" means the task is registered but what it runs isn't what
+    `install_autorun` would write now: the `.vbs` or the `.bat` is missing,
+    the `.vbs` can't find the `.bat` (:func:`autostart.vbs_misses_bat`), the
+    `.bat` has no wait for HyperSpin's intro (5.0.0 and earlier), or (frozen
+    installs only) it doesn't reference this executable's embedded CLI
+    worker — the situation after upgrading to a new version extracted into a
+    new folder without re-running `install_autorun`. Re-running it fixes a
     stale task in place (same task name, `/F` overwrite — no need to
     uninstall first). On a non-frozen install the `.bat` calls bare
-    `spindoctor`, which isn't tied to any specific folder, so there's
-    nothing version-specific to go stale. A `.vbs` that can't find the
-    `.bat` (:func:`autostart.vbs_misses_bat`) is stale on any install.
+    `spindoctor`, which isn't tied to any specific folder.
 
     Windows-only — raises `autostart.NotSupportedError` elsewhere, same
     as autostart.py.
@@ -1428,13 +1452,14 @@ def autorun_status() -> AutorunStatus:
     if not registered:
         return AutorunStatus(registered=False, stale=False)
     bat_path = _swap_bat_path()
-    stale = autostart.vbs_misses_bat(bat_path)
-    if not stale and getattr(sys, "frozen", False):
-        if not bat_path.exists():
-            stale = True
-        else:
-            current_exe = _sibling_spindoctor_exe()
-            stale = current_exe not in autostart.read_task_bat(bat_path)
+    try:
+        bat = autostart.read_task_bat(bat_path)
+    except OSError:
+        bat = ""
+    stale = (not bat_path.with_suffix(".vbs").is_file()
+             or autostart.vbs_misses_bat(bat_path)
+             or "set SPINDOCTOR_WAIT=" not in bat
+             or (getattr(sys, "frozen", False) and _sibling_spindoctor_exe() not in bat))
     return AutorunStatus(registered=True, stale=stale)
 
 

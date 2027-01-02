@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from .config import Config
 from .rocketlauncher import _read_rl_ini
@@ -128,10 +128,12 @@ def _screenshot(platform, run_dir: Path, width: int) -> str:
 
 
 def start_and_check(config: Config, settings, platform, run_dir: Path, journal,
-                    play_intro: bool = False) -> dict:
+                    play_intro: bool = False,
+                    stop_requested: Callable[[], bool] = lambda: False) -> Optional[dict]:
     """Open HyperSpin and judge its startup (the tester's ``Invoke-HyperSpinCheck``).
 
-    Returns ``{"status", "reason", "details", "screenshot", "seconds"}``.  The
+    Returns ``{"status", "reason", "details", "screenshot", "seconds"}``, or
+    None when *stop_requested* ended it: HyperSpin is then closed again.  The
     journal's ``hyperspin`` entry names the process while it runs, so a
     killed run's :func:`spindoctor.gametest.recover` can close it."""
     from .gametest import FAIL, PASS, WARN, read_log
@@ -166,6 +168,11 @@ def start_and_check(config: Config, settings, platform, run_dir: Path, journal,
         platform.sleep(1)
         if proc.poll() is not None:
             break
+        if stop_requested():
+            platform.terminate(proc.pid)
+            journal.data["hyperspin"] = {}
+            journal.save()
+            return None
         popup = next((w.title for w in platform.list_windows()
                       if w.pid == proc.pid and w.cls == "#32770"), "")
         if popup:

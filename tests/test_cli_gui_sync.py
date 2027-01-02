@@ -71,14 +71,16 @@ ALLOWED_IMPORTS = {
     "gamecapture:split_keys", "lightgun:demulshooter_default_targets", "scraper:extract_steam_app_id",
     "scraper:_fmt_duration", "scraper:MetadataError", "introvideo:IntroVideoError", "toolkit_helpers:HELPERS",
     "_wheels:DEFAULT_SYNTHETIC_NAMES", "startup_wait:MAX_MINUTES",
+    "introvideo:VIDEO_EXTENSIONS", "playtime:format_duration",
 }
 
 # Backend imports through which the GUI still does work beside the CLI.
 IMPORT_GAPS = {
     ":_testrun", ":autostart", ":curate", ":gametest", ":genmedia", ":health", ":idle_tour", ":introvideo",
-    ":ledblinky", ":mainmenu", ":themes", ":titleart", ":wheel_start", "_testrun:active_run", "boot_intros:survey",
+    ":ledblinky", ":mainmenu", ":themes", ":titleart", ":wheel_start", "boot_intros:survey",
     "config:get_game_override", "config:get_system_overrides", "config:get_systems", "database:find_database",
     "database:load_database", "idle_tour:settings_location", "introvideo:autorun_status", "introvideo:list_videos",
+    "introvideo:target_problem",
     "rocketlauncher:list_exe_candidates", "romutils:similarity", "scraper:SteamClient",
     # Wheel refresh at login: the GUI writes its .bat in-process, like :autostart; needs an auto-refresh command.
     "startup_wait:bat_minutes", "startup_wait:task_lines",

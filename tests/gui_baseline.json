@@ -4412,7 +4412,7 @@
     "commands": [
      {
       "exit": 2,
-      "run": "spindoctor test --system \"Nintendo Entertainment System\" --per-system 3 --seconds 20 --cleanup report --apply"
+      "run": "spindoctor test --system \"Nintendo Entertainment System\" --per-system 3 --seed 1 --seconds 20 --cleanup report --apply"
      }
     ],
     "outcome": "command"
@@ -4423,7 +4423,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor test --only-failed --apply"
+      "run": "spindoctor test --only-failed --seconds 20 --cleanup report --apply"
      }
     ],
     "outcome": "command"
@@ -4432,7 +4432,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor test --only-failed"
+      "run": "spindoctor test --only-failed --seconds 20 --cleanup report"
      }
     ],
     "outcome": "command"
@@ -4483,7 +4483,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor test --system \"Nintendo Entertainment System\" --per-system 3 --seconds 20 --cleanup report"
+      "run": "spindoctor test --system \"Nintendo Entertainment System\" --per-system 3 --seed 1 --seconds 20 --cleanup report"
      }
     ],
     "outcome": "command"

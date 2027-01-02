@@ -160,10 +160,10 @@ and [Reset wheel data](workflows.md#daily-wheel-refresh).
 
 Manage the enabled pool, see how long each video is, add videos, retire/restore
 selections, convert videos HyperSpin can't play, swap the current intro and register/remove its Windows-logon task. **Console start-up logos** lists
-the emulators whose console start-up logo can be turned on and off now (their boot
-ROM or BIOS is there), with each logo's current state, and switches the selected
-rows or all of them ([start-up logos](start-up-logos.md)). An emulator still
-missing its file is only named below the list.
+the emulators whose console start-up logo can be turned on or off now, with each
+logo's current state, and switches the selected rows or all of them
+([start-up logos](start-up-logos.md)). One that can't turn it on yet is named below
+the list, with the reason.
 
 ![Intro Video](screenshots/08-intro-video.png)
 
@@ -201,7 +201,8 @@ already runs for that system. See [light-gun limitations](lightgun.md).
 ### Test games
 
 Choose system(s), genre, names or a random count; preview with **Show games**.
-With Apply on, **Launch games** runs real games through RocketLauncher.
+With Apply on, **Launch games** says how many games that is and how long they
+take, then runs those same games through RocketLauncher.
 Options include opening HyperSpin first and reporting/removing newly created
 files. View failures, screenshots and the HTML report; resume, re-test or recover
 an interrupted run. Leave the cabinet alone while tests run.
@@ -282,7 +283,7 @@ releases; disable with `SPINDOCTOR_NO_UPDATE_CHECK=1`.
 
 **Stop** can terminate an ordinary worker before its cleanup completes.
 For launch tests and recordings it first requests orderly closure and statistics restoration;
-**Stop after this game** is gentler. If interrupted, use **Recover now** or
+**Stop after this game** lets the open game finish its test or recording first. If interrupted, use **Recover now** or
 `spindoctor test --recover` before rebuilding ranked wheels.
 
 ## Refreshing screenshots

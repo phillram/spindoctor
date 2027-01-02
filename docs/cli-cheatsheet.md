@@ -152,7 +152,7 @@ spindoctor test --recover
 ```
 
 Tests launch real games only with `--apply` on Windows. Recovery acts on an
-unfinished run. See [test safety and reports](workflows.md#launch-tests).
+unfinished run, and `--resume` tests the games it has left. See [test safety and reports](workflows.md#launch-tests).
 
 ## Backup, migration and cleanup
 

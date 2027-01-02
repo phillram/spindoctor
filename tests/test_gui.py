@@ -3114,6 +3114,36 @@ def test_introvideo_autorun_status_never_reads_enabled_on_failed_enable(monkeypa
     assert "enabled" not in label.text.lower()
 
 
+def test_a_refused_auto_run_preview_does_not_call_the_task_outdated():
+    app = object.__new__(gui._SpinDoctorGUI)
+    app._introvideo_autorun_delay_var = _Value("2")
+    app._refresh_introvideo_autorun_status = Mock()
+    app._run_cli = lambda _binary, _args, on_complete: on_complete(1)
+    for apply in (False, True):
+        app._global_apply_var = _Value(apply)
+        app._introvideo_install_autorun()
+        assert app._refresh_introvideo_autorun_status.call_args.kwargs == {"op_failed": apply}
+
+
+def test_intro_video_page_follows_the_folders_set_on_setup():
+    """The start-up logos kept the list of the old folder until Refresh."""
+    app = object.__new__(gui._SpinDoctorGUI)
+    app._backup_dir_boxes, app._source_boxes, app._lazy_pages = [], [], {"LEDBlinky": None}
+    app._introvideo_shown_for, app._boot_intros_shown_for = ("pool", "Intro.mp4"), ("RL", "")
+    app._refresh_introvideo_list, app._refresh_boot_intros_list = Mock(), Mock()
+    cfg = gui.Config(intro_randomizer_dir="pool", intro_video_target="Intro.mp4", rocketlauncher_dir="RL", emulators_dir="")
+    app._show_new_folders(cfg)
+    app._refresh_introvideo_list.assert_not_called()
+    app._refresh_boot_intros_list.assert_not_called()
+    cfg.rocketlauncher_dir = "New RL"
+    app._show_new_folders(cfg)
+    app._refresh_introvideo_list.assert_not_called()
+    app._refresh_boot_intros_list.assert_called_once()
+    cfg.intro_randomizer_dir = "new pool"
+    app._show_new_folders(cfg)
+    app._refresh_introvideo_list.assert_called_once()
+
+
 @pytest.mark.parametrize("kind", ["autorefresh", "introvideo"])
 def test_autorun_status_reports_scheduler_launch_failure(monkeypatch, kind):
     from spindoctor import introvideo
@@ -5890,9 +5920,10 @@ def test_test_games_run_button_follows_the_apply_switch(monkeypatch, tmp_path):
     app, _cfg = _test_page_app(monkeypatch, tmp_path, test_per_system=5,
                               test_game_seconds=11, test_cleanup="remove")
     try:
+        app._new_test_seed = lambda: "7"
         app._test_system_var.set("Nintendo 64")
         assert app._test_args() == [
-            "test", "--system", "Nintendo 64", "--per-system", "5",
+            "test", "--system", "Nintendo 64", "--per-system", "5", "--seed", "7",
             "--seconds", "11", "--cleanup", "remove"]
         assert app._test_run_btn.cget("text") == "Show games"
         app._global_apply_var.set(True)
@@ -5938,13 +5969,17 @@ def _test_logic_app(monkeypatch):
     app._global_verbose_var = _Value(False)
     app._flash_validation = Mock()
     app._refresh_test_results = Mock()
+    app._run_background = lambda work, on_done, on_error: on_done(work())
+    app._cli_json = Mock(return_value={"games": [], "skipped_systems": []})
+    seeds = iter("123456789")
+    app._new_test_seed = lambda: next(seeds)
     return app
 
 
 def test_test_games_args_from_the_page(monkeypatch):
     app = _test_logic_app(monkeypatch)
     app._test_system_var.set("Nintendo 64")
-    assert app._test_args() == ["test", "--system", "Nintendo 64", "--per-system", "3",
+    assert app._test_args() == ["test", "--system", "Nintendo 64", "--per-system", "3", "--seed", "1",
                                 "--seconds", "20", "--cleanup", "report"]
     app._test_all_var.set(True)
     app._test_genre_var.set("Shoot*")
@@ -5956,13 +5991,14 @@ def test_test_games_args_from_the_page(monkeypatch):
     app._test_cleanup_var.set("remove")
     assert app._test_args() == [
         "test", "--all-systems", "--genre", "Shoot*", "--game", "Galaga", "--game", "Pac*",
-        "--count", "8", "--seconds", "20", "--with-hyperspin", "--include-skipped",
+        "--count", "8", "--include-skipped", "--seed", "2", "--seconds", "20", "--with-hyperspin",
         "--cleanup", "remove"]
     app._test_pick_var.set("all")
-    assert "--all" in app._test_args()
-    app._test_seconds_var.set("0")
-    assert app._test_args() is None
-    app._flash_validation.assert_called_once()
+    assert "--all" in app._test_args() and "--seed" not in app._test_args()
+    for bad in ("0", "²"):
+        app._test_seconds_var.set(bad)
+        assert app._test_args() is None
+    assert app._flash_validation.call_count == 2
 
 
 def test_test_games_needs_a_system_or_a_pattern(monkeypatch):
@@ -5981,10 +6017,85 @@ def test_test_games_launch_adds_apply_and_marks_the_run(monkeypatch):
     app._run_cli.assert_called_once_with("spindoctor", args, on_complete=app._test_done)
     app._global_apply_var.set(True)
     app._test_launch(args)
-    app._run_cli.assert_called_with("spindoctor", args + ["--apply"], on_complete=app._test_done)
+    assert app._run_cli.call_args.args == ("spindoctor", args + ["--apply"])
     assert args == ["test", "--resume"]
-    app._test_done(0)
+    app._run_cli.call_args.kwargs["on_complete"](0)
     app._refresh_test_results.assert_called_once()
+
+
+def test_launch_games_asks_first_and_launches_what_show_games_listed(monkeypatch):
+    """Nothing asked, and each button drew its own random games."""
+    app = _test_logic_app(monkeypatch)
+    app._run_cli = Mock(return_value=True)
+    app._test_system_var.set("NES")
+    app._test_run()
+    shown = app._run_cli.call_args.args[1]
+    app._global_apply_var.set(True)
+    app._cli_json.return_value = {
+        "games": [{"System": "NES", "Game": "Alpha", "Reason": ""}, {"System": "NES", "Game": "Bravo", "Reason": ""},
+                  {"System": "NES", "Game": "Gone", "Reason": "game file not found"}],
+        "skipped_systems": [], "about_seconds": 70, "cleanup": "report", "resumes": ""}
+    app.messagebox.askyesno = Mock(return_value=False)
+    app._run_cli.reset_mock()
+    app._test_run()
+    question = app.messagebox.askyesno.call_args.args[1]
+    assert "Launch 2 games on NES?" in question and "1m 10s" in question and "removed" not in question
+    app._run_cli.assert_not_called()
+    app.messagebox.askyesno.return_value = True
+    app._test_run()
+    assert app._run_cli.call_args.args[1] == shown + ["--apply"]
+    app._run_cli.call_args.kwargs["on_complete"](2)         # one game failed
+    assert app._test_args() != shown                        # the next run draws other games
+    app._cli_json.return_value.update(resumes="NES started 2026-11-22 10:00", cleanup="remove")
+    app._test_launch(["test", "--resume"])
+    question = app.messagebox.askyesno.call_args.args[1]
+    assert "Carry on the test of NES started 2026-11-22 10:00? It has 2 games left" in question
+    assert "backed up, then removed" in question
+
+
+def test_retest_failed_uses_the_pages_settings(monkeypatch):
+    """A slow game failed again at 20 seconds, whatever the page said."""
+    app = _test_logic_app(monkeypatch)
+    app._run_cli = Mock(return_value=True)
+    app._test_seconds_var.set("60")
+    app._test_hs_var.set(True)
+    app._test_cleanup_var.set("remove")
+    app._test_again_failed()
+    assert app._run_cli.call_args.args[1] == [
+        "test", "--only-failed", "--seconds", "60", "--with-hyperspin", "--cleanup", "remove"]
+
+
+def test_a_genre_the_new_system_lacks_is_cleared(monkeypatch):
+    app = _test_logic_app(monkeypatch)
+    app._test_genre_combo = Mock()
+    monkeypatch.setattr(gui, "load_config", lambda: SimpleNamespace(databases_dir=Path("db")))
+    app._database_summary = lambda _system, _db: ([], ["Shooter", "Puzzle"], [])
+    app._test_system_var.set("NES")
+    for genre, left in (("shoot*", "shoot*"), ("Puzzle", "Puzzle"), ("Maze", "")):
+        app._test_genre_var.set(genre)
+        app._refresh_test_genres()
+        assert app._test_genre_var.get() == left
+
+
+def test_an_interrupted_recording_is_called_one_and_a_running_test_is_not_interrupted(monkeypatch, tmp_path):
+    from spindoctor import gametest
+
+    app, _cfg = _test_page_app(monkeypatch, tmp_path)
+    states = [("running", "test"), ("interrupted", "capture"), ("", "")]
+    monkeypatch.setattr(gametest, "active_state", lambda: states[0])
+    try:
+        app._select_page("Test games")
+        for state, managed in (("", ""), ("A recording was interrupted", "pack"), ("", "")):
+            app._select_page("Migration")
+            app.root.update()
+            app._select_page("Test games")          # coming back to the page looks again
+            app.root.update()
+            assert app._test_banner.winfo_manager() == managed
+            assert state in app._test_banner_label.cget("text")
+            del states[0]
+            states.append(("", ""))
+    finally:
+        app.root.destroy()
 
 
 @pytest.mark.parametrize("command, launches", [
@@ -6037,7 +6148,7 @@ def test_a_refused_second_start_leaves_the_run_stoppable(monkeypatch, page):
 
 
 def test_stop_asks_a_test_run_to_stop_before_ending_it(monkeypatch, tmp_path, config_home):
-    from spindoctor import _testrun
+    from spindoctor import _testrun, gametest
     from spindoctor.config import Config
 
     app = _test_logic_app(monkeypatch)
@@ -6052,14 +6163,19 @@ def test_stop_asks_a_test_run_to_stop_before_ending_it(monkeypatch, tmp_path, co
     app._test_run_active = True
     killed = Mock()
     monkeypatch.setattr(gui, "stop_worker", killed)
+    # One left over from before: the new run hasn't begun, so there's no game to close.
+    assert not app._test_request_stop() and not list(run_dir.iterdir())
+    monkeypatch.setattr(gametest, "active_state", lambda: ("running", "test"))
+    app._test_stop_after_game()
+    assert [p.name for p in run_dir.iterdir()] == [_testrun.STOP_AFTER_GAME]
     app._stop_running()
-    assert (run_dir / "stop-request").exists()
+    assert (run_dir / _testrun.STOP_NOW).exists()
     thread = gui.threading.Thread
     thread.assert_called_once_with(target=app._stop_test_worker, args=(proc,), daemon=True)
     thread.return_value.start.assert_called_once()
     # Exercise the scheduled worker without a racing daemon or a polling sleep.
     app._stop_test_worker(proc)
-    proc.wait.assert_called_once_with(timeout=37)
+    proc.wait.assert_called_once_with(timeout=82)
     killed.assert_not_called()
     assert app._stop_requested
     app._stop_btn.configure.assert_called_once_with(state="disabled")
@@ -6077,8 +6193,7 @@ def test_test_games_shows_the_last_run_and_the_recover_banner(monkeypatch, tmp_p
          "Screenshot": "screenshots/NES/Bravo.png"},
     ])
     app, _cfg = _test_page_app(monkeypatch, tmp_path)
-    opened = []
-    monkeypatch.setattr(app, "_open_path", lambda path, missing_label: opened.append(path))
+    monkeypatch.setattr(app, "_flash_validation", Mock())
     try:
         rows = [app._test_tree.item(i, "values") for i in app._test_tree.get_children()]
         assert [r[:3] for r in rows] == [("FAIL", "NES", "Bravo"), ("PASS", "NES", "Alpha")]
@@ -6086,7 +6201,9 @@ def test_test_games_shows_the_last_run_and_the_recover_banner(monkeypatch, tmp_p
         app._test_tree.selection_set(app._test_tree.get_children()[0])
         app._test_open_screenshot()
         app._test_open_report()
-        assert opened == [run_dir / "screenshots/NES/Bravo.png", run_dir / "report.html"]
+        said = [call.args[0] for call in app._flash_validation.call_args_list]
+        assert str(run_dir / "screenshots/NES/Bravo.png") in said[0] and str(run_dir / "report.html") in said[1]
+        assert "Setup" not in "".join(said)         # neither is a folder set there
         assert app._test_banner.winfo_manager() == ""
         with open(run_dir / "results.csv", "ab") as fh:
             fh.write(b"NES,Ch\xff\0\0\0")  # a power cut
@@ -6408,10 +6525,79 @@ def test_generate_media_title_look_passes_only_what_differs_from_the_style(monke
     assert app._gm_copy_var.get()
     assert _genmedia_args(app) == ["wheel-pictures", "--system", "Main Menu", "--game", "NES",
                                    "--style", "chrome", "--redraw", "--no-copy", "--apply"]
+    app._gm_all_var.set(True)           # every wheel's logo, and not the picked one's alone
+    app._gm_wheel_pictures()
+    assert _genmedia_args(app) == ["wheel-pictures", "--system", "Main Menu",
+                                   "--style", "chrome", "--redraw", "--no-copy", "--apply"]
     app._gm_color_vars[1].set("not a color")
     calls = app._run_cli.call_count
     app._gm_wheel_pictures()
     assert app._run_cli.call_count == calls and app._flash_validation.called
+
+
+def test_generate_media_follows_verbose_output(monkeypatch):
+    """A preview of more than 20 files named none of them, whatever the View menu said."""
+    app = _genmedia_logic_app(monkeypatch)
+    app._global_verbose_var = _Value(True)
+    app._gm_put_in_all()
+    assert _genmedia_args(app) == ["put-in", "--all", "--verbose"]
+    app._gm_list()
+    assert _genmedia_args(app) == ["list", "--system", "NES"]       # has no such option
+
+
+def test_look_at_it_makes_the_page_a_cut_off_run_did_not(monkeypatch, tmp_path):
+    from spindoctor import genmedia
+
+    app = _genmedia_logic_app(monkeypatch)
+    stage = genmedia.Stage.create(tmp_path, "recordings")
+    stage.add(stage.new_item("NES", "Alpha", "Alpha Force", "video", "recorded", "Alpha", ".mp4"), data=b"video")
+    stage.save()
+    app._gm_root = lambda: tmp_path
+    app._gm_stage_names = [stage.name]
+    app._gm_stage_var.set(stage.name)
+    opened = []
+    app._open_path = lambda path, missing_label: opened.append(path)
+    app._gm_review()
+    assert opened == [stage.folder / "review.html"]
+    assert "Alpha Force" in opened[0].read_text(encoding="utf-8")
+
+
+def test_generate_media_refuses_a_number_that_is_none(monkeypatch):
+    app = _genmedia_logic_app(monkeypatch)
+    app._gm_seconds_var.set("3²")
+    assert app._gm_record_args() is None
+    app._flash_validation.assert_called_once_with("Seconds must be a whole number from 5 to 600.")
+
+
+def test_generate_media_follows_the_picked_system_and_an_undo_in_history(monkeypatch, tmp_path):
+    from spindoctor import genmedia
+
+    app, cfg = _test_page_app(monkeypatch, tmp_path, output_dir=str(tmp_path / "out"))
+    stage = genmedia.Stage.create(genmedia.stage_root(cfg), "pictures")
+    stage.add(stage.new_item("NES", "Alpha", "Alpha", "wheel", "drawn", "Alpha", ".png"), data=b"x")
+    stage.data["put_in"] = "2026-01-01T00:00:00"
+    stage.save()
+    try:
+        app.root.update()       # start-up's own page change would undo the next one
+        app._select_page("Generate Media")
+        app.root.update()
+        assert app._gm_stage_var.get() == stage.name + " (put in)"
+        stage.mark_undone("")
+        stage.save()
+        app._select_page("Migration")
+        app.root.update()
+        app._select_page("Generate Media")
+        app.root.update()
+        assert app._gm_stage_var.get() == stage.name
+        # The logo preview kept the name of the wheel picked before.
+        drawn = []
+        app._gm_preview = lambda: drawn.append(app._gm_system_var.get())
+        app.root.after = lambda _ms, run: run()
+        app._current_system_var.set("SNES")
+        app._push_current_system()
+        assert drawn == ["SNES"]
+    finally:
+        app.root.destroy()
 
 
 def test_generate_media_color_dialog_is_tks_own():
@@ -6470,6 +6656,7 @@ def test_generate_media_title_designer_previews_and_lists_fonts(monkeypatch, tmp
             app._gm_background_choice_var.set(background)
             app._gm_preview()
             assert str(app._gm_preview_label.cget("image")) and app._gm_preview_image.width() == 400
+        assert "A batch gives all its titles the same letter size" in app._gm_preview_label.cget("text")
         app._gm_load_fonts()
         assert tuple(app._gm_font_box.cget("values")) == ("(heavy default)", "Some Font")
         app._gm_color_vars[0].set("nope")

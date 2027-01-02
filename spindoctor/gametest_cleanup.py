@@ -40,7 +40,7 @@ import time
 from array import array
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from . import _testrun, config as _config
 from ._utils import unique_path
@@ -166,13 +166,18 @@ class Baseline:
         self.count = count
 
     @classmethod
-    def take(cls, roots: list[str], skip: list[str]) -> "Baseline":
+    def take(cls, roots: list[str], skip: list[str],
+             stop_requested: Callable[[], bool] = lambda: False) -> Optional["Baseline"]:
+        """Every path under *roots*; None when *stop_requested* ended it: it
+        can take minutes on a large cabinet."""
         hashes: set[int] = set()
         unreadable: list[str] = []
         count = 0
         for root in roots:
             stack = [root]
             while stack:
+                if stop_requested():
+                    return None
                 folder = stack.pop()
                 try:
                     with os.scandir(folder) as it:
@@ -222,10 +227,15 @@ class Cleanup:
 
     :func:`hyperspin_folders` and :func:`own_folders` are left out even when
     *skip* doesn't name them: the journal of a run an older version started
-    doesn't."""
+    doesn't.
+
+    Once *stop_requested*, a listing ends early (:attr:`cut_short`): it can
+    take minutes on a large cabinet, and the window ends a run that doesn't
+    stop.  The watchers have named nearly everything by then."""
 
     def __init__(self, config: Config, run_dir: Path, mode: str, roots: list[str],
-                 skip: list[str], since: float, watcher_factory=None):
+                 skip: list[str], since: float, watcher_factory=None,
+                 stop_requested: Callable[[], bool] = lambda: False):
         self.config = config
         self.run_dir = run_dir
         self.mode = mode
@@ -234,6 +244,8 @@ class Cleanup:
                                   if not any(os.path.normcase(f) == os.path.normcase(s) for s in skip)]
         self.since = since
         self.watcher_factory = watcher_factory
+        self.stop_requested = stop_requested
+        self.cut_short = False
         self.watchers: list = []
         self.baseline: Optional[Baseline] = None
         self.done: set[str] = set()  # paths already reported or removed (normcased)
@@ -244,15 +256,29 @@ class Cleanup:
                 self.done.add(os.path.normcase(row.get("Path", "")))
 
     # -- the run's steps
-    def start(self) -> None:
+    def start(self, stop_requested: Callable[[], bool] = lambda: False) -> bool:
+        """Record what there is now.  False when *stop_requested* ended that:
+        nothing may be launched then, as nothing could be told apart later."""
         if self.watcher_factory is not None:
             for root in self.roots:
                 try:
                     self.watchers.append(self.watcher_factory(root))
                 except OSError:
                     self.overflows += 1  # no watcher: every cleanup lists the folders
-        self.baseline = Baseline.take(self.roots, self.skip)
+        self.baseline = Baseline.take(self.roots, self.skip, stop_requested)
+        if self.baseline is None:
+            self._close_watchers()
+            return False
         self.baseline.save(self.run_dir)
+        return True
+
+    def _close_watchers(self) -> None:
+        for w in self.watchers:
+            try:
+                w.close()
+            except OSError:
+                pass
+        self.watchers = []
 
     def after_game(self, label: str) -> int:
         """Handle what appeared since the last call; returns how many new paths."""
@@ -282,12 +308,7 @@ class Cleanup:
                 candidates.update(added)
             except OSError:
                 pass
-            finally:
-                try:
-                    w.close()
-                except OSError:
-                    pass
-        self.watchers = []
+        self._close_watchers()
         if self.baseline is None:
             self.baseline = Baseline.load(self.run_dir)
             if self.baseline is None:
@@ -306,7 +327,7 @@ class Cleanup:
             "backup_dir": str(self.backup_root) if self.mode == "remove" else "",
             "baseline": self.baseline.count if self.baseline else 0,
             "unreadable": self.baseline.unreadable if self.baseline else [],
-            "skipped": self.skip, "overflows": self.overflows,
+            "skipped": self.skip, "overflows": self.overflows, "cut_short": self.cut_short,
             "roots": [r for r in self.roots if not any(_under(r, s) for s in self.skip)],
         }
 
@@ -314,6 +335,9 @@ class Cleanup:
     def _listing(self):
         for root in self.roots:
             for folder, dirs, files in os.walk(root):
+                if self.stop_requested():
+                    self.cut_short = True
+                    return
                 dirs[:] = [d for d in dirs if not any(_under(os.path.join(folder, d), s) for s in self.skip)]
                 for name in dirs + files:
                     yield os.path.join(folder, name)

@@ -442,12 +442,16 @@ a moment. "Screen looked black" is reported only when every look was black;
 otherwise the first lit look is the saved screenshot.
 
 Default sampling is three games per system. PCLauncher, custom wheels and
-configured skipped systems are excluded unless requested. Entries that aren't
+configured skipped systems are excluded unless requested. Names given with
+`--game` are all tested, as written or with `*`, `?`, and `[...]` patterns, and one
+that can't be says why. Entries that aren't
 games (SpinDoctor's Toolkit helpers, shut down / restart / exit entries) are
 never launched, even when their wheel is named; nor are PCLauncher entries
 whose program is an uninstaller, installer, runtime installer or crash handler
 instead of the game (`pc-fix-exe` points them at the game). Options include
-genre/game selection, duration, resume and re-testing failures.
+genre/game selection, duration, resume and re-testing failures. In the GUI,
+**Launch games** runs the games **Show games** listed, and says how many there are
+and how long they take before it starts.
 Reports are in `~/.spindoctor/tests/<run>/report.html`, with CSV/JSON and logs.
 
 RocketLauncher statistics are backed up and restored after each game.
@@ -456,7 +460,11 @@ eligible new files, never pre-existing ones; `off` disables tracking.
 HyperSpin's `Media` and `Databases` are never looked in: games don't write
 there, and another program may add wheel media or lists during a run. Neither
 are SpinDoctor's own settings, results, backup, temporary, and output folders.
-Use **Stop after this game** for a clean end. After a crash/forced stop, run
+**Stop after this game** lets the open game finish its test, then ends the run;
+**Stop** closes the game at once. Either way the play statistics are put back,
+and **Resume last run** (`spindoctor test --resume --apply`) tests the games left,
+with the cleanup the run began with. A stop ends the last look for new files
+early, and the report says so. After a crash/forced stop, run
 `spindoctor test --recover`; ranked-wheel rebuilds refuse unfinished runs.
 
 A recovery can come days later, so it takes only the launch that was cut off
@@ -485,19 +493,22 @@ spindoctor introvideo install-autorun
 
 Repeat modifying commands with `--apply`. Remove/restore retires/re-enables
 pool files without permanent deletion. A video never replaces another one: if
-its name is taken, it is added, removed, or restored as `<name>_2`. Swap overwrites the configured target
+its name is taken, it is added, removed, or restored as `<name>_2`. Only videos
+go in (`.mp4`, `.m4v`, `.mov`, `.flv`, `.avi`, `.wmv`, `.mkv`, and `.webm`). Swap overwrites the configured target
 with a copy, and picks only videos HyperSpin can play: an FLV, or an MP4 with
 H.264 video and AAC sound, judged by the file's contents, not its name. `list`
 shows why it skips any other, such as an MKV renamed `.mp4`. The copy is made
 beside the target first, so a swap cut short leaves the old intro whole. An
 intro that isn't in the pool, such as the one HyperSpin came with, is first
-copied to `Disabled\`; `restore` puts it in rotation.
+copied to `Disabled\`; `restore` puts it in rotation. While HyperSpin is playing
+the intro the file is in use, so swap says that it waits, and for how long at most.
 
 Swap picks at random. To use one video, name it: `spindoctor introvideo swap
 "Capcom Intro.mp4"`, or select it on the GUI's Intro Video page and click
 **Use selected**. It has to be enabled and one HyperSpin can play. It stays
 until the next swap: auto-run picks at random at every login, so turn it off
 (`introvideo uninstall-autorun`, or **Disable auto-run**) to keep your choice.
+Swap says so when auto-run is on.
 Auto-run waits for the intro HyperSpin is playing to end, then `--delay-minutes`
 more (2 at first; enabling it again keeps the wait it has), before it loads.
 
@@ -512,8 +523,8 @@ become `<name>.mp4`, and `--apply` converts them with ffmpeg (the GUI's
   never enlarged. `--max-size keep` keeps its size.
 - AAC sound is copied; any other becomes AAC at 256 kb/s.
 - Cover art, subtitles and chapters are left out.
-- Of two videos that would get the same name (`Song.avi` and `Song.mkv`), only
-  the first is converted. Rename the other one.
+- Of two videos that would get the same name (`Song.avi` and `Song.mkv`), the
+  second becomes `Song_2.mp4`.
 
 A converted file must read as one HyperSpin plays and be as long as the
 original, or nothing changes. The original then moves to `Disabled\`, never
@@ -525,8 +536,11 @@ the next run does the rest.
 Videos downloaded from YouTube are usually AV1 or VP9 with Opus sound. yt-dlp
 can fetch H.264 with AAC sound instead, which needs no conversion:
 `yt-dlp -f "bv*[vcodec^=avc1][height<=1080]+ba[acodec^=mp4a]" --merge-output-format mp4 <url>`.
-Logon autorun and wheel refresh are separate scheduled tasks; re-register both
-after moving/upgrading the EXE. Do not swap while HyperSpin is reading the intro.
+Logon autorun and wheel refresh are separate scheduled tasks. After you move or
+upgrade the EXE, open SpinDoctor once: a task whose EXE is gone then runs this
+one, with the wait it had. Enable auto-run again when its status says
+"Outdated", as for a task from 5.0.0 or earlier, which doesn't wait for the intro
+to end.
 
 The consoles' own start-up logos, which emulators play before a game, are a
 separate setting in each emulator: `boot-intros` turns them on or off

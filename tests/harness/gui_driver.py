@@ -285,6 +285,9 @@ class GuiDriver:
                 else:
                     on_done(result)
 
+            def _new_test_seed(self):
+                return "1"      # a random one would change the recorded command
+
             def _start_update_check(self):
                 return None
 

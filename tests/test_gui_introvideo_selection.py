@@ -22,7 +22,10 @@ def app(monkeypatch):
     app._global_apply_var = tk.BooleanVar(root, value=False)
     app._flash_validation = Mock()
     app._run_cli = Mock()
-    monkeypatch.setattr(gui, "load_config", lambda: SimpleNamespace(intro_randomizer_dir="pool"))
+    app._run_background = lambda work, on_done, _on_error: on_done(work())
+    app._show_introvideo_setup_note = Mock()
+    monkeypatch.setattr(gui, "load_config", lambda: SimpleNamespace(
+        intro_randomizer_dir="pool", intro_video_target=""))
     try:
         yield app
     finally:
@@ -84,7 +87,7 @@ def test_use_selected_swaps_in_that_video(app, monkeypatch, apply):
     app._introvideo_tree.selection_set(app._introvideo_tree.get_children()[1])
     app._global_apply_var.set(apply)
     app._introvideo_use_selected()
-    app._run_cli.assert_called_once_with(
+    assert app._run_cli.call_args.args == (
         "spindoctor", ["introvideo", "swap", "Intro Two.mp4"] + (["--apply"] if apply else []))
     app._flash_validation.assert_not_called()
 
@@ -102,6 +105,38 @@ def test_use_selected_needs_one_enabled_video(app, monkeypatch, rows):
     app._introvideo_use_selected()
     app._run_cli.assert_not_called()
     app._flash_validation.assert_called_once()
+
+
+def test_a_preview_keeps_the_selection_and_a_dash_is_no_option(app, monkeypatch):
+    """The same click with Apply on said "Pick one or more"."""
+    monkeypatch.setattr(introvideo, "list_videos", lambda cfg: [
+        introvideo.VideoStatus(name, True, 1024) for name in ("-One.mp4", "Two.mp4")])
+    app._refresh_introvideo_list()
+    app._introvideo_tree.selection_set(app._introvideo_tree.get_children())
+    for apply in (False, True):
+        app._global_apply_var.set(apply)
+        app._introvideo_remove()
+        assert app._run_cli.call_args.args[1] == [
+            "introvideo", "remove", *(["--apply"] if apply else []), "--", "-One.mp4", "Two.mp4"]
+        app._run_cli.call_args.kwargs["on_complete"](0)
+    app._flash_validation.assert_not_called()
+
+
+def test_a_pool_that_cant_be_read_is_named_and_an_unplayable_intro_too(app, monkeypatch, tmp_path):
+    """The page stayed blank until a restart."""
+    cfg = SimpleNamespace(intro_randomizer_dir=str(tmp_path), intro_video_target=str(tmp_path / "Intro.mp4"))
+    monkeypatch.setattr(gui, "load_config", lambda: cfg)
+    (tmp_path / "Intro.mp4").write_bytes(b"\x1aE\xdf\xa3" + bytes(40))
+
+    def denied(self):
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(introvideo.Path, "iterdir", denied)
+    app._refresh_introvideo_list()
+    (row,) = app._introvideo_tree.get_children()
+    assert app._introvideo_tree.item(row, "text") == f"Can't read the folder {tmp_path} (Access is denied)."
+    shown_cfg, problem = app._show_introvideo_setup_note.call_args.args
+    assert shown_cfg is cfg and "MKV" in problem
 
 
 def test_refresh_clears_previous_video_identities(app, monkeypatch):

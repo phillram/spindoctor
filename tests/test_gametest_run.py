@@ -576,6 +576,66 @@ def test_a_stop_request_ends_the_run_after_the_current_game(tmp_path, home):
     assert len(fake.launches) == 1
 
 
+def test_stop_after_this_game_lets_it_get_its_result(tmp_path, home):
+    """It closed the open game within a second and gave it no result, like Stop."""
+    cfg, fake, settings = _setup(tmp_path, GameBehavior(), GameBehavior(creates=("emu/saves/bravo.srm",)))
+
+    def click(f):
+        if f.current and f.current["emu"]:
+            f.on_sleep = None
+            (Path(_testrun.active_run()["run_dir"]) / _testrun.STOP_AFTER_GAME).write_text("", encoding="utf-8")
+
+    fake.on_sleep = click
+    plan = gametest.Plan(games=[gametest.PlannedGame("NES", "Alpha"), gametest.PlannedGame("NES", "Bravo")])
+    stopped = gametest.run_plan(cfg, plan, settings, fake, cleanup="remove")
+    assert stopped.launched == 1 and not stopped.finished
+    assert [(r["Game"], r["Status"]) for r in gametest.read_csv(stopped.run_dir / "results.csv")] == [("Alpha", "PASS")]
+    again = gametest.run_plan(cfg, plan, settings, fake, run_dir=stopped.run_dir)
+    assert again.finished and [args[2] for args in fake.launches] == ["Alpha", "Bravo"]
+    assert not (tmp_path / "emu" / "saves" / "bravo.srm").exists()      # the first part's "remove" still holds
+
+
+@pytest.mark.parametrize("request_file", [_testrun.STOP_NOW, _testrun.STOP_AFTER_GAME])
+@pytest.mark.parametrize("when", ["hyperspin starts", "the folders are listed"])
+def test_stop_is_noticed_before_the_first_game(tmp_path, home, when, request_file):
+    """It wasn't, for up to three minutes, so the window ended the run by force."""
+    cfg, fake, settings = _setup(tmp_path)
+    fake.hyperspin.reacts_to_keys = False           # a long intro that can't be skipped
+
+    def ask():
+        (Path(_testrun.active_run()["run_dir"]) / request_file).write_text("", encoding="utf-8")
+
+    if when == "hyperspin starts":
+        fake.on_sleep = lambda f: ask() if f.hs and f.t - f.hs["t0"] > 4 else None
+    else:
+        watch = fake.watch_folder
+        fake.watch_folder = lambda root: (ask(), watch(root))[1]
+    started = fake.t
+    summary = gametest.run_plan(cfg, gametest.Plan(games=[gametest.PlannedGame("NES", "Alpha")]), settings, fake,
+                                with_hyperspin=True)
+    assert fake.t - started < 15 and not summary.finished and summary.launched == 0
+    assert not any("RocketLauncher" in args[0] for args in fake.launches)
+    assert "HyperSpin.exe" not in {p.name for p in fake.list_processes()}
+    assert (summary.run_dir / "baseline.bin").exists() == (when == "hyperspin starts")
+    assert all(w.closed for w in fake.watchers)
+    assert _testrun.active_run() is None
+
+
+def test_stop_cuts_the_last_folder_listing_short_and_says_so(tmp_path, home):
+    cfg, fake, settings = _setup(tmp_path, GameBehavior(creates=("emu/saves/alpha.srm",)))
+
+    def stop(*_result):
+        (tmp_path / "emu" / "unseen.txt").write_text("x", encoding="utf-8")     # no watcher named it
+        (Path(_testrun.active_run()["run_dir"]) / _testrun.STOP_NOW).write_text("", encoding="utf-8")
+
+    plan = gametest.Plan(games=[gametest.PlannedGame("NES", "Alpha"), gametest.PlannedGame("NES", "Bravo")])
+    summary = gametest.run_plan(cfg, plan, settings, fake, on_result=stop)
+    found = [Path(r["Path"]).name for r in gametest.read_csv(summary.run_dir / "cleanup.csv")]
+    assert found == ["alpha.srm"]
+    assert gametest.read_run(summary.run_dir)["cleanup"]["cut_short"] is True
+    assert _testrun.active_run() is None
+
+
 # ─── the Custom Wheels guard ──────────────────────────────────────────────────
 
 def test_resuming_keeps_the_play_statistics_gathered_since_the_run_stopped(tmp_path, home):
@@ -667,12 +727,18 @@ def test_json_output_is_only_json_when_resuming(tmp_path, home, capsys):
     plan = gametest.pick_games(cfg, systems=["NES"], all_games=True)
     run_dir = _testrun.tests_dir(cfg) / "20260101-000000"
     run_dir.mkdir(parents=True)
-    (run_dir / "run.json").write_text("{}", encoding="utf-8")
+    (run_dir / "run.json").write_text(json.dumps(
+        {"started": "2026-01-01T00:00:00", "seconds": 45, "cleanup_mode": "remove"}), encoding="utf-8")
     gametest._write_csv(run_dir / "plan.csv", gametest.PLAN_FIELDS, gametest.plan_rows(plan))
+    done = [{"System": "NES", "Game": "Alpha", "Status": "PASS"}, {"System": "NES", "Game": "Missing", "Status": "SKIPPED"}]
+    gametest._write_csv(run_dir / "results.csv", gametest.RESULT_FIELDS, done)
     cli.main(["test", "--resume", "--json"], standalone_mode=False)
     out, err = capsys.readouterr()
-    assert [g["Game"] for g in json.loads(out)["games"]] == ["Alpha", "Bravo", "Charlie", "Missing"]
-    assert "Resuming test run" in err
+    data = json.loads(out)
+    # Only what is left counts, with the run's own settings.
+    assert [g["Game"] for g in data["games"]] == ["Bravo", "Charlie"]
+    assert (data["about_seconds"], data["cleanup"], data["resumes"]) == (120, "remove", "NES started 2026-01-01 00:00")
+    assert "Resuming test run 20260101-000000 (NES started 2026-01-01 00:00): 2 of 3 games left" in " ".join(err.split())
 
 
 def test_launching_needs_windows(tmp_path, home, monkeypatch):

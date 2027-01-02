@@ -431,15 +431,29 @@ class CaptureRunner(gametest.Runner):
         self._pending: list = []
         self._play: list = []
         self._rng = random.Random(0)
+        self._last_game = False     # "Stop after this game" was noticed
 
     # -- stopping
 
     def _stop_now(self) -> bool:
+        after = self.run_dir / _testrun.STOP_AFTER_GAME
+        if not self.halted and self.inputs is not None and self.inputs.used == "mouse" and not after.exists():
+            self.platform.sleep(0.5)    # it may be the click on one of SpinDoctor's Stop buttons
         if self._asked():
             self.halted = self.halted or "a stop was asked for"
-        elif self.inputs is not None and self.inputs.used:
+        elif self.inputs is not None and self.inputs.used and not after.exists():
             self._halt(f"someone used the {self.inputs.used}")
         return bool(self.halted)
+
+    def _finish_this_one(self, proc, state) -> None:
+        """Once, after "Stop after this game": the click put SpinDoctor's
+        window in front, so put the game there again for its recording."""
+        if self._last_game or not (self.run_dir / _testrun.STOP_AFTER_GAME).exists():
+            return
+        self._last_game = True
+        if state.game_windows and not self._game_in_front(proc, state):
+            self.platform.bring_to_front(state.game_windows[0].hwnd)
+            self.platform.sleep(0.7)
 
     def _halt(self, why: str) -> None:
         """Stop the run after the game it is at, the way a stop request does."""
@@ -496,6 +510,7 @@ class CaptureRunner(gametest.Runner):
     def on_poll(self, proc, state, opened_at) -> None:
         """Press the keys that are due, then (with ``play``) one at random, only
         while the game is in front.  Called about once a second."""
+        self._finish_this_one(proc, state)
         if opened_at is None or state.popups:  # keys wait while its dialog box is up: for the game, not the box
             return
         self._opened = True
@@ -587,6 +602,10 @@ class CaptureRunner(gametest.Runner):
             state, end = self._poll(proc, watch, state, fails, opened_at)
             if end:
                 return self._ended(state, end, fails)
+        return self._record_take(item, proc, watch, state, fails, opened_at)
+
+    def _record_take(self, item, proc, watch, state, fails, opened_at):
+        p, c = self.platform, self.capture
         region = self._region(state)
         method = self._method(region)
         folder = self.run_dir / "takes"
@@ -600,11 +619,13 @@ class CaptureRunner(gametest.Runner):
                 sound.stop()
             fails.append(str(exc))
             return state, False
-        end, behind = "", 0
+        end, behind, last_game = "", 0, self._last_game
         deadline = p.now() + seconds + 30
         try:
             while recording.running() and not end:
                 state, end = self._poll(proc, watch, state, fails, opened_at)
+                if self._last_game != last_game and not end:
+                    end = "again"   # SpinDoctor's window is in this one
                 behind = 0 if self._game_in_front(proc, state) or p.foreground_pid() == 0 else behind + 1
                 if behind >= 2 and not end:
                     take.front = "another window came in front of the game"
@@ -618,6 +639,8 @@ class CaptureRunner(gametest.Runner):
             recording.finish()
             if sound is not None:
                 sound.stop()
+        if end == "again":
+            return self._record_take(item, proc, watch, state, fails, opened_at)
         if end:
             return self._ended(state, end, fails)
         if not take.video.is_file() or not take.video.stat().st_size:
@@ -818,7 +841,10 @@ def record(
         platform.keep_display_on(False)
         inputs.close()
         stage.finish()
-    return CaptureSummary(summary, runners[0].halted if runners else "")
+    halted = runners[0].halted if runners else ""
+    if not (halted or summary.finished) and (summary.run_dir / _testrun.STOP_AFTER_GAME).exists():
+        halted = "a stop after that game was asked for"
+    return CaptureSummary(summary, halted)
 
 
 def unfinished_run(config: Config) -> Optional[tuple[Path, dict]]:

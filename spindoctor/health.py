@@ -9439,7 +9439,7 @@ def check_intro_video(config: Config) -> Check:
         if st.registered and st.stale:
             parent.children.append(Check(
                 name="auto-run", status=Status.WARN,
-                detail="logon task is stale (points at an old install)",
+                detail="logon task is out of date (an older SpinDoctor set it up, or a file it runs is gone)",
                 fix="spindoctor introvideo install-autorun --apply",
             ))
     except Exception:  # noqa: BLE001 — NotSupportedError off-Windows, etc.
