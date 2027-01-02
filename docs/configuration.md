@@ -10,10 +10,11 @@ spindoctor config set default_metadata_source auto
 spindoctor config set region_preferences "USA,World,Europe,Japan"
 ```
 
-Settings save immediately, without `--apply`. Both wizards offer the current
-values on re-run. The GUI's never puts a blank or missing folder in place of one
-that is set. `config set` handles scalar/list values; use dedicated commands for
-mappings. A yes/no setting takes `on`, `off`, `true`, `false`, `yes`, `no`, `1`, or
+Settings save immediately, without `--apply`. `config init` offers the current
+values on re-run. `config set` handles scalar/list values; use dedicated commands for
+mappings. `config set --help` says what each setting does, and so does **Setup → All
+other settings**, which changes them too. `config show --json` has the same list, with
+each value and its default, for scripts. A yes/no setting takes `on`, `off`, `true`, `false`, `yes`, `no`, `1`, or
 `0`, and refuses anything else. `config show` hides passwords and keys but shows
 your user names and folders, so review it before sharing.
 

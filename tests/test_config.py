@@ -370,6 +370,23 @@ def test_config_set_help_names_every_setting_it_can_save():
     assert not missing
 
 
+def test_settings_as_json_say_what_each_one_does_and_hide_passwords(isolated_config):
+    config_mod.save_config(Config(screenscraper_pass="hunter2", thegamesdb_key="k3y", test_game_seconds=45,
+                                  region_preferences=["Japan"]))
+    output = CliRunner().invoke(cli, ["config", "show", "--json"]).output
+    found = {entry["key"]: entry for entry in json.loads(output)}
+    assert "hunter2" not in output and "k3y" not in output
+    assert found["screenscraper_pass"]["value"] == "***" and found["screenscraper_devpassword"]["value"] == ""
+    assert (found["test_game_seconds"]["value"], found["test_game_seconds"]["default"]) == (45, 20)
+    assert found["region_preferences"]["value"] == ["Japan"]
+    kinds = {key: found[key]["kind"] for key in ("roms_dir", "ffmpeg_path", "test_cleanup", "backup_before_modify",
+                                                 "match_threshold", "default_metadata_source", "test_skip_systems")}
+    assert kinds == {"roms_dir": "folder", "ffmpeg_path": "file", "test_cleanup": "choice",
+                     "backup_before_modify": "on/off", "match_threshold": "number",
+                     "default_metadata_source": "text", "test_skip_systems": "list"}
+    assert all(entry["name"] and entry["about"] for entry in found.values())
+
+
 # ─── config set on list and mapping settings ─────────────────────────────────
 
 

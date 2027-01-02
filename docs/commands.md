@@ -69,10 +69,10 @@ Back up or restore the SpinDoctor library.
 
 Options: `--help`.
 
-- `backup create`: Create a new backup of selected library components. Options: `--target`, `--include`, `--label`, `--apply`, `--verbose`, `--help`.
+- `backup create`: Create a new backup of selected library components. Options: `--target`, `--include`, `--label`, `--apply`, `--json`, `--verbose`, `--help`.
 - `backup info`: Show what's inside a backup. Options: `--backup`, `--help`.
 - `backup list`: List backups under a target folder. Options: `--target`, `--json`, `--help`.
-- `backup restore`: Restore from a backup back to the library paths. Options: `--backup`, `--include`, `--use-current-paths`, `--overwrite`, `--json`, `--apply`, `--verbose`, `--help`.
+- `backup restore`: Restore from a backup back to the library paths. Options: `--backup`, `--include`, `--use-current-paths`, `--overwrite`, `--keep-newer`, `--json`, `--apply`, `--verbose`, `--help`.
 - `backup sidecar`: List and restore the per-modify ``.YYYYMMDD_HHMMSS.bak`` sidecars SpinDoctor's apply commands write next to each mutated file. Options: `--help`.
   - `backup sidecar list FILE`: List ``.YYYYMMDD_HHMMSS.bak`` siblings of FILE, newest first. Options: `--json`, `--help`.
   - `backup sidecar restore FILE`: Restore FILE from a ``.YYYYMMDD_HHMMSS.bak`` sidecar. Options: `--from`, `--apply`, `--help`.
@@ -151,7 +151,7 @@ Options: `--help`.
   - `config game-override set SYSTEM_NAME GAME_NAME`: Force specific scraper IDs or a Steam App ID for SYSTEM_NAME / GAME_NAME. Options: `--screenscraper-id`, `--thegamesdb-id`, `--steam-app-id`, `--help`.
 - `config init`: First-run setup wizard — prompt for every path-based config key in order. Options: `--help`.
 - `config set KEY VALUE`: Set a configuration value. Options: `--help`.
-- `config show`: Display current configuration. Options: `--help`.
+- `config show`: Display current configuration. Options: `--json`, `--help`.
 - `config system`: Per-system overrides for ROM extensions, scraper IDs, layout, emulator. Options: `--help`.
   - `config system clear SYSTEM_NAME`: Remove all overrides for SYSTEM_NAME (falls back to built-in defaults). Options: `--help`.
   - `config system list`: Show all per-system overrides. Options: `--help`.

@@ -173,14 +173,16 @@ spindoctor backup create --target E:\Backups --label weekly --include settings,d
 spindoctor backup list --target E:\Backups
 spindoctor backup info --backup E:\Backups\<backup-folder>
 spindoctor backup restore --backup E:\Backups\<backup-folder>
+spindoctor backup sidecar list
 ```
 
-Replace the placeholder with the actual folder. Full snapshots default to all
+Replace the placeholder with the actual folder. `backup create --json` says how large
+each part is, and makes nothing. `backup list` also takes the folder of one backup. Full snapshots default to all
 components: ROMs, databases, media, HyperSpin itself, emulators, RocketLauncher,
 LEDBlinky, and SpinDoctor settings. HyperSpin itself (`hyperspin-app`) is
 `HyperSpin.exe`, `Settings`, and everything else beside `Databases` and `Media`.
-`hyperspin` means databases and media only. In the GUI, HyperSpin itself is in the
-backup when every box is checked.
+`hyperspin` means databases and media only. The GUI calls it **HyperSpin program and
+settings**.
 
 Not in any backup: Windows drivers and runtimes, ROM folders RocketLauncher reads
 that are outside the folders in Setup, and PC games outside them. The preview and
@@ -220,8 +222,10 @@ The current LEDBlinky files are saved first, as a new backup
 is full or read-only, they go to your backup folder, or else beside the LEDBlinky
 folder. The end says where they are.
 
-SpinDoctor's own settings are merged into the current ones. Without `--overwrite`,
-files newer than the backup's stay. `--use-current-paths` restores to the folders
+SpinDoctor's own settings are merged into the current ones. Without `--overwrite`, or
+with `--overwrite --keep-newer`, files newer than the backup's stay. The GUI always
+replaces the files in existing folders, after it has said how many, and keeps newer
+settings unless you untick that. `--use-current-paths` restores to the folders
 configured on this PC and keeps those folder settings. A folder from the backup
 that doesn't exist on this PC is never put in the settings, and a folder set here
 stays when the backup has none. After such a restore, the end names the HyperSpin
@@ -576,7 +580,7 @@ command-specific, not universal guarantees.
 
 | Operation | Recovery |
 |---|---|
-| XML/INI edits with a `.bak` | Inspect `backup sidecar --help`, or restore a reviewed backup |
+| XML/INI edits with a `.bak` | `backup sidecar list` shows every copy, newest first, and the file it is of; `backup sidecar restore FILE --from COPY --apply` puts one back (GUI: **Backup & Restore → Undo one change**) |
 | Migration | `migrate --undo latest`, or a manifest's path or file name from `migrate --list-manifests` |
 | Fixed paths | `fix-paths --undo latest`, or a file name from `migrate --list-manifests`; the files as they were: `scrub-restore <old-paths-folder>` |
 | Curation archive | `curate --undo` (the last archive run, every system it covered; with `--system`, only that system's last one; with `--manifest FILE`, that one) |

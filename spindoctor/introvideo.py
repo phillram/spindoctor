@@ -1200,8 +1200,8 @@ def swap_video(
         raise IntroVideoError(
             (f"{target} is a folder, not a video file. " if place.is_dir()
              else f"The folder {target.parent} doesn't exist, so the intro can't be put there. ")
-            + "Set the full path of the video HyperSpin plays when it starts ('Intro video target "
-              "file' on Setup, or `spindoctor config set intro_video_target <path>`)."
+            + "Set the full path of the video HyperSpin plays when it starts ('Video HyperSpin "
+              "plays at startup' on Setup, or `spindoctor config set intro_video_target <path>`)."
         )
     picker = rng if rng is not None else random
     picked = picker.choice(candidates)

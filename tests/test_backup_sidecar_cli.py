@@ -15,6 +15,7 @@ from spindoctor.backup import find_sidecars
 import json
 from pathlib import Path
 
+import pytest
 from click.testing import CliRunner
 
 from spindoctor.cli import cli
@@ -252,7 +253,7 @@ def test_restore_when_live_file_missing_still_succeeds(tmp_path):
     assert target.read_text(encoding="utf-8") == "payload"
 
 
-# ─── backup list --json (consumed by the GUI's _scan_backup_folders) ─────────
+# ─── backup list --json (which fills the Backup & Restore page) ──────────
 
 
 def _make_backup_folder(parent: Path, stamp: str) -> Path:
@@ -397,3 +398,123 @@ def test_copies_of_emulator_settings_and_the_main_menu_are_found(tmp_path):
     of_menu, of_emulator = _generate_config_backup(menu, config), boot_intros._backup(emulator, config)
     assert find_sidecars(menu, config) == [of_menu]
     assert find_sidecars(emulator, config) == [of_emulator]
+
+
+# ─── backup sidecar list without a file: every change that can be undone ─────
+
+
+def _cabinet(tmp_path, backup_dir):
+    """RocketLauncher and LEDBlinky inside HyperSpin's folder, as many cabinets have them."""
+    hyperspin = tmp_path / "HyperSpin"
+    config = Config(
+        hyperspin_dir=str(hyperspin), rocketlauncher_dir=str(hyperspin / "RocketLauncher"),
+        ledblinky_dir=str(hyperspin / "LEDBlinky"), emulators_dir=str(tmp_path / "Emulators"),
+        backup_dir=str(tmp_path / "Backups") if backup_dir else "",
+    )
+    return hyperspin, config
+
+
+def _listed(monkeypatch, config):
+    monkeypatch.setattr("spindoctor.cli._cfg", lambda: config)
+    result = CliRunner().invoke(cli, ["backup", "sidecar", "list", "--json"])
+    assert result.exit_code == 0, result.output
+    return json.loads(result.output)
+
+
+@pytest.mark.parametrize("backup_dir", [True, False])
+def test_the_list_finds_the_file_of_every_copy_spindoctor_makes(tmp_path, monkeypatch, config_home, backup_dir):
+    from spindoctor import boot_intros, ledblinky, startup_script, wheel_start
+    from spindoctor.cli import _generate_config_backup
+    from spindoctor.database import HyperspinDatabase
+
+    hyperspin, config = _cabinet(tmp_path, backup_dir)
+    root = Path(config.backup_dir) if backup_dir else None
+    xml, ini = '<?xml version="1.0"?>\n<menu></menu>\n', "[a]\nb=c\n"
+
+    def database(path):
+        db = HyperspinDatabase(path.stem, path)
+        db.load()
+        db.save(backup_dir=root)
+
+    def startup(path):
+        (hyperspin / "Settings" / "Settings.ini").write_text(
+            f"[Startup Program]\nExecutable={path.with_suffix('.exe').name}\nWorking_Directory={path.parent}\n",
+            encoding="utf-8")
+        startup_script.backup(path, config)
+
+    rocketlauncher, emulators = hyperspin / "RocketLauncher", tmp_path / "Emulators"
+    files = {
+        hyperspin / "Databases" / "MAME" / "MAME.xml": ("MAME game list", xml, database),
+        hyperspin / "Databases" / "Main Menu" / "Main Menu.xml": ("Main Menu", xml, database),
+        hyperspin / "Settings" / "MAME.ini": (
+            "MAME wheel settings", ini, lambda p: wheel_start.backup_settings_file(p, config)),
+        hyperspin / "Startup" / "Startup.ini": ("HyperSpin's Startup Script", "[Startup]\n", startup),
+        rocketlauncher / "Settings" / "MAME" / "Emulators.ini": (
+            f"RocketLauncher: {Path('Settings', 'MAME', 'Emulators.ini')}", ini,
+            lambda p: _generate_config_backup(p, config)),
+        rocketlauncher / "Settings" / "NES" / "Emulators.ini": (
+            f"RocketLauncher: {Path('Settings', 'NES', 'Emulators.ini')}", ini,
+            lambda p: _generate_config_backup(p, config)),
+        hyperspin / "LEDBlinky" / "Settings.ini": (
+            "LEDBlinky: Settings.ini", ini, lambda p: ledblinky._backup(p, root)),
+        emulators / "RetroArch" / "config" / "retroarch.cfg": (
+            f"Emulators: {Path('RetroArch', 'config', 'retroarch.cfg')}", "video = 1\n",
+            lambda p: boot_intros._backup(p, config)),
+    }
+    for path, (_what, text, _back_up) in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    for path, (_what, _text, back_up) in files.items():
+        back_up(path)
+
+    found = _listed(monkeypatch, config)
+    assert {(e["file"], e["what"]) for e in found} == {(str(p), what) for p, (what, _t, _b) in files.items()}
+    assert len(found) == len(files)
+    assert all(e["kind"] == "file" and e["when"] for e in found)
+
+
+def test_the_list_never_guesses_which_file_a_copy_is_of(tmp_path, monkeypatch, config_home):
+    """Genre lists have the same name in every wheel's folder, and their copies all go to one folder."""
+    hyperspin, config = _cabinet(tmp_path, True)
+    for wheel in ("MAME", "NES"):
+        (hyperspin / "Databases" / wheel).mkdir(parents=True)
+        (hyperspin / "Databases" / wheel / "Puzzle.xml").write_text("<menu/>", encoding="utf-8")
+    copies = tmp_path / "Backups" / "HyperSpin"
+    copies.mkdir(parents=True)
+    (copies / "Puzzle.20260101_120000.bak").write_text("<menu/>", encoding="utf-8")
+    (copies / "SNES.20260102_120000.bak").write_text("<menu/>", encoding="utf-8")     # its folder is gone
+    (hyperspin / "Databases" / "MAME" / "MAME.20260103_120000.bak").write_text("<menu/>", encoding="utf-8")
+
+    found = {e["what"]: e["file"] for e in _listed(monkeypatch, config)}
+    assert found == {"MAME game list": str(hyperspin / "Databases" / "MAME" / "MAME.xml"),
+                     "SNES": "", "Puzzle": ""}
+
+
+def test_the_list_has_resets_and_ledblinkys_own_backups(tmp_path, monkeypatch, config_home):
+    from spindoctor.scrub import BackupFile, back_up
+
+    _hyperspin, config = _cabinet(tmp_path, True)
+    favorites = tmp_path / "favorites.json"
+    favorites.write_text("{}", encoding="utf-8")
+    backups = tmp_path / "Backups"
+    back_up([BackupFile(favorites, Path("favorites.json")),
+             BackupFile(favorites, Path("stats") / "Data" / "Statistics" / "MAME.ini"),
+             BackupFile(favorites, Path("wheels") / "Media" / "Favorites" / "a.png")],
+            backups / "scrub-20260101_120000")
+    back_up([BackupFile(favorites, Path("favorites.json"))], config_home / "backups" / "before-restore-20260102_120000")
+    (backups / "scrub-20260103_120000").mkdir()       # no list of files: it can't be put back
+    for stamp, parts in (("20260104_120000-before-restore", ["ledblinky"]), ("20260105_120000", ["ledblinky", "roms"])):
+        folder = backups / f"spindoctor-backup-{stamp}"
+        (folder / "LEDBlinky").mkdir(parents=True)
+        (folder / "Games").mkdir()
+        (folder / "manifest.json").write_text(json.dumps({
+            "timestamp": "2026-01-04T12:00:00", "status": "complete", "items": [{"component": c} for c in parts],
+        }), encoding="utf-8")
+
+    assert [(e["kind"], e["what"], Path(e["path"]).name) for e in _listed(monkeypatch, config)] == [
+        ("ledblinky", "LEDBlinky's files (from before a restore)", "spindoctor-backup-20260104_120000-before-restore"),
+        ("reset", "Your favorites (from before a restore)", "before-restore-20260102_120000"),
+        ("reset", "Your favorites, the play statistics, and the Favorites wheel", "scrub-20260101_120000"),
+    ]
+    text = CliRunner().invoke(cli, ["backup", "sidecar", "list"]).output
+    assert "LEDBlinky's files" in text and "2026-01-01 12:00:00" in text

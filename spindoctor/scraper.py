@@ -1806,7 +1806,7 @@ class TheGamesDBClient(_FetchWithSearchMixin):
 # ─── credential verification ──────────────────────────────────────────────────
 #
 # Lightweight "do these credentials work?" probes used by the GUI Setup tab's
-# "Test credentials" button. Each returns (ok, message); never raises so the
+# "Test accounts" button. Each returns (ok, message); never raises so the
 # UI can render the result without wrapping in try/except.
 
 def verify_screenscraper(
@@ -1935,7 +1935,7 @@ def verify_thegamesdb(api_key: str, timeout: float = 8.0) -> tuple[bool, str]:
     carries no per-key allowance fields at all; TheGamesDB has been
     observed to return 200 with public/anonymous data for some
     invalid keys, which would otherwise present as a fake "OK" in the
-    Setup tab Test credentials button.
+    Setup page's Test accounts button.
     """
     if not api_key:
         return False, "API key is required"

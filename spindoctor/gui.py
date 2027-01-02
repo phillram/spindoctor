@@ -50,7 +50,7 @@ from .gui_parts import Fold, Table
 from .pc_setup import PcSetup
 from .rocketlauncher import list_exe_candidates
 from ._findings import read_back
-from ._utils import format_bytes as _format_bytes_util, numbered_path_key, unique_path
+from ._utils import format_bytes as _format_bytes_util, free_bytes, numbered_path_key, unique_path
 from ._runtime import (
     TOOL_MODULES, WORKER_FLAG, dispatch_worker, ensure_worker_stdio, remember_exe,
     frozen_tool_command, stop_worker,
@@ -250,7 +250,7 @@ _PAGES_WITHOUT_SYSTEM = frozenset({
 })
 # One-line description shown under each page's title.
 _PAGE_SUMMARIES = {
-    "Setup": "Tell SpinDoctor where your HyperSpin, ROM and emulator folders are.",
+    "Setup": "Tell SpinDoctor where everything is.",
     "Diagnostics": "Check for problems without changing your library. Reports and caches may be saved.",
     "Systems": "Add, sort and organize the systems on the HyperSpin main menu.",
     "Games": "Reorder, rename, clone and fix the games in one system.",
@@ -262,7 +262,7 @@ _PAGE_SUMMARIES = {
     "Lightgun": "Find your light gun software, and set up systems to start DemulShooter.",
     "Test games": "Launch games through RocketLauncher, one after another, and see which ones break.",
     "Generate Media": "Make the wheel pictures, videos and screenshots a wheel is missing. Works without internet.",
-    "Backup & Restore": "Back up your setup, or restore it from an earlier backup.",
+    "Backup & Restore": "Copy your setup, and put it back.",
     "Migration": "Move your library to another drive, or fix the paths after you moved it yourself.",
     "Console": "Do anything SpinDoctor can do, including what has no button.",
     "History": "Every command run this session, with its full output.",
@@ -409,6 +409,8 @@ def _attach_context_menu(widget, tk_mod) -> None:
       ``Entry`` widgets (``show="*"``) get a stripped-down menu — no
       Cut/Paste for read-only, no Copy/Cut for masked fields (so the
       mask can't be trivially bypassed via right-click).
+    * A widget's ``_spindoctor_menu_extra``, ``(label, command)`` pairs, come
+      first.
     * Binds both ``<Button-3>`` (Linux/Windows + modern macOS) and
       ``<Button-2>`` (legacy macOS / some trackpad configs).
     * Idempotent: tagging widgets we've already handled with a custom
@@ -420,7 +422,7 @@ def _attach_context_menu(widget, tk_mod) -> None:
     def _post(event):
         # Build the menu lazily so widget state (show=, state=) is read
         # at popup time rather than at attach time — that way the
-        # eyeball toggle's `entry.config(show="")` immediately enables
+        # "Show passwords" tick's `entry.config(show="")` immediately enables
         # Copy without the entry having to be re-attached.
         try:
             cls = type(widget).__name__
@@ -438,6 +440,10 @@ def _attach_context_menu(widget, tk_mod) -> None:
         masked = bool(is_entry and cls != "Combobox" and widget.cget("show"))
 
         menu = tk_mod.Menu(widget, tearoff=0)
+        for label, command in getattr(widget, "_spindoctor_menu_extra", ()):
+            menu.add_command(label=label, command=command)
+        if menu.index("end") is not None:
+            menu.add_separator()
         if editable and not masked:
             menu.add_command(
                 label="Cut",
@@ -679,25 +685,24 @@ def _walk_attach_combobox_typeahead(root_widget) -> None:
 
 # ─── Tk GUI (lazy imports so the helpers above stay test-importable) ──────────
 
-# Path fields on the Setup tab and in the first-run wizard. Mirrors
-# `_INIT_FIELDS` in cli.py so the windowed setup matches what
-# `spindoctor config init` asks for. No field has a default path: an unset
-# field stays blank and shows its hint instead, so nothing is saved that
-# the user didn't choose.
+# The folders and files on the Setup page, each with the name it has in
+# `config show --json`. No field has a default path: an unset field stays blank
+# and shows its hint instead, so nothing is saved that the user didn't choose.
 # (key, label, hint shown while blank, allow_blank)
 _SETUP_FIELDS: tuple[tuple[str, str, str, bool], ...] = (
-    ("roms_dir",              "ROMs directory",              "The folder with one sub-folder of ROMs per system.", False),
-    ("hyperspin_dir",         "HyperSpin directory",         "Your HyperSpin folder, the one holding Databases and Media.", False),
-    ("emulators_dir",         "Emulators directory",         "The folder your emulators are installed in.", False),
-    ("rocketlauncher_dir",    "RocketLauncher directory",    "Your RocketLauncher folder.", False),
-    ("ledblinky_dir",         "LEDBlinky install directory", "Your LEDBlinky folder. Needed for the LEDBlinky page.", True),
-    ("mame_executable",       "MAME executable",             "Your mame.exe. Needed for the LEDBlinky page's MAME setup.", True),
-    ("output_dir",            "Default output directory",    "Where saved logs and generated files go.", True),
-    ("auto_audit_export_dir", "Auto-audit export directory", "Where automatic audit reports are saved.", True),
-    ("backup_dir",            "Backup root directory",       "Where backups go. Blank keeps each backup next to the file it backs up.", True),
-    ("atomic_tmp_dir",        "Atomic write temp directory", "Blank writes temporary files next to the file being saved.", True),
-    ("intro_randomizer_dir",  "Intro video pool directory",  "The folder of intro videos to pick from. Needed for the Intro Video page.", True),
-    ("intro_video_target",    "Intro video target file",     "The intro video HyperSpin plays at startup. Needed for the Intro Video page.", True),
+    ("hyperspin_dir",         "HyperSpin folder",       "The folder that has Databases and Media in it.", False),
+    ("rocketlauncher_dir",    "RocketLauncher folder",  "Your RocketLauncher folder.", False),
+    ("roms_dir",              "ROMs folder",            "The folder with one folder of games for each system.", False),
+    ("emulators_dir",         "Emulators folder",       "The folder your emulators are in.", False),
+    ("ledblinky_dir",         "LEDBlinky folder",       "The LEDBlinky page needs it.", True),
+    ("mame_executable",       "MAME program",           "Your mame.exe. The LEDBlinky page's MAME setup needs it.", True),
+    ("backup_dir",            "Backup folder",          "The copy of a changed file goes next to that file.", True),
+    ("intro_randomizer_dir",  "Intro videos folder",    "The videos the Intro Video page picks from.", True),
+    ("intro_video_target",    "Video HyperSpin plays at startup", "The file the Intro Video page replaces.", True),
+    ("output_dir",            "Saved logs and generated files",   "No logs are saved.", True),
+    ("auto_audit_export_dir", "Audit report after changes",
+     "Off. With a folder here, an audit report is saved in it after each change.", True),
+    ("atomic_tmp_dir",        "Temporary files folder", "They go next to the file being saved.", True),
 )
 
 
@@ -705,21 +710,56 @@ def _setup_hint_text(hint: str, allow_blank: bool) -> str:
     """Helper text shown under an empty Setup path field."""
     return ("Not set. " if allow_blank else "Required, not set yet. ") + hint
 
-# Scraper credential fields shown below the path fields in the Setup tab.
-# Tuples: (config_key, label, is_password)
+
+def _folder_state(cfg, key: str) -> "tuple[str, str]":
+    """A word for the folder or file *key* names, and a sentence when one word
+    doesn't say what to do. Waits for a drive that is slow."""
+    value = getattr(cfg, key) or ""
+    problem = cfg.path_problem(key)
+    if problem.startswith("does not exist"):
+        return "not found", ""
+    if problem == "is not set":
+        return "not set", ""
+    if problem:
+        return "check this", f"This {problem.replace(f': {value}', '')}".rstrip(".") + "."
+    try:
+        # A program's name alone was found on PATH.
+        there = not value or value == Path(value).name or Path(value).exists()
+    except OSError:
+        there = False
+    return ("✓" if value else "") if there else "not made yet", ""
+
+
+_FOLDER_STATE_STYLES = {"✓": "Ok.TLabel", "not found": "Bad.TLabel", "not set": "Bad.TLabel",
+                        "check this": "Warn.TLabel"}
+
+# The download accounts on the Setup page: (config_key, label, is_password)
 _CRED_FIELDS: tuple[tuple[str, str, bool], ...] = (
-    ("screenscraper_user",        "ScreenScraper username",     False),
-    ("screenscraper_pass",        "ScreenScraper password",     True),
-    ("screenscraper_devid",       "ScreenScraper devid",        False),
-    ("screenscraper_devpassword", "ScreenScraper devpassword",  True),
-    ("thegamesdb_key",            "TheGamesDB API key",         True),
+    ("screenscraper_user",        "ScreenScraper user name",          False),
+    ("screenscraper_pass",        "ScreenScraper password",           True),
+    ("screenscraper_devid",       "ScreenScraper developer ID",       False),
+    ("screenscraper_devpassword", "ScreenScraper developer password", True),
+    ("thegamesdb_key",            "TheGamesDB API key",               True),
 )
 
-# Values that should display as "not set" even though they're technically
-# stored. ``SpinDoctor`` is the historical placeholder for the dev
-# credentials — it never authenticated against the live API, so showing
-# it as "saved" misleads the user into thinking everything is wired up.
+# ``SpinDoctor`` is the historical placeholder for the developer ID and
+# password. It never authenticated, so it shows as blank.
 _CRED_PLACEHOLDER_VALUES: frozenset = frozenset({"SpinDoctor"})
+
+
+def _setup_shown(key: str, saved: str) -> str:
+    """What the Setup page shows for the *saved* value of *key*."""
+    return "" if key.startswith("screenscraper_dev") and saved in _CRED_PLACEHOLDER_VALUES else saved
+
+
+def _setting_text(value) -> str:
+    """A setting's value as it is shown, and typed, in Setup's list of settings."""
+    if isinstance(value, bool):
+        return "On" if value else "Off"
+    if isinstance(value, list):
+        return json.dumps(value, ensure_ascii=False) if any("," in item for item in value) else ", ".join(value)
+    return f"{value:g}" if isinstance(value, float) else str(value)
+
 
 # Metadata / media "Source" choices; the first word is passed as --source.
 _SOURCE_CHOICES: tuple[str, ...] = (
@@ -747,43 +787,67 @@ _FAV_WHEEL_LABELS: tuple[tuple[str, str], ...] = (
 )
 
 
-def _format_secret_hint(value: str, key: str = "") -> str:
-    """Render a status hint next to a saved credential field.
-
-    The previous design showed ``"…abcd"`` — the last 4 characters of
-    the stored secret — to help users tell a populated field from an
-    empty one. That reads as cryptic random text on reopen ("what does
-    `…WBfo` mean?"), so we now surface a plain-language status:
-    ``"(saved)"`` when populated, ``"(not set)"`` when blank. The
-    follow-up labels ``"(edited — not yet saved)"`` and
-    ``"(cleared — not saved)"`` come from the live-edit trace.
-
-    ``key`` is consulted only to treat the bundled developer-credential
-    placeholder ``"SpinDoctor"`` as "not set" for the dev fields, since
-    that literal value never authenticates upstream.
-    """
-    if not value:
-        return "(not set)"
-    if key.startswith("screenscraper_dev") and value in _CRED_PLACEHOLDER_VALUES:
-        return "(not set — bundled placeholder)"
-    return "(saved)"
-
-
-# Components offered as checkboxes on the Backup tab. Mirrors
-# `backup.ALL_COMPONENTS` and the `--include` choices in
-# `spindoctor backup create`. Kept here as a static tuple so the GUI
-# module stays import-light (it doesn't pull `spindoctor.backup` until
-# the user actually runs a command). HyperSpin itself (`hyperspin-app`) has no
-# checkbox: it goes with all of them.
+# The parts of a backup, as the Backup & Restore page names them. Mirrors
+# `backup.ALL_COMPONENTS` and the `--include` choices in `spindoctor backup
+# create`. Kept here as a static tuple so the GUI module stays import-light.
 _BACKUP_COMPONENTS: tuple[tuple[str, str], ...] = (
-    ("roms",            "ROM / game files"),
-    ("databases",       "HyperSpin database XMLs"),
-    ("media",           "HyperSpin media (wheels, snaps, video, themes)"),
-    ("emulators",       "Emulator binaries"),
-    ("rocketlauncher",  "RocketLauncher install"),
-    ("ledblinky",       "LEDBlinky install"),
-    ("settings",        "SpinDoctor config & state (~/.spindoctor/)"),
+    ("roms",            "Games (ROMs)"),
+    ("databases",       "Game lists"),
+    ("media",           "Artwork and videos"),
+    ("hyperspin-app",   "HyperSpin program and settings"),
+    ("emulators",       "Emulators"),
+    ("rocketlauncher",  "RocketLauncher"),
+    ("ledblinky",       "LEDBlinky"),
+    ("settings",        "SpinDoctor settings"),
 )
+_PART_NAMES = dict(_BACKUP_COMPONENTS)
+# What "Settings and game lists" backs up.
+_SMALL_BACKUP = ("databases", "settings")
+# {a backup's status: (the word for it, the color of its row)}
+_BACKUP_STATUS = {"complete": ("Complete", ""), "incomplete": ("Incomplete", "warn"),
+                  "unfinished": ("Not finished", "bad"), "damaged": ("Damaged", "bad"),
+                  "unchecked": ("Not checked", "dim")}
+# "Undo one change" lists this many of the newest copies.
+_MOST_COPIES = 300
+
+
+def _when_text(iso: str) -> str:
+    """"Today 13:22" for a time as the CLI's JSON has it."""
+    try:
+        when = datetime.fromisoformat(iso)
+    except ValueError:
+        return iso or "Unknown"
+    days = (datetime.now().date() - when.date()).days
+    day = {0: "Today", 1: "Yesterday"}.get(days) or f"{when:%Y-%m-%d}"
+    return f"{day} {when:%H:%M}"
+
+
+def _backup_time(entry: dict) -> str:
+    """When a backup was made; from its folder's name when it was cut off."""
+    if entry["timestamp"]:
+        return entry["timestamp"]
+    found = re.search(r"(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)(\d\d)", entry["name"])
+    return "{}-{}-{}T{}:{}:{}".format(*found.groups()) if found else ""
+
+
+def _backup_contents(components: Sequence[str]) -> str:
+    """What is in a backup, in words."""
+    missing = [name for key, name in _BACKUP_COMPONENTS if key not in components]
+    if not missing:
+        return "Everything"
+    if len(missing) < 3:
+        return f"Everything except {_listed(missing)}"
+    return _listed([_PART_NAMES.get(key, key) for key in components])
+
+
+def _files(count: int) -> str:
+    return f"{count:,} file{'' if count == 1 else 's'}"
+
+
+def _lookup_error(exc: Exception) -> str:
+    """Why a command the window asked for an answer failed, in the command's own words."""
+    said = (getattr(exc, "stderr", "") or "").strip().splitlines()
+    return said[-1] if said else str(exc)
 
 
 # The folders Migration can move, and what the page calls them. Mirrors
@@ -2137,12 +2201,6 @@ class _SpinDoctorGUI:
         # tasks at this one before the next log on shows "Windows cannot
         # find ..." for each command they run.
         self._repair_logon_tasks()
-        # First-run wizard is opt-in via the Setup-tab button and the
-        # Help menu — no longer auto-fires at launch. Cabinet owners who
-        # already approved the upgrade by launching the binary don't
-        # need a modal in their face on first paint; `_startup_health_
-        # checks` already surfaces missing-config problems in the
-        # status bar, and the Setup tab is the natural starting point.
 
     # ── Dark theme ────────────────────────────────────────────────────────────
 
@@ -2759,12 +2817,11 @@ class _SpinDoctorGUI:
         except self.tk.TclError:
             pass
 
-    def _initial_scan(self, when_fine: str = "") -> None:
+    def _initial_scan(self) -> None:
         """Deferred startup work: populate system pickers, run health
         checks. Runs from ``after_idle`` so the first frame paints
         immediately, and reads the disk off the Tk thread: a slow
-        NAS-mounted library must not freeze the window. The wizard runs it
-        again; *when_fine* is its message for when nothing is wrong.
+        NAS-mounted library must not freeze the window.
         """
         scans = getattr(self, "_system_scans", 0)
 
@@ -2778,8 +2835,6 @@ class _SpinDoctorGUI:
             except Exception as exc:  # noqa: BLE001 — never let scan errors kill the GUI
                 self._append_output(f"[startup scan] error: {exc}\n")
             self._startup_health_checks(problems if newest else None)
-            if when_fine and not problems[0]:
-                self._set_status(when_fine)
 
         def failed(exc) -> None:
             self._append_output(f"[startup scan] error: {exc}\n")
@@ -2807,7 +2862,7 @@ class _SpinDoctorGUI:
             self.messagebox.showerror(
                 "Settings couldn't be read",
                 f"{unreadable}\n\nUntil then SpinDoctor shows default settings "
-                "and saves nothing. Setup has a button that opens the file.",
+                "and saves nothing. File → Open config.json opens the file.",
             )
 
         if problems:
@@ -2821,7 +2876,8 @@ class _SpinDoctorGUI:
         # Fresh install — no config.json on disk at all — has nothing
         # to read in the status bar at the bottom of the window and no
         # context on which tab to click. Auto-select the Setup tab so
-        # the new user lands on the form that needs filling in. (Only
+        # the new user lands on the form that needs filling in, and say
+        # what to do there. (Only
         # on a true fresh install: once any config has been saved we
         # keep whatever tab was last active per `gui_last_active_page`.)
         # Closing the window saves its size, so the file alone doesn't tell.
@@ -2829,6 +2885,8 @@ class _SpinDoctorGUI:
             if unreadable or not CONFIG_FILE.exists() or not self._any_folder_set():
                 setup_idx = self._tab_base_names.index("Setup")
                 self._select_tab(setup_idx)
+                if not unreadable:
+                    self._set_status("Start here: choose your four folders on this page, then click Save.")
         except Exception:  # noqa: BLE001 — best-effort focus only
             pass
 
@@ -2851,10 +2909,8 @@ class _SpinDoctorGUI:
             if unreadable:
                 problems.append("Your settings couldn't be read, so these are the defaults.")
             elif bad:
-                problems.append(
-                    f"Setup incomplete — {len(bad)} path(s) need "
-                    "attention. Check the Setup tab."
-                )
+                problems.append(f"{len(bad)} of your {len(REQUIRED_FOLDERS)} main folders "
+                                f"{'need' if len(bad) > 1 else 'needs'} attention. See the Setup page.")
         except Exception as exc:  # noqa: BLE001 — surface in UI
             problems.append(f"Could not read config: {exc}")
 
@@ -2864,299 +2920,12 @@ class _SpinDoctorGUI:
             problems.append(f"spindoctor CLI not found — {exc}")
         return problems, unreadable
 
-    # ── First-run wizard ──────────────────────────────────────────────────────
-
-    def _show_first_run_wizard(self) -> None:
-        """Three-step modal: welcome → pick paths → run doctor."""
-        try:
-            cfg = load_config()
-            problem = cfg.load_error
-        except Exception as exc:  # noqa: BLE001
-            problem = self._settings_error(exc)
-        if problem:
-            # With blank boxes instead, a save would put the blanks over the good folders.
-            self.messagebox.showerror("Settings couldn't be read", problem)
-            return
-
-        win = self.tk.Toplevel(self.root)
-        win.title(f"Welcome to {__app_name__}")
-        win.transient(self.root)
-        self._fit_geometry(win, 640, 480)
-        try:
-            win.grab_set()
-        except Exception:  # noqa: BLE001 - WM that can't grab is fine
-            pass
-
-        # Stepped container — only one ttk.Frame is packed at a time;
-        # navigation buttons swap which one is visible.
-        step_holder = self.ttk.Frame(win, padding=18)
-        step_holder.pack(fill="both", expand=True)
-
-        nav = self.ttk.Frame(win, padding=(18, 8))
-        nav.pack(fill="x")
-
-        state: dict = {
-            "step": 0,
-            "frames": [],
-            "path_vars": {},
-            "saved": {},        # each path as config.json has it
-            "doctor_run": None,     # the newest health check; an older one is ignored
-        }
-
-        def show_step(idx: int) -> None:
-            for f in state["frames"]:
-                f.pack_forget()
-            state["frames"][idx].pack(fill="both", expand=True)
-            state["step"] = idx
-            for child in nav.winfo_children():
-                child.destroy()
-            _nav_buttons(idx)
-
-        # ── step 0: welcome ──────────────────────────────────────────────────
-        welcome = self.ttk.Frame(step_holder)
-        state["frames"].append(welcome)
-        self.ttk.Label(
-            welcome, text=f"Welcome to {__app_name__}!",
-            font=("TkDefaultFont", 14, "bold"),
-        ).pack(anchor="w", pady=(0, 8))
-        self.ttk.Label(
-            welcome,
-            text=(
-                "Looks like this is your first run. Let's set up the "
-                "paths SpinDoctor needs, then run a quick health check. "
-                "Takes about 90 seconds.\n\n"
-                "You can change everything later from the Setup tab, "
-                "and re-open this wizard from Help → First-run setup"
-            ),
-            wraplength=self._px(560), justify="left",
-        ).pack(anchor="w", pady=(0, 8))
-
-        # ── step 1: pick the two main folders ────────────────────────────────
-        paths = self.ttk.Frame(step_holder)
-        state["frames"].append(paths)
-        self.ttk.Label(
-            paths, text="Step 1 / 2 — Pick your cabinet folders",
-            font=("TkDefaultFont", 12, "bold"),
-        ).pack(anchor="w", pady=(0, 6))
-        self.ttk.Label(
-            paths,
-            text=("Start with these two. SpinDoctor also needs your "
-                  "Emulators and RocketLauncher folders: fill those in "
-                  "on the Setup page afterwards. The rest is optional."),
-            wraplength=self._px(560), justify="left", foreground=_FG_DIM,
-        ).pack(anchor="w", pady=(0, 8))
-
-        for key, label, hint, _allow_blank in _SETUP_FIELDS:
-            if key not in ("roms_dir", "hyperspin_dir"):
-                continue
-            initial = getattr(cfg, key, "") or ""
-            var = self.tk.StringVar(value=initial)
-            state["path_vars"][key] = var
-            state["saved"][key] = initial
-            row = self.ttk.Frame(paths)
-            row.pack(fill="x", pady=(4, 0))
-            self.ttk.Label(row, text=label, width=18).pack(side="left")
-            # Before the box, which takes what is left: with large text it
-            # would push the button out of the window.
-            self.ttk.Button(
-                row, text="Browse",
-                command=lambda v=var, k=key: self._browse_dir(v, k),
-            ).pack(side="right")
-            self.ttk.Entry(row, textvariable=var, width=40).pack(
-                side="left", padx=6, fill="x", expand=True,
-            )
-            self.ttk.Label(
-                paths, text=hint, foreground=_FG_DIM,
-            ).pack(anchor="w", padx=(self._px(150), 0), pady=(0, 4))
-
-        # ── step 2: doctor output ────────────────────────────────────────────
-        doctor = self.ttk.Frame(step_holder)
-        state["frames"].append(doctor)
-        self.ttk.Label(
-            doctor, text="Step 2 / 2 — Health check",
-            font=("TkDefaultFont", 12, "bold"),
-        ).pack(anchor="w", pady=(0, 6))
-        self.ttk.Label(
-            doctor,
-            text=("Running spindoctor doctor — checks every dependency "
-                  "and reports anything missing. Read the results below; "
-                  "you can re-run this any time from the Diagnostics tab."),
-            wraplength=self._px(560), justify="left", foreground=_FG_DIM,
-        ).pack(anchor="w", pady=(0, 6))
-        doctor_txt = self._make_scrolled_text(
-            doctor, height=14, wrap="word", font="TkFixedFont",
-        )
-        doctor_txt.pack(fill="both", expand=True, pady=(0, 4))
-        doctor_txt.configure(state="disabled")
-
-        # ── nav-button factory (rebuilt on each step transition) ─────────────
-        def _save_paths() -> bool:
-            changed = self._save_wizard_paths(
-                state["saved"], {k: v.get() for k, v in state["path_vars"].items()},
-            )
-            if changed is None:
-                return False
-            state["saved"].update(changed)
-            for key, value in changed.items():
-                state["path_vars"][key].set(value)
-            return True
-
-        def _leave() -> None:
-            typed = {k: v.get().strip() for k, v in state["path_vars"].items()}
-            if typed == state["saved"] or self.messagebox.askyesno(
-                "Leave without saving?", "The folders you typed are not saved. Leave anyway?",
-                parent=win, default="no",
-            ):
-                _close(saved=False)
-
-        def _save_and_close() -> None:
-            if _save_paths():
-                _close(saved=True)
-
-        def _close(saved: bool) -> None:
-            try:
-                win.destroy()
-            except Exception:  # noqa: BLE001
-                pass
-            # Refresh tabs that depend on config (system pickers, etc.)
-            self._initial_scan("Setup saved. Try Diagnostics → Run health check next." if saved else "")
-            self._reload_changed_views()
-
-        def _run_doctor_async(run: object) -> None:
-            from . import health
-            try:
-                cfg2 = load_config()
-                report = health.run_health_checks(
-                    cfg2, fix=False,
-                    on_slow=lambda name: self._call_on_tk(_doctor_slow, run, name),
-                )
-            except Exception as exc:  # noqa: BLE001
-                self._call_on_tk(_doctor_done, run, f"Could not run doctor: {exc}\n")
-                return
-            # Render a tiny summary the user can act on.
-            lines: list[str] = []
-            symbol = {
-                health.Status.OK: "✓",
-                health.Status.WARN: "⚠",
-                health.Status.FAIL: "✗",
-                health.Status.INFO: "·",
-            }
-            for c in report.checks:
-                lines.append(
-                    f"{symbol.get(c.status, '·')} {c.name}: {c.detail}"
-                )
-                for child in c.children:
-                    lines.append(
-                        f"    {symbol.get(child.status, '·')} "
-                        f"{child.name}: {child.detail}"
-                    )
-            text = "\n".join(lines) + "\n"
-            self._call_on_tk(_doctor_done, run, text)
-
-        def _doctor_slow(run: object, name: str) -> None:
-            if state["doctor_run"] is not run:
-                return
-            try:
-                doctor_txt.configure(state="normal")
-                doctor_txt.insert("end", f"  still checking: {name}\n")
-                doctor_txt.see("end")
-                doctor_txt.configure(state="disabled")
-            except Exception:  # noqa: BLE001 — the wizard was closed meanwhile
-                pass
-
-        def _doctor_done(run: object, text: str) -> None:
-            # The wizard may have been closed while the check ran, or gone
-            # back and started another one.
-            try:
-                if state["doctor_run"] is not run or not doctor_txt.winfo_exists():
-                    return
-            except Exception:  # noqa: BLE001
-                return
-            doctor_txt.configure(state="normal")
-            doctor_txt.delete("1.0", "end")
-            doctor_txt.insert("end", text)
-            doctor_txt.configure(state="disabled")
-
-        def _nav_buttons(idx: int) -> None:
-            if idx == 0:
-                self.ttk.Button(
-                    nav, text="Skip", command=_leave,
-                ).pack(side="left")
-                self.ttk.Button(
-                    nav, text="Next →", command=lambda: show_step(1),
-                ).pack(side="right")
-            elif idx == 1:
-                self.ttk.Button(
-                    nav, text="← Back", command=lambda: show_step(0),
-                ).pack(side="left")
-                self.ttk.Button(
-                    nav, text="Skip", command=_leave,
-                ).pack(side="left", padx=8)
-                self.ttk.Button(
-                    nav, text="Save and continue →",
-                    command=lambda: (
-                        _save_paths_and_advance()
-                    ),
-                ).pack(side="right")
-            elif idx == 2:
-                self.ttk.Button(
-                    nav, text="← Back", command=lambda: show_step(1),
-                ).pack(side="left")
-                self.ttk.Button(
-                    nav, text="Finish", command=_save_and_close,
-                ).pack(side="right")
-
-        def _save_paths_and_advance() -> None:
-            # Persist the two paths immediately so the doctor run sees
-            # them — without this, doctor would re-read the OLD config
-            # from disk and complain about missing roms_dir/hyperspin_dir.
-            if not _save_paths():
-                return
-            show_step(2)
-            state["doctor_run"] = run = object()
-            doctor_txt.configure(state="normal")
-            doctor_txt.delete("1.0", "end")
-            doctor_txt.insert("end", "Checking. A large library can take several minutes.\n")
-            doctor_txt.configure(state="disabled")
-            threading.Thread(target=_run_doctor_async, args=(run,), daemon=True).start()
-
-        show_step(0)
-        win.bind("<Escape>", lambda _e: _leave())
-        win.protocol("WM_DELETE_WINDOW", _leave)
-
     @staticmethod
     def _settings_error(exc: Exception) -> str:
         from ._errors import humanize_oserror
 
         # An error that save_config explained already has no number.
         return humanize_oserror(exc, action="open config.json") if getattr(exc, "errno", None) else str(exc)
-
-    def _save_wizard_paths(self, saved: "dict[str, str]", typed: "dict[str, str]") -> "Optional[dict[str, str]]":
-        """Save the folders in *typed* that differ from *saved*, and return
-        them; None when they weren't, which a message says."""
-        labels = {field[0]: field[1] for field in _SETUP_FIELDS}
-        changed = {}
-        try:
-            cfg = load_config()
-            for key, text in typed.items():
-                if text.strip() == saved[key]:
-                    continue
-                try:
-                    changed[key] = cfg.clean_folder(key, text)
-                except ValueError as exc:
-                    self.messagebox.showerror(
-                        "Could not save config",
-                        f"{labels[key]}: {exc}\n\nPick the folder with Browse, or click Skip to leave "
-                        "your settings as they are.",
-                    )
-                    return None
-                setattr(cfg, key, changed[key])
-            save_config(cfg)
-        except Exception as exc:  # noqa: BLE001
-            self.messagebox.showerror("Could not save config", self._settings_error(exc))
-            return None
-        self._sync_setup_form(changed)
-        return changed
 
     def _vertical_scrollbar(self, parent, widget):
         """Wire a themed scrollbar without changing the caller's layout."""
@@ -4469,9 +4238,6 @@ class _SpinDoctorGUI:
         help_menu.add_command(
             label="Check for updates", command=self._manual_update_check,
         )
-        help_menu.add_command(
-            label="First-run setup", command=self._show_first_run_wizard,
-        )
         menubar.add_cascade(label="Help", menu=help_menu)
 
         self.root.configure(menu=menubar)
@@ -4837,8 +4603,7 @@ class _SpinDoctorGUI:
         cfg = load_config()
         if not cfg.hyperspin_dir:
             self._flash_validation(
-                "hyperspin_dir not set. Fill in the HyperSpin directory "
-                "on the Setup tab before browsing media."
+                "Set the HyperSpin folder on the Setup page first."
             )
             return
         media_dir = Path(cfg.hyperspin_dir) / "Media" / system
@@ -5993,279 +5758,311 @@ class _SpinDoctorGUI:
     def _build_setup_tab(self, parent):
         self._when_shown("Setup", self._refresh_setup_form)
         frame = self.ttk.Frame(parent, padding=12)
-        intro_text = "Set your library paths and click Save. You can change them at any time."
-        if getattr(self, "_dnd_available", False):
-            intro_text += " Drag a folder onto a path field to fill it in."
-        intro = self._help_text(frame, text=intro_text)
-        intro.grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, 6))
-
-        # First-run wizard CTA — the friendliest entry point for a brand-
-        # new cabinet owner, so it sits at the very top of the very first
-        # tab rather than buried in the button row at the bottom (where
-        # it previously lived, after Save). Also reachable any time from
-        # Help → First-run setup.
-        wizard_row = self.ttk.Frame(frame)
-        wizard_row.grid(row=1, column=0, columnspan=3, sticky="w", pady=(0, 10))
-        self.ttk.Button(
-            wizard_row, text="Run first-run wizard",
-            command=self._show_first_run_wizard,
-        ).pack(side="left", padx=(8, 0))
-
         cfg = load_config()
-        # Tracks whether any setup field has been edited since last save.
-        # The Save button label flips to "Save configuration *" when True
-        # so the user gets immediate feedback that there are pending edits
-        # — switching tabs without clicking Save used to silently lose
-        # changes.
         self._setup_dirty = False
-
-        # Path rows use a running row counter so the required/optional
-        # group headers can be interleaved without grid arithmetic.
-        row = 2
-
-        def _add_path_row(key, label, hint, allow_blank):
-            nonlocal row
-            existing = getattr(cfg, key, "") or ""
-            var = self.tk.StringVar(value=existing)
-            self._setup_vars[key] = var
-            self._setup_loaded[key] = existing
-            var.trace_add("write", lambda *_a, k=key: self._setup_mark_dirty())
-            self.ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", pady=2)
-            entry = self.ttk.Entry(frame, textvariable=var, width=60)
-            entry.grid(row=row, column=1, sticky="ew", padx=6, pady=2)
-            # Register the Entry as a drop target if tkinterdnd2 loaded
-            # at startup. Dropping a folder from Explorer/Finder fills
-            # the path field with the dropped folder's absolute path —
-            # massively shorter than the typical "click Browse, navigate
-            # through five levels, click OK" flow.
-            self._register_path_drop_target(entry, var, key, label)
-            btn_cell = self.ttk.Frame(frame)
-            btn_cell.grid(row=row, column=2, sticky="w", pady=2)
-            self.ttk.Button(
-                btn_cell, text="Browse",
-                command=lambda v=var, k=key: self._browse_dir(v, k),
-            ).pack(side="left")
-            # Open-folder button — lets the user verify what they
-            # configured by jumping to it in Explorer/Finder. Common
-            # post-setup workflow: "did I really pick the right HyperSpin
-            # folder?" Previously required clicking Browse and reading
-            # the dialog's current selection. Disabled visually-only via
-            # the `?` label when the path is blank.
-            self.ttk.Button(
-                btn_cell, text="Open",
-                command=lambda v=var, k=key: self._open_setup_path(v, k),
-            ).pack(side="left", padx=(4, 0))
-            # Helper text under the entry while it's blank, so an unset
-            # path reads as unset instead of showing a made-up example.
-            # Spans the entry and button columns and wraps, so a long hint
-            # is never cut off on a narrow window.
-            hint_label = self._responsive_label(
-                frame, text=_setup_hint_text(hint, allow_blank),
-            )
-            hint_label.configure(
-                style="Help.TLabel" if allow_blank else "Warn.TLabel",
-            )
-            hint_label.grid(
-                row=row + 1, column=1, columnspan=2, sticky="ew",
-                padx=6, pady=(0, 2),
-            )
-            self._setup_hint_labels[key] = hint_label
-
-            def _sync_hint(*_a, v=var, lbl=hint_label):
-                if v.get().strip():
-                    lbl.grid_remove()
-                else:
-                    lbl.grid()
-
-            var.trace_add("write", _sync_hint)
-            _sync_hint()
-            row += 2
-
-        def _add_group_header(text, subtitle=None, separator=False):
-            nonlocal row
-            if separator:
-                self.ttk.Separator(frame, orient="horizontal").grid(
-                    row=row, column=0, columnspan=3, sticky="ew", pady=(10, 4)
-                )
-                row += 1
-            self.ttk.Label(
-                frame, text=text, font=("TkDefaultFont", 9, "bold"),
-            ).grid(row=row, column=0, columnspan=3, sticky="w", pady=(0, 2))
-            row += 1
-            if subtitle:
-                self._help_text(
-                    frame, text=subtitle,
-                ).grid(row=row, column=0, columnspan=3, sticky="ew", pady=(0, 4))
-                row += 1
-
-        # The _allow_blank flag in _SETUP_FIELDS doubles as the
-        # required/optional split: blank-not-allowed fields are the core
-        # cabinet paths every feature relies on; the rest only matter to
-        # specific features and stay blank on most cabinets.
-        core_fields = [f for f in _SETUP_FIELDS if not f[3]]
-        optional_fields = [f for f in _SETUP_FIELDS if f[3]]
-
+        self._setup_status: dict = {}
         self._setup_hint_labels: dict = {}
-        _add_group_header("Core paths")
-        for key, label, hint, allow_blank in core_fields:
-            _add_path_row(key, label, hint, allow_blank)
+        self._setup_why: dict = {}
 
-        _add_group_header(
-            "Optional paths",
-            subtitle="Used by specific features (LEDBlinky tab, backups, "
-                     "audit exports). Fine to leave blank until you need them.",
-            separator=True,
-        )
-        for key, label, hint, allow_blank in optional_fields:
-            _add_path_row(key, label, hint, allow_blank)
+        top = self.ttk.Frame(frame)
+        top.pack(fill="x", pady=(0, 4))
+        self._setup_found_label = self.ttk.Label(top, text="Looking for the folders…", style="Dim.TLabel")
+        self._setup_found_label.pack(side="right", anchor="n")
+        start = "Start here: choose the four folders with Browse, then click Save. The rest can wait."
+        if getattr(self, "_dnd_available", False):
+            start += " You can also drag a folder onto its box."
+        self._setup_start_label = self._responsive_label(top, text=start)
+        core = [field for field in _SETUP_FIELDS if not field[3]]
+        more = [field for field in _SETUP_FIELDS if field[3]]
+        self._setup_path_rows(frame, core, cfg)
 
-        # ── Scraper credentials ───────────────────────────────────────────────
-        cred_sep_row = row
-        self.ttk.Separator(frame, orient="horizontal").grid(
-            row=cred_sep_row, column=0, columnspan=3, sticky="ew", pady=(10, 4)
-        )
-        self.ttk.Label(
-            frame, text="Scraper credentials (optional)",
-            font=("TkDefaultFont", 9, "bold"),
-        ).grid(row=cred_sep_row + 1, column=0, columnspan=3, sticky="w", pady=(0, 4))
-        self._help_text(
-            frame,
-            text="Optional credentials for metadata and media downloads. ScreenScraper also needs a developer ID and password, which it gives a program's developer on request through its forum (https://www.screenscraper.fr/forumsujets.php?frub=12); a member account is only the user login, and the bundled placeholders do not authenticate.",
-        ).grid(row=cred_sep_row + 2, column=0, columnspan=3, sticky="ew", pady=(0, 6))
+        self._setup_more_usual = "LEDBlinky, MAME, backups, intro video"
+        self._setup_more_bad: list = []
+        self._setup_more = Fold(self, frame, f"More folders ({len(more)})", hint=self._setup_more_usual)
+        self._setup_more.frame.pack(fill="x")
+        self._setup_path_rows(self._setup_more.body, more, cfg)
 
-        # Track credential entries so the eyeball toggle and the Test
-        # credentials button can address them by key. Built lazily so a
-        # second build (e.g. tab re-render) doesn't leak old references.
-        self._cred_entries: dict = {}
-        self._cred_pw_shown: dict = {}
-        # ``key → StringVar`` for the next-to-the-entry "last-4-chars"
-        # hint that tells the user whether a masked field has a stale
-        # saved value behind the dots. Seeded from the saved config at
-        # build time; flipped to "(edited — not yet saved)" the moment
-        # the entry text changes.
-        self._cred_hint_vars: dict = {}
+        self._setup_accounts = Fold(self, frame, "Download accounts")
+        self._setup_accounts.frame.pack(fill="x")
+        self._build_setup_accounts(self._setup_accounts.body, cfg)
 
-        for j, (key, label, is_password) in enumerate(_CRED_FIELDS):
-            row = cred_sep_row + 3 + j
-            existing = getattr(cfg, key, "") or ""
-            var = self.tk.StringVar(value=existing)
-            self._setup_vars[key] = var
-            self._setup_loaded[key] = existing
-            var.trace_add("write", lambda *_a, k=key: self._setup_mark_dirty())
-            self.ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", pady=2)
-            entry = self.ttk.Entry(
-                frame, textvariable=var, width=60,
-                show="*" if is_password else "",
-            )
-            entry.grid(row=row, column=1, sticky="ew", padx=6, pady=2)
-            self._cred_entries[key] = entry
+        self._other_settings: dict = {}
+        others = Fold(self, frame, "All other settings", hint="name, value, and what each one does",
+                      on_open=self._read_other_settings)
+        others.frame.pack(fill="x")
+        self._build_other_settings(others.body)
 
-            # Per-credential controls live in a small frame in column 2
-            # so eyeball / hint / Clear stack horizontally and don't
-            # fight with the existing grid column layout.
-            ctrl_cell = self.ttk.Frame(frame)
-            ctrl_cell.grid(row=row, column=2, sticky="w", pady=2)
-
-            # Status hint — tells the user at a glance whether the
-            # field has a saved value behind it. Sits leftmost in the
-            # control cell so the eye matches the field it describes
-            # before the user reaches the Show / Clear buttons.
-            # ``_format_secret_hint`` returns ``"(saved)"`` / ``"(not set)"``.
-            # Flips to ``"(edited — not yet saved)"`` on the first keystroke.
-            hint_var = self.tk.StringVar(value=_format_secret_hint(existing, key))
-            self._cred_hint_vars[key] = hint_var
-            hint_label = self.ttk.Label(
-                ctrl_cell, textvariable=hint_var, foreground=_FG_DIM,
-                width=22, anchor="w",
-            )
-            hint_label.pack(side="left")
-            # First-keystroke trace flips the hint to "edited". Tracked
-            # via a per-key one-shot so subsequent edits don't churn.
-            self._install_cred_hint_trace(key, var, hint_var, existing)
-
-            if is_password:
-                # Eyeball toggle — Show button starts on "Show" (entry
-                # is masked); clicking flips both the entry's `show`
-                # option and the label.
-                self._cred_pw_shown[key] = False
-                btn = self.ttk.Button(
-                    ctrl_cell, text="Show", width=6,
-                    command=lambda k=key: self._toggle_password_visibility(k),
-                )
-                btn.pack(side="left", padx=(6, 0))
-                # Stash the button on the entry so the toggle handler
-                # can flip its label without a second lookup table.
-                entry._spindoctor_eye_btn = btn  # type: ignore[attr-defined]
-            else:
-                # Non-masked rows (username, devid) reserve a button-
-                # width spacer so the [status] [Show] [Clear] columns
-                # line up across every credential row. Without this,
-                # the username row's Clear button sits where password
-                # rows' Show button sits, and the layout looks ragged.
-                spacer = self.ttk.Frame(ctrl_cell, width=self._px(48), height=1)
-                spacer.pack(side="left", padx=(6, 0))
-                spacer.pack_propagate(False)
-
-            # Clear button — wipes the in-memory StringVar (does NOT
-            # touch disk; the user still has to click Save
-            # configuration). After Clear the hint reads "(cleared —
-            # not saved)" so the user can definitively test the "no
-            # API key set" scenario.
-            self.ttk.Button(
-                ctrl_cell, text="Clear", width=6,
-                command=lambda k=key: self._clear_cred_field(k),
-            ).pack(side="left", padx=(6, 0))
-
-        frame.columnconfigure(1, weight=1)
-
-        btn_row = self.ttk.Frame(frame)
-        btn_row_index = cred_sep_row + 3 + len(_CRED_FIELDS)
-        btn_row.grid(row=btn_row_index, column=0, columnspan=3, sticky="w", pady=(12, 0))
-        # Save button label gets a trailing " *" when any field is dirty
-        # so the user can tell at a glance that there are unsaved edits.
-        # See _setup_mark_dirty below.
-        self._setup_save_btn = self.ttk.Button(
-            btn_row, text="Save configuration", command=self._save_setup,
-        )
-        self._setup_save_btn.pack(side="left")
-        # Test credentials — pings ScreenScraper + TheGamesDB with the
-        # values currently in the entries (not from disk) so the user
-        # can verify a key before Saving. Async to keep the UI snappy.
-        self._cred_test_btn = self.ttk.Button(
-            btn_row, text="Test credentials", command=self._test_credentials,
-        )
-        self._cred_test_btn.pack(side="left", padx=6)
-        # (The first-run wizard button lives at the top of this tab —
-        # it's the new-user entry point, so it leads rather than trails.)
-        # Folder shortcuts — same actions are also under File menu, but
-        # surfacing them here saves a click for the Setup-tab use case
-        # ("opened the GUI to fix a bad path, want to peek at the
-        # current value on disk").
-        self.ttk.Button(
-            btn_row, text="Open config.json",
-            command=self._open_config_file,
-        ).pack(side="left", padx=6)
-        self.ttk.Button(
-            btn_row, text="Open ~/.spindoctor",
-            command=self._open_spindoctor_folder,
-        ).pack(side="left", padx=6)
-
+        row = self.ttk.Frame(frame)
+        row.pack(fill="x", pady=(14, 0))
+        self.ttk.Button(row, text="Save", style="Main.TButton", command=self._save_setup).pack(side="left")
+        self.ttk.Button(row, text="Run health check", command=self._run_health_check).pack(side="left", padx=6)
+        self._setup_unsaved_label = self.ttk.Label(row, text="Unsaved changes", style="Dim.TLabel")
+        self._show_setup_start()
+        self._show_accounts_hint()
         return frame
 
-    def _open_setup_path(self, var, key: str) -> None:
-        """Open the path currently in *var* in Explorer / Finder.
+    def _setup_var(self, key: str, cfg):
+        saved = _setup_shown(key, getattr(cfg, key, "") or "")
+        var = self.tk.StringVar(master=self.root, value=saved)
+        self._setup_vars[key], self._setup_loaded[key] = var, saved
+        var.trace_add("write", lambda *_a: self._setup_mark_dirty())
+        return var
 
-        Mirrors the Browse button next to it, but for verification:
-        a cabinet owner who has just typed (or pasted) a path can
-        confirm visually that it points where they expect — no need
-        to re-open the file dialog.
-        """
+    def _setup_path_rows(self, parent, fields, cfg) -> None:
+        """One row for each folder: its name, the field, whether it is there, and Browse."""
+        grid = self.ttk.Frame(parent)
+        grid.pack(fill="x")
+        grid.columnconfigure(1, weight=1)
+        for row, (key, label, hint, allow_blank) in enumerate(fields):
+            var = self._setup_var(key, cfg)
+            self.ttk.Label(grid, text=label).grid(row=2 * row, column=0, sticky="w", pady=2)
+            entry = self.ttk.Entry(grid, textvariable=var, width=11)
+            entry.grid(row=2 * row, column=1, sticky="ew", padx=8, pady=2)
+            entry.bind("<Return>", lambda _e: self._save_setup())
+            entry._spindoctor_menu_extra = [
+                ("Open folder", lambda v=var, k=key: self._open_setup_path(v, k))]
+            _attach_tooltip(entry, "Right-click to open this folder.", self.tk)
+            self._register_path_drop_target(entry, var, key, label)
+            status = self.ttk.Label(grid, width=11, style="Dim.TLabel")
+            status.grid(row=2 * row, column=2, sticky="w")
+            self._setup_status[key] = status
+            self.ttk.Button(
+                grid, text="Browse", command=lambda v=var, k=key: self._browse_dir(v, k),
+            ).grid(row=2 * row, column=3, sticky="e", pady=2)
+            # While the field is blank, what it is for. Else what is wrong, when
+            # that takes more than a word.
+            hint_label = self._responsive_label(grid, text="")
+            hint_label.grid(row=2 * row + 1, column=1, columnspan=3, sticky="ew", padx=8, pady=(0, 2))
+            self._setup_hint_labels[key] = hint_label
+
+            def show_hint(*_a, k=key, v=var, lbl=hint_label, text=_setup_hint_text(hint, allow_blank),
+                          optional=allow_blank) -> None:
+                blank = not v.get().strip()
+                text = text if blank else self._setup_why.get(k, "")
+                lbl.configure(text=text, style="Help.TLabel" if blank and optional else "Warn.TLabel")
+                if text:
+                    lbl.grid()
+                else:
+                    lbl.grid_remove()
+
+            hint_label._spindoctor_show = show_hint
+            var.trace_add("write", show_hint)
+            var.trace_add("write", lambda *_a: self._check_setup_folders_soon())
+            show_hint()
+
+    def _check_setup_folders_soon(self) -> None:
+        """Look for the folders once the typing stops."""
+        if getattr(self, "_setup_check_after", None) is not None:
+            self.root.after_cancel(self._setup_check_after)
+        self._setup_check_after = self.root.after(400, self._check_setup_folders)
+
+    def _check_setup_folders(self) -> None:
+        """Show beside each folder on the page whether it is there. A drive can
+        take seconds to answer, so this looks off the Tk thread."""
+        self._setup_check_after = None
+        if not getattr(self, "_setup_status", None):
+            return
+        self._setup_checks = check = getattr(self, "_setup_checks", 0) + 1
+        typed = {key: self._setup_vars[key].get() for key in self._setup_status}
+
+        def read() -> dict:
+            cfg, found = Config(), {}
+            for key, text in typed.items():
+                try:
+                    setattr(cfg, key, cfg.clean_value(key, text))
+                except ValueError as exc:
+                    found[key] = ("check this", str(exc))
+            return {key: found.get(key) or _folder_state(cfg, key) for key in typed}
+
+        def show(found: dict) -> None:
+            if self._setup_checks == check:     # else newer typing is being looked at
+                self._show_setup_folders(found)
+
+        self._run_background(read, show, lambda exc: self._setup_found_label.configure(
+            text=f"The folders couldn't be checked: {exc}", style="Warn.TLabel"))
+
+    def _show_setup_folders(self, found: "dict[str, tuple[str, str]]") -> None:
+        for key, (word, why) in found.items():
+            self._setup_status[key].configure(text=word, style=_FOLDER_STATE_STYLES.get(word, "Dim.TLabel"))
+            self._setup_why[key] = why
+            self._setup_hint_labels[key]._spindoctor_show()
+        there = sum(found[key][0] == "✓" for key in REQUIRED_FOLDERS)
+        self._setup_found_label.configure(
+            text=f"{there} of {len(REQUIRED_FOLDERS)} folders found",
+            style="Ok.TLabel" if there == len(REQUIRED_FOLDERS) else "Warn.TLabel")
+        bad = [f"{label} {found[key][0]}" if found[key][0] == "not found" else f"{label}: {found[key][0]}"
+               for key, label, _hint, optional in _SETUP_FIELDS
+               if optional and found[key][0] in ("not found", "check this")]
+        self._setup_more.set_hint(", ".join(bad) or self._setup_more_usual, attention=bool(bad))
+        if set(bad) - set(self._setup_more_bad):
+            self._setup_more.open()
+        self._setup_more_bad = bad
+
+    def _show_setup_start(self) -> None:
+        """What to do first, until one of the main folders is saved."""
+        label = getattr(self, "_setup_start_label", None)
+        if label is None:
+            return
+        if any(self._setup_loaded[key] for key in REQUIRED_FOLDERS):
+            label.pack_forget()
+        else:
+            label.pack(side="left", fill="x", expand=True, padx=(0, 12))
+
+    def _build_setup_accounts(self, body, cfg) -> None:
+        self._responsive_label(
+            body, text="For game info and artwork. ScreenScraper also needs a developer ID and password, which "
+                       "it gives on request in its forum: https://www.screenscraper.fr/forumsujets.php?frub=12\n"
+                       "Everything here is saved in config.json as plain text.",
+        ).pack(fill="x", pady=(0, 4))
+        grid = self.ttk.Frame(body)
+        grid.pack(fill="x")
+        grid.columnconfigure(1, weight=1)
+        self._cred_entries: dict = {}
+        for row, (key, label, is_password) in enumerate(_CRED_FIELDS):
+            var = self._setup_var(key, cfg)
+            var.trace_add("write", lambda *_a: self._show_accounts_hint())
+            self.ttk.Label(grid, text=label).grid(row=row, column=0, sticky="w", pady=2)
+            entry = self.ttk.Entry(grid, textvariable=var, width=12, show="*" if is_password else "")
+            entry.grid(row=row, column=1, sticky="ew", padx=(8, 0), pady=2)
+            entry.bind("<Return>", lambda _e: self._save_setup())
+            self._cred_entries[key] = entry
+        row = self.ttk.Frame(body)
+        row.pack(fill="x", pady=(4, 0))
+        self._cred_test_btn = self.ttk.Button(row, text="Test accounts", command=self._test_credentials)
+        self._cred_test_btn.pack(side="left")
+        self._show_passwords_var = self.tk.BooleanVar(master=self.root, value=False)
+        self.ttk.Checkbutton(
+            row, text="Show passwords", variable=self._show_passwords_var, command=self._show_passwords,
+        ).pack(side="left", padx=12)
+
+    def _show_passwords(self) -> None:
+        for key, _label, is_password in _CRED_FIELDS:
+            if is_password:
+                self._cred_entries[key].configure(show="" if self._show_passwords_var.get() else "*")
+
+    def _show_accounts_hint(self) -> None:
+        fold = getattr(self, "_setup_accounts", None)
+        if fold is None or any(key not in self._setup_vars for key, *_rest in _CRED_FIELDS):
+            return
+        typed = {key: self._setup_vars[key].get().strip() for key, *_rest in _CRED_FIELDS}
+        blank = [label[len("ScreenScraper "):] for key, label, _password in _CRED_FIELDS
+                 if key.startswith("screenscraper_") and not typed[key]]
+        partly = 0 < len(blank) < 4
+        fold.set_hint(
+            f"TheGamesDB {'set' if typed['thegamesdb_key'] else 'not set'}, ScreenScraper "
+            + (f"still needs the {_listed(blank)}" if partly else "not set" if blank else "set"), attention=partly)
+        if partly and not getattr(self, "_setup_accounts_partly", False):
+            fold.open()
+        self._setup_accounts_partly = partly
+
+    # The settings that have no place of their own on the page.
+
+    def _build_other_settings(self, body) -> None:
+        self._other_table = Table(
+            self, body, (("name", "Setting", 220), ("value", "Value", 120), ("about", "What it does", 180, True)),
+            height=10, empty="Reading the settings…",
+        )
+        self._other_table.frame.pack(fill="x")
+        tree = self._other_table.tree
+        tree.bind("<<TreeviewSelect>>", lambda _e: self._show_other_setting())
+        self._other_about = self._responsive_label(body, text="Select a setting to change it.")
+        self._other_about.pack(fill="x", pady=(4, 0))
+        self._other_row = self.ttk.Frame(body)
+        self._other_var = self.tk.StringVar(master=self.root)
+        buttons = self.ttk.Frame(self._other_row)
+        buttons.pack(side="right")
+        self._other_browse = self.ttk.Button(buttons, text="Browse", command=self._browse_other_setting)
+        self._other_default = self.ttk.Button(
+            buttons, text="Use the default", command=lambda: self._save_other_setting(default=True))
+        self._other_default.pack(side="right", padx=(6, 0))
+        self.ttk.Button(buttons, text="Save this setting", command=self._save_other_setting).pack(side="right")
+        self._other_entry = self.ttk.Entry(self._other_row, textvariable=self._other_var, width=20)
+        self._other_choice = self.ttk.Combobox(self._other_row, textvariable=self._other_var, width=20)
+        for field in (self._other_entry, self._other_choice):
+            field.bind("<Return>", lambda _e: self._save_other_setting())
+        for sequence in ("<Return>", "<Double-1>"):
+            tree.bind(sequence, lambda _e: self._other_field().focus_set())
+
+    def _read_other_settings(self) -> None:
+        on_page = {field[0] for field in _SETUP_FIELDS + _CRED_FIELDS}
+
+        def show(found) -> None:
+            # A password is never shown, or sent back as the stars that stand for it.
+            self._other_settings = {entry["key"]: entry for entry in found
+                                    if not entry["own"] and not entry["secret"] and entry["key"] not in on_page}
+            self._other_table.fill([
+                (key, (entry["name"], _setting_text(entry["value"]) or "not set", entry["about"].replace("`", "")))
+                for key, entry in self._other_settings.items()
+            ])
+            self._show_other_setting()
+
+        self._run_background(
+            lambda: self._cli_json(["config", "show", "--json"]), show,
+            lambda exc: self._other_table.set_empty(f"The settings couldn't be read: {exc}"))
+
+    def _other_setting(self) -> "Optional[dict]":
+        picked = self._other_table.tree.selection()
+        return self._other_settings.get(picked[0]) if picked else None
+
+    def _other_field(self):
+        return self._other_choice if self._other_choice.winfo_manager() else self._other_entry
+
+    def _show_other_setting(self) -> None:
+        """Put the selected setting in the field under the list."""
+        entry = self._other_setting()
+        if entry is None:
+            self._other_about.configure(text="Select a setting to change it.")
+            self._other_row.pack_forget()
+            return
+        about, default = [entry["about"].replace("`", "")], _setting_text(entry["default"])
+        if entry["kind"] == "list":
+            about.append("Put commas between them.")
+        if entry["low"] is not None:
+            about.append(f"From {entry['low']:g} to {entry['high']:g}.")
+        if default:
+            about.append(f"The default is {default}.")
+        self._other_about.configure(text=" ".join(about))
+        choices = ["On", "Off"] if entry["kind"] == "on/off" else entry["choices"]
+        shown, hidden = self._other_entry, self._other_choice
+        if choices:
+            shown, hidden = hidden, shown
+            shown.configure(values=choices, state="readonly" if entry["kind"] in ("on/off", "choice") else "normal")
+        hidden.pack_forget()
+        shown.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        if entry["kind"] in ("file", "folder"):
+            self._other_browse.pack(side="left", padx=(0, 6))
+        else:
+            self._other_browse.pack_forget()
+        self._other_default.state(["disabled" if entry["value"] == entry["default"] else "!disabled"])
+        self._other_var.set(_setting_text(entry["value"]))
+        self._other_row.pack(fill="x", pady=(4, 0))
+
+    def _browse_other_setting(self) -> None:
+        entry = self._other_setting()
+        if entry is not None:
+            self._browse_dir(self._other_var, entry["key"])
+
+    def _save_other_setting(self, *, default: bool = False) -> None:
+        """`config set`, also with Apply changes off: a setting changes no game."""
+        entry = self._other_setting()
+        if entry is None:
+            self._flash_validation("Select a setting first.")
+            return
+        value = _setting_text(entry["default"]) if default else self._other_var.get().strip()
+        if value == _setting_text(entry["value"]):
+            self._flash_validation(f"{entry['name']} already has this value.")
+            return
+        self._run_cli(
+            "spindoctor", _with_names(["config", "set"], [entry["key"], value]),
+            on_complete=lambda rc: None if rc else self._read_other_settings(),
+        )
+
+    def _open_setup_path(self, var, key: str) -> None:
+        """Open the path currently in *var* in Explorer / Finder, from the
+        field's right-click menu."""
         path = var.get().strip().strip('"')
         if not path:
-            self._flash_validation(
-                f"The {key} field is empty — use Browse or type a "
-                "path first."
-            )
+            self._flash_validation("This box is empty. Use Browse, or type the folder first.")
             return
         target = Path(path)
         # For file paths open the containing folder instead — most users
@@ -6277,23 +6074,10 @@ class _SpinDoctorGUI:
 
     def _browse_dir(self, var, key: str) -> None:
         initial = self._resolve_initialdir(var.get())
-        # mame_executable / intro_video_target are files, not directories;
-        # everything else in _SETUP_FIELDS is a dir.
-        if key == "mame_executable":
-            path = self.filedialog.askopenfilename(
-                title="Select MAME executable",
-                initialdir=initial,
-            )
-        elif key == "intro_video_target":
-            path = self.filedialog.askopenfilename(
-                title="Select the intro video file HyperSpin plays on boot",
-                initialdir=initial,
-            )
-        else:
-            path = self.filedialog.askdirectory(
-                title=f"Select {key}",
-                initialdir=initial,
-            )
+        name = next((field[1] for field in _SETUP_FIELDS if field[0] == key), "")
+        ask = self.filedialog.askopenfilename if key in FILE_SETTINGS else self.filedialog.askdirectory
+        path = ask(title=f"Choose the {name or ('program' if key in FILE_SETTINGS else 'folder')}",
+                   initialdir=initial)
         if path:
             # Tk's filedialog returns POSIX-style separators even on Windows
             # ("D:/Arcade"). Normalize to native separators so the saved
@@ -6322,19 +6106,18 @@ class _SpinDoctorGUI:
         return str(Path.home())
 
     def _setup_mark_dirty(self) -> None:
-        """Show on the Save button whether there are unsaved edits.
-
-        Called from a write-trace on every Setup tab StringVar. We only
-        re-configure the button when the state actually changes, since
-        keystrokes fire the trace on every character.
-        """
+        """Say beside Save whether there are unsaved edits."""
         dirty = any(map(self._setup_field_edited, self._setup_vars))
         if dirty == self._setup_dirty:
             return
         self._setup_dirty = dirty
-        btn = getattr(self, "_setup_save_btn", None)
-        if btn is not None:
-            btn.configure(text="Save configuration" + " *" * dirty)
+        label = getattr(self, "_setup_unsaved_label", None)
+        if label is None:
+            return
+        if dirty:
+            label.pack(side="left", padx=6)
+        else:
+            label.pack_forget()
 
     def _sync_setup_form(self, values: dict) -> None:
         """Show saved *values* on the Setup page."""
@@ -6345,21 +6128,17 @@ class _SpinDoctorGUI:
             var = setup_vars.get(key)
             if var is None:
                 continue
-            self._setup_loaded[key] = value
-            state = getattr(self, "_cred_hint_state", {}).get(key)
-            if state is not None:
-                # Before the field changes, so its hint doesn't call this an edit.
-                state["initial"], state["edited"] = value, False
-                self._cred_hint_vars[key].set(_format_secret_hint(value, key))
+            self._setup_loaded[key] = value = _setup_shown(key, value)
             if var.get() != value:
                 var.set(value)
         self._setup_mark_dirty()
+        self._show_setup_start()
 
     def _setup_field_edited(self, key: str) -> bool:
         return self._setup_vars[key].get() != self._setup_loaded[key]
 
     def _refresh_setup_form(self) -> None:
-        """Show what a migration, the wizard, or a command saved since the form was filled in.
+        """Show what a migration or a command saved since the form was filled in.
 
         Fields with unsaved edits keep them.
         """
@@ -6367,83 +6146,9 @@ class _SpinDoctorGUI:
         if not cfg.load_error:
             self._sync_setup_form({key: getattr(cfg, key, "") or "" for key in self._setup_vars
                                    if not self._setup_field_edited(key)})
-
-    def _toggle_password_visibility(self, key: str) -> None:
-        """Flip the show=* mask on a credential Entry and its button label.
-
-        Used by the eyeball-style toggle on the Setup tab so the user can
-        verify what they pasted into a password / API-key field without
-        having to clear and re-type.
-        """
-        entry = self._cred_entries.get(key)
-        if entry is None:
-            return
-        shown = self._cred_pw_shown.get(key, False)
-        if shown:
-            entry.configure(show="*")
-            self._cred_pw_shown[key] = False
-        else:
-            entry.configure(show="")
-            self._cred_pw_shown[key] = True
-        btn = getattr(entry, "_spindoctor_eye_btn", None)
-        if btn is not None:
-            btn.configure(text=("Hide" if self._cred_pw_shown[key] else "Show"))
-
-    def _install_cred_hint_trace(
-        self, key: str, var, hint_var, initial: str,
-    ) -> None:
-        """Wire the masked-cred Entry's StringVar to the hint label.
-
-        The hint shows last-4-chars of the saved value at build time;
-        the first user keystroke flips it to "(edited — not yet saved)"
-        so the user knows the saved value is no longer what they're
-        about to test. ``_sync_setup_form`` resets the hint.
-        """
-        # One-shot flag — subsequent edits don't re-render the hint.
-        state = {"edited": False, "initial": initial}
-
-        def _on_change(*_args: object) -> None:
-            if state["edited"]:
-                return
-            try:
-                current = var.get()
-            except Exception:  # noqa: BLE001 — Tk teardown race
-                return
-            if current == state["initial"]:
-                return
-            state["edited"] = True
-            try:
-                hint_var.set("(edited — not yet saved)")
-            except Exception:  # noqa: BLE001
-                pass
-
-        var.trace_add("write", _on_change)
-        # Stash the state so ``_sync_setup_form`` / ``_clear_cred_field`` can
-        # reset it after a save / clear.
-        if not hasattr(self, "_cred_hint_state"):
-            self._cred_hint_state: dict = {}
-        self._cred_hint_state[key] = state
-
-    def _clear_cred_field(self, key: str) -> None:
-        """Empty a credential field's in-memory value (does not save).
-
-        Used by the per-field Clear button on the Setup tab. The user
-        still has to click Save configuration to persist the clear to
-        disk — until then ``config.json`` keeps the old value (and any
-        ``spindoctor`` subprocess launched from the GUI will still use
-        the old value). The hint label says so explicitly.
-        """
-        var = self._setup_vars.get(key)
-        if var is None:
-            return
-        var.set("")
-        hint_var = self._cred_hint_vars.get(key)
-        if hint_var is not None:
-            hint_var.set("(cleared — not saved)")
-        # Mark the field as edited so the hint trace doesn't fight back.
-        state = getattr(self, "_cred_hint_state", {}).get(key)
-        if state is not None:
-            state["edited"] = True
+        self._check_setup_folders()
+        if getattr(self, "_other_settings", None):
+            self._read_other_settings()
 
     def _test_credentials(self) -> None:
         """Ping ScreenScraper and TheGamesDB to verify the entered creds.
@@ -6481,11 +6186,13 @@ class _SpinDoctorGUI:
             saved_cfg = load_config()
         except Exception:  # noqa: BLE001
             saved_cfg = None
-        saved_user = (getattr(saved_cfg, "screenscraper_user", "") or "").strip()
-        saved_pass = (getattr(saved_cfg, "screenscraper_pass", "") or "").strip()
-        saved_devid = (getattr(saved_cfg, "screenscraper_devid", "") or "").strip()
-        saved_devpassword = (getattr(saved_cfg, "screenscraper_devpassword", "") or "").strip()
-        saved_key = (getattr(saved_cfg, "thegamesdb_key", "") or "").strip()
+
+        def _saved(key: str) -> str:
+            return _setup_shown(key, (getattr(saved_cfg, key, "") or "").strip())
+
+        saved_user, saved_pass = _saved("screenscraper_user"), _saved("screenscraper_pass")
+        saved_devid, saved_devpassword = _saved("screenscraper_devid"), _saved("screenscraper_devpassword")
+        saved_key = _saved("thegamesdb_key")
         diverges = (
             ss_user != saved_user
             or ss_pass != saved_pass
@@ -6498,7 +6205,7 @@ class _SpinDoctorGUI:
             self._append_output(
                 "\n⚠ These values differ from saved config — "
                 "metadata download / curate will still use the SAVED values "
-                "until you click Save configuration.\n"
+                "until you click Save.\n"
             )
 
         def _source(current: str, saved: str) -> str:
@@ -6516,20 +6223,14 @@ class _SpinDoctorGUI:
             f"ScreenScraper password: {_source(ss_pass, saved_pass)}"
             f" (set: {'yes' if ss_pass else 'no'})\n"
         )
-        # ScreenScraper's API requires a registered developer-account
-        # devid/devpassword PAIR in addition to the user account. The
-        # bundled "SpinDoctor" placeholder doesn't authenticate — without
-        # real dev credentials, every probe returns HTTP 403 regardless
-        # of how correct the user creds are. Surface this state plainly.
-        devid_label = ss_devid or "(not set)"
-        if ss_devid in _CRED_PLACEHOLDER_VALUES:
-            devid_label = f"{ss_devid} (bundled placeholder — won't authenticate)"
+        # ScreenScraper's API requires a registered developer-account ID and
+        # password in addition to the user account.
         self._append_output(
-            f"ScreenScraper devid: {_source(ss_devid, saved_devid)}"
-            f" — {devid_label}\n"
+            f"ScreenScraper developer ID: {_source(ss_devid, saved_devid)}"
+            f" — {ss_devid or '(not set)'}\n"
         )
         self._append_output(
-            f"ScreenScraper devpassword: {_source(ss_devpassword, saved_devpassword)}"
+            f"ScreenScraper developer password: {_source(ss_devpassword, saved_devpassword)}"
             f" (set: {'yes' if ss_devpassword else 'no'})\n"
         )
         self._append_output(
@@ -6562,7 +6263,7 @@ class _SpinDoctorGUI:
 
         def _on_done(rc: int) -> None:
             try:
-                btn.configure(state="normal", text="Test credentials")
+                btn.configure(state="normal", text="Test accounts")
             except Exception:  # noqa: BLE001
                 pass
             # The run's own line says how it went, except that it had nothing to do.
@@ -6570,10 +6271,10 @@ class _SpinDoctorGUI:
                 self._set_status("No account is filled in, so nothing was tested.")
 
         if not self._run_cli("spindoctor", args, on_complete=_on_done):
-            btn.configure(state="normal", text="Test credentials")
+            btn.configure(state="normal", text="Test accounts")
 
     def _save_setup(self) -> None:
-        labels = {field[0]: field[1] for field in _SETUP_FIELDS}
+        labels = {field[0]: field[1] for field in _SETUP_FIELDS + _CRED_FIELDS}
         try:
             cfg = load_config()
             # Only the edited fields: a migration or a command may have changed the
@@ -6594,7 +6295,8 @@ class _SpinDoctorGUI:
         self._sidecar_target_generation = getattr(self, "_sidecar_target_generation", 0) + 1
         self._sync_setup_form({key: getattr(cfg, key, "") or "" for key in self._setup_vars})
         self._append_output(f"Saved {CONFIG_FILE}\n")
-        self._set_status("Configuration saved. Checking the folders.")
+        self._set_status("Settings saved. Checking the folders.")
+        self._check_setup_folders()
         self._setup_saves = save = getattr(self, "_setup_saves", 0) + 1
 
         def checked(found) -> None:
@@ -6604,7 +6306,7 @@ class _SpinDoctorGUI:
                                         if key in labels], scan)
 
         def failed(exc) -> None:
-            self._flash_status(f"Configuration saved, but the folders could not be checked: {exc}",
+            self._flash_status(f"Settings saved, but the folders could not be checked: {exc}",
                                revert_after_ms=None)
 
         # Off the Tk thread: a network drive can take seconds to answer.
@@ -6618,11 +6320,11 @@ class _SpinDoctorGUI:
         )
         record.append(f"$ setup save-configuration\n  saved: {CONFIG_FILE}\n")
         if problems:
-            outcome = "Configuration saved, but check these: " + "; ".join(problems)
+            outcome = "Settings saved, but check these: " + "; ".join(problems)
         else:
-            outcome = "Configuration saved."
+            outcome = "Settings saved."
             record.append("All folders and files were found.\n")
-            self._append_output("All folders and files were found. Try the Diagnostics tab next.\n")
+            self._append_output("All folders and files were found. Try Run health check next.\n")
         for problem in problems:
             record.append(f"  ! {problem}\n")
             self._append_output(f"  ! {problem}\n")
@@ -7170,7 +6872,7 @@ class _SpinDoctorGUI:
         folders = system_rom_folders(system, load_config())
         if not folders:
             self._flash_validation(
-                "roms_dir not set. Fill in the ROMs directory on the Setup tab first."
+                "Set the ROMs folder on the Setup page first."
             )
             return
         folder = next((f for f in folders if f.is_dir()), folders[0])
@@ -7597,8 +7299,8 @@ class _SpinDoctorGUI:
                 folder = load_config().output_dir
                 if not folder:
                     self._flash_validation(
-                        "Type the whole path of the report CSV, with its folder, or set the "
-                        "Default output directory on the Setup page."
+                        "Type the whole path of the report CSV, with its folder, or set the folder for "
+                        "'Saved logs and generated files' on the Setup page."
                     )
                     return False
                 path = str(Path(folder) / path)
@@ -7615,170 +7317,102 @@ class _SpinDoctorGUI:
     # ── Backup & Restore tab ──────────────────────────────────────────────────
 
     def _build_backup_tab(self, parent):
+        self._when_shown("Backup & Restore", self._refresh_backup_page)
         frame = self.ttk.Frame(parent, padding=12)
 
-        # ── Step 1 — Target folder & components ─────────────────────────────
-        cfg_frame = self.ttk.LabelFrame(
-            frame, text="Backup folder and components",
-        )
-        cfg_frame.grid(row=1, column=0, columnspan=4, sticky="ew", pady=(0, 4))
-        cfg_frame.columnconfigure(1, weight=1)
-
-        self.ttk.Label(cfg_frame, text="Target folder").grid(
-            row=0, column=0, sticky="w", padx=6, pady=2,
-        )
+        where = self.ttk.Frame(frame)
+        where.pack(fill="x", pady=(0, 6))
+        self.ttk.Label(where, text="Backup folder").pack(side="left")
         self._backup_target_var = self._backup_dir_var()
-        self.ttk.Entry(cfg_frame, textvariable=self._backup_target_var, width=60).grid(
-            row=0, column=1, columnspan=2, sticky="ew", padx=6, pady=2,
-        )
+        self._backup_room_label = self.ttk.Label(where, style="Dim.TLabel")
+        self._backup_room_label.pack(side="right", padx=(8, 0))
         self.ttk.Button(
-            cfg_frame, text="Browse",
-            command=lambda: self._browse_backup_dir(self._backup_target_var,
-                                                   "Pick backup target folder"),
-        ).grid(row=0, column=3, sticky="w", pady=2)
+            where, text="Browse",
+            command=lambda: self._browse_backup_dir(self._backup_target_var, "Choose the folder for backups"),
+        ).pack(side="right")
+        folder = self.ttk.Entry(where, textvariable=self._backup_target_var, width=20)
+        folder.pack(side="left", fill="x", expand=True, padx=8)
+        folder.bind("<Return>", lambda _e: self._backup_folder_changed())
+        self._backup_list_after = None
+        self._backup_target_var.trace_add("write", lambda *_a: self._list_backups_soon())
 
-        # Components — default to "everything" so a click-and-go user gets
-        # a full backup. Cabinet owners who want a partial backup can uncheck.
-        self._backup_component_vars: dict[str, "self.tk.BooleanVar"] = {}
-        for i, (key, desc) in enumerate(_BACKUP_COMPONENTS):
-            var = self.tk.BooleanVar(value=True)
-            self._backup_component_vars[key] = var
-            self.ttk.Checkbutton(
-                cfg_frame, text=f"{key}  —  {desc}", variable=var,
-            ).grid(row=i + 1, column=0, columnspan=4, sticky="w", padx=6, pady=1)
-
-        # Preset shortcut buttons — quick selections for common use cases.
-        preset_row = self.ttk.Frame(cfg_frame)
-        preset_row.grid(
-            row=len(_BACKUP_COMPONENTS) + 1, column=0, columnspan=4,
-            sticky="w", padx=6, pady=(6, 4),
-        )
-        self.ttk.Label(preset_row, text="Presets:").pack(side="left", padx=(0, 6))
-
-        _config_snapshot_btn = self.ttk.Button(
-            preset_row,
-            text="Config snapshot",
-            command=self._preset_config_snapshot,
-        )
-        _config_snapshot_btn.pack(side="left", padx=(0, 4))
-        _attach_tooltip(
-            _config_snapshot_btn,
-            "Selects settings + databases only.\n\n"
-            "A lightweight snapshot of your SpinDoctor configuration "
-            "(~/.spindoctor/config.json — all configured paths) and your "
-            "HyperSpin game-list XMLs. Ideal before moving files to a new "
-            "drive: the snapshot is small (kilobytes, not gigabytes) and "
-            "lets you restore SpinDoctor's path configuration and game "
-            "lists without copying ROMs or media.",
-            self.tk,
-        )
-
-        _full_backup_btn = self.ttk.Button(
-            preset_row,
-            text="Everything",
-            command=self._preset_full_backup,
-        )
-        _full_backup_btn.pack(side="left", padx=(0, 4))
-        _attach_tooltip(
-            _full_backup_btn,
-            "Checks all components for a complete library backup.",
-            self.tk,
-        )
-
-        # ── Step 2 — Create backup ────────────────────────────────────────────
-        create_frame = self.ttk.LabelFrame(frame, text="Create a backup")
-        create_frame.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(8, 4))
-        create_frame.columnconfigure(1, weight=1)
-
-        self.ttk.Label(create_frame, text="Label (optional)").grid(
-            row=0, column=0, sticky="w", padx=6, pady=2,
-        )
-        self._backup_label_var = self.tk.StringVar()
-        self.ttk.Entry(create_frame, textvariable=self._backup_label_var, width=30).grid(
-            row=0, column=1, sticky="w", padx=6, pady=2,
-        )
-
-        bk_btn_row = self.ttk.Frame(create_frame)
-        bk_btn_row.grid(row=1, column=0, columnspan=2, sticky="w", padx=6, pady=(4, 6))
-        self.ttk.Button(
-            bk_btn_row, text="Create backup",
-            command=self._run_backup_create,
-        ).pack(side="left")
-        self.ttk.Button(
-            bk_btn_row, text="List backups under target",
-            command=self._run_backup_list,
-        ).pack(side="left", padx=(10, 0))
-
-        # ── (removed standalone List section — now a button inside Step 2) ──
-        # ── Step 3 — Restore from a backup ───────────────────────────────────
-        restore_frame = self.ttk.LabelFrame(frame, text="Restore from a backup")
-        restore_frame.grid(row=3, column=0, columnspan=4, sticky="ew", pady=(8, 4))
-        restore_frame.columnconfigure(1, weight=1)
-
-        self.ttk.Label(restore_frame, text="Backup folder").grid(
-            row=0, column=0, sticky="w", padx=6, pady=2,
-        )
-        self._backup_restore_path_var = self.tk.StringVar(value="")
-        self._backup_restore_combo = self.ttk.Combobox(
-            restore_frame, textvariable=self._backup_restore_path_var, width=48,
-        )
-        self._backup_restore_combo.grid(row=0, column=1, sticky="ew", padx=6, pady=2)
-        restore_btn_frame = self.ttk.Frame(restore_frame)
-        restore_btn_frame.grid(row=0, column=2, sticky="w", padx=(0, 6), pady=2)
-        self._backup_scan_btn = self.ttk.Button(
-            restore_btn_frame, text="Scan",
-            command=self._scan_backup_folders,
-        )
-        self._backup_scan_btn.pack(side="left", padx=(0, 4))
-        self.ttk.Button(
-            restore_btn_frame, text="Browse",
-            command=lambda: self._browse_backup_dir(
-                self._backup_restore_path_var, "Pick backup folder to restore",
-            ),
-        ).pack(side="left")
-
-        self._backup_use_current_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(
-            restore_frame,
-            text="Use current config paths (drive letters changed since backup)",
-            variable=self._backup_use_current_var,
-        ).grid(row=1, column=0, columnspan=3, sticky="w", padx=6, pady=2)
-
-        self._backup_overwrite_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(
-            restore_frame,
-            text="Overwrite existing folders at the destination",
-            variable=self._backup_overwrite_var,
-        ).grid(row=2, column=0, columnspan=3, sticky="w", padx=6, pady=2)
-
-        # Two button rows: read-only inspection on top, destructive
-        # action (Restore) on its own row beneath a Separator. Sharing
-        # the row with Info / Compare made it easy to fat-finger Restore
-        # while reaching for a safe button.
-        btn_row = self.ttk.Frame(restore_frame)
-        btn_row.grid(row=4, column=0, columnspan=3, sticky="w", padx=6, pady=(4, 2))
-        self.ttk.Button(
-            btn_row, text="Show backup info",
-            command=self._run_backup_info,
-        ).pack(side="left")
-        self.ttk.Button(
-            btn_row, text="Compare to live",
-            command=self._run_backup_diff,
-        ).pack(side="left", padx=6)
-
-        self.ttk.Separator(restore_frame, orient="horizontal").grid(
-            row=5, column=0, columnspan=3, sticky="ew", padx=6, pady=(4, 4),
-        )
-        destructive_row = self.ttk.Frame(restore_frame)
-        destructive_row.grid(row=6, column=0, columnspan=3, sticky="w", padx=6, pady=(0, 6))
-        self.ttk.Button(
-            destructive_row, text="Restore backup",
-            command=self._run_backup_restore,
-        ).pack(side="left")
-
-        frame.columnconfigure(1, weight=1)
-
+        self._build_backup_create(frame)
+        self._build_backup_list(frame)
+        self._build_undo_list(frame)
         return frame
+
+    def _build_backup_create(self, parent) -> None:
+        box = self.ttk.LabelFrame(parent, text="Make a backup", padding=(8, 4))
+        box.pack(fill="x", pady=4)
+        self._backup_what_var = self.tk.StringVar(master=self.root, value="small")
+        self._backup_sizes: dict[str, int] = {}
+        self._backup_measured: set = set()
+        self._backup_what_buttons: dict = {}
+        self._backup_component_vars: dict[str, "self.tk.BooleanVar"] = {}
+        self._backup_part_boxes: dict = {}
+        for key in ("small", "all", "some"):
+            button = self.ttk.Radiobutton(
+                box, variable=self._backup_what_var, value=key, command=self._show_backup_parts)
+            button.pack(anchor="w", pady=1)
+            self._backup_what_buttons[key] = button
+        self._backup_parts_frame = parts = self.ttk.Frame(box, padding=(24, 0, 0, 4))
+        for i, (key, name) in enumerate(_BACKUP_COMPONENTS):
+            var = self.tk.BooleanVar(master=self.root, value=True)
+            self._backup_component_vars[key] = var
+            tick = self.ttk.Checkbutton(parts, text=name, variable=var, command=self._show_backup_sizes)
+            tick.grid(row=i // 2, column=i % 2, sticky="w", padx=(0, 24), pady=1)
+            self._backup_part_boxes[key] = tick
+        self._backup_create_row = row = self.ttk.Frame(box)
+        row.pack(fill="x", pady=(6, 2))
+        self.ttk.Label(row, text="Note").pack(side="left")
+        self.ttk.Button(
+            row, text="Back up now", style="Main.TButton", command=self._run_backup_create,
+        ).pack(side="right")
+        self._backup_label_var = self.tk.StringVar(master=self.root)
+        note = self.ttk.Entry(row, textvariable=self._backup_label_var, width=20)
+        note.pack(side="left", fill="x", expand=True, padx=8)
+        note.bind("<Return>", lambda _e: self._run_backup_create())
+        self._show_backup_sizes()
+
+    def _build_backup_list(self, parent) -> None:
+        box = self.ttk.LabelFrame(parent, text="Your backups", padding=(8, 4))
+        box.pack(fill="x", pady=4)
+        self._backup_entries: dict[str, dict] = {}
+        self._backup_elsewhere: list[str] = []
+        self._backup_table = Table(
+            self, box, (("made", "Made", 130), ("note", "Note", 120), ("contains", "Contains", 150, True),
+                        ("size", "Size", 75), ("status", "Status", 95)),
+            height=6, empty="Looking for backups…",
+        )
+        self._backup_table.frame.pack(fill="x")
+        tree = self._backup_table.tree
+        tree.bind("<<TreeviewSelect>>", lambda _e: self._show_backup_note())
+        for sequence in ("<Return>", "<Double-1>"):
+            tree.bind(sequence, lambda _e: self._open_restore() if self._picked_backup() else None)
+        self._backup_note_label = self._responsive_label(box, text="")
+        self._backup_note_label.configure(style="Dim.TLabel")
+        self._backup_note_label.pack(fill="x", pady=(4, 0))
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", pady=(4, 2))
+        for text, command in (("Restore…", self._open_restore), ("See what changed", self._run_backup_diff),
+                              ("Open a backup elsewhere…", self._open_backup_elsewhere)):
+            self.ttk.Button(row, text=text, command=command).pack(side="left", padx=(0, 6))
+
+    def _build_undo_list(self, parent) -> None:
+        box = self.ttk.LabelFrame(parent, text="Undo one change", padding=(8, 4))
+        box.pack(fill="x", pady=4)
+        self._undo_copies: dict[str, dict] = {}
+        self._undo_table = Table(
+            self, box, (("when", "When", 130), ("what", "What", 300, True)),
+            height=6, empty="Looking for copies…",
+        )
+        self._undo_table.frame.pack(fill="x")
+        self._undo_table.tree.bind("<<TreeviewSelect>>", lambda _e: self._show_undo_note())
+        self._undo_table.tree.bind("<Return>", lambda _e: self._put_copy_back() if self._picked_copy() else None)
+        self._undo_note_label = self._responsive_label(box, text="")
+        self._undo_note_label.configure(style="Dim.TLabel")
+        self._undo_note_label.pack(fill="x", pady=(4, 0))
+        self.ttk.Button(box, text="Put this copy back", command=self._put_copy_back).pack(anchor="w", pady=(4, 2))
 
     def _run_scrub(self) -> None:
         do_fav = self._scrub_favorites_var.get()
@@ -7953,133 +7587,59 @@ class _SpinDoctorGUI:
             # forward slashes.
             var.set(str(Path(path)))
 
-    def _scan_backup_folders(self) -> None:
-        """Populate the restore Combobox by shelling out to ``backup list --json``.
+    def _refresh_backup_page(self) -> None:
+        self._backup_folder_changed()
+        self._list_saved_copies()
 
-        The GUI used to walk the target directory inline — a second
-        implementation of what ``spindoctor backup list`` already does.
-        That kind of drift is exactly the bug pattern that corrupted
-        Main Menu.xml: two implementations diverge silently. The CLI is
-        now the single source of truth for "which SpinDoctor backups
-        exist under <target>"; the GUI just renders the result.
-        """
+    # -- make a backup
+
+    def _show_backup_parts(self) -> None:
+        if self._backup_what_var.get() == "some":
+            self._backup_parts_frame.pack(fill="x", before=self._backup_create_row)
+        else:
+            self._backup_parts_frame.pack_forget()
+
+    def _show_backup_sizes(self) -> None:
+        """Put the size of each part behind its name, as far as they are known."""
+        def size(keys) -> str:
+            # A part that isn't set up has none.
+            if not any(set(keys) <= done for done in self._backup_measured):
+                return "  (counting…)" if getattr(self, "_backup_measuring", False) else ""
+            return f"  ({_format_bytes_util(sum(self._backup_sizes.get(key, 0) for key in keys))})"
+
+        for what, text, keys in (("small", "Settings and game lists", _SMALL_BACKUP),
+                                 ("all", "Everything", tuple(_PART_NAMES))):
+            self._backup_what_buttons[what].configure(text=text + size(keys))
+        ticked = [key for key, var in self._backup_component_vars.items() if var.get()]
+        known = size(ticked) if ticked and self._backup_what_var.get() == "some" else ""
+        self._backup_what_buttons["some"].configure(text="Choose parts…" + known)
+        for key, tick in self._backup_part_boxes.items():
+            tick.configure(text=_PART_NAMES[key] + size((key,)))
+
+    def _measure_backup(self) -> None:
+        """Find out how large a backup gets. Counting a big library takes
+        minutes, so it is done once, with the small choice first."""
         target = _typed_folder(self._backup_target_var)
-        if not target:
-            self._flash_validation(
-                "Set the backup target folder at the top of this tab first."
-            )
+        todo = next((keys for keys in (_SMALL_BACKUP, tuple(_PART_NAMES))
+                     if frozenset(keys) not in self._backup_measured), None)
+        if todo is None or not target or getattr(self, "_backup_measuring", False):
             return
-        target_path = Path(target)
-        if not target_path.exists():
-            self._show_scanned_backups([])
-            self._flash_validation(
-                f"Backup target folder does not exist: {target_path}"
-            )
-            return
-        button = getattr(self, "_backup_scan_btn", None)
-        if getattr(self, "_backup_scan_running", False):
-            return
-        self._backup_scan_running = True
-        if button is not None:
-            button.configure(state="disabled")
+        args = ["backup", "create", "--target", target, "--include", ",".join(todo), "--json"]
+        self._backup_measuring = True
+        self._show_backup_sizes()
 
-        def finish():
-            self._backup_scan_running = False
-            if button is not None:
-                button.configure(state="normal")
-            return _typed_folder(self._backup_target_var) == target
+        def done(plan) -> None:
+            self._backup_measuring = False
+            self._backup_sizes.update({part["component"]: part["size_bytes"] for part in plan["parts"]})
+            self._backup_measured.add(frozenset(todo))
+            self._measure_backup()
+            self._show_backup_sizes()
 
-        def failed(exc):
-            if not finish():
-                return
-            self._show_scanned_backups([])
-            if isinstance(exc, json.JSONDecodeError):
-                message = (
-                    f"`spindoctor backup list --json` produced unparseable "
-                    f"output:\n\n{exc}\n\n{exc.doc!r}"
-                )
-            else:
-                message = (
-                    f"Failed to enumerate backups via "
-                    f"`spindoctor backup list`:\n\n{exc}"
-                )
-            self._report_action_error("backup scan", "Could not list backups", message)
+        def failed(_exc) -> None:
+            self._backup_measuring = False      # the next visit tries again
+            self._show_backup_sizes()
 
-        def done(entries):
-            if not finish():
-                return
-            backups = [e for e in entries if isinstance(e, dict) and "path" in e]
-            self._show_scanned_backups(backups)
-            if not backups:
-                self._flash_validation(
-                    f"No SpinDoctor backups in {target_path}."
-                )
-                return
-            bad = sum(e.get("status", "complete") not in ("complete", "unchecked") for e in backups)
-            self._set_status(
-                f"Found {len(backups)} backup(s) in {target_path.name}"
-                + (f", {bad} of them not complete." if bad else ".")
-            )
-
-        self._run_background(
-            lambda: self._cli_json(["backup", "list", "--target", str(target_path), "--json"]),
-            done, failed,
-        )
-
-    def _show_scanned_backups(self, backups: list) -> None:
-        """Fill the restore list, newest first, and pick from it unless the
-        backup that is picked is in it. One that isn't complete says so."""
-        shown: dict[str, str] = {}
-        complete: list[str] = []
-        unchecked: list[str] = []
-        for entry in reversed(backups):
-            status = entry.get("status", "complete")
-            label = entry["path"] if status == "complete" else f"{entry['path']}  ({status})"
-            shown[label] = entry["path"]
-            if status == "complete":
-                complete.append(label)
-            elif status == "unchecked":
-                unchecked.append(label)
-        picked = self._picked_backup()
-        self._backup_scanned = shown
-        self._backup_restore_combo["values"] = list(shown)
-        # Browse… gives a path with other slashes than the list has.
-        same = [label for label, path in shown.items() if picked and os.path.normcase(
-            os.path.normpath(path)) == os.path.normcase(os.path.normpath(picked))]
-        self._backup_restore_path_var.set((same or complete or unchecked or list(shown) or [""])[0])
-
-    def _picked_backup(self) -> str:
-        """The folder of the backup in the restore box, without its status."""
-        text = _typed_folder(self._backup_restore_path_var)
-        return getattr(self, "_backup_scanned", {}).get(text, text)
-
-    def _preset_config_snapshot(self) -> None:
-        """Check settings + databases only; uncheck everything else.
-
-        A config snapshot is a lightweight alternative to a full backup —
-        it saves SpinDoctor's path configuration (config.json) and the
-        HyperSpin game-list XMLs without touching ROMs, media, or
-        emulator binaries. Ideal before moving files to a new drive.
-        """
-        snapshot_components = {"settings", "databases"}
-        for key, var in self._backup_component_vars.items():
-            var.set(key in snapshot_components)
-        # Pre-fill a descriptive label so the resulting folder is
-        # self-documenting (e.g. spindoctor-backup-20260521_143012-config).
-        if not self._backup_label_var.get():
-            self._backup_label_var.set("config")
-        self._set_status(
-            "Config snapshot preset: settings + databases selected. "
-            "Set a target folder, then click Create backup."
-        )
-
-    def _preset_full_backup(self) -> None:
-        """Check all components for a complete library backup."""
-        for var in self._backup_component_vars.values():
-            var.set(True)
-        if self._backup_label_var.get() == "config":    # the other preset's, not one you typed
-            self._backup_label_var.set("")
-        self._set_status("All components selected for a full backup.")
+        self._run_background(lambda: self._cli_json(args, timeout=None), done, failed)
 
     @staticmethod
     def _selected_components(variables, total) -> Optional[str]:
@@ -8090,22 +7650,21 @@ class _SpinDoctorGUI:
         """Return a comma-separated `--include` value, or None for "all".
 
         ``None`` lets the underlying CLI pick its default ("all"), which
-        matches what most users want and avoids re-listing every component
-        in the argv.
+        avoids re-listing every component in the argv.
         """
-        return self._selected_components(self._backup_component_vars, len(_BACKUP_COMPONENTS))
+        what = self._backup_what_var.get()
+        if what == "some":
+            return self._selected_components(self._backup_component_vars, len(_BACKUP_COMPONENTS))
+        return ",".join(_SMALL_BACKUP) if what == "small" else None
 
     def _run_backup_create(self) -> None:
         target = _typed_folder(self._backup_target_var)
         if not target:
-            self._flash_validation(
-                "Pick the folder where backups should be written before "
-                "running Create."
-            )
+            self._flash_validation("Choose the backup folder first.")
             return
         include = self._selected_backup_components()
         if include == "":
-            self._flash_validation("Check at least one component to back up.")
+            self._flash_validation("Tick at least one part to back up.")
             return
         args = ["backup", "create", "--target", target]
         if include is not None:
@@ -8120,67 +7679,147 @@ class _SpinDoctorGUI:
             args.append("--verbose")
 
         def done(rc: int) -> None:
-            if applied and rc == 0:
-                self._scan_backup_folders()     # so the new backup can be picked below
+            if not applied:
+                return
+            if rc == 0:
+                self._backup_label_var.set("")      # it was this backup's
+            self._list_backups(pick_newest=rc == 0)     # one that is incomplete is listed too
 
         self._run_cli("spindoctor", args, on_complete=done)
 
-    def _run_backup_list(self) -> None:
-        target = _typed_folder(self._backup_target_var)
-        if not target:
-            self._flash_validation(
-                "Pick the folder where backups live before listing."
-            )
-            return
-        self._run_cli("spindoctor", ["backup", "list", "--target", target])
+    # -- your backups
 
-    def _run_backup_info(self) -> None:
-        backup_path = self._picked_backup()
-        if not backup_path:
-            self._flash_validation(
-                "Pick a backup folder first (one that was produced by "
-                "`backup create`)."
-            )
+    def _list_backups_soon(self) -> None:
+        """Look in the backup folder once the typing stops."""
+        if self._backup_list_after is not None:
+            self.root.after_cancel(self._backup_list_after)
+        self._backup_list_after = self.root.after(600, self._backup_folder_changed)
+
+    def _backup_folder_changed(self) -> None:
+        if self._backup_list_after is not None:
+            self.root.after_cancel(self._backup_list_after)
+            self._backup_list_after = None
+        self._list_backups()
+        self._measure_backup()
+
+    def _list_backups(self, *, pick_newest: bool = False) -> None:
+        """Fill the list from ``backup list --json``, off the Tk thread."""
+        target = _typed_folder(self._backup_target_var)
+        elsewhere = list(self._backup_elsewhere)
+        self._backup_listing = listing = getattr(self, "_backup_listing", 0) + 1
+
+        def read():
+            found = []
+            for folder in ([target] if target else []) + elsewhere:
+                found += self._cli_json(["backup", "list", "--target", folder, "--json"], timeout=120)
+            return found, free_bytes(Path(target)) if target else 0
+
+        def done(answer) -> None:
+            if self._backup_listing != listing:
+                return      # a later one is on its way
+            found, free = answer
+            self._backup_room_label.configure(text=f"{_format_bytes_util(free)} free" if free else "")
+            self._backup_table.set_empty(
+                f"No backups in {target} yet." if target else "Choose the backup folder above to see what is in it.")
+            self._show_backups(found, pick_newest=pick_newest)
+
+        def failed(exc) -> None:
+            if self._backup_listing == listing:
+                self._show_backups([])
+                self._backup_table.set_empty(f"The backups couldn't be listed: {_lookup_error(exc)}")
+
+        self._run_background(read, done, failed)
+
+    def _show_backups(self, found: "list[dict]", *, pick_newest: bool = False) -> None:
+        """Newest first. The picked one stays; else the newest whole one is picked."""
+        entries = {os.path.normcase(os.path.normpath(entry["path"])): entry for entry in found}
+        newest_first = sorted(entries.values(), key=_backup_time, reverse=True)
+        self._backup_entries = {entry["path"]: entry for entry in newest_first}
+        rows, colors = [], {}
+        for path, entry in self._backup_entries.items():
+            word, colors[path] = _BACKUP_STATUS.get(entry["status"], (entry["status"], ""))
+            rows.append((path, (
+                _when_text(_backup_time(entry)), entry["label"], _backup_contents(entry["components"]),
+                _format_bytes_util(entry["size_bytes"]) if entry["size_bytes"] else "", word)))
+        self._backup_table.fill(rows, tags=colors)
+        if pick_newest or self._picked_backup() is None:
+            best = [[path for path, entry in self._backup_entries.items() if entry["status"] == status]
+                    for status in ("complete", "unchecked")]
+            self._pick_backup((best[0] or best[1] or list(self._backup_entries) or [""])[0])
+        self._show_backup_note()
+
+    def _pick_backup(self, path: str) -> None:
+        if path:
+            tree = self._backup_table.tree
+            tree.selection_set(path)
+            tree.focus(path)
+            tree.see(path)
+
+    def _picked_backup(self) -> "Optional[dict]":
+        picked = self._backup_table.tree.selection()
+        return self._backup_entries.get(picked[0]) if picked else None
+
+    def _show_backup_note(self) -> None:
+        """Where the selected backup is, and what is wrong with it."""
+        entry = self._picked_backup()
+        lines = [] if entry is None else [
+            entry["path"], entry["status_note"], *entry["problems"][:3],
+            f"and {len(entry['problems']) - 3} more. The backup's manifest.json has them all."
+            if len(entry["problems"]) > 3 else ""]
+        self._backup_note_label.configure(
+            text="\n".join(filter(None, lines)),
+            style="Warn.TLabel" if entry and entry["status"] not in ("complete", "unchecked") else "Dim.TLabel")
+
+    def _open_backup_elsewhere(self) -> None:
+        """Add a backup, or the backups in a folder, that isn't in the backup folder to the list."""
+        picked = self.filedialog.askdirectory(
+            title="Choose a backup, or a folder with backups",
+            initialdir=self._resolve_initialdir(_typed_folder(self._backup_target_var)))
+        if not picked:
             return
-        self._run_cli("spindoctor", ["backup", "info", "--backup", backup_path])
+        folder = str(Path(picked))
+
+        def done(found) -> None:
+            if not found:
+                self._flash_validation(f"There is no SpinDoctor backup in {folder}.")
+                return
+            if folder not in self._backup_elsewhere:
+                self._backup_elsewhere.append(folder)
+            self._show_backups(list(self._backup_entries.values()) + found)
+            self._pick_backup(found[-1]["path"])
+
+        self._run_background(
+            lambda: self._cli_json(["backup", "list", "--target", folder, "--json"], timeout=120), done,
+            lambda exc: self._flash_validation(f"{folder} couldn't be read: {_lookup_error(exc)}"))
 
     def _run_backup_diff(self) -> None:
-        """Run `spindoctor diff <backup>` against the current selection.
+        entry = self._picked_backup()
+        if entry is None:
+            self._flash_validation("Select a backup in the list first.")
+            return
+        self._run_cli("spindoctor", ["diff", entry["path"]])
 
-        Surfaces the existing CLI-only `diff` subcommand alongside the
-        Show backup info / Restore controls — same picker, no extra
-        config required. Pure read-only command, so no confirmation
-        and no Apply check.
-        """
-        backup_path = self._picked_backup()
-        if not backup_path:
-            self._flash_validation(
-                "Pick a backup folder first — diff compares its "
-                "contents against the live cabinet tree."
-            )
-            return
-        self._run_cli("spindoctor", ["diff", backup_path])
+    # -- restore
 
-    def _run_backup_restore(self) -> None:
-        backup_path = self._picked_backup()
-        if not backup_path:
-            self._flash_validation(
-                "Pick the backup folder you want to restore from."
-            )
+    def _open_restore(self) -> None:
+        entry = self._picked_backup()
+        if entry is None:
+            self._flash_validation("Select a backup in the list first.")
             return
-        include = self._selected_backup_components()
-        if include == "":
-            self._flash_validation("Check at least one component to restore.")
+        if not entry["parts"]:
+            self.messagebox.showerror(
+                "This backup can't be restored",
+                "\n".join(entry["problems"]) or "There is nothing in it that SpinDoctor can restore.")
             return
-        args = ["backup", "restore", "--backup", backup_path]
-        if include is not None:
-            args += ["--include", include]
-        if self._backup_use_current_var.get():
-            args.append("--use-current-paths")
-        if self._backup_overwrite_var.get():
-            args.append("--overwrite")
+        opened = getattr(self, "_restore_window", None)
+        if opened is not None:
+            opened.close()
+        self._restore_window = _RestoreWindow(self, entry)
+
+    def _run_backup_restore(self, args: "list[str]", on_start: Callable[[], None] = lambda: None) -> None:
+        """`backup restore` with *args*; with Apply changes on, after a question that says what it replaces."""
         if self._global_verbose_var.get():
-            args.append("--verbose")
+            args = args + ["--verbose"]
         if not self._global_apply_var.get():
             self._run_cli("spindoctor", args)
             return
@@ -8206,16 +7845,10 @@ class _SpinDoctorGUI:
             if plan["shortage"]:
                 self.messagebox.showerror("Not enough room", plan["shortage"])
                 return
-            if plan["in_the_way"]:
-                self.messagebox.showerror(
-                    "Folders are in the way",
-                    "These already exist:\n" + "\n".join(plan["in_the_way"])
-                    + "\n\nTo replace the files in them, check \"Overwrite existing folders at the "
-                    "destination\" and restore again.",
-                )
-                return
             if self.messagebox.askyesno("Restore backup?", self._restore_question(plan)):
-                self._run_cli("spindoctor", args + ["--apply"])
+                on_start()
+                self._run_cli("spindoctor", args + ["--apply"],
+                              on_complete=lambda _rc: self._refresh_backup_page())
 
         # No time limit: every file is compared, which can take minutes.
         self._run_background(lambda: self._cli_json(args + ["--json"], timeout=None), done, failed)
@@ -8223,31 +7856,128 @@ class _SpinDoctorGUI:
     @staticmethod
     def _restore_question(plan: dict) -> str:
         """What ``backup restore --json`` says will happen, as a question."""
-        def files(count: int) -> str:
-            return f"{count:,} file{'' if count == 1 else 's'}"
+        def names(parts) -> str:
+            return ", ".join(_PART_NAMES.get(part, part) for part in parts)
 
         lines = [f"This restores these parts from\n{plan['backup']}\n"]
         if plan["status"] != "complete":
             lines.insert(0, f"This backup is {plan['status']}. {plan['status_note']}\n")
         for part in plan["parts"]:
-            app = part["component"] == "hyperspin-app"
-            what = f"• {'HyperSpin itself' if app else part['component']}, to {part['to']}: "
-            what += f"replaces {files(part['replaced'])} (not the same as the backup's: {part['changed']:,})"
+            what = f"• {names([part['component']])}, to {part['to']}: "
+            what += f"replaces {_files(part['replaced'])} (not the same as the backup's: {part['changed']:,})"
             if part["newer"]:
-                what += f", keeps {files(part['newer'])} newer than the backup's"
-            what += (", keeps the rest of that folder" if app else
-                     f", keeps {files(part['kept'])} the backup doesn't have")
+                what += f", keeps {_files(part['newer'])} newer than the backup's"
+            what += (", keeps the rest of that folder" if part["component"] == "hyperspin-app" else
+                     f", keeps {_files(part['kept'])} the backup doesn't have")
             lines.append(what)
         if plan["skipped"]:
             lines.append("\nNot restored, because this backup doesn't have them: "
-                         + ", ".join(part.split(":")[0] for part in plan["skipped"]))
+                         + names(part.split(":")[0] for part in plan["skipped"]))
         if plan["not_chosen"]:
-            lines.append("\nNot restored, because not every box at the top of this page is checked: "
-                         + ", ".join(plan["not_chosen"]))
+            lines.append("\nNot restored, because you left them out: " + names(plan["not_chosen"]))
         if plan["notes"]:
             lines.append("\n" + "\n".join(plan["notes"]))
-        lines.append("\nReplaced files can't be brought back. Continue?")
+        saved = names(plan["saved_first"])
+        lines.append((f"\nThe files of {saved} are saved first, as a new backup beside this one. Other replaced"
+                      if saved else "\nReplaced") + " files can't be brought back. Continue?")
         return "\n".join(lines)
+
+    # -- undo one change
+
+    def _list_saved_copies(self) -> None:
+        """Fill the list from ``backup sidecar list --json``, one at a time: it
+        looks through every folder SpinDoctor changes files in."""
+        if getattr(self, "_undo_listing", False):
+            self._undo_again = True
+            return
+        self._undo_listing, self._undo_again = True, False
+
+        def finish() -> None:
+            self._undo_listing = False
+            if self._undo_again:
+                self._list_saved_copies()
+
+        def done(found) -> None:
+            self._undo_table.set_empty(
+                "No copies yet. SpinDoctor makes one before it changes a file, while "
+                "'Back up files before changing them' is on in Setup.")
+            self._undo_older = len(found) - _MOST_COPIES
+            self._undo_copies = {copy["path"]: copy for copy in found[:_MOST_COPIES]}
+            self._undo_table.fill([(path, (_when_text(copy["when"]), copy["what"]))
+                                   for path, copy in self._undo_copies.items()])
+            self._show_undo_note()
+            finish()
+
+        def failed(exc) -> None:
+            self._undo_table.set_empty(f"The copies couldn't be listed: {_lookup_error(exc)}")
+            finish()
+
+        self._run_background(
+            lambda: self._cli_json(["backup", "sidecar", "list", "--json"], timeout=None), done, failed)
+
+    def _picked_copy(self) -> "Optional[dict]":
+        picked = self._undo_table.tree.selection()
+        return self._undo_copies.get(picked[0]) if picked else None
+
+    def _show_undo_note(self) -> None:
+        copy = self._picked_copy()
+        text = copy["path"] if copy else ""
+        if not copy and getattr(self, "_undo_older", 0) > 0:
+            text = (f"These are the newest {_MOST_COPIES}. {self._undo_older:,} older ones are listed by "
+                    "'backup sidecar list' in Console.")
+        self._undo_note_label.configure(text=text)
+
+    def _put_copy_back(self) -> None:
+        copy = self._picked_copy()
+        if copy is None:
+            self._flash_validation("Select a change in the list first.")
+            return
+        path, options = copy["path"], []
+        if copy["kind"] == "ledblinky":
+            args = ["backup", "restore", "--backup", path, "--include", "ledblinky", "--overwrite"]
+            lost = ("The LEDBlinky folder's files are replaced, including anything changed since. They are "
+                    "saved first, as a new backup next to this one.")
+        elif copy["kind"] == "reset":
+            args = ["scrub-restore", path]
+            lost = "Files that changed since are copied to a folder beside this one first, then replaced."
+        elif copy["file"]:
+            args = ["backup", "sidecar", "restore", copy["file"], "--from", path]
+            lost = (f"This replaces\n{copy['file']}\n\nAll changes since then go. The file as it is now is "
+                    "copied first, so this can be undone here too.")
+        else:
+            self.messagebox.showinfo(
+                "Which file is it?",
+                "SpinDoctor can't tell which file this is a copy of: more than one file has its name, or none "
+                f"has now. To use it, copy it by hand:\n{path}")
+            return
+        main_menu = self._is_main_menu(copy["file"])
+        if self._global_apply_var.get():
+            if main_menu and getattr(self, "_mm_dirty", False):
+                lost += "\n\nThe Systems page has changes that aren't saved yet. They go too."
+            if not self.messagebox.askyesno(
+                    "Put this copy back?",
+                    f"{copy['what']}, as it was: {_when_text(copy['when'])}."
+                    f"\n\n{lost}\n\nContinue?"):
+                return
+            options = ["--apply"]
+            if copy["kind"] == "ledblinky":
+                # The newest backup is then the copy of what this one replaces.
+                self._led_restore_given = None
+
+        def done(rc: int) -> None:
+            if not options:
+                return
+            self._list_saved_copies()
+            self._list_backups()
+            if main_menu and getattr(self, "_mm_tree", None) is not None:
+                self._mm_restore_done(rc)
+
+        self._run_cli("spindoctor", args + options, on_complete=done)
+
+    def _is_main_menu(self, file: str) -> bool:
+        menu = self._mm_xml_path() if file else None
+        return menu is not None and os.path.normcase(os.path.normpath(file)) == os.path.normcase(
+            os.path.normpath(str(menu)))
 
     # ── Migrate tab ───────────────────────────────────────────────────────────
 
@@ -8873,8 +8603,7 @@ class _SpinDoctorGUI:
             self._mm_data = []
             self._mm_repopulate_tree()
             self._append_output(
-                "Main Menu: HyperSpin directory not configured — "
-                "set it in the Setup tab first.\n"
+                "Main Menu: the HyperSpin folder isn't set. Set it on the Setup page first.\n"
             )
             self._flash_status("The main menu table is empty: set the HyperSpin folder in Setup first.",
                                revert_after_ms=None)
@@ -9023,8 +8752,7 @@ class _SpinDoctorGUI:
         xml_path = self._mm_xml_path()
         if xml_path is None or not xml_path.exists():
             self._flash_validation(
-                "Main Menu.xml not found. Refresh the tab after configuring "
-                "HyperSpin directory in Setup."
+                "Main Menu.xml not found. Check the HyperSpin folder on the Setup page, then refresh."
             )
             return
         if not self._mm_data:
@@ -9280,8 +9008,7 @@ class _SpinDoctorGUI:
         xml_path = self._mm_xml_path()
         if xml_path is None:
             self._flash_validation(
-                "HyperSpin directory is not configured — set it in the "
-                "Setup tab first."
+                "Set the HyperSpin folder on the Setup page first."
             )
             return
         self._restore_sidecar(
@@ -17966,8 +17693,8 @@ class _SpinDoctorGUI:
         """Name the intro settings still to be filled in on Setup, if any, or
         say that HyperSpin can't play the intro it has now (*problem*)."""
         missing = [label for label, value in (
-            ("'Intro video pool directory'", cfg.intro_randomizer_dir),
-            ("'Intro video target file'", cfg.intro_video_target),
+            ("'Intro videos folder'", cfg.intro_randomizer_dir),
+            ("'Video HyperSpin plays at startup'", cfg.intro_video_target),
         ) if not (value or "").strip()]
         note = self._introvideo_setup_note
         if missing:
@@ -19165,9 +18892,8 @@ class _SpinDoctorGUI:
         cfg = load_config()
         if not cfg.output_dir:
             self._append_output(
-                "\n[Save Log] output_dir is not set — configure a "
-                "Default output directory on the Setup tab to enable "
-                "automatic log saving.\n"
+                "\n[Save Log] No log was saved: set the folder for 'Saved logs and generated "
+                "files' on the Setup page first.\n"
             )
             return
         out_dir = Path(cfg.output_dir)
@@ -19737,6 +19463,189 @@ class _SpinDoctorGUI:
 
     def mainloop(self) -> None:
         self.root.mainloop()
+
+
+class _RestoreWindow:
+    """What is in one backup, what each part would replace, and where it goes.
+
+    It stays open after a preview, so that the same choice can be restored once
+    Apply changes is on.
+    """
+
+    def __init__(self, app: "_SpinDoctorGUI", entry: dict) -> None:
+        self.app, self.entry = app, entry
+        self._plans: dict = {}      # what `backup restore --json` said, by the options it was asked with
+        self._asking = False
+        self._has_settings = "settings" in entry["components"]
+        tk, ttk = app.tk, app.ttk
+        win = self.win = tk.Toplevel(app.root)
+        win.title("Restore a backup")
+        win.transient(app.root)
+        app._fit_geometry(win, 780, 600)
+        body = ttk.Frame(win, padding=12)
+        body.pack(fill="both", expand=True)
+
+        # First, so that a small screen cuts off the list and not the buttons.
+        row = ttk.Frame(body)
+        row.pack(side="bottom", fill="x", pady=(8, 0))
+        ttk.Button(row, text="Close", command=self.close).pack(side="right")
+        self.button = ttk.Button(row, text="Restore", style="Main.TButton", command=self._restore)
+        self.button.pack(side="right", padx=6)
+        self._apply_label = app._responsive_label(row, text="")
+        self._apply_label.configure(style="Dim.TLabel")
+        self._apply_label.pack(side="left", fill="x", expand=True)
+
+        note = f": {entry['label']}" if entry["label"] else ""
+        ttk.Label(body, text=f"{_when_text(_backup_time(entry))}{note}", font="TkHeadingFont").pack(anchor="w")
+        app._responsive_label(body, text=entry["path"]).pack(fill="x", pady=(0, 6))
+        for lead, lines in ((entry["status_note"], entry["problems"]), ("Never in it:", entry["left_out"])):
+            if lines or lead == entry["status_note"] != "":
+                more = [f"and {len(lines) - 3} more. The backup's manifest.json has them all."] * (len(lines) > 3)
+                label = app._responsive_label(body, text="\n".join([lead, *lines[:3], *more]).strip())
+                label.configure(style="Warn.TLabel")
+                label.pack(fill="x", pady=(0, 6))
+
+        self._where = tk.StringVar(master=app.root, value="now")
+        if entry["moved"]:
+            self._say_what_moved(body)
+        self.table = Table(
+            app, body, (("part", "Part", 190), ("size", "Size", 75), ("replaces", "Replaces", 190),
+                        ("to", "Goes to", 180, True)),
+            height=len(_BACKUP_COMPONENTS), checks=True, on_check=self._checked,
+        )
+        self.table.frame.pack(fill="x")
+        self.table.tree.bind("<<TreeviewSelect>>", lambda _e: self._show_detail())
+        self.table.fill([(part["component"], self._row(part, None)) for part in entry["parts"]],
+                        checked=entry["components"])
+        self._detail = app._responsive_label(body, text="")
+        self._detail.configure(style="Dim.TLabel")
+        self._detail.pack(fill="x", pady=(4, 0))
+        self._keep_newer = tk.BooleanVar(master=app.root, value=True)
+        self._keep_box = ttk.Checkbutton(
+            body, text="Keep SpinDoctor's own files that are newer than the backup's",
+            variable=self._keep_newer, command=self._look_up)
+        if self._has_settings:
+            self._keep_box.pack(anchor="w", pady=(6, 0))
+        self._notes = app._responsive_label(body, text="")
+        self._notes.pack(fill="x", pady=(6, 0))
+
+        self._apply_trace = app._global_apply_var.trace_add("write", lambda *_a: self._show_apply())
+        win.bind("<Destroy>", self._destroyed, add="+")
+        self._show_apply()
+        self._look_up()
+        self.table.tree.focus_set()
+
+    def _say_what_moved(self, body) -> None:
+        moved = self.entry["moved"]
+        lines = [f"{place['was']} is now {place['now']}" for place in moved[:4]]
+        if len(moved) > 4:
+            lines.append(f"and {len(moved) - 4} more")
+        label = self.app._responsive_label(body, text="Folders moved since this backup:\n" + "\n".join(lines))
+        label.configure(style="Warn.TLabel")
+        label.pack(fill="x")
+        for value, text in (("now", "Restore to the folders SpinDoctor uses now"),
+                            ("then", "Restore to the folders the backup was made from")):
+            self.app.ttk.Radiobutton(
+                body, text=text, variable=self._where, value=value, command=self._look_up,
+            ).pack(anchor="w", pady=1)
+        self.app.ttk.Frame(body, height=6).pack()
+
+    def _destroyed(self, event) -> None:
+        if event.widget is self.win:
+            self.app._global_apply_var.trace_remove("write", self._apply_trace)
+
+    def close(self) -> None:
+        if self.win.winfo_exists():
+            self.win.destroy()
+
+    def _show_apply(self) -> None:
+        on = self.app._global_apply_var.get()
+        self._apply_label.configure(
+            text="" if on else "Apply changes is off, so Restore only shows what would happen.")
+
+    def _options(self) -> "list[str]":
+        # Always over what is there: the list says what that replaces.
+        options = ["--overwrite"]
+        if self._has_settings and self._keep_newer.get():
+            options.append("--keep-newer")
+        if self.entry["moved"] and self._where.get() == "now":
+            options.append("--use-current-paths")
+        return options
+
+    def _look_up(self) -> None:
+        """Compare the backup with what is there now, for the options as they are."""
+        options = tuple(self._options())
+        plan = self._plans.get(options)
+        self._show(plan)
+        if plan is not None or self._asking:
+            return      # one at a time: a large library takes minutes
+        self._asking = True
+        args = ["backup", "restore", "--backup", self.entry["path"], *options, "--json"]
+
+        def answered(found) -> None:
+            self._asking = False
+            self._plans[options] = found
+            if self.win.winfo_exists():
+                self._look_up()
+
+        self.app._run_background(
+            lambda: self.app._cli_json(args, timeout=None), answered,
+            lambda exc: answered({"parts": [], "error": _lookup_error(exc)}))
+
+    @staticmethod
+    def _row(part: dict, planned: "Optional[dict]", unknown: str = "counting…") -> tuple:
+        name, size = _PART_NAMES.get(part["component"], part["component"]), _format_bytes_util(part["size_bytes"])
+        if planned is None:
+            return name, size, unknown, ""
+        replaces = f"{_files(planned['replaced'])}, {planned['changed']:,} changed" if planned["replaced"] else "nothing"
+        return name, size, replaces, planned["to"]
+
+    def _show(self, plan: "Optional[dict]") -> None:
+        self._plan = plan
+        planned = {part["component"]: part for part in (plan or {"parts": []})["parts"]}
+        checked = self.table.checked()
+        self.table.fill([(part["component"], self._row(
+            part, planned.get(part["component"]), "counting…" if plan is None else "not known"))
+            for part in self.entry["parts"]], checked=checked)
+        self._show_detail()
+        if plan is None:
+            self._notes.configure(text="Comparing the backup with what is there now. A large library takes a while.",
+                                  style="Dim.TLabel")
+            return
+        if plan.get("error"):
+            self._notes.configure(text=f"What this replaces couldn't be looked up: {plan['error']}",
+                                  style="Warn.TLabel")
+            return
+        newer = plan["newer_settings"]
+        if newer:
+            some = _listed(newer[:3]) if len(newer) < 4 else ", ".join(newer[:3]) + f", and {len(newer) - 3} more"
+            self._keep_box.configure(text=f"Keep SpinDoctor's own files that are newer than the backup's: {some}")
+        self._notes.configure(
+            text="\n".join(plan["overlaps"] + [plan["shortage"]] * bool(plan["shortage"]) + plan["notes"]),
+            style="Warn.TLabel")
+
+    def _show_detail(self) -> None:
+        """The whole folders of the selected part, and what stays."""
+        picked = self.table.tree.selection()
+        planned = next((part for part in (self._plan or {"parts": []})["parts"] if part["component"] in picked), None)
+        text = "Select a part to see its folders."
+        if planned is not None:
+            text = f"From {planned['from']}\nTo {planned['to']}\n"
+            stays = [f"{_files(planned['newer'])} newer than the backup's"] if planned["newer"] else []
+            stays.append("the rest of that folder" if planned["component"] == "hyperspin-app" else
+                         f"{_files(planned['kept'])} the backup doesn't have")
+            text += f"Keeps {_listed(stays)}."
+        self._detail.configure(text=text)
+
+    def _checked(self) -> None:
+        self.button.state(["!disabled" if self.table.checked() else "disabled"])
+
+    def _restore(self) -> None:
+        chosen = self.table.checked()
+        args = ["backup", "restore", "--backup", self.entry["path"]]
+        if len(chosen) < len(self.entry["parts"]):
+            args += ["--include", ",".join(chosen)]
+        self.app._run_backup_restore(args + self._options(), on_start=self.close)
 
 
 class _DoneMarker:

@@ -44,13 +44,11 @@ Closing the window asks first when Setup fields or an order aren't saved, or whe
 something is still running. Closing stops a running command.
 One GUI instance per user is allowed by default.
 
-## First-run wizard
+## First start
 
-**Setup → Run first-run wizard**, also available in **Help → First-run setup**,
-saves core paths and runs a health check. It does not install cabinet software.
-A blank or missing folder is refused, so it can't replace one that is set; **Skip**
-leaves your settings as they are, and asks first if you typed a folder. Add the
-Emulators and RocketLauncher folders on the Setup page afterwards.
+Until one of the four main folders is saved, SpinDoctor opens on **Setup** and says
+what to do: choose the four folders, then click **Save**. There is no separate
+setup window.
 
 ## Pages
 
@@ -62,10 +60,23 @@ them, as on a new installation; it adds an explanation to most boxes.
 
 ### Setup
 
-Save paths and scraper credentials, test credentials, browse/open folders, or
-start the wizard. Folder drag-and-drop requires the optional GUI dependency.
-Saving writes only the fields you changed, so paths a migration updated stay. It
-then checks every folder and file, and names the ones that look wrong.
+Set the HyperSpin, RocketLauncher, ROMs, and Emulators folders. Beside each one the
+page says whether it was found, also while you type. Right-click a box to open its
+folder. Dragging a folder onto a box requires the optional GUI dependency.
+Three parts are folded away. The first two open by themselves when something in
+them needs a look:
+
+- **More folders:** LEDBlinky, MAME, backups, the intro videos, saved logs, audit
+  reports, and temporary files.
+- **Download accounts:** ScreenScraper and TheGamesDB. **Test accounts** tries what
+  you typed, before you save it. **Show passwords** shows all three.
+- **All other settings:** every other setting `config set` can change, with its value
+  and what it does. Select one, change it, and click **Save this setting**. This
+  saves at once, also with Apply changes off.
+
+**Save** writes only the fields you changed, so paths a migration updated stay. It
+then checks every folder and file, and names the ones that look wrong. **Run health
+check** only checks.
 Output, History, and saved logs show `***` in place of a password or key, also
 when its option or setting is mistyped.
 
@@ -231,14 +242,25 @@ takes over the screen. Works without internet.
 
 ### Backup & Restore
 
-Select components and destination, create/list/inspect snapshots, or preview a
-restore. With every box checked, the backup also has HyperSpin itself
-(`HyperSpin.exe`, `Settings`). **Scan** marks backups that are incomplete,
-unfinished, damaged, or unchecked (made by an older version). Before a restore, a
-question names each part, how many files it replaces, how many it keeps because
-the backup doesn't have them, and the parts that won't be restored.
-Changed drive letters require the current-paths option and careful review: the end
-names the HyperSpin and RocketLauncher files that still hold the old paths.
+**Make a backup** copies **Settings and game lists**, which is small, **Everything**,
+or the parts you choose, with the size of each. Counting a large library takes a
+while. With Apply changes off, **Back up now** only shows what it would copy.
+
+**Your backups** lists what is in the backup folder, and marks a backup that is
+incomplete, not finished, damaged, or not checked (made by an older version).
+**Open a backup elsewhere…** adds one from another folder. **See what changed**
+compares a backup with what is there now. **Restore…** shows the parts in the
+backup, what each one replaces, and where it goes. When folders have moved since
+the backup, it says so and uses the new ones, unless you choose the old. Favorites
+and other SpinDoctor files that are newer than the backup's stay, unless you untick
+that. With Apply changes on, a question names each part once more, how many files it
+replaces, how many it keeps because the backup doesn't have them, and the parts that
+won't be restored. After a restore to other folders, the end names the HyperSpin and
+RocketLauncher files that still hold the old paths.
+
+**Undo one change** lists the copies SpinDoctor makes before it changes a file, what
+a reset of favorites or play statistics deleted, and backups of LEDBlinky alone.
+**Put this copy back** first saves what is there now.
 [Guide](workflows.md#backup--restore).
 
 ![Backup and Restore](screenshots/13-backup-restore.png)

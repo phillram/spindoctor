@@ -279,7 +279,7 @@ Provider requests/errors are in `.spindoctor/scraper.log` (rotating).
 Logs redact passwords, keys, and the ScreenScraper user name in request addresses,
 not all identifying data.
 
-- **403/login failure:** test credentials in Setup or `config verify-credentials`.
+- **403/login failure:** use **Setup → Download accounts → Test accounts**, or `config verify-credentials`.
   ScreenScraper account and developer credentials are different; change the
   latter only if you have an issued pair. ScreenScraper refuses the bundled
   `devid=SpinDoctor` on every request ("Erreur de login : Vérifier vos

@@ -1,6 +1,6 @@
 """`spindoctor config verify-credentials` — credential test CLI surface.
 
-The GUI Setup tab's Test credentials button shells out to this command
+The GUI Setup page's Test accounts button shells out to this command
 (rather than calling ``spindoctor.scraper.verify_*`` directly from
 ``gui.py``), so this is the test that pins the contract.
 

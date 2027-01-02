@@ -226,6 +226,8 @@ class _Normalizer:
             for variant in {raw, raw.replace("\\", "/"), raw.replace("\\", "\\\\")}:
                 text = text.replace(variant, token)
         text = re.sub(r"tmp[a-z0-9_]{6,}", "<TMP>", text)
+        # A copy made by an earlier press, which "Put this copy back" names.
+        text = re.sub(r"\.\d{8}_\d{6}(?:_\d+)?\.bak\b", ".<WHEN>.bak", text)
         # Python's own files (tracebacks) and any user profile: never a user name in a baseline.
         for prefix in {sys.base_prefix, sys.prefix, sys.exec_prefix}:
             for variant in {prefix, prefix.replace("\\", "/"), prefix.replace("\\", "\\\\")}:

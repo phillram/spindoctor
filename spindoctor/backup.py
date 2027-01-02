@@ -284,6 +284,7 @@ class BackupPlan:
     problems: list[str] = field(default_factory=list)
     # What the library uses that the chosen components don't hold.
     left_out: list[str] = field(default_factory=list)
+    label: str = ""
 
     @property
     def empty(self) -> bool:
@@ -300,6 +301,7 @@ class RestoreItem:
     src: str          # path inside the backup
     dest: str         # path on disk to restore to
     size_bytes: int = 0
+    original: str = ""  # where it was when the backup was made
 
 
 @dataclass
@@ -505,7 +507,7 @@ def plan_backup(
     """
     if backup_root is None:
         backup_root = _new_backup_root(target, label)
-    plan = BackupPlan(backup_root=str(backup_root))
+    plan = BackupPlan(backup_root=str(backup_root), label=(label or "").strip())
 
     if not components:
         plan.notes.append("No components selected.")
@@ -529,7 +531,7 @@ def plan_backup(
         src = Path(src_str)
         for old in _leftovers(src, BEFORE_RESTORE):
             miss(f"{old}: a restore that was cut off left it, and it can hold files of yours that are "
-                 "nowhere else. Restore that part again with Overwrite (--overwrite) to put them back, or "
+                 "nowhere else. Restore that part again (in a command, with --overwrite) to put them back, or "
                  "move them yourself, then back up again.")
         if not src.exists():
             miss(f"{comp}: source does not exist ({src})")
@@ -680,6 +682,7 @@ def _write_manifest(
         "version": MANIFEST_VERSION,
         "timestamp": datetime.now().isoformat(timespec="seconds"),
         "status": status,
+        "label": plan.label,
         "backup_root": str(backup_root),
         "items": [record(i) for i in completed if i.component != HYPERSPIN_APP],
         "problems": plan.problems,
@@ -733,12 +736,18 @@ def read_manifest(backup_root: Path) -> dict:
     return data
 
 
-def describe_backup(backup_root: Path) -> dict:
-    """What a list shows of one backup. One that can't be read is described too."""
+def describe_backup(backup_root: Path, config: Optional[Config] = None) -> dict:
+    """What a list shows of one backup. One that can't be read is described too.
+
+    With a *config*, ``moved`` has the folders that it names and that are
+    another one now."""
     names = backup_root.parts
     first = next((i for i, n in enumerate(names) if n.startswith(BACKUP_DIR_PREFIX)), len(names) - 1)
-    found = {"name": str(Path(*names[first:])), "path": str(backup_root), "status": DAMAGED,
-             "timestamp": "", "components": [], "size_bytes": 0, "problems": []}
+    name = str(Path(*names[first:]))
+    label = re.fullmatch(rf"{re.escape(BACKUP_DIR_PREFIX)}\d{{8}}_\d{{6}}(?:_\d+)?(?:-(.*))?", name, re.S)
+    found = {"name": name, "path": str(backup_root), "status": DAMAGED, "status_note": "",
+             "label": (label.group(1) or "") if label else "", "timestamp": "", "components": [], "parts": [],
+             "moved": [], "size_bytes": 0, "problems": [], "left_out": []}
     try:
         data = read_manifest(backup_root)
     except FileNotFoundError:
@@ -746,9 +755,19 @@ def describe_backup(backup_root: Path) -> dict:
                 "problems": ["It was cut off before it was finished, so it can't be restored."]}
     except (OSError, ValueError) as exc:
         return {**found, "problems": [str(exc)]}
-    return {**found, "status": data["status"], "timestamp": str(data.get("timestamp") or ""),
+    if isinstance(data.get("label"), str) and data["label"]:
+        found["label"] = data["label"]      # as it was typed: the folder's name can't have every character
+    if config is not None:
+        places = {i["component"]: COMPONENTS[i["component"]].source_resolver(config)
+                  for i in data["items"] if i["component"] in COMPONENTS and i["component"] != "settings"}
+        found["moved"] = [{"was": was, "now": now} for was, now in _moved_since(data, config, places)]
+    return {**found, "status": data["status"], "status_note": STATUS_NOTES[data["status"]],
+            "timestamp": str(data.get("timestamp") or ""),
             "components": [i["component"] for i in data["items"]],
-            "size_bytes": sum(i["size_bytes"] for i in data["items"]), "problems": data["problems"]}
+            "parts": [{"component": i["component"], "from": str(i.get("src") or ""), "size_bytes": i["size_bytes"]}
+                      for i in data["items"]],
+            "size_bytes": sum(i["size_bytes"] for i in data["items"]), "problems": data["problems"],
+            "left_out": data["left_out"]}
 
 
 def list_backups(target: Path) -> list[Path]:
@@ -845,6 +864,7 @@ def plan_restore(
                 src=str(backup_path),
                 dest=str(target_path),
                 size_bytes=_dir_size(backup_path),
+                original=item.src,
             )
         )
     # Last: which folders SpinDoctor can use depends on what is restored before.
@@ -1008,11 +1028,15 @@ def moved_folders(plan: RestorePlan, config: Config) -> list[str]:
 def folders_since_backup(plan: RestorePlan, config: Config) -> list[tuple[str, str]]:
     """(folder when the backup was made, folder now) for each one that changed since,
     those inside another first."""
-    manifest = read_manifest(Path(plan.backup_root))
+    return _moved_since(read_manifest(Path(plan.backup_root)), config,
+                        {item.component: item.dest for item in plan.items if item.component != "settings"})
+
+
+def _moved_since(manifest: dict, config: Config, dests: "dict[str, str]") -> list[tuple[str, str]]:
+    """:func:`folders_since_backup`, with the folder of each component now in *dests*."""
     then = manifest.get("config_snapshot")
     places = [(str((then if isinstance(then, dict) else {}).get(key) or ""), getattr(config, key) or "")
               for key in ("roms_dir", "hyperspin_dir", "emulators_dir", "rocketlauncher_dir", "ledblinky_dir")]
-    dests = {item.component: item.dest for item in plan.items if item.component != "settings"}
     places += [(str(raw.get("src") or ""), dests[raw["component"]])
                for raw in manifest["items"] if raw["component"] in dests]
     return sorted({(old, new) for old, new in places if old and new and _key(old) != _key(new)},
@@ -1057,7 +1081,7 @@ def cut_off_restores(folders: Iterable[str]) -> list[str]:
             found.append(
                 f"A restore of {dest} was cut off. Your files from before it are in {old}"
                 + (", and some are only there" if dest.exists() else "")
-                + ". Restore that part with Overwrite (--overwrite) to put them back. It names any it can't."
+                + ". Restore that part (in a command, with --overwrite) to put them back. It names any it can't."
             )
         for scratch in _leftovers(dest, RESTORING):
             found.append(
@@ -1321,7 +1345,8 @@ def _restore_settings(plan: RestorePlan, item: RestoreItem, *, overwrite: bool) 
         plan.notes.append(
             f"{len(newer)} of SpinDoctor's own files are newer than the backup's and were left alone: "
             f"{', '.join(newer[:10])}{' and more' if len(newer) > 10 else ''}. "
-            "Restore again with Overwrite (--overwrite) to replace them."
+            "To replace them too, restore them again and don't keep newer files "
+            "(--overwrite without --keep-newer)."
         )
 
 
@@ -1464,6 +1489,7 @@ def apply_restore(
     plan: RestorePlan,
     *,
     overwrite: bool = False,
+    keep_newer: bool = False,
     progress_cb=None,
 ) -> int:
     """Execute *plan*. Returns the number of components restored.
@@ -1474,8 +1500,9 @@ def apply_restore(
     and wasn't restored is in ``plan.restored`` and ``plan.failed``, and the
     first failure is raised at the end. A backup that can't fit is refused
     before anything is touched. Settings are always merged, preserving the
-    running application's directory and live locks; without *overwrite*, files
-    that are newer than the backup's stay (see ``plan.notes``). LEDBlinky's
+    running application's directory and live locks; without *overwrite*, or with
+    *keep_newer*, files that are newer than the backup's stay (see
+    ``plan.notes``). LEDBlinky's
     current files are saved as a backup first (:func:`saved_before_restore`),
     named in ``plan.notes``.
     """
@@ -1518,7 +1545,7 @@ def apply_restore(
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 copy_replace(src, dest)
             elif item.component == "settings":
-                _restore_settings(plan, item, overwrite=overwrite)
+                _restore_settings(plan, item, overwrite=overwrite and not keep_newer)
             elif item.component == HYPERSPIN_APP or not dest.name:
                 _replace_files(item, dest)
             else:
