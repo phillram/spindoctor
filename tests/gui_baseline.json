@@ -32,7 +32,8 @@
       "run": "spindoctor backup create --target \"<CAB>/Backups\" --apply"
      }
     ],
-    "outcome": "command"
+    "outcome": "command",
+    "validation": "No SpinDoctor backups in <CAB>/Backups."
    },
    "dry": {
     "commands": [
@@ -2755,7 +2756,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor match clear --yes --system \"Nintendo Entertainment System\""
+      "run": "spindoctor match list --system \"Nintendo Entertainment System\""
      }
     ],
     "outcome": "command"
@@ -3900,10 +3901,12 @@
     ]
    }
   },
-  "Setup / Save configuration *": {
+  "Setup / Save configuration": {
    "apply": {
     "outcome": "ui"
-   },
+   }
+  },
+  "Setup / Save configuration *": {
    "dry": {
     "outcome": "ui"
    }

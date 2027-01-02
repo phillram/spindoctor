@@ -41,7 +41,7 @@ from typing import Callable, Deque, Iterable, Optional, Sequence
 
 from . import __app_name__, __version__
 from .config import (
-    CONFIG_DIR, CONFIG_FILE, Config, get_systems, load_config, save_config,
+    CONFIG_DIR, CONFIG_FILE, FILE_SETTINGS, REQUIRED_FOLDERS, Config, get_systems, load_config, save_config,
 )
 from .database import load_database
 from .rocketlauncher import list_exe_candidates
@@ -937,6 +937,11 @@ def _is_read_only_invocation(args: tuple) -> bool:
 # What closes each quote mark.  A web page or Word pastes the curly ones.
 _DOUBLE_QUOTES = {'"': '"', "\u201c": "\u201c\u201d", "\u201d": "\u201c\u201d", "\u201e": "\u201c\u201d"}
 _SINGLE_QUOTES = {"'": "'", "\u2018": "\u2018\u2019", "\u2019": "\u2018\u2019", "\u201a": "\u2018\u2019"}
+
+
+def _typed_folder(var) -> str:
+    """The folder in a box, without the quotes Windows' "Copy as path" puts around it."""
+    return var.get().strip().strip('"').strip()
 
 
 def _split_command(raw: str) -> list[str]:
@@ -2143,8 +2148,8 @@ class _SpinDoctorGUI:
 
     # ── Output pane toggle ────────────────────────────────────────────────────
 
-    def _register_path_drop_target(self, widget, var) -> None:
-        """Wire a Setup-tab path Entry as a drag-drop target for folders.
+    def _register_path_drop_target(self, widget, var, key: str, label: str) -> None:
+        """Wire a Setup-tab path Entry as a drag-drop target for its folder or file.
 
         No-op when ``tkinterdnd2`` isn't installed — the GUI still
         works, the user just has to type / paste / Browse like before.
@@ -2176,14 +2181,24 @@ class _SpinDoctorGUI:
             # Strip the file:// URI scheme some platforms wrap around it.
             if path.startswith("file://"):
                 from urllib.parse import unquote
-                path = unquote(path[len("file://"):])
-            _var.set(path)
+                path = re.sub(r"^/(?=[A-Za-z]:)", "", unquote(path[len("file://"):]))
+            self._take_dropped_path(path, _var, key, label)
             return event.action
 
         try:
             widget.dnd_bind("<<Drop>>", _on_drop)
         except Exception:  # noqa: BLE001
             pass
+
+    def _take_dropped_path(self, path: str, var, key: str, label: str) -> None:
+        dropped = Path(path)
+        if key in FILE_SETTINGS and dropped.is_dir():
+            self._flash_validation(f"{label} needs a file. {dropped} is a folder.")
+            return
+        if key not in FILE_SETTINGS and dropped.is_file():
+            self._flash_validation(f"{label} needs a folder. {dropped} is a file.")
+            return
+        var.set(str(dropped))
 
     def _toggle_system_filter(self) -> None:
         """Show / hide the system quick-filter bar.
@@ -2317,11 +2332,12 @@ class _SpinDoctorGUI:
         except self.tk.TclError:
             pass
 
-    def _initial_scan(self) -> None:
+    def _initial_scan(self, when_fine: str = "") -> None:
         """Deferred startup work: populate system pickers, run health
         checks. Runs from ``after_idle`` so the first frame paints
         immediately, and reads the disk off the Tk thread: a slow
-        NAS-mounted library must not freeze the window.
+        NAS-mounted library must not freeze the window. The wizard runs it
+        again; *when_fine* is its message for when nothing is wrong.
         """
         scans = getattr(self, "_system_scans", 0)
 
@@ -2335,6 +2351,8 @@ class _SpinDoctorGUI:
             except Exception as exc:  # noqa: BLE001 — never let scan errors kill the GUI
                 self._append_output(f"[startup scan] error: {exc}\n")
             self._startup_health_checks(problems if newest else None)
+            if when_fine and not problems[0]:
+                self._set_status(when_fine)
 
         def failed(exc) -> None:
             self._append_output(f"[startup scan] error: {exc}\n")
@@ -2349,8 +2367,8 @@ class _SpinDoctorGUI:
 
         - Config paths missing / unset. Previously silent — the user
           only saw the error when they clicked Run on a tab that needed
-          the missing path. Now we run cfg.is_valid() at startup and
-          report any errors in the status bar.
+          the missing path. Now we look at the required folders at startup
+          and report any errors in the status bar.
         - An unavailable source CLI installation. Previously raised CliNotFoundError
           on the user's first Run click. Now we probe at startup and
           surface a persistent status message.
@@ -2379,12 +2397,18 @@ class _SpinDoctorGUI:
         # the new user lands on the form that needs filling in. (Only
         # on a true fresh install: once any config has been saved we
         # keep whatever tab was last active per `gui_last_active_page`.)
+        # Closing the window saves its size, so the file alone doesn't tell.
         try:
-            if unreadable or not CONFIG_FILE.exists():
+            if unreadable or not CONFIG_FILE.exists() or not self._any_folder_set():
                 setup_idx = self._tab_base_names.index("Setup")
                 self._select_tab(setup_idx)
         except Exception:  # noqa: BLE001 — best-effort focus only
             pass
+
+    @staticmethod
+    def _any_folder_set() -> bool:
+        cfg = load_config()
+        return any(getattr(cfg, key) for key in REQUIRED_FOLDERS)
 
     @staticmethod
     def _startup_problems() -> "tuple[list[str], str]":
@@ -2395,13 +2419,13 @@ class _SpinDoctorGUI:
         unreadable = ""
         try:
             cfg = load_config()
-            ok, errors = cfg.is_valid()
             unreadable = cfg.load_error
+            bad = [key for key in REQUIRED_FOLDERS if cfg.path_problem(key)]
             if unreadable:
                 problems.append("Your settings couldn't be read, so these are the defaults.")
-            elif not ok:
+            elif bad:
                 problems.append(
-                    f"Setup incomplete — {len(errors)} path(s) need "
+                    f"Setup incomplete — {len(bad)} path(s) need "
                     "attention. Check the Setup tab."
                 )
         except Exception as exc:  # noqa: BLE001 — surface in UI
@@ -2449,6 +2473,7 @@ class _SpinDoctorGUI:
             "frames": [],
             "path_vars": {},
             "saved": {},        # each path as config.json has it
+            "doctor_run": None,     # the newest health check; an older one is ignored
         }
 
         def show_step(idx: int) -> None:
@@ -2479,7 +2504,7 @@ class _SpinDoctorGUI:
             wraplength=self._px(560), justify="left",
         ).pack(anchor="w", pady=(0, 8))
 
-        # ── step 1: pick the two required paths ──────────────────────────────
+        # ── step 1: pick the two main folders ────────────────────────────────
         paths = self.ttk.Frame(step_holder)
         state["frames"].append(paths)
         self.ttk.Label(
@@ -2488,9 +2513,9 @@ class _SpinDoctorGUI:
         ).pack(anchor="w", pady=(0, 6))
         self.ttk.Label(
             paths,
-            text=("These two paths are required. Optional paths "
-                  "(emulators, RocketLauncher, LEDBlinky) can be filled "
-                  "in later from the Setup tab."),
+            text=("Start with these two. SpinDoctor also needs your "
+                  "Emulators and RocketLauncher folders: fill those in "
+                  "on the Setup page afterwards. The rest is optional."),
             wraplength=self._px(560), justify="left", foreground=_FG_DIM,
         ).pack(anchor="w", pady=(0, 8))
 
@@ -2504,13 +2529,15 @@ class _SpinDoctorGUI:
             row = self.ttk.Frame(paths)
             row.pack(fill="x", pady=(4, 0))
             self.ttk.Label(row, text=label, width=18).pack(side="left")
-            self.ttk.Entry(row, textvariable=var, width=40).pack(
-                side="left", padx=6, fill="x", expand=True,
-            )
+            # Before the box, which takes what is left: with large text it
+            # would push the button out of the window.
             self.ttk.Button(
                 row, text="Browse",
                 command=lambda v=var, k=key: self._browse_dir(v, k),
-            ).pack(side="left")
+            ).pack(side="right")
+            self.ttk.Entry(row, textvariable=var, width=40).pack(
+                side="left", padx=6, fill="x", expand=True,
+            )
             self.ttk.Label(
                 paths, text=hint, foreground=_FG_DIM,
             ).pack(anchor="w", padx=(self._px(150), 0), pady=(0, 4))
@@ -2533,13 +2560,12 @@ class _SpinDoctorGUI:
             doctor, height=14, wrap="word", font="TkFixedFont",
         )
         doctor_txt.pack(fill="both", expand=True, pady=(0, 4))
-        doctor_txt.insert("end", "Checking. A large library can take several minutes.\n")
         doctor_txt.configure(state="disabled")
 
         # ── nav-button factory (rebuilt on each step transition) ─────────────
-        def _save_paths(skip: bool = False) -> bool:
+        def _save_paths() -> bool:
             changed = self._save_wizard_paths(
-                state["saved"], {} if skip else {k: v.get() for k, v in state["path_vars"].items()},
+                state["saved"], {k: v.get() for k, v in state["path_vars"].items()},
             )
             if changed is None:
                 return False
@@ -2548,35 +2574,37 @@ class _SpinDoctorGUI:
                 state["path_vars"][key].set(value)
             return True
 
-        def _save_and_close(skip: bool = False) -> None:
-            if not _save_paths(skip):
-                return
+        def _leave() -> None:
+            typed = {k: v.get().strip() for k, v in state["path_vars"].items()}
+            if typed == state["saved"] or self.messagebox.askyesno(
+                "Leave without saving?", "The folders you typed are not saved. Leave anyway?",
+                parent=win, default="no",
+            ):
+                _close(saved=False)
+
+        def _save_and_close() -> None:
+            if _save_paths():
+                _close(saved=True)
+
+        def _close(saved: bool) -> None:
             try:
                 win.destroy()
             except Exception:  # noqa: BLE001
                 pass
             # Refresh tabs that depend on config (system pickers, etc.)
-            self._refresh_systems()
+            self._initial_scan("Setup saved. Try Diagnostics → Run health check next." if saved else "")
             self._reload_changed_views()
-            self._startup_health_checks()
-            if not skip:
-                self._set_status(
-                    "Setup saved. Try Diagnostics → Run health check next."
-                )
 
-        def _run_doctor_async() -> None:
+        def _run_doctor_async(run: object) -> None:
             from . import health
             try:
                 cfg2 = load_config()
                 report = health.run_health_checks(
                     cfg2, fix=False,
-                    on_slow=lambda name: self._call_on_tk(_doctor_slow, name),
+                    on_slow=lambda name: self._call_on_tk(_doctor_slow, run, name),
                 )
             except Exception as exc:  # noqa: BLE001
-                self.root.after(
-                    0, _doctor_done,
-                    f"Could not run doctor: {exc}\n", health.Status.FAIL,
-                )
+                self._call_on_tk(_doctor_done, run, f"Could not run doctor: {exc}\n")
                 return
             # Render a tiny summary the user can act on.
             lines: list[str] = []
@@ -2596,9 +2624,11 @@ class _SpinDoctorGUI:
                         f"{child.name}: {child.detail}"
                     )
             text = "\n".join(lines) + "\n"
-            self._call_on_tk(_doctor_done, text, report.overall())
+            self._call_on_tk(_doctor_done, run, text)
 
-        def _doctor_slow(name: str) -> None:
+        def _doctor_slow(run: object, name: str) -> None:
+            if state["doctor_run"] is not run:
+                return
             try:
                 doctor_txt.configure(state="normal")
                 doctor_txt.insert("end", f"  still checking: {name}\n")
@@ -2607,10 +2637,11 @@ class _SpinDoctorGUI:
             except Exception:  # noqa: BLE001 — the wizard was closed meanwhile
                 pass
 
-        def _doctor_done(text: str, _overall) -> None:
-            # The wizard may have been closed while the check ran.
+        def _doctor_done(run: object, text: str) -> None:
+            # The wizard may have been closed while the check ran, or gone
+            # back and started another one.
             try:
-                if not doctor_txt.winfo_exists():
+                if state["doctor_run"] is not run or not doctor_txt.winfo_exists():
                     return
             except Exception:  # noqa: BLE001
                 return
@@ -2622,7 +2653,7 @@ class _SpinDoctorGUI:
         def _nav_buttons(idx: int) -> None:
             if idx == 0:
                 self.ttk.Button(
-                    nav, text="Skip", command=lambda: _save_and_close(skip=True),
+                    nav, text="Skip", command=_leave,
                 ).pack(side="left")
                 self.ttk.Button(
                     nav, text="Next →", command=lambda: show_step(1),
@@ -2632,7 +2663,7 @@ class _SpinDoctorGUI:
                     nav, text="← Back", command=lambda: show_step(0),
                 ).pack(side="left")
                 self.ttk.Button(
-                    nav, text="Skip", command=lambda: _save_and_close(skip=True),
+                    nav, text="Skip", command=_leave,
                 ).pack(side="left", padx=8)
                 self.ttk.Button(
                     nav, text="Save and continue →",
@@ -2645,7 +2676,7 @@ class _SpinDoctorGUI:
                     nav, text="← Back", command=lambda: show_step(1),
                 ).pack(side="left")
                 self.ttk.Button(
-                    nav, text="Finish", command=lambda: _save_and_close(),
+                    nav, text="Finish", command=_save_and_close,
                 ).pack(side="right")
 
         def _save_paths_and_advance() -> None:
@@ -2655,10 +2686,16 @@ class _SpinDoctorGUI:
             if not _save_paths():
                 return
             show_step(2)
-            threading.Thread(target=_run_doctor_async, daemon=True).start()
+            state["doctor_run"] = run = object()
+            doctor_txt.configure(state="normal")
+            doctor_txt.delete("1.0", "end")
+            doctor_txt.insert("end", "Checking. A large library can take several minutes.\n")
+            doctor_txt.configure(state="disabled")
+            threading.Thread(target=_run_doctor_async, args=(run,), daemon=True).start()
 
         show_step(0)
-        win.bind("<Escape>", lambda _e: _save_and_close(skip=True))
+        win.bind("<Escape>", lambda _e: _leave())
+        win.protocol("WM_DELETE_WINDOW", _leave)
 
     @staticmethod
     def _settings_error(exc: Exception) -> str:
@@ -4312,6 +4349,9 @@ class _SpinDoctorGUI:
             )
 
     def _open_config_file(self) -> None:
+        if not CONFIG_FILE.exists():
+            self._flash_validation("There is no config.json yet. Saving your settings in Setup makes it.")
+            return
         self._open_path(CONFIG_FILE, missing_label="config.json")
 
     def _open_spindoctor_folder(self) -> None:
@@ -5538,7 +5578,7 @@ class _SpinDoctorGUI:
             # the path field with the dropped folder's absolute path —
             # massively shorter than the typical "click Browse, navigate
             # through five levels, click OK" flow.
-            self._register_path_drop_target(entry, var)
+            self._register_path_drop_target(entry, var, key, label)
             btn_cell = self.ttk.Frame(frame)
             btn_cell.grid(row=row, column=2, sticky="w", pady=2)
             self.ttk.Button(
@@ -5723,7 +5763,7 @@ class _SpinDoctorGUI:
         btn_row.grid(row=btn_row_index, column=0, columnspan=3, sticky="w", pady=(12, 0))
         # Save button label gets a trailing " *" when any field is dirty
         # so the user can tell at a glance that there are unsaved edits.
-        # See _setup_mark_dirty / _setup_mark_clean below.
+        # See _setup_mark_dirty below.
         self._setup_save_btn = self.ttk.Button(
             btn_row, text="Save configuration", command=self._save_setup,
         )
@@ -5760,7 +5800,7 @@ class _SpinDoctorGUI:
         confirm visually that it points where they expect — no need
         to re-open the file dialog.
         """
-        path = var.get().strip()
+        path = var.get().strip().strip('"')
         if not path:
             self._flash_validation(
                 f"The {key} field is empty — use Browse or type a "
@@ -5768,10 +5808,10 @@ class _SpinDoctorGUI:
             )
             return
         target = Path(path)
-        # For file paths (currently just mame_executable) open the
-        # containing folder instead — most users want to see "where
-        # is this exe?" not "launch it".
-        if target.is_file():
+        # For file paths open the containing folder instead — most users
+        # want to see "where is this exe?" not "launch it". The intro video
+        # may not be there yet.
+        if target.is_file() or (key in FILE_SETTINGS and target.parent.name and not target.is_dir()):
             target = target.parent
         self._open_path(target, missing_label=key)
 
@@ -5822,29 +5862,25 @@ class _SpinDoctorGUI:
         return str(Path.home())
 
     def _setup_mark_dirty(self) -> None:
-        """Flip the Save button label to indicate unsaved edits.
+        """Show on the Save button whether there are unsaved edits.
 
         Called from a write-trace on every Setup tab StringVar. We only
         re-configure the button when the state actually changes, since
         keystrokes fire the trace on every character.
         """
-        if self._setup_dirty:
+        dirty = any(map(self._setup_field_edited, self._setup_vars))
+        if dirty == self._setup_dirty:
             return
-        self._setup_dirty = True
+        self._setup_dirty = dirty
         btn = getattr(self, "_setup_save_btn", None)
         if btn is not None:
-            btn.configure(text="Save configuration *")
+            btn.configure(text="Save configuration" + " *" * dirty)
 
     def _sync_setup_form(self, values: dict) -> None:
-        """Show saved *values* on the Setup page.
-
-        The unsaved-edits marker is cleared only if the page had no other
-        unsaved edits.
-        """
+        """Show saved *values* on the Setup page."""
         setup_vars = getattr(self, "_setup_vars", None)
         if not setup_vars:
             return
-        was_dirty = bool(getattr(self, "_setup_dirty", False))
         for key, value in values.items():
             var = setup_vars.get(key)
             if var is None:
@@ -5857,8 +5893,7 @@ class _SpinDoctorGUI:
                 self._cred_hint_vars[key].set(_format_secret_hint(value, key))
             if var.get() != value:
                 var.set(value)
-        if not was_dirty:
-            self._setup_mark_clean()
+        self._setup_mark_dirty()
 
     def _setup_field_edited(self, key: str) -> bool:
         return self._setup_vars[key].get() != self._setup_loaded[key]
@@ -5872,13 +5907,6 @@ class _SpinDoctorGUI:
         if not cfg.load_error:
             self._sync_setup_form({key: getattr(cfg, key, "") or "" for key in self._setup_vars
                                    if not self._setup_field_edited(key)})
-
-    def _setup_mark_clean(self) -> None:
-        """Clear the unsaved-edits indicator after a successful save."""
-        self._setup_dirty = False
-        btn = getattr(self, "_setup_save_btn", None)
-        if btn is not None:
-            btn.configure(text="Save configuration")
 
     def _toggle_password_visibility(self, key: str) -> None:
         """Flip the show=* mask on a credential Entry and its button label.
@@ -6033,10 +6061,9 @@ class _SpinDoctorGUI:
         # bundled "SpinDoctor" placeholder doesn't authenticate — without
         # real dev credentials, every probe returns HTTP 403 regardless
         # of how correct the user creds are. Surface this state plainly.
-        devid_eff = ss_devid or saved_devid
-        devid_label = devid_eff or "(not set)"
-        if devid_eff in _CRED_PLACEHOLDER_VALUES:
-            devid_label = f"{devid_eff} (bundled placeholder — won't authenticate)"
+        devid_label = ss_devid or "(not set)"
+        if ss_devid in _CRED_PLACEHOLDER_VALUES:
+            devid_label = f"{ss_devid} (bundled placeholder — won't authenticate)"
         self._append_output(
             f"ScreenScraper devid: {_source(ss_devid, saved_devid)}"
             f" — {devid_label}\n"
@@ -6057,19 +6084,18 @@ class _SpinDoctorGUI:
         # panel, recording in the Logs tab, and finalizing busy state.
         args = ["config", "verify-credentials"]
         # Pass unsaved Setup-form values as overrides so the user can
-        # test creds before saving. Empty strings mean "no override —
-        # use saved config", which `--ss-user ""` would set explicitly;
-        # so we only add a flag when the GUI has a non-empty value.
-        if ss_user:
-            args += ["--ss-user", ss_user]
-        if ss_pass:
-            args += ["--ss-pass", ss_pass]
-        if ss_devid:
-            args += ["--ss-devid", ss_devid]
-        if ss_devpassword:
-            args += ["--ss-devpassword", ss_devpassword]
-        if tgdb_key:
-            args += ["--tgdb-key", tgdb_key]
+        # test creds before saving. Without a flag the CLI takes the saved
+        # value, so a field that was cleared is passed as blank.
+        for flag, typed, saved in (
+            ("--ss-user", ss_user, saved_user),
+            ("--ss-pass", ss_pass, saved_pass),
+            ("--ss-devid", ss_devid, saved_devid),
+            ("--ss-devpassword", ss_devpassword, saved_devpassword),
+            ("--tgdb-key", tgdb_key, saved_key),
+        ):
+            if typed or saved:
+                args += [flag, typed]
+        nothing_to_test = not (ss_user or ss_pass or tgdb_key)
 
         btn.configure(state="disabled", text="Testing\u2026")
         self._set_status("Contacting ScreenScraper and TheGamesDB")
@@ -6080,8 +6106,9 @@ class _SpinDoctorGUI:
             except Exception:  # noqa: BLE001
                 pass
             self._set_status(
-                "Credential test complete." if rc == 0 else
-                f"Credential test failed (exit {rc})."
+                f"Credential test failed (exit {rc})." if rc else
+                "No account is filled in, so nothing was tested." if nothing_to_test else
+                "Credential test complete."
             )
 
         if not self._run_cli("spindoctor", args, on_complete=_on_done):
@@ -6108,32 +6135,54 @@ class _SpinDoctorGUI:
             return
         self._sidecar_target_generation = getattr(self, "_sidecar_target_generation", 0) + 1
         self._sync_setup_form({key: getattr(cfg, key, "") or "" for key in self._setup_vars})
-        self._setup_mark_clean()
-        ok, errors = cfg.is_valid()
+        self._append_output(f"Saved {CONFIG_FILE}\n")
+        self._set_status("Configuration saved. Checking the folders.")
+        self._setup_saves = save = getattr(self, "_setup_saves", 0) + 1
+
+        def checked(found) -> None:
+            problems, scan = found
+            if self._setup_saves == save:       # else a later save knows better
+                self._show_setup_saved([f"{labels[key]} {problem}" for key, problem in problems.items()
+                                        if key in labels], scan)
+
+        def failed(exc) -> None:
+            self._flash_status(f"Configuration saved, but the folders could not be checked: {exc}",
+                               revert_after_ms=None)
+
+        # Off the Tk thread: a network drive can take seconds to answer.
+        self._run_background(lambda: (cfg.path_problems(), self._scan_systems(cfg)), checked, failed)
+
+    def _show_setup_saved(self, problems: "list[str]", scan) -> None:
         record = _RunRecord(
             started_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             argv_str=f"setup save-configuration → {CONFIG_FILE}",
             dry_run=False,
         )
         record.append(f"$ setup save-configuration\n  saved: {CONFIG_FILE}\n")
-        self._append_output(f"Saved {CONFIG_FILE}\n")
-        if ok:
-            record.append("Config validates OK.\n")
-            self._append_output("Config validates. Try the Diagnostics tab next.\n")
-            outcome = "Configuration saved."
+        if problems:
+            outcome = "Configuration saved, but check these: " + "; ".join(problems)
         else:
-            for err in errors:
-                record.append(f"  ! {err}\n")
-                self._append_output(f"  ! {err}\n")
-            outcome = ("Configuration saved, but some required paths still need "
-                       "attention: " + "; ".join(errors))
-        record.exit_code = 0 if ok else 1
+            outcome = "Configuration saved."
+            record.append("All folders and files were found.\n")
+            self._append_output("All folders and files were found. Try the Diagnostics tab next.\n")
+        for problem in problems:
+            record.append(f"  ! {problem}\n")
+            self._append_output(f"  ! {problem}\n")
+        record.exit_code = 1 if problems else 0
         self._run_history.append(record)
         self._refresh_logs_tab()
         # System dropdown depends on roms_dir/hyperspin_dir; refresh it.
-        self._refresh_systems(cfg=cfg)
-        self._flash_status(outcome)     # after the refresh, which may have a message of its own
+        self._refresh_systems(scan=scan)
         self._reload_changed_views()
+        # After the refresh, which may have a message of its own.
+        self._flash_status(outcome, revert_after_ms=None if problems else 6000)
+        if problems:
+            self.messagebox.showwarning(
+                "Saved, but check these",
+                "Your settings are saved. These don't look right:\n\n"
+                + "\n".join(f"• {problem}" for problem in problems)
+                + "\n\nIf a drive isn't connected now, you can leave it as it is.",
+            )
 
     # ── Favorites controls (Custom Wheels page) ──────────────────────────────────
 
@@ -6687,10 +6736,10 @@ class _SpinDoctorGUI:
                 pass
         return systems, _wheel, problem
 
-    def _refresh_systems(self, *, notify: bool = False, cfg=None, scan=None) -> None:
+    def _refresh_systems(self, *, notify: bool = False, scan=None) -> None:
         """Fill every system picker, from *scan* (:meth:`_scan_systems`) or a new one."""
         self._system_scans = getattr(self, "_system_scans", 0) + 1
-        systems, _wheel, problem = self._scan_systems(cfg) if scan is None else scan
+        systems, _wheel, problem = self._scan_systems() if scan is None else scan
         if problem:
             self._set_status(problem)
         self._system_scan = (tuple(systems), frozenset(_wheel))
@@ -7399,7 +7448,7 @@ class _SpinDoctorGUI:
         now the single source of truth for "which SpinDoctor backups
         exist under <target>"; the GUI just renders the result.
         """
-        target = self._backup_target_var.get().strip()
+        target = _typed_folder(self._backup_target_var)
         if not target:
             self._flash_validation(
                 "Set the backup target folder at the top of this tab first."
@@ -7423,7 +7472,7 @@ class _SpinDoctorGUI:
             self._backup_scan_running = False
             if button is not None:
                 button.configure(state="normal")
-            return self._backup_target_var.get().strip() == target
+            return _typed_folder(self._backup_target_var) == target
 
         def failed(exc):
             if not finish():
@@ -7486,7 +7535,7 @@ class _SpinDoctorGUI:
 
     def _picked_backup(self) -> str:
         """The folder of the backup in the restore box, without its status."""
-        text = self._backup_restore_path_var.get().strip()
+        text = _typed_folder(self._backup_restore_path_var)
         return getattr(self, "_backup_scanned", {}).get(text, text)
 
     def _preset_config_snapshot(self) -> None:
@@ -7513,7 +7562,8 @@ class _SpinDoctorGUI:
         """Check all components for a complete library backup."""
         for var in self._backup_component_vars.values():
             var.set(True)
-        self._backup_label_var.set("")
+        if self._backup_label_var.get() == "config":    # the other preset's, not one you typed
+            self._backup_label_var.set("")
         self._set_status("All components selected for a full backup.")
 
     @staticmethod
@@ -7531,7 +7581,7 @@ class _SpinDoctorGUI:
         return self._selected_components(self._backup_component_vars, len(_BACKUP_COMPONENTS))
 
     def _run_backup_create(self) -> None:
-        target = self._backup_target_var.get().strip()
+        target = _typed_folder(self._backup_target_var)
         if not target:
             self._flash_validation(
                 "Pick the folder where backups should be written before "
@@ -7548,14 +7598,20 @@ class _SpinDoctorGUI:
         label = self._backup_label_var.get().strip()
         if label:
             args += ["--label", label]
-        if self._global_apply_var.get():
+        applied = self._global_apply_var.get()
+        if applied:
             args.append("--apply")
         if self._global_verbose_var.get():
             args.append("--verbose")
-        self._run_cli("spindoctor", args)
+
+        def done(rc: int) -> None:
+            if applied and rc == 0:
+                self._scan_backup_folders()     # so the new backup can be picked below
+
+        self._run_cli("spindoctor", args, on_complete=done)
 
     def _run_backup_list(self) -> None:
-        target = self._backup_target_var.get().strip()
+        target = _typed_folder(self._backup_target_var)
         if not target:
             self._flash_validation(
                 "Pick the folder where backups live before listing."
@@ -7628,6 +7684,9 @@ class _SpinDoctorGUI:
             self._set_status("Ready.")
             if not isinstance(plan, dict) or not plan.get("parts"):
                 self._run_cli("spindoctor", args)
+                return
+            if plan["overlaps"]:
+                self.messagebox.showerror("Move the backup first", "\n\n".join(plan["overlaps"]))
                 return
             if plan["shortage"]:
                 self.messagebox.showerror("Not enough room", plan["shortage"])
@@ -7895,7 +7954,7 @@ class _SpinDoctorGUI:
         repath_frame.columnconfigure(1, weight=1)
         self._help_text(
             repath_frame,
-            text="Repair paths after moving a system outside SpinDoctor. Updates PCLauncher Application and RocketLauncher Rom_Path only; other settings stay unchanged.",
+            text="Repair paths after moving a system outside SpinDoctor. Updates PCLauncher Application and WorkingFolder, and RocketLauncher Rom_Path; other settings stay unchanged.",
         ).grid(row=0, column=0, columnspan=3, sticky="ew", padx=6, pady=(4, 4))
 
         self.ttk.Label(repath_frame, text="System").grid(
@@ -7956,12 +8015,8 @@ class _SpinDoctorGUI:
         # Every system selected is the same as none: the whole games folder.
         if selected_indices and len(selected_indices) < self._migrate_systems_lb.size():
             # No str.removesuffix: it needs Python 3.9 and the floor is 3.8.
-            names = [self._migrate_systems_lb.get(i) for i in selected_indices]
-            systems = ",".join(
-                n[:-len(_NOT_IN_WHEEL_SUFFIX)] if n.endswith(_NOT_IN_WHEEL_SUFFIX) else n
-                for n in names
-            )
-            args += ["--systems", systems]
+            for n in map(self._migrate_systems_lb.get, selected_indices):
+                args += ["--systems", n[:-len(_NOT_IN_WHEEL_SUFFIX)] if n.endswith(_NOT_IN_WHEEL_SUFFIX) else n]
         if self._migrate_keep_source_var.get():
             args.append("--keep-source")
         if self._migrate_verify_var.get():
@@ -7985,8 +8040,13 @@ class _SpinDoctorGUI:
                     f"Migrate library to:\n{target}\n\n"
                     "This will MOVE the selected components — the "
                     "originals will be removed from their current "
-                    "location, and config paths will be updated to "
-                    "point at the new drive.\n\n"
+                    "location. "
+                    + ("SpinDoctor's settings keep naming the old folders, "
+                       "because \"Don't update config.json\" is checked.\n\n"
+                       if self._migrate_no_update_config_var.get() else
+                       "Config paths will be updated to point at the new drive.\n\n")
+                    + ("SHA1-verify does nothing for a move: it checks "
+                       "only copies.\n\n" if self._migrate_verify_var.get() else "") +
                     "Reversible only via the matching undo manifest "
                     "(History tab → Browse manifests / undo → Undo this run, or "
                     "`spindoctor migrate --undo`).\n\n"
@@ -11163,6 +11223,12 @@ class _SpinDoctorGUI:
 
     def _match_clear(self) -> None:
         system = self._match_system_var.get().strip()
+        only = ["--system", system] if system else []
+        if not self._global_apply_var.get():
+            self._run_cli("spindoctor", ["match", "list", *only])
+            self._flash_status("Apply changes is off, so this only lists what would be cleared. "
+                               "Turn on Apply changes and click Clear cache again to clear it.")
+            return
         scope = f"the '{system}' system" if system else "ALL systems"
         if not self.messagebox.askyesno(
             "Clear match cache?",
@@ -11172,10 +11238,7 @@ class _SpinDoctorGUI:
             "Continue?",
         ):
             return
-        args = ["match", "clear", "--yes"]
-        if system:
-            args.extend(["--system", system])
-        self._run_cli("spindoctor", args)
+        self._run_cli("spindoctor", ["match", "clear", "--yes", *only])
 
     def _curate_system_args(self) -> Optional[list[str]]:
         if self._curate_all_var.get():

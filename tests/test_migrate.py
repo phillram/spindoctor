@@ -489,6 +489,54 @@ def test_a_linked_folder_inside_a_moved_one_goes_along(isolated_config, tmp_path
     assert load_config() == cfg
 
 
+def test_a_move_names_the_links_it_left_dead(isolated_config, tmp_path):
+    cfg = _seed_library(tmp_path)
+    roms = Path(cfg.roms_dir)
+    try:
+        os.symlink(str(roms / "MAME"), str(roms / "Arcade"), target_is_directory=True)
+        os.symlink("MAME", str(roms / "Same folder"), target_is_directory=True)
+        os.symlink(str(tmp_path), str(roms / "Elsewhere"), target_is_directory=True)
+    except OSError:
+        pytest.skip("directory symlinks unavailable")
+
+    output = _migrate("--target", str(tmp_path / "new"), "--include", "roms", "--apply").output
+
+    games = tmp_path / "new" / "Games"
+    assert "These links still lead to the old folder" in output
+    assert f"{games / 'Arcade'} → {games / 'MAME'}" in output
+    assert "Same folder" not in output and "Elsewhere" not in output
+
+
+def test_a_copy_says_how_to_switch_to_it(isolated_config, tmp_path):
+    _seed_library(tmp_path)
+    args = ("--target", str(tmp_path / "new"), "--include", "roms,hyperspin", "--apply")
+    output = _migrate(*args, "--keep-source").output
+    for key, name in (("roms_dir", "Games"), ("hyperspin_dir", "HyperSpin")):
+        assert f'spindoctor config set {key} "{tmp_path / "new" / name}"' in output
+    _migrate("--undo", "latest")
+    assert "config set" not in _migrate(*args).output
+
+
+def test_verify_on_a_move_says_it_does_nothing_and_verbose_shows_its_tag(isolated_config, tmp_path):
+    cfg = _seed_library(tmp_path)
+    args = ("--target", str(tmp_path / "new"), "--include", "roms", "--verify", "--verbose", "--apply")
+    copied = _migrate(*args, "--keep-source").output
+    assert "--verify only checks copies" not in copied
+    assert f"[verbose] copying {cfg.roms_dir}" in copied
+    _migrate("--undo", "latest")
+    assert "--verify only checks copies" in _migrate(*args).output
+
+
+def test_systems_takes_a_name_with_a_comma(isolated_config, tmp_path):
+    cfg = _seed_library(tmp_path)
+    _touch(Path(cfg.roms_dir) / "Dot, Dash" / "game.zip")
+    _touch(Path(cfg.roms_dir) / "NES" / "game.zip")
+    result = _migrate("--target", str(tmp_path / "new"), "--include", "roms", "--keep-source", "--apply",
+                      "--systems", "Dot, Dash", "--systems", "MAME,SNES")
+    assert result.exit_code == 0, result.output
+    assert {p.name for p in (tmp_path / "new" / "Games").iterdir()} == {"Dot, Dash", "MAME", "SNES"}
+
+
 def test_settings_that_point_into_a_moved_folder_follow_it(isolated_config, tmp_path):
     """The MAME program and the intro videos kept their old, now missing, paths."""
     cfg = _seed_nested_library(tmp_path)
@@ -1069,6 +1117,7 @@ def _cabinet_with_old_paths(tmp_path):
     _touch(cab.rocketlauncher / "Settings" / "MAME" / "Emulators.ini",
            f"[ROMS]\nRom_Path={cab.roms / 'MAME'}\n[MAME]\nEmu_Path=..\\Emus\\MAME\\mame.exe\n")
     _touch(cab.rocketlauncher / "Settings" / "Elsewhere.ini", f"[Settings]\nRom_Path={tmp_path / 'other'}\n")
+    _touch(cab.hyperspin / "Settings" / "MAME.ini", f"[exe info]\nrompath={cab.roms / 'MAME'}\n")
     return cab
 
 
@@ -1076,16 +1125,17 @@ _OLD_PATHS = {  # file: what its heading names as the fix
     "Global Emulators.ini": "RocketLauncherUI",
     os.path.join("Settings", "Sony PlayStation", "Emulators.ini"): "--no-main-menu --no-global-emulators",
     os.path.join("PCLauncher", "Arcade PC.ini"): 'repath-system "Arcade PC"',
-    os.path.join("PCLauncher", "PC Games"): 'pc-rename "PC Games" --overwrite-pclauncher',
+    os.path.join("PCLauncher", "PC Games"): 'repath-system "PC Games"',
     os.path.join("PCLauncher", "My PC"): 'pc-fix-exe "My PC"',
     os.path.join("PCLauncher", "Favorites"): "fav rebuild",
+    os.path.join("HyperSpin", "Settings", "MAME.ini"): "HyperHQ",
 }
 
 
 def _old_paths_listed(output):
     fixes, heading = {}, ""
     for line in output[output.index("still name"):].splitlines():
-        if not line.startswith("    "):
+        if not line.startswith(("    ", "  ·")):
             heading = line
         fixes.update({name: heading for name in _OLD_PATHS if name in line and line is not heading})
     return fixes
@@ -1108,12 +1158,15 @@ def test_undo_lists_the_settings_that_still_name_the_new_folder(isolated_config,
     assert _migrate("--target", str(tmp_path / "new"), "--apply").exit_code == 0
     mame = tmp_path / "new" / "RocketLauncher" / "Settings" / "MAME" / "Emulators.ini"
     _touch(mame, f"[ROMS]\nRom_Path={tmp_path / 'new' / 'Games' / 'MAME'}\n")
+    _touch(tmp_path / "new" / "HyperSpin" / "Settings" / "MAME.ini",
+           f"[exe info]\nrompath={tmp_path / 'new' / 'Games' / 'MAME'}\n")
 
     result = _migrate("--undo", "latest")
 
     assert result.exit_code == 0, result.output
     listed = result.output[result.output.index("still name"):]
     assert os.path.join("Settings", "MAME", "Emulators.ini") in listed
+    assert os.path.join("HyperSpin", "Settings", "MAME.ini") in listed
     assert "Global Emulators.ini" not in listed
 
 

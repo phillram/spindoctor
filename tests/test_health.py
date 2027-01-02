@@ -38,12 +38,16 @@ def test_check_paths_fails_when_required_missing(tmp_path):
     assert statuses["hyperspin_dir"] == health.Status.FAIL
 
 
-def test_check_paths_warns_when_optional_missing(tmp_path):
-    cfg = _mk_cabinet(tmp_path)
-    result = health.check_paths(cfg)
-    # Required paths exist; optional ones (rocketlauncher_dir,
-    # emulators_dir, ledblinky_dir) are blank → WARN, not FAIL.
-    assert result.status == health.Status.WARN
+def test_check_paths_requires_the_folders_setup_requires(tmp_path):
+    from spindoctor.cli import _INIT_FIELDS
+    from spindoctor.gui import _SETUP_FIELDS
+
+    statuses = {c.name: c.status for c in health.check_paths(_mk_cabinet(tmp_path)).children}
+    required = {name for name, status in statuses.items() if status == health.Status.FAIL}
+    assert required == {"emulators_dir", "rocketlauncher_dir"}
+    assert statuses["ledblinky_dir"] == health.Status.WARN
+    for fields in (_INIT_FIELDS, _SETUP_FIELDS):
+        assert {f[0] for f in fields if not f[-1]} == required | {"roms_dir", "hyperspin_dir"}
 
 
 def test_check_paths_ok_when_everything_configured(tmp_path):
@@ -62,8 +66,8 @@ def test_check_paths_flags_file_at_directory_slot(tmp_path):
     cfg.rocketlauncher_dir = str(bogus)
     result = health.check_paths(cfg)
     detail = {c.name: c for c in result.children}["rocketlauncher_dir"]
-    assert detail.status == health.Status.WARN
-    assert "not a directory" in detail.detail
+    assert detail.status == health.Status.FAIL
+    assert "is a file, not a folder" in detail.detail
 
 
 # ─── check_binaries ──────────────────────────────────────────────────────────

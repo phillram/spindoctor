@@ -20,7 +20,7 @@ from click.testing import CliRunner
 from spindoctor import config as config_mod
 from spindoctor import self_doctor
 from spindoctor.cli import cli
-from spindoctor.config import Config
+from spindoctor.config import Config, save_config
 
 
 # ─── is_valid ────────────────────────────────────────────────────────────────
@@ -50,7 +50,35 @@ def test_is_valid_passes_when_both_dirs_exist(tmp_path):
     assert errors == []
 
 
+@pytest.mark.parametrize("key,value,problem", [
+    ("roms_dir", "file", "is a file, not a folder"),
+    ("roms_dir", "", "is not set"),
+    ("rocketlauncher_dir", "", "is not set"),
+    ("hyperspin_dir", "Games", "has no Databases folder"),
+    ("emulators_dir", "Gone", "does not exist"),
+    ("mame_executable", "Games", "is a folder, not a file"),
+    ("mame_executable", None, "is not a program on PATH"),
+    ("backup_dir", "file", "is a file, not a folder"),
+    ("backup_dir", "Gone", ""),                 # made by the first backup
+    ("intro_video_target", "Intro.mp4", ""),    # made by the first swap
+    ("intro_video_target", "Gone/Intro.mp4", "does not exist"),
+    ("ledblinky_dir", "", ""),
+])
+def test_setup_checks_what_each_path_should_be(tmp_path, key, value, problem):
+    (tmp_path / "Games").mkdir()
+    (tmp_path / "file").write_text("x")
+    path = "no-such-mame.exe" if value is None else str(tmp_path / value) if value else ""
+    found = Config(**{key: path}).path_problem(key)
+    assert found.startswith(problem) and bool(found) is bool(problem)
+
+
 # ─── ignore lists ────────────────────────────────────────────────────────────
+
+
+def test_ignore_list_for_a_system_has_the_global_entries(config_home):
+    save_config(Config(ignore_lists={"_global": ["BIOS"], "NES": ["Rally"], "MAME": ["Orbit"]}))
+    output = CliRunner().invoke(cli, ["ignore", "list", "--system", "nes"]).output
+    assert "BIOS" in output and "Rally" in output and "Orbit" not in output
 
 
 def test_is_ignored_checks_global_and_system_lists():
@@ -318,6 +346,28 @@ def test_config_set_accepts_in_range_value(isolated_config):
     result = runner.invoke(cli, ["config", "set", "match_threshold", "0.75"])
     assert result.exit_code == 0
     assert config_mod.load_config().match_threshold == pytest.approx(0.75)
+
+
+@pytest.mark.parametrize("typed,saved", [
+    ("on", True), ("ON", True), ("Yes", True), ("true", True), (" 1 ", True),
+    ("off", False), ("No", False), ("FALSE", False), ("0", False),
+    ("onn", None), ("", None), ("2", None),
+])
+def test_config_set_takes_a_yes_or_a_no_and_nothing_else(isolated_config, typed, saved):
+    """"on" used to turn automatic backups off, as did any typo."""
+    before = saved is False     # so that a wrong answer shows
+    config_mod.save_config(Config(backup_before_modify=before))
+    result = CliRunner().invoke(cli, ["config", "set", "backup_before_modify", typed])
+    assert (result.exit_code == 0) is (saved is not None), result.output
+    assert config_mod.load_config().backup_before_modify is (before if saved is None else saved)
+
+
+def test_config_set_help_names_every_setting_it_can_save():
+    shown = CliRunner().invoke(cli, ["config", "set", "--help"]).output
+    missing = [name for name in Config.__dataclass_fields__
+               if not isinstance(getattr(Config(), name), dict) and not name.startswith("gui_")
+               and not re.search(rf"^ +{name}( |$)", shown, re.M)]
+    assert not missing
 
 
 # ─── config set on list and mapping settings ─────────────────────────────────

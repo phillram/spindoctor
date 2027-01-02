@@ -43,7 +43,8 @@ One GUI instance per user is allowed by default.
 **Setup → Run first-run wizard**, also available in **Help → First-run setup**,
 saves core paths and runs a health check. It does not install cabinet software.
 A blank or missing folder is refused, so it can't replace one that is set; **Skip**
-leaves your settings as they are.
+leaves your settings as they are, and asks first if you typed a folder. Add the
+Emulators and RocketLauncher folders on the Setup page afterwards.
 
 ## Pages
 
@@ -57,7 +58,8 @@ them, as on a new installation; it adds an explanation to most boxes.
 
 Save paths and scraper credentials, test credentials, browse/open folders, or
 start the wizard. Folder drag-and-drop requires the optional GUI dependency.
-Saving writes only the fields you changed, so paths a migration updated stay.
+Saving writes only the fields you changed, so paths a migration updated stay. It
+then checks every folder and file, and names the ones that look wrong.
 Output, History, and saved logs show `***` in place of a password or key, also
 when its option or setting is mistyped.
 
@@ -220,7 +222,8 @@ restore. With every box checked, the backup also has HyperSpin itself
 unfinished, damaged, or unchecked (made by an older version). Before a restore, a
 question names each part, how many files it replaces, how many it keeps because
 the backup doesn't have them, and the parts that won't be restored.
-Changed drive letters require the current-paths option and careful review.
+Changed drive letters require the current-paths option and careful review: the end
+names the HyperSpin and RocketLauncher files that still hold the old paths.
 [Guide](workflows.md#backup--restore).
 
 ![Backup and Restore](screenshots/13-backup-restore.png)
@@ -230,7 +233,7 @@ Changed drive letters require the current-paths option and careful review.
 Move or copy selected components, optionally verify, update configuration and
 inspect/undo prior runs. Folders inside HyperSpin move with it. Selecting systems
 is for copies: a move takes the whole games folder. The output ends with the
-RocketLauncher settings that still name the old folder, and what fixes each; step 5
+RocketLauncher and HyperSpin settings that still name the old folder, and what fixes each; step 5
 updates the ROM folders only. Undo names the run it will reverse before it starts.
 Emulator-internal paths still need manual checking.
 

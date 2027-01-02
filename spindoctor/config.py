@@ -5,6 +5,7 @@ import json
 import re
 import shutil
 import sys
+from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
@@ -172,6 +173,16 @@ PATH_SETTINGS = frozenset({
 })
 #: Those of them that may be just a program's name, which is then looked for on PATH.
 _ON_PATH = frozenset({"mame_executable", "ffmpeg_path"})
+#: Those that hold a file. The others hold a folder.
+FILE_SETTINGS = _ON_PATH | {"intro_video_target", "demulshooter_path"}
+#: Folders that are made when something is first saved in them.
+_MADE_WHEN_NEEDED = frozenset({
+    "output_dir", "auto_audit_export_dir", "backup_dir", "atomic_tmp_dir", "test_results_dir",
+})
+#: The folders a cabinet needs, for the Setup page, both wizards, and `doctor`.
+#: :meth:`Config.is_valid` asks for the first two only: most commands run
+#: without the others, and a drive that isn't connected shouldn't stop those.
+REQUIRED_FOLDERS = ("roms_dir", "hyperspin_dir", "emulators_dir", "rocketlauncher_dir")
 
 
 @dataclass
@@ -428,19 +439,45 @@ class Config:
     def is_valid(self) -> tuple[bool, list[str]]:
         if self.load_error:
             return False, [self.load_error]
-        errors = []
-        for key in ("roms_dir", "hyperspin_dir"):
-            folder = getattr(self, key)
-            if not folder:
-                errors.append(f"{key} is not set")
-                continue
-            try:
-                if not Path(folder).exists():
-                    errors.append(f"{key} does not exist: {folder}")
-            except OSError as exc:
-                errors.append(f"{key} can't be opened: {folder} ({exc.strerror or exc}). "
-                              "If it needs a login, open it in File Explorer first.")
+        errors = [f"{key} {problem}" for key in REQUIRED_FOLDERS[:2] if (problem := self._unusable(key))]
         return len(errors) == 0, errors
+
+    def _unusable(self, key: str) -> str:
+        """Why the folder or file *key* names can't be used, as words that follow its name."""
+        value = getattr(self, key) or ""
+        if not value:
+            return "is not set" if key in REQUIRED_FOLDERS else ""
+        if key in _ON_PATH and value == PureWindowsPath(value).name:
+            return "" if shutil.which(value) else f"is not a program on PATH: {value}"
+        path = Path(value)
+        try:
+            if path.exists():
+                if key in FILE_SETTINGS:
+                    return f"is a folder, not a file: {value}" if path.is_dir() else ""
+                return "" if path.is_dir() else f"is a file, not a folder: {value}"
+            # HyperSpin needs no intro video, and `introvideo swap` makes the file.
+            if key in _MADE_WHEN_NEEDED or (key == "intro_video_target" and path.parent.is_dir()):
+                return ""
+        except OSError as exc:
+            return (f"can't be opened: {value} ({exc.strerror or exc}). "
+                    "If it needs a login, open it in File Explorer first.")
+        return f"does not exist: {value}"
+
+    def path_problem(self, key: str) -> str:
+        """What looks wrong with the folder or file *key* names, as words that
+        follow its name; "" when nothing does. Worth a warning, not a reason to
+        stop: a drive may just not be connected. Waits for a drive that is slow."""
+        problem = self._unusable(key)
+        if key == "hyperspin_dir" and not problem:
+            with suppress(OSError):
+                if not self.databases_dir.is_dir():
+                    return f"has no Databases folder, so it may not be your HyperSpin folder: {self.hyperspin_dir}"
+        return problem
+
+    def path_problems(self) -> dict[str, str]:
+        """``{setting: what looks wrong with it}`` for every folder and file setting."""
+        found = {key: self.path_problem(key) for key in self.__dataclass_fields__ if key in PATH_SETTINGS}
+        return {key: problem for key, problem in found.items() if problem}
 
     # ── typed values ───────────────────────────────────────────────────────────
 

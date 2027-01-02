@@ -20,6 +20,7 @@ def test_a_relative_path_is_asked_again_and_quotes_are_left_out(config_home, tmp
     assert result.exit_code == 0, result.output
     assert "isn't a full path" in result.output
     assert load_config().roms_dir == str(tmp_path)
+    assert "hyperspin_dir has no Databases folder" in " ".join(result.output.split())
 
 
 def test_required_paths_must_be_typed_and_optional_ones_stay_blank(config_home, tmp_path):

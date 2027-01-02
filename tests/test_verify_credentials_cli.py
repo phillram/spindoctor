@@ -68,7 +68,9 @@ def test_verify_credentials_overrides_beat_saved_config(tmp_path, monkeypatch):
     saved.screenscraper_user = "olduser"
     saved.screenscraper_pass = "oldpw"
     saved.thegamesdb_key = "oldkey1234"
+    saved.screenscraper_devid = "olddev"
     monkeypatch.setattr("spindoctor.cli.load_config", lambda: saved)
+    monkeypatch.setattr("spindoctor.scraper.load_config", lambda: saved)
 
     captured = {"ss_user": None, "ss_pass": None, "tgdb_key": None}
 
@@ -76,6 +78,7 @@ def test_verify_credentials_overrides_beat_saved_config(tmp_path, monkeypatch):
         if "ssuserInfos" in url:
             captured["ss_user"] = params.get("ssid")
             captured["ss_pass"] = params.get("sspassword")
+            captured["devid"] = params.get("devid")
             return _FakeResponse(200, _ss_ok_payload())
         if "ByGameName" in url:
             captured["tgdb_key"] = params.get("apikey")
@@ -87,7 +90,7 @@ def test_verify_credentials_overrides_beat_saved_config(tmp_path, monkeypatch):
         result = runner.invoke(cli, [
             "config", "verify-credentials",
             "--ss-user", "newuser", "--ss-pass", "newpw",
-            "--tgdb-key", "newapikey",
+            "--tgdb-key", "newapikey", "--ss-devid", "",
             "--json",
         ])
     assert result.exit_code == 0, result.output
@@ -95,6 +98,7 @@ def test_verify_credentials_overrides_beat_saved_config(tmp_path, monkeypatch):
     assert captured["ss_user"] == "newuser"
     assert captured["ss_pass"] == "newpw"
     assert captured["tgdb_key"] == "newapikey"
+    assert captured["devid"] == Config.screenscraper_devid      # cleared, so not the saved one
     data = json.loads(result.output)
     assert data["screenscraper"]["status"] == "ok"
     assert data["thegamesdb"]["status"] == "ok"

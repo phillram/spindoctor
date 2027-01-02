@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import errno
 import os
+import shutil
 from typing import Optional
 
 
@@ -44,6 +45,13 @@ def humanize_oserror(exc: OSError, *, action: str = "") -> str:
     filename = getattr(exc, "filename", "") or ""
 
     prefix = f"Couldn't {action}: " if action else ""
+
+    # Copying a folder: one (source, copy, why) for every file that failed.
+    if isinstance(exc, shutil.Error) and exc.args and isinstance(exc.args[0], list):
+        failed = exc.args[0]
+        named = "; ".join(f"{one[0]}: {one[-1]}" for one in failed[:3])
+        more = f"; and {len(failed) - 3} more" if len(failed) > 3 else ""
+        return f"{prefix}{len(failed)} file(s) could not be copied: {named}{more}"
 
     # ── Permission / file-in-use ─────────────────────────────────────────────
 

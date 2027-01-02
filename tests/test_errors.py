@@ -8,6 +8,7 @@ the full message text — that would make the messages annoying to edit.
 from __future__ import annotations
 
 import errno
+import shutil
 
 from spindoctor._errors import humanize_oserror
 
@@ -73,6 +74,13 @@ def test_path_too_long_mentions_260_chars():
     e = _make(winerror=206, filename="C:\\very\\deep\\path")
     msg = humanize_oserror(e)
     assert "260" in msg or "long" in msg.lower()
+
+
+def test_a_failed_folder_copy_names_a_few_files_not_all():
+    failed = [(f"D:/Games/{n}.zip", f"E:/Games/{n}.zip", "the disk is full") for n in range(5000)]
+    message = humanize_oserror(shutil.Error(failed), action="migrate the library")
+    assert "5000 file(s) could not be copied: D:/Games/0.zip: the disk is full" in message
+    assert "and 4997 more" in message and len(message) < 300
 
 
 def test_unknown_falls_back_to_str_exc():

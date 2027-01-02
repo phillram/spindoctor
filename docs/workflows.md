@@ -222,8 +222,12 @@ SpinDoctor's own settings are merged into the current ones. Without `--overwrite
 files newer than the backup's stay. `--use-current-paths` restores to the folders
 configured on this PC and keeps those folder settings. A folder from the backup
 that doesn't exist on this PC is never put in the settings, and a folder set here
-stays when the backup has none.
-Keep the backup outside the source tree.
+stays when the backup has none. After such a restore, the end names the HyperSpin
+and RocketLauncher settings files that still hold the old paths. They aren't
+rewritten.
+Keep the backup outside the source tree. A backup inside a folder it restores to
+can't be restored from there: the preview says to move it first. `backup list` marks
+a backup incomplete when a part was deleted from it.
 
 ![The Backup & Restore page](screenshots/13-backup-restore.png)
 
@@ -254,19 +258,29 @@ SpinDoctor's settings use the copy.
 A target folder that already holds files stops the whole run before anything
 moves. If a stopped run left them, the message names that run, and undoing it
 clears them. `--systems` only works for a copy: SpinDoctor looks for every system in one
-games folder, so a move takes the whole folder. A move within one drive needs no
+games folder, so a move takes the whole folder. For several systems, repeat
+`--systems`, or separate the names with commas; a system with a comma in its name
+needs its own `--systems`. A move within one drive needs no
 free space, unless a program has a file in the folder open. The folder is then
 copied, and the move stops if there is no room for that.
 
-A move to another drive copies each folder, checks the copy, and only then
-deletes the old one. If the copying fails, the old folder is untouched. Files that
+A copy leaves SpinDoctor's settings on the old folders, and ends with the commands
+that switch them to the copy.
+
+A move to another drive copies each folder, checks the names, sizes, and dates of
+the copied files, and only then deletes the old one. `--verify`, which compares
+their contents, is for `--keep-source` only. If the copying fails, the old folder is
+untouched. Files that
 can't be deleted, usually because a program has them open, don't stop the move:
 it ends by naming them, and you can delete that old folder yourself.
 
 A move doesn't rewrite RocketLauncher's own settings. It ends with a list of the
 files that still name the old folder (emulator programs, ROM folders, and PC
 games), and what fixes each: a SpinDoctor command, the matching step in the GUI,
-or RocketLauncherUI. Undo lists the files that name the new folder in the same way.
+or RocketLauncherUI. It also lists HyperSpin's settings files that still name it.
+Undo lists the files that name the new folder in the same way.
+A move also names the links (symbolic links and junctions) in the moved folders that
+still lead to the old one: delete those and make them again.
 For the ROM folders, run step 5 on the Migration page, or:
 
 ```text
@@ -280,9 +294,11 @@ spindoctor generate-config --no-main-menu --no-global-emulators --apply
 contain credentials; folders you configured there stay as they are. A SpinDoctor snapshot is not a Windows image.
 
 **Already moved manually:** update configuration and system overrides;
-use `repath-system --help` for PCLauncher prefixes. It leaves a `Rom_Path` that
-names the wheel's PCLauncher INIs (`Modules\PCLauncher\<system>`) as it is, and
-backs up the RocketLauncher settings it changes. Emulator-internal paths
+use `repath-system --help` for PCLauncher prefixes, also for games with their own INI.
+The new folder has to be there. It leaves a `Rom_Path` that
+names the wheel's PCLauncher INIs (`Modules\PCLauncher\<system>`), or another ROM
+folder that didn't move, as it is, and backs up the RocketLauncher settings it
+changes. Emulator-internal paths
 (RetroArch, Dolphin, ScummVM, framefiles, virtual drives) are not universally
 rewritten. Regenerate helper scripts and scheduled tasks after moving the EXE.
 

@@ -21,7 +21,7 @@ from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Optional
 
-from .config import Config, get_rom_extensions, get_systems
+from .config import REQUIRED_FOLDERS, Config, get_rom_extensions, get_systems
 from .database import find_database, games_kept, read_games
 # The RocketLauncher Rom_Path lookup behind check_rom_paths, shared with `audit`.
 from .mediafiles import Heads
@@ -152,44 +152,24 @@ class HealthReport:
 # ─── individual checks ────────────────────────────────────────────────────────
 
 
-def _check_path(name: str, path_str: str, *, optional: bool = False) -> Check:
-    if not path_str:
-        return Check(
-            name=name,
-            status=Status.WARN if optional else Status.FAIL,
-            detail="not set" if optional else "not set (required)",
-            fix=f"spindoctor config set {name} <path>",
-        )
-    p = Path(path_str)
-    if not p.exists():
-        return Check(
-            name=name, status=Status.FAIL,
-            detail=f"does not exist: {p}",
-        )
-    if not p.is_dir():
-        return Check(
-            name=name, status=Status.WARN,
-            detail=f"not a directory: {p}",
-        )
-    return Check(name=name, status=Status.OK, detail=str(p))
-
-
 def check_paths(config: Config) -> Check:
     if config.load_error:
         # The paths are blank only because the file with them can't be read.
         return Check(name="Settings", status=Status.FAIL, detail=config.load_error)
     parent = Check(name="Paths", status=Status.OK)
-    parent.children.append(_check_path("roms_dir", config.roms_dir))
-    parent.children.append(_check_path("hyperspin_dir", config.hyperspin_dir))
-    parent.children.append(
-        _check_path("rocketlauncher_dir", config.rocketlauncher_dir, optional=True)
-    )
-    parent.children.append(
-        _check_path("emulators_dir", config.emulators_dir, optional=True)
-    )
-    parent.children.append(
-        _check_path("ledblinky_dir", config.ledblinky_dir, optional=True)
-    )
+    for key in REQUIRED_FOLDERS + ("ledblinky_dir",):
+        value = getattr(config, key)
+        problem = config.path_problem(key)
+        if not value:
+            required = key in REQUIRED_FOLDERS
+            parent.children.append(Check(
+                name=key, status=Status.FAIL if required else Status.WARN,
+                detail="not set (required)" if required else "not set",
+                fix=f"spindoctor config set {key} <path>",
+            ))
+        else:
+            parent.children.append(Check(name=key, status=Status.FAIL if problem else Status.OK,
+                                         detail=problem or value))
     parent.status = _worst(c.status for c in parent.children)
     return parent
 
@@ -198,16 +178,11 @@ def check_binaries(config: Config) -> Check:
     parent = Check(name="External binaries", status=Status.OK)
 
     if config.mame_executable:
-        p = Path(config.mame_executable)
-        if not p.exists():
-            parent.children.append(Check(
-                name="mame_executable", status=Status.FAIL,
-                detail=f"does not exist: {p}",
-            ))
-        else:
-            parent.children.append(Check(
-                name="mame_executable", status=Status.OK, detail=str(p),
-            ))
+        problem = config.path_problem("mame_executable")
+        parent.children.append(Check(
+            name="mame_executable", status=Status.FAIL if problem else Status.OK,
+            detail=problem or config.mame_executable,
+        ))
     else:
         parent.children.append(Check(
             name="mame_executable", status=Status.WARN, detail="not configured",

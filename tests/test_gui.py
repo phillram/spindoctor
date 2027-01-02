@@ -357,6 +357,44 @@ def test_scan_never_keeps_a_backup_from_another_folder(monkeypatch, tmp_path, co
     assert app._picked_backup() == ""
 
 
+def test_the_new_backup_is_picked_after_making_it(monkeypatch, tmp_path, config_home):
+    root = _backed_up(config_home, monkeypatch, tmp_path)
+    app = _backup_gui(monkeypatch, tmp_path)
+    app._backup_label_var = _Value("")
+    app._backup_target_var.set(f'"{tmp_path / "out"}"')     # as Windows' "Copy as path" gives it
+    app._run_backup_create()
+    args = app._run_cli.call_args.args[1]
+    assert args[args.index("--target") + 1] == str(tmp_path / "out")
+
+    app._run_cli.call_args.kwargs["on_complete"](0)
+    assert app._picked_backup() == str(root)
+
+
+def test_the_backup_presets_keep_a_label_you_typed(monkeypatch, tmp_path):
+    app = _backup_gui(monkeypatch, tmp_path)
+    app._backup_label_var = _Value("")
+    app._preset_config_snapshot()
+    assert app._backup_label_var.get() == "config"
+    app._preset_full_backup()
+    assert app._backup_label_var.get() == ""
+    app._backup_label_var.set("before the move")
+    app._preset_config_snapshot()
+    app._preset_full_backup()
+    assert app._backup_label_var.get() == "before the move"
+
+
+def test_restore_over_the_backups_own_folder_says_to_move_it(monkeypatch, tmp_path, config_home):
+    root = _backed_up(config_home, monkeypatch, tmp_path)
+    inside = tmp_path / "Emulators" / root.name
+    root.rename(inside)
+    app = _backup_gui(monkeypatch, tmp_path)
+    app._backup_restore_path_var.set(str(inside))
+    app._run_backup_restore()
+    message = app.messagebox.showerror.call_args.args[1]
+    assert "emulators" in message and "Move the backup" in message
+    app._run_cli.assert_not_called()
+
+
 @pytest.mark.parametrize("answer", [True, False])
 def test_restore_question_names_what_will_be_restored(monkeypatch, tmp_path, config_home, answer):
     root = _backed_up(config_home, monkeypatch, tmp_path)
@@ -478,13 +516,14 @@ def test_migrate_undo_names_the_run_before_it_starts(picked, named):
     assert len(reading) == 2
 
 
-@pytest.mark.parametrize("selected,sent", [((0, 1), []), ((1,), ["--systems", "NES"])])
+@pytest.mark.parametrize("selected,sent", [
+    ((0, 1, 2), []), ((1, 2), ["--systems", "NES", "--systems", "Dot, Dash"])])
 def test_migrate_with_every_system_selected_moves_the_whole_folder(selected, sent):
     """Sending every name left the settings on the emptied games folder."""
     app = object.__new__(gui._SpinDoctorGUI)
-    names = ["MAME", "NES" + gui._NOT_IN_WHEEL_SUFFIX]
+    names = ["MAME", "NES" + gui._NOT_IN_WHEEL_SUFFIX, "Dot, Dash"]
     app._migrate_systems_lb = SimpleNamespace(
-        curselection=lambda: selected, size=lambda: 2, get=names.__getitem__)
+        curselection=lambda: selected, size=lambda: 3, get=names.__getitem__)
     app._migrate_target_var = _Value("E:\\NewCab")
     app._migrate_component_vars = {key: _Value(True) for key, _ in gui._MIGRATE_COMPONENTS}
     for name in ("keep_source", "verify", "no_update_config", "preserve_names"):
@@ -495,6 +534,24 @@ def test_migrate_with_every_system_selected_moves_the_whole_folder(selected, sen
     app._run_migrate()
 
     app._run_cli.assert_called_once_with("spindoctor", ["migrate", "--target", "E:\\NewCab", *sent])
+
+
+@pytest.mark.parametrize("unchecked", [False, True])
+def test_the_question_before_a_move_follows_the_options(unchecked):
+    app = object.__new__(gui._SpinDoctorGUI)
+    app._migrate_systems_lb = SimpleNamespace(curselection=lambda: ())
+    app._migrate_target_var = _Value("E:\\NewCab")
+    app._migrate_component_vars = {key: _Value(True) for key, _ in gui._MIGRATE_COMPONENTS}
+    app._migrate_keep_source_var = app._migrate_preserve_names_var = _Value(False)
+    app._migrate_verify_var = app._migrate_no_update_config_var = _Value(not unchecked)
+    app._global_apply_var, app._global_verbose_var = _Value(True), _Value(False)
+    app.messagebox = SimpleNamespace(askyesno=Mock(return_value=False))
+
+    app._run_migrate()
+
+    question = app.messagebox.askyesno.call_args[0][1]
+    assert ("Config paths will be updated" in question) is unchecked
+    assert ("SHA1-verify does nothing for a move" in question) is not unchecked
 
 
 # ─── custom-command presets ───────────────────────────────────────────────────
@@ -2386,7 +2443,7 @@ def test_register_path_drop_target_no_op_without_tkdnd(monkeypatch):
 
     dummy_var = _Value()
     # Should return without raising and without touching the widget.
-    app._register_path_drop_target(_DummyWidget(), dummy_var)
+    app._register_path_drop_target(_DummyWidget(), dummy_var, "roms_dir", "ROMs directory")
 
 
 def test_register_path_drop_target_wires_callback_when_tkdnd_present(monkeypatch):
@@ -2413,7 +2470,7 @@ def test_register_path_drop_target_wires_callback_when_tkdnd_present(monkeypatch
         app._tkdnd = _FakeTkDnd()
         var = app.tk.StringVar()
         widget = _FakeWidget()
-        app._register_path_drop_target(widget, var)
+        app._register_path_drop_target(widget, var, "roms_dir", "ROMs directory")
 
         assert registered == [("DND_Files",)]
         assert "<<Drop>>" in bindings
@@ -2426,7 +2483,7 @@ def test_register_path_drop_target_wires_callback_when_tkdnd_present(monkeypatch
         callback = bindings["<<Drop>>"]
         result = callback(_Event())
         assert result == "copy"
-        assert var.get() == "C:/Games/My ROMs"
+        assert var.get() == str(Path("C:/Games/My ROMs"))
 
         # And a plain (non-brace) drop with a file:// scheme prefix.
         class _Event2:
@@ -2434,7 +2491,7 @@ def test_register_path_drop_target_wires_callback_when_tkdnd_present(monkeypatch
             action = "link"
 
         callback(_Event2())
-        assert var.get() == "/tmp/MyFolder"
+        assert var.get() == str(Path("/tmp/MyFolder"))
     finally:
         app.root.destroy()
 
@@ -3945,12 +4002,13 @@ def test_startup_health_focuses_setup_tab_on_fresh_install(monkeypatch, tmp_path
 
 
 def test_startup_health_does_not_force_focus_when_config_exists(monkeypatch, tmp_path):
-    """An existing user shouldn't have their last-active tab overridden."""
+    """An existing user shouldn't have their last-active tab overridden. One who
+    skipped the wizard has a config.json too: closing the window saves its size."""
     from spindoctor import config as cfg_mod
     from spindoctor import gui as gui_mod
 
     existing_config = tmp_path / "config.json"
-    existing_config.write_text("{}", encoding="utf-8")
+    existing_config.write_text('{"roms_dir": "C:/Games"}', encoding="utf-8")
     monkeypatch.setattr(cfg_mod, "CONFIG_FILE", existing_config)
     monkeypatch.setattr(gui_mod, "CONFIG_FILE", existing_config)
 
@@ -3964,6 +4022,10 @@ def test_startup_health_does_not_force_focus_when_config_exists(monkeypatch, tmp
     app._startup_health_checks()
     # Tab choice preserved.
     app._nb.select.assert_not_called()
+
+    existing_config.write_text('{"gui_window_geometry": "800x600+1+1"}', encoding="utf-8")
+    app._startup_health_checks()
+    app._nb.select.assert_called_once_with(app._tab_base_names.index("Setup"))
 
 
 def test_tab_labels_carry_no_status_glyphs(monkeypatch):
@@ -5421,7 +5483,6 @@ def test_restoring_a_backup_names_its_system_when_all_systems_is_on(monkeypatch,
 def test_wizard_save_updates_the_setup_form(monkeypatch):
     app, _tk = _build_gui_for_test(monkeypatch)
     try:
-        app._setup_mark_clean()
         app._sync_setup_form({"roms_dir": r"X:\ROMs", "hyperspin_dir": r"X:\HyperSpin"})
         assert app._setup_vars["roms_dir"].get() == r"X:\ROMs"
         assert app._setup_vars["hyperspin_dir"].get() == r"X:\HyperSpin"
@@ -7498,6 +7559,18 @@ def test_repath_apply_button_follows_apply_changes(apply_on, expect_apply):
     assert bool(flashed) is not expect_apply
 
 
+@pytest.mark.parametrize("apply_on", [False, True])
+def test_clear_match_cache_follows_apply_changes(monkeypatch, apply_on):
+    app = _process_gui(monkeypatch)
+    app._match_system_var, app._global_apply_var = _Value("NES"), _Value(apply_on)
+    app._run_cli, app._flash_status = Mock(), Mock()
+    app.messagebox.askyesno = Mock(return_value=True)
+    app._match_clear()
+    assert app.messagebox.askyesno.called is apply_on
+    app._run_cli.assert_called_once_with(
+        "spindoctor", ["match", *(["clear", "--yes"] if apply_on else ["list"]), "--system", "NES"])
+
+
 # ─── LEDBlinky: animations, and questions before a big change ─────────────────
 
 
@@ -7719,6 +7792,8 @@ def _setup_gui(monkeypatch, config_home, **settings):
     app._cred_hint_vars = {f[0]: _Value() for f in gui._CRED_FIELDS}
     app._flash_status = Mock()
     app._refresh_systems = Mock()
+    app._run_background = _run_now
+    app.messagebox = Mock()
     return app
 
 
@@ -7781,8 +7856,140 @@ def test_setup_says_it_saved_a_folder_that_needs_a_login(monkeypatch, config_hom
     monkeypatch.setattr(config.Path, "exists", exists)
     app._save_setup()
     assert config.load_config().roms_dir == "//nas/Share/Games"
-    assert "roms_dir can't be opened" in app._flash_status.call_args[0][0]
+    assert "ROMs directory can't be opened" in app._flash_status.call_args[0][0]
     app._refresh_systems.assert_called_once()
+
+
+def test_setup_saves_wrong_folders_and_names_each(monkeypatch, config_home, tmp_path):
+    from spindoctor.config import load_config
+
+    folders = {name: tmp_path / name for name in ("Games", "HyperSpin", "Emulators", "RocketLauncher")}
+    for folder in (*folders.values(), tmp_path / "HyperSpin" / "Databases"):
+        folder.mkdir()
+    (tmp_path / "file").write_text("x")
+    keys = ("roms_dir", "hyperspin_dir", "emulators_dir", "rocketlauncher_dir")
+    app = _setup_gui(monkeypatch, config_home, **dict(zip(keys, map(str, folders.values()))))
+    intro = str(tmp_path / "HyperSpin" / "Intro.mp4")      # the first swap makes it
+    app._setup_vars["intro_video_target"].set(intro)
+    app._save_setup()
+    app.messagebox.showwarning.assert_not_called()
+
+    wrong = {"roms_dir": (tmp_path / "file", "ROMs directory is a file"),
+             "hyperspin_dir": (folders["Games"], "HyperSpin directory has no Databases folder"),
+             "emulators_dir": (tmp_path / "Gone", "Emulators directory does not exist"),
+             "rocketlauncher_dir": ("", "RocketLauncher directory is not set"),
+             "mame_executable": (tmp_path, "MAME executable is a folder")}
+    for key, (value, _problem) in wrong.items():
+        app._setup_vars[key].set(str(value))
+    app._save_setup()
+    assert load_config().roms_dir == str(tmp_path / "file")
+    warning = app.messagebox.showwarning.call_args[0][1]
+    assert warning.count("• ") == len(wrong)
+    for _value, problem in wrong.values():
+        assert problem in warning and problem in app._flash_status.call_args[0][0]
+
+
+def test_saving_setup_does_not_wait_for_the_drive(monkeypatch, config_home):
+    from spindoctor.config import load_config
+
+    app = _setup_gui(monkeypatch, config_home, roms_dir="C:/Games")
+    waiting = []
+    app._run_background = lambda work, done, _failed: waiting.append((work, done))
+    for folder in ("D:/Games", "E:/Games"):
+        app._setup_vars["roms_dir"].set(folder)
+        app._save_setup()
+        assert load_config().roms_dir == folder
+    app._refresh_systems.assert_not_called()
+    for work, done in reversed(waiting):        # the first save's answer comes last
+        done(work())
+    assert app._refresh_systems.call_count == 1
+    assert "E:/Games" in app._flash_status.call_args[0][0]
+
+
+def test_the_unsaved_mark_goes_when_the_edit_is_undone(monkeypatch, config_home):
+    app = _setup_gui(monkeypatch, config_home, roms_dir="C:/Games")
+    app._setup_save_btn = Mock()
+    for typed, label in (("C:/Game", "Save configuration *"), ("C:/Games", "Save configuration")):
+        app._setup_vars["roms_dir"].set(typed)
+        app._setup_mark_dirty()
+        assert app._setup_save_btn.configure.call_args[1]["text"] == label
+
+
+@pytest.mark.parametrize("key,dropped,taken", [
+    ("roms_dir", "Games", True), ("roms_dir", "mame.exe", False),
+    ("mame_executable", "mame.exe", True), ("mame_executable", "Games", False),
+])
+def test_a_dropped_file_never_fills_a_folder_box(monkeypatch, tmp_path, key, dropped, taken):
+    (tmp_path / "Games").mkdir()
+    (tmp_path / "mame.exe").write_text("x")
+    app = _process_gui(monkeypatch)
+    app._flash_validation = Mock()
+    var = _Value("before")
+    app._take_dropped_path(str(tmp_path / dropped), var, key, "The box")
+    assert var.get() == (str(tmp_path / dropped) if taken else "before")
+    assert app._flash_validation.called is not taken
+
+
+def test_setup_opens_the_folder_of_an_intro_video_that_is_not_there_yet(monkeypatch, tmp_path):
+    app = _process_gui(monkeypatch)
+    app._open_path = Mock()
+    app._open_setup_path(_Value(str(tmp_path / "Intro.mp4")), "intro_video_target")
+    assert app._open_path.call_args[0][0] == tmp_path
+    app._open_setup_path(_Value("mame.exe"), "mame_executable")     # a program on PATH
+    assert app._open_path.call_args[0][0] == Path("mame.exe")
+
+
+@pytest.mark.parametrize("cleared", ["screenscraper_pass", "screenscraper_devid", "thegamesdb_key"])
+def test_test_credentials_tests_a_cleared_field_as_blank(monkeypatch, config_home, cleared):
+    flags = {"screenscraper_pass": "--ss-pass", "screenscraper_devid": "--ss-devid", "thegamesdb_key": "--tgdb-key"}
+    app = _setup_gui(monkeypatch, config_home, screenscraper_user="me", screenscraper_pass="made-up",
+                     screenscraper_devid="dev", screenscraper_devpassword="made-up", thegamesdb_key="made-up")
+    app._cred_test_btn = Mock()
+    app._run_cli = Mock(return_value=True)
+    app._setup_vars[cleared].set("")
+    app._test_credentials()
+    args = app._run_cli.call_args[0][1]
+    assert args[args.index(flags[cleared]) + 1] == ""
+
+    for key in ("screenscraper_user", "screenscraper_pass", "thegamesdb_key"):
+        app._setup_vars[key].set("")
+    app._test_credentials()
+    app._run_cli.call_args[1]["on_complete"](0)
+    assert "nothing was tested" in app._set_status.call_args[0][0]
+
+
+def test_leaving_the_wizard_saves_nothing_and_asks_about_typed_folders(monkeypatch, config_home):
+    from spindoctor import config
+
+    app, tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._initial_scan = Mock()
+        app.messagebox = SimpleNamespace(askyesno=Mock(return_value=False))
+
+        def open_wizard():
+            before = set(app.root.winfo_children())
+            app._show_first_run_wizard()
+            win, = (w for w in set(app.root.winfo_children()) - before if w.winfo_class() == "Toplevel"
+                    and w.title().startswith("Welcome"))
+            return win
+
+        def find(widget, cls):
+            found = [widget] if widget.winfo_class() == cls else []
+            return found + [w for child in widget.winfo_children() for w in find(child, cls)]
+
+        win = open_wizard()
+        entry = find(win, "TEntry")[0]
+        entry.insert(0, "D:/Typed")
+        skip = next(b for b in find(win, "TButton") if b.cget("text") == "Skip")
+        skip.invoke()
+        app.messagebox.askyesno.assert_called_once()
+        assert win.winfo_exists()
+        entry.delete(0, "end")
+        skip.invoke()
+        app.messagebox.askyesno.assert_called_once()
+        assert not win.winfo_exists() and not config.CONFIG_FILE.exists()
+    finally:
+        app.root.destroy()
 
 
 def test_the_wizard_never_saves_a_blank_or_missing_folder_over_a_good_one(monkeypatch, config_home, tmp_path):

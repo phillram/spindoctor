@@ -296,3 +296,14 @@ def test_only_dated_backups_are_offered_and_never_the_one_in_use(isolated_home, 
     assert sorted(f.path.name for f in reports["db-backups"].files) == [
         "MAME.20260102_030405.bak", "MAME.20260102_030405_2.bak"]
     assert [f.path.name for f in reports["ledblinky-backups"].files] == ["controls.ini.20260102_030405.bak"]
+
+
+def test_listing_the_categories_does_not_search_the_cabinet(isolated_home, tmp_path, monkeypatch):
+    save_config(Config(roms_dir=str(tmp_path / "Games"), hyperspin_dir=str(tmp_path / "HyperSpin")))
+    for folder in ("Games", "HyperSpin/Databases", "HyperSpin/Media"):
+        (tmp_path / folder).mkdir(parents=True)
+    searched = []
+    monkeypatch.setattr(Path, "rglob", lambda self, pattern: searched.append(self) or iter(()))
+    result = CliRunner().invoke(cli, ["cleanup", "categories"])
+    assert result.exit_code == 0 and "db-backups" in result.output
+    assert not [p for p in searched if tmp_path / "Games" == p or tmp_path / "HyperSpin" in p.parents]
