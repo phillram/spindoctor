@@ -468,90 +468,108 @@ def test_migrate_components_match_cli_components():
     assert gui_keys == migrate_mod.ALL_COMPONENTS
 
 
+def _migrate_gui(**options):
+    """The Migration page's handlers, without its widgets."""
+    app = object.__new__(gui._SpinDoctorGUI)
+    names = [name for _key, name in gui._MIGRATE_COMPONENTS]
+    folders = dict(zip((key for key, _name in gui._MIGRATE_COMPONENTS), names))
+    app._migrate_table = SimpleNamespace(
+        checked=lambda: options.get("folders", list(folders)),
+        tree=SimpleNamespace(item=lambda key, _what: ("x", folders[key], f"D:\\Arcade\\{key}")))
+    app._migrate_systems = SimpleNamespace(
+        checked=lambda: options.get("systems", []),
+        tree=SimpleNamespace(get_children=lambda: ("MAME", "NES", "Dot, Dash")))
+    app._migrate_target_var = _Value(options.get("target", "E:\\NewCab"))
+    for name in ("keep_source", "verify", "no_update_config", "preserve_names"):
+        setattr(app, f"_migrate_{name}_var", _Value(options.get(name, False)))
+    app._fix_from_var, app._fix_to_var = _Value("D:\\Arcade"), _Value('"E:\\New Cab"')
+    app._global_apply_var, app._global_verbose_var = _Value(options.get("apply", False)), _Value(False)
+    app.messagebox = SimpleNamespace(askyesno=Mock(return_value=options.get("answer", True)))
+    app._run_cli = Mock()
+    app._flash_validation = Mock()
+    return app
+
+
 @pytest.mark.parametrize("answer", [True, False])
-@pytest.mark.parametrize("method,command", [
-    ("_run_migrate_undo", ["migrate", "--undo", "latest"]),
+@pytest.mark.parametrize("picked,named,does", [
+    (0, "moved Games to F:", "Move these folders back"),
+    (1, "changed paths from D: to E:", "Change these paths back"),
 ])
-def test_undo_buttons_ask_before_moving_files(method, command, answer):
-    """Undo has no dry run, so with Apply changes off these moved files unasked."""
-    app = object.__new__(gui._SpinDoctorGUI)
-    app._migrate_undo_var = _Value("latest")
-    app._run_background = lambda work, done, failed: failed(OSError("no list"))
-    app._global_apply_var = _Value(False)
-    app._global_verbose_var = _Value(False)
-    app.messagebox = SimpleNamespace(askyesno=Mock(return_value=answer))
-    app._run_cli = Mock()
-
-    getattr(app, method)()
-
-    app.messagebox.askyesno.assert_called_once()
-    ran = [run.args for run in app._run_cli.call_args_list]
-    assert ran == ([("spindoctor", command)] if answer else [])
-
-
-@pytest.mark.parametrize("picked,named", [("latest", "moved Games to F:"), ("migrate-1.json", "moved Emulators to E:")])
-def test_migrate_undo_names_the_run_before_it_starts(picked, named):
-    """A failed run was "latest", so a second click undid an older move unasked."""
-    app = object.__new__(gui._SpinDoctorGUI)
-    app._migrate_undo_var = _Value(picked)
-    app._global_verbose_var = _Value(False)
-    app.messagebox = SimpleNamespace(askyesno=Mock(return_value=True))
-    reading = []
-    app._run_background = lambda work, done, failed: reading.append(lambda: done(work()))
-    app._cli_json = lambda args: [{"name": "migrate-1.json", "run": "moved Emulators to E:"},
-                                  {"name": "migrate-2.json", "run": "moved Games to F:"}]
-    app._run_cli = Mock()
+def test_migrate_undo_names_the_run_before_it_starts(picked, named, does, answer):
+    """Undo has no dry run, so with Apply changes off these moved files unasked. And a failed
+    run was "latest", so a second click undid an older move."""
+    app = _migrate_gui(answer=answer)
+    app._migrate_runs = [{"name": "migrate-2.json", "run": "moved Games to F:"},
+                         {"name": "fix-paths-1.json", "run": "changed paths from D: to E:"}]
+    app._migrate_undo_combo = SimpleNamespace(current=lambda: picked)
 
     app._run_migrate_undo()
-    app._run_migrate_undo()    # a double-click
-    for finish in reading:
-        finish()
 
     app.messagebox.askyesno.assert_called_once()
     question = app.messagebox.askyesno.call_args.args[1]
-    sent = app._run_cli.call_args.args[1][-1]
-    assert named in question and sent in question and sent != "latest"
-
-    app._run_migrate_undo()
-    assert len(reading) == 2
+    assert named in question and does in question
+    ran = [run.args for run in app._run_cli.call_args_list]
+    assert ran == ([("spindoctor", ["migrate", "--undo", app._migrate_runs[picked]["name"]])] if answer else [])
 
 
-@pytest.mark.parametrize("selected,sent", [
-    ((0, 1, 2), []), ((1, 2), ["--systems", "NES", "--systems", "Dot, Dash"])])
-def test_migrate_with_every_system_selected_moves_the_whole_folder(selected, sent):
+@pytest.mark.parametrize("systems,sent", [
+    (["MAME", "NES", "Dot, Dash"], []), (["NES", "Dot, Dash"], ["--systems", "NES", "--systems", "Dot, Dash"])])
+def test_a_copy_with_every_system_ticked_takes_the_whole_folder(systems, sent):
     """Sending every name left the settings on the emptied games folder."""
-    app = object.__new__(gui._SpinDoctorGUI)
-    names = ["MAME", "NES" + gui._NOT_IN_WHEEL_SUFFIX, "Dot, Dash"]
-    app._migrate_systems_lb = SimpleNamespace(
-        curselection=lambda: selected, size=lambda: 3, get=names.__getitem__)
-    app._migrate_target_var = _Value("E:\\NewCab")
-    app._migrate_component_vars = {key: _Value(True) for key, _ in gui._MIGRATE_COMPONENTS}
-    for name in ("keep_source", "verify", "no_update_config", "preserve_names"):
-        setattr(app, f"_migrate_{name}_var", _Value(False))
-    app._global_apply_var = app._global_verbose_var = _Value(False)
-    app._run_cli = Mock()
-
+    app = _migrate_gui(systems=systems, keep_source=True)
     app._run_migrate()
+    assert app._run_cli.call_args.args == (
+        "spindoctor", ["migrate", "--target", "E:\\NewCab", "--keep-source", *sent])
 
-    app._run_cli.assert_called_once_with("spindoctor", ["migrate", "--target", "E:\\NewCab", *sent])
+
+def test_a_move_leaves_out_what_only_a_copy_can_do():
+    """Ticked for a copy, then hidden by choosing Move: the systems made the CLI refuse the move."""
+    app = _migrate_gui(systems=["NES"], verify=True, no_update_config=True, folders=["roms", "hyperspin"])
+    app._run_migrate()
+    assert app._run_cli.call_args.args[1] == [
+        "migrate", "--target", "E:\\NewCab", "--include", "roms,hyperspin", "--no-update-config"]
+
+
+@pytest.mark.parametrize("options,says", [
+    ({"target": " "}, "new folder"), ({"folders": []}, "at least one folder")])
+def test_a_move_needs_a_folder_and_a_place(options, says):
+    app = _migrate_gui(**options)
+    app._run_migrate()
+    app._run_cli.assert_not_called()
+    assert says in app._flash_validation.call_args.args[0]
 
 
 @pytest.mark.parametrize("unchecked", [False, True])
 def test_the_question_before_a_move_follows_the_options(unchecked):
-    app = object.__new__(gui._SpinDoctorGUI)
-    app._migrate_systems_lb = SimpleNamespace(curselection=lambda: ())
-    app._migrate_target_var = _Value("E:\\NewCab")
-    app._migrate_component_vars = {key: _Value(True) for key, _ in gui._MIGRATE_COMPONENTS}
-    app._migrate_keep_source_var = app._migrate_preserve_names_var = _Value(False)
-    app._migrate_verify_var = app._migrate_no_update_config_var = _Value(not unchecked)
-    app._global_apply_var, app._global_verbose_var = _Value(True), _Value(False)
-    app.messagebox = SimpleNamespace(askyesno=Mock(return_value=False))
+    """It names the folders that go, that the old ones are deleted, and the way back."""
+    app = _migrate_gui(apply=True, no_update_config=not unchecked, folders=["roms", "hyperspin"])
 
     app._run_migrate()
 
-    question = app.messagebox.askyesno.call_args[0][1]
-    assert ("Config paths will be updated" in question) is unchecked
-    assert ("SHA1-verify does nothing for a move" in question) is not unchecked
+    title, question = app.messagebox.askyesno.call_args.args
+    assert title == "Move the library?"
+    assert "Games: D:\\Arcade\\roms\nHyperSpin (the whole folder): D:\\Arcade\\hyperspin\n\n" in question
+    assert "old folders are deleted" in question and "Undo on this page moves everything back" in question
+    assert ("SpinDoctor's settings get the new folders" in question) is unchecked
+    assert "--apply" in app._run_cli.call_args.args[1]
+
+
+def test_the_question_before_a_copy_says_the_originals_stay():
+    app = _migrate_gui(apply=True, keep_source=True, systems=["NES"], answer=False)
+    app._run_migrate()
+    title, question = app.messagebox.askyesno.call_args.args
+    assert title == "Copy the library?"
+    assert "originals stay" in question and "only the 1 system(s) you ticked" in question
+    app._run_cli.assert_not_called()
+
+
+@pytest.mark.parametrize("apply,answer,sent", [(False, False, True), (True, True, True), (True, False, False)])
+def test_fix_paths_previews_until_apply_changes_is_on(apply, answer, sent):
+    app = _migrate_gui(apply=apply, answer=answer)
+    app._run_fix_paths()
+    assert app.messagebox.askyesno.called is apply
+    assert [run.args[1] for run in app._run_cli.call_args_list] == (
+        [["fix-paths", "--from", "D:\\Arcade", "--to", "E:\\New Cab"] + ["--apply"] * apply] if sent else [])
 
 
 # ─── custom-command presets ───────────────────────────────────────────────────
@@ -3099,46 +3117,6 @@ def test_fetch_meta_args_always_avoid_interactive_prompt(monkeypatch):
 # ─── 2.0 loose-ends bundle ────────────────────────────────────────────────────
 
 
-def test_run_migrate_apply_shows_confirm_dialog_keep_source(monkeypatch):
-    """Apply-mode migrate must ask for confirmation before shelling out.
-    The keep-source path uses the "reversible by deleting the
-    destination" wording so the user understands the blast radius is
-    smaller than a destructive move.
-    """
-    app = object.__new__(gui._SpinDoctorGUI)
-    app._migrate_target_var = _Value()
-    app._migrate_keep_source_var = _Value()
-    app._migrate_component_vars = {key: _Value(True) for key, _ in gui._MIGRATE_COMPONENTS}
-    app._migrate_systems_lb = SimpleNamespace(curselection=lambda: ())
-    app._migrate_verify_var = _Value(False)
-    app._migrate_no_update_config_var = _Value(False)
-    app._migrate_preserve_names_var = _Value(False)
-    app._global_apply_var = _Value(True)
-    app._global_verbose_var = _Value(False)
-    app.messagebox = SimpleNamespace(askyesno=Mock())
-    app._migrate_target_var.set("/tmp/spindoctor-test-dest")
-    app._migrate_keep_source_var.set(True)
-    app._global_apply_var.set(True)   # global apply replaced per-tab _migrate_apply_var
-    # All other component checkboxes default to True per the tab
-    # builder, so _selected_migrate_components returns None (which
-    # passes the guard).
-
-    asks: list[str] = []
-    monkeypatch.setattr(
-        app.messagebox, "askyesno",
-        lambda title, msg: asks.append((title, msg)) or False,
-    )
-    ran: list[list[str]] = []
-    monkeypatch.setattr(app, "_run_cli", lambda binary, args: ran.append(args))
-
-    app._run_migrate()
-
-    assert len(asks) == 1, "expected exactly one confirm dialog"
-    assert "Migrate library" in asks[0][0]
-    assert "--keep-source" in asks[0][1] or "originals stay" in asks[0][1]
-    assert not ran, "user said No — subprocess must not start"
-
-
 def test_meta_game_selection_clears_when_system_changes(monkeypatch, tmp_path):
     """Switching the System dropdown on Metadata & Media must blank the
     Game field — a stale game name from the previous system is at best
@@ -3178,44 +3156,6 @@ def test_meta_game_selection_clears_when_system_changes(monkeypatch, tmp_path):
         assert list(app._meta_game_combo["values"]) == ["Crazy Taxi"]
     finally:
         app.root.destroy()
-
-
-def test_run_migrate_apply_shows_confirm_dialog_destructive_move(monkeypatch):
-    """The destructive-move path must warn that originals will be
-    removed AND surface the undo-manifest path as the only recovery."""
-    app = object.__new__(gui._SpinDoctorGUI)
-    app._migrate_target_var = _Value()
-    app._migrate_keep_source_var = _Value()
-    app._migrate_component_vars = {key: _Value(True) for key, _ in gui._MIGRATE_COMPONENTS}
-    app._migrate_systems_lb = SimpleNamespace(curselection=lambda: ())
-    app._migrate_verify_var = _Value(False)
-    app._migrate_no_update_config_var = _Value(False)
-    app._migrate_preserve_names_var = _Value(False)
-    app._global_apply_var = _Value(True)
-    app._global_verbose_var = _Value(False)
-    app.messagebox = SimpleNamespace(askyesno=Mock())
-    app._migrate_target_var.set("/tmp/spindoctor-test-dest")
-    app._migrate_keep_source_var.set(False)
-    app._global_apply_var.set(True)   # global apply replaced per-tab _migrate_apply_var
-
-    asks: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        app.messagebox, "askyesno",
-        lambda title, msg: asks.append((title, msg)) or True,
-    )
-    ran: list[list[str]] = []
-    monkeypatch.setattr(app, "_run_cli", lambda binary, args: ran.append(args))
-
-    app._run_migrate()
-
-    assert len(asks) == 1
-    # The wording must mention the irreversible nature and the
-    # undo-manifest escape hatch — that's the load-bearing UX.
-    body = asks[0][1]
-    assert "MOVE" in body
-    assert "undo" in body.lower()
-    assert "manifest" in body.lower()
-    assert ran and "--apply" in ran[0]
 
 
 def test_main_menu_hide_and_save_writes_enabled_attribute(monkeypatch, tmp_path):
@@ -5055,7 +4995,7 @@ def test_repeated_controls_appear_once(monkeypatch):
         led = page_buttons("LEDBlinky")
         assert led.count("Normalize Colors.ini") == 1
         assert "Create backup now" not in page_buttons("Migration")
-        assert "Open Backup & Restore" in page_buttons("Migration")
+        assert "Back up…" in page_buttons("Migration")
         assert not hasattr(app, "_games_system_combo")
     finally:
         app.root.destroy()
@@ -6353,58 +6293,91 @@ def test_migration_updates_rom_paths_and_nothing_else(monkeypatch):
         app.root.destroy()
 
 
-def test_migration_list_ignores_the_system_filter(monkeypatch):
+def test_migration_shows_folders_systems_and_runs_by_itself(monkeypatch, tmp_path):
+    """Its systems follow the scan, not the sidebar's filter, and keep their ticks; its folders
+    and runs are read again each time the page is shown."""
+    build_all = gui._SpinDoctorGUI._build_all_pages
+    monkeypatch.setattr(gui._SpinDoctorGUI, "_build_all_pages", lambda _self: None)
     app, _tk = _build_gui_for_test(monkeypatch)
     try:
-        lb = getattr(app, "_migrate_systems_lb", None)
-        if lb is None:
-            pytest.skip("Migration list not built")
-        _fake_systems(monkeypatch, ["MAME", "Nintendo 64", "Sega Genesis"])
+        # The startup scan runs before the page exists.
+        _fake_systems(monkeypatch, ["MAME", "Main Menu", "Orphan"], wheel=["MAME"])
+        app._refresh_systems()
+        build_all(app)
+        systems = app._migrate_systems
+        assert [systems.tree.item(name, "values")[1:] for name in systems.tree.get_children()] == [
+            ("MAME", ""), ("Main Menu", ""), ("Orphan", "Not in wheel")]
+        systems.set_checked("Orphan", True)
+        _fake_systems(monkeypatch, ["Atari 2600", "MAME", "Orphan"], wheel=["MAME", "Orphan"])
         app._system_filter_var.set("mame")
         app._refresh_systems()
         assert list(app._current_system_combo["values"]) == ["MAME"]
-        assert lb.size() == 3
+        assert systems.tree.get_children() == ("Atari 2600", "MAME", "Orphan") and systems.checked() == ["Orphan"]
+
+        for folder in ("ROMs", "HyperSpin"):
+            (tmp_path / "Arcade" / folder).mkdir(parents=True)
+        config = gui.Config()
+        config.roms_dir, config.hyperspin_dir = str(tmp_path / "Arcade" / "ROMs"), str(tmp_path / "Arcade" / "HyperSpin")
+        config.emulators_dir = str(tmp_path / "Arcade" / "Gone")
+        monkeypatch.setattr(gui, "load_config", lambda: config)
+        monkeypatch.setattr(app, "_run_background", lambda work, done, failed: done(work()))
+        runs = [{"name": "migrate-1.json", "run": "older"}, {"name": "migrate-2.json", "run": "newer"}]
+        monkeypatch.setattr(app, "_cli_json", lambda _args: list(runs))
+        app._refresh_migration()
+        now = {key: app._migrate_table.tree.item(key, "values")[2] for key in app._migrate_table.tree.get_children()}
+        assert now == {"roms": config.roms_dir, "hyperspin": config.hyperspin_dir,
+                       "emulators": f"{config.emulators_dir} (not found)",
+                       "rocketlauncher": "Not set on the Setup page", "ledblinky": "Not set on the Setup page"}
+        assert app._selected_migrate_components() is None
+        assert app._fix_from_var.get() == str(tmp_path / "Arcade")
+        assert app._migrate_undo_combo.get() == "newer"
+        app._migrate_undo_combo.current(1)
+        app._migrate_table.set_checked("ledblinky", False)
+        runs.append({"name": "migrate-3.json", "run": "newest"})
+        app._refresh_migration()
+        assert app._migrate_undo_combo.get() == "older"
+        assert app._selected_migrate_components() == "roms,hyperspin,emulators,rocketlauncher"
+        runs.clear()
+        app._refresh_migration()
+        assert app._migrate_undo_combo.get() == "Nothing to undo" and "disabled" in app._migrate_undo_btn.state()
     finally:
         app._system_filter_var.set("")
         app.root.destroy()
 
 
-def test_migration_list_is_filled_when_its_page_is_built(monkeypatch):
-    # The startup scan runs before the page exists, so building it has to
-    # fill the list from that scan.
-    build_all = gui._SpinDoctorGUI._build_all_pages
-    monkeypatch.setattr(gui._SpinDoctorGUI, "_build_all_pages", lambda _self: None)
+def test_a_slow_read_doesnt_bring_an_undone_run_back(monkeypatch):
+    app = object.__new__(gui._SpinDoctorGUI)
+    later = _Later(monkeypatch, app)
+    app._migrate_runs = []
+    app._show_migrate_runs = lambda runs, _none: shown.append([run["name"] for run in runs])
+    shown, answers = [], [[], [{"name": "migrate-1.json"}]]
+    app._cli_json = lambda _args: answers.pop()
+    app._refresh_migration()        # when the page opens
+    app._refresh_migration()        # when an undo is done
+    opened, after = later.jobs[1], later.jobs[3]
+    shown.clear()
+    for work, done, _failed in (opened, after):
+        done(work())
+    assert shown == [[]]
+
+
+def test_migration_shows_one_job_and_says_what_its_buttons_do(monkeypatch):
     app, _tk = _build_gui_for_test(monkeypatch)
     try:
-        assert not hasattr(app, "_migrate_systems_lb")
-        _fake_systems(monkeypatch, ["MAME", "Main Menu", "Orphan"], wheel=["MAME"])
-        app._refresh_systems()
-        build_all(app)
-        assert list(app._migrate_systems_lb.get(0, "end")) == [
-            "MAME", "Main Menu", "Orphan" + gui._NOT_IN_WHEEL_SUFFIX,
-        ]
-    finally:
-        app.root.destroy()
+        move, fix = app._migrate_jobs["move"], app._migrate_jobs["fix"]
+        assert move.winfo_manager() and not fix.winfo_manager()
+        assert app._migrate_for_move.winfo_manager() and not app._migrate_for_copy.winfo_manager()
+        assert (app._migrate_go.cget("text"), app._fix_go.cget("text")) == ("Preview move", "Preview paths")
 
-
-def test_migration_list_keeps_the_selection_when_refilled(monkeypatch):
-    app, _tk = _build_gui_for_test(monkeypatch)
-    try:
-        lb = app._migrate_systems_lb
-
-        def selected():
-            return [lb.get(i) for i in lb.curselection()]
-
-        _fake_systems(monkeypatch, ["MAME", "NES", "Orphan"], wheel=["MAME", "NES"])
-        app._refresh_systems()
-        lb.selection_set(1, 2)
-        app._refresh_systems()
-        assert selected() == ["NES", "Orphan" + gui._NOT_IN_WHEEL_SUFFIX]
-        # Follows the system, not its position or its badge.
-        _fake_systems(monkeypatch, ["Atari 2600", "MAME", "NES", "Orphan"],
-                      wheel=["MAME", "Orphan"])
-        app._refresh_systems()
-        assert selected() == ["NES" + gui._NOT_IN_WHEEL_SUFFIX, "Orphan"]
+        app._global_apply_var.set(True)
+        assert (app._migrate_go.cget("text"), app._fix_go.cget("text")) == ("Move now", "Fix paths now")
+        app._migrate_keep_source_var.set(True)
+        app._show_migrate_mode()
+        assert app._migrate_go.cget("text") == "Copy now"
+        assert app._migrate_for_copy.winfo_manager() and not app._migrate_for_move.winfo_manager()
+        app._migrate_job.set("fix")
+        app._show_migrate_job()
+        assert fix.winfo_manager() and not move.winfo_manager()
     finally:
         app.root.destroy()
 
@@ -8466,26 +8439,6 @@ def test_worker_callbacks_run_on_the_tk_thread_in_order():
     gui._SpinDoctorGUI._run_tk_calls(app)
     assert ran == [("worker", 1), ("worker", 2)]
     assert errors and "ZeroDivisionError" in errors[0]
-
-
-@pytest.mark.parametrize("apply_on, expect_apply", [(False, False), (True, True)])
-def test_repath_apply_button_follows_apply_changes(apply_on, expect_apply):
-    """Step 6's Apply button rewrote the INIs even with Apply changes off."""
-    from types import SimpleNamespace
-
-    from spindoctor import gui
-
-    sent, flashed = [], []
-    app = SimpleNamespace(
-        _repath_system_var=SimpleNamespace(get=lambda: "NES"),
-        _repath_path_var=SimpleNamespace(get=lambda: r"E:\Games\NES"),
-        _global_apply_var=SimpleNamespace(get=lambda: apply_on),
-        _flash_validation=flashed.append, _flash_status=flashed.append,
-        _run_cli=lambda binary, args: sent.append(args),
-    )
-    gui._SpinDoctorGUI._run_repath_system(app, apply=True)
-    assert sent == [["repath-system", "NES", "--rom-path", r"E:\Games\NES"] + (["--apply"] if expect_apply else [])]
-    assert bool(flashed) is not expect_apply
 
 
 @pytest.mark.parametrize("apply_on", [False, True])

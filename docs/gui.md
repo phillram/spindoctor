@@ -245,12 +245,27 @@ names the HyperSpin and RocketLauncher files that still hold the old paths.
 
 ### Migration
 
-Move or copy selected components, optionally verify, update configuration and
-inspect/undo prior runs. Folders inside HyperSpin move with it. Selecting systems
-is for copies: a move takes the whole games folder. The output ends with the
-RocketLauncher and HyperSpin settings that still name the old folder, and what fixes each; step 5
-updates the ROM folders only. Undo names the run it will reverse before it starts.
-Emulator-internal paths still need manual checking.
+First choose the job:
+
+- **Move or copy my library.** Tick the folders, each shown with where it is now, and
+  fill in the new one. "HyperSpin" is the whole folder here; on Backup & Restore it is
+  two parts, menus and media. Folders inside HyperSpin move with it. **Preview move**
+  lists the folders, every settings file whose paths change, the paths that stay as they
+  are, and what stays behind, such as backups. With **Apply changes** on, the button reads
+  **Move now** and asks first. A move also changes the paths of emulators, ROMs, and PC
+  games in the settings of RocketLauncher, HyperSpin, and LEDBlinky, after a backup.
+  A copy changes nothing else, and its output has the command that switches everything to
+  it. **More options** has the folder names, and for a copy a check of every file and a
+  list of systems: a move always takes the whole games folder.
+- **Fix paths: I moved it, or a drive letter changed.** Changes one old folder, or a whole
+  drive such as `D:`, to the new one in the settings of SpinDoctor, HyperSpin,
+  RocketLauncher, and LEDBlinky. It moves no files. **Preview paths** lists every file,
+  line, and old and new path, and what it leaves alone and why. **Update RocketLauncher
+  INIs**, also here, gives RocketLauncher each system's games folder from SpinDoctor's settings.
+
+**Undo** lists the moves, copies, and path fixes, newest first, and names the run before it
+starts. The emulators' own settings still need checking by hand.
+[Guide](workflows.md#migration).
 
 ![Migration](screenshots/14-migration.png)
 

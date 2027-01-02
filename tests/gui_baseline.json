@@ -3504,35 +3504,7 @@
     "outcome": "command"
    }
   },
-  "Migration / Step 1 — Current configuration / Show current paths": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor config show"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor config show"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Migration / Step 2 — Backup before migrating / Open Backup & Restore": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Migration / Step 3 — Migration settings / Browse": {
+  "Migration / Fix paths / Browse": {
    "apply": {
     "outcome": "dialog"
    },
@@ -3540,91 +3512,37 @@
     "outcome": "dialog"
    }
   },
-  "Migration / Step 3 — Migration settings / Clear": {
+  "Migration / Fix paths / Browse #2": {
    "apply": {
-    "outcome": "ui"
+    "outcome": "dialog"
    },
    "dry": {
-    "outcome": "ui"
+    "outcome": "dialog"
    }
   },
-  "Migration / Step 3 — Migration settings / Select all": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Migration / Step 3 — Migration settings / Start migration": {
+  "Migration / Fix paths / Fix paths now": {
    "apply": {
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor migrate --target \"<CAB>/Staging\" --apply"
+      "run": "spindoctor fix-paths --from \"<CAB>\" --to \"<CAB>/Staging\" --apply"
      }
     ],
     "outcome": "command"
-   },
+   }
+  },
+  "Migration / Fix paths / Preview paths": {
    "dry": {
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor migrate --target \"<CAB>/Staging\""
+      "run": "spindoctor fix-paths --from \"<CAB>\" --to \"<CAB>/Staging\""
      }
     ],
     "outcome": "command"
    }
   },
-  "Migration / Step 4 — Undo a previous migration / List manifests": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor migrate --list-manifests"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor migrate --list-manifests"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Migration / Step 4 — Undo a previous migration / Refresh": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Migration / Step 4 — Undo a previous migration / Undo": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 1,
-      "run": "spindoctor migrate --undo latest"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 1,
-      "run": "spindoctor migrate --undo latest"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Migration / Step 5 — Update RocketLauncher after migration / Update RocketLauncher INIs": {
+  "Migration / Fix paths / Update RocketLauncher INIs": {
    "apply": {
     "commands": [
      {
@@ -3644,27 +3562,31 @@
     "outcome": "command"
    }
   },
-  "Migration / Step 6 — Re-prefix game paths after a drive change / Apply": {
+  "Migration / More options / Tick all": {
    "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor repath-system \"Nintendo Entertainment System\" --rom-path \"<CAB>/Staging\" --apply"
-     }
-    ],
-    "outcome": "command"
+    "outcome": "ui"
    },
    "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor repath-system \"Nintendo Entertainment System\" --rom-path \"<CAB>/Staging\""
-     }
-    ],
-    "outcome": "command"
+    "outcome": "ui"
    }
   },
-  "Migration / Step 6 — Re-prefix game paths after a drive change / Browse": {
+  "Migration / More options / Untick all": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Migration / Move or copy / Back up…": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Migration / Move or copy / Browse": {
    "apply": {
     "outcome": "dialog"
    },
@@ -3672,24 +3594,34 @@
     "outcome": "dialog"
    }
   },
-  "Migration / Step 6 — Re-prefix game paths after a drive change / Preview": {
+  "Migration / Move or copy / Move now": {
    "apply": {
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor repath-system \"Nintendo Entertainment System\" --rom-path \"<CAB>/Staging\""
+      "run": "spindoctor migrate --target \"<CAB>/Staging\" --apply"
      }
     ],
     "outcome": "command"
-   },
+   }
+  },
+  "Migration / Move or copy / Preview move": {
    "dry": {
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor repath-system \"Nintendo Entertainment System\" --rom-path \"<CAB>/Staging\""
+      "run": "spindoctor migrate --target \"<CAB>/Staging\""
      }
     ],
     "outcome": "command"
+   }
+  },
+  "Migration / Undo / Undo": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
    }
   },
   "Setup / Browse": {
@@ -5024,6 +4956,18 @@
   "find-orphan-media --system <SYSTEM>": {
    "exit": 0,
    "run": "spindoctor find-orphan-media --system \"Nintendo Entertainment System\""
+  },
+  "fix-paths --from <OLD_FOLDER> --to <NEW_FOLDER>": {
+   "exit": 0,
+   "run": "spindoctor fix-paths --from \"<CAB>\" --to \"<CAB>/Staging\""
+  },
+  "fix-paths --from <OLD_FOLDER> --to <NEW_FOLDER> --apply": {
+   "exit": 0,
+   "run": "spindoctor fix-paths --from \"<CAB>\" --to \"<CAB>/Staging\" --apply"
+  },
+  "fix-paths --undo latest --apply": {
+   "exit": 0,
+   "run": "spindoctor fix-paths --undo latest --apply"
   },
   "generate-config": {
    "exit": 0,

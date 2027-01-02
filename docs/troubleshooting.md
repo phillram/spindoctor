@@ -851,6 +851,9 @@ Check internal emulator paths, not only `Rom_Path`.
   HyperSpin folder. Run `migrate --undo latest`, check the folders in Setup, and migrate
   again with a current release.
 - **Restoring to new drive letters:** preview `backup restore --use-current-paths`.
+- **A drive letter changed, or you moved the library yourself:** preview
+  `fix-paths --from D: --to E:`, or the two folders
+  ([Migration](workflows.md#migration)).
 - **A folder ending in `.before-restore` is beside one of your folders:** a restore was
   cut off, and your files from before it are in there. Restore that part again with
   `--overwrite`: [backup and restore](workflows.md#backup--restore).

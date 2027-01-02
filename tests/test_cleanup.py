@@ -99,6 +99,13 @@ def test_safe_flag_categories(isolated_home):
     assert safe["restructure-manifests"] is False
 
 
+def test_the_undo_records_of_fixed_paths_are_listed_with_those_of_moves(isolated_home):
+    folder = cleanup_mod.CONFIG_DIR / "migrations"
+    _touch(folder / "migrate-20270101-100000.json", "{}")
+    _touch(folder / "fix-paths-20270101-110000.json", "{}")
+    assert scan(Config())["migration-manifests"].count == 2
+
+
 def test_cleanup_safety_flags_agree_across_cli_and_gui(isolated_home):
     from spindoctor.gui import _CLEANUP_CATEGORIES, _HAND_MADE_CATEGORIES
     reports = scan(Config())

@@ -225,8 +225,8 @@ files newer than the backup's stay. `--use-current-paths` restores to the folder
 configured on this PC and keeps those folder settings. A folder from the backup
 that doesn't exist on this PC is never put in the settings, and a folder set here
 stays when the backup has none. After such a restore, the end names the HyperSpin
-and RocketLauncher settings files that still hold the old paths. They aren't
-rewritten.
+and RocketLauncher settings files that still hold the old paths, and gives the
+`fix-paths` command that changes them.
 Keep the backup outside the source tree. A backup inside a folder it restores to
 can't be restored from there: the preview says to move it first. `backup list` marks
 a backup incomplete when a part was deleted from it.
@@ -266,8 +266,9 @@ needs its own `--systems`. A move within one drive needs no
 free space, unless a program has a file in the folder open. The folder is then
 copied, and the move stops if there is no room for that.
 
-A copy leaves SpinDoctor's settings on the old folders, and ends with the commands
-that switch them to the copy.
+A copy leaves every setting on the old folders, and ends with the one `fix-paths`
+command that switches SpinDoctor, and the settings files in the copy, to the copy. Undo
+that run before you undo the copy.
 
 A move to another drive copies each folder, checks the names, sizes, and dates of
 the copied files, and only then deletes the old one. `--verify`, which compares
@@ -276,28 +277,50 @@ untouched. Files that
 can't be deleted, usually because a program has them open, don't stop the move:
 it ends by naming them, and you can delete that old folder yourself.
 
-A move doesn't rewrite RocketLauncher's own settings. It ends with a list of the
-files that still name the old folder (emulator programs, ROM folders, and PC
-games), and what fixes each: a SpinDoctor command, the matching step in the GUI,
-or RocketLauncherUI. It also lists HyperSpin's settings files that still name it.
-Undo lists the files that name the new folder in the same way.
+A move changes the paths in other programs' settings too, before it deletes the old
+folder: emulator programs, ROM folders, and PC games in RocketLauncher's settings and
+modules, and the paths in HyperSpin's and LEDBlinky's settings. A path that starts with
+`..\` changes only when the move breaks it, for example because the new folder has another
+name. The preview lists the files (every line with `--verbose`), the paths that stay as
+they are, and what stays behind: backups, other folders in the settings, components you
+left out, and ROMs or PC games in folders of their own. The files as they were go to an
+`old-paths-<date>` folder in the backup folder. A file that can't be changed, because a
+program has it open, doesn't stop the move: it ends by naming the file and the
+`fix-paths` command for it. When a move stops halfway, the paths follow the folders that
+did move. Undo puts the old paths back.
+
+`--no-update-config` leaves only SpinDoctor's own settings on the old folders.
+
 A move also names the links (symbolic links and junctions) in the moved folders that
 still lead to the old one: delete those and make them again.
-For the ROM folders, run step 5 on the Migration page, or:
 
-```text
-spindoctor generate-config --no-main-menu --no-global-emulators --apply
-```
-
-![The Migration page, with its numbered steps](screenshots/14-migration.png)
+![The Migration page](screenshots/14-migration.png)
 
 **New PC:** create a backup, configure destination paths there, then preview
 `backup restore --use-current-paths`. Include settings deliberately, since they
 contain credentials; folders you configured there stay as they are. A SpinDoctor snapshot is not a Windows image.
 
-**Already moved manually:** update configuration and system overrides;
-use `repath-system --help` for PCLauncher prefixes, also for games with their own INI.
-The new folder has to be there. It leaves a `Rom_Path` that
+**Already moved by hand, or the drive letter changed:** change the old folder, or the
+whole drive, to the new one (GUI: **Migration → Fix paths**):
+
+```text
+spindoctor fix-paths --from D:\Arcade --to E:\NewCab
+spindoctor fix-paths --from D: --to E: --apply
+spindoctor fix-paths --undo latest
+```
+
+It changes SpinDoctor's settings; HyperSpin's `Settings\*.ini`, `Menu\*\Settings.ini`,
+and Startup Script; RocketLauncher's `Settings` and module INIs, with PCLauncher's games;
+and LEDBlinky's `Settings.ini`. Nothing else in a file changes, and no files move. Only
+whole folder names count, in any case and with either slash: `D:\Arcade` doesn't match
+`D:\Arcade2`. Repeat `--from` and `--to` in pairs for several folders. The preview lists
+every line, and what it leaves alone: paths that start with `..\`, which stay right while
+the folders keep their places beside each other (it says which lead to nothing), other
+folders, and a drive letter on its own, which can be a disc drive. Each file is backed up
+first. A path you changed again since stays when you undo.
+
+To give a PCLauncher system a folder by its name instead, use `repath-system --help`,
+also for games with their own INI. The new folder has to be there. It leaves a `Rom_Path` that
 names the wheel's PCLauncher INIs (`Modules\PCLauncher\<system>`), or another ROM
 folder that didn't move, as it is, and backs up the RocketLauncher settings it
 changes. Emulator-internal paths
@@ -555,6 +578,7 @@ command-specific, not universal guarantees.
 |---|---|
 | XML/INI edits with a `.bak` | Inspect `backup sidecar --help`, or restore a reviewed backup |
 | Migration | `migrate --undo latest`, or a manifest's path or file name from `migrate --list-manifests` |
+| Fixed paths | `fix-paths --undo latest`, or a file name from `migrate --list-manifests`; the files as they were: `scrub-restore <old-paths-folder>` |
 | Curation archive | `curate --undo` (the last archive run, every system it covered; with `--system`, only that system's last one; with `--manifest FILE`, that one) |
 | Black, unplayable or silent video fix | `check-videos --undo --apply` (the originals of the last fix) |
 | Media import | `media-scan --undo` (the last import), or `media-scan --undo --manifest <manifest>` |

@@ -46,6 +46,7 @@ def _placeholders(cab: Cabinet) -> Dict[str, str]:
         "<VALUE>": staging, "<N>": "3", "<PCT>": "50", "<POSITION>": "1", "<QUERY>": game.split()[0], "<THEME>": "Default",
         "<WINDOW_TITLE>": "Nestopia", "<C1,C2,C3,C4,C5,C6>": "Red,Green,Blue,Yellow,White,Cyan",
         "<SYSTEM1,SYSTEM2>": "{},MAME".format(system), "<STAGING>": staging,
+        "<OLD_FOLDER>": str(cab.root), "<NEW_FOLDER>": staging,
     }
 
 
@@ -143,6 +144,8 @@ def _setup_for(preset: str):
                 {"<MANIFEST>": "<NEWEST:home:.spindoctor/edits/*.json>"})
     if preset.startswith("migrate --undo latest"):
         return [["migrate", "--target", "<STAGING>/Migrated", "--apply"]], {}
+    if preset.startswith("fix-paths --undo latest"):
+        return [["fix-paths", "--from", "<OLD_FOLDER>", "--to", "<NEW_FOLDER>", "--apply"]], {}
     return None
 
 

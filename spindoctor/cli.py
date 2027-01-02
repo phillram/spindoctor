@@ -16646,7 +16646,7 @@ def _note_no_rl_settings(config: Config, system_name: str, out_base: Optional[Pa
     )
     console.print(
         f'  [cyan]spindoctor generate-config --system "{escape(system_name)}" --no-main-menu --apply[/cyan]'
-        "  (GUI: Metadata & Media > Update RocketLauncher INIs)", soft_wrap=True,
+        "  (GUI: Migration > Fix paths > Update RocketLauncher INIs)", soft_wrap=True,
     )
 
 
@@ -18406,8 +18406,33 @@ def _print_hyperspin_old_paths(hyperspin_dir, moved, which) -> None:
     """Name HyperSpin's settings files with the path a *moved* folder no longer has."""
     from .migrate import hyperspin_old_paths
 
-    _print_some(f"These HyperSpin settings still name {which} folder. Change it in HyperHQ, or in the file:",
+    _print_some(f"These HyperSpin settings still name {which} folder. Change it in HyperHQ, or with "
+                "spindoctor fix-paths (in the GUI: Migration, \"Fix paths\"):",
                 hyperspin_old_paths(hyperspin_dir, moved))
+
+
+def _print_path_changes(plan, *, every_line: bool) -> None:
+    """The settings files a fix-paths *plan* changes, with each value or with the first one of every file."""
+    by_file: dict = {}
+    for change in plan.changes:
+        by_file.setdefault(change.file, []).append(change)
+    for number, (file, changes) in enumerate(by_file.items()):
+        if every_line:
+            _print_as_is(file, style="cyan")
+            for c in changes:
+                _print_as_is(f"  line {c.line}, {c.key}: {c.old} → {c.new}")
+        elif number == 20:
+            console.print(f"  · and {len(by_file) - number} more file(s); add --verbose to list every line")
+            break
+        else:
+            first = changes[0]
+            more = f", and {len(changes) - 1} more" if len(changes) > 1 else ""
+            _print_as_is(f"  · {file}: {first.old} → {first.new}{more}")
+
+
+def _print_as_is(text: str, style: str = "") -> None:
+    """*text* on one line. ``escape`` would double the backslash at the end of ``E:\\``."""
+    console.print(text, style=style or None, markup=False, highlight=False, soft_wrap=True)
 
 
 def _print_some(title: str, lines: list, *, style: str = "yellow", most: int = 10, where: str = "") -> None:
@@ -19249,19 +19274,26 @@ def diff(backup_folder, component):
                    "found. Deletes a --keep-source copy only while the originals are "
                    "still there and the settings don't use the copy.")
 @click.option("--list-manifests", is_flag=True,
-              help="List all migration manifests on disk and exit.")
+              help="List the migration and fix-paths manifests on disk and exit.")
 @click.option("--json", "as_json", is_flag=True,
               help="With --list-manifests, print each one's name and what it did as JSON.")
-@click.option("--verbose", is_flag=True, help="Print each component's folder as it is moved or copied.")
+@click.option("--verbose", is_flag=True,
+              help="Print each component's folder as it is moved or copied, and every path that changes in a "
+                   "settings file.")
 def migrate(target, include, systems, apply_changes, keep_source, verify,
             no_update_config, preserve_names, undo_path, list_manifests, as_json, verbose):
     """Migrate the library to a new drive.
 
     \b
     Move (or copy) ROMs, HyperSpin, Emulators, RocketLauncher, and LEDBlinky
-    folders to a new drive in one shot. Updates ~/.spindoctor/config.json so
-    SpinDoctor keeps working at the new location. Every applied migration
-    writes a manifest you can undo.
+    folders to a new drive in one shot. A move also updates
+    ~/.spindoctor/config.json, and the paths of emulators, ROMs, and PC games in
+    the settings files of RocketLauncher, HyperSpin, and LEDBlinky, which are
+    backed up first. Every applied migration writes a manifest you can undo.
+
+    \b
+    If you moved the library yourself, or its drive letter changed, use
+    spindoctor fix-paths instead.
 
     \b
     Examples:
@@ -19290,14 +19322,14 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
     """
     from .migrate import (
         MIGRATIONS_DIR, apply_migration, describe_manifest, find_manifest,
-        format_bytes, free_bytes, links_to_old_places,
-        list_manifests as list_migrate_manifests,
-        normalize_components, plan_migration, space_needed, target_folder, undo_migration,
+        format_bytes, free_bytes, links_to_old_places, list_runs, normalize_components,
+        paths_to_change, plan_migration, space_needed, stays_behind, target_folder, undo_migration,
     )
+    from .fix_paths import RECORD_PREFIX, fix_command
 
     # ── --list-manifests ──────────────────────────────────────────────────────
     if list_manifests:
-        manifests = list_migrate_manifests()
+        manifests = list_runs()
         if as_json:
             import json as _json
             click.echo(_json.dumps([{"name": m.name, "run": describe_manifest(m)} for m in manifests]))
@@ -19313,9 +19345,12 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
             try:
                 import json as _json
                 data = _json.loads(m.read_text(encoding="utf-8"))
+                if m.name.startswith(RECORD_PREFIX):
+                    tbl.add_row(m.name, ", ".join(escape(new) for _old, new in data["paths"]), "fix paths")
+                    continue
                 mode = "copy" if data.get("keep_source") else "move"
                 tbl.add_row(m.name, data.get("target_root", ""), mode)
-            except (OSError, ValueError):
+            except (OSError, ValueError, KeyError, TypeError):
                 tbl.add_row(m.name, "[red]?[/red]", "[red]?[/red]")
         console.print(tbl)
         return
@@ -19329,6 +19364,9 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
             else:
                 err_console.print(f"[red]Manifest not found:[/red] {undo_path}")
             sys.exit(1)
+        if manifest.name.startswith(RECORD_PREFIX):
+            _undo_fix_paths(manifest)
+            return
         console.print(f"[blue bold]Undo migration[/blue bold]: {manifest.name}")
         console.print(f"  {escape(describe_manifest(manifest))}")
         before = _cfg()
@@ -19343,13 +19381,16 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
             )
         if summary["config_restored"]:
             console.print("  [green]+[/green] config points at the old folders again")
+        if summary.get("paths_changed"):
+            console.print(f"  [green]+[/green] changed {summary['paths_changed']} path(s) back in settings files")
         for leftover in summary.get("leftovers", []):
             console.print(f"  [yellow]![/yellow] {escape(leftover)}")
         for err in summary["errors"]:
             console.print(f"  [red]✗[/red] {escape(err)}")
         _print_old_paths(before.rocketlauncher_dir, summary.get("reverted", []), "new")
         _print_hyperspin_old_paths(before.hyperspin_dir, summary.get("reverted", []), "the new")
-        if summary["errors"]:
+        _print_some("These settings files couldn't be changed:", summary.get("paths_failed", []), style="red")
+        if summary["errors"] or summary.get("paths_failed"):
             sys.exit(1)
         return
 
@@ -19440,6 +19481,17 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
             console.print(f"  [cyan]ROM folder of {escape(system)}[/cyan] → {escape(folder)}")
     elif keep_source:
         console.print("\n[dim]--keep-source: config will NOT be updated.[/dim]")
+    if not keep_source:
+        paths = paths_to_change(config, [(m.src, m.dest) for m in plan.moves])
+        if paths.changes:
+            console.print(f"\nPaths in settings files that will be changed too, after a backup: {len(paths.changes)}, "
+                          f"in {len(paths.files)} file(s)", highlight=False)
+            _print_path_changes(paths, every_line=verbose)
+        if paths.left_alone:
+            _print_some("Paths in settings files that stay as they are:", paths.left_alone, style="bold")
+        _print_some("These settings files can't be read, so their paths won't be changed:", paths.unread)
+    if not systems_filter:
+        _print_some("Stays where it is:", stays_behind(plan, config), style="bold", most=30)
     if verify and not keep_source:
         console.print("[yellow]--verify only checks copies made with --keep-source, so this move doesn't use it.[/yellow] "
                       "A move compares names, sizes, and dates before it deletes the originals.")
@@ -19492,18 +19544,24 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
     )
     for leftover in plan.leftovers:
         console.print(f"[yellow]{escape(leftover)}[/yellow]")
-    if (keep_source or no_update_config) and (plan.config_updates or plan.rom_path_updates):
-        what = "the copy" if keep_source else "the moved folders"
-        console.print(f"\nSpinDoctor's settings still name the old folders. To use {what}, change these on the "
-                      "Setup page and save, or run:", highlight=False)
+    if keep_source and (plan.config_updates or plan.rom_path_updates):
+        console.print("\nEverything still uses the old folders. To use the copy, run this, or fill in each pair of "
+                      "folders on the Migration page under \"Fix paths\":", highlight=False)
+        console.print(f"  {escape(fix_command([(m.src, m.dest) for m in plan.moves]))} --apply",
+                      highlight=False, soft_wrap=True)
+    elif no_update_config and (plan.config_updates or plan.rom_path_updates):
+        console.print("\nSpinDoctor's settings still name the old folders. To use the moved folders, change these on "
+                      "the Setup page and save, or run:", highlight=False)
         for key, folder in plan.config_updates.items():
             console.print(f'  spindoctor config set {key} "{escape(folder)}"', highlight=False, soft_wrap=True)
         for system, folder in plan.rom_path_updates.items():
             console.print(f'  spindoctor config system set "{escape(system)}" --rom-path "{escape(folder)}"',
                           highlight=False, soft_wrap=True)
-        console.print("Then update the ROM folders in RocketLauncher's settings with step 5 on the Migration page.")
     if not keep_source:
         moved = [(m.src, m.dest) for m in plan.moves]
+        if plan.paths_changed:
+            console.print(f"Changed {plan.paths_changed} path(s) in settings files. The files as they were are in "
+                          f"{escape(str(plan.paths_backup))}", highlight=False, soft_wrap=True)
         links = links_to_old_places(moved)
         if links:
             console.print("\n[yellow]These links still lead to the old folder. Delete each one and make it again:[/yellow]")
@@ -19513,6 +19571,149 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
                 console.print(f"  and {len(links) - 20} more")
         _print_old_paths(config.rocketlauncher_dir, moved, "old")
         _print_hyperspin_old_paths(config.hyperspin_dir, moved, "the old")
+        if plan.paths_failed:
+            _print_some("These settings files couldn't be changed:", plan.paths_failed, style="red")
+            sys.exit(1)
+
+
+# ─── fix-paths ───────────────────────────────────────────────────────────────
+
+@cli.command("fix-paths")
+@click.option("--from", "old_folders", multiple=True, metavar="FOLDER",
+              help="The old folder, such as D:\\Arcade, or a whole drive, such as D:. Repeat it, with a --to for "
+                   "each, to change several at once.")
+@click.option("--to", "new_folders", multiple=True, metavar="FOLDER",
+              help="The folder or drive that it is now.")
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="Change the files. Without this flag, lists every line that would change.")
+@click.option("--undo", "undo_path", default=None,
+              help="Take back a run: 'latest', or a file name from migrate --list-manifests. A path that was "
+                   "changed again since stays as it is.")
+def fix_paths_cmd(old_folders, new_folders, apply_changes, undo_path):
+    """Change an old folder or drive letter in every settings file that names it.
+
+    \b
+    For a library that you moved yourself, or whose drive letter changed. It
+    moves no files. Changes the paths in:
+      - SpinDoctor's own settings
+      - HyperSpin: Settings\\*.ini, Menu\\*\\Settings.ini, and the Startup Script
+      - RocketLauncher: Settings (Global Emulators.ini, and each system's
+        Emulators.ini and Games.ini), and the modules, with PCLauncher's games
+      - LEDBlinky: Settings.ini
+
+    \b
+    Every file is backed up first. Only whole folder names count: D:\\Arcade
+    doesn't match D:\\Arcade2. Paths that start with ..\\ stay as they are, and
+    so do other folders; both are listed.
+
+    \b
+    Examples:
+      spindoctor fix-paths --from D:\\Arcade --to E:\\NewCab
+      spindoctor fix-paths --from D: --to E: --apply
+      spindoctor fix-paths --undo latest
+    """
+    from .fix_paths import RECORD_PREFIX, apply_paths, list_records, plan_paths, whole_folder
+    from .migrate import find_manifest
+
+    if undo_path:
+        records = list_records()
+        record = (records[-1] if records else None) if undo_path == "latest" else find_manifest(undo_path)
+        if record is None:
+            err_console.print("[red]No fix-paths run to undo.[/red]" if undo_path == "latest"
+                              else f"[red]Manifest not found:[/red] {escape(undo_path)}")
+            sys.exit(1)
+        if not record.name.startswith(RECORD_PREFIX):
+            err_console.print(f"[red]That isn't a fix-paths run.[/red] Use: spindoctor migrate --undo {record.name}")
+            sys.exit(1)
+        _undo_fix_paths(record)
+        return
+
+    if not old_folders or len(old_folders) != len(new_folders):
+        err_console.print("[red]Give a --from and a --to, one of each for every folder that changed.[/red]")
+        sys.exit(1)
+    try:
+        pairs = [(whole_folder(old), whole_folder(new)) for old, new in zip(old_folders, new_folders)]
+    except ValueError as e:
+        err_console.print(f"[red]{escape(str(e))}[/red]")
+        sys.exit(1)
+    same = next((old for old, new in pairs if old.casefold() == new.casefold()), None)
+    if same:
+        err_console.print(f"[red]The old and the new folder are the same:[/red] {same}")
+        sys.exit(1)
+
+    config = _cfg()
+    if config.load_error:
+        err_console.print(f"[red]{escape(config.load_error)}[/red]")
+        sys.exit(1)
+    for old, new in pairs:
+        _print_as_is(f"{old} → {new}", style="bold blue")
+        if not os.path.isdir(new):
+            _print_as_is(f"{new} doesn't exist. Connect the drive it is on, or check the spelling.", style="yellow")
+        if os.path.isdir(old):
+            _print_as_is(f"{old} is still there. This only changes paths, and moves no files.", style="yellow")
+    plan = plan_paths(config, pairs)
+
+    if plan.settings:
+        console.print("\n[cyan]SpinDoctor's settings[/cyan]")
+        for setting in plan.settings:
+            _print_as_is(f"  {setting.name}: {setting.old} → {setting.new}")
+    if plan.changes:
+        console.print()
+        _print_path_changes(plan, every_line=True)
+    _print_some("Left as they are:", plan.left_alone, style="bold", most=20)
+    console.print("\n[dim]Not checked: the emulators' own settings, scripts such as .bat and .ahk files, and "
+                  "shortcuts.[/dim]")
+    _print_some("Not checked, because they can't be found or read:", plan.missing + plan.unread)
+
+    if not plan.changes and not plan.settings:
+        console.print("\n[yellow]No setting that could be checked names the old folder.[/yellow]"
+                      if plan.missing or plan.unread else "\n[green]No setting names the old folder.[/green]")
+    elif not apply_changes:
+        count = _paths_count(len(plan.changes), len(plan.files), len(plan.settings))
+        console.print(f"\n[yellow bold][DRY RUN][/yellow bold] {count} would change. Close HyperSpin and "
+                      "RocketLauncher, then re-run with [cyan]--apply[/cyan].", highlight=False)
+    else:
+        from ._errors import humanize_oserror
+
+        try:
+            result = apply_paths(plan, config)
+        except OSError as e:
+            err_console.print(f"[red]Nothing was changed.[/red] {escape(humanize_oserror(e, action='fix the paths'))}")
+            sys.exit(1)
+        console.print(f"\n[green]✓[/green] Changed {_paths_count(result.values, result.files, result.settings)}.",
+                      highlight=False)
+        if result.backup:
+            console.print(f"  The files as they were are in {escape(str(result.backup))}", highlight=False, soft_wrap=True)
+        if result.record:
+            console.print(f"  To take this back: [cyan]spindoctor fix-paths --undo {result.record.name}[/cyan]",
+                          highlight=False, soft_wrap=True)
+        _print_some("These couldn't be changed. Run the same command again when they are free:",
+                    result.failed, style="red")
+        if result.failed:
+            sys.exit(1)
+    if apply_changes and (plan.missing or plan.unread):
+        sys.exit(1)
+
+
+def _paths_count(values: int, files: int, settings: int) -> str:
+    parts = [f"{values} path(s) in {files} file(s)"] if values else []
+    parts += [f"{settings} of SpinDoctor's settings"] if settings else []
+    return " and ".join(parts) or "nothing"
+
+
+def _undo_fix_paths(record: Path) -> None:
+    from .fix_paths import undo_paths
+    from .migrate import describe_manifest
+
+    _check_undo_record(record, "changes", "file", "key", "old", "new")
+    console.print(f"[blue bold]Undo fix-paths[/blue bold]: {record.name}")
+    console.print(f"  {escape(describe_manifest(record))}", highlight=False, soft_wrap=True)
+    result = undo_paths(record)
+    console.print(f"  [green]+[/green] changed {result.values} path(s) in settings files, and {result.settings} of "
+                  "SpinDoctor's settings, back to what they were")
+    if result.failed:
+        _print_some("These couldn't be changed back. Undo again when they are free:", result.failed, style="red")
+        sys.exit(1)
 
 
 # ─── batch-edit / rename / clone ─────────────────────────────────────────────

@@ -40,7 +40,7 @@ spindoctor add-system "Nintendo Entertainment System"
 
 Review the add-system plan, then repeat with `--apply`. It doesn't write
 RocketLauncher's settings for the system: it names the `generate-config`
-command that does (GUI: **Metadata & Media → Update RocketLauncher INIs**).
+command that does (GUI: **Migration → Fix paths → Update RocketLauncher INIs**).
 Use `add-pc-system` for installed PC games. SpinDoctor creates database/config/media scaffolding,
 not the emulator or the games.
 
