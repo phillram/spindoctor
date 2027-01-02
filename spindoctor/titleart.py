@@ -260,15 +260,39 @@ def find_font(name: str) -> Path:
 
 
 def font_for(text: str, font: Optional[Path] = None, latin=_LATIN_FONTS) -> Optional[Path]:
-    """A font file with the letters of *text*: *font* when given, else a bold
-    one from the PC.  None means Pillow's built-in font."""
-    if font:
-        return Path(font)
+    """A font file with the letters of *text*: *font* when given, unless it
+    lacks some and another here has them, else a bold one from the PC.  None
+    means Pillow's built-in font."""
+    own = Path(font) if font else None
+    if own is not None and not lacks_letters(own, text):
+        return own
     if any(0xAC00 <= ord(c) <= 0xD7A3 or 0x1100 <= ord(c) <= 0x11FF for c in text):
-        return _first_font(_HANGUL_FONTS)
-    if any(ord(c) >= 0x2E80 for c in text):
-        return _first_font(_CJK_FONTS) or _first_font(latin)
-    return _first_font(latin)
+        found = _first_font(_HANGUL_FONTS)
+    elif any(ord(c) >= 0x2E80 for c in text):
+        found = _first_font(_CJK_FONTS) or _first_font(latin)
+    else:
+        found = _first_font(latin)
+    return found if own is None or (found is not None and not lacks_letters(found, text)) else own
+
+
+def lacks_letters(font: Path, text: str) -> bool:
+    """Whether the font file *font* would draw a box for a letter of *text*.
+    False for one that can't be read: drawing with it says why."""
+    try:
+        return not all(_has_letter(Path(font), c) for c in text if c.isprintable() and not c.isspace())
+    except TitleArtError:
+        return False
+
+
+@lru_cache(maxsize=4096)
+def _has_letter(font: Path, letter: str) -> bool:
+    # Pillow doesn't say which letters a font has. U+10FFFF is none, so it
+    # draws what the font puts in place of a letter it lacks.
+    def drawn(c: str):
+        mask = _load(font, 40).getmask(c)
+        return mask.size, bytes(mask)
+
+    return drawn(letter) != drawn("\U0010ffff")
 
 
 @lru_cache(maxsize=64)

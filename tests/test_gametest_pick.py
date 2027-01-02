@@ -79,6 +79,25 @@ def test_count_draws_from_all_wheels_together(tmp_path):
     assert all(g.launch for g in plan.games)
 
 
+def test_typed_names_are_all_tested_and_the_rest_explained(tmp_path):
+    """Five names with 3 random games tested three, and a broken or mistyped one said "0 of 0"."""
+    cfg = build_cabinet(tmp_path)
+    db = cfg.databases_dir / "NES" / "NES.xml"
+    db.write_text(db.read_text(encoding="utf-8").replace('name="Bravo"', 'name="Bravo [h1]"'), encoding="utf-8")
+    (Path(cfg.roms_dir) / "NES" / "Bravo.nes").rename(Path(cfg.roms_dir) / "NES" / "Bravo [h1].nes")
+    names = ["alpha", "Bravo [h1]", "Missing", "Gone", "Hidden"]
+    for limit in ({"per_system": 1}, {"count": 1}, {}):
+        plan = gametest.pick_games(cfg, systems=["NES"], games=names, **limit)
+        assert [(g.game, g.launch) for g in plan.games] == [
+            ("Alpha", True), ("Bravo [h1]", True), ("Missing", False)], limit
+        assert plan.unmatched == [("Gone", "no game on NES has that name"),
+                                  ("Hidden", "it is turned off in the game list of NES")]
+    plan = gametest.pick_games(cfg, systems=["NES"], games=["Alpha", "*"], per_system=1, seed=1)
+    assert len(plan.games) == 2 and plan.games[0].game == "Alpha" and not plan.unmatched
+    plan = gametest.pick_games(cfg, systems=["NES"], games=["Alpha"], genres=["Puzzle"])
+    assert plan.games == [] and plan.unmatched == [("Alpha", "its genre isn't the one picked")]
+
+
 def test_game_patterns_list_every_match(tmp_path):
     cfg = build_cabinet(tmp_path)
     plan = gametest.pick_games(cfg, systems=["NES"], games=["?ravo", "miss*"])

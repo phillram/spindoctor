@@ -489,8 +489,9 @@ Set both pool and target paths. Enabled videos live directly in the pool;
 `Disabled/` is excluded. Add copies in, remove retires, restore re-enables.
 Check accepted extensions and actual playable content.
 
-If logon swap fails, test `introvideo swap` manually (preview, then Apply),
-check the task's stored EXE path and regenerate autorun after moves/upgrades.
+If logon swap fails, test `introvideo swap` manually (preview, then Apply).
+`introvideo list` says whether auto-run is on or out of date; **Enable auto-run**
+(`introvideo install-autorun --apply`) writes its files and task again.
 Task registration is Windows-only and separate from startup wheel refresh.
 
 - **Black screen at start-up until a key is pressed:** HyperSpin is stuck on an

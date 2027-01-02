@@ -16,6 +16,12 @@ from . import config as _config
 from ._utils import atomic_write_bytes
 
 
+#: Files in a run's folder that ask it to stop: close the open game at once, or
+#: let it finish its test (or recording) and start no other.
+STOP_NOW = "stop-request"
+STOP_AFTER_GAME = "stop-after-game"
+
+
 class ActiveRunError(RuntimeError):
     """A game test run is in progress, or was interrupted and not recovered."""
 

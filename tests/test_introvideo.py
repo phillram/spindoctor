@@ -115,6 +115,18 @@ def test_add_videos_batch_validates_all_before_copying(layout, tmp_path):
     assert not (pool_dir / "good.mp4").exists()
 
 
+def test_a_webm_is_listed_and_a_file_that_is_no_video_is_refused(layout, tmp_path):
+    """Both were copied in, and then no list showed them."""
+    cfg, pool_dir, _target = layout
+    for name in ("New.webm", "notes.txt"):
+        (tmp_path / name).write_bytes(b"x" * 10)
+    with pytest.raises(IntroVideoError, match="notes.txt isn't a video SpinDoctor takes, so nothing was added"):
+        add_videos(cfg, [tmp_path / "New.webm", tmp_path / "notes.txt"], apply=True)
+    assert not (pool_dir / "New.webm").exists()
+    add_videos(cfg, [tmp_path / "New.webm"], apply=True)
+    assert "New.webm" in [v.filename for v in list_videos(cfg)]
+
+
 def test_remove_video_dry_run_does_not_move(layout):
     cfg, pool_dir, _target = layout
     result = remove_videos(cfg, ["Capcom Intro.mp4"], apply=False)[0]
@@ -283,6 +295,19 @@ def test_swap_video_uses_rng_for_reproducibility(layout):
     # Both files should show up across enough seeds — proves it's a real
     # pick over the pool, not always returning the same/first entry.
     assert picks == {"Capcom Intro.mp4", "FF16 Victory Theme.mp4"}
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_swap_video_fails_at_once_without_the_targets_folder(layout, tmp_path, monkeypatch, apply):
+    """It tried for 3 minutes, then asked "still in use?"."""
+    cfg, _pool_dir, _target = layout
+    monkeypatch.setattr("spindoctor.introvideo.time.sleep", lambda _s: pytest.fail("waited"))
+    cfg.intro_video_target = str(tmp_path / "Gone" / "Intro.mp4")
+    with pytest.raises(IntroVideoError, match="Gone doesn't exist"):
+        swap_video(cfg, apply=apply)
+    cfg.intro_video_target = str(tmp_path)
+    with pytest.raises(IntroVideoError, match="is a folder, not a video file"):
+        swap_video(cfg, apply=apply)
 
 
 def test_swap_video_retries_past_a_transient_lock(layout, monkeypatch):
@@ -483,12 +508,21 @@ def test_autorun_status_not_supported_propagates(monkeypatch):
         autorun_status()
 
 
-def test_autorun_status_not_stale_on_source_install(monkeypatch):
-    # Non-frozen: the bat calls bare "spindoctor", nothing version-
-    # specific to go stale, regardless of whether a bat file even exists.
+@pytest.mark.parametrize("broken", ["", "no vbs", "no bat", "no wait"])
+def test_autorun_status_on_a_source_install(layout, tmp_path, monkeypatch, broken):
+    """A task from 5.0.0, which doesn't wait for the intro, and one whose .vbs
+    is gone both read "enabled"."""
     monkeypatch.setattr(autostart_mod, "task_exists", lambda name=None: True)
+    monkeypatch.setattr(autostart_mod, "create_logon_task", lambda command, name: autostart_mod.TaskCreateResult(
+        name=name, command=command, output=""))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "fakehome")
     monkeypatch.setattr(sys, "frozen", False, raising=False)
-    assert autorun_status().stale is False
+    task = install_autorun(layout[0], apply=True)
+    if broken == "no wait":
+        task.bat_path.write_text('@echo off\r\nstart /LOW /B /WAIT "" spindoctor introvideo swap --apply\r\n')
+    elif broken:
+        (task.vbs_path if broken == "no vbs" else task.bat_path).unlink()
+    assert autorun_status().stale is bool(broken)
 
 
 def test_autorun_status_stale_when_bat_missing(tmp_path, monkeypatch):
@@ -534,9 +568,11 @@ def test_autorun_status_not_stale_when_bat_matches_current_install(tmp_path, mon
     bat_dir = fake_home / ".spindoctor"
     bat_dir.mkdir(parents=True)
     (bat_dir / SWAP_BAT_FILENAME).write_text(
-        f'@echo off\r\nstart /LOW /B /WAIT "" "{exe_dir / "spindoctor-gui.exe"}" --run-tool spindoctor introvideo swap --apply\r\n'
+        "@echo off\r\nset SPINDOCTOR_WAIT=2\r\n"
+        f'start /LOW /B /WAIT "" "{exe_dir / "spindoctor-gui.exe"}" --run-tool spindoctor introvideo swap --apply\r\n'
         "exit /b %errorlevel%\r\n",
         encoding="utf-8",
     )
+    (bat_dir / SWAP_BAT_FILENAME).with_suffix(".vbs").write_text("")
 
     assert autorun_status().stale is False

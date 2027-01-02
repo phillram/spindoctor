@@ -7,6 +7,7 @@ which is what we assert on macOS/Linux runners.
 """
 from __future__ import annotations
 
+import subprocess
 import sys
 from dataclasses import dataclass
 
@@ -141,6 +142,17 @@ def test_delete_logon_task_propagates_failure(monkeypatch):
     )
     with pytest.raises(RuntimeError):
         autostart.delete_logon_task()
+
+
+def test_a_refusal_names_the_task_it_is_about(monkeypatch):
+    """The intro task's error was about "the auto-refresh task"."""
+    monkeypatch.setattr(autostart.sys, "platform", "win32")
+    monkeypatch.setattr(autostart, "_run_schtasks", lambda _args: subprocess.CompletedProcess(
+        [], 1, stdout="", stderr="ERROR: Access is denied."))
+    for change in (lambda: autostart.create_logon_task("cmd", name="Intro Swap"),
+                   lambda: autostart.delete_logon_task(name="Intro Swap")):
+        with pytest.raises(RuntimeError, match="the task 'Intro Swap'"):
+            change()
 
 
 def test_delete_logon_task_returns_output_on_success(monkeypatch):

@@ -547,6 +547,9 @@ class _Tree:
     def selection(self):
         return self.picked
 
+    def selection_set(self, iids):
+        self.picked = tuple(iids)
+
 
 class _Note:
     text = ""
@@ -555,22 +558,28 @@ class _Note:
         self.text = text
 
 
-def test_gui_lists_only_logos_that_can_be_switched_with_their_state(saved, tmp_path, monkeypatch):
+def _logos_page():
     from spindoctor import gui
 
+    app = gui._SpinDoctorGUI.__new__(gui._SpinDoctorGUI)
+    app._boot_intros_tree, app._boot_intros_note = _Tree(), _Note()
+    app._run_background = lambda work, on_done, _on_error: on_done(work())
+    app._refresh_boot_intros_list()
+    return app
+
+
+def test_gui_lists_only_logos_that_can_be_switched_with_their_state(saved, tmp_path, monkeypatch):
     emus = tmp_path / "Emulators"
     _put(emus / "Dolphin" / "Dolphin.exe", b"MZ")
     _put(emus / "Dolphin" / "portable.txt", "")
     _put(emus / "Dolphin" / "User" / "Config" / "Dolphin.ini", "[Core]\nCPUThread = True\n")
     _register(tmp_path / "RocketLauncher", "Dolphin", "Dolphin\\Dolphin.exe")
 
-    app = gui._SpinDoctorGUI.__new__(gui._SpinDoctorGUI)
-    app._boot_intros_tree, app._boot_intros_note = _Tree(), _Note()
-    app._refresh_boot_intros_list()
+    app = _logos_page()
     # DuckStation can be switched (logo on now); Dolphin has no IPL.bin; SSF has no setting.
     assert [(text, values) for _iid, text, values in app._boot_intros_tree.rows] == [
         ("DuckStation", ("PlayStation", "On"))]
-    assert app._boot_intros_note.text == "1 more need a boot ROM or BIOS file first: Dolphin."
+    assert app._boot_intros_note.text.startswith("Can't turn the logo on yet. Dolphin: needs GameCube IPL")
 
     ran = []
     app._global_apply_var = type("Var", (), {"get": lambda self: False})()
@@ -579,22 +588,56 @@ def test_gui_lists_only_logos_that_can_be_switched_with_their_state(saved, tmp_p
     assert ran == [["boot-intros", "off", "DuckStation"]]
 
 
-def test_gui_rows_name_only_their_own_emulator(saved, tmp_path):
-    from spindoctor import gui
+def test_gui_lists_a_logo_that_is_on_without_its_file(saved, tmp_path):
+    """Those GameCube games don't start until it's off, and the page hid it. One
+    never started was said to need a BIOS file."""
+    emus, rl = tmp_path / "Emulators", tmp_path / "RocketLauncher"
+    _put(emus / "Dolphin" / "Dolphin.exe", b"MZ")
+    _put(emus / "Dolphin" / "portable.txt", "")
+    _put(emus / "Dolphin" / "User" / "Config" / "Dolphin.ini", "[Core]\nSkipIPL = False\n")
+    _register(rl, "Dolphin", "Dolphin\\Dolphin.exe")
+    _put(emus / "Flycast" / "flycast.exe", b"MZ")
+    _register(rl, "Flycast", "Flycast\\flycast.exe")
+    app = _logos_page()
+    rows = app._boot_intros_tree.rows
+    assert [(text, values[1]) for _iid, text, values in rows] == [
+        ("Dolphin", "On, file missing"), ("DuckStation", "On")]
+    assert "Dolphin: needs GameCube IPL" in app._boot_intros_note.text
+    assert "Flycast: settings file not found" in app._boot_intros_note.text
 
+    app._global_apply_var = type("Var", (), {"get": lambda self: False})()
+    app._boot_intros_tree.picked = (rows[0][0],)
+    app._run_cli = lambda prog, args, on_complete=None: on_complete(0)
+    app._boot_intros_set(False, selected=True)          # a preview keeps the row picked for Apply
+    assert [app._boot_intros_names[iid] for iid in app._boot_intros_tree.picked] == ["Dolphin"]
+
+
+def test_two_folders_of_one_name_are_told_apart(saved, tmp_path):
+    """Both rows read the same, and turning one off turned off both."""
+    emus, rl = tmp_path / "Emulators", tmp_path / "RocketLauncher"
+    for place in ("New", "Old"):
+        _put(emus / place / "Flycast" / "flycast.exe", b"MZ")
+        _register(rl, f"Flycast {place}", f"{place}\\Flycast\\flycast.exe")
+    found = boot_intros.survey(config_mod.load_config())
+    labels = [t.label for t in found.targets if t.setting.id == "flycast"]
+    assert labels == [f"Flycast ({emus / place / 'Flycast'})" for place in ("New", "Old")]
+    assert [t.label for t in boot_intros.select(found, [labels[0]])] == labels[:1]
+    assert len(boot_intros.select(found, ["flycast"])) == 2
+
+
+def test_gui_rows_name_only_their_own_emulator(saved, tmp_path):
     emus, rl = tmp_path / "Emulators", tmp_path / "RocketLauncher"
     _put(emus / "Flycast" / "flycast.exe", b"MZ")
     _put(emus / "Flycast" / "emu.cfg", "[config]\nrend.vsync = yes\n")
     _put(emus / "Flycast" / "data" / "dc_boot.bin")
     _register(rl, "Flycast", "Flycast\\flycast.exe")
-    _retroarch(emus, rl, cores=("flycast_libretro",))    # no Dreamcast BIOS: not listed
+    _retroarch(emus, rl, cores=("flycast_libretro",))    # no Dreamcast BIOS
 
-    app = gui._SpinDoctorGUI.__new__(gui._SpinDoctorGUI)
-    app._boot_intros_tree, app._boot_intros_note = _Tree(), _Note()
-    app._refresh_boot_intros_list()
+    app = _logos_page()
     rows = app._boot_intros_tree.rows
-    assert [text for _iid, text, _values in rows] == ["DuckStation", "Flycast"]
-    assert app._boot_intros_note.text == "1 more need a boot ROM or BIOS file first: Flycast (RetroArch)."
+    assert [(text, values[1]) for _iid, text, values in rows] == [
+        ("DuckStation", "On"), ("Flycast", "On"), ("Flycast (RetroArch)", "On, file missing")]
+    assert app._boot_intros_note.text.startswith("Can't turn the logo on yet. Flycast (RetroArch): needs ")
 
     ran = []
     app._global_apply_var = type("Var", (), {"get": lambda self: False})()
@@ -604,7 +647,7 @@ def test_gui_rows_name_only_their_own_emulator(saved, tmp_path):
     app._boot_intros_set(True, selected=True)
     found = boot_intros.survey(config_mod.load_config())
     picked = [sorted(t.setting.id for t in boot_intros.select(found, args[2:])) for args in ran]
-    assert picked == [["duckstation", "flycast"], ["flycast"]]
+    assert picked == [["duckstation", "flycast", "flycast-core"], ["flycast"]]
 
 
 def test_unknown_name_exits_1_and_lists_the_names(saved):

@@ -109,6 +109,32 @@ def test_installed_fonts_go_by_their_names(tmp_path, monkeypatch):
         titleart.installed_fonts.cache_clear()
 
 
+def test_a_font_without_the_titles_letters_gives_way(tmp_path, monkeypatch):
+    """A Japanese title in Impact was a row of empty boxes."""
+    class Mask(bytes):
+        size = (1, 1)
+
+    class Face:
+        def __init__(self, letters):
+            self.letters = letters
+
+        def getmask(self, c):
+            return Mask((c if c in self.letters else "box").encode())
+
+    mine, gothic, other = tmp_path / "mine.ttf", tmp_path / "gothic.ttc", tmp_path / "other.ttf"
+    faces = {mine: Face("ABC1"), gothic: Face("ABC\u30a2"), other: Face("ABC1\u00c9")}
+    monkeypatch.setattr(titleart, "_load", lambda path, _size: faces[path])
+    monkeypatch.setattr(titleart, "_first_font", lambda names: gothic if names is titleart._CJK_FONTS else other)
+    titleart._has_letter.cache_clear()
+    try:
+        assert titleart.font_for("ABC 1", mine) == mine
+        assert titleart.font_for("A \u30a2", mine) == gothic
+        assert titleart.font_for("A\u00c9", mine) == other
+        assert titleart.font_for("A\u0416", mine) == mine         # nobody has it: the font that was asked for
+    finally:
+        titleart._has_letter.cache_clear()
+
+
 def test_fonts_can_be_named(tmp_path, monkeypatch):
     for name in ("Fancy.TTF", "other.otf", "notes.txt"):
         (tmp_path / name).write_bytes(b"x")

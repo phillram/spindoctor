@@ -160,7 +160,8 @@ tell), in `--style chrome`, `gold` or `white`, or like a lit display: `lcd`
 (a handheld's greenish LCD), and `led`, `vfd` and `neon`, which glow in their
 color instead of casting a shadow. `--font` takes a font file, or the name of
 one installed on the PC (`--font bahnschrift`, `--font impact`); without it a
-heavy font is picked. A wheel's Main Menu logo is drawn the same way:
+heavy font is picked. A title with letters the font lacks (a Japanese one in
+Impact) is drawn in another font that has them. A wheel's Main Menu logo is drawn the same way:
 `--system "Main Menu" --game "<wheel>" --style vfd`. `--colors
 TOP,MIDDLE,BOTTOM` (`#rrggbb` each) replaces the style's letter colors.
 `--effect` puts a `shadow`, a `glow` or nothing (`flat`) round the letters,
@@ -195,7 +196,9 @@ In the GUI, **2. Wheel pictures** is a small designer: draw the wheel's games
 or the wheel's own Main Menu logo; pick a style, any installed font (the list
 loads the first time it opens), your own top, middle and bottom colors (click
 a color button for the color dialog), and an effect with its glow color; and
-see a preview of the wheel's name or any text before anything is made. The
+see a preview of the wheel's name or any text before anything is made. It is
+drawn as large as it fits, while a batch gives its titles one letter size. With
+**All systems** checked, every wheel's Main Menu logo is drawn. The
 preview's background (dark and light, dark, light, or a checkerboard) is only
 for looking: the picture is see-through and shows the theme behind it.
 
@@ -279,8 +282,10 @@ Before it starts:
   the same way.
 
 While it runs, leave the PC alone. Any key, control-panel button or mouse click
-stops it and closes the game; so do **Stop**, **Stop after this game** and
-Ctrl+C. Game pads are not watched.
+stops it and closes the game; so do **Stop** and Ctrl+C. **Stop after this
+game** finishes and saves the recording in progress first. The click on it
+interrupts the take, so the game is brought back to the front and its recording
+starts over. Game pads are not watched.
 
 It also stops after `--stop-after-failures` games (5) in a row that didn't
 start: RocketLauncher closed or showed an error, or nothing opened, before any

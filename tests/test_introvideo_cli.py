@@ -1,6 +1,7 @@
 """CLI-level smoke tests for `spindoctor introvideo`."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -39,6 +40,17 @@ def test_introvideo_list_shows_existing_video(cabinet):
     assert result.exit_code == 0, result.output
     assert "Existing.mp4" in result.output
     assert "enabled" in result.output
+
+
+def test_introvideo_list_says_whether_auto_run_is_on(cabinet, monkeypatch):
+    """Only a preview of 'uninstall-autorun' said so."""
+    from spindoctor import introvideo
+
+    for status, said in ((introvideo.AutorunStatus(True), "Auto-run is on"),
+                         (introvideo.AutorunStatus(True, stale=True), "Auto-run is out of date"),
+                         (introvideo.AutorunStatus(False), "Auto-run is off")):
+        monkeypatch.setattr(introvideo, "autorun_status", lambda status=status: status)
+        assert said in CliRunner().invoke(cli, ["introvideo", "list"]).output
 
 
 def test_introvideo_add_dry_run_then_apply(cabinet, tmp_path):
@@ -263,6 +275,35 @@ def test_introvideo_uninstall_autorun_nothing_registered(cabinet, monkeypatch):
     monkeypatch.setattr(autostart_mod, "task_exists", lambda name=None: False)
 
     runner = CliRunner()
-    result = runner.invoke(cli, ["introvideo", "uninstall-autorun"])
+    for flags in ([], ["--apply"]):
+        result = runner.invoke(cli, ["introvideo", "uninstall-autorun", *flags])
+        assert result.exit_code == 0, result.output
+        assert "not registered" in result.output and "removed" not in result.output
+
+
+@pytest.mark.parametrize("auto_run", [True, False])
+def test_introvideo_swap_says_when_the_next_login_replaces_the_video(cabinet, monkeypatch, auto_run):
+    monkeypatch.setattr(autostart_mod, "task_exists", lambda name=None: auto_run)
+    for args, said in ((["Existing.mp4"], auto_run), ([], False)):      # a random pick is meant to change
+        result = CliRunner().invoke(cli, ["introvideo", "swap", *args, "--apply"])
+        assert result.exit_code == 0, result.output
+        assert ("the next login puts a random video in its place" in " ".join(result.output.split())) is said
+
+
+def test_introvideo_swap_says_that_it_waits(cabinet, monkeypatch):
+    """It was silent for three minutes or more while HyperSpin played the intro."""
+    from spindoctor import introvideo
+
+    tries = []
+
+    def replace(src, dst, real=os.replace):
+        tries.append(dst)
+        if len(tries) < 3:
+            raise PermissionError(13, "in use")
+        real(src, dst)
+
+    monkeypatch.setattr(introvideo.os, "replace", replace)
+    monkeypatch.setattr(introvideo.time, "sleep", lambda _s: None)
+    result = CliRunner().invoke(cli, ["introvideo", "swap", "Existing.mp4", "--apply"])
     assert result.exit_code == 0, result.output
-    assert "not registered" in result.output
+    assert result.output.count("can't be replaced yet") == 1 and "up to 3 minute(s)" in " ".join(result.output.split())

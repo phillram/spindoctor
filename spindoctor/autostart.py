@@ -56,7 +56,7 @@ def _interpret_schtasks_error(operation: str, output: str) -> str:
     if "already exists" in lower:
         return (
             f"Could not {operation} — a task with this name is already "
-            "registered. Use the Remove auto-refresh button first, then "
+            "registered. Remove it first with the Disable auto-run button, then "
             "try again."
         )
     if "does not exist" in lower or "specified task does not exist" in lower:
@@ -241,7 +241,7 @@ def create_logon_task(
     output = (proc.stdout or "") + (proc.stderr or "")
     if proc.returncode != 0:
         raise RuntimeError(
-            _interpret_schtasks_error("create the auto-refresh task", output)
+            _interpret_schtasks_error(f"create the task '{name}'", output)
         )
     return TaskCreateResult(name=name, command=command, output=output.strip())
 
@@ -258,6 +258,6 @@ def delete_logon_task(name: str = DEFAULT_LOGON_TASK) -> str:
     output = (proc.stdout or "") + (proc.stderr or "")
     if proc.returncode != 0:
         raise RuntimeError(
-            _interpret_schtasks_error("remove the auto-refresh task", output)
+            _interpret_schtasks_error(f"remove the task '{name}'", output)
         )
     return output.strip()

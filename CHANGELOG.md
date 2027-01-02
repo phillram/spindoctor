@@ -12,6 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **Launch games asks first.** It launched every picked game at once. It now says how many games there are, on which systems, and about how long they take. Resume last run and Re-test failed ask too.
+- **`introvideo list` shows each video's length and whether auto-run is on.** Only the window showed these.
 - **`admin-leds randomize --game` takes a game whose name has a comma.** It works like `--game` in `admin-leds set`: one game each time, and you can repeat it.
 - **Bulk edit works on all systems.** With All systems on it always failed, as `batch-edit` had no `--all`. It now edits every system, asks first, and names them. Merged wheels, the Toolkit, and the Main Menu are left out. If one system can't be edited, the others still are, and the exit code is 1.
 - **Bulk edit can list games without changing them.** A filter or a report without a change was refused. It now lists the games that match, and the report is a CSV that `batch-edit --from-csv` can read.
@@ -24,6 +26,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **Launch games launches the games that Show games listed.** Each drew its own random games. The choice now stays the same until you change a setting or a launch has run.
+- **Every game name you type is tested.** With the default settings, only three of them were. `--count` and `--per-system` now only limit what wildcards match. A name that can't be tested is listed with the reason, and names with square brackets work.
+- **Resume carries on the run it names, as it was started.** It counted finished games again and dropped the cleanup choice. It now shows which run it is, lists only the games left, and keeps the run's seconds, cleanup, and HyperSpin options.
+- **Two intro videos with the same name can both be converted.** Of `Song.avi` and `Song.mkv`, the second was skipped. It now becomes `Song_2.mp4`.
+- **The Intro Video page warns about the intro HyperSpin has now.** It says when HyperSpin can't play it. Putting one chosen video in place now also says that auto-run replaces it at the next login.
+- **The start-up logo list shows logos that are on without their file.** Those are the ones to turn off, as some emulators don't start the game then, and the list hid them. Emulators that can't turn theirs on yet are named with the reason.
 - **Recoloring everything says how much it changes.** With Apply changes on, **Make them one color** and **Randomize colors** now ask with the number of games and wheels. The `colors unify` and `colors randomize` previews show them too.
 - **Fill default colors says where its colors work.** LEDBlinky reads them only for wheels with MAME in the name, so a fill for a console changed nothing and didn't say so. It now points to `ledblinky profiles` for other wheels, tells you to run full MAME setup first for new MAME games, and refuses a wheel that doesn't exist. It used to answer "every ROM already has an entry".
 - **Light a button in games that have no control for it yet** starts off, as in the command line.
@@ -51,6 +59,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **"Stop after this game" waits for the game.** It closed the game at once. A test now gets its result first, and a recording in progress is saved.
+- **Stop works while HyperSpin starts and while folders are listed.** It wasn't noticed then, so the window ended the run by force. When a stop cuts the last look for new files short, the report says so.
+- **Re-test failed uses the page's settings.** It ignored seconds, HyperSpin, and cleanup, so a slow game failed again at 20 seconds.
+- **The "interrupted" banner on Test games is right.** It now appears and clears when you open the page, tells a recording from a test, and stays away while a run is going elsewhere.
+- **A missing target folder fails at once.** `introvideo swap` tried for three minutes without a word. When the intro is in use, it now says that it waits.
+- **The intro pool takes videos only, and `.webm` counts as one.** A `.webm` was added and then ignored, and any other file was accepted.
+- **The Intro Video lists keep your selection and don't freeze the window.** After a preview, the same click with Apply on said "Pick one or more". The lists are now read in the background, and follow changes on Setup.
+- **An out-of-date auto-run task is called that.** A task from an older version, or one whose script is gone, looked fine. A refused preview no longer calls it outdated, and removing a task that isn't there no longer says "removed".
+- **Two emulators in folders of the same name are told apart in the logo list.** One row changed both.
+- **A title in letters the font lacks is drawn in another font.** It came out as empty boxes. The run and the preview say so.
+- **Smaller fixes on Generate Media.** Main Menu logos can be drawn for all systems. Look at it works for a batch that was cut off. A batch undone from History is no longer shown as put in. View > Verbose output is followed, the logo preview follows the system, and `generate-media list` no longer cuts its "Wheel" heading.
+- **Smaller fixes on Test games and Intro Video.** Genre clears when the new system doesn't have it. A number such as "3²" is refused. Intro names that start with a dash work.
 - **Games: Apply fix works for PC games installed outside the system's ROM folder, and only for games PCLauncher starts.** Such a game wasn't in the list, and the button then said "Select a system and game first". On a MAME wheel the fix wrote a PCLauncher INI that nothing reads; `pc-fix-exe` now refuses and names the emulator RocketLauncher uses.
 - **Renaming a game that its emulator finds by file name asks first.** With Apply changes on, the page now shows the same warning as the preview, for example that MAME looks for a game by its zip name, and lets you stop.
 - **Games: Alt+Up and Alt+Down move the selected game.** After the Move buttons or Go they could pick up another game. The Main Menu table on Systems had the same fault.

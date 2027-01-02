@@ -585,6 +585,24 @@ def test_the_stop_button_stops_it(tmp_path, home):
     assert results == [] and done.halted == "a stop was asked for" and tools.take.killed
 
 
+def test_stop_after_this_game_saves_the_recording_in_progress(tmp_path, home):
+    """It threw the recording away, like Stop.  The click is a mouse click, and
+    puts SpinDoctor's window in front of the game: the recording starts over."""
+    cfg, fake, tools = _setup(tmp_path)
+
+    def click(f):
+        if tools.takes and f.t - tools.take.started > 3:
+            f.on_sleep = None
+            f.used, f.fg = "mouse", 100
+            (Path(_testrun.active_run()["run_dir"]) / _testrun.STOP_AFTER_GAME).write_text("", encoding="utf-8")
+
+    fake.on_sleep = click
+    done, stage, results = _record(cfg, fake, tools)
+    assert results == [("Alpha", "PASS", "Recorded 35 s, with sound")]
+    assert len(tools.takes) == 2 and len(stage.items) == 1 and len(fake.launches) == 1
+    assert not done.run.finished and done.halted == "a stop after that game was asked for"
+
+
 def test_it_wont_start_while_something_is_open(tmp_path, home):
     cfg, fake, _tools = _setup(tmp_path)
     gamecapture.check_ready(cfg, fake)

@@ -153,6 +153,7 @@ tr:last-child td { border-bottom:0; }
           : `${cl.found} new file(s) and folder(s) were left in place (<code>test_cleanup = report</code>; <code>--cleanup remove</code> backs them up and deletes them).`)
           + ' The full list is in cleanup.csv next to this report.') +
       (cl.left ? `<p class="fail">${cl.left} were left in place (see cleanup.csv).</p>` : '') +
+      (cl.cut_short ? '<p class="warn">The run was stopped before every folder was checked, so new files may be missing here.</p>' : '') +
       (cl.baseline ? `<p class="muted">${Number(cl.baseline).toLocaleString()} items existed in ${(cl.roots || []).map(esc).join(', ')} when the run started; none of them can be touched.</p>` : '') +
       ((cl.unreadable || []).length ? `<p class="warn">Folders that couldn't be read were protected whole: ${cl.unreadable.map(esc).join(', ')}</p>` : '') +
       ((cl.skipped || []).length ? `<p class="muted">Left alone on purpose: ${cl.skipped.map(esc).join(', ')}.</p>` : '') +

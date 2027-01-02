@@ -913,6 +913,13 @@ def test_a_game_name_that_matches_nothing_is_named(cabinet, monkeypatch):
     assert json.loads(out[out.index("["):])[0]["games"] == []      # older click mixes stderr in
 
 
+def test_nothing_to_make_says_why_and_short_headings_are_whole(cabinet):
+    _png(cabinet.media_dir / "NES" / "Images" / "Wheel" / "Alpha.png")
+    result = _run("wheel-pictures", "--system", "NES", "--game", "Alpha")
+    assert "0 wheel picture(s) to make" in result.output and "1 game(s) have a picture already" in result.output
+    assert "Wheel " in _run("list", "--system", "NES").output       # it was cut to the wheel's name: "Whe"
+
+
 def test_wheel_pictures_take_the_new_styles_and_font_names(cabinet):
     from spindoctor import cli as cli_module
     from spindoctor import titleart

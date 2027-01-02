@@ -3684,9 +3684,12 @@ def introvideo_list():
     HyperSpin plays an MP4 with H.264 video and AAC sound (or none), or an
     FLV, told by the file's bytes, not its name: 'swap' never picks any
     other. Also flags the intro in intro_video_target when HyperSpin can't
-    play it.
+    play it, and says whether the auto-run logon task is on.
     """
-    from .introvideo import CONVERT_COMMAND, PLAYABLE, IntroVideoError, list_videos, target_problem
+    from .introvideo import (
+        CONVERT_COMMAND, PLAYABLE, IntroVideoError, autorun_minutes, autorun_status, list_videos, target_problem,
+    )
+    from .scraper import _fmt_duration
 
     config = _cfg()
     try:
@@ -3701,13 +3704,15 @@ def introvideo_list():
         tbl = Table(title=f"Intro videos — {config.intro_randomizer_dir}", box=box.ROUNDED)
         tbl.add_column("File", style="cyan")
         tbl.add_column("Status")
+        tbl.add_column("Length", justify="right")
         tbl.add_column("Size", justify="right")
         tbl.add_column("Plays in HyperSpin")
         for v in videos:
             status = "[green]enabled[/green]" if v.enabled else "[dim]disabled[/dim]"
             size = f"{v.size_bytes / 1_048_576:.1f} MB" if v.size_bytes else "-"
             plays = "[green]yes[/green]" if v.problem is None else f"[red]no[/red]: {escape(v.problem)}"
-            tbl.add_row(v.filename, status, size, plays)
+            length = _fmt_duration(v.seconds) if v.seconds is not None else "-"
+            tbl.add_row(v.filename, status, length, size, plays)
         console.print(tbl)
         enabled_n = sum(1 for v in videos if v.enabled)
         console.print(f"\n[dim]{len(videos)} video(s) — {enabled_n} enabled (in rotation)[/dim]")
@@ -3727,6 +3732,18 @@ def introvideo_list():
             f"HyperSpin can't play it, and may sit on a black screen until a key is pressed.[/red] "
             f"Put one it can play there: spindoctor introvideo swap --apply"
         )
+    try:
+        auto_run = autorun_status()
+    except RuntimeError:        # not Windows, or Task Scheduler didn't answer
+        return
+    if auto_run.stale:
+        console.print("[yellow]Auto-run is out of date[/yellow]: an older SpinDoctor set it up, or a file it runs is "
+                      "gone. Fix it: [cyan]spindoctor introvideo install-autorun --apply[/cyan]")
+    elif auto_run.registered:
+        console.print(f"Auto-run is on: a random video after each login, {autorun_minutes():g} minute(s) after "
+                      "HyperSpin's intro ends.")
+    else:
+        console.print("[dim]Auto-run is off. Turn it on: spindoctor introvideo install-autorun --apply[/dim]")
 
 
 @introvideo_group.command("add")
@@ -3875,11 +3892,18 @@ def introvideo_swap(filename, apply_changes):
       spindoctor introvideo swap --apply
       spindoctor introvideo swap "Capcom Intro.mp4" --apply
     """
-    from .introvideo import IntroVideoError, swap_video
+    from .introvideo import IntroVideoError, autorun_on, swap_video
+
+    def waiting(exc: OSError, seconds: float) -> None:
+        console.print(
+            f"[yellow]The intro can't be replaced yet[/yellow] ({escape(str(exc))}). HyperSpin may be "
+            f"playing it: trying again for up to {max(1, round(seconds / 60))} minute(s). "
+            "Stopping now leaves the intro as it is."
+        )
 
     config = _cfg()
     try:
-        result = swap_video(config, filename, apply=apply_changes)
+        result = swap_video(config, filename, apply=apply_changes, on_wait=waiting)
     except IntroVideoError as exc:
         err_console.print(f"[red]{escape(str(exc))}[/red]")
         sys.exit(1)
@@ -3903,6 +3927,9 @@ def introvideo_swap(filename, apply_changes):
         )
     verb = "Would copy" if not apply_changes else "[green]✓[/green] Copied"
     console.print(f"{verb} [cyan]{escape(result.picked)}[/cyan] → {escape(str(result.target))}")
+    if filename is not None and autorun_on():
+        console.print("[yellow]Auto-run is on, so the next login puts a random video in its place.[/yellow] "
+                      "To keep this one, turn auto-run off: spindoctor introvideo uninstall-autorun --apply")
     if not apply_changes:
         console.print("[dim]Re-run with --apply to commit.[/dim]")
 
@@ -3934,7 +3961,7 @@ def introvideo_convert(filenames, max_size, apply_changes):
     \b
     HyperSpin plays an MP4 with H.264 video and AAC sound, or an FLV.
     Every enabled video it can't play (or each one named) becomes
-    <name>.mp4 in the pool, with ffmpeg:
+    <name>.mp4 in the pool (<name>_2.mp4 when that is taken), with ffmpeg:
     - an H.264 picture (8-bit 4:2:0) is copied as it is, nothing lost;
     - any other (AV1, VP9, HEVC ...) is re-encoded to H.264 at a quality
       that looks the same (x264 CRF 16, preset slow), fitted into
@@ -4005,7 +4032,9 @@ def introvideo_convert(filenames, max_size, apply_changes):
                  else f"sound {plan.sound} copied" if plan.copy_sound
                  else f"sound {plan.sound} converted to AAC {CONVERT_SOUND_KBPS} kb/s"
                  + (" stereo" if plan.downmix else ""))
-        console.print(f"{name} → [cyan]{escape(plan.output)}[/cyan]: {picture}; {escape(sound)}")
+        console.print(f"{name} → [cyan]{escape(plan.output)}[/cyan]: {picture}; {escape(sound)}"
+                      + (f"; the original becomes Disabled\\{escape(plan.original)}"
+                         if plan.original != plan.filename else ""))
     if not todo:
         sys.exit(1)
     copied = sum(1 for p in todo if p.copy_picture)
@@ -4040,7 +4069,8 @@ def introvideo_convert(filenames, max_size, apply_changes):
                 console.print(f"  [red]✗[/red] {escape(why)}")
             else:
                 console.print(f"  [green]✓[/green] {escape(plan.output)} "
-                              f"({int(took // 60)}:{int(took % 60):02d}); the original is in Disabled\\")
+                              f"({int(took // 60)}:{int(took % 60):02d}); the original is in Disabled\\"
+                              + (f" as {escape(plan.original)}" if plan.original != plan.filename else ""))
     console.print(f"\nConverted {len(todo) - failed} of {len(todo)}. "
                   "'spindoctor introvideo restore <name>' puts an original back.")
     if failed < len(todo) and target_problem(config):
@@ -4114,11 +4144,9 @@ def introvideo_uninstall_autorun(apply_changes):
 
     \b
     Without --apply, also doubles as a status check: reports whether the
-    task is registered, and if so, whether it's stale (the generated
-    .bat no longer matches the currently-running install — e.g. after
-    upgrading SpinDoctor into a new version folder without re-running
-    'install-autorun'). A stale task is fixed by re-running
-    'install-autorun --apply', not by removing it first.
+    task is registered, and if so, whether it's out of date (an older
+    SpinDoctor set it up, or a file it runs is gone). That is fixed by
+    re-running 'install-autorun --apply', not by removing it first.
     """
     from . import autostart
     from .introvideo import autorun_status, uninstall_autorun
@@ -4137,14 +4165,15 @@ def introvideo_uninstall_autorun(apply_changes):
             console.print(f"Would remove Task Scheduler task [cyan]{result.task_name}[/cyan]")
             if autorun_status().stale:
                 console.print(
-                    "[yellow]Note: this task is currently stale[/yellow] — it no "
-                    "longer matches the currently-running install (likely from "
-                    "an upgrade). If you want to fix it rather than remove it, "
-                    "run [cyan]introvideo install-autorun --apply[/cyan] instead."
+                    "[yellow]Note: this task is out of date[/yellow]: an older SpinDoctor "
+                    "set it up, or a file it runs is gone. If you want to fix it rather "
+                    "than remove it, run [cyan]introvideo install-autorun --apply[/cyan] instead."
                 )
             console.print("[dim]Re-run with --apply to commit.[/dim]")
-        else:
-            console.print(f"[dim]Task '{result.task_name}' is not registered — nothing to remove.[/dim]")
+    if not (result.registered or result.removed):
+        console.print(f"[dim]Task '{result.task_name}' is not registered — nothing to remove.[/dim]")
+        return
+    if not apply_changes:
         return
 
     console.print(f"[green]✓[/green] removed Task Scheduler task [cyan]{result.task_name}[/cyan]")
@@ -10002,7 +10031,7 @@ def generate_media_list(systems, all_systems, games, details, as_json, csv_path)
     total.append(sum(counts[-1] for counts in counted))
     # What no wheel has needs no column, and fixed columns fit a narrow window.
     shown = [i for i, n in enumerate(total) if n or i in (0, 1, 4)]
-    width = min(40, max(len(s.system) for s in states))
+    width = min(40, max(len(name) for name in ["Wheel"] + [s.system for s in states]))
 
     def line(name, values, style=""):
         text = f"{name[:width]:<{width}}" + "".join(f"{v:>10}" for v in values)
@@ -10158,7 +10187,7 @@ def generate_media_wheel(systems, all_systems, games, style, font, colors, effec
     states = _gen_states(config, systems, all_systems)
     _gen_unmatched(states, games)
     local = None if no_copy else genmedia.LocalPictures(config)
-    jobs, hidden, drawn_before = [], 0, 0
+    jobs, hidden, drawn_before, have = [], 0, 0, 0
     for s in states:
         if s.problem:
             console.print(f"[yellow]{escape(s.system)}:[/yellow] {escape(s.problem)}")
@@ -10169,6 +10198,7 @@ def generate_media_wheel(systems, all_systems, games, style, font, colors, effec
         hidden += left
         if not (redraw or overwrite):
             drawn_before += sum(1 for g in genmedia.matching(s.games, games) if g.wheel == "drawn")
+        have += sum(1 for g in genmedia.matching(s.games, games) if g.wheel == "yes")
     jobs = jobs[:count] if count else jobs
     copied = sum(1 for j in jobs if j.source)
     console.print(f"{len(jobs)} wheel picture(s) to make: {len(jobs) - copied} drawn, {copied} already on this PC.")
@@ -10189,6 +10219,14 @@ def generate_media_wheel(systems, all_systems, games, style, font, colors, effec
     if drawn_before:
         console.print(f"{drawn_before} game(s) keep the title SpinDoctor drew before: --redraw draws them again "
                       "(GUI: \"Draw again the titles SpinDoctor drew before\").")
+    if have and not (jobs or overwrite):
+        console.print(f"{have} game(s) have a picture already: --overwrite makes another (GUI: \"Replace media the "
+                      "games already have\", for a Main Menu logo).")
+    if font_path is not None and titleart.pillow_available():
+        lacking = sum(1 for j in jobs if not j.source and titleart.lacks_letters(font_path, j.game.title.upper()))
+        if lacking:
+            console.print(f"{lacking} title(s) have letters {escape(font_path.name)} doesn't: where another font "
+                          "on this PC has them, it draws those titles.")
     if hidden:
         console.print(f"[dim]{hidden} game(s) stay hidden: their wheel lists only games with a picture. "
                       "--show-hidden makes theirs too, which puts them on the wheel.[/dim]")
@@ -12655,6 +12693,8 @@ def _print_test_plan(plan, verbose: bool) -> None:
     games that won't launch, plus a count per wheel."""
     for system, why in plan.skipped_systems:
         console.print(f"[dim]Skipping wheel {escape(system)}: {escape(why)}[/dim]")
+    for name, why in plan.unmatched:
+        console.print(f"[yellow]Nothing to test for \"{escape(name)}\":[/yellow] {escape(why)}.")
     if not plan.games:
         return
     show = plan.games if verbose or len(plan.games) <= 60 else [g for g in plan.games if not g.launch]
@@ -12695,7 +12735,8 @@ def _print_test_recovery(report, out=None) -> None:
               help="Only games of this genre: the whole genre, ignoring case; * and ? "
                    "wildcards (e.g. \"Shoot*\"). Repeatable. Without --system, searches every wheel.")
 @click.option("--game", "-g", "games", multiple=True,
-              help="Only these games (* and ? wildcards). Repeatable.")
+              help="Only these games (* and ? wildcards). Repeatable. A name without wildcards is always "
+                   "tested; --count and --per-system pick from what the wildcards match.")
 @click.option("--all", "all_games", is_flag=True, help="Every matching game of the picked wheels.")
 @click.option("--count", type=click.IntRange(1), default=None, help="N random games in total.")
 @click.option("--per-system", type=click.IntRange(1), default=None,
@@ -12705,7 +12746,9 @@ def _print_test_recovery(report, out=None) -> None:
               help="Also launch skipped wheels and PCLauncher games.")
 @click.option("--seconds", type=click.IntRange(1, 3600), default=None,
               help="How long each game runs before it is judged (default: test_game_seconds, 20).")
-@click.option("--resume", is_flag=True, help="Carry on the newest run that didn't finish.")
+@click.option("--resume", is_flag=True,
+              help="Carry on the newest run that didn't finish, with that run's --seconds, --cleanup, and "
+                   "HyperSpin options unless you give others.")
 @click.option("--only-failed", is_flag=True,
               help="Launch again the games that failed in the newest run with results.")
 @click.option("--recover", "recover_only", is_flag=True,
@@ -12753,7 +12796,7 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
     Each run folder has a report.html; --with-hyperspin opens HyperSpin first
     and judges its startup.
     """
-    from . import _testrun, gametest
+    from . import _testrun, gamecapture, gametest
     from .playtime import format_duration
 
     config = _cfg()
@@ -12813,6 +12856,7 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
                 else {"games": [], "skipped_systems": []}, indent=2))
 
     run_dir = None
+    about = ""      # which run is carried on
     selection = {"systems": list(systems), "all_systems": all_systems, "genres": list(genres),
                  "games": list(games), "all": all_games, "count": count,
                  "per_system": per_system, "seed": seed, "include_skipped": include_skipped}
@@ -12824,12 +12868,25 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
         run_dir, info = unfinished[0]
         damaged = []
         plan = gametest.plan_from_rows(gametest.read_csv(run_dir / "plan.csv", damaged))
-        gametest.read_csv(run_dir / "results.csv", damaged)
+        done = {(r["System"], r["Game"]) for r in gametest.read_csv(run_dir / "results.csv", damaged)}
         seconds = seconds or info.get("seconds")
-        notes.print(f"Resuming test run {escape(run_dir.name)}.")
+        cleanup_mode = cleanup_mode or gametest.saved_cleanup(info) or None
+        with_hyperspin = with_hyperspin or bool(info.get("with_hyperspin"))
+        play_intro = play_intro or bool(info.get("play_intro"))
+        leave_hyperspin_open = leave_hyperspin_open or bool(info.get("leave_hyperspin_open"))
+        todo = gametest.Plan([g for g in plan.games if (g.system, g.game) not in done])
+        about = gamecapture.describe_run(run_dir, info)
+        notes.print(f"Resuming test run {escape(run_dir.name)} ({escape(about)}): {len(todo.to_launch)} of "
+                    f"{len(plan.to_launch)} games left.")
         if damaged:
             notes.print(f"[yellow]Left out {gametest.damaged_lines(len(damaged))} in its files:[/yellow] "
                         "a game whose result is missing is tested again.")
+        if not todo.to_launch:
+            if apply_changes:
+                gamecapture.close_run(run_dir)
+            nothing_to_do("Every game of it has a result" + (", so it counts as finished now." if apply_changes
+                                                            else "."))
+            return
     elif only_failed:
         # The newest run that launched anything, as the PowerShell tester did.
         latest = None
@@ -12845,12 +12902,13 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
         if not failed:
             nothing_to_do(f"Nothing failed in the newest run ({escape(latest[0].name)}).")
             return
-        notes.print(f"Re-testing {len(failed)} games that failed in run {escape(latest[0].name)}.")
-        plan = gametest.recheck(config, failed)
+        notes.print(f"Re-testing {len(failed)} game{'' if len(failed) == 1 else 's'} that failed in run "
+                    f"{escape(latest[0].name)}.")
+        todo = plan = gametest.recheck(config, failed)
         selection = {"only_failed": latest[0].name}
     else:
         try:
-            plan = gametest.pick_games(
+            todo = plan = gametest.pick_games(
                 config, systems=list(systems), all_systems=all_systems, genres=list(genres),
                 games=list(games), all_games=all_games, count=count, per_system=per_system,
                 seed=seed, include_skipped=include_skipped)
@@ -12858,17 +12916,23 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
             err_console.print(f"[red]{escape(str(exc))}[/red]")
             sys.exit(1)
 
+    settings = gametest.settings_from_config(config, seconds)
+    takes = gametest.about_seconds(len(todo.to_launch), settings)
     if not apply_changes:
         if as_json:
             click.echo(json.dumps({
-                "games": gametest.plan_rows(plan),
+                "games": gametest.plan_rows(todo),
                 "skipped_systems": [{"system": s, "reason": r} for s, r in plan.skipped_systems],
+                "unmatched": [{"game": g, "reason": r} for g, r in plan.unmatched],
+                "about_seconds": takes, "cleanup": cleanup_mode or config.test_cleanup, "resumes": about,
             }, indent=2))
             return
-        _print_test_plan(plan, verbose)
+        _print_test_plan(todo, verbose)
         console.print(
-            f"\n[yellow bold][DRY RUN][/yellow bold] Nothing was launched: {len(plan.to_launch)} "
-            f"of {len(plan.games)} picked games are ready. Re-run with [cyan]--apply[/cyan] to launch them."
+            f"\n[yellow bold][DRY RUN][/yellow bold] Nothing was launched: {len(todo.to_launch)} "
+            f"of {len(todo.games)} picked games are ready"
+            + (f" (about {format_duration(takes)})" if takes else "")
+            + ". Re-run with [cyan]--apply[/cyan] to launch them."
         )
         return
 
@@ -12891,17 +12955,17 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
                           "Close it and run the test again.")
         sys.exit(1)
     if not as_json:
-        _print_test_plan(plan, verbose)
-    if not plan.to_launch:
+        _print_test_plan(todo, verbose)
+    if not todo.to_launch:
         nothing_to_do("Nothing to launch: no games matched, or none of them can launch.")
         return
-    settings = gametest.settings_from_config(config, seconds)
     if not as_json:
         console.print(
-            f"\n{len(plan.to_launch)} games to launch, about "
-            f"{format_duration(len(plan.to_launch) * (settings.game_seconds + 15))}. "
+            f"\n{len(todo.to_launch)} game{'' if len(todo.to_launch) == 1 else 's'} to launch, about "
+            f"{format_duration(takes)}. "
             "Games open full screen, so leave the cabinet alone while this runs.\n"
-            "To stop: Ctrl+C here, or create a file named stop-request in the run folder. "
+            "To stop: Ctrl+C here, or create a file named stop-request in the run folder (stop-after-game "
+            "lets the open game finish its test first). "
             "[cyan]spindoctor test --resume --apply[/cyan] carries on."
         )
 
@@ -12928,7 +12992,9 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
                                     selection=selection, on_result=show,
                                     with_hyperspin=with_hyperspin, play_intro=play_intro,
                                     leave_hyperspin_open=leave_hyperspin_open,
-                                    on_hyperspin=show_hyperspin, cleanup=cleanup_mode)
+                                    on_hyperspin=show_hyperspin, cleanup=cleanup_mode,
+                                    run_info={"with_hyperspin": with_hyperspin, "play_intro": play_intro,
+                                              "leave_hyperspin_open": leave_hyperspin_open})
     except KeyboardInterrupt:
         err_console.print("\n[yellow]Stopped.[/yellow] The play statistics are back; "
                           "[cyan]spindoctor test --resume --apply[/cyan] carries on.")
@@ -12962,6 +13028,9 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
                               "(see cleanup.csv; --cleanup remove backs them up and deletes them).")
             if clean["left"]:
                 console.print(f"[yellow]{clean['left']} were left in place; see cleanup.csv.[/yellow]")
+            if clean.get("cut_short"):
+                console.print("[yellow]The run was stopped before every folder was checked, so new files may be "
+                              "missing from that.[/yellow]")
         console.print(f"Report:  {escape(str(summary.run_dir / 'report.html'))}")
     if summary.counts.get("FAIL"):
         sys.exit(2)

@@ -145,9 +145,12 @@ def test_swap_outlasts_a_clip_longer_than_three_minutes(pool, monkeypatch):
     _mp4(pool_dir / "next.mp4", 30.0)
     _mp4(target, 269.0)                      # the clip HyperSpin is playing
     calls = _locked_copies(monkeypatch, unlock_after=120)   # free after ~4 minutes
-    result = iv.swap_video(cfg, apply=True, rng=random.Random(1))
+    waits = []
+    result = iv.swap_video(cfg, apply=True, rng=random.Random(1), on_wait=lambda *why: waits.append(why))
     assert result.picked == "next.mp4"
     assert calls["copy"] == 121 and calls["sleep"] == 120
+    ((why, seconds),) = waits                # said once, not for every try
+    assert "cannot access" in str(why) and seconds == 328
     assert iv.video_duration_seconds(target) == 30.0
 
 

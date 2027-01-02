@@ -742,7 +742,12 @@ class Stage:
         suffix = "".join(c for c in self.name.split(" ")[0] if c.isdigit())
         for folder, entries in marked.items():
             placeholders.record(folder, entries, f"{placeholders.LIST_PREFIX}-{suffix}.json")
-        atomic_write_bytes(self.folder / REVIEW_FILE, render_review(self).encode("utf-8"))
+        self.write_review()
+
+    def write_review(self) -> Path:
+        page = self.folder / REVIEW_FILE
+        atomic_write_bytes(page, render_review(self).encode("utf-8"))
+        return page
 
 
 def stage_root(config: Config, custom: str = "") -> Path:

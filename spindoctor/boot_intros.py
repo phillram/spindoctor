@@ -854,10 +854,14 @@ class Target:
     missing: list[str] = field(default_factory=list)   # needed files not found
     problem: str = ""                # why it can't be changed at all
     layouts: list = field(default_factory=list)        # RetroArch layouts (cores only)
+    shares_name: bool = False        # another folder of the same name has the same setting
 
     @property
     def label(self) -> str:
-        """Shown name: the emulator or core, then its folder unless that's the same."""
+        """Shown name: the emulator or core, then its folder unless that's the
+        same. In full when two would read the same: 'on' and 'off' pick by it."""
+        if self.shares_name:
+            return f"{self.setting.name} ({self.folder})"
         if self.program.lower() == self.setting.name.lower():
             return self.setting.name
         return f"{self.setting.name} ({self.program})"
@@ -915,6 +919,13 @@ class Target:
     def switchable(self) -> bool:
         """Whether the logo can be turned both on and off here right now."""
         return not self.problem and not self.blocked and self.can_turn_on
+
+    @property
+    def waits_for(self) -> str:
+        """Why the logo can't be turned on here yet; "" when it can."""
+        if self.problem or self.blocked:
+            return self.problem or self.blocked
+        return "" if self.can_turn_on else "needs " + ", ".join(self.missing_short())
 
     def names_exactly(self, name: str) -> bool:
         """Whether *name* is this target's own Name column or shown label."""
@@ -1077,6 +1088,9 @@ def survey(config) -> Survey:
             # the first whose file exists, else the first.
             built = [_program_target(s, folder, program, used_by) for s in options]
             result.targets.append(next((t for t in built if not t.problem), built[0]))
+    labels = [t.label.lower() for t in result.targets]
+    for t, label in zip(result.targets, labels):
+        t.shares_name = labels.count(label) > 1
     return result
 
 
