@@ -588,3 +588,77 @@ def test_remove_orphans_waits_without_rocketlauncher_settings(tmp_path, missing)
         cfg.rocketlauncher_dir = str(tmp_path / "usb" / "RocketLauncher")
     code, _said, games = _update_db(cfg, "--system", "NES", "--remove-orphans", "--apply")
     assert (code, games) == (1, {"NES": ["Contra"]})
+
+
+# ─── update-db --remove-orphans and games PCLauncher starts ──────────────────
+
+
+def _pc_wheel(tmp_path, games, settings, wheel="PC Tools", **wheels):
+    """A PC wheel whose ``Rom_Path`` folder is there but holds no ROM files, as
+    when every game is a section of ``PCLauncher/<wheel>.ini`` (*settings*)."""
+    cfg, rl, roms = _cabinet(tmp_path, {wheel: games, **wheels})
+    (roms / wheel).mkdir()
+    _emulators_ini(rl, wheel, roms / wheel, emulator="PCLauncher")
+    _write(rl / "Modules" / "PCLauncher" / f"{wheel}.ini", settings)
+    return cfg, rl, roms
+
+
+def test_remove_orphans_keeps_games_set_up_in_the_wheels_own_ini(tmp_path):
+    program = _write(tmp_path / "Tools" / "power.exe")
+    cfg, _rl, _roms = _pc_wheel(
+        tmp_path, ["restart", "relative", "steam", "moved", "removed", "blank"],
+        f"[Restart]\nApplication={program}\nParameters=restart\n"
+        "[relative]\nApplication=..\\Tools\\power.exe\n"
+        "[steam]\nSteamID=400\n"
+        "[moved]\nApplication=..\\Tools\\old.exe\n"
+        "[blank]\nApplication=\n")
+    code, said, games = _update_db(cfg, "--all", "--remove-orphans")
+    assert code == 0
+    assert "kept 4 game(s)" in said
+    assert "isn't there: moved." in said   # its entry stays, but it can't start
+    assert len(games["PC Tools"]) == 6
+
+    code, _said, games = _update_db(cfg, "--all", "--remove-orphans", "--apply")
+    assert (code, games) == (0, {"PC Tools": ["moved", "relative", "restart", "steam"]})
+
+
+def test_remove_orphans_follows_games_ini_to_pclauncher(tmp_path):
+    """One game of a MAME wheel starts through a PC wheel's settings, another
+    through PCLauncher itself; a game sent to another MAME build still needs its ROM."""
+    cfg, rl, roms = _pc_wheel(
+        tmp_path, ["borrowed"], "[borrowed]\nApplication=E:\\Games\\b.exe\n", wheel="Type X",
+        CAVE=["borrowed", "direct", "build", "gone"])
+    (roms / "MAME").mkdir()
+    _emulators_ini(rl, "CAVE", roms / "MAME", emulator="MAME", rom_ext="zip")
+    _write(rl / "Modules" / "PCLauncher" / "CAVE.ini",
+           "[direct]\nSteamID=400\n[build]\nSteamID=400\n[gone]\nSteamID=400\n")
+    _write(rl / "Modules" / "MAME" / "CAVE.ini", "[gone]\nApplication=E:\\Games\\g.exe\n")
+    _write(rl / "Settings" / "CAVE" / "Games.ini",
+           "[borrowed]\nSystem=Type X\n[direct]\nEmulator=PCLauncher\n[build]\nEmulator=MAME 2\n")
+    code, _said, games = _update_db(cfg, "--all", "--remove-orphans", "--apply")
+    assert (code, games) == (0, {"CAVE": ["borrowed", "direct"], "Type X": ["borrowed"]})
+
+
+def test_remove_orphans_keeps_games_whose_settings_cant_be_read(tmp_path):
+    """An INI another program has locked reads as an empty one."""
+    cfg, rl, _roms = _pc_wheel(tmp_path, ["restart"], "")
+    ini = rl / "Modules" / "PCLauncher" / "PC Tools.ini"
+    ini.unlink()
+    ini.mkdir()   # can't be opened, on any OS
+    code, _said, games = _update_db(cfg, "--all", "--remove-orphans", "--apply")
+    assert (code, games) == (0, {"PC Tools": ["restart"]})
+
+
+def test_a_missing_rom_folder_is_no_error_when_pclauncher_starts_every_game(tmp_path):
+    cfg, _rl, roms = _pc_wheel(tmp_path, ["one"], "[one]\nSteamID=400\n")
+    (roms / "PC Tools").rmdir()
+    code, _said, games = _update_db(cfg, "--all", "--remove-orphans", "--apply")
+    assert (code, games) == (0, {"PC Tools": ["one"]})
+
+
+@pytest.mark.parametrize("remove", [[], ["--remove-orphans", "--apply"]])
+def test_a_named_game_pclauncher_starts_is_not_called_missing(tmp_path, remove):
+    cfg, _rl, _roms = _pc_wheel(tmp_path, ["one", "two"], "[one]\nSteamID=400\n")
+    code, said, games = _update_db(cfg, "--system", "PC Tools", "--game", "ONE", *remove)
+    assert (code, games) == (0, {"PC Tools": ["one", "two"]})
+    assert "one: already listed" in said and "missing" not in said

@@ -5,12 +5,13 @@
 all start one program with their own ``Parameters``, or games set up by hand in the
 wheel's shared ``Modules/PCLauncher/<System>.ini``. The PCLauncher settings tell
 those from games that are gone, so a working game is never removed or replaced.
+``update-db --remove-orphans`` asks the same for every game without a ROM file.
 """
 from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Callable, Iterable, Optional
 
 from .rl_rom_paths import _resolve_rom_path, _RomLookup
 from .rocketlauncher import _read_rl_ini, _win_safe_stem
@@ -28,19 +29,21 @@ _ADDRESS = re.compile(r"[a-z][a-z0-9+.-]+:", re.IGNORECASE)
 class PcSetup:
     """What RocketLauncher's settings say about the games of one PC wheel."""
 
-    def __init__(self, system: str, config):
+    def __init__(self, system: str, config, look: Optional[_RomLookup] = None):
         self.system = system
         self.roms = Path(config.roms_dir) / system if config.roms_dir else None
         self.rl_dir = Path(config.rocketlauncher_dir) if config.rocketlauncher_dir else None
-        self.look = _RomLookup(self.rl_dir) if self.rl_dir else None
+        self.look = look or (_RomLookup(self.rl_dir) if self.rl_dir else None)
         self.module = self.look.modules_dir() / "PCLauncher" / "PCLauncher.ahk" if self.look else None
         self.overrides = self.look.game_overrides(system) if self.look else {}
 
-    def _setting(self, game: str, key: str) -> str:
-        """*key* for *game* the way PCLauncher reads it: its own INI, the wheel's, PCLauncher's."""
+    def _setting(self, game: str, key: str, module: Optional[Path] = None, system: str = "") -> str:
+        """*key* for *game* the way PCLauncher reads it: its own INI, the wheel's, PCLauncher's.
+        *module* and *system* are for a game RocketLauncher starts with another wheel's settings."""
         if self.look is None:
             return ""
-        value, _ini = self.look.module_setting(self.module, self.system, _win_safe_stem(game), [game], key)
+        value, _ini = self.look.module_setting(
+            module or self.module, system or self.system, _win_safe_stem(game), [game], key)
         return value.strip().strip('"').strip()
 
     def _state(self, get: Callable[[str], str]) -> str:
@@ -65,6 +68,27 @@ class PcSetup:
         if other_system or emulator.lower() not in ("", "pclauncher"):
             return STARTS   # Games.ini starts it another way
         return self._state(lambda key: self._setting(game, key))
+
+    def without_rom(self, game: str) -> str:
+        """:meth:`state` for a game with no ROM file, on a wheel of any emulator.
+
+        Only PCLauncher's settings name a program per game, so this is NOT_SET_UP
+        unless the wheel or the game's ``Games.ini`` line uses it. ``System=`` games
+        have their settings with the wheel they borrow. UNKNOWN when the wheel's
+        shared INI can't be read, which looks the same as an INI without the game."""
+        src = self.look.game_source(self.system, game, self.overrides)[0] if self.look else None
+        module = self.look.module_file(src) if src is not None else None
+        if module is None or module.name.lower() != "pclauncher.ahk":
+            return NOT_SET_UP
+        state = self._state(lambda key: self._setting(game, key, module, src.system))
+        if state == NOT_SET_UP:
+            try:
+                (module.parent / f"{src.system}.ini").open("rb").close()
+            except FileNotFoundError:
+                pass
+            except OSError:
+                return UNKNOWN
+        return state
 
     def keeps(self, game: str) -> bool:
         """True unless *game*'s program is gone or it was never set up."""
