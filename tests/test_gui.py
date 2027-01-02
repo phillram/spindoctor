@@ -1718,6 +1718,13 @@ def _build_gui_for_test(monkeypatch):
     # Popen above (raising TypeError there) — stub it like test_introvideo*.
     monkeypatch.setattr(autostart_mod, "task_exists", lambda name=None: False)
 
+    # A real message box waits for a click that never comes, and the run hangs.
+    def unanswered(title=None, message=None, **_options):
+        raise AssertionError(f"a message box opened that the test doesn't answer: {title}: {message}")
+    for name in ("showinfo", "showwarning", "showerror", "askyesno", "askyesnocancel",
+                 "askokcancel", "askquestion", "askretrycancel"):
+        monkeypatch.setattr(messagebox, name, unanswered)
+
     app = gui._SpinDoctorGUI(tk, ttk, filedialog, messagebox, scrolledtext)
     # Tests reach page widgets directly; build every page up front.
     app._build_all_pages()
@@ -6097,6 +6104,7 @@ def test_file_exit_closes_like_the_window_close_button(monkeypatch):
     proc = Mock()
     proc.poll.return_value = None
     app._proc = proc
+    app.messagebox.askyesno = Mock(return_value=True)   # "Close anyway?"
     file_menu = app.root.nametowidget(app.root.cget("menu")).nametowidget(
         app.root.nametowidget(app.root.cget("menu")).entrycget("File", "menu"))
     exit_index = next(i for i in range(file_menu.index("end") + 1)
