@@ -297,7 +297,8 @@ not all identifying data.
   Run the command again later to fill in the rest.
 - **"no sure match: the closest is …":** the best match was below `match_threshold`,
   so nothing was downloaded. Run without `--skip-ambiguous` in a terminal to choose,
-  pin a `config game-override` ID, or use `--auto-best` to take it.
+  pin a `config game-override` ID, or use `--auto-best` to take it when it is at
+  least 60% alike or ScreenScraper has it under the same file name.
 - **Wrong match:** clear the relevant `match` decision or pin a
   `config game-override` ID, then refetch deliberately. Clearing a cache
   does not undo already-written XML.

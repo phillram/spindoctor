@@ -767,15 +767,15 @@ def fix_videos(config, scan: Scan, ffmpeg: str, ffprobe: str, manifest_dir: Opti
 
 
 def last_fix(manifest_dir: Optional[Path] = None) -> Optional[Path]:
-    """The newest import manifest a :func:`fix_videos` wrote."""
-    from .media_scan import list_manifests
+    """The newest import manifest a :func:`fix_videos` wrote that undo can do something for."""
+    from .media_scan import can_undo, list_manifests
 
     for path in reversed(list_manifests(manifest_dir)):
         try:
             label = json.loads(path.read_text(encoding="utf-8")).get("label", "")
         except (OSError, ValueError, AttributeError):
             continue
-        if label == LABEL:
+        if label == LABEL and can_undo(path):
             return path
     return None
 

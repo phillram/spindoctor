@@ -58,7 +58,8 @@ them, as on a new installation; it adds an explanation to most boxes.
 Save paths and scraper credentials, test credentials, browse/open folders, or
 start the wizard. Folder drag-and-drop requires the optional GUI dependency.
 Saving writes only the fields you changed, so paths a migration updated stay.
-Output, History, and saved logs show `***` in place of a password or key.
+Output, History, and saved logs show `***` in place of a password or key, also
+when its option or setting is mistyped.
 
 ![Setup](screenshots/01-setup.png)
 
@@ -100,6 +101,11 @@ configs. Per-game overrides pin provider
 IDs or Steam App IDs; ambiguous matches can be skipped rather than auto-picked, for
 metadata and media downloads alike. **Apply selected** downloads the picked Steam
 media for the game that was scanned, or previews it with **Apply changes** off.
+With a game picked, **Run bulk edit** changes only that game. Theme fill, the folder
+import, and **Update RocketLauncher INIs** always cover the whole system, so with a game
+picked they ask first when **Apply changes** is on. So do the downloads when **Re-scrape
+already-complete entries too** or **Overwrite existing files** is on. Replaced media is
+not kept; the database's `.bak` file has the values it had.
 
 ![Metadata and Media](screenshots/05-metadata-media.png)
 

@@ -1041,6 +1041,21 @@ def test_the_undo_leaves_other_imports_alone(cabinet, monkeypatch, tmp_path):
     assert target.is_file()
 
 
+def test_a_video_changed_since_the_fix_doesnt_hold_up_the_undo_of_an_older_one(cabinet, monkeypatch):
+    monkeypatch.setattr("spindoctor.media._find_ffmpeg", lambda _hint: ("ffmpeg", "ffprobe"))
+    monkeypatch.setattr(videoflags, "clear_flags", _clean_copy)
+    assert _run("-s", "Commodore 64", "--apply").exit_code == 0
+    older = videoflags.last_fix()
+    ball = cabinet / "Commodore 64" / "Video" / "Speed Ball (USA).flv"
+    _write(ball, flv(SET5) + b"another")
+    assert _run("-s", "Commodore 64", "--apply").exit_code == 0
+    newer = videoflags.last_fix()
+    assert newer != older
+    _write(ball, flv(MAIN) + b"my own")
+    assert "left alone" in _run("--undo", "--apply").output
+    assert newer.exists() and videoflags.last_fix() == older
+
+
 # ─── doctor ───────────────────────────────────────────────────────────────────
 
 def test_doctor_names_the_black_videos(tmp_path):

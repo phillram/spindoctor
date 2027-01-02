@@ -22,16 +22,19 @@ the case so callers can warn instead of silently doing nothing.
 """
 from __future__ import annotations
 
+import functools
 import json
+import os
 import shutil
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Callable, Iterable, Optional
 
 from .config import CONFIG_DIR, Config
+from .media_scan import _content, _holds
 from ._undo import checkpoint
-from ._utils import copy_replace, unique_path
+from ._utils import copy_replace, numbered_path_key, unique_path
 
 
 # Where every applied swap drops its manifest + originals. Mirrors the
@@ -293,17 +296,12 @@ def plan_apply(
     )
 
     if systems:
-        # Multi-system filter: include Frontend + every named system.
-        systems_set = set(systems)
-        targets = [t for t in all_targets if t.scope in systems_set]
+        wanted = {name.casefold() for name in systems}
     elif target and target.lower() != "all":
-        if target.lower() == "frontend":
-            targets = [t for t in all_targets if t.scope == "Frontend"]
-        else:
-            # Exact match against the on-disk system folder name.
-            targets = [t for t in all_targets if t.scope == target]
+        wanted = {target.casefold()}
     else:
-        targets = all_targets
+        wanted = None
+    targets = [t for t in all_targets if wanted is None or t.scope.casefold() in wanted]
 
     plans: list[SwapPlan] = []
     for t in targets:
@@ -320,6 +318,17 @@ def plan_apply(
             target_bucket=t.bucket,
         ))
     return plans
+
+
+def scopes_without_art(config: Config, names: Iterable[str]) -> list[str]:
+    """The *names* (systems, or "frontend") no frontend art is filed under:
+    misspelled ones, and systems with no Special A or Special B pictures.
+    :func:`plan_apply` finds nothing for them."""
+    names = list(names)
+    if not names:
+        return []
+    known = {a.scope.casefold() for a in scan_frontend_art(config)}
+    return [n for n in names if n.casefold() not in known]
 
 
 def apply_plan(
@@ -375,6 +384,9 @@ def apply_plan(
                 "backup": str(backup),
                 "target_scope": p.target_scope,
                 "target_bucket": p.target_bucket,
+                # What the target holds once swapped, so undo can tell it
+                # from a file that took its place later.
+                "installed": _content(Path(os.path.realpath(p.source))),
             })
             checkpoint(manifest_path, data)
             copy_replace(p.source, p.target)
@@ -402,31 +414,157 @@ def apply_plan(
     return result
 
 
-def _restore_swaps(entries) -> dict:
+def _in_place(entry: dict, target: Path, backup: Path) -> str:
+    """What is at a swap's *target* now: ``"gone"``, ``"original"`` (the file
+    the swap replaced), ``"installed"`` (the pack's), ``"changed"`` (another
+    file since), or ``"unknown"`` when an older record doesn't say what was
+    installed and the pack's file is gone or isn't the same any more."""
+    real = Path(os.path.realpath(target))   # a swap writes through a link
+    if not real.exists():
+        return "gone"
+    if _holds(real, _content(backup)):
+        return "original"
+    installed = entry.get("installed")
+    if installed:
+        return "installed" if _holds(real, installed) else "changed"
+    source = Path(entry.get("source") or "")
+    if source.is_file() and _holds(real, _content(Path(os.path.realpath(source)))):
+        return "installed"
+    return "unknown"
+
+
+def _newer_runs(manifest_path: Path) -> Callable[[Path], str]:
+    """A function that names the run, made after the one in *manifest_path*,
+    whose picture is at a path now (its folder's name, or ``""``)."""
+    def place(path) -> str:
+        return os.path.normcase(os.path.realpath(path))
+
+    @functools.lru_cache(maxsize=None)
+    def later() -> dict:
+        found: dict[str, list] = {}
+        manifests = list_manifests(manifest_path.parent.parent)
+        for other in manifests[:manifests.index(manifest_path)] if manifest_path in manifests else []:
+            try:
+                for entry in json.loads(other.read_text(encoding="utf-8")).get("swaps", []):
+                    if not entry.get("undone"):
+                        found.setdefault(place(entry["target"]), []).append(
+                            (other.parent.name, entry, Path(entry["backup"])))
+            except (OSError, ValueError, AttributeError, KeyError, TypeError):
+                continue
+        return found
+
+    return lambda path: next((name for name, entry, backup in later().get(place(path), ())
+                              if _in_place(entry, path, backup) == "installed"), "")
+
+
+def _state(entry: dict, newer_run: Callable[[Path], str]) -> tuple[str, str]:
+    """:func:`_in_place` for a swap, and the newer run whose picture is there
+    (see :func:`_newer_runs`), if that is why it is ``"changed"``."""
+    target = Path(entry["target"])
+    there = _in_place(entry, target, Path(entry["backup"]))
+    # An older record can take a newer run's picture for its own.
+    unsure = there == "changed" or (there in ("installed", "unknown") and not entry.get("installed"))
+    newer = newer_run(target) if unsure else ""
+    return ("changed" if newer else there), newer
+
+
+def _restore_swaps(manifest_path: Path, system: Optional[str] = None) -> dict:
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    newer_run = _newer_runs(manifest_path)
     result: dict = {"restored": 0, "errors": []}
-    for entry in entries:
+    kept_dir = manifest_path.with_suffix(".kept")
+    unknown = 0
+
+    def note(text: str) -> None:
+        result.setdefault("notes", []).append(text)
+
+    def keep(entry: dict, path: Path) -> Path:
+        folder = kept_dir / str(entry.get("target_scope") or "") / str(entry.get("target_bucket") or "").replace(" / ", "/")
+        folder.mkdir(parents=True, exist_ok=True)
+        place = unique_path(folder / Path(entry["target"]).name)
+        shutil.copy2(path, place)
+        return place
+
+    # Last first: where two system folders are one real folder, the second
+    # swap's backup is the first one's picture.
+    for entry in reversed(data.get("swaps", [])):
+        if entry.get("undone") or (system is not None and entry.get("target_scope") != system):
+            continue
         backup = Path(entry["backup"])
         target = Path(entry["target"])
         if not backup.exists():
             result["errors"].append(f"backup file missing, cannot restore: {target}")
             continue
         try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            copy_replace(backup, target)
+            there, newer = _state(entry, newer_run)
+            if there == "changed":
+                if newer:
+                    note(f"left alone, as a newer run put another picture there: {target}. "
+                         f"Undo {newer} first, then this run again.")
+                else:
+                    if not (entry.get("kept") and Path(entry["kept"]).exists()):
+                        entry["kept"] = str(keep(entry, backup))
+                    note(f"left alone, as it was changed or replaced since the swap: {target} "
+                         f"(a copy of the file the swap replaced is in {entry['kept']})")
+                entry["left_alone"] = True
+                result.setdefault("kept", []).append(target)
+                continue
+            if there == "unknown":
+                keep(entry, target)
+                unknown += 1
+            if there != "original":
+                target.parent.mkdir(parents=True, exist_ok=True)
+                copy_replace(backup, target)
             result["restored"] += 1
+            entry["undone"] = True
         except OSError as exc:
             result["errors"].append(f"could not restore {target}: {exc}")
+    if unknown:
+        note("This swap was made by an older SpinDoctor, which didn't record what it put in, so undo can't tell "
+             f"whether {unknown} file(s) were replaced since. What was there is now in {kept_dir}, not deleted. "
+             "Delete that folder once nothing in it is missed.")
+    try:
+        checkpoint(manifest_path, data)
+    except OSError as exc:
+        result["errors"].append(f"Could not mark the swap as undone: {exc}")
     return result
 
 
 def undo_plan(manifest_path: Path) -> dict:
-    """Restore every backup recorded in *manifest_path*.
+    """Put back the files the run in *manifest_path* replaced.
 
-    Returns ``{"restored": int, "errors": list[str]}``.
-    Missing backups and files that cannot be restored are reported in ``errors``.
+    Returns ``{"restored": int, "errors": list[str]}``, with missing backups
+    and files that cannot be restored in ``errors``.  A file changed or
+    replaced since the run stays: its path is in ``"kept"`` and the one the
+    run replaced goes to ``manifest.kept`` beside the manifest.  ``"notes"``
+    says so; both keys are only there when there is something to say.
+
+    What is done is marked in the manifest and never done again
+    (:func:`is_undone`); what failed, or was left alone, can be tried again.
     """
-    data = json.loads(manifest_path.read_text(encoding="utf-8"))
-    return _restore_swaps(data.get("swaps", []))
+    return _restore_swaps(manifest_path)
+
+
+def is_undone(manifest_path: Path) -> bool:
+    """Whether every swap of the run in *manifest_path* was undone."""
+    try:
+        swaps = json.loads(manifest_path.read_text(encoding="utf-8")).get("swaps")
+        return bool(swaps) and all(entry.get("undone") for entry in swaps)
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _can_undo(manifest_path: Path) -> bool:
+    """Whether undoing the run in *manifest_path* would do something: not when
+    an earlier undo only left files alone that are still changed."""
+    newer_run = _newer_runs(manifest_path)
+    try:
+        swaps = json.loads(manifest_path.read_text(encoding="utf-8")).get("swaps")
+        return not swaps or any(
+            not e.get("undone") and not (e.get("left_alone") and _state(e, newer_run)[0] == "changed")
+            for e in swaps)
+    except (OSError, ValueError, AttributeError, KeyError, TypeError):
+        return True     # the undo says what is wrong with it
 
 
 def list_manifests(manifest_dir: Optional[Path] = None) -> list[Path]:
@@ -446,15 +584,15 @@ def list_manifests(manifest_dir: Optional[Path] = None) -> list[Path]:
         manifest = run_dir / _MANIFEST_FILENAME
         if manifest.exists():
             out.append(manifest)
-    out.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    # By the time in the folder's name: an undo writes to the manifest.
+    out.sort(key=lambda p: numbered_path_key(p.parent), reverse=True)
     return out
 
 
 def find_latest_manifest(manifest_dir: Optional[Path] = None) -> Optional[Path]:
-    """First entry from :func:`list_manifests`, or ``None`` if there
-    are no theme-apply manifests on disk yet."""
-    manifests = list_manifests(manifest_dir)
-    return manifests[0] if manifests else None
+    """The newest run from :func:`list_manifests` that undo can do something
+    for, or ``None`` when there is none."""
+    return next((m for m in list_manifests(manifest_dir) if _can_undo(m)), None)
 
 
 def undo_plan_system(manifest_path: Path, system: str) -> dict:
@@ -464,13 +602,9 @@ def undo_plan_system(manifest_path: Path, system: str) -> dict:
     a multi-system swap can be partially reversed — e.g. roll back
     "Sega Naomi" without touching every other wheel the pack touched.
 
-    Returns ``{"restored": int, "errors": list[str]}``.
+    Returns what :func:`undo_plan` does.
     """
-    data = json.loads(manifest_path.read_text(encoding="utf-8"))
-    return _restore_swaps(
-        entry for entry in data.get("swaps", [])
-        if entry.get("target_scope") == system
-    )
+    return _restore_swaps(manifest_path, system)
 
 
 def list_systems_in_manifest(manifest_path: Path) -> list[str]:

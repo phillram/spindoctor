@@ -232,8 +232,13 @@ def undo_moves(manifest_path: Path) -> dict:
     return summary
 
 
-def find_latest_misplaced_manifest(roms_dir: Path) -> Optional[Path]:
+def list_misplaced_manifests(roms_dir: Path) -> list[Path]:
+    """The records :func:`apply_moves` left in *roms_dir*, oldest first."""
     if not roms_dir.exists():
-        return None
-    manifests = sorted(roms_dir.glob(f"{MANIFEST_PREFIX}*.json"), key=numbered_path_key)
+        return []
+    return sorted(roms_dir.glob(f"{MANIFEST_PREFIX}*.json"), key=numbered_path_key)
+
+
+def find_latest_misplaced_manifest(roms_dir: Path) -> Optional[Path]:
+    manifests = list_misplaced_manifests(roms_dir)
     return manifests[-1] if manifests else None

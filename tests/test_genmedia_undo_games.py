@@ -265,9 +265,16 @@ def test_a_file_changed_since_it_was_put_in_is_left_alone(cabinet):
     assert _wheel(cabinet, "Alpha").read_bytes() == b"a logo made by hand"
     (kept,) = [p for p in manifest.parent.rglob("Alpha.png")]       # the one the put-in replaced
     assert kept.read_bytes() == b"Alpha's real logo"
+    assert _entries(manifest) == ["Alpha", "Bravo", "Charlie"]
 
     assert "left alone (changed or replaced since)" in " ".join(_run("undo").output.split())
     whole = " ".join(_run("undo", "--apply").output.split())
     assert "1 file(s) undone" in whole and "left alone, as it was changed or replaced" in whole
     assert _wheel(cabinet, "Bravo").read_bytes() == b"another logo made by hand"
     assert not _wheel(cabinet, "Charlie").exists()
+    assert genmedia.last_put_in() is None
+    # Taken away by hand, the changed logo makes room for the one the put-in replaced.
+    _wheel(cabinet, "Alpha").unlink()
+    _run("undo", "-s", "NES", "-g", "Alpha", "--apply")
+    assert _wheel(cabinet, "Alpha").read_bytes() == b"Alpha's real logo" and _entries(manifest) == ["Bravo"]
+    assert [p for p in manifest.parent.rglob("Alpha.png")] == [kept]

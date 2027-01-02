@@ -162,6 +162,20 @@ def test_with_overwrite_the_still_goes_and_undo_brings_it_back(cabinet):
     assert not manifest.with_suffix(".files").exists()
 
 
+def test_a_new_still_keeps_the_old_one_in_the_undo_record(cabinet):
+    """The old still was only in the .kept folder after that undo."""
+    stage = _recorded(cabinet, "Bravo")
+    genmedia.put_in(cabinet, stage, genmedia.plan_put_in(cabinet, stage, overwrite=True), overwrite=True)
+    still = _file(_video(cabinet) / "Bravo.png", PNG + b"my own")
+    manifest, summary = genmedia.undo_put_in()
+    assert len(summary["notes"]) == 1 and not (_video(cabinet) / "Bravo.mp4").exists()
+    assert still.read_bytes() == PNG + b"my own"
+    assert genmedia.last_put_in() is None and media_scan.find_latest_manifest() is None
+    still.unlink()
+    assert genmedia.undo_put_in() == (manifest, {"reverted": 1, "errors": []})
+    assert still.read_bytes() == STILL and not manifest.exists()
+
+
 def test_both_stills_go_and_come_back(cabinet):
     _file(_video(cabinet) / "Bravo.jpg", JPEG)
     stage = _recorded(cabinet, "Bravo")

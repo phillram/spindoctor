@@ -520,11 +520,11 @@ command-specific, not universal guarantees.
 | Migration | `migrate --undo latest`, or a manifest's path or file name from `migrate --list-manifests` |
 | Curation archive | `curate --undo` (the last archive run, every system it covered; with `--system`, only that system's last one; with `--manifest FILE`, that one) |
 | Black, unplayable or silent video fix | `check-videos --undo --apply` (the originals of the last fix) |
-| Media import | `media-scan --undo` |
+| Media import | `media-scan --undo` (the last import), or `media-scan --undo --manifest <manifest>` |
 | Generated media | `generate-media undo --apply` (the last batch put in); `undo --system WHEEL --game GAME --apply` (only those games' files, from any put-in) |
-| Batch edit / rename / clone | Owning command's `--undo <manifest>`. A field changed again after a batch edit keeps its new value and is listed |
-| Misplaced / restructure | Owning command's undo; manifests live in the ROM tree |
-| Theme swap | `theme-apply --undo latest` |
+| Batch edit / rename / clone | Owning command's `--undo <manifest>`. What you changed since stays and is listed: a field, a clone's media, or the whole clone when its ROM, disc sheet, or launcher file changed |
+| Misplaced / restructure | Owning command's undo; manifests live in the ROM tree. `find-misplaced --undo --manifest <manifest>` takes an older one |
+| Theme swap | `theme-apply --undo latest` (the newest run with something to undo) or a manifest path |
 | Scrub | `scrub-restore` using its backup, made by `--backup-dir` (a preview makes none) |
 | Backup snapshot | `backup restore`, inspect first |
 | Permanent delete / discarded recovery data | Independent backup only |
@@ -532,10 +532,13 @@ command-specific, not universal guarantees.
 Use `--help` before undo: argument forms and gates differ. Undo restores
 files right away, without `--apply`; only `check-videos` and
 `generate-media undo` show a preview first. The GUI's
-**File → View logs & manifests → Undo this run** dispatches supported recovery;
-some categories undo only the newest run, not the selected older record.
-Undoing a media import leaves files you changed or replaced since alone, and
-says so. A theme swap can be undone even when it was stopped halfway.
+**File → View logs & manifests → Undo this run** undoes the run you picked.
+Undoing a media import or a theme swap leaves files you changed or replaced since
+alone, says so, and puts copies of their originals in a `.kept` folder next to the
+manifest. Those files, and what stays of a clone, remain in the record, so the same
+undo works later. When a newer run replaced a file, undo that run first: the message
+names it.
+A theme swap can be undone even when it was stopped halfway.
 An undo that can't put everything back lists what is left and ends with an
 error. After a migration, the settings then follow only the folders that did
 go back; settings you changed since the migration keep their new values. A move

@@ -774,6 +774,7 @@ def test_media_scan_undo_also_takes_a_batch_out(cabinet):
     assert (folder / "Bravo.png").exists()
     assert CliRunner().invoke(cli, ["media-scan", "--undo"]).exit_code == 0
     assert not (folder / "Bravo.png").exists()
+    assert "waiting" in _run("stages").output
 
 
 def test_pictures_and_placeholders_can_go_in_when_made(cabinet, monkeypatch):

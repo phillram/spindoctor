@@ -23,12 +23,15 @@ Both commands decide the same way which game a ROM is:
 - A best match of at least `match_threshold` (or `--threshold`) is used.
 - Below that, a run in a terminal asks (`interactive_matching`, `--interactive`),
   also when there is only one candidate. `--auto-best` takes the best match and
-  lists it, and `--skip-ambiguous` leaves the game out and names the closest one.
+  lists it, unless it is below 60% like both the file name and the game's
+  description: then it leaves the game out and lists that. A game ScreenScraper has
+  under the same file name, such as a MAME set, is taken however different its title
+  looks. `--skip-ambiguous` leaves the game out and names the closest one.
 
-`fetch-meta` looks up games with an empty field, or every game with `--all-games`.
-It sets the maker, year, genre, rating, and players to what the source has, over an
-older value too, and lists each value it replaces with the new one, so look at the
-preview before `--apply`.
+`fetch-meta` looks up games with an empty field, and fills only the empty ones. With
+`--all-games` it looks up every game and sets the maker, year, genre, rating, and
+players to what the source has, over an older value too. It lists each value it
+replaces with the new one, so look at the preview before `--apply`.
 
 A download that isn't what its slot holds (an error page, `NOMEDIA`, a picture for a
 video, half a ZIP) counts as failed and replaces nothing. What a file is decides, not
@@ -70,8 +73,11 @@ New import records store absolute paths so undo works from another working
 directory. Older records with relative paths still need their original directory.
 
 Undo takes out only what the import put in. A file you changed or replaced
-since is left alone and named, and the one the import had replaced goes to
-`media_imports/<record>.kept` in SpinDoctor's folder. Records made by older
+since is left alone and named, and a copy of the one the import had replaced goes
+to `media_imports/<record>.kept` in SpinDoctor's folder. It also stays in the
+import's record: take your own file away and undo that import again to get the
+replaced one back. When a newer import put the file there, undo names that import;
+undo it first. Records made by older
 versions don't say what each file holds: a copy that no longer matches the file
 it was made from then goes to that `.kept` folder too, not deleted, and a moved
 file goes back to where it came from.

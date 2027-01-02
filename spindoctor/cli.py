@@ -92,12 +92,13 @@ def _cfg() -> Config:
 
 
 def _resolve_systems(config: Config, system: Optional[str], all_systems: bool,
-                     *, with_main_menu: bool = False) -> list[str]:
+                     *, with_main_menu: bool = False, own_games: bool = False) -> list[str]:
     # Synthetic wheels (Favorites, Recently Played, Most Played) are generated
     # from source systems — they have no ROMs of their own, their media is
     # mirrored by SpinDoctor, and their XML entries have no standalone
     # metadata.  Scraping, auditing, or scanning them wastes API calls and
     # produces meaningless results.
+    from ._wheels import systems_with_games
     from .mainmenu import MAIN_MENU_FOLDER
     from .recent import SYNTHETIC_SYSTEM_NAMES
 
@@ -112,11 +113,14 @@ def _resolve_systems(config: Config, system: Optional[str], all_systems: bool,
             sys.exit(1)
         real = [s for s in systems if s not in SYNTHETIC_SYSTEM_NAMES]
         skipped = [s for s in systems if s in SYNTHETIC_SYSTEM_NAMES]
+        if own_games:
+            # A merged wheel or the Toolkit has no ROM folder either: its games
+            # would be looked up again, or removed as games without a ROM.
+            real = systems_with_games(config, systems)
+            skipped = [s for s in systems if s not in real]
         if skipped:
-            console.print(
-                f"[dim]Skipping synthetic wheel(s): {', '.join(sorted(skipped))} "
-                f"— media is mirrored from source systems.[/dim]"
-            )
+            console.print(f"[dim]Skipping synthetic wheel(s): {escape(', '.join(sorted(skipped)))}. "
+                          "SpinDoctor made them, without games of their own.[/dim]")
         # One damaged database used to stop the whole run with a traceback.
         from .database import unreadable_databases
 
@@ -369,6 +373,31 @@ def cli():
 
 
 _PART_FAILED = "spindoctor.part_failed"
+
+
+def _check_undo_record(path: Path, key: str, *fields: str) -> None:
+    """Stop, saying why, when the undo record at *path* is gone or damaged."""
+    from ._undo import read_record
+
+    try:
+        read_record(path, key, fields)
+    except FileNotFoundError:
+        err_console.print(f"[red]No such undo record:[/red] {escape(str(path))}\n"
+                          "Once a run is undone, its record is deleted.")
+        sys.exit(1)
+    except ValueError as e:
+        err_console.print(f"[red]{escape(str(e))}[/red]")
+        sys.exit(1)
+
+
+def _record_to_undo(name: str, folder: Path) -> Path:
+    """The record ``--undo --manifest`` names: a path, or only the file name
+    (as ``--list-manifests`` shows it) of one in *folder*."""
+    path = Path(name).expanduser()
+    return folder / path if path.name == str(path) and not path.exists() else path
+
+
+_NAMED_RECORD_HELP = "With --undo: reverse this run, not the most recent one. A path, or the record's file name."
 
 
 def _mark_failed() -> None:
@@ -1949,9 +1978,10 @@ def find_dupes(system, all_systems, cross_systems, by_content):
                    "wheel's folder. Writes a manifest so the change can be undone.")
 @click.option("--undo", is_flag=True,
               help="Reverse the most recent --apply manifest.")
+@click.option("--manifest", "manifest_name", default=None, metavar="FILE", help=_NAMED_RECORD_HELP)
 @click.option("--verbose", is_flag=True,
               help="Print full source → destination path for each file moved.")
-def find_misplaced(system, all_systems, apply_moves_flag, undo, verbose):
+def find_misplaced(system, all_systems, apply_moves_flag, undo, manifest_name, verbose):
     """Scan for ROMs whose extension doesn't match the folder's system.
 
     \b
@@ -1974,13 +2004,19 @@ def find_misplaced(system, all_systems, apply_moves_flag, undo, verbose):
         find_misplaced_in_system, undo_moves,
     )
 
+    if manifest_name and not undo:
+        raise click.UsageError("--manifest names the run to undo; use it with --undo.")
+
     config = _checked_cfg()
 
     if undo:
-        manifest = find_latest_misplaced_manifest(Path(config.roms_dir))
+        roms_dir = Path(config.roms_dir)
+        manifest = (_record_to_undo(manifest_name, roms_dir) if manifest_name
+                    else find_latest_misplaced_manifest(roms_dir))
         if not manifest:
             console.print("[yellow]No misplaced-move manifest to undo.[/yellow]")
             return
+        _check_undo_record(manifest, "moves", "src", "dest")
         console.print(f"Reverting {manifest.name}")
         summary = undo_moves(manifest)
         console.print(
@@ -5357,8 +5393,9 @@ def theme_scan(system, keyword, output):
                    "planned swaps as a dry-run table.")
 @click.option("--undo", "undo_path", default=None,
               help="Reverse a previous run. Pass 'latest' to reverse "
-                   "the most recent theme-apply manifest, or a path "
-                   "under ~/.spindoctor/themes/.")
+                   "the most recent theme-apply run that isn't undone yet, "
+                   "or a path under ~/.spindoctor/themes/. A picture you "
+                   "changed since stays, and is listed.")
 @click.option("--revert-system", "revert_system", default=None,
               help="Revert only one system from a previous run. "
                    "Pair with --undo to pick the manifest (defaults to "
@@ -5420,7 +5457,8 @@ def theme_apply(source_dir, target, systems, apply_changes, undo_path,
                 count = len(data.get("swaps", []))
             except (OSError, ValueError):
                 count = "?"
-            console.print(f"[cyan]{m}[/cyan]  ({count} swap(s))")
+            console.print(f"[cyan]{m}[/cyan]  ({count} swap(s)"
+                          f"{', undone' if themes.is_undone(m) else ''})")
         return
 
     if undo_path or revert_system:
@@ -5429,7 +5467,7 @@ def theme_apply(source_dir, target, systems, apply_changes, undo_path,
             manifest = themes.find_latest_manifest()
             if manifest is None:
                 err_console.print(
-                    "[red]No theme-apply manifests on disk to undo.[/red]"
+                    "[red]No theme-apply run to undo.[/red]"
                 )
                 sys.exit(1)
         else:
@@ -5438,7 +5476,19 @@ def theme_apply(source_dir, target, systems, apply_changes, undo_path,
                 err_console.print(f"[red]Manifest not found:[/red] {manifest}")
                 sys.exit(1)
 
+        _check_undo_record(manifest, "swaps", "target", "backup")
+        if themes.is_undone(manifest):
+            console.print(f"[yellow]This run was already undone:[/yellow] {escape(str(manifest))}\n"
+                          "Nothing was changed.")
+            return
+
         if revert_system:
+            in_run = themes.list_systems_in_manifest(manifest)
+            revert_system = next((s for s in in_run if s.casefold() == revert_system.casefold()), revert_system)
+            if revert_system not in in_run:
+                err_console.print(f"[red]This run changed nothing of {escape(revert_system)}.[/red] "
+                                  f"It changed files of: {escape(', '.join(in_run))}")
+                sys.exit(1)
             undo_result = themes.undo_plan_system(manifest, revert_system)
             console.print(
                 f"[green]✓[/green] Restored {undo_result['restored']} file(s) for "
@@ -5450,6 +5500,8 @@ def theme_apply(source_dir, target, systems, apply_changes, undo_path,
                 f"[green]✓[/green] Restored {undo_result['restored']} file(s) from "
                 f"[cyan]{manifest}[/cyan]"
             )
+        for line in undo_result.get("notes", []):
+            console.print(f"  [yellow]{escape(line)}[/yellow]")
         for err in undo_result.get("errors", []):
             console.print(f"[red]WARNING:[/red] {err}")
         if undo_result.get("errors"):
@@ -5470,6 +5522,12 @@ def theme_apply(source_dir, target, systems, apply_changes, undo_path,
         sys.exit(1)
 
     systems_list = [s.strip() for s in systems.split(",") if s.strip()] if systems else None
+    named = systems_list or ([target] if target and target.lower() != "all" else [])
+    unknown = themes.scopes_without_art(config, named)
+    if unknown:
+        err_console.print(f"[yellow]Left out, as the cabinet has no Special A or Special B pictures "
+                          f"under this name:[/yellow] {escape(', '.join(unknown))}. Check the spelling.")
+        _mark_failed()
     plans = themes.plan_apply(config, src, target=target, systems=systems_list)
     if not plans:
         console.print(
@@ -5513,7 +5571,10 @@ def theme_apply(source_dir, target, systems, apply_changes, undo_path,
     msg_parts = [f"{result.swapped} swapped"]
     if result.skipped:
         msg_parts.append(f"{len(result.skipped)} skipped")
+        _mark_failed()
     console.print(f"\n[green]✓[/green] {', '.join(msg_parts)}.")
+    for skipped, why in result.skipped:
+        console.print(f"  [red]not replaced:[/red] {escape(str(skipped))}: {escape(why)}")
     if result.manifest_path:
         console.print(
             f"  Manifest: [cyan]{result.manifest_path}[/cyan]\n"
@@ -7647,15 +7708,21 @@ def _print_source_errors(failed: dict) -> None:
 
 
 def _settle_matches(candidates_map: dict, sys_name: str, threshold: float,
-                    interactive: bool, skip_ambiguous: bool) -> tuple[dict, dict]:
+                    interactive: bool, skip_ambiguous: bool, titles: dict) -> tuple[dict, dict]:
     """Which game each name in *candidates_map* (name → candidates) is.
 
     The rules of both ``fetch-meta`` and ``fetch-media``: a saved choice or
     skip comes first, then a best match of at least *threshold*. The rest are
-    ambiguous: left out, asked about, or settled for the best match. Returns
-    the settled games, and the ambiguous ones with their candidates.
+    ambiguous: left out, asked about, or settled for the one the source has
+    under the ROM's file name, else for the best match when it looks like the
+    game at all. A set name such as ``sf2`` looks like no title, so the game's
+    own title in *titles* (name → description) counts too. Returns the settled
+    games, and the ambiguous ones with their candidates.
     """
-    from .matcher import cached_match, choose_match, load_cache, partition_by_confidence
+    from .matcher import (
+        AUTO_BEST_MIN_SCORE, cached_match, choose_match, load_cache, partition_by_confidence,
+    )
+    from .romutils import similarity
 
     # Load once per system, not once for every auto-match.
     decisions = load_cache(sys_name)
@@ -7689,19 +7756,28 @@ def _settle_matches(candidates_map: dict, sys_name: str, threshold: float,
                 settled[name] = chosen
     elif ambiguous:
         # Non-interactive: auto-pick best candidate
-        console.print(
-            f"\n[yellow]{len(ambiguous)}[/yellow] game(s) without a sure match "
-            f"(confidence < {threshold:.0%}) get the best one:"
-        )
+        close, far = {}, {}
         for name, cands in ambiguous.items():
-            settled[name] = cands[0]
-            console.print(f"  {escape(name)} → {escape(cands[0].name)} ({cands[0].match_score:.0%})")
+            best = next((c for c in cands if c.by_file_name), cands[0])
+            score = max(best.match_score, similarity(titles.get(name) or name, best.name))
+            (close if best.by_file_name or score >= AUTO_BEST_MIN_SCORE else far)[name] = best
+        settled.update(close)
+        for games, what in (
+            (close, f"without a sure match (confidence < {threshold:.0%}) get the best one:"),
+            (far, f"are left out, as their best match looks too different (less than {AUTO_BEST_MIN_SCORE:.0%} "
+                  "alike). To take one of these, correct the game's name or description, or set its ID:"),
+        ):
+            if games:
+                console.print(f"\n[yellow]{len(games)}[/yellow] game(s) {what}")
+            for name, best in games.items():
+                how = ", found by its file name" if best.by_file_name else ""
+                console.print(f"  {escape(name)} → {escape(best.name)} ({best.match_score:.0%}{how})")
     return settled, ambiguous
 
 
 # ─── fetch-meta ───────────────────────────────────────────────────────────────
 
-# What fetch-meta writes when the source has it, over an older value too.
+# What fetch-meta fills in, and with --all-games replaces.
 _FETCHED_FIELDS = ("manufacturer", "year", "genre", "rating", "players")
 
 
@@ -7711,15 +7787,18 @@ _FETCHED_FIELDS = ("manufacturer", "year", "genre", "rating", "players")
               help="Limit to a single game name (exact match, no extension). Requires --system.")
 @click.option("--source", default=None, type=_SourceParam(), help=_SOURCE_HELP)
 @click.option("--all-games", "fetch_all", is_flag=True,
-              help="Refresh metadata for every game, even complete ones.")
+              help="Refresh metadata for every game, even complete ones: what the source "
+                   "has replaces what is filled in.")
 @click.option("--interactive/--auto-best", "interactive", default=None,
-              help="Prompt when multiple matches exist (default: from config).")
+              help="Prompt when no match is sure enough, or take the best one if it is "
+                   "at least 60% alike, or found by its file name (default: from config).")
 @click.option("--skip-ambiguous", is_flag=True,
               help=("Skip ambiguous matches instead of prompting or auto-"
                     "picking. Useful from non-TTY contexts (the GUI uses "
                     "this to avoid stdin hangs)."))
 @click.option("--threshold", default=None, type=float,
-              help="Fuzzy confidence required for auto-accept (default: from config).")
+              help="Fuzzy confidence (0 to 1) at which a match is sure and taken unasked "
+                   "(default: from config).")
 @click.option("--no-cache", is_flag=True,
               help="Force-refresh: ignore the disk-cached API responses.")
 @click.option("--clear-cache", is_flag=True,
@@ -7738,10 +7817,10 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
     If multiple candidates are found you can select the correct one interactively;
     your choice is saved to ~/.spindoctor/match_cache/ and reused on future runs.
 
-    Manufacturer, year, genre, rating and players are set to what the source
-    has, also where the game already had a value; each replaced value is listed
-    with its new one, in the preview too. A description is only filled in when
-    it is empty.
+    Only empty fields are filled in. With --all-games, manufacturer, year,
+    genre, rating and players are set to what the source has, also where the
+    game already had a value; each replaced value is listed with its new one,
+    in the preview too. A description is never replaced.
     """
     config = _checked_cfg()
 
@@ -7767,7 +7846,7 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
         console.print(f"[green]✓[/green] Cleared {n} cache file(s) for {scope}.")
         return
 
-    systems = _resolve_systems(config, system, all_systems)
+    systems = _resolve_systems(config, system, all_systems, own_games=True)
 
     do_interactive = config.interactive_matching if interactive is None else interactive
     match_thresh = threshold if threshold is not None else config.match_threshold
@@ -7810,7 +7889,9 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
                 found = next((g for g in all_game_objs if g.name == game_filter), None)
                 if found:
                     console.print(
-                        f"  [dim]{game_filter}[/dim]: metadata already complete — re-fetching."
+                        f"  {escape(game_filter)}: metadata already complete, so its values stay. "
+                        "To replace them, add [cyan]--all-games[/cyan] "
+                        "(in the app: Re-scrape already-complete entries too)."
                     )
                     targets = [found]
                 else:
@@ -7867,6 +7948,7 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
         # ── Phase 2: resolve ambiguous matches ────────────────────────────────
         auto_resolved, ambiguous = _settle_matches(
             candidates_map, sys_name, match_thresh, do_interactive, skip_ambiguous,
+            {g.name: g.description for g in targets},
         )
 
         # ── Phase 3: apply updates ────────────────────────────────────────────
@@ -7875,14 +7957,19 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
             meta = auto_resolved.get(game.name)
             if not meta:
                 continue
-            found = {f: getattr(meta, f) for f in _FETCHED_FIELDS if getattr(meta, f)}
+            found = {f: getattr(meta, f) for f in _FETCHED_FIELDS
+                     if getattr(meta, f) and (fetch_all or not getattr(game, f))}
+            if not found and game.description:
+                console.print(f"  [dim]·[/dim] {escape(game.name)}: nothing to fill in")
+                continue
             replaced = [(f, getattr(game, f), new) for f, new in found.items()
                         if getattr(game, f) and str(getattr(game, f)) != str(new)]
             if not apply_changes:
-                console.print(
-                    f"  [dim]+[/dim] {game.name} → {meta.name!r} "
-                    f"({meta.year}, {meta.manufacturer})"
-                )
+                fills = [f"{f} {new}" for f, new in found.items() if not getattr(game, f)]
+                if not game.description:
+                    fills.insert(0, f"description {meta.name or game.name}")
+                console.print(f"  [dim]+[/dim] {escape(game.name)} → {escape(repr(meta.name))}"
+                              + (f" ({escape(', '.join(fills))})" if fills else ""))
             elif replaced:
                 console.print(f"  [dim]+[/dim] {escape(game.name)} → {escape(repr(meta.name))}")
             for field, before, after in replaced:
@@ -7979,15 +8066,17 @@ def _is_network_error(msg: str) -> bool:
               help="Interactively preview & pick when a media slot has multiple "
                    "candidates (different regions / artwork variants).")
 @click.option("--interactive/--auto-best", "interactive", default=None,
-              help="Prompt when no match is sure enough, or take the best one "
-                   "(default: from config), as fetch-meta does.")
+              help="Prompt when no match is sure enough, or take the best one if it is "
+                   "at least 60% alike, or found by its file name (default: from config), as "
+                   "fetch-meta does.")
 @click.option("--skip-ambiguous", is_flag=True,
               help=("Skip games without a sure match, and media slots with "
                     "multiple candidates (--pick-media), instead of "
                     "prompting or auto-picking. Useful from "
                     "non-TTY contexts (the GUI, cron, CI)."))
 @click.option("--threshold", default=None, type=float,
-              help="Fuzzy confidence required for auto-accept (default: from config).")
+              help="Fuzzy confidence (0 to 1) at which a match is sure and taken unasked "
+                   "(default: from config).")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Commit downloads (default: dry-run preview).")
 @click.option("--verbose", "-v", is_flag=True,
@@ -8017,10 +8106,10 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
 
     Games are matched as in fetch-meta: a match you chose or skipped before
     is used first, and a match below the threshold is asked about, skipped
-    (--skip-ambiguous) or taken (--auto-best).
+    (--skip-ambiguous) or taken if it looks enough like the game (--auto-best).
     """
     config = _checked_cfg()
-    systems = _resolve_systems(config, system, all_systems)
+    systems = _resolve_systems(config, system, all_systems, own_games=True)
 
     # `game` (the --game filter) gets shadowed below by per-system `for
     # game in games:` loops — capture the original value now so the next
@@ -8226,6 +8315,7 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
         # ── Settle which game each one is, and flatten the download jobs ────
         settled, ambiguous = _settle_matches(
             candidates_map, sys_name, match_thresh, do_interactive, skip_ambiguous,
+            {g.name: g.description for g in games},
         )
         not_settled: dict[str, str] = {}   # game_name → why its candidates weren't used
         all_jobs: list[tuple[str, str, str]] = []
@@ -8971,6 +9061,7 @@ def media_add(system, game, media_type, source_file, move, overwrite,
                    "in-place to hyperspin_dir.")
 @click.option("--undo", is_flag=True,
               help="Reverse the most recent --apply manifest.")
+@click.option("--manifest", "manifest_name", default=None, metavar="FILE", help=_NAMED_RECORD_HELP)
 @click.option("--list-manifests", "list_manifests_flag", is_flag=True,
               help="List existing import manifests and exit.")
 @click.option("--verbose", is_flag=True,
@@ -8978,7 +9069,7 @@ def media_add(system, game, media_type, source_file, move, overwrite,
 def media_scan_cmd(
     source_dir, system, all_systems, detail, types, no_recursive,
     report_csv, apply_import, action, overwrite, output_dir,
-    undo, list_manifests_flag, verbose,
+    undo, manifest_name, list_manifests_flag, verbose,
 ):
     """Audit a folder of local media files against HyperSpin databases.
 
@@ -9000,6 +9091,7 @@ def media_scan_cmd(
       spindoctor media-scan D:\\Art --all --detail --report scan.csv
       spindoctor media-scan D:\\Art --system SNES --apply --action copy
       spindoctor media-scan --undo
+      spindoctor media-scan --undo --manifest import-20260428_120000.json
       spindoctor media-scan --list-manifests
     """
     from .media_scan import (
@@ -9007,6 +9099,9 @@ def media_scan_cmd(
         list_manifests, match_to_database, merge_reports,
         scan_local_media, undo_import, write_csv_report,
     )
+
+    if manifest_name and not undo:
+        raise click.UsageError("--manifest names the run to undo; use it with --undo.")
 
     config = _cfg()
 
@@ -9026,12 +9121,17 @@ def media_scan_cmd(
         return
 
     if undo:
-        manifest = find_latest_manifest()
+        manifest = _record_to_undo(manifest_name, MANIFEST_DIR) if manifest_name else find_latest_manifest()
         if not manifest:
             console.print("[yellow]No media-import manifest to undo.[/yellow]")
             return
+        _check_undo_record(manifest, "imports", "src", "dest")
         console.print(f"Reverting {manifest.name}")
-        summary = undo_import(manifest)
+        from . import genmedia
+        if genmedia.is_put_in(manifest):    # its batch can then be put in again
+            summary = genmedia.undo_put_in(manifest=manifest)[1]
+        else:
+            summary = undo_import(manifest)
         console.print(
             f"[green]+[/green] reverted {summary['reverted']} import(s)"
         )
@@ -10573,7 +10673,7 @@ def generate_media_undo(systems, games, apply_changes):
         return
     manifest = genmedia.last_put_in()
     if manifest is None:
-        console.print("Nothing to undo: no generated media has been put in.")
+        console.print("Nothing to undo: no generated media was put in, or what is left of it was changed since.")
         return
     data = json.loads(manifest.read_text(encoding="utf-8"))
     console.print(f"{len(data.get('imports', []))} file(s) put in {escape(str(data.get('timestamp', '')))} "
@@ -10619,7 +10719,7 @@ def _gen_undo_games(systems, games, apply_changes) -> None:
         if f.later:
             what = f"left alone: a later import ({f.later}) put another file there"
         elif not comes_back:
-            what = "left alone: it was changed or replaced since, and only its record goes"
+            what = "left alone: it was changed or replaced since"
         elif f.gone:
             what = "already gone (taken out by hand?): only its record goes"
         else:
@@ -10746,7 +10846,7 @@ def update_db(system, all_systems, games, add_missing, remove_orphans, apply_cha
             "Use [cyan]spindoctor mainmenu[/cyan] to change what it lists."
         )
         sys.exit(1)
-    systems = _resolve_systems(config, system, all_systems)
+    systems = _resolve_systems(config, system, all_systems, own_games=True)
     out_base = Path(output_dir) if output_dir else None
     # casefolded ROM name -> the name as typed, for the --game filter
     wanted = {g.casefold(): g for g in games} if games else None
@@ -18743,6 +18843,8 @@ def _print_edit_table(plan: dict, title: str) -> None:
 @click.option("--filter", "filters", multiple=True,
               help="Filter clause: name=*Mario*, genre=Action, year=1980-1989, "
                    "manufacturer=Nintendo, missing=rating. May be repeated.")
+@click.option("--game", "-g", default=None,
+              help="Edit only this game (its database name). With --filter, it must match that too.")
 @click.option("--set", "set_clauses", multiple=True,
               help="Set a field: --set genre=Action. May be repeated.")
 @click.option("--clear", "clear_fields", multiple=True,
@@ -18768,7 +18870,7 @@ def _print_edit_table(plan: dict, title: str) -> None:
 @click.option("--output-dir", default=None, type=click.Path(),
               help="Write the edited DB into <output-dir>/Databases/<system>/ "
                    "instead of the live HyperSpin tree.")
-def batch_edit(system, filters, set_clauses, clear_fields, append_clauses,
+def batch_edit(system, filters, game, set_clauses, clear_fields, append_clauses,
                prepend_clauses, csv_file, apply_changes, report_path, undo_manifest,
                list_manifests_flag, output_dir):
     """Edit metadata fields across many games in one shot.
@@ -18826,6 +18928,7 @@ def batch_edit(system, filters, set_clauses, clear_fields, append_clauses,
     if undo_manifest:
         _check_config(config)
         manifest_path = Path(undo_manifest)
+        _check_undo_record(manifest_path, "games", "game")
         console.print(f"Reverting {manifest_path.name}")
         results = undo_batch_edit(manifest_path, config)
         reverted = sum(1 for r in results if not r.skipped)
@@ -18850,11 +18953,11 @@ def batch_edit(system, filters, set_clauses, clear_fields, append_clauses,
         return
 
     # ── plan path ─────────────────────────────────────────────────────────────
-    if csv_file and (filters or set_clauses or clear_fields or append_clauses
+    if csv_file and (filters or game or set_clauses or clear_fields or append_clauses
                      or prepend_clauses):
         raise click.UsageError(
             "--from-csv gives each game its own values; use it without --filter, "
-            "--set, --clear, --append and --prepend."
+            "--game, --set, --clear, --append and --prepend."
         )
     if not system:
         err_console.print("[red]--system is required for batch-edit.[/red]")
@@ -18896,6 +18999,14 @@ def batch_edit(system, filters, set_clauses, clear_fields, append_clauses,
         sys.exit(1)
 
     games = find_matching_games(config, edit_filter)
+    if game:
+        known = load_database(system, config.databases_dir).games()
+        name = game if game in known else next((n for n in known if n.casefold() == game.casefold()), None)
+        if name is None:
+            err_console.print(f"[red]{escape(system)}'s database has no game named {escape(game)}.[/red] "
+                              "Nothing was changed.")
+            sys.exit(1)
+        games = [g for g in games if g.name == name]
     if not games:
         console.print("[yellow]No games match the filter.[/yellow]")
         return
@@ -19044,7 +19155,7 @@ def _do_rename_or_clone(*, clone: bool, system, game, to, display_name,
                         apply_changes, undo_manifest, list_manifests_flag,
                         output_dir, verbose: bool = False):
     from .edit import (
-        RENAME_DIR, apply_rename, list_rename_manifests, plan_rename,
+        CHANGED_SINCE, RENAME_DIR, apply_rename, list_rename_manifests, plan_rename,
         rename_manifest_summary, undo_rename,
     )
 
@@ -19079,16 +19190,19 @@ def _do_rename_or_clone(*, clone: bool, system, game, to, display_name,
     if undo_manifest:
         _check_config(config)
         manifest_path = Path(undo_manifest)
+        _check_undo_record(manifest_path, "moves", "src", "dest")
         console.print(f"Reverting {manifest_path.name}")
         reversed_changes = undo_rename(manifest_path, config)
-        left = [c for c in reversed_changes
-                if any(word in c.note for word in ("fail", "missing", "left as is"))]
-        ok = len(reversed_changes) - len(left)
-        console.print(f"[green]+[/green] reverted {ok} change(s)")
+        changed = [c for c in reversed_changes if c.note.startswith(CHANGED_SINCE)]
+        undone = [c for c in reversed_changes if c not in changed]
+        left = [c for c in undone if any(word in c.note for word in ("fail", "missing", "left as is"))]
+        console.print(f"[green]+[/green] reverted {len(undone) - len(left)} change(s)")
+        for c in changed:
+            console.print(f"  [yellow]·[/yellow] {c.kind}: {escape(f'{c.src}: ' if c.src else '')}{escape(c.note)}")
         for c in left:
             where = f" {escape(str(c.src))}:" if c.kind == "names" else ""
             err_console.print(f"  [yellow]·[/yellow] {c.kind}:{where} {escape(c.note)}")
-        if ok < len(reversed_changes):
+        if left:
             sys.exit(1)
         return
 

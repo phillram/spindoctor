@@ -45,8 +45,8 @@ games' files, by name or title with `*` and `?`, from whichever put-in brought
 them, not just the last. For each place it takes out the file there now and
 brings back what that file replaced. The rest of the put-in stays in, and its
 record forgets those files, so a later `undo` of it doesn't touch them again.
-A place another import has filled since is left alone. Without `--apply` it
-only lists the files. The take stays in its batch, and still counts as put
+A place another import has filled since, and a file changed since, are left alone
+and stay in the record. Without `--apply` it only lists the files. The take stays in its batch, and still counts as put
 in: re-record the game, or `put-in BATCH --game GAME --apply` puts it back.
 If a file was moved out by hand, either `undo` says it is already gone and
 carries on.

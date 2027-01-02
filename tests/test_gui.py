@@ -5,6 +5,8 @@ scrolling and Text-widget behavior. CI supplies xvfb on Linux.
 """
 from __future__ import annotations
 
+import io
+import json
 import shutil
 import sys
 from pathlib import Path
@@ -655,6 +657,7 @@ def test_full_metadata_refresh_propagates_game_to_fetch_media():
         _meta_system_args = staticmethod(lambda: ["--system", "Nintendo Gamecube"])
         _meta_game_args   = staticmethod(lambda: ["--game", "Animal Crossing (USA)"])
         _match_args       = classmethod(gui._SpinDoctorGUI._match_args)
+        _confirm_replacing = staticmethod(lambda *_a, **_k: True)
         _chain_start      = staticmethod(lambda total: True)
         _chain_end        = staticmethod(lambda: None)
         _chain_advance    = staticmethod(lambda n: None)
@@ -1157,24 +1160,96 @@ def test_log_categories_cover_known_manifest_dirs():
         assert required in expected_dirs
 
 
-def test_undo_recipes_argv_includes_path_iff_uses_path():
-    """Each recipe must produce an argv that includes the manifest path
-    iff `uses_path` is True. Catches the off-by-one mistake of putting
-    a path-taking command into the no-path bucket (or vice versa)."""
-    recipes = gui._SpinDoctorGUI._UNDO_RECIPES
-    fake_path = Path("/tmp/spindoctor-fake-manifest.json")
-    for dirname, recipe in recipes.items():
-        argv = recipe["argv"](fake_path)
-        assert argv, f"{dirname}: recipe produced empty argv"
-        assert "--undo" in argv, f"{dirname}: missing --undo"
-        if recipe["uses_path"]:
-            assert str(fake_path) in argv, (
-                f"{dirname}: uses_path=True but argv omits the path"
-            )
-        else:
-            assert str(fake_path) not in argv, (
-                f"{dirname}: uses_path=False but argv mentions the path"
-            )
+def test_undo_recipes_name_the_manifest():
+    """`--undo` alone takes the newest run, whichever row was picked."""
+    path = Path("/tmp/spindoctor-fake-manifest.json")
+    for dirname, recipe in gui._SpinDoctorGUI._UNDO_RECIPES.items():
+        argv = recipe(path)
+        assert "--undo" in argv and argv[-1] == str(path), dirname
+
+
+@pytest.fixture
+def records(monkeypatch, config_home, tmp_path):
+    """The manifests window over made-up records: ``(app, undo, files)``.
+    ``undo(text)`` picks a row, presses Undo this run, and returns the command
+    it starts."""
+    from spindoctor import config, themes
+
+    roms = tmp_path / "roms"
+    runs = config_home / "themes"
+    files = {
+        config_home / "curation" / "curate-1.json": {"system": "NES", "run": "r", "moves": [{}, {}]},
+        config_home / "curation" / "curate-2.json": {"system": "SNES", "run": "r", "moves": [{}]},
+        config_home / "media_imports" / "import-1.json": {"imports": []},
+        config_home / "media_imports" / "import-2.json": {"imports": []},
+        config_home / "renames" / "rename-1.json": None,
+        runs / "theme-apply-1" / "manifest.json": {"swaps": [{"undone": True}]},
+        runs / "theme-apply-2" / "manifest.json": {"swaps": [{}]},
+        roms / "_spindoctor-misplaced-1.json": {"moves": []},
+    }
+    for path, data in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{"moves": [' if data is None else json.dumps(data), encoding="utf-8")
+    config.save_config(config.Config(roms_dir=str(roms)))
+    monkeypatch.setattr(gui, "CONFIG_DIR", config_home)
+    monkeypatch.setattr(gui, "CONFIG_FILE", config.CONFIG_FILE)
+    monkeypatch.setattr(themes, "THEMES_DIR", runs)
+    app, _tk = _build_gui_for_test(monkeypatch)
+    for name in ("showinfo", "showerror", "askyesno"):
+        monkeypatch.setattr(app.messagebox, name, Mock(return_value=True))
+    monkeypatch.setattr(app, "_run_cli", Mock())
+    in_background = []
+    monkeypatch.setattr(app, "_run_background", lambda work, done, _error: in_background.append((work, done)))
+    app._show_log_viewer()
+    win = app.root.winfo_children()[-1]
+    [tree] = [w for w in _descendants(win) if w.winfo_class() == "Treeview"]
+    # The ROM folder can be on a network drive that is asleep.
+    assert "Misplaced" not in "".join(tree.item(i, "text") for i in tree.get_children())
+    [refresh] = [w for w in _descendants(win) if w.winfo_class() == "TButton" and w.cget("text") == "Refresh"]
+    refresh.invoke()
+    for work, done in in_background:        # the first one's answer is out of date
+        done(work())
+    assert [tree.item(i, "text") for i in tree.get_children()].count("Misplaced ROMs  (1)") == 1
+    [button] = [w for w in _descendants(win)
+                if w.winfo_class() == "TButton" and w.cget("text") == "Undo this run"]
+    iids = {tree.item(iid, "text"): iid for group in tree.get_children() for iid in tree.get_children(group)}
+
+    def undo(text):
+        app.messagebox.askyesno.reset_mock()
+        app._run_cli.reset_mock()
+        tree.selection_set(iids[text])
+        button.invoke()
+        return app._run_cli.call_args and app._run_cli.call_args.args[1]
+
+    yield app, undo, files
+    app.root.destroy()
+
+
+def test_undo_this_run_takes_the_picked_row(records):
+    """An older import, or a run made since the window opened, was swapped
+    for the newest one, and a curation undid its run's other systems too."""
+    app, undo, files = records
+    paths = {p.name: str(p) for p in files}
+    assert undo("import-1.json") == ["media-scan", "--undo", "--manifest", paths["import-1.json"]]
+    assert app.messagebox.askyesno.call_count == 1
+    assert undo("curate-1.json") == ["curate", "--undo", "--manifest", paths["curate-1.json"]]
+    question = app.messagebox.askyesno.call_args.args[1]
+    assert "2 file(s)" in question and "NES" in question and "SNES" not in question
+    misplaced = "_spindoctor-misplaced-1.json"      # kept in the ROM folder
+    assert undo(misplaced) == ["find-misplaced", "--undo", "--manifest", paths[misplaced]]
+    assert undo("theme-apply-2")[:2] == ["theme-apply", "--undo"]
+    assert "theme-apply-2" in app.messagebox.askyesno.call_args.args[1]
+
+
+def test_undo_this_run_says_why_it_cant(records):
+    app, undo, files = records
+    assert undo("rename-1.json") is None and "damaged" in app.messagebox.showerror.call_args.args[1]
+    assert undo("theme-apply-1 (undone)") is None
+    assert "undone already" in app.messagebox.showinfo.call_args.args[1]
+    next(p for p in files if p.name == "import-2.json").unlink()      # what an undo does
+    assert undo("import-2.json") is None
+    assert "has no record any more" in app.messagebox.showinfo.call_args.args[1]
+    app.messagebox.askyesno.assert_not_called()
 
 
 def test_curate_preview_glyphs_are_distinct():
@@ -1877,6 +1952,7 @@ class _Value:
 def _override_gui():
     """Shared header and ID form, without system/game-change Tk traces."""
     app = object.__new__(gui._SpinDoctorGUI)
+    app._meta_all_var = _Value(False)
     app._meta_system_var = _Value()
     app._meta_game_var = _Value()
     app._gameovr_ss_id_var = _Value()
@@ -1965,6 +2041,9 @@ def _build_gui_for_test(monkeypatch):
                  "askokcancel", "askquestion", "askretrycancel"):
         monkeypatch.setattr(messagebox, name, unanswered)
 
+    # The app's variables go to the first Tk root there is. With the one that
+    # _keep_tcl_alive holds open, they never see what a test types in a field.
+    monkeypatch.setattr(tk, "_default_root", None)
     app = gui._SpinDoctorGUI(tk, ttk, filedialog, messagebox, scrolledtext)
     # Tests reach page widgets directly; build every page up front.
     app._build_all_pages()
@@ -2976,7 +3055,7 @@ def test_save_game_override_builds_expected_argv(monkeypatch):
     app._gameovr_ss_id_var.set("5775")
     app._gameovr_tgdb_id_var.set("11251")
     ran: list[list[str]] = []
-    monkeypatch.setattr(app, "_run_cli", lambda binary, args: ran.append(args))
+    monkeypatch.setattr(app, "_run_cli", lambda binary, args, **_kw: ran.append(args))
 
     app._save_game_override()
 
@@ -2990,6 +3069,20 @@ def test_save_game_override_builds_expected_argv(monkeypatch):
     assert "--thegamesdb-id" in argv and "11251" in argv
 
 
+def test_save_game_override_says_which_system_it_was_for(monkeypatch):
+    """With All systems on the page hides the sidebar's system, which is used."""
+    app = _override_gui()
+    app._meta_all_var.set(True)
+    app._meta_system_var.set("Nintendo DS")
+    app._meta_game_var.set("Golden Sun")
+    app._gameovr_ss_id_var.set("5775")
+    app._flash_status = Mock()
+    monkeypatch.setattr(app, "_run_cli", lambda binary, args, on_complete=None: on_complete(0))
+    app._save_game_override()
+    said = app._flash_status.call_args.args[0]
+    assert "Golden Sun on Nintendo DS" in said and "All systems is on" in said
+
+
 def test_save_game_override_flashes_when_both_ids_blank(monkeypatch):
     app = _override_gui()
     app._meta_system_var.set("Nintendo DS")
@@ -2997,7 +3090,7 @@ def test_save_game_override_flashes_when_both_ids_blank(monkeypatch):
     app._gameovr_ss_id_var.set("")
     app._gameovr_tgdb_id_var.set("")
     ran: list[list[str]] = []
-    monkeypatch.setattr(app, "_run_cli", lambda binary, args: ran.append(args))
+    monkeypatch.setattr(app, "_run_cli", lambda binary, args, **_kw: ran.append(args))
     flashed: list[str] = []
     monkeypatch.setattr(app, "_flash_validation", lambda msg: flashed.append(msg))
 
@@ -3016,7 +3109,7 @@ def test_save_game_override_passes_raw_value_to_cli(monkeypatch):
     url = "https://www.screenscraper.fr/gameinfos.php?gameid=5775"
     app._gameovr_ss_id_var.set(url)
     ran: list[list[str]] = []
-    monkeypatch.setattr(app, "_run_cli", lambda binary, args: ran.append(args))
+    monkeypatch.setattr(app, "_run_cli", lambda binary, args, **_kw: ran.append(args))
 
     app._save_game_override()
 
@@ -3032,7 +3125,7 @@ def test_save_game_override_includes_steam_app_id(monkeypatch):
     app._meta_game_var.set("Hades")
     app._gameovr_steam_id_var.set("1145360")
     ran: list[list[str]] = []
-    monkeypatch.setattr(app, "_run_cli", lambda binary, args: ran.append(args))
+    monkeypatch.setattr(app, "_run_cli", lambda binary, args, **_kw: ran.append(args))
 
     app._save_game_override()
 
@@ -3049,7 +3142,7 @@ def test_save_game_override_steam_url_passed_raw(monkeypatch):
     url = "https://store.steampowered.com/app/1145360/Hades/"
     app._gameovr_steam_id_var.set(url)
     ran: list[list[str]] = []
-    monkeypatch.setattr(app, "_run_cli", lambda binary, args: ran.append(args))
+    monkeypatch.setattr(app, "_run_cli", lambda binary, args, **_kw: ran.append(args))
 
     app._save_game_override()
 
@@ -3357,6 +3450,9 @@ def test_theme_plan_runs_in_the_background_with_apply_off(monkeypatch, tmp_path)
             return False
         monkeypatch.setattr(app.messagebox, "askyesno", no)
         buttons["Apply"].invoke()
+        assert not asked and "Turn on Apply changes" in app.messagebox.showinfo.call_args.args[1]
+        app._global_apply_var.set(True)
+        buttons["Apply"].invoke()
         assert asked == [["disabled"] * 2]
         assert [str(buttons[b].cget("state")) for b in ("Plan", "Apply")] == ["normal"] * 2
 
@@ -3370,6 +3466,76 @@ def test_theme_plan_runs_in_the_background_with_apply_off(monkeypatch, tmp_path)
         win.destroy()                           # closed before the plan is in: nothing to show
         later.finish()
         assert app.messagebox.showerror.call_count == 1
+    finally:
+        app.root.destroy()
+
+
+def test_theme_window_applies_only_the_plan_it_shows_and_names_what_failed(monkeypatch, tmp_path):
+    """An old plan was applied after the folder or the scope changed, and a
+    file that stayed as it was counted as done."""
+    from spindoctor import themes
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        for name in ("showinfo", "showwarning", "showerror"):
+            monkeypatch.setattr(app.messagebox, name, Mock())
+        monkeypatch.setattr(app.messagebox, "askyesno", Mock(return_value=True))
+        folder = [tmp_path]
+        monkeypatch.setattr(app, "_browse_backup_dir", lambda var, _title: var.set(str(folder[0])))
+        plan = SimpleNamespace(source=tmp_path / "logo.png", target=tmp_path / "hs" / "logo.png",
+                               target_scope="Frontend", target_bucket="Images")
+        monkeypatch.setattr(themes, "plan_apply", lambda *_a, **_k: [plan])
+        monkeypatch.setattr(themes, "scopes_without_art", lambda _cfg, names: names)
+        applied = Mock(return_value=themes.ApplyResult(swapped=0, skipped=[(plan.target, "in use")]))
+        monkeypatch.setattr(themes, "apply_plan", applied)
+        monkeypatch.setattr(app, "_run_background", _run_now)
+        monkeypatch.setattr(app, "_call_on_tk", lambda callback, *args: callback(*args))
+        monkeypatch.setattr(gui.threading, "Thread",
+                            lambda target, **_kw: SimpleNamespace(start=target))
+        app._global_apply_var.set(True)
+        app._show_theme_apply()
+        win = app.root.winfo_children()[-1]
+        buttons = {w.cget("text"): w for w in _descendants(win) if w.winfo_class() == "TButton"}
+        [scope] = [w for w in _descendants(win) if w.winfo_class() == "TCombobox"]
+        buttons["Browse"].invoke()
+        scope.set("Nintndo")
+        buttons["Plan"].invoke()
+        assert "Nintndo. Check the spelling" in app._output.get("1.0", "end")
+
+        folder.append(folder.pop() / "other")
+        buttons["Browse"].invoke()
+        buttons["Apply"].invoke()
+        assert app.messagebox.showinfo.call_args.args[0] == "Plan again"
+        folder.append(tmp_path)
+        folder.pop(0)
+        buttons["Browse"].invoke()
+        scope.set("all")
+        buttons["Apply"].invoke()
+        assert app.messagebox.showinfo.call_count == 2 and not applied.called
+
+        scope.set("Nintndo")
+        buttons["Apply"].invoke()
+        applied.assert_called_once_with([plan])
+        message = app.messagebox.showwarning.call_args.args[1]
+        assert "logo.png: in use" in message and "logo.png: in use" in app._output.get("1.0", "end")
+        assert app._run_history[-1].exit_code == 1
+    finally:
+        app.root.destroy()
+
+
+def test_rescrape_and_bypass_cache_are_off_after_a_restart(monkeypatch, config_home):
+    """Left on once, they replaced edited values in every later session."""
+    from spindoctor import config
+
+    config.CONFIG_FILE.parent.mkdir(parents=True)
+    config.CONFIG_FILE.write_text('{"gui_meta_all_games": true, "gui_meta_no_cache": true}', encoding="utf-8")
+    monkeypatch.setattr(gui, "CONFIG_FILE", config.CONFIG_FILE)
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        for var in (app._meta_all_games_var, app._meta_no_cache_var):
+            assert var.get() is False
+            var.set(True)
+        assert not {"gui_meta_all_games", "gui_meta_no_cache"} & set(vars(config.load_config()))
     finally:
         app.root.destroy()
 
@@ -4983,6 +5149,24 @@ def test_sidecar_restore_with_apply_off_is_a_preview(monkeypatch, tmp_path):
     assert "--apply" in args and titles[-1] == "Confirm restore"
     done(0)
     assert page_done == [0]
+
+
+@pytest.mark.parametrize("all_systems", [False, True])
+def test_restoring_a_database_names_its_system_when_all_systems_is_on(monkeypatch, config_home, all_systems):
+    from spindoctor.config import Config, save_config
+
+    save_config(Config(hyperspin_dir=str(config_home / "hs")))
+    app = _override_gui()
+    app._meta_all_var.set(all_systems)
+    app._meta_system_var.set("Sega Genesis")
+    app._global_apply_var = _Value(True)
+    app._cli_json = lambda _args: [{"path": "x.bak"}]
+    app._ask_pick_sidecar = lambda *_a: "x.bak"
+    app._run_background = _run_now
+    app.messagebox = SimpleNamespace(askyesno=Mock(return_value=False))
+    app._meta_restore_db_from_backup()
+    question = app.messagebox.askyesno.call_args.args[1]
+    assert ("All systems is on, but this is only for Sega Genesis" in question) is all_systems
 
 
 def test_wizard_save_updates_the_setup_form(monkeypatch):
@@ -7131,21 +7315,62 @@ def test_gui_says_at_start_that_the_settings_cant_be_read(monkeypatch, config_ho
      "--tgdb-key=hunter2"],
     ["config", "set", "thegamesdb_key", "hunter2"],
     ["config", "set", "screenscraper_pass", "--", "-hunter2"],
+    # Typed in the Console, with a slip or without quotes.
+    ["config", "set", "screenscraper_pass=hunter2"],
+    ["config", "set", "screenscraper_pass=hunter2", "word"],
+    ["config", "set", "ScreenScraper_Pass", "hunter2"],
+    ["config", "set", "screenscraper-pas", "hunter2"],
+    ["config", "set", "screenscraper_pass hunter2"],
+    ["config", "thegamesdb_key", "hunter2"],
+    ["config", "set", "thegamesdb_key", "my", "hunter2"],
+    ["config", "verify-credentials", "--ss-pas", "hunter2"],
+    ["config", "verify-credentials", "--SS-PASS=hunter2"],
+    ["config", "verify-credentials", "--ss-dev", "hunter2"],
+    ["config", "verify-credentials", "--ss-password", "my", "hunter2", "--json"],
+    ["--tgdb-key=hunter2"],
 ])
 def test_passwords_and_keys_stay_out_of_everything_a_run_shows(monkeypatch, tmp_path, args):
     started = []
     app = _process_gui(monkeypatch)
-    monkeypatch.setattr(gui.subprocess, "Popen", lambda argv, **_k: started.append(argv) or _FakeProc())
+    proc = _FakeProc()
+    proc.stdout = io.StringIO(f"Error: Got unexpected extra arguments ({' '.join(args)})\nand {args[-1]!r}\n")
+    monkeypatch.setattr(gui.subprocess, "Popen", lambda argv, **_k: started.append(argv) or proc)
 
     assert app._run_cli("spindoctor", args)
 
     assert started[0][-len(args):] == args  # the command itself gets the real ones
+    reader = gui.threading.Thread.call_args.kwargs
+    reader["target"](*reader["args"])
+    printed = [app._line_queue.get() for _ in range(app._line_queue.qsize())]
+    assert "Got unexpected extra arguments" in printed[0] and "hunter2" not in "".join(map(str, printed))
+    assert "hunter2" not in app._run_label
     record = app._run_history[-1]
     shown = [record.argv_str, record.joined_output(), record.command_slug,
              gui._default_run_log_filename(record), repr(app._append_output.call_args_list),
              repr(app._set_status.call_args_list)]
     assert "hunter2" not in "".join(shown)
     assert "***" in record.argv_str
+
+
+@pytest.mark.parametrize("args", [
+    ["config", "verify-credentials", "--ss-user", "me", "--ss-devid", "dev", "--json"],
+    ["config", "set", "screenscraper_user", "me"],
+    ["config", "set", "roms_dir", "C:\\Games"],
+    ["enable", "Sega Pass", "-s", "SNES", "--themes", "x"],
+])
+def test_what_isnt_a_password_still_shows(args):
+    assert gui._hide_secrets(args) == (args, [])
+
+
+def test_no_other_option_counts_as_a_mistyped_password():
+    from spindoctor.cli import cli
+
+    def options(command):
+        own = {opt for param in command.params for opt in param.opts if opt.startswith("-")}
+        return own.union(*map(options, getattr(command, "commands", {}).values()))
+
+    assert {opt for opt in options(cli) if gui._names_a_secret(opt)} == {
+        "--ss-pass", "--ss-devpassword", "--tgdb-key"}
 
 
 # ─── Shared by every page: wheel, closing, errors, results, and refreshing ───

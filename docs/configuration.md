@@ -138,8 +138,9 @@ See [launch tests](workflows.md#launch-tests) before enabling cleanup removal.
 `gui_last_active_page` are managed automatically. Unused keys in older configs,
 such as `gui_last_active_tab` and `gui_last_systems`, are ignored.
 
-`gui_meta_subset`, `gui_meta_auto_best`, `gui_meta_all_games`, `gui_meta_no_cache`
-and `gui_curate_regions` retain form preferences. Apply is never persisted.
+`gui_meta_subset`, `gui_meta_auto_best`, and `gui_curate_regions` retain form
+preferences. Apply, **Re-scrape already-complete entries too**, and **Bypass
+cache** are never persisted.
 `curate_keep_files` holds, by system, the names of the files unticked in the
 GUI's duplicate preview; `curate` leaves them alone.
 

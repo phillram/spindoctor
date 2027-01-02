@@ -81,7 +81,7 @@ Options: `--help`.
 
 Edit metadata fields across many games in one shot.
 
-Options: `--system/-s`, `--filter`, `--set`, `--clear`, `--append`, `--prepend`, `--from-csv`, `--apply`, `--report`, `--undo`, `--list-manifests`, `--output-dir`, `--help`.
+Options: `--system/-s`, `--filter`, `--game/-g`, `--set`, `--clear`, `--append`, `--prepend`, `--from-csv`, `--apply`, `--report`, `--undo`, `--list-manifests`, `--output-dir`, `--help`.
 
 
 ## `boot-intros`
@@ -238,7 +238,7 @@ Options: `--limit`, `--exact`, `--help`.
 
 Scan for ROMs whose extension doesn't match the folder's system.
 
-Options: `--system/-s`, `--all`, `--apply`, `--undo`, `--verbose`, `--help`.
+Options: `--system/-s`, `--all`, `--apply`, `--undo`, `--manifest`, `--verbose`, `--help`.
 
 
 ## `find-orphan-media`
@@ -435,7 +435,7 @@ Audit a folder of local media files against HyperSpin databases.
 
 Arguments: `SOURCE_DIR`.
 
-Options: `--system/-s`, `--all`, `--detail`, `--types`, `--no-recursive`, `--report`, `--apply`, `--action`, `--overwrite`, `--output-dir`, `--undo`, `--list-manifests`, `--verbose`, `--help`.
+Options: `--system/-s`, `--all`, `--detail`, `--types`, `--no-recursive`, `--report`, `--apply`, `--action`, `--overwrite`, `--output-dir`, `--undo`, `--manifest`, `--list-manifests`, `--verbose`, `--help`.
 
 
 ## `migrate`

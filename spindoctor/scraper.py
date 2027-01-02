@@ -924,6 +924,9 @@ class GameMetadata:
     source_id: str = ""
     source_url: str = ""
     match_score: float = 0.0
+    # The source knows the ROM's file name, so this is the game however
+    # different its title looks (MAME's "sf2").
+    by_file_name: bool = False
 
     # Media download URLs (best/first candidate; auto-pick path)
     wheel_url: str = ""
@@ -1170,11 +1173,14 @@ class _FetchWithSearchMixin:
         candidates = self.search(game_name, system_name)
 
         # Merge direct result in if it wasn't already found in search results.
-        if direct and direct.source_id and not any(
-            c.source_id == direct.source_id for c in candidates
-        ):
-            candidates.append(direct)
-            candidates.sort(key=lambda m: m.match_score, reverse=True)
+        if direct and direct.source_id:
+            found = next((i for i, c in enumerate(candidates)
+                          if (c.source, c.source_id) == (direct.source, direct.source_id)), None)
+            if found is None:
+                candidates.append(direct)
+                candidates.sort(key=lambda m: m.match_score, reverse=True)
+            elif direct.by_file_name:
+                candidates[found] = direct
 
         if self._cache is not None and not has_override and candidates and not self.source_errors:
             self._cache.put(self.source_name, system_name, game_name, candidates)
@@ -1302,6 +1308,8 @@ class ScreenScraperClient(_FetchWithSearchMixin):
         with _parse_guard("ScreenScraper", game_name):
             meta = _parse_screenscraper(game_name, data["response"]["jeu"])
             meta.match_score = similarity(game_name, meta.name)
+        # Without the system, another one's game can have the same file name.
+        meta.by_file_name = bool(system_id)
         return meta
 
     def fetch_by_id(self, game_id: str) -> Optional[GameMetadata]:

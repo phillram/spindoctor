@@ -22,6 +22,7 @@ Run via:
 from __future__ import annotations
 
 import atexit
+import difflib
 import os
 import queue
 import re
@@ -45,7 +46,7 @@ from .config import (
 )
 from .database import load_database
 from .rocketlauncher import list_exe_candidates
-from ._utils import format_bytes as _format_bytes_util
+from ._utils import format_bytes as _format_bytes_util, numbered_path_key
 from ._runtime import (
     TOOL_MODULES, WORKER_FLAG, dispatch_worker, ensure_worker_stdio, remember_exe,
     frozen_tool_command, stop_worker,
@@ -4230,7 +4231,8 @@ class _SpinDoctorGUI:
     # the dir"; depth=1 means "manifest.json one level deep" which is
     # how theme-apply organizes a run-folder per swap. Adding categories
     # at unusual depths is rare enough that we keep the populator
-    # simple instead of accepting a callable.
+    # simple instead of accepting a callable. find-misplaced writes its
+    # records into roms_dir instead, so "misplaced" is no folder.
     _LOG_CATEGORIES: tuple[tuple[str, str, int], ...] = (
         ("Migrations",     "migrations",     0),
         ("Curation",       "curation",       0),
@@ -4244,42 +4246,16 @@ class _SpinDoctorGUI:
     # Per-category undo recipes for the "Undo this run" button on the
     # Logs & Manifests viewer. Each entry maps a manifest dir name to a
     # callable that builds the argv (without the leading `spindoctor`)
-    # for the matching `--undo --apply` invocation.
-    #
-    # Some commands (curate, media-scan) only undo the *most recent*
-    # run and ignore the path argument — those still appear here, but
-    # the Undo Center warns the user when they pick a non-most-recent
-    # manifest of that category to avoid the surprise of a different
-    # run getting reversed.
-    #
-    # `find-misplaced` writes its manifests *into the roms_dir*, not
-    # under ~/.spindoctor/, so it's not in the viewer's tree at all and
-    # therefore not in this map.
+    # for the matching `--undo` invocation. Each one names the manifest:
+    # `--undo` alone takes the newest run, which may not be the row picked.
     _UNDO_RECIPES: dict = {
-        "migrations": {
-            "argv": lambda path: ["migrate", "--undo", str(path)],
-            "uses_path": True,
-        },
-        "curation": {
-            "argv": lambda _path: ["curate", "--undo"],
-            "uses_path": False,
-        },
-        "edits": {
-            "argv": lambda path: ["batch-edit", "--undo", str(path)],
-            "uses_path": True,
-        },
-        "renames": {
-            "argv": lambda path: ["rename", "--undo", str(path)],
-            "uses_path": True,
-        },
-        "media_imports": {
-            "argv": lambda _path: ["media-scan", "--undo"],
-            "uses_path": False,
-        },
-        "themes": {
-            "argv": lambda path: ["theme-apply", "--undo", str(path)],
-            "uses_path": True,
-        },
+        "migrations": lambda path: ["migrate", "--undo", str(path)],
+        "curation": lambda path: ["curate", "--undo", "--manifest", str(path)],
+        "edits": lambda path: ["batch-edit", "--undo", str(path)],
+        "renames": lambda path: ["rename", "--undo", str(path)],
+        "media_imports": lambda path: ["media-scan", "--undo", "--manifest", str(path)],
+        "themes": lambda path: ["theme-apply", "--undo", str(path)],
+        "misplaced": lambda path: ["find-misplaced", "--undo", "--manifest", str(path)],
     }
 
     def _show_log_viewer(self) -> None:
@@ -4343,24 +4319,69 @@ class _SpinDoctorGUI:
         paned.add(viewer_frame, weight=2)
 
         # Path → file text. Cached so re-clicking a row doesn't re-read
-        # disk; manifests don't change after they're written.
+        # disk, until Refresh: an undo can write to a manifest.
         loaded: dict[str, str] = {}
-        # Tree iid → (manifest path, category dirname, is_most_recent).
-        # is_most_recent matters for the Undo button's safety check:
-        # `curate --undo` and `media-scan --undo` ignore the path arg
-        # and reverse only the newest run, so we warn if the user
-        # picks an older manifest from those categories.
+        # Tree iid → (manifest path, category dirname).
         item_meta: dict[str, tuple] = {}
+
+        def add_group(at, label: str, dirname: str, files: list[tuple]) -> None:
+            """Show *files*, ``(path, its stat)`` each, as the group at index *at*."""
+            from . import themes as themes_mod
+
+            if not files:
+                return
+            cat_iid = tree.insert(
+                "", at, text=f"{label}  ({len(files)})",
+                values=("", ""), open=True,
+            )
+            for f, stat in files:
+                undone = dirname == "themes" and themes_mod.is_undone(f)
+                iid = tree.insert(
+                    cat_iid, "end", text=self._manifest_label(f) + (" (undone)" if undone else ""),
+                    values=(
+                        self._format_mtime(stat.st_mtime),
+                        self._format_bytes(stat.st_size),
+                    ),
+                )
+                item_meta[iid] = (f, dirname)
+
+        def misplaced_records() -> list[tuple]:
+            from .misplaced import list_misplaced_manifests
+
+            roms_dir = load_config().roms_dir
+            files = [(p, p.stat()) for p in list_misplaced_manifests(Path(roms_dir))] if roms_dir else []
+            return sorted(files, key=lambda f: f[1].st_mtime, reverse=True)
+
+        asked = [0]     # which populate() the rows are for
 
         def populate() -> None:
             tree.delete(*tree.get_children())
             item_meta.clear()
-            any_found = False
+            loaded.clear()
+            asked[0] += 1
+            this = asked[0]
+
+            def add_misplaced(at, label: str, files: list[tuple]) -> None:
+                if asked[0] != this or not win.winfo_exists():
+                    return
+                add_group(at, label, "misplaced", files)
+                if not tree.get_children():
+                    tree.insert(
+                        "", "end",
+                        text="No manifests yet — run something with --apply.",
+                        values=("", ""),
+                    )
+
             for label, dirname, depth in self._LOG_CATEGORIES:
                 cat_dir = CONFIG_DIR / dirname
-                if not cat_dir.exists():
+                if dirname == "misplaced":
+                    # In the ROM folder, maybe on a network drive that is asleep.
+                    add = functools.partial(add_misplaced, len(tree.get_children()), label)
+                    self._run_background(misplaced_records, add, lambda _exc, add=add: add([]))
                     continue
-                if depth == 0:
+                elif not cat_dir.exists():
+                    continue
+                elif depth == 0:
                     candidates = (p for p in cat_dir.iterdir()
                                   if p.is_file())
                 else:
@@ -4374,32 +4395,11 @@ class _SpinDoctorGUI:
                                   and (sub / "manifest.json").exists())
                 files = sorted(
                     candidates,
-                    key=lambda p: p.stat().st_mtime,
+                    # A theme run's undo writes to its manifest.
+                    key=(lambda p: numbered_path_key(p.parent)) if depth else (lambda p: p.stat().st_mtime),
                     reverse=True,
                 )
-                if not files:
-                    continue
-                any_found = True
-                cat_iid = tree.insert(
-                    "", "end", text=f"{label}  ({len(files)})",
-                    values=("", ""), open=True,
-                )
-                for i, f in enumerate(files):
-                    stat = f.stat()
-                    iid = tree.insert(
-                        cat_iid, "end", text=f.name,
-                        values=(
-                            self._format_mtime(stat.st_mtime),
-                            self._format_bytes(stat.st_size),
-                        ),
-                    )
-                    item_meta[iid] = (f, dirname, i == 0)
-            if not any_found:
-                tree.insert(
-                    "", "end",
-                    text="No manifests yet — run something with --apply.",
-                    values=("", ""),
-                )
+                add_group("end", label, dirname, [(f, f.stat()) for f in files])
 
         def on_select(_evt) -> None:
             sel = tree.selection()
@@ -4408,7 +4408,7 @@ class _SpinDoctorGUI:
             meta = item_meta.get(sel[0])
             if meta is None:
                 return
-            path, _dirname, _is_recent = meta
+            path, _dirname = meta
             key = str(path)
             if key not in loaded:
                 try:
@@ -4475,21 +4475,25 @@ class _SpinDoctorGUI:
             )
         return meta
 
-    def _undo_selected_manifest(self, tree, item_meta: dict) -> None:
-        """Run the matching `--undo` command for the selected manifest.
+    @staticmethod
+    def _manifest_label(path: Path) -> str:
+        """What tells *path*'s run from the others: every theme run's record
+        has the same file name, in a folder of its own."""
+        return path.parent.name if path.name == "manifest.json" else path.name
 
-        Looks up the recipe in ``_UNDO_RECIPES`` keyed by the manifest's
-        category dirname. For commands that always reverse the most-
-        recent run (curate, media-scan), warns the user if they picked
-        an older manifest — that's the most surprising failure mode.
-        """
+    def _undo_selected_manifest(self, tree, item_meta: dict) -> None:
+        """Run the matching `--undo` command for the selected manifest, from
+        the recipe in ``_UNDO_RECIPES`` for its category."""
+        from . import themes as themes_mod
+        from ._undo import read_record
+
         meta = self._selected_manifest(
             tree, item_meta, title="Nothing selected",
             message="Pick a manifest from the tree first.",
         )
         if meta is None:
             return
-        path, dirname, is_most_recent = meta
+        path, dirname = meta
         recipe = self._UNDO_RECIPES.get(dirname)
         if recipe is None:
             self.messagebox.showwarning(
@@ -4500,21 +4504,30 @@ class _SpinDoctorGUI:
                 "find the documentation.",
             )
             return
-        if not recipe["uses_path"] and not is_most_recent:
-            # `curate --undo` / `media-scan --undo` ignore which file
-            # you picked and always reverse the most recent run. Make
-            # that explicit so users don't think they're undoing the
-            # row they clicked on.
-            if not self.messagebox.askyesno(
-                "This will undo the *most recent* run",
-                f"`{recipe['argv'](path)[0]} --undo` always reverses "
-                "the most recent run, not the manifest you selected. "
-                "Continue?",
-            ):
-                return
+        name = self._manifest_label(path)
+        try:
+            record = read_record(path, "moves" if dirname == "curation" else None)
+        except FileNotFoundError:
+            self.messagebox.showinfo(
+                "Nothing to undo",
+                f"The record of this run is gone: {name}\n\n"
+                "A run that was undone has no record any more. Click Refresh to update the list.",
+            )
+            return
+        except (OSError, ValueError) as exc:
+            self.messagebox.showerror("Can't undo this run", str(exc))
+            return
+        if dirname == "themes" and themes_mod.is_undone(path):
+            self.messagebox.showinfo("Nothing to undo", f"This run was undone already: {name}")
+            return
+        if dirname == "curation":
+            what = (f"Put back the {len(record.get('moves') or [])} file(s) that this run took out of "
+                    f"{record.get('system') or 'a system it does not name'}?\n\nRecord: {name}")
+        else:
+            what = f"Run the matching `--undo` command for {name}?"
         if not self.messagebox.askyesno(
             "Confirm undo",
-            f"Run the matching `--undo` command for {path.name}?\n\n"
+            f"{what}\n\n"
             "This restores files right away, even with Apply changes "
             "off: undo has no preview. "
             "Output streams to the panel below the tree window. "
@@ -4522,7 +4535,7 @@ class _SpinDoctorGUI:
             "original apply, but back up first if you're unsure.",
         ):
             return
-        argv = recipe["argv"](path)
+        argv = recipe(path)
         if self._global_apply_var.get():
             argv = argv + ["--apply"]
         self._run_cli("spindoctor", argv)
@@ -4536,7 +4549,7 @@ class _SpinDoctorGUI:
         meta = item_meta.get(sel[0])
         if meta is None:
             return
-        path, _dirname, _is_recent = meta
+        path, _dirname = meta
         if path is None or not path.exists():
             return
         # Open the *parent* — the file selected handler already showed
@@ -4560,7 +4573,7 @@ class _SpinDoctorGUI:
         )
         if meta is None:
             return
-        path, dirname, _is_recent = meta
+        path, dirname = meta
         try:
             data = _json.loads(path.read_text(encoding="utf-8", errors="replace"))
         except (OSError, ValueError) as exc:
@@ -4677,7 +4690,7 @@ class _SpinDoctorGUI:
         )
         if meta is None:
             return
-        path, dirname, _is_recent = meta
+        path, dirname = meta
         if dirname != "themes":
             self.messagebox.showinfo(
                 "Theme manifests only",
@@ -4698,7 +4711,7 @@ class _SpinDoctorGUI:
         if not systems:
             self.messagebox.showwarning(
                 "No systems found",
-                f"Could not read system names from {path.name}.",
+                f"Could not read system names from {self._manifest_label(path)}.",
             )
             return
 
@@ -4711,7 +4724,7 @@ class _SpinDoctorGUI:
 
         self.ttk.Label(
             dialog,
-            text=(f"Pick the system to revert from\n{path.name}.\n\n"
+            text=(f"Pick the system to revert from\n{self._manifest_label(path)}.\n\n"
                   "Only that system's files will be restored from the\n"
                   "backup — all other wheels are left as-is."),
             wraplength=self._px(350), justify="left", padding=(12, 8),
@@ -4750,7 +4763,7 @@ class _SpinDoctorGUI:
         system = chosen[0]
         if not self.messagebox.askyesno(
             "Confirm per-system revert",
-            f"Revert '{system}' files from {path.name}?\n\n"
+            f"Revert '{system}' files from {self._manifest_label(path)}?\n\n"
             "Only that system's overwritten files will be restored. "
             "Other wheels are untouched.",
         ):
@@ -5063,6 +5076,7 @@ class _SpinDoctorGUI:
 
         # State carried between Plan and Apply.
         plans_holder: list = []
+        planned_for: list = []      # the source folder and scope as typed then
 
         def run_plan() -> None:
             from . import themes as themes_mod
@@ -5114,16 +5128,28 @@ class _SpinDoctorGUI:
                     "Plan failed", f"{type(exc).__name__}: {exc}",
                 )
 
+            def look() -> tuple:
+                named = systems_arg or ([target_arg] if target_arg else [])
+                return (themes_mod.plan_apply(cfg, src_path, target=target_arg, systems=systems_arg),
+                        themes_mod.scopes_without_art(cfg, named))
+
             self._run_background(
-                lambda: themes_mod.plan_apply(cfg, src_path, target=target_arg, systems=systems_arg),
-                lambda plans: finish(lambda found: show_plan(found, src_path, scope), plans),
+                look,
+                lambda found: finish(lambda value: show_plan(*value, src_path, scope), found),
                 lambda exc: finish(failed, exc),
             )
 
-        def show_plan(plans, src_path: Path, scope: str) -> None:
+        def show_plan(plans, unknown: list, src_path: Path, scope: str) -> None:
             tree.delete(*tree.get_children())
             plans_holder.clear()
             plans_holder.extend(plans)
+            planned_for[:] = [str(src_path), scope]
+            left_out = (
+                f"Left out, as the cabinet has no Special A or Special B pictures under this name: "
+                f"{', '.join(unknown)}. Check the spelling."
+            ) if unknown else ""
+            to_commit = ("Click Apply to commit" if self._global_apply_var.get()
+                         else "To commit, turn on Apply changes and click Apply")
             for p in plans:
                 tree.insert(
                     "", "end", text=p.source.name,
@@ -5132,12 +5158,12 @@ class _SpinDoctorGUI:
                 )
             if plans:
                 status_var.set(
-                    f"{len(plans)} swap(s) planned. Click Apply to "
-                    "commit — every overwritten file is backed up "
-                    "first."
+                    f"{len(plans)} swap(s) planned. {to_commit} — every "
+                    f"overwritten file is backed up first. {left_out}"
                 )
             else:
                 status_var.set(
+                    f"{left_out} "
                     "No filename matches between the source pack and "
                     "your cabinet's frontend art. Either the pack is "
                     "for a different layout or the filenames don't "
@@ -5159,6 +5185,7 @@ class _SpinDoctorGUI:
                 f"\n=== DRY RUN ===\n"
                 f"$ theme-apply plan ← {src_path}\n"
                 f"Target scope: {scope_label}\n\n"
+                + (f"{left_out}\n\n" if left_out else "")
             )
             self._append_output(header)
             record.append(header)
@@ -5172,7 +5199,7 @@ class _SpinDoctorGUI:
                     record.append(line)
                 footer = (
                     f"\n=== DRY RUN COMPLETE ({len(plans)} swap(s) planned) — "
-                    "nothing written. Click Apply to commit. ===\n"
+                    f"nothing written. {to_commit}. ===\n"
                 )
             else:
                 footer = "\n=== DRY RUN COMPLETE — no matches. ===\n"
@@ -5193,6 +5220,21 @@ class _SpinDoctorGUI:
                     "Nothing to apply",
                     "Click Plan first. If the planned table is empty, "
                     "there are no matches to apply.",
+                )
+                return
+            src = src_var.get().strip()
+            if planned_for != [str(Path(src)) if src else "", scope_var.get().strip()]:
+                self.messagebox.showinfo(
+                    "Plan again",
+                    "The source folder or the target scope is not the one this plan was made for. "
+                    "Click Plan to see what would be replaced now.",
+                )
+                return
+            if not self._global_apply_var.get():
+                self.messagebox.showinfo(
+                    "Apply changes is off",
+                    "Nothing was written. Turn on Apply changes (top left of the main window), "
+                    "then click Apply again.",
                 )
                 return
             if self._refused_as_busy():
@@ -5249,23 +5291,30 @@ class _SpinDoctorGUI:
                             "Apply failed", f"{type(exc).__name__}: {exc}",
                         )
                         return
+                    skipped = [f"{path}: {why}" for path, why in result.skipped]
                     output_text = (
                         f"\n[theme-apply] swapped {result.swapped} file(s)"
-                        + (f", skipped {len(result.skipped)}"
-                           if result.skipped else "")
+                        + (f", skipped {len(skipped)}" if skipped else "")
+                        + "".join(f"\n  not replaced: {line}" for line in skipped)
                         + (f"\n  manifest: {result.manifest_path}"
                            if result.manifest_path else "")
                         + "\n"
                     )
                     self._append_output(output_text)
                     record.append(output_text)
-                    record.exit_code = 0
+                    record.exit_code = 1 if skipped else 0
                     self._set_status(
-                        f"Theme apply: swapped {result.swapped} file(s)."
+                        f"Theme apply: swapped {result.swapped} file(s)"
+                        + (f", {len(skipped)} could not be replaced." if skipped else ".")
                     )
-                    self.messagebox.showinfo(
-                        "Theme applied",
+                    show = self.messagebox.showwarning if skipped else self.messagebox.showinfo
+                    show(
+                        "Some files were not replaced" if skipped else "Theme applied",
                         f"Swapped {result.swapped} file(s).\n\n"
+                        + (f"{len(skipped)} file(s) could not be replaced:\n"
+                           + "\n".join(f"  · {line}" for line in skipped[:10])
+                           + (f"\n  (+{len(skipped) - 10} more, in the Output panel)" if len(skipped) > 10 else "")
+                           + "\n\n" if skipped else "")
                         + (f"Manifest: {result.manifest_path}\n"
                            "Undo via File → View logs & manifests → Theme "
                            "swaps → Undo this run."
@@ -7850,7 +7899,6 @@ class _SpinDoctorGUI:
     def _refresh_migrate_manifests(self) -> None:
         """Populate the undo Combobox with manifests from the migrations dir."""
         from .config import CONFIG_DIR
-        from ._utils import numbered_path_key
         migrations_dir = CONFIG_DIR / "migrations"
         manifests = sorted(migrations_dir.glob("migrate-*.json"), key=numbered_path_key, reverse=True)
         names = ["latest"] + [p.name for p in manifests]
@@ -8458,8 +8506,11 @@ class _SpinDoctorGUI:
         *,
         no_backups_hint: str = "",
         on_complete=None,
+        note: str = "",
     ) -> None:
         """List .bak sidecars for *target* via CLI, let user pick, then restore.
+
+        *note* comes first in the question and in the "no backups" message.
 
         Shells out to ``spindoctor backup sidecar list --json`` and
         ``spindoctor backup sidecar restore --apply`` so all file I/O
@@ -8511,16 +8562,17 @@ class _SpinDoctorGUI:
                     f"in-place write when config.backup_before_modify is on "
                     f"(the default)."
                 )
-                self._flash_status(msg)
+                self._flash_status(f"{note} {msg}".strip())
                 return
             chosen = self._ask_pick_sidecar(target.name, backups)
             if chosen is None:
                 return
             applying = bool(self._global_apply_var.get())
+            lead = f"{note}\n\n" if note else ""
             if applying:
                 confirmed = self.messagebox.askyesno(
                     "Confirm restore",
-                    f"Replace {target.name} with the contents of "
+                    f"{lead}Replace {target.name} with the contents of "
                     f"{Path(chosen).name}?\n\nThe current file will itself be "
                     f"backed up as a new .YYYYMMDD_HHMMSS.bak first, so this "
                     f"action is undoable via the same Restore button.",
@@ -8528,7 +8580,7 @@ class _SpinDoctorGUI:
             else:
                 confirmed = self.messagebox.askyesno(
                     "Preview restore",
-                    f"Apply changes is off, so this only previews restoring "
+                    f"{lead}Apply changes is off, so this only previews restoring "
                     f"{target.name} from {Path(chosen).name}. Nothing is "
                     f"replaced.\n\nPreview it?",
                 )
@@ -9019,10 +9071,8 @@ class _SpinDoctorGUI:
         try:
             _meta_cfg = load_config()
             _ab_default = bool(getattr(_meta_cfg, "gui_meta_auto_best", True))
-            _ag_default = bool(getattr(_meta_cfg, "gui_meta_all_games", False))
-            _nc_default = bool(getattr(_meta_cfg, "gui_meta_no_cache", False))
         except Exception:  # noqa: BLE001
-            _ab_default, _ag_default, _nc_default = True, False, False
+            _ab_default = True
         self._meta_auto_best_var = self.tk.BooleanVar(value=_ab_default)
         self._meta_auto_best_var.trace_add(
             "write", lambda *_a: self._persist_meta_pref(
@@ -9039,17 +9089,17 @@ class _SpinDoctorGUI:
             "When the scraper returns multiple candidates, pick the "
             "highest-confidence one automatically. Fast for big "
             "libraries; risks the occasional wrong match — review the "
-            "audit afterward. Uncheck to skip ambiguous matches and "
-            "review them later instead of auto-picking. This and the "
-            "threshold below also decide which game media is downloaded for.",
+            "audit afterward. A best match that looks too different (less "
+            "than 60% alike) is left out and listed, unless ScreenScraper "
+            "has the game under the same file name. Uncheck to skip "
+            "ambiguous matches and review them later instead of auto-picking. "
+            "This and the threshold below also decide which game media is "
+            "downloaded for.",
             self.tk,
         )
-        self._meta_all_games_var = self.tk.BooleanVar(value=_ag_default)
-        self._meta_all_games_var.trace_add(
-            "write", lambda *_a: self._persist_meta_pref(
-                "gui_meta_all_games", self._meta_all_games_var.get(),
-            ),
-        )
+        # This and Bypass cache are for one run: kept on after a restart, they
+        # replaced edited values and used up the day's lookups unnoticed.
+        self._meta_all_games_var = self.tk.BooleanVar(value=False)
         _meta_ag = self.ttk.Checkbutton(
             meta_frame,
             text="Re-scrape already-complete entries too",
@@ -9058,17 +9108,12 @@ class _SpinDoctorGUI:
         _meta_ag.pack(anchor="w", padx=6, pady=2)
         _attach_tooltip(
             _meta_ag,
-            "By default fetch-meta only touches games that are missing "
-            "fields. Check this to re-scrape every game, overwriting "
-            "existing metadata (useful when scraper data improves).",
+            "By default only the empty fields of games are filled in. Check "
+            "this to re-scrape every game, overwriting existing metadata "
+            "(useful when scraper data improves). Off again after a restart.",
             self.tk,
         )
-        self._meta_no_cache_var = self.tk.BooleanVar(value=_nc_default)
-        self._meta_no_cache_var.trace_add(
-            "write", lambda *_a: self._persist_meta_pref(
-                "gui_meta_no_cache", self._meta_no_cache_var.get(),
-            ),
-        )
+        self._meta_no_cache_var = self.tk.BooleanVar(value=False)
         _meta_nc = self.ttk.Checkbutton(
             meta_frame,
             text="Bypass cache — hit the scraper API fresh for every game",
@@ -9079,7 +9124,7 @@ class _SpinDoctorGUI:
             _meta_nc,
             "Bypass the local metadata cache for this run. Slower and "
             "uses more API quota; use when you suspect the cache holds "
-            "stale data from a scraper outage.",
+            "stale data from a scraper outage. Off again after a restart.",
             self.tk,
         )
         # Source + threshold inputs sit in their own row so the
@@ -9218,7 +9263,7 @@ class _SpinDoctorGUI:
         ).pack(side="left")
         self.ttk.Button(
             btn_row, text="Update RocketLauncher INIs",
-            command=self._run_generate_config,
+            command=self._run_rl_ini_update,
         ).pack(side="left", padx=6)
         self._sidecar_meta_restore_db_from_backup_btn = self.ttk.Button(
             btn_row, text="Restore DB backup",
@@ -9409,9 +9454,24 @@ class _SpinDoctorGUI:
             args.append("--apply")
         self._run_cli("spindoctor", args)
 
+    def _confirm_covers_more(self, action: str, sys_args: list[str]) -> bool:
+        """Whether to go on with *action*, which can't be limited to one game.
+
+        Asks when a game is picked and Apply changes is on.
+        """
+        game_args = self._meta_game_args()
+        if not (game_args and self._global_apply_var.get()):
+            return True
+        scope = "every system" if sys_args == ["--all"] else f"all of {sys_args[1]}"
+        return self.messagebox.askyesno(
+            f"{action}?",
+            f"{action} can't be limited to one game: it covers {scope}, "
+            f"not only {game_args[1]}.\n\nContinue?",
+        )
+
     def _run_theme_fill(self) -> None:
         sys_args = self._meta_system_args()
-        if sys_args is None:
+        if sys_args is None or not self._confirm_covers_more("Fill missing game themes", sys_args):
             return
         args = ["theme-fill"] + sys_args
         if self._global_verbose_var.get():
@@ -9422,7 +9482,7 @@ class _SpinDoctorGUI:
 
     def _run_theme_default(self) -> None:
         sys_args = self._meta_system_args()
-        if sys_args is None:
+        if sys_args is None or not self._confirm_covers_more("Fill console default theme", sys_args):
             return
         args = ["theme-fill", "--default"] + sys_args
         if self._global_verbose_var.get():
@@ -9444,14 +9504,27 @@ class _SpinDoctorGUI:
                 "or report path."
             )
             return
-        args = ["batch-edit", *sys_args]
+        game_args = self._meta_game_args()
+        applying = self._global_apply_var.get()
+        if applying and set_clause and not filter_clause and not game_args and sys_args != ["--all"]:
+            system = sys_args[1]
+            try:
+                count = f"all {len(load_database(system, load_config().databases_dir).games())} games"
+            except (OSError, ValueError):   # the run says what is wrong with it
+                count = "every game"
+            if not self.messagebox.askyesno(
+                "Edit every game?",
+                f"The filter is empty, so this sets {set_clause} for {count} of {system}.\n\nContinue?",
+            ):
+                return
+        args = ["batch-edit", *sys_args, *game_args]
         if filter_clause:
             args += ["--filter", filter_clause]
         if set_clause:
             args += ["--set", set_clause]
         if report:
             args += ["--report", report]
-        if self._global_apply_var.get():
+        if applying:
             args.append("--apply")
         self._run_cli("spindoctor", args)
 
@@ -9547,7 +9620,9 @@ class _SpinDoctorGUI:
                 "/ TheGamesDB ID / Steam App ID first."
             )
             return
-        self._run_cli("spindoctor", args)
+        note = " All systems is on, but an override is for one system." if self._meta_all_var.get() else ""
+        self._run_cli("spindoctor", args, on_complete=lambda rc: rc == 0 and self._flash_status(
+            f"Saved the override for {game_} on {sys_}.{note}"))
 
     def _clear_game_override(self) -> None:
         """Build a `config game-override clear` argv from the optional
@@ -9984,7 +10059,7 @@ class _SpinDoctorGUI:
         if sys_args is None:
             return
         args = self._build_fetch_meta_args(sys_args)
-        if args is None:
+        if args is None or not self._confirm_replacing("Download game info?", sys_args, args):
             return
         self._run_cli("spindoctor", args)
 
@@ -10020,6 +10095,7 @@ class _SpinDoctorGUI:
             f"{mode} mode?\n\n"
             + "\n".join(f"  · {s}" for s in self._meta_subset[:10])
             + (f"\n  (+{n - 10} more)" if n > 10 else "")
+            + "".join(f"\n\n{text}." for option, text in self._REPLACING_OPTIONS if option in queue[0][1])
             + "\n\nThe chain stops on the first failure.",
         ):
             return
@@ -10049,10 +10125,17 @@ class _SpinDoctorGUI:
 
         run_next(queue, 0)
 
+    @staticmethod
+    def _systems_to_scrape(cfg) -> list[str]:
+        """The systems ``fetch-meta --all`` covers."""
+        from ._wheels import systems_with_games
+
+        return systems_with_games(cfg, get_systems(cfg))
+
     def _pick_meta_subset(self) -> None:
         """Modal Listbox picker for the multi-system fetch-meta selector."""
         try:
-            systems = get_systems(load_config())
+            systems = self._systems_to_scrape(load_config())
         except Exception as exc:  # noqa: BLE001 - surface in dialog
             self._report_action_error("systems list", "Could not list systems", str(exc))
             return
@@ -10163,7 +10246,7 @@ class _SpinDoctorGUI:
         if sys_args is None:
             return
         args = self._build_fetch_media_args(sys_args)
-        if args is None:
+        if args is None or not self._confirm_replacing("Download media files?", sys_args, args):
             return
         self._run_cli("spindoctor", args)
 
@@ -10174,6 +10257,8 @@ class _SpinDoctorGUI:
             return
         sys_args = self._meta_system_args()
         if sys_args is None:
+            return
+        if not self._confirm_covers_more("Import local media", sys_args):
             return
         args = ["media-scan", source, *sys_args]
         if self._meta_scan_overwrite_var.get():
@@ -10200,8 +10285,23 @@ class _SpinDoctorGUI:
         args = self._build_update_db_args(sys_args)
         self._run_cli("spindoctor", args)
 
-    def _run_generate_config(self) -> None:
-        args = ["generate-config"]
+    def _run_rl_ini_update(self) -> None:
+        """The Metadata page's Update RocketLauncher INIs: the chosen system,
+        or with All systems every one and the Main Menu's list."""
+        sys_args = self._meta_system_args()
+        if sys_args is None or not self._confirm_covers_more("Update RocketLauncher INIs", sys_args):
+            return
+        if sys_args != ["--all"]:
+            self._run_generate_config([*sys_args, "--no-main-menu"])
+        elif not self._global_apply_var.get() or self._meta_game_args() or self.messagebox.askyesno(
+            "Update RocketLauncher INIs?",
+            "All systems is on, so this updates the RocketLauncher settings of every system, and the "
+            "list of wheels on the Main Menu.\n\nContinue?",
+        ):
+            self._run_generate_config()
+
+    def _run_generate_config(self, scope: Iterable[str] = ()) -> None:
+        args = ["generate-config", *scope]
         if getattr(self, "_generate_overwrite_global_var", None) and self._generate_overwrite_global_var.get():
             args.append("--overwrite-global")
         if self._global_apply_var.get():
@@ -10225,7 +10325,10 @@ class _SpinDoctorGUI:
             self._report_action_error("db restore", "Config error", str(exc))
             return
         xml_path = Path(cfg.databases_dir) / sys_name / f"{sys_name}.xml"
-        self._restore_sidecar(xml_path)
+        self._restore_sidecar(
+            xml_path,
+            note=f"All systems is on, but this is only for {sys_name}." if self._meta_all_var.get() else "",
+        )
 
     def _meta_restore_rl_ini_from_backup(self) -> None:
         """Restore the selected system's RocketLauncher INI from a .bak sidecar.
@@ -10259,6 +10362,41 @@ class _SpinDoctorGUI:
         ini_path = folder_ini if folder_ini.exists() else flat_ini
         self._restore_sidecar(ini_path)
 
+    # What the Metadata page's options do to what is there already.
+    _REPLACING_OPTIONS = (
+        ("--all-games", "Re-scrape already-complete entries too: replaces values that are filled in"),
+        ("--overwrite", "Overwrite existing files: replaces the media that is there, and keeps no copy of it"),
+        ("--remove-orphans", "Remove database entries that have no matching ROM"),
+        ("--strip-variant-tags", "Strip region/version tags from display names of new entries"),
+    )
+
+    def _confirm_replacing(self, title: str, sys_args: list[str], args: list[str],
+                           *, always: bool = False) -> bool:
+        """Ask before *args* writes with an option that replaces or removes
+        something (or *always*), naming those options, set elsewhere on the
+        page, and the systems it covers."""
+        game_args = self._meta_game_args()
+        if sys_args == ["--all"] and game_args:
+            self._flash_validation(
+                f"All systems is on, but one game is picked ({game_args[1]}). Turn off All systems, or clear the game.")
+            return False
+        options = [text for option, text in self._REPLACING_OPTIONS if option in args]
+        if "--apply" not in args or not (options or always):
+            return True
+        if sys_args != ["--all"]:
+            scope = f"{game_args[1]} on {sys_args[1]}" if game_args else f"every game of {sys_args[1]}"
+        else:
+            systems = self._systems_to_scrape(load_config())
+            scope = f"{len(systems)} system{'s' if len(systems) != 1 else ''}: {', '.join(systems[:10])}" + (
+                f" (+{len(systems) - 10} more)" if len(systems) > 10 else "")
+        return self.messagebox.askyesno(
+            title,
+            f"Apply changes is on. This covers {scope}.\n\n" + (
+                "These options are on:\n" + "\n".join(f"  · {o}" for o in options) if options
+                else "It only adds what is missing: no option that replaces or removes is on.")
+            + "\n\nContinue?",
+        )
+
     def _run_full_metadata_refresh(self) -> None:
         """Chain fetch-meta → fetch-media → update-db, stopping on first error."""
         sys_args = self._meta_system_args()
@@ -10278,6 +10416,9 @@ class _SpinDoctorGUI:
         if fetch_media_args is None:
             return
         update_db_args = self._build_update_db_args(sys_args)
+        if not self._confirm_replacing("Run full metadata refresh?", sys_args,
+                                       [*fetch_meta_args, *fetch_media_args, *update_db_args], always=True):
+            return
 
         step_defs: list[tuple[str, list[str]]] = [
             ("fetch-meta",  fetch_meta_args),
@@ -17027,7 +17168,7 @@ class _SpinDoctorGUI:
             is_dry_run = None
         else:
             is_dry_run = True
-        shown_args = _hide_secrets(args)
+        shown_args, hidden = _hide_secrets(args)
         argv_str = _format_argv(argv[:len(argv) - len(shown_args)] + shown_args)
         record = _RunRecord(
             started_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -17056,7 +17197,7 @@ class _SpinDoctorGUI:
         # when the run finishes, without being skewed by wall-clock
         # adjustments during a long migration.
         self._run_started_monotonic = time.monotonic()
-        self._run_label = f"{binary} {args[0] if args else ''}".strip()
+        self._run_label = f"{binary} {shown_args[0] if args else ''}".strip()
         self._running_status = (
             f"{'[DRY RUN] ' if is_dry_run else ''}Running: "
             f"{binary} {' '.join(shown_args)}"
@@ -17125,7 +17266,7 @@ class _SpinDoctorGUI:
         self._proc_on_complete = on_complete
         self._reader_thread = threading.Thread(
             target=self._pump_output,
-            args=(self._proc, on_complete),
+            args=(self._proc, on_complete, hidden),
             daemon=True,
         )
         self._reader_thread.start()
@@ -17147,6 +17288,7 @@ class _SpinDoctorGUI:
         self,
         proc: subprocess.Popen,
         on_complete: Optional[Callable[[int], None]],
+        hidden: Sequence[str] = (),
     ) -> None:
         # Runs on a worker thread; everything it touches goes through the queue
         # so the Tk main loop stays the only thread mutating widgets.
@@ -17162,7 +17304,7 @@ class _SpinDoctorGUI:
                 line = proc.stdout.readline(_OUTPUT_CHUNK_CHARS)
                 if not line:
                     break
-                self._line_queue.put(line)
+                self._line_queue.put(_without(hidden, line))
         finally:
             rc = proc.wait()
             self._line_queue.put(f"\n[exit code {rc}]\n")
@@ -18229,25 +18371,64 @@ def _default_run_log_filename(record: "_RunRecord") -> str:
 
 # The passwords and keys `config set` takes, and the options of
 # `config verify-credentials` for them.
-_SECRET_SETTINGS = tuple(key for key, _label, is_password in _CRED_FIELDS if is_password)
-_SECRET_OPTIONS = ("--ss-pass", "--ss-devpassword", "--tgdb-key")
+_SECRET_NAMES = tuple(key for key, _label, is_password in _CRED_FIELDS if is_password) + (
+    "ss_pass", "ss_devpassword", "tgdb_key")
+# The names a mistyped one may be instead. What follows these can be shown.
+_SHOWN_NAMES = tuple(key for key, _label, is_password in _CRED_FIELDS if not is_password) + (
+    "ss_user", "ss_devid", "ss_lwa", "screen", "thegamesdb_id")
 
 
-def _hide_secrets(args: Sequence[str]) -> list[str]:
-    """*args* as they may be shown and logged: passwords and keys become ``***``."""
+def _names_a_secret(name: str, exact: bool = False) -> bool:
+    """Whether *name* is the option or setting of a password or key. Unless
+    *exact*, one that is mistyped or cut short counts too."""
+    name = name.lstrip("-").lower().replace("-", "_")
+    if exact or name in _SECRET_NAMES + _SHOWN_NAMES:
+        return name in _SECRET_NAMES
+    if len(name) > 2 and any(secret.startswith(name) for secret in _SECRET_NAMES):
+        return True
+    nearest = difflib.get_close_matches(name, _SECRET_NAMES + _SHOWN_NAMES, n=1)
+    return bool(nearest) and nearest[0] in _SECRET_NAMES
+
+
+def _hide_secrets(args: Sequence[str]) -> tuple[list[str], list[str]]:
+    """*args* as they may be shown and logged, with passwords and keys as
+    ``***``, and the texts that this hid."""
     shown: list[str] = []
-    hide_next = hide_rest = False
-    for i, arg in enumerate(args):
-        option, equals, _value = arg.partition("=")
-        if hide_next or hide_rest:
+    hidden: list[str] = []
+    words: list[str] = []
+    # "one": the next argument is the value, whatever it looks like. "more":
+    # so are the ones up to the next option (a value with spaces and no
+    # quotes). "rest": so are all the others.
+    hiding = ""
+    for arg in args:
+        if hiding in ("one", "rest") or (hiding == "more" and not re.match("--[A-Za-z]", arg)):
             shown.append("***")
-        elif equals and option in _SECRET_OPTIONS:
-            shown.append(f"{option}=***")
+            hidden.append(arg)
+            hiding = "more" if hiding == "one" else hiding
+            continue
+        hiding = ""
+        name, mark, value = re.match(r"([^=:\s]*)([=:\s]*)(.*)", arg, re.DOTALL).groups()
+        if arg.startswith("-"):
+            if _names_a_secret(name):
+                hiding = "more" if value else "one"
         else:
-            shown.append(arg)
-        hide_next = not hide_next and arg in _SECRET_OPTIONS
-        hide_rest = hide_rest or (arg in _SECRET_SETTINGS and "set" in args[:i])
-    return shown
+            in_config_set = words[-1:] == ["config"] or words[-2:] == ["config", "set"]
+            if _names_a_secret(name, exact=not in_config_set):
+                hiding = "rest"
+            words.append(arg.lower())
+        if hiding and value:
+            hidden.append(value)
+            arg = f"{name}{mark}***"
+        shown.append(arg)
+    return shown, [text for text in hidden if text.strip("-")]
+
+
+def _without(hidden: Sequence[str], text: str) -> str:
+    """*text* with each of *hidden* as ``***``: a command's error can repeat
+    the arguments it got."""
+    for secret in sorted(hidden, key=len, reverse=True):
+        text = re.sub(rf"(?<!\w){re.escape(secret)}(?!\w)", "***", text)
+    return text
 
 
 def _format_argv(argv: Sequence[str]) -> str:

@@ -284,10 +284,8 @@ class Config:
     # Last picked subset of systems for the Metadata & Media tab's
     # multi-system fetch-meta selector. Restored on next launch.
     gui_meta_subset: list[str] = field(default_factory=list)
-    # Fetch-meta preferences (non-destructive — the Apply checkbox is not here).
+    # Fetch-meta preference (non-destructive — the Apply checkbox is not here).
     gui_meta_auto_best: bool = True
-    gui_meta_all_games: bool = False
-    gui_meta_no_cache: bool = False
 
     # LEDBlinky default per-button color palette (hex RGB strings)
     ledblinky_default_colors: dict[str, str] = field(

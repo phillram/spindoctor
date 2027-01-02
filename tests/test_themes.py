@@ -9,11 +9,15 @@ from tests.helpers import write_bytes as _write_bytes
 
 from spindoctor import config
 
+import json
+import shutil
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 
 from spindoctor import themes
+from spindoctor.cli import cli
 from spindoctor.config import Config
 
 
@@ -70,6 +74,13 @@ def test_scan_finds_frontend_and_special_buckets(tmp_path):
     assert "Mario.zip" not in names
     # The .txt sentinel must not leak in either.
     assert "ignoreme.txt" not in names
+
+
+def test_all_art_isnt_read_to_check_no_names(tmp_path, monkeypatch):
+    cfg = _make_cabinet(tmp_path)
+    assert themes.scopes_without_art(cfg, ["frontend", "Nintndo"]) == ["Nintndo"]
+    monkeypatch.setattr(themes, "scan_frontend_art", lambda *_a: pytest.fail("read every picture's folder"))
+    assert themes.scopes_without_art(cfg, []) == []
 
 
 def test_scan_returns_empty_when_hyperspin_dir_unset(tmp_path):
@@ -313,10 +324,8 @@ def test_list_manifests_sorts_newest_first(tmp_path, monkeypatch):
     first = themes.apply_plan(plans, manifest_dir=manifest_dir)
     second = themes.apply_plan(plans, manifest_dir=manifest_dir)
 
-    # Bump mtimes so list_manifests' stat-based sort matches the
-    # timestamps embedded in the folder names.
-    os.utime(first.manifest_path, (1_700_000_000, 1_700_000_000))
-    os.utime(second.manifest_path, (1_700_000_002, 1_700_000_002))
+    # Undoing a part of the first run writes to its manifest.
+    os.utime(second.manifest_path, (1_700_000_000, 1_700_000_000))
 
     listed = themes.list_manifests(manifest_dir)
     assert listed[0] == second.manifest_path
@@ -437,3 +446,134 @@ def test_a_swap_that_fails_partway_keeps_the_file_it_was_replacing(tmp_path, mon
     assert result.swapped == 0 and len(result.skipped) == 2 and result.manifest_path is None
     assert {p.target: p.target.read_bytes() for p in plans} == pre
     assert not [p for plan in plans for p in plan.target.parent.glob("*.tmp")]
+
+
+def _swapped(tmp_path, *, old_record=False):
+    """A cabinet with one run of a pack: ``(plans, originals, manifest)``.
+    An *old_record* doesn't say what the run put in."""
+    cfg = _make_cabinet(tmp_path)
+    plans = themes.plan_apply(cfg, _make_replacement_pack(tmp_path))
+    originals = {p.target: p.target.read_bytes() for p in plans}
+    manifest = themes.apply_plan(plans).manifest_path
+    if old_record:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        for swap in data["swaps"]:
+            del swap["installed"]
+        manifest.write_text(json.dumps(data), encoding="utf-8")
+    return plans, originals, manifest
+
+
+@pytest.mark.parametrize("old_record", [False, True])
+def test_undo_keeps_a_picture_changed_since_and_runs_once(config_home, tmp_path, monkeypatch, old_record):
+    monkeypatch.setattr(themes, "THEMES_DIR", tmp_path / "themes")
+    plans, originals, manifest = _swapped(tmp_path, old_record=old_record)
+    mine, other = (p.target for p in plans)
+    mine.write_bytes(b"my own")
+
+    result = CliRunner().invoke(cli, ["theme-apply", "--undo", "latest"])
+
+    assert result.exit_code == 0, result.output
+    assert other.read_bytes() == originals[other]
+    [kept] = [p for p in (manifest.parent / "manifest.kept").rglob("*") if p.is_file()]
+    if old_record:      # it can't tell whose picture that was: undone, and nothing is lost
+        assert (mine.read_bytes(), kept.read_bytes()) == (originals[mine], b"my own")
+        assert "older SpinDoctor" in result.output
+    else:
+        assert (mine.read_bytes(), kept.read_bytes()) == (b"my own", originals[mine])
+        assert mine.name in result.output
+
+    other.write_bytes(b"also mine")
+    again = CliRunner().invoke(cli, ["theme-apply", "--undo", str(manifest)])
+    assert again.exit_code == 0 and ("already undone" if old_record else "left alone") in again.output
+    assert other.read_bytes() == b"also mine"
+    assert [p for p in (manifest.parent / "manifest.kept").rglob("*") if p.is_file()] == [kept]
+    assert themes.find_latest_manifest() is None
+    if not old_record:      # the run's own picture back in place: undo can finish
+        mine.write_bytes(plans[0].source.read_bytes())
+        assert themes.find_latest_manifest() == manifest
+        themes.undo_plan(manifest)
+        assert mine.read_bytes() == originals[mine] and themes.is_undone(manifest)
+
+
+@pytest.mark.parametrize("old_record", [False, True])
+@pytest.mark.parametrize("older_first", [False, True])
+def test_latest_is_the_newest_run_that_isnt_undone(config_home, tmp_path, monkeypatch, older_first, old_record):
+    monkeypatch.setattr(themes, "THEMES_DIR", tmp_path / "themes")
+    plans, originals, first = _swapped(tmp_path, old_record=old_record)
+    for p in plans:
+        p.source.write_bytes(b"second pack")
+    second = themes.apply_plan(plans).manifest_path
+    if older_first:     # its pictures aren't there to take out yet, and nothing may use up its record
+        result = CliRunner().invoke(cli, ["theme-apply", "--undo", str(first)])
+        assert f"Undo {second.parent.name} first" in " ".join(result.output.split())
+        assert all(p.target.read_bytes() == b"second pack" for p in plans)
+    for manifest in (second, first):
+        assert themes.find_latest_manifest() == manifest
+        result = CliRunner().invoke(cli, ["theme-apply", "--undo", "latest"])
+        assert result.exit_code == 0, result.output
+    assert {p.target: p.target.read_bytes() for p in plans} == originals
+
+
+@pytest.mark.parametrize("linked", ["folder", "picture"])
+def test_undo_through_a_link_brings_the_original_back(config_home, tmp_path, monkeypatch, linked):
+    """Two system folders that are one: the second swap's backup is the first one's picture."""
+    monkeypatch.setattr(themes, "THEMES_DIR", tmp_path / "themes")
+    cfg = _make_cabinet(tmp_path)
+    nes = cfg.media_dir / "Nintendo Entertainment System"
+    picture = nes / "Images" / "Special A" / "select_button.png"
+    try:
+        if linked == "folder":
+            (cfg.media_dir / "Famicom").symlink_to(nes, target_is_directory=True)
+        else:
+            shutil.move(str(picture), str(tmp_path / "shared.png"))
+            picture.symlink_to(tmp_path / "shared.png")
+    except OSError:
+        pytest.skip("links need more rights here")
+    pack = tmp_path / "pack"
+    _write_bytes(pack / "select_button.png", b"new")
+    manifest = themes.apply_plan(themes.plan_apply(cfg, pack)).manifest_path
+    assert picture.read_bytes() == b"new"
+
+    result = themes.undo_plan(manifest)
+
+    assert picture.read_bytes() == b"sel" and result == {"restored": 2 if linked == "folder" else 1, "errors": []}
+
+
+def test_one_system_taken_back_stays_out_of_a_later_undo(config_home, tmp_path, monkeypatch):
+    monkeypatch.setattr(themes, "THEMES_DIR", tmp_path / "themes")
+    plans, originals, manifest = _swapped(tmp_path)
+    nes = next(p.target for p in plans if p.target_scope != "Frontend")
+    args = ["theme-apply", "--undo", str(manifest)]
+
+    wrong = CliRunner().invoke(cli, [*args, "--revert-system", "Nintndo"])
+    assert wrong.exit_code == 1 and "Nintendo Entertainment System" in " ".join(wrong.output.split())
+    assert CliRunner().invoke(cli, [*args, "--revert-system", "Nintendo Entertainment System"]).exit_code == 0
+    nes.write_bytes(b"mine")
+
+    assert CliRunner().invoke(cli, args).exit_code == 0
+    assert nes.read_bytes() == b"mine"
+    assert all(p.target.read_bytes() == originals[p.target] for p in plans if p.target != nes)
+
+
+def test_theme_apply_names_wrong_systems_and_files_it_couldnt_replace(config_home, tmp_path, monkeypatch):
+    monkeypatch.setattr(themes, "THEMES_DIR", tmp_path / "themes")
+    cfg = _make_cabinet(tmp_path)
+    (tmp_path / "roms").mkdir()
+    config.save_config(cfg)
+    pack = _make_replacement_pack(tmp_path)
+    real = themes.copy_replace
+
+    def locked(src, dst, **kwargs):
+        if Path(dst).name == "specialA1_xbox.png":
+            raise PermissionError(13, "in use")
+        return real(src, dst, **kwargs)
+
+    monkeypatch.setattr(themes, "copy_replace", locked)
+    result = CliRunner().invoke(cli, ["theme-apply", str(pack), "--systems",
+                                      "frontend,nintendo entertainment system,Nintndo", "--apply"])
+
+    out = " ".join(result.output.split())
+    assert result.exit_code == 1, out
+    assert "Nintndo" in out.split("Systems filter")[0]
+    assert "1 swapped, 1 skipped" in out
+    assert "specialA1_xbox.png" in out.split("1 skipped")[1] and "in use" in out

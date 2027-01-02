@@ -87,8 +87,10 @@ def undo_entries(data, key, completed, errors, compares=False):
             errors.append(f"Interrupted operation requires investigation: {src} -> {dest}")
 
 
-def finish_undo(path, data, key, completed, errors):
-    if errors:
+def finish_undo(path, data, key, completed, errors, left_alone=False):
+    """Delete the record at *path*, or keep what isn't *completed* in it when
+    something failed or was *left_alone*, so that it can be undone later."""
+    if errors or left_alone:
         data[key] = [entry for entry in data.get(key, []) if entry["dest"] not in completed]
         try:
             data["pending"] = [dest for dest in data.get("pending", []) if dest not in completed]

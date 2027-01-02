@@ -19,6 +19,11 @@ if TYPE_CHECKING:
 CACHE_DIR = Path.home() / ".spindoctor" / "match_cache"
 MEDIA_CACHE_DIR = Path.home() / ".spindoctor" / "media_pick_cache"
 
+# The least a best match has to look like the game for --auto-best to take it.
+# Names of two different games often score 0.4 to 0.55; below this, most best
+# matches are another game.
+AUTO_BEST_MIN_SCORE = 0.60
+
 _console = Console(soft_wrap=True, file=console_file("stdout"))
 _err = Console(stderr=True, soft_wrap=True, file=console_file("stderr"))
 
