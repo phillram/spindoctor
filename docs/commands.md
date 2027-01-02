@@ -81,7 +81,7 @@ Options: `--help`.
 
 Edit metadata fields across many games in one shot.
 
-Options: `--system/-s`, `--filter`, `--game/-g`, `--set`, `--clear`, `--append`, `--prepend`, `--from-csv`, `--apply`, `--report`, `--undo`, `--list-manifests`, `--output-dir`, `--help`.
+Options: `--system/-s`, `--all`, `--filter`, `--game/-g`, `--set`, `--clear`, `--append`, `--prepend`, `--from-csv`, `--apply`, `--report`, `--undo`, `--list-manifests`, `--output-dir`, `--help`.
 
 
 ## `boot-intros`

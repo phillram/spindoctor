@@ -710,6 +710,16 @@ _SOURCE_CHOICES: tuple[str, ...] = (
     "arcadedb,launchbox (arcade wheels)",
 )
 
+
+def _source_choice(configured: str) -> str:
+    """What a Source box shows for Setup's default_metadata_source. A list that
+    isn't among the choices shows as it is, and runs the same."""
+    wanted = ",".join(part.strip() for part in (configured or "").lower().split(","))
+    if wanted in ("", "auto", "combined"):
+        return _SOURCE_CHOICES[0]
+    return next((choice for choice in _SOURCE_CHOICES if choice.split()[0] == wanted), wanted)
+
+
 # Custom Wheels → Manage favorites "Add to" choices → `fav add --wheel`.
 _FAV_WHEEL_LABELS: tuple[tuple[str, str], ...] = (
     ("Game's own wheel", "own"),
@@ -840,7 +850,7 @@ _READ_ONLY_COMMANDS: frozenset[str] = frozenset({
     "tools-audit", "systems", "report", "preview",
     "audit", "inspect", "find-dupes",
     "check-discs", "check-archive-ext", "verify", "stats",
-    "find-global", "theme-scan", "theme-pack-create", "diff",
+    "find-global", "theme-scan", "diff",
     "stats-report", "self-doctor",
     "cleanup categories", "cleanup audit",
     "ignore list", "match list",
@@ -861,10 +871,11 @@ _READ_ONLY_COMMANDS: frozenset[str] = frozenset({
     # `curate --list-manifests` is a separate flag-only invocation, not
     # a subcommand — match it as the verb+token form.
     "curate --list-manifests",
-    # Write-always commands (no --apply concept — single-record mutations
-    # of SpinDoctor's own store / config). Listing them here suppresses
+    # Write-always commands (no --apply concept — mostly single-record
+    # mutations of SpinDoctor's own store / config). Listing them here suppresses
     # the DRY RUN banner, which would otherwise lie: these commands write
     # immediately. The Logs tab shows "# Dry-run: N/A" for them.
+    "theme-pack-create",  # copies the art out of HyperSpin into a folder of its own
     "ignore add", "ignore remove", "ignore clear",
     "match clear",
     "emulator-title list", "emulator-title set", "emulator-title remove",
@@ -1678,6 +1689,8 @@ class _SpinDoctorGUI:
         self._page_errors: dict = {}
         # [var, folder it was last given] for each box made by _backup_dir_var.
         self._backup_dir_boxes: list = []
+        # The same for the Source boxes and the default source.
+        self._source_boxes: list = []
         # The settings the intro and color lists were read with, once they were.
         self._introvideo_shown_for: Optional[tuple] = None
         self._color_list_folder: Optional[str] = None
@@ -5049,18 +5062,22 @@ class _SpinDoctorGUI:
                 assets = themes_mod.scan_frontend_art(cfg)
                 has_swfs = themes_mod.has_swf_themes(cfg)
             except Exception as exc:  # noqa: BLE001 — surface in UI
-                # Bind `exc` at lambda-creation time. Without the
-                # `_exc=exc` default arg, the lambda would close over
-                # the name `exc`, which is deleted when the `except`
-                # block exits (PEP 3134) — so the deferred callback
-                # would raise NameError instead of showing the error.
-                self.root.after(
-                    0, lambda _exc=exc: count_var.set(f"Error: {_exc}"),
-                )
+                self._call_on_tk(on_scan_failed, str(exc) or type(exc).__name__)
                 return
             self._call_on_tk(on_scan_done, assets, has_swfs)
 
+        def on_scan_failed(why: str) -> None:
+            if not win.winfo_exists():
+                return
+            count_var.set("The scan failed")
+            self._report_action_error(
+                "theme browser", "Could not list the theme art",
+                f"{why}\n\nCheck the HyperSpin folder in Setup, then click Refresh.",
+            )
+
         def on_scan_done(assets, has_swfs) -> None:
+            if not win.winfo_exists():
+                return
             all_assets.clear()
             all_assets.extend(assets)
             apply_filter()
@@ -5076,6 +5093,10 @@ class _SpinDoctorGUI:
                     "contains .swf / .zip theme files — those embed "
                     "glyph art that SpinDoctor can't edit.\n"
                 )
+
+        def start_scan() -> None:
+            count_var.set("Loading")
+            threading.Thread(target=worker, daemon=True).start()
 
         # ── Bottom button row ─────────────────────────────────────────
         btn_row = self.ttk.Frame(win)
@@ -5093,16 +5114,13 @@ class _SpinDoctorGUI:
             command=self._show_theme_apply,
         ).pack(side="left", padx=6)
         self.ttk.Button(
-            btn_row, text="Refresh",
-            command=lambda: threading.Thread(
-                target=worker, daemon=True,
-            ).start(),
+            btn_row, text="Refresh", command=start_scan,
         ).pack(side="left", padx=6)
         self.ttk.Button(
             btn_row, text="Close", command=win.destroy,
         ).pack(side="right")
 
-        threading.Thread(target=worker, daemon=True).start()
+        start_scan()
 
     def _show_theme_apply(self) -> None:
         """Open a Toplevel that runs `theme-apply` against a user-picked
@@ -5153,8 +5171,7 @@ class _SpinDoctorGUI:
         scope_var = self.tk.StringVar(value="all")
         self.ttk.Combobox(
             scope_row, textvariable=scope_var,
-            values=["all", "frontend", "<system name>",
-                    "<SYSTEM1,SYSTEM2>"],
+            values=["all", "frontend", *getattr(self, "_system_scan", ((), frozenset()))[0]],
             state="normal", width=28,
         ).pack(side="left", padx=6)
         self.ttk.Label(
@@ -6816,6 +6833,11 @@ class _SpinDoctorGUI:
             if (cfg.backup_dir or "") != given and var.get() == given:
                 box[1] = cfg.backup_dir or ""
                 var.set(box[1])
+        for box in self._source_boxes:
+            var, given = box
+            if _source_choice(cfg.default_metadata_source) != given and var.get() == given:
+                box[1] = _source_choice(cfg.default_metadata_source)
+                var.set(box[1])
         if ("Intro Video" not in self._lazy_pages
                 and self._introvideo_shown_for != (cfg.intro_randomizer_dir, cfg.intro_video_target)):
             self._show_introvideo_setup_note(cfg)
@@ -7348,6 +7370,13 @@ class _SpinDoctorGUI:
         folder = load_config().backup_dir or ""
         var = self.tk.StringVar(value=folder)
         self._backup_dir_boxes.append([var, folder])
+        return var
+
+    def _source_var(self):
+        """A Source box's choice: the default source, and it follows it until you pick another."""
+        choice = _source_choice(load_config().default_metadata_source)
+        var = self.tk.StringVar(value=choice)
+        self._source_boxes.append([var, choice])
         return var
 
     def _browse_backup_dir(self, var, title: str) -> None:
@@ -9063,19 +9092,9 @@ class _SpinDoctorGUI:
             foreground=_FG_DIMMER,
         ).grid(row=1, column=4, sticky="w", padx=(6, 0), pady=2)
 
-        # Clear override ID fields and Steam scan panel when the game selection
-        # changes so stale IDs and previous scan results never linger.  System
-        # changes also fire this trace because _populate_meta_game_list calls
-        # _meta_game_var.set(""), which counts as a write.
-        self._meta_game_var.trace_add(
-            "write",
-            lambda *_: (
-                self._gameovr_ss_id_var.set(""),
-                self._gameovr_tgdb_id_var.set(""),
-                self._gameovr_steam_id_var.set(""),
-                self._clear_steam_media_panel(),
-            ),
-        )
+        # System changes also fire this trace because _populate_meta_game_list
+        # calls _meta_game_var.set(""), which counts as a write.
+        self._meta_game_var.trace_add("write", lambda *_: self._show_saved_ids())
 
         gameovr_btns = self.ttk.Frame(gameovr_frame)
         gameovr_btns.pack(anchor="w", padx=6, pady=(4, 2))
@@ -9205,7 +9224,7 @@ class _SpinDoctorGUI:
         full_frame.pack(fill="x", pady=(4, 4))
         self._help_text(
             full_frame,
-            text="Run metadata, media and database sync in sequence. Stops on the first error; use individual sections to retry a phase.",
+            text="Adds new ROMs to the database, then downloads game info and media. Stops on the first error; use the sections below to run one step.",
         ).pack(fill="x", padx=6, pady=(4, 2))
         full_chain_row = self.ttk.Frame(full_frame)
         full_chain_row.pack(anchor="w", padx=6, pady=(2, 6))
@@ -9215,7 +9234,7 @@ class _SpinDoctorGUI:
         ).pack(side="left")
         self.ttk.Label(
             full_chain_row,
-            text="  — metadata + artwork + database sync in one click",
+            text="  — database sync + game info + media in one click",
             foreground=_FG_DIM,
         ).pack(side="left")
 
@@ -9251,8 +9270,10 @@ class _SpinDoctorGUI:
             "libraries; risks the occasional wrong match — review the "
             "audit afterward. A best match that looks too different (less "
             "than 60% alike) is left out and listed, unless ScreenScraper "
-            "has the game under the same file name. Uncheck to skip "
-            "ambiguous matches and review them later instead of auto-picking. "
+            "has the game under the same file name. Uncheck to leave out "
+            "every game without a sure match: the output lists each one with "
+            "its closest matches and their IDs. To use one, paste its ID at the "
+            "top of this page, save it, and run this again. "
             "This and the threshold below also decide which game media is "
             "downloaded for.",
             self.tk,
@@ -9284,7 +9305,8 @@ class _SpinDoctorGUI:
             _meta_nc,
             "Bypass the local metadata cache for this run. Slower and "
             "uses more API quota; use when you suspect the cache holds "
-            "stale data from a scraper outage. Off again after a restart.",
+            "stale data from a scraper outage. The new answers are saved, so "
+            "later runs use them. Off again after a restart.",
             self.tk,
         )
         # Source + threshold inputs sit in their own row so the
@@ -9292,7 +9314,7 @@ class _SpinDoctorGUI:
         meta_opts_row = self.ttk.Frame(meta_frame)
         meta_opts_row.pack(fill="x", padx=6, pady=2)
         self.ttk.Label(meta_opts_row, text="Source").pack(side="left")
-        self._meta_source_var = self.tk.StringVar(value="both (SS primary)")
+        self._meta_source_var = self._source_var()
         self.ttk.Combobox(
             meta_opts_row, textvariable=self._meta_source_var,
             values=list(_SOURCE_CHOICES),
@@ -9326,7 +9348,7 @@ class _SpinDoctorGUI:
         media_frame.pack(fill="x", pady=(4, 4))
         self.ttk.Label(
             media_frame,
-            text="Media types to fetch (leave all unchecked for project default):",
+            text="Media types to fetch (check none to fetch all of them, and artwork):",
             foreground=_FG_DIM,
         ).pack(anchor="w", padx=6, pady=(4, 2))
         types_grid = self.ttk.Frame(media_frame)
@@ -9346,7 +9368,7 @@ class _SpinDoctorGUI:
         media_opts_row = self.ttk.Frame(media_frame)
         media_opts_row.pack(fill="x", padx=6, pady=2)
         self.ttk.Label(media_opts_row, text="Source").pack(side="left")
-        self._media_source_var = self.tk.StringVar(value="both (SS primary)")
+        self._media_source_var = self._source_var()
         self.ttk.Combobox(
             media_opts_row, textvariable=self._media_source_var,
             values=list(_SOURCE_CHOICES),
@@ -9404,7 +9426,8 @@ class _SpinDoctorGUI:
             db_frame, text="Remove database entries that have no matching ROM",
             variable=self._meta_remove_orphans_var,
         ).pack(anchor="w", padx=6, pady=2)
-        self._meta_strip_variant_var = self.tk.BooleanVar(value=False)
+        self._meta_strip_variant_var = self.tk.BooleanVar(
+            value=bool(load_config().strip_variant_tags_in_display_name))
         self.ttk.Checkbutton(
             db_frame, text="Strip region/version tags from display names",
             variable=self._meta_strip_variant_var,
@@ -9448,7 +9471,7 @@ class _SpinDoctorGUI:
         be_frame.pack(fill="x", pady=(4, 4))
         self._help_text(
             be_frame,
-            text="Bulk-edit fields for the selected system. Examples: filter year=1980-1989 and set genre=Action; filter missing=rating and set rating=3.",
+            text="Bulk-edit fields for the selected system, or for every one with All systems on. Examples: filter year=1980-1989 and set genre=Action; filter missing=rating and set rating=3. Leave Set blank to list the games that match, and nothing changes.",
         ).pack(fill="x", padx=6, pady=(4, 2))
 
         be_grid = self.ttk.Frame(be_frame)
@@ -9493,7 +9516,7 @@ class _SpinDoctorGUI:
         madd_frame.pack(fill="x", pady=(4, 4))
         self._responsive_label(
             madd_frame,
-            text="Copies one file into HyperSpin media. Always writes, even with Apply changes off. Move also removes the source.",
+            text="Copies one file into HyperSpin media. Turn on Apply changes to write; without it, you see what would happen. Move also removes the source.",
         ).pack(fill="x", padx=6, pady=(2, 4))
 
         madd_row1 = self.ttk.Frame(madd_frame)
@@ -9666,7 +9689,17 @@ class _SpinDoctorGUI:
             return
         game_args = self._meta_game_args()
         applying = self._global_apply_var.get()
-        if applying and set_clause and not filter_clause and not game_args and sys_args != ["--all"]:
+        if not self._one_game_fits(sys_args, game_args):
+            return
+        if applying and set_clause and sys_args == ["--all"]:
+            which = f"every game that matches {filter_clause}" if filter_clause else "every game"
+            if not self.messagebox.askyesno(
+                "Edit games of every system?",
+                f"All systems is on, so this sets {set_clause} for {which}, on "
+                f"{self._systems_text(self._systems_to_scrape(load_config()))}.\n\nContinue?",
+            ):
+                return
+        elif applying and set_clause and not filter_clause and not game_args:
             system = sys_args[1]
             try:
                 count = f"all {len(load_database(system, load_config().databases_dir).games())} games"
@@ -9729,6 +9762,38 @@ class _SpinDoctorGUI:
             return None
         return sys_, game_
 
+    def _saved_ids(self, sys_: str, game_: str) -> dict:
+        """The game's saved IDs, read from disk. The boxes show them from here
+        on, so Save can tell an emptied box from one that never had an ID."""
+        from .config import get_game_override, reset_override_cache
+
+        reset_override_cache()
+        self._gameovr_shown = dict(get_game_override(sys_, game_))
+        return self._gameovr_shown
+
+    def _fill_id_boxes(self, saved: dict) -> None:
+        for key, var in (("screenscraper_id", self._gameovr_ss_id_var),
+                         ("thegamesdb_id", self._gameovr_tgdb_id_var),
+                         ("steam_app_id", self._gameovr_steam_id_var)):
+            var.set("" if saved.get(key) is None else str(saved[key]))
+        # Also pre-fill the Steam scan URL box so Scan works right away.
+        if saved.get("steam_app_id"):
+            self._steam_url_var.set(str(saved["steam_app_id"]))
+
+    def _show_saved_ids(self) -> None:
+        """The game selection changed: empty the ID boxes and the Steam panel,
+        so nothing of another game lingers, then show the IDs this one has."""
+        self._gameovr_shown = {}
+        self._fill_id_boxes({})
+        self._clear_steam_media_panel()
+        game = self._meta_game_var.get().strip()
+        if not game or game not in [str(name) for name in self._meta_game_combo["values"]]:
+            return      # none picked, or a name still being typed
+        try:
+            self._fill_id_boxes(self._saved_ids(self._meta_system_var.get().strip(), game))
+        except Exception:  # noqa: BLE001 - "Load current override" says what is wrong
+            pass
+
     def _load_game_override(self) -> None:
         """Populate the override form from the saved override for the
         System/Game currently selected in the optional override box."""
@@ -9737,21 +9802,11 @@ class _SpinDoctorGUI:
             return
         sys_, game_ = selection
         try:
-            from .config import get_game_override, reset_override_cache
-            reset_override_cache()  # force re-read from disk
-            current = get_game_override(sys_, game_)
+            current = self._saved_ids(sys_, game_)
         except Exception as exc:  # noqa: BLE001
             self._report_action_error("override load", "Could not load override", str(exc))
             return
-        ss = current.get("screenscraper_id")
-        self._gameovr_ss_id_var.set("" if ss is None else str(ss))
-        tg = current.get("thegamesdb_id")
-        self._gameovr_tgdb_id_var.set("" if tg is None else str(tg))
-        steam = current.get("steam_app_id")
-        self._gameovr_steam_id_var.set("" if steam is None else str(steam))
-        # Also pre-fill the Steam scan URL box so Scan works right away.
-        if steam:
-            self._steam_url_var.set(str(steam))
+        self._fill_id_boxes(current)
         if not current:
             self._set_status(
                 f"No override saved for '{game_}' on {sys_} yet — fill the "
@@ -9765,24 +9820,22 @@ class _SpinDoctorGUI:
             return
         sys_, game_ = selection
         args = ["config", "game-override", "set", sys_, game_]
-        ss = self._gameovr_ss_id_var.get().strip()
-        if ss:
-            args += ["--screenscraper-id", ss]
-        tg = self._gameovr_tgdb_id_var.get().strip()
-        if tg:
-            args += ["--thegamesdb-id", tg]
-        steam = self._gameovr_steam_id_var.get().strip()
-        if steam:
-            args += ["--steam-app-id", steam]
+        shown = getattr(self, "_gameovr_shown", {})
+        for key, option, var in (
+            ("screenscraper_id", "--screenscraper-id", self._gameovr_ss_id_var),
+            ("thegamesdb_id", "--thegamesdb-id", self._gameovr_tgdb_id_var),
+            ("steam_app_id", "--steam-app-id", self._gameovr_steam_id_var),
+        ):
+            value = var.get().strip()
+            if value or shown.get(key):
+                args += [option, value]     # an emptied box removes its ID
         if len(args) == 5:
             self._flash_validation(
                 "Nothing to save — fill in at least one of ScreenScraper ID "
                 "/ TheGamesDB ID / Steam App ID first."
             )
             return
-        note = " All systems is on, but an override is for one system." if self._meta_all_var.get() else ""
-        self._run_cli("spindoctor", args, on_complete=lambda rc: rc == 0 and self._flash_status(
-            f"Saved the override for {game_} on {sys_}.{note}"))
+        self._run_override(args, "Saved", sys_, game_)
 
     def _clear_game_override(self) -> None:
         """Build a `config game-override clear` argv from the optional
@@ -9791,10 +9844,25 @@ class _SpinDoctorGUI:
         if selection is None:
             return
         sys_, game_ = selection
-        self._run_cli("spindoctor", ["config", "game-override", "clear", sys_, game_])
+        self._run_override(["config", "game-override", "clear", sys_, game_], "Cleared", sys_, game_)
         self._gameovr_ss_id_var.set("")
         self._gameovr_tgdb_id_var.set("")
         self._gameovr_steam_id_var.set("")
+
+    def _run_override(self, args: list[str], done: str, sys_: str, game_: str) -> None:
+        note = " All systems is on, but an override is for one system." if self._meta_all_var.get() else ""
+
+        def finished(rc: int) -> None:
+            if rc != 0:
+                return
+            self._flash_status(f"{done} the override for {game_} on {sys_}.{note}")
+            if (self._meta_system_var.get().strip(), self._meta_game_var.get().strip()) == (sys_, game_):
+                try:
+                    self._saved_ids(sys_, game_)
+                except Exception:  # noqa: BLE001 - it was saved; only the next Save needs this
+                    self._gameovr_shown = {}
+
+        self._run_cli("spindoctor", args, on_complete=finished)
 
     def _clear_steam_media_panel(self) -> None:
         """Reset the Steam scan panel to its initial empty state.
@@ -9805,15 +9873,18 @@ class _SpinDoctorGUI:
         if not hasattr(self, "_steam_url_var"):
             return  # called before the panel is built (system-change trace on init)
         self._steam_url_var.set("")
+        self._steam_target = self._steam_request = None
+        self._reset_steam_pickers("— scan first —")
+
+    def _reset_steam_pickers(self, text: str) -> None:
+        """Show *text* in each picker, with nothing of an earlier scan left to
+        pick, view, or open."""
         self._steam_source_url = ""
         self._steam_cands = {}
-        self._steam_target = self._steam_request = None
-        for mt, var in self._steam_pick_vars.items():
-            var.set("— scan first —")
-        for mt, cb in self._steam_pick_combos.items():
-            cb.configure(values=[], state="disabled")
-        for mt, btn in self._steam_preview_btns.items():
-            btn.configure(state="disabled")
+        for mt in self._steam_pick_vars:
+            self._steam_pick_vars[mt].set(text)
+            self._steam_pick_combos[mt].configure(values=[], state="disabled")
+            self._steam_preview_btns[mt].configure(state="disabled")
         self._steam_store_btn.configure(state="disabled")
 
     def _start_steam_request(self):
@@ -9844,28 +9915,15 @@ class _SpinDoctorGUI:
             return
 
         self._set_status(f"Searching Steam for '{game_name}'")
+        if any(var.get() == "scanning" for var in self._steam_pick_vars.values()):
+            self._reset_steam_pickers("— scan first —")     # the search replaces that scan
         _done = self._start_steam_request()
 
         def _worker() -> None:
             try:
-                import json
-                import urllib.parse
-                import urllib.request
+                from .scraper import SteamClient
 
-                term = urllib.parse.quote(game_name)
-                url = (
-                    f"https://store.steampowered.com/api/storesearch/"
-                    f"?term={term}&l=english&cc=US"
-                )
-                # nosec B310 — URL is the hardcoded Steam store search
-                # endpoint with a URL-encoded game name; not user-controlled.
-                # Bandit flags every urlopen because it could theoretically
-                # receive a file:// scheme from a caller.
-                with urllib.request.urlopen(url, timeout=10) as resp:  # nosec B310
-                    data = json.loads(resp.read())
-
-                items = data.get("items") or []
-                games = [i for i in items if i.get("type") == "game"] or items
+                games = SteamClient().search(game_name)
                 if not games:
                     _done(lambda: (
                         self._set_status(f"Steam: no results for '{game_name}'"),
@@ -9878,7 +9936,7 @@ class _SpinDoctorGUI:
 
                 from .romutils import similarity
                 best = max(games, key=lambda i: similarity(i["name"], game_name))
-                app_id = str(best["id"])
+                app_id = best["appid"]
                 store_url = f"https://store.steampowered.com/app/{app_id}/"
                 label = best["name"]
                 _done(lambda u=store_url, n=label, a=app_id: (
@@ -9928,11 +9986,7 @@ class _SpinDoctorGUI:
             return
 
         self._set_status(f"Scanning Steam App {app_id}")
-        for mt in ("video", "snap", "background", "artwork", "wheel"):
-            cb = self._steam_pick_combos[mt]
-            cb.configure(state="disabled")
-            self._steam_pick_vars[mt].set("scanning")
-        self._steam_cands = {}
+        self._reset_steam_pickers("scanning")
         self._steam_target = (sys_, game_, app_id)
         _done = self._start_steam_request()
 
@@ -9942,12 +9996,14 @@ class _SpinDoctorGUI:
                 meta = client.fetch_by_app_id(app_id)
             except MetadataError as exc:
                 _done(lambda e=exc: (
+                    self._reset_steam_pickers("— scan failed —"),
                     self._set_status(f"Steam scan failed: {e}"),
                     self._report_action_error("steam scan", "Steam scan failed", str(e)),
                 ))
                 return
             except Exception as exc:  # noqa: BLE001 — surface unexpected errors
                 _done(lambda e=exc: (
+                    self._reset_steam_pickers("— scan failed —"),
                     self._set_status(f"Steam scan error: {e}"),
                     self._report_action_error("steam scan", "Steam scan error", str(e)),
                 ))
@@ -10022,10 +10078,7 @@ class _SpinDoctorGUI:
         except Exception as exc:  # noqa: BLE001
             import traceback
             detail = traceback.format_exc()
-            for mt in self._steam_pick_vars:
-                self._steam_pick_vars[mt].set("— scan error —")
-                self._steam_pick_combos[mt].configure(state="disabled")
-                self._steam_preview_btns[mt].configure(state="disabled")
+            self._reset_steam_pickers("— scan error —")
             self._set_status(f"Steam scan error (App {app_id}): {exc}")
             self._report_action_error(
                 "steam scan",
@@ -10046,8 +10099,7 @@ class _SpinDoctorGUI:
                 f"Steam App ID {app_id} returned no data — verify the ID at "
                 f"store.steampowered.com/app/{app_id}/"
             )
-            for mt in ("video", "snap", "background", "artwork", "wheel"):
-                self._steam_pick_vars[mt].set("— not found —")
+            self._reset_steam_pickers("— not found —")
             return
 
         self._steam_cands = {}
@@ -10236,13 +10288,23 @@ class _SpinDoctorGUI:
                 "try again."
             )
             return
+        # A subset saved by an earlier version can name merged wheels, which
+        # have no games of their own: the run stopped at the first one.
+        from ._wheels import systems_with_games
+
+        subset = systems_with_games(load_config(), self._meta_subset)
+        left_out = [name for name in self._meta_subset if name not in subset]
+        if not subset:
+            self._flash_validation(
+                f"Nothing to download: none of the picked systems has games of its own ({', '.join(left_out)}).")
+            return
 
         # Confirm before launching — chained fetch-meta on 20 systems
         # can take an hour, and the apply toggle is easy to miss.
         # Every step's command is settled here: changing Apply, or the
         # subset, while the chain runs must not change what it does.
         queue: list[tuple[str, list[str]]] = []
-        for system in self._meta_subset:
+        for system in subset:
             args = self._build_fetch_meta_args(["--system", system])
             if args is None:
                 return   # the threshold check already said why
@@ -10253,8 +10315,9 @@ class _SpinDoctorGUI:
             "Run fetch-meta on subset?",
             f"Run fetch-meta on {n} system(s) sequentially, in "
             f"{mode} mode?\n\n"
-            + "\n".join(f"  · {s}" for s in self._meta_subset[:10])
+            + "\n".join(f"  · {s}" for s in subset[:10])
             + (f"\n  (+{n - 10} more)" if n > 10 else "")
+            + (f"\n\nLeft out, without games of their own: {', '.join(left_out)}." if left_out else "")
             + "".join(f"\n\n{text}." for option, text in self._REPLACING_OPTIONS if option in queue[0][1])
             + "\n\nThe chain stops on the first failure.",
         ):
@@ -10420,11 +10483,11 @@ class _SpinDoctorGUI:
             return
         if not self._confirm_covers_more("Import local media", sys_args):
             return
-        args = ["media-scan", source, *sys_args]
+        args = ["media-scan", source, *sys_args, "--action", self._meta_scan_action_var.get()]
         if self._meta_scan_overwrite_var.get():
             args.append("--overwrite")
         if self._global_apply_var.get():
-            args += ["--apply", "--action", self._meta_scan_action_var.get()]
+            args.append("--apply")
         self._run_cli("spindoctor", args)
 
     def _build_update_db_args(self, sys_args: list[str]) -> list[str]:
@@ -10434,6 +10497,8 @@ class _SpinDoctorGUI:
             args.append("--remove-orphans")
         if self._meta_strip_variant_var.get():
             args.append("--strip-variant-tags")
+        elif load_config().strip_variant_tags_in_display_name:
+            args.append("--keep-variant-tags")      # the box says so, the setting doesn't
         if self._global_apply_var.get():
             args.append("--apply")
         return args
@@ -10520,7 +10585,10 @@ class _SpinDoctorGUI:
         folder_ini = settings_dir / sys_name / "Emulators.ini"
         flat_ini = settings_dir / f"{sys_name}.ini"
         ini_path = folder_ini if folder_ini.exists() else flat_ini
-        self._restore_sidecar(ini_path)
+        self._restore_sidecar(
+            ini_path,
+            note=f"All systems is on, but this is only for {sys_name}." if self._meta_all_var.get() else "",
+        )
 
     # What the Metadata page's options do to what is there already.
     _REPLACING_OPTIONS = (
@@ -10530,15 +10598,26 @@ class _SpinDoctorGUI:
         ("--strip-variant-tags", "Strip region/version tags from display names of new entries"),
     )
 
+    def _one_game_fits(self, sys_args: list[str], game_args: list[str]) -> bool:
+        """False, and say why, when a game is picked while All systems is on."""
+        if sys_args != ["--all"] or not game_args:
+            return True
+        self._flash_validation(
+            f"All systems is on, but one game is picked ({game_args[1]}). Turn off All systems, or clear the game.")
+        return False
+
+    @staticmethod
+    def _systems_text(systems: list[str]) -> str:
+        return f"{len(systems)} system{'s' if len(systems) != 1 else ''}: {', '.join(systems[:10])}" + (
+            f" (+{len(systems) - 10} more)" if len(systems) > 10 else "")
+
     def _confirm_replacing(self, title: str, sys_args: list[str], args: list[str],
                            *, always: bool = False) -> bool:
         """Ask before *args* writes with an option that replaces or removes
         something (or *always*), naming those options, set elsewhere on the
         page, and the systems it covers."""
         game_args = self._meta_game_args()
-        if sys_args == ["--all"] and game_args:
-            self._flash_validation(
-                f"All systems is on, but one game is picked ({game_args[1]}). Turn off All systems, or clear the game.")
+        if not self._one_game_fits(sys_args, game_args):
             return False
         options = [text for option, text in self._REPLACING_OPTIONS if option in args]
         if "--apply" not in args or not (options or always):
@@ -10546,9 +10625,7 @@ class _SpinDoctorGUI:
         if sys_args != ["--all"]:
             scope = f"{game_args[1]} on {sys_args[1]}" if game_args else f"every game of {sys_args[1]}"
         else:
-            systems = self._systems_to_scrape(load_config())
-            scope = f"{len(systems)} system{'s' if len(systems) != 1 else ''}: {', '.join(systems[:10])}" + (
-                f" (+{len(systems) - 10} more)" if len(systems) > 10 else "")
+            scope = self._systems_text(self._systems_to_scrape(load_config()))
         return self.messagebox.askyesno(
             title,
             f"Apply changes is on. This covers {scope}.\n\n" + (
@@ -10557,8 +10634,22 @@ class _SpinDoctorGUI:
             + "\n\nContinue?",
         )
 
+    @staticmethod
+    def _is_new_game(sys_args: list[str], game_args: list[str]) -> bool:
+        """Whether the picked game isn't in its system's database yet."""
+        if not game_args or sys_args == ["--all"]:
+            return False
+        try:
+            games = load_database(sys_args[1], load_config().databases_dir).games()
+        except (OSError, ValueError):       # the run says what is wrong with it
+            return False
+        return game_args[1] not in games
+
     def _run_full_metadata_refresh(self) -> None:
-        """Chain fetch-meta → fetch-media → update-db, stopping on first error."""
+        """Chain update-db → fetch-meta → fetch-media, stopping on first error.
+
+        The database comes first: both downloads look up what it lists.
+        """
         sys_args = self._meta_system_args()
         if sys_args is None:
             return
@@ -10581,10 +10672,16 @@ class _SpinDoctorGUI:
             return
 
         step_defs: list[tuple[str, list[str]]] = [
+            ("update-db",   update_db_args),
             ("fetch-meta",  fetch_meta_args),
             ("fetch-media", fetch_media_args),
-            ("update-db",   update_db_args),
         ]
+        note = ""
+        if "--apply" not in update_db_args:
+            note = ("This preview leaves out games that are new: they are looked up once they are in the "
+                    "database. To add them and download everything, turn on Apply changes.\n")
+            if self._is_new_game(sys_args, self._meta_game_args()):
+                del step_defs[1:]       # the downloads would only say that it isn't there
         total = len(step_defs)
         if not self._chain_start(total):
             return
@@ -10598,7 +10695,7 @@ class _SpinDoctorGUI:
                 return
             if not remaining:
                 self._chain_end()
-                self._append_output("\nFull metadata refresh complete.\n")
+                self._append_output(f"\nFull metadata refresh complete.\n{note}")
                 self._set_status("Full metadata refresh complete.")
                 return
             step_num = total - len(remaining) + 1

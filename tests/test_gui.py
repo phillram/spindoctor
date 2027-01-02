@@ -3309,7 +3309,7 @@ def test_clear_game_override_builds_expected_argv_and_resets_form(monkeypatch):
     app._gameovr_tgdb_id_var.set("11251")
     app._gameovr_steam_id_var.set("1145360")
     ran: list[list[str]] = []
-    monkeypatch.setattr(app, "_run_cli", lambda binary, args: ran.append(args))
+    monkeypatch.setattr(app, "_run_cli", lambda binary, args, **_kw: ran.append(args))
 
     app._clear_game_override()
 
@@ -3354,6 +3354,35 @@ def test_load_game_override_populates_form_from_config(monkeypatch):
     assert app._steam_url_var.get() == "1145360"
     assert app._gameovr_ss_id_var.get() == ""
     assert app._gameovr_tgdb_id_var.get() == ""
+
+
+def test_a_picked_game_shows_its_saved_ids_and_one_can_be_removed(monkeypatch):
+    from spindoctor import config as cfg_mod
+
+    cfg = cfg_mod.Config(game_overrides={
+        "Nintendo DS": {"Golden Sun": {"screenscraper_id": 5775, "thegamesdb_id": 11251}}})
+    monkeypatch.setattr("spindoctor.config.load_config", lambda: cfg)
+    app = _steam_gui()
+    app._meta_game_combo = {"values": ("", "Golden Sun", "Hades")}
+    ran: list[list[str]] = []
+    monkeypatch.setattr(app, "_run_cli", lambda binary, args, **_kw: ran.append(args))
+
+    def pick(name):
+        app._meta_game_var.set(name)
+        app._show_saved_ids()           # what the Game field's trace does
+        return app._gameovr_ss_id_var.get(), app._gameovr_tgdb_id_var.get()
+
+    app._meta_system_var.set("Nintendo DS")
+    assert pick("Golden Sun") == ("5775", "11251")
+    app._gameovr_tgdb_id_var.set("")
+    app._save_game_override()
+    assert ran.pop()[5:] == ["--screenscraper-id", "5775", "--thegamesdb-id", ""]
+
+    assert pick("Golden S") == ("", "")         # still being typed
+    app._gameovr_ss_id_var.set("1")
+    app._save_game_override()
+    assert ran.pop()[5:] == ["--screenscraper-id", "1"]
+    assert pick("Hades") == ("", "")
 
 
 # ─── PR D: async startup + persistent non-destructive selections ─────────────
@@ -3561,6 +3590,42 @@ def test_a_cute_press_says_when_the_themes_cant_be_loaded(monkeypatch):
     assert runs == [] and app._flash_validation.call_count == 1
 
 
+def test_theme_browser_says_when_its_scan_fails_and_can_be_closed_early(monkeypatch):
+    from spindoctor import themes
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app.root.update()
+        workers, failed = [], []
+        monkeypatch.setattr(gui.threading, "Thread",
+                            lambda target, **_kw: SimpleNamespace(start=lambda: workers.append(target)))
+        monkeypatch.setattr(app, "_call_on_tk", lambda fn, *args: fn(*args))
+        monkeypatch.setattr(app, "_report_action_error", lambda *args: failed.append(args[-1]))
+        monkeypatch.setattr(themes, "has_swf_themes", lambda _cfg: False)
+        monkeypatch.setattr(themes, "scan_frontend_art", Mock(side_effect=OSError("drive asleep")))
+        app._show_theme_browser()
+        win = app.root.winfo_children()[-1]
+        [refresh] = [w for w in _descendants(win) if w.winfo_class() == "TButton" and w.cget("text") == "Refresh"]
+
+        def count():
+            return [str(w.cget("text")) for w in _descendants(win) if w.winfo_class() == "TLabel"][-1]
+
+        workers.pop()()
+        assert count() == "The scan failed" and "drive asleep" in failed[0]
+        refresh.invoke()
+        assert count() == "Loading"
+        monkeypatch.setattr(themes, "scan_frontend_art", lambda _cfg: [])
+        workers.pop()()
+        assert count() == "0 of 0 file(s)"
+
+        refresh.invoke()
+        win.destroy()                       # closed before the scan is done
+        workers.pop()()
+        assert len(failed) == 1
+    finally:
+        app.root.destroy()
+
+
 def test_theme_plan_runs_in_the_background_with_apply_off(monkeypatch, tmp_path):
     from spindoctor import themes
 
@@ -3647,6 +3712,7 @@ def test_theme_window_applies_only_the_plan_it_shows_and_names_what_failed(monke
         win = app.root.winfo_children()[-1]
         buttons = {w.cget("text"): w for w in _descendants(win) if w.winfo_class() == "TButton"}
         [scope] = [w for w in _descendants(win) if w.winfo_class() == "TCombobox"]
+        assert not any("<" in choice for choice in scope["values"])
         buttons["Browse"].invoke()
         scope.set("Nintndo")
         buttons["Plan"].invoke()
@@ -4506,16 +4572,15 @@ def test_apply_steam_selection_saves_to_the_game_that_was_scanned(monkeypatch):
 def test_an_answer_for_a_game_no_longer_selected_is_dropped(monkeypatch):
     """Find, then another game picked while it searches: the other game must
     not get the first one's App ID, nor its pictures."""
-    import io
-    import json as _json
+    from spindoctor import scraper
 
     app = _steam_gui()
     app._steam_source_url = ""
     app._meta_system_var.set("PC Games")
     app._meta_game_var.set("Hades")
     workers = _steam_workers(monkeypatch, app, {"1145360": _steam_meta_with_art("Hades")})
-    reply = _json.dumps({"items": [{"type": "game", "name": "Hades", "id": 1145360}]}).encode()
-    monkeypatch.setattr("urllib.request.urlopen", lambda *_a, **_k: io.BytesIO(reply))
+    monkeypatch.setattr(scraper.SteamClient, "search", lambda self, name: [
+        {"appid": "1145361", "name": f"{name} Soundtrack"}, {"appid": "1145360", "name": name}])
 
     app._find_steam_app()
     app._meta_game_var.set("Celeste")
@@ -4859,6 +4924,39 @@ def test_on_steam_scan_done_none_meta_shows_not_found(monkeypatch):
     assert shown, "expected a status-bar flash"
 
 
+@pytest.mark.parametrize("answer, shown", [
+    (None, "— not found —"), (OSError("offline"), "— scan failed —"), ("MetadataError", "— scan failed —")])
+def test_a_failed_steam_scan_leaves_nothing_of_the_last_one(monkeypatch, answer, shown):
+    """The boxes stayed on "scanning", and View and Store page opened the
+    pictures and the page of the game scanned before."""
+    from spindoctor import scraper
+
+    app = _steam_gui()
+    app._meta_system_var.set("PC Games")
+    app._meta_game_var.set("Hades")
+    workers = _steam_workers(monkeypatch, app, {"1145360": _steam_meta_with_art("Hades")})
+    app._steam_url_var.set("1145360")
+    app._scan_steam()
+    workers.pop()()
+    assert app._steam_source_url and app._steam_cands["artwork"]
+
+    def fails(_self, _app_id):
+        if answer is None:
+            return None
+        raise scraper.MetadataError("offline") if answer == "MetadataError" else answer
+
+    monkeypatch.setattr(scraper.SteamClient, "fetch_by_app_id", fails)
+    app._report_action_error = Mock()
+    app._steam_url_var.set("999")
+    app._scan_steam()
+    workers.pop()()
+
+    assert {var.get() for var in app._steam_pick_vars.values()} == {shown}
+    assert app._steam_source_url == "" and app._steam_cands == {}
+    for button in (app._steam_store_btn, *app._steam_preview_btns.values()):
+        assert button.configure.call_args.kwargs["state"] == "disabled"
+
+
 def test_on_steam_scan_done_error_guard_resets_ui(monkeypatch):
     """Any exception inside _on_steam_scan_done_inner must reset dropdowns to
     '— scan error —' and surface a routed error (Output + Logs + flash)
@@ -5109,7 +5207,7 @@ def test_pages_show_titles_and_safety_warnings_without_help_buttons(monkeypatch)
             w for w in widgets
             if w.winfo_class() in ("TLabel", "TLabelframe")
         ]
-        for warning in ("Permanently deletes", "Always writes", "Overwrite replaces"):
+        for warning in ("Permanently deletes", "Move also removes the source", "Overwrite replaces"):
             matches = [w for w in labels if warning in str(w.cget("text"))]
             assert matches, warning
             assert all(w.winfo_manager() for w in matches)
@@ -5302,10 +5400,11 @@ def test_sidecar_restore_with_apply_off_is_a_preview(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("all_systems", [False, True])
-def test_restoring_a_database_names_its_system_when_all_systems_is_on(monkeypatch, config_home, all_systems):
+@pytest.mark.parametrize("restore", ["_meta_restore_db_from_backup", "_meta_restore_rl_ini_from_backup"])
+def test_restoring_a_backup_names_its_system_when_all_systems_is_on(monkeypatch, config_home, all_systems, restore):
     from spindoctor.config import Config, save_config
 
-    save_config(Config(hyperspin_dir=str(config_home / "hs")))
+    save_config(Config(hyperspin_dir=str(config_home / "hs"), rocketlauncher_dir=str(config_home / "rl")))
     app = _override_gui()
     app._meta_all_var.set(all_systems)
     app._meta_system_var.set("Sega Genesis")
@@ -5314,7 +5413,7 @@ def test_restoring_a_database_names_its_system_when_all_systems_is_on(monkeypatc
     app._ask_pick_sidecar = lambda *_a: "x.bak"
     app._run_background = _run_now
     app.messagebox = SimpleNamespace(askyesno=Mock(return_value=False))
-    app._meta_restore_db_from_backup()
+    getattr(app, restore)()
     question = app.messagebox.askyesno.call_args.args[1]
     assert ("All systems is on, but this is only for Sega Genesis" in question) is all_systems
 

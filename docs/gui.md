@@ -103,11 +103,15 @@ game: [Managing PC games](workflows.md#managing-pc-games) and
 
 Refresh metadata/artwork for one system, all systems or a saved subset; import
 local media, sync databases, batch-edit metadata, fill theme zips and generate
-configs. Per-game overrides pin provider
-IDs or Steam App IDs; ambiguous matches can be skipped rather than auto-picked, for
-metadata and media downloads alike. **Apply selected** downloads the picked Steam
+configs. **Run full metadata refresh** adds new ROMs to the database first, then downloads
+game info and media, so new games are looked up in the same run. Per-game overrides pin provider
+IDs or Steam App IDs: pick a game to see its saved ones, and empty a box and save to
+remove that ID. Ambiguous matches can be skipped rather than auto-picked, for
+metadata and media downloads alike; the output then lists each one's closest matches
+with their IDs. **Apply selected** downloads the picked Steam
 media for the game that was scanned, or previews it with **Apply changes** off.
-With a game picked, **Run bulk edit** changes only that game. Theme fill, the folder
+With a game picked, **Run bulk edit** changes only that game; with **All systems** on it
+edits every system, and asks first. With **Set** blank it only lists the games that match. Theme fill, the folder
 import, and **Update RocketLauncher INIs** always cover the whole system, so with a game
 picked they ask first when **Apply changes** is on. So do the downloads when **Re-scrape
 already-complete entries too** or **Overwrite existing files** is on. Replaced media is

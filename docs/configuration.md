@@ -64,7 +64,7 @@ re-encodes the ones whose picture isn't H.264
 | `screenscraper_user`, `screenscraper_pass` | Optional ScreenScraper account |
 | `screenscraper_devid`, `screenscraper_devpassword` | App credentials; override only with an issued developer pair (ScreenScraper issues them on request through its forum; it refuses the bundled `SpinDoctor` value) |
 | `thegamesdb_key` | Optional TheGamesDB API key |
-| `default_metadata_source` | `auto`: combine configured providers when both exist; or select `screenscraper`, `thegamesdb`, `launchbox`, `libretro`, `both`, or a comma list asked in order (`launchbox,thegamesdb`); see [media sources](media-sources.md) |
+| `default_metadata_source` | `auto`: ScreenScraper and TheGamesDB, or the one you have a login for. The app's Source boxes start at this choice. Or select `screenscraper`, `thegamesdb`, `launchbox`, `libretro`, `both`, or a comma list asked in order (`launchbox,thegamesdb`); see [media sources](media-sources.md) |
 | `max_concurrent_downloads` | `4` |
 | `match_threshold`, `interactive_matching` | `0.80`, `true` |
 | `metadata_cache_enabled`, `metadata_cache_ttl_days` | `true`, `30` |
@@ -104,7 +104,8 @@ spindoctor config game-override clear "PC Games" Hades
 
 `--screenscraper-id`, `--thegamesdb-id` and `--steam-app-id` accept IDs or supported
 provider URLs. Exact system/game names matter. Scraper IDs bypass name matching;
-if an explicit ID fails, that source does not silently choose another game.
+if an explicit ID fails, no other game is chosen silently. An empty value
+(`--thegamesdb-id ""`) removes that ID and leaves the others.
 
 Use `ignore` for exclusions (`curate` leaves ignored games alone too; capitals
 don't matter), `match` for cached match decisions, and

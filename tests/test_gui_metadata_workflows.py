@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from spindoctor.config import save_config
+from spindoctor.config import Config, save_config
 from spindoctor.gui import _SpinDoctorGUI
 from tests.helpers import build_nes_library
 
@@ -53,7 +53,8 @@ def _gui(apply_changes=True, *, answer=True):
 
 
 @pytest.mark.parametrize("apply_changes", [False, True])
-def test_full_refresh_preserves_media_options(apply_changes):
+def test_full_refresh_preserves_media_options(isolated_config, tmp_path, apply_changes):
+    _cabinet(tmp_path)
     app, launched = _gui(apply_changes)
     app._run_fetch_media()
     standalone = launched.pop()
@@ -193,6 +194,91 @@ def test_bulk_edit_changes_the_picked_game_or_asks_about_every_one(isolated_conf
     assert launched and not app.asked
 
 
+@pytest.mark.parametrize("filter_clause, which", [("", "every game, on"),
+                                                  ("genre=Action", "every game that matches genre=Action, on")])
+def test_bulk_edit_of_all_systems_names_them_and_asks(isolated_config, tmp_path, filter_clause, which):
+    _cabinet(tmp_path)
+    for apply_changes, answer in ((True, False), (True, True), (False, False)):
+        app, launched = _gui(apply_changes, answer=answer)
+        app._meta_system_args = lambda: ["--all"]
+        app._meta_game_args = lambda: []
+        app._batch_edit_filter_var = _var(filter_clause)
+        app._run_batch_edit()
+        assert [which in text and "2 systems: nes, snes" in text for text in app.asked] == [True] * apply_changes
+        assert bool(launched) is (answer or not apply_changes)
+
+
+@pytest.mark.parametrize("game, apply_changes, steps", [
+    ("mario", True, ["update-db", "fetch-meta", "fetch-media"]),
+    ("mario", False, ["update-db", "fetch-meta", "fetch-media"]),
+    ("metroid", True, ["update-db", "fetch-meta", "fetch-media"]),
+    ("metroid", False, ["update-db"]),      # a preview adds nothing the downloads could find
+])
+def test_a_full_refresh_adds_new_games_before_it_looks_them_up(
+    isolated_config, tmp_path, game, apply_changes, steps,
+):
+    _cabinet(tmp_path)
+    app, launched = _gui(apply_changes)
+    app._meta_game_args = lambda: ["--game", game]
+    shown = []
+    app._append_output = shown.append
+    app._run_full_metadata_refresh()
+
+    assert [args[0] for args in launched] == steps
+    assert ("looked up once they are in the database" in shown[-1]) is not apply_changes
+
+
+def test_a_saved_subset_leaves_out_merged_wheels(isolated_config, tmp_path):
+    """The run stopped at the first one."""
+    _cabinet(tmp_path)
+    app, launched = _gui()
+    app._meta_subset = ["Favorites", "nes", "My Mix"]
+    app._run_fetch_meta_subset()
+    assert [args[2] for args in launched] == ["nes"]
+    assert "Left out, without games of their own: Favorites, My Mix." in app.asked[0]
+
+
+def test_a_preview_of_an_import_says_what_it_would_do_with_the_files():
+    app, launched = _gui(apply_changes=False)
+    app._meta_scan_action_var = _var("move")
+    app._run_media_scan()
+    assert launched == [["media-scan", "media", "--system", "nes", "--action", "move"]]
+
+
+@pytest.mark.parametrize("setting, ticked, option", [
+    (False, False, []), (False, True, ["--strip-variant-tags"]),
+    (True, True, ["--strip-variant-tags"]), (True, False, ["--keep-variant-tags"])])
+def test_the_strip_tags_box_decides_whatever_the_setting(isolated_config, setting, ticked, option):
+    save_config(Config(strip_variant_tags_in_display_name=setting))
+    app, launched = _gui()
+    app._meta_strip_variant_var = _var(ticked)
+    app._run_update_db()
+    assert [arg for arg in launched[0] if "variant" in arg] == option
+
+
+@pytest.mark.parametrize("configured, shown, passed", [
+    ("auto", "both (SS primary)", "both"),
+    ("both", "both (SS primary)", "both"),
+    ("thegamesdb", "thegamesdb", "thegamesdb"),
+    ("launchbox, thegamesdb", "launchbox,thegamesdb (LaunchBox first)", "launchbox,thegamesdb"),
+    ("libretro,arcadedb", "libretro,arcadedb", "libretro,arcadedb"),
+])
+def test_the_source_boxes_follow_the_default_source(configured, shown, passed):
+    app, launched = _gui()
+    values = {name: "both (SS primary)" for name in ("untouched", "picked")}
+    values["picked"] = "launchbox"
+    app._backup_dir_boxes, app._lazy_pages = [], {"Intro Video", "LEDBlinky"}
+    app._source_boxes = [
+        [SimpleNamespace(get=lambda n=name: values[n], set=lambda v, n=name: values.update({n: v})),
+         "both (SS primary)"] for name in values]
+    app._show_new_folders(Config(default_metadata_source=configured))
+    assert values == {"untouched": shown, "picked": "launchbox"}
+
+    app._media_source_var = _var(shown)
+    app._run_fetch_media()
+    assert launched[0][launched[0].index("--source") + 1] == passed
+
+
 @pytest.mark.parametrize("options", [False, True])
 def test_a_full_refresh_that_writes_asks_and_names_what_it_replaces(isolated_config, tmp_path, options):
     _cabinet(tmp_path)
@@ -242,7 +328,8 @@ def test_a_download_for_several_systems_says_what_it_replaces():
     assert ["Re-scrape already-complete entries" in text for text in app.asked] == [False, True] and not launched
 
 
-@pytest.mark.parametrize("run", ["_run_fetch_meta", "_run_fetch_media", "_run_full_metadata_refresh"])
+@pytest.mark.parametrize("run", ["_run_fetch_meta", "_run_fetch_media", "_run_full_metadata_refresh",
+                                 "_run_batch_edit"])
 def test_one_game_of_all_systems_is_turned_down_without_a_question(run):
     """The CLI can't look up one game on every system, so step 1 failed."""
     app, launched = _gui()

@@ -545,3 +545,21 @@ def test_undo_of_an_older_record_deletes_nothing_it_cant_check(isolated_config, 
         assert _kept(manifest) == {} and (src / "Wheels" / "Mario.png").read_bytes() == b"another Mario"
     assert (src / "Wheels" / "Luigi.png").read_bytes() == b"luigi-wheel"
     assert not manifest.exists()
+
+
+def test_a_preview_names_the_files_and_what_they_replace(isolated_config, tmp_path):
+    from click.testing import CliRunner
+
+    from spindoctor.cli import cli
+
+    _cfg, src = _build_layout(tmp_path)
+    command = ["media-scan", str(src), "--system", "nes", "--action", "move"]
+
+    out = " ".join(CliRunner().invoke(cli, command).output.split())
+    assert "2 file(s) would be moved:" in out and "to move them" in out
+    assert "Mario.png → nes: Mario, wheel" in out and "Sonic.png → nes: Sonic, snap" in out
+    assert "1 file(s) would stay out" in out and "Luigi.png → nes: Luigi, wheel" in out
+    assert "match no game: NoSuchGame.mp4" in out and "Foo.png" in out
+
+    out = " ".join(CliRunner().invoke(cli, [*command, "--overwrite"]).output.split())
+    assert "Luigi.png → nes: Luigi, wheel, replaces Luigi.png" in out and "stay out" not in out

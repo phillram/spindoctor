@@ -12,13 +12,22 @@ them with `--source` (or `default_metadata_source`).
 | ArcadeDB | `arcadedb` | Nothing | Arcade games by MAME set name: gameplay videos, in-game, title, flyer and cabinet pictures; title, maker, year, genre, players |
 | Steam store | `fetch-steam-media` | Nothing | Videos, screenshots, backgrounds, header art and clear logos (wheel; the header banner when a game has no logo Steam names, or its logo shows nothing) for PC games, one game at a time |
 
-`auto` (the default) uses ScreenScraper and TheGamesDB as configured; `both`
-asks ScreenScraper and fills its gaps from TheGamesDB. When one of them fails, the
-run says so and uses the other's answer, which isn't cached: run it again once the
-failed one works to fill in the rest.
+`auto` (the default) and `both` ask ScreenScraper and fill its gaps from TheGamesDB.
+With a login for only one of them, they use that one. Each run starts by saying which
+source it asks. When one of them fails, the run says so and uses the other's answer,
+which isn't cached: run it again once the failed one works to fill in the rest.
+
+A run stops when every other game would end the same: at the first answer that
+refuses the login or says the allowance is used up, or after three games in a row
+without a connection. The games it didn't get to are listed as not looked up, and the
+exit code is 1. `--no-cache` asks the source again and saves the new answers.
 
 Both commands decide the same way which game a ROM is:
 
+- An ID you saved for the game (`config game-override`, or the ID boxes in the app)
+  comes first, also over an earlier skip, and its source is asked first. With `both`,
+  the other source only fills gaps, and only for a game with a like title. The run
+  says so when a saved ID has nothing, or is for a source it doesn't ask.
 - A match you chose, or skipped, before is used again (`match_cache`).
 - A best match of at least `match_threshold` (or `--threshold`) is used.
 - Below that, a run in a terminal asks (`interactive_matching`, `--interactive`),
@@ -26,7 +35,8 @@ Both commands decide the same way which game a ROM is:
   lists it, unless it is below 60% like both the file name and the game's
   description: then it leaves the game out and lists that. A game ScreenScraper has
   under the same file name, such as a MAME set, is taken however different its title
-  looks. `--skip-ambiguous` leaves the game out and names the closest one.
+  looks. `--skip-ambiguous` leaves the game out and lists its closest matches with
+  their IDs, so you can save the right one.
 
 `fetch-meta` looks up games with an empty field, and fills only the empty ones. With
 `--all-games` it looks up every game and sets the maker, year, genre, rating, and
@@ -61,7 +71,8 @@ spindoctor media-scan "D:\Staged\Media\Nintendo DS" --system "Nintendo DS" --typ
 
 `--output-dir` keeps the downloads out of HyperSpin's folders. `preview --media-dir`
 shows only what that folder holds, and `media-scan --apply` copies the matched files
-into empty slots (`--undo` takes the last import out again). A file named after a
+into empty slots (`--undo` takes the last import out again). Without `--apply` it
+lists each file, the game it would go to, and what it would replace. A file named after a
 game goes to that game; other names are matched with their tags left out, then to
 the closest name above `match_threshold`.
 

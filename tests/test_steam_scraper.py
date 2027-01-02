@@ -6,9 +6,11 @@ the Steam media downloader feature.
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
-from spindoctor.scraper import _fmt_duration, _hls_duration, _parse_steam
+from spindoctor.scraper import SteamClient, _fmt_duration, _hls_duration, _parse_steam
 
 
 # ─── _fmt_duration ────────────────────────────────────────────────────────────
@@ -406,3 +408,14 @@ def test_convert_to_png_inplace_converts_jpeg_to_png(tmp_path):
 
     with Image.open(path) as result:
         assert result.format == "PNG"
+
+
+def test_search_prefers_games_over_what_else_has_the_name(monkeypatch):
+    client = SteamClient()
+    monkeypatch.setattr(client._limiter, "wait", lambda: None)
+    items = [{"id": 1, "name": "Hades Soundtrack", "type": "music"}, {"id": 2, "name": "Hades", "type": "game"}]
+    reply = SimpleNamespace(status_code=200, text="", raise_for_status=lambda: None, json=lambda: {"items": items})
+    monkeypatch.setattr(client._session, "get", lambda *_a, **_k: reply)
+    assert client.search("Hades") == [{"appid": "2", "name": "Hades"}]
+    del items[1]
+    assert [found["appid"] for found in client.search("Hades")] == ["1"]
