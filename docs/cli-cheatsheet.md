@@ -9,6 +9,7 @@ otherwise noted. Add `--apply` only after reviewing the plan.
 
 ```text
 spindoctor --help
+spindoctor commands
 spindoctor systems
 spindoctor doctor
 spindoctor self-doctor

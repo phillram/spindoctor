@@ -230,6 +230,7 @@ _SYSTEM_FOLLOWERS: tuple[tuple[str, str], ...] = (
     ("_lg_system_var", ""),
     ("_test_system_var", "_refresh_test_genres"),
     ("_gm_system_var", "_gm_preview_soon"),
+    ("_custom_system_var", "_custom_system_changed"),
 )
 # Each game dropdown with its system: (system var, dropdown, game var, whether
 # an empty box is safe, fields typed for that game). Where an empty box isn't
@@ -245,7 +246,7 @@ _GAME_PICKERS: tuple[tuple[str, str, str, bool, tuple[str, ...]], ...] = (
 )
 # Pages that do nothing with the system picked in the sidebar.
 _PAGES_WITHOUT_SYSTEM = frozenset({
-    "Setup", "Intro Video", "LEDBlinky", "Backup & Restore", "History", "Console",
+    "Setup", "Intro Video", "LEDBlinky", "Backup & Restore", "History",
 })
 # One-line description shown under each page's title.
 _PAGE_SUMMARIES = {
@@ -263,7 +264,7 @@ _PAGE_SUMMARIES = {
     "Generate Media": "Make the wheel pictures, videos and screenshots a wheel is missing. Works without internet.",
     "Backup & Restore": "Back up your setup, or restore it from an earlier backup.",
     "Migration": "Move your library to a new drive. Work through the steps in order.",
-    "Console": "Run any SpinDoctor command by typing it.",
+    "Console": "Do anything SpinDoctor can do, including what has no button.",
     "History": "Every command run this session, with its full output.",
 }
 
@@ -863,8 +864,12 @@ _HAND_MADE_CATEGORIES = ("match-cache", "media-pick-cache", "pc-titles-cache")
 # NOTE: `stats-report` appears here but its write subcommands
 # (build-wheel, clear-wheel) are listed in _WRITE_SUBCOMMAND_PAIRS below so
 # they are correctly classified as dry-run-capable rather than read-only.
-_READ_ONLY_COMMANDS: frozenset[str] = frozenset({
-    "--help", "--version",
+#
+# They come in two kinds, which Console tells apart: a new command without
+# --apply goes in the list that is true for it.
+# These only report, and change nothing of the library or the settings.
+_REPORT_COMMANDS: frozenset[str] = frozenset({
+    "--help", "--version", "commands",
     "tools-audit", "systems", "report", "preview",
     "audit", "inspect", "find-dupes",
     "check-discs", "check-archive-ext", "verify", "stats",
@@ -873,7 +878,7 @@ _READ_ONLY_COMMANDS: frozenset[str] = frozenset({
     "cleanup categories", "cleanup audit",
     "ignore list", "match list",
     "fav list", "recent list", "boot-intros list",
-    "mainmenu show", "mainmenu edit",
+    "mainmenu show",
     "test --list-runs",
     "game list", "generate-media fonts", "generate-media list", "generate-media stages",
     "introvideo list", "launchbox-db status", "mame-inputs",
@@ -881,20 +886,25 @@ _READ_ONLY_COMMANDS: frozenset[str] = frozenset({
     "ledblinky admin-leds show", "ledblinky colors list", "ledblinky lwax flash-check",
     "lightgun audit", "lightgun detect",
     "doctor",
-    "toolkit",  # cabinet actions (shutdown, …): no --apply, a countdown instead
-    "config show", "config init", "config set", "config system",
-    "config verify-credentials", "config game-override list",
+    "config show", "config verify-credentials", "config game-override list", "config system list",
     "backup list", "backup info", "backup sidecar list",
-    # Write-always commands (no --apply concept — mostly single-record
-    # mutations of SpinDoctor's own store / config). Listing them here suppresses
-    # the DRY RUN banner, which would otherwise lie: these commands write
-    # immediately. The Logs tab shows "# Dry-run: N/A" for them.
+    "emulator-title list",
+})
+# These act as soon as they run (no --apply concept: mostly single-record
+# mutations of SpinDoctor's own store / config). Listing them here suppresses
+# the DRY RUN banner, which would otherwise lie. The Logs tab shows
+# "# Dry-run: N/A" for them.
+_AT_ONCE_COMMANDS: frozenset[str] = frozenset({
+    "toolkit",  # cabinet actions (shutdown, …): a countdown instead
     "theme-pack-create",  # copies the art out of HyperSpin into a folder of its own
+    "config init", "config set", "config system",
+    "config game-override set", "config game-override clear",
+    "mainmenu edit",
     "ignore add", "ignore remove", "ignore clear",
     "match clear",
-    "emulator-title list", "emulator-title set", "emulator-title remove",
-    "config game-override set", "config game-override clear",
+    "emulator-title set", "emulator-title remove",
 })
+_READ_ONLY_COMMANDS: frozenset[str] = _REPORT_COMMANDS | _AT_ONCE_COMMANDS
 
 # How a scan that the GUI never applies ends, instead of "turn on Apply
 # changes and run it again".
@@ -968,6 +978,29 @@ def _is_read_only_invocation(args: tuple) -> bool:
     return False
 
 
+def _is_dry_run(args: Sequence[str]) -> Optional[bool]:
+    """Whether the command only previews: True for a preview, False when it
+    writes, None when it has no preview (a report, or a command without --apply).
+
+    The --apply check comes first so commands that are read-only *without* the
+    flag but write *with* it (doctor --apply, lightgun detect --apply) count as
+    writes. --undo (and theme-apply's --revert-system) restores files immediately
+    in every CLI command that has it, except check-videos; the others don't wait
+    for --apply. `test --recover` puts a stopped test run's files back right away
+    too, and `fetch-meta --clear-cache` deletes the saved downloads and ends.
+    """
+    if not _only_shows(args) and (
+        "--apply" in args
+        or (args and args[0] != "check-videos"
+            and any(a.partition("=")[0] in ("--undo", "--revert-system") for a in args))
+        or (args and args[0] == "self-doctor" and "--fix" in args)
+        or (args and args[0] == "test" and "--recover" in args)
+        or (args and args[0] == "fetch-meta" and "--clear-cache" in args)
+    ):
+        return False
+    return None if _is_read_only_invocation(tuple(args)) else True
+
+
 # What closes each quote mark.  A web page or Word pastes the curly ones.
 _DOUBLE_QUOTES = {'"': '"', "\u201c": "\u201c\u201d", "\u201d": "\u201c\u201d", "\u201e": "\u201c\u201d"}
 _SINGLE_QUOTES = {"'": "'", "\u2018": "\u2018\u2019", "\u2019": "\u2018\u2019", "\u201a": "\u2018\u2019"}
@@ -979,7 +1012,12 @@ def _typed_folder(var) -> str:
 
 
 def _split_command(raw: str) -> list[str]:
-    """The arguments of a command typed in Console.
+    """The arguments of a command typed in Console."""
+    return [arg for arg, _start, _end in _split_spans(raw)]
+
+
+def _split_spans(raw: str) -> list[tuple[str, int, int]]:
+    """The arguments of a command typed in Console, each with where it stands.
 
     Not ``shlex``: in its Windows mode quotes stay in a value (``--set
     genre="Fighting"`` wrote them into the database), and in the other one
@@ -990,17 +1028,19 @@ def _split_command(raw: str) -> list[str]:
     def ends_value(at: int) -> bool:
         return not raw[at:at + 1].strip()
 
-    args: list[str] = []
+    args: list[tuple[str, int, int]] = []
     arg: Optional[str] = None
-    i = 0
+    i = start = 0
     while i < len(raw):
         ch, close = raw[i], -1
         if ch.isspace():
             if arg is not None:
-                args.append(arg)
+                args.append((arg, start, i))
             arg = None
             i += 1
             continue
+        if arg is None:
+            start = i
         if ch in _DOUBLE_QUOTES:
             close = next((n for n in range(i + 1, len(raw)) if raw[n] in _DOUBLE_QUOTES[ch]), -1)
             if close < 0:
@@ -1013,8 +1053,14 @@ def _split_command(raw: str) -> list[str]:
         arg = (arg or "") + (ch if close < 0 else raw[i + 1:close])
         i = (i if close < 0 else close) + 1
     if arg is not None:
-        args.append(arg)
+        args.append((arg, start, len(raw)))
     return args
+
+
+def _quoted(value: str) -> str:
+    """*value* as it has to be typed in Console to stay one argument."""
+    plain = value and not any(ch.isspace() or ch in _DOUBLE_QUOTES for ch in value) and value[0] not in _SINGLE_QUOTES
+    return value if plain else f'"{value}"'
 
 
 def _listed(names: Sequence[str]) -> str:
@@ -1113,15 +1159,219 @@ def _deletes_for_good(args: Sequence[str]) -> str:
     return ""
 
 
-# Curated dropdown for the Custom Command tab. Each entry is the argv
-# string the user would type after `spindoctor` on the command line, in
-# canonical form. Picking one populates the entry field; the user can
-# then edit placeholders (<SYSTEM>, <PATH>, ...) before clicking Run.
-# Sections are separated by "─── Name ───" header strings. Within each
-# section the entries are sorted alphabetically by full command text.
-# Selecting a header auto-advances to the first real command beneath it
-# (handled in _SpinDoctorGUI._on_custom_preset_selected). Running a
-# header is a no-op (guarded in _run_custom).
+def _instead_of_answering(args: Sequence[str], typed: str) -> str:
+    """What to do about a command that asks a question, which a run from the GUI can't answer."""
+    command = " ".join(args[:2])
+    if command == "config init":
+        return "Fill in the Setup page instead."
+    if command == "mainmenu edit":
+        return "Use the Systems page instead."
+    if _ASKS_WITHOUT_YES.intersection((command, *args[:1])):
+        return "If you are sure, add --yes to the command and run it again."
+    return f"Run it in a terminal instead: {typed}"
+
+
+# A name to fill in, whole or half removed.  They are all in capitals;
+# "I <3 Cats" and "A <b>" are real values.
+_BLANK = re.compile(r"<[A-Z][A-Z0-9_]*>|<[A-Z][A-Z0-9_]+\b|\b[A-Z][A-Z0-9_]+>")
+# What --apply needs beside it: the command refuses it, or it does nothing, without.
+_APPLY_GOES_WITH = {"rl-settings": "--restore"}
+# Options whose value is a file the command saves its report in, also in a preview.
+_REPORT_FILE_OPTIONS = ("--report", "--export", "--csv", "--json")
+_HELP_OPTION = {"names": ["--help"], "off": [], "takes": ""}
+
+
+class _ConsoleLine:
+    """The line in Console, read the way Click reads it.
+
+    *commands* has the entries of ``spindoctor commands --json`` by name. While
+    it is empty only ``args`` and ``error`` are known.
+    """
+
+    def __init__(self, raw: str, commands: dict) -> None:
+        self.raw, self.commands = raw, commands
+        self.error = ""             # a quote that isn't closed, or more than one line
+        self.args: list[str] = []
+        self.name = ""              # the command, as the list names it
+        self.info: Optional[dict] = None
+        self.given: dict[str, str] = {}     # each option by its first name, and its value
+        self.others: list[str] = []         # the arguments that are no options
+        self.refused = ""           # why Click wouldn't run it
+        self._apply_at: list[tuple[int, int]] = []
+        self._room_at = len(raw)    # where another option can stand
+        try:
+            spans = _split_spans(raw)
+        except ValueError as exc:
+            self.error = str(exc)
+            return
+        lines = sum(1 for line in raw.splitlines() if line.strip())
+        if lines > 1:
+            self.error = f"This is {lines} lines. Run one command at a time"
+            return
+        words = [arg for arg, _start, _end in spans]
+        self.args = _without_program(words)
+        self._spans = spans[len(words) - len(self.args):]
+        self._read()
+
+    def _read(self) -> None:
+        args, at = self.args, 0
+        for n in range(1, len(args) + 1):
+            if any(ch.isspace() for ch in args[n - 1]):
+                break
+            if " ".join(args[:n]) in self.commands:
+                self.name, at = " ".join(args[:n]), n
+        if not self.name:
+            return
+        self._use(self.name)
+        while at < len(args):
+            arg, last = args[at], at
+            if arg == "--":
+                self._room_at = self._spans[at][1]
+                self.others += args[at + 1:]
+                return
+            if arg.startswith("--"):
+                last = self._long_option(at)
+            elif arg.startswith("-") and len(arg) > 1:
+                last = self._short_options(at)
+            elif not self.others and f"{self.name} {arg}" in self.commands:
+                self._use(f"{self.name} {arg}")     # behind its group's own options
+            else:
+                self.others.append(arg)
+            at = last + 1
+
+    def _use(self, name: str) -> None:
+        self.name, self.info = name, self.commands[name]
+        self._options = {alias: option for option in [_HELP_OPTION, *self.info["options"]]
+                         for alias in option["names"] + option["off"]}
+
+    def _value_after(self, at: int, option: str) -> tuple[str, int]:
+        if at + 1 < len(self.args):
+            return self.args[at + 1], at + 1
+        self.refused = self.refused or f"{option} needs a value after it."
+        self._room_at = self._spans[at][1]
+        return "", at
+
+    def _long_option(self, at: int) -> int:
+        name, equals, value = self.args[at].partition("=")
+        option = self._options.get(name)
+        if option is None or (equals and not option["takes"]):
+            self.refused = self.refused or (
+                f"{self.name} has no option {name}." if option is None else f"{name} takes no value.")
+            return at
+        last = at
+        if option["takes"] and not equals:
+            value, last = self._value_after(at, name)
+        self.given[name if name in option["off"] else option["names"][0]] = value
+        if name == "--apply":
+            self._apply_at.append(self._spans[at][1:])
+        return last
+
+    def _short_options(self, at: int) -> int:
+        letters = self.args[at][1:]
+        for n, letter in enumerate(letters, 1):
+            option = self._options.get("-" + letter)
+            if option is None:
+                self.refused = self.refused or f"{self.name} has no option -{letter}."
+                return at
+            if option["takes"]:
+                value, last = (letters[n:], at) if letters[n:] else self._value_after(at, "-" + letter)
+                self.given[option["names"][0]] = value
+                return last
+            self.given[option["names"][0]] = ""
+        return at
+
+    # -- what it is about --------------------------------------------------
+    def has(self, option: str) -> bool:
+        """Whether the command has *option*, given or not."""
+        return self.info is not None and option in self._options
+
+    def group(self) -> str:
+        """The group the line names and nothing else, such as "fav", which shows its commands."""
+        words = self.args[:-1] if self.args[-1:] == ["--help"] else self.args
+        name = " ".join(words)
+        return name if words and any(known.startswith(name + " ") for known in self.commands) else ""
+
+    def with_apply(self, on: bool) -> str:
+        """The line with --apply put in or taken out, if the command has it."""
+        raw = self.raw
+        if not on:
+            for start, end in reversed(self._apply_at):
+                raw = f"{raw[:start].rstrip()} {raw[end:].lstrip()}".strip()
+            return raw
+        needs = _APPLY_GOES_WITH.get(self.name)
+        if (not self.has("--apply") or self._apply_at or {"--help", "--list-manifests"} & set(self.given)
+                or (needs and needs not in self.given) or (self.name == "mainmenu show" and not self.others)):
+            return raw
+        before, after = raw[:self._room_at].rstrip(), raw[self._room_at:].strip()
+        return f"{before} --apply {after}".rstrip()
+
+
+def _stops_at_a_question(line: _ConsoleLine) -> bool:
+    """Whether the command waits for an answer, which a run from the GUI can't give."""
+    if line.name in ("config init", "mainmenu edit"):
+        return True
+    if "--yes" in line.given or (line.has("--apply") and "--apply" not in line.given):
+        return False
+    if line.name == "curate":
+        return line.given.get("--action") == "delete"
+    return line.name in _ASKS_WITHOUT_YES or line.name == "find-orphan-media"
+
+
+def _what_happens(line: _ConsoleLine) -> tuple[str, str]:
+    """What Run does with the line in Console: the label style, and the sentence.
+
+    Only ``Ok.TLabel`` calls it harmless, and only for what is known to be: a
+    command that no list here knows "may change files".
+    """
+    args, given = line.args, line.given
+    if line.error:
+        return "Warn.TLabel", f"{line.error}."
+    if not args:
+        return "Dim.TLabel", "Pick a command above, or type one."
+    if args[0] in ("--help", "--version") or "--help" in given or line.group():
+        return "Ok.TLabel", "This only shows something. Your files stay as they are."
+    if line.commands and line.info is None:
+        return "Warn.TLabel", f"{args[0]} isn't a command in the list above. Check how it is spelled."
+    if line.refused:
+        return "Warn.TLabel", f"{line.refused} Show options lists what it takes."
+    deletes = _deletes_for_good(args)
+    if deletes:
+        return "Bad.TLabel", f"This deletes {deletes}. It can't be undone. Run asks first."
+    if _stops_at_a_question(line):
+        return "Warn.TLabel", ("This asks a question, which can't be answered here. "
+                               + _instead_of_answering(args, " ".join(["spindoctor", *map(_quoted, args)])))
+    if _launches_games(args):
+        return "Warn.TLabel", "This opens games on this PC."
+    dry_run = _is_dry_run(args)
+    if "--undo" in given or "--revert-system" in given:
+        if dry_run is False:
+            return "Warn.TLabel", "This undoes an earlier run right away. It has no preview."
+    elif dry_run is False and "--apply" in args:
+        return "Warn.TLabel", "This changes files."
+    # It deletes what was downloaded and ends, with or without --apply.
+    elif line.name == "fetch-meta" and "--clear-cache" in given:
+        return "Warn.TLabel", "This deletes saved downloads right away. It has no preview."
+    report = (line.name in _REPORT_COMMANDS or line.name == "ledblinky admin-leds"
+              or (line.name == "toolkit idle-tour-settings" and not set(given) - {"--settings"}))
+    words = line.name.split()
+    at_once = any(" ".join(words[:n]) in _AT_ONCE_COMMANDS for n in range(1, len(words) + 1))
+    if dry_run is False or (at_once and not report and not line.has("--apply")):
+        return "Warn.TLabel", "This takes effect right away. It has no preview."
+    if not report and (not line.has("--apply") or "--apply" in given):
+        return "Warn.TLabel", "This may change files."
+    files = _REPORT_FILE_OPTIONS + (("--output", "--output-dir") if report else ())
+    if any(given.get(name) for name in files):
+        return "Ok.TLabel", (("Only a report." if report else "Preview only.")
+                             + " It saves a file where the line says, and replaces one with that name.")
+    return "Ok.TLabel", ("Only a report. Your files stay as they are." if report
+                         else "Preview only. Nothing will change.")
+
+
+# The ready-made lines of the commands in Console: each is what the user would
+# type after `spindoctor`, in canonical form, with placeholders (<SYSTEM>,
+# <PATH>, ...) for what only the user knows. "─── Name ───" strings separate
+# the sections, for readers of this list. Within each section the entries are
+# sorted alphabetically by full command text.
 # The GUI can't answer a question, so a command that asks one needs its
 # --yes / --no-interactive here, or no entry at all (config init, mainmenu edit).
 _PRESET_SECTION_HEADER_PREFIX = "───"
@@ -1492,6 +1742,72 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "config system set <SYSTEM> --layout flat",
     "config verify-credentials",
 )
+
+
+# What the lines above that belong to no command do.
+_LINES_WITHOUT_COMMAND = (
+    ("--help", "Show the commands and what they do."),
+    ("--version", "Show which version of SpinDoctor this is."),
+)
+# Commands that make a new system: the sidebar's has its name already.
+_NEW_SYSTEM_COMMANDS = ("add-system", "add-pc-system")
+# --system means nothing here without --game.
+_SYSTEM_NEEDS_A_GAME = ("generate-media undo",)
+
+
+def _ready_made_lines(commands: dict) -> dict[str, list[str]]:
+    """The ready-made lines of each command in *commands*, without --apply, which Apply changes puts in."""
+    found: dict[str, list[str]] = {}
+    for preset in _CUSTOM_COMMAND_PRESETS:
+        line = _ConsoleLine(preset, commands)
+        if line.name:
+            lines = found.setdefault(line.name, [])
+            if line.with_apply(False) not in lines:
+                lines.append(line.with_apply(False))
+    return found
+
+
+def _first_line(name: str, commands: dict, ready: Sequence[str]) -> str:
+    """The line a picked command starts with: one system where it takes one, and a
+    placeholder for everything else it needs."""
+    info = commands.get(name)
+    if info is None:
+        return name
+    usual = [line for line in ready if not {"--list-manifests", "--undo"} & set(_ConsoleLine(line, commands).given)]
+    one_system = [line for line in usual if line.startswith(f"{name} <SYSTEM>") or "--system <SYSTEM>" in line]
+    if usual:
+        text = (one_system or usual)[0]
+    else:
+        needed = [option for option in info["options"] if option["required"]]
+        needed.sort(key=lambda option: "--system" not in option["names"])
+        words = [name]
+        for option in needed:
+            words += [option["names"][0], "<" + option["names"][0].strip("-").replace("-", "_").upper() + ">"]
+        for argument in info["arguments"]:
+            if argument["required"]:
+                words.append("<SYSTEM>" if argument["name"] == "SYSTEM_NAME" else f"<{argument['name']}>")
+        text = " ".join(words)
+    line = _ConsoleLine(text, commands)
+    if line.has("--system") and not {"--system", "--all"} & set(line.given) and name not in _SYSTEM_NEEDS_A_GAME:
+        text += " --system <SYSTEM>"
+    return text
+
+
+def _find_commands(commands: Iterable[dict], typed: str) -> list[dict]:
+    """The commands that have every word of *typed* in their name, in what they
+    do, or in what their group is for; the best matches first."""
+    words = typed.lower().split()
+
+    def rank(entry: dict) -> Optional[int]:
+        text = ""
+        for n, part in enumerate((entry["command"], entry["does"], entry["about"])):
+            text += " " + part.lower()
+            if all(word in text for word in words):
+                return n
+        return None
+
+    ranked = [(rank(entry), entry) for entry in commands]
+    return [entry for _n, entry in sorted((pair for pair in ranked if pair[0] is not None), key=lambda pair: pair[0])]
 
 
 _HELP_TEXT = (
@@ -3388,7 +3704,7 @@ class _SpinDoctorGUI:
             self._apply_toggle_btn,
             "Controls actions that support preview / --apply. "
             "Configuration, lists and helper files can save in either mode. "
-            "Console commands use their own flags.",
+            "In Console it puts --apply in the line, or takes it out, where you can see it.",
             self.tk,
         )
         # Everything below the Apply button scrolls as one: packed beside it,
@@ -3538,7 +3854,7 @@ class _SpinDoctorGUI:
                 text="Apply changes: ON", style="ApplyOn.TButton",
             )
             self._apply_hint.configure(
-                text="Supported actions write changes.\nConsole uses its own flags.",
+                text="Supported actions write changes.\nConsole runs the line as you see it.",
                 style="SidebarHintOn.TLabel",
             )
         else:
@@ -3546,7 +3862,7 @@ class _SpinDoctorGUI:
                 text="Apply changes: OFF", style="ApplyOff.TButton",
             )
             self._apply_hint.configure(
-                text="Supported actions preview.\nSettings and lists can still save.\nConsole uses its own flags.",
+                text="Supported actions preview.\nSettings and lists can still save.\nConsole runs the line as you see it.",
                 style="SidebarHint.TLabel",
             )
 
@@ -18007,65 +18323,293 @@ class _SpinDoctorGUI:
     # ── Custom command tab ────────────────────────────────────────────────────
 
     def _build_custom_tab(self, parent):
+        from .gui_parts import Table, menu_button
+
         frame = self.ttk.Frame(parent, padding=12)
         self._help_text(
             frame,
-            text="Choose a preset or type command arguments. Replace <SYSTEM>, <PATH> and other placeholders before running. Append --help to see options in Output.",
+            text="Say what you want to do under Find, and pick a command. Put a real value in place of each name "
+                 "between < and >, such as <ROM>: Enter goes to the next one, and runs the line when none is left. "
+                 "Put quotes around a value with spaces.",
         ).pack(fill="x", pady=(0, 8))
 
-        row = self.ttk.Frame(frame)
-        row.pack(fill="x", pady=4)
-        self.ttk.Label(row, text="spindoctor").pack(side="left")
-        self._custom_var = self.tk.StringVar(value=_CUSTOM_COMMAND_PRESETS[0])
-        # Editable Combobox = "dropdown of presets + free-text entry" in
-        # one widget, which is what cabinet owners actually want here:
-        # they don't know the full command surface yet, but once they
-        # pick a preset they may need to tweak <SYSTEM> or <PATH>.
-        self._custom_combo = self.ttk.Combobox(
-            row,
-            textvariable=self._custom_var,
-            values=list(_CUSTOM_COMMAND_PRESETS),
-            state="normal",
-        )
-        self._custom_combo.pack(side="left", fill="x", expand=True, padx=6)
-        self._custom_combo.bind("<Return>", lambda _e: self._run_custom())
-        self._custom_combo.bind(
-            "<<ComboboxSelected>>", self._on_custom_preset_selected
-        )
-        self.ttk.Button(row, text="Run", command=self._run_custom).pack(side="left")
+        self._custom_commands: dict = {}        # each command's entry by name, once they are read
+        self._custom_ready: dict = {}
+        self._custom_reading = False
+        self._custom_picked = ""                # the row that filled the line
+        self._custom_template = ""              # what it filled the line with, before the system went in
+        self._custom_filled = ""                # the line as this page wrote it
+        self._custom_kept = ""                  # a line you typed that a pick replaced
+        self._custom_system_var = self.tk.StringVar(master=self.root)
 
+        row = self.ttk.Frame(frame)
+        row.pack(fill="x", pady=(0, 6))
+        self.ttk.Label(row, text="Find").pack(side="left")
+        self._custom_find_var = self.tk.StringVar(master=self.root)
+        find = self.ttk.Entry(row, textvariable=self._custom_find_var)
+        find.pack(side="left", fill="x", expand=True, padx=(6, 0))
+        self._custom_find_var.trace_add("write", lambda *_a: self._custom_fill_table())
+
+        self._custom_table = Table(
+            self, frame, [("command", "Command", 205), ("does", "What it does", 245, True)],
+            height=10, empty="Reading the commands…",
+        )
+        self._custom_table.frame.pack(fill="x")
+        tree = self._custom_table.tree
+        tree.bind("<<TreeviewSelect>>", lambda _e: self._custom_pick_row())
+        tree.bind("<ButtonRelease-1>", self._custom_row_clicked)
+        tree.bind("<Return>", lambda _e: self._custom_take_row())
+        find.bind("<Return>", lambda _e: self._custom_take_row())
+        find.bind("<Down>", lambda _e: self._custom_to_table())
+
+        row = self.ttk.Frame(frame)
+        row.pack(fill="x", pady=(10, 4))
+        self.ttk.Label(row, text="spindoctor").pack(side="left")
+        self._custom_var = self.tk.StringVar(master=self.root)
+        self._custom_entry = self.ttk.Entry(row, textvariable=self._custom_var)
+        self._custom_entry.pack(side="left", fill="x", expand=True, padx=(6, 0))
+        self._custom_entry.bind("<Return>", lambda _e: self._custom_enter())
+
+        row = self.ttk.Frame(frame)
+        row.pack(fill="x", pady=(0, 6))
+        self._custom_effect = self._responsive_label(row, text="")
+        self._custom_effect.pack(side="left", fill="x", expand=True)
+        # Packed only while there is a typed line to put back.
+        self._custom_back_btn = self.ttk.Button(row, text="Put my line back", command=self._custom_put_back)
+
+        row = self.ttk.Frame(frame)
+        row.pack(fill="x")
+        self.ttk.Button(row, text="Run", style="Main.TButton", command=self._run_custom).pack(side="left")
+        self._custom_options_btn = self.ttk.Button(row, text="Show options", command=self._custom_toggle_options)
+        self._custom_options_btn.pack(side="left", padx=(6, 0))
+        self._custom_ready_btn = menu_button(self, row, "Ready-made lines", self._custom_ready_items)
+        self._custom_ready_btn.pack(side="left", padx=(6, 0))
+
+        self._custom_options = self._make_scrolled_text(
+            frame, width=20, height=14, wrap="word", font="TkDefaultFont")
+        self._custom_options.tag_configure("name", font="TkFixedFont", spacing1=self._px(6))
+        for tag in ("about", "text"):
+            indent = self._px(18) if tag == "about" else 0
+            self._custom_options.tag_configure(tag, lmargin1=indent, lmargin2=indent)
+        self._custom_options.tag_configure("as_written", font="TkFixedFont", wrap="none")
+        self._custom_options.configure(state="disabled")
+        # Tk would put a tab in the text, and the keyboard couldn't get out again.
+        for key, step in (("<Tab>", "tk_focusNext"), ("<Shift-Tab>", "tk_focusPrev")):
+            self._custom_options.bind(
+                key, lambda event, step=step: (getattr(event.widget, step)().focus_set(), "break")[1])
+        self._custom_options_open = False
+        self._custom_options_for = None
+
+        self._custom_var.trace_add("write", lambda *_a: self._custom_line_changed())
+        self._global_apply_var.trace_add("write", lambda *_a: self._custom_apply_changed())
+        self._custom_line_changed()
+        self._when_shown("Console", self._custom_read_commands)
         return frame
 
-    def _on_custom_preset_selected(self, _event=None) -> None:
-        """Auto-advance past section-header entries in the preset dropdown.
+    # -- the list of commands ------------------------------------------------
+    def _custom_read_commands(self) -> None:
+        """Read the list once. It comes from the CLI, in a process of its own: loading
+        the CLI here would hold up the window."""
+        if self._custom_commands or self._custom_reading:
+            return
+        self._custom_reading = True
+        self._custom_table.set_empty("Reading the commands…")
 
-        Header strings start with ``_PRESET_SECTION_HEADER_PREFIX`` (``───``).
-        They're purely visual dividers; selecting one moves the Combobox value
-        forward to the first real command that follows.
-        """
-        val = self._custom_var.get()
-        if not val.startswith(_PRESET_SECTION_HEADER_PREFIX):
+        def done(entries):
+            self._custom_reading = False
+            self._custom_commands = {entry["command"]: entry for entry in entries}
+            self._custom_ready = _ready_made_lines(self._custom_commands)
+            self._custom_fill_table()
+            self._custom_line_changed()
+
+        def failed(_exc):
+            self._custom_reading = False
+            self._custom_table.set_empty(
+                "The commands couldn't be read. Open this page again to try once more. You can still type one below.")
+
+        self._run_background(lambda: self._cli_json(["commands", "--json"], timeout=120), done, failed)
+
+    def _custom_fill_table(self) -> None:
+        if not self._custom_commands:
             return
-        values: list[str] = list(self._custom_combo["values"])
-        try:
-            idx = values.index(val)
-        except ValueError:
+        others = [{"command": name, "does": does, "about": ""} for name, does in _LINES_WITHOUT_COMMAND]
+        found = _find_commands([*self._custom_commands.values(), *others], self._custom_find_var.get())
+        self._custom_table.set_empty("No command has all of these words. Try fewer, or another one.")
+        self._custom_table.fill((entry["command"], [entry["command"], entry["does"]]) for entry in found)
+        if not self._custom_table.tree.selection():
+            self._custom_table.tree.yview_moveto(0)
+
+    def _custom_to_table(self) -> str:
+        """From Find down to the rows, as in a dropdown."""
+        tree = self._custom_table.tree
+        rows = tree.get_children()
+        if rows:
+            tree.focus_set()
+            if not tree.selection():
+                tree.focus(rows[0])
+                tree.selection_set(rows[0])
+        return "break"
+
+    def _custom_pick_row(self) -> None:
+        """Fill the line for the row that was picked. Filling the table again keeps
+        its row picked, which is no new pick."""
+        row = "".join(self._custom_table.tree.selection()[:1])
+        if row and row != self._custom_picked:
+            self._custom_picked = row
+            self._custom_put_in(_first_line(row, self._custom_commands, self._custom_ready.get(row, ())))
+
+    def _custom_row_clicked(self, event) -> None:
+        if self._custom_table.tree.identify_row(event.y):
+            self._custom_take_row()
+
+    def _custom_take_row(self) -> str:
+        """Go on to the line, with the picked row's command in it: the first row when none is picked."""
+        tree = self._custom_table.tree
+        rows = tree.get_children()
+        row = "".join(tree.selection()[:1]) or (rows[0] if rows else "")
+        if row:
+            tree.focus(row)
+            tree.selection_set(row)
+            self._custom_picked = row
+            self._custom_put_in(_first_line(row, self._custom_commands, self._custom_ready.get(row, ())))
+            self._custom_entry.focus_set()
+        return "break"
+
+    # -- the line ------------------------------------------------------------
+    def _custom_line(self, text: Optional[str] = None) -> _ConsoleLine:
+        return _ConsoleLine(self._custom_var.get() if text is None else text, self._custom_commands)
+
+    def _custom_put_in(self, template: str) -> None:
+        """Fill the line from *template*, with the sidebar's system and Apply changes in
+        it, and select what is left to fill in. A line you typed can be put back."""
+        text, system = template, self._custom_system_var.get().strip()
+        if system and self._custom_line(template).name not in _NEW_SYSTEM_COMMANDS:
+            text = text.replace("<SYSTEM>", _quoted(system))
+        if self._global_apply_var.get():
+            text = self._custom_line(text).with_apply(True)
+        before = self._custom_var.get()
+        if before.strip() and before not in (self._custom_filled, text):
+            self._custom_kept = before
+            self._custom_back_btn.pack(side="right", padx=(6, 0), before=self._custom_effect)
+        self._custom_template = template
+        self._custom_write(text)
+
+    def _custom_write(self, text: str) -> None:
+        self._custom_filled = text
+        self._custom_var.set(text)
+        self._custom_select_blank()
+
+    def _custom_select_blank(self) -> None:
+        """Select the first placeholder, to type over it; without one, go to the end."""
+        entry = getattr(self, "_custom_entry", None)
+        if entry is None:
             return
-        for candidate in values[idx + 1:]:
-            if not candidate.startswith(_PRESET_SECTION_HEADER_PREFIX):
-                self._custom_var.set(candidate)
-                return
+        blank = _BLANK.search(self._custom_var.get())
+        entry.selection_clear()
+        entry.icursor(blank.end() if blank else "end")
+        if blank:
+            entry.selection_range(blank.start(), blank.end())
+        entry.xview(max(0, blank.start() - 30) if blank else "end")
+
+    def _custom_enter(self) -> str:
+        """Enter in the line: on to the next placeholder, and run it once none is left."""
+        entry = self._custom_entry
+        blank = _BLANK.search(self._custom_var.get())
+        if blank and not (entry.selection_present() and entry.index("sel.first") == blank.start()):
+            self._custom_select_blank()
+        else:
+            self._run_custom()
+        return "break"
+
+    def _custom_put_back(self) -> None:
+        """Swap the line with the one you typed before; a second press swaps back
+        what you changed in the meantime."""
+        line, now = self._custom_kept, self._custom_var.get()
+        self._custom_kept = "" if now == self._custom_filled else now
+        if not self._custom_kept:
+            self._custom_back_btn.pack_forget()
+        self._custom_var.set(line)
+        self._custom_entry.focus_set()
+        self._custom_entry.icursor("end")
+
+    def _custom_system_changed(self) -> None:
+        """Another system in the sidebar: a line that is still as it was filled follows it."""
+        if self._custom_template and self._custom_var.get() == self._custom_filled:
+            self._custom_put_in(self._custom_template)
+
+    def _custom_apply_changed(self) -> None:
+        """Apply changes was switched: put --apply in the line, or take it out. What you
+        type yourself stays until the next switch."""
+        before = self._custom_var.get()
+        after = self._custom_line().with_apply(bool(self._global_apply_var.get()))
+        if before == self._custom_filled:
+            self._custom_filled = after
+        if after != before:
+            self._custom_var.set(after)
+        else:
+            self._custom_line_changed()
+
+    def _custom_line_changed(self) -> None:
+        """Say what Run does with the line as it is now."""
+        line = self._custom_line()
+        style, text = _what_happens(line)
+        if (style == "Ok.TLabel" and self._global_apply_var.get() and "--apply" not in line.given
+                and line.with_apply(True) != line.raw):
+            text += " To make the changes, add --apply."
+        self._custom_effect.configure(style=style, text=text)
+        ready = self._custom_ready.get(line.name, [])
+        more = ready and ready != [_first_line(line.name, self._custom_commands, ready)]
+        self._custom_ready_btn.state(["!disabled" if more else "disabled"])
+        if self._custom_options_open:
+            self._custom_show_options(line)
+
+    def _custom_ready_items(self) -> list:
+        return [(text, lambda text=text: self._custom_take_line(text))
+                for text in self._custom_ready.get(self._custom_line().name, ())]
+
+    def _custom_take_line(self, text: str) -> None:
+        self._custom_put_in(text)
+        self._custom_entry.focus_set()
+
+    # -- what a command takes ------------------------------------------------
+    def _custom_toggle_options(self) -> None:
+        self._custom_options_open = not self._custom_options_open
+        self._custom_options_btn.configure(text="Hide options" if self._custom_options_open else "Show options")
+        if self._custom_options_open:
+            self._custom_options.pack(fill="both", expand=True, pady=(8, 0))
+            self._custom_show_options(self._custom_line())
+        else:
+            self._custom_options.pack_forget()
+
+    def _custom_show_options(self, line: _ConsoleLine) -> None:
+        """The help of the command in the line: what it does, and each thing it takes."""
+        if self._custom_options_for == (line.name, bool(self._custom_commands)):
+            return
+        self._custom_options_for = (line.name, bool(self._custom_commands))
+        box = self._custom_options
+        box.configure(state="normal")
+        box.delete("1.0", "end")
+        if line.info is None:
+            box.insert("end", "Pick a command above, or type one, to see what it takes." if self._custom_commands
+                       else "The commands aren't read yet.", "text")
+        else:
+            for paragraph in line.info["help"]:
+                box.insert("end", paragraph + "\n\n", "as_written" if "\n" in paragraph else "text")
+            for argument in line.info["arguments"]:
+                box.insert("end", argument["name"] + "\n", "name")
+                box.insert("end", ("Needed." if argument["required"] else "Can be left out.") + "\n", "about")
+            for option in line.info["options"]:
+                names = ", ".join(option["names"] + option["off"]) + (f" {option['takes']}" if option["takes"] else "")
+                box.insert("end", names + "\n", "name")
+                about = " ".join(filter(None, ["Needed." if option["required"] else "", option["help"]]))
+                box.insert("end", (about or "No description.") + "\n", "about")
+        box.configure(state="disabled")
+        box.yview_moveto(0)
 
     def _run_custom(self) -> None:
         raw = self._custom_var.get().strip()
         if not raw:
-            self._flash_validation("Type some arguments first.")
-            return
-        # Section-header entries (e.g. "─── LEDBlinky ───") are visual
-        # dividers, not commands. Guard against accidentally clicking Run
-        # after the Combobox auto-advance didn't fire for some reason.
-        if raw.startswith(_PRESET_SECTION_HEADER_PREFIX):
-            self._flash_validation("That's a section header — pick a command below it.")
+            self._flash_validation("Pick a command first, or type one.")
             return
         lines = [line for line in raw.splitlines() if line.strip()]
         if len(lines) > 1:
@@ -18083,11 +18627,10 @@ class _SpinDoctorGUI:
                 '"" or \'\' you opened is closed.',
             )
             return
-        # Catch `<PLACEHOLDER>`s, whole or half removed, before we shell out:
-        # some commands take the name as it is ("mainmenu add MAME>").  They
-        # are all in capitals; "I <3 Cats" and "A <b>" are real values.
-        unfilled = [a for a in args if re.search(r"<[A-Z][A-Z0-9_]*>|<[A-Z][A-Z0-9_]+\b|\b[A-Z][A-Z0-9_]+>", a)]
+        # Before we shell out: some commands take the name as it is ("mainmenu add MAME>").
+        unfilled = [a for a in args if _BLANK.search(a)]
         if unfilled:
+            self._custom_select_blank()
             self._flash_validation(
                 " and ".join(f'"{a}"' for a in unfilled)
                 + (" still has" if len(unfilled) == 1 else " still have")
@@ -18167,36 +18710,10 @@ class _SpinDoctorGUI:
             self._chain_end()
             return False
 
-        # Heuristic: anything without `--apply` is a dry-run for our
-        # apply-mode commands. Tag the run so the Logs tab can label
-        # it, and prepend a banner to the streaming output so the
-        # user can't miss "this was a preview, not a real change".
-        # Read-only verbs (doctor, audit, find-dupes, etc.) never
-        # accept --apply, so suppress the banner for them — otherwise
-        # `spindoctor doctor` shows "DRY RUN COMPLETE — re-run with
-        # --apply to commit", which is nonsense for a read-only check.
-        # None  = N/A (read-only command — dry-run concept doesn't apply)
-        # True  = dry-run preview (has --apply concept, flag not passed)
-        # False = actual write (--apply was passed)
-        # The --apply check runs first so commands that are read-only
-        # *without* the flag but write *with* it (doctor --apply,
-        # lightgun detect --apply) are still recorded as actual writes.
-        # --undo (and theme-apply's --revert-system) restores files
-        # immediately in every CLI command that has it, except check-videos;
-        # the others don't wait for --apply.
-        # `test --recover` puts a stopped test run's files back right away too.
-        if not _only_shows(args) and (
-            "--apply" in args
-            or (args and args[0] != "check-videos"
-                and any(a.partition("=")[0] in ("--undo", "--revert-system") for a in args))
-            or (args and args[0] == "self-doctor" and "--fix" in args)
-            or (args and args[0] == "test" and "--recover" in args)
-        ):
-            is_dry_run: Optional[bool] = False
-        elif _is_read_only_invocation(tuple(args)):
-            is_dry_run = None
-        else:
-            is_dry_run = True
+        # Tag the run so the Logs tab can label it, and prepend a banner to the
+        # streaming output so the user can't miss "this was a preview, not a
+        # real change".
+        is_dry_run = _is_dry_run(args)
         shown_args, hidden = _hide_secrets(args)
         argv_str = _format_argv(argv[:len(argv) - len(shown_args)] + shown_args)
         record = _RunRecord(
@@ -18648,7 +19165,7 @@ class _SpinDoctorGUI:
                     footer = _SCAN_ONLY_FOOTERS.get(getattr(self, "_run_label", ""), (
                         "\n=== DRY RUN COMPLETE ===\n"
                         "This was a preview. To make the changes, turn on Apply changes and "
-                        "run it again. In Console, add --apply to the command.\n"
+                        "run it again.\n"
                     ))
                     self._tell(footer)
                 elif not stopped and self._current_run.why_nothing_ran():
@@ -19407,15 +19924,7 @@ class _RunRecord:
                     "needs quotes around it. --help lists the commands, and --help after one shows what it takes.")
         if not self.joined_output().rstrip().endswith(("Aborted!", "Aborted.")):
             return ""
-        command = " ".join(self.args[:2])
-        if command == "config init":
-            instead = "Fill in the Setup page instead."
-        elif command == "mainmenu edit":
-            instead = "Use the Systems page instead."
-        elif _ASKS_WITHOUT_YES.intersection((command, *self.args[:1])):
-            instead = "If you are sure, add --yes to the command and run it again."
-        else:
-            instead = f"Run it in a terminal instead: {self.title}"
+        instead = _instead_of_answering(self.args, self.title)
         return f"This command asks a question, which can't be answered here. {instead}"
 
     def append(self, text: str) -> None:

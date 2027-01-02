@@ -132,6 +132,13 @@ Duplicate a game (ROM, DB entry, all media) under a new name.
 Options: `--system/-s`, `--game`, `--to`, `--display-name`, `--apply`, `--undo`, `--list-manifests`, `--output-dir`, `--verbose`, `--help`.
 
 
+## `commands`
+
+List every command and what it does.
+
+Options: `--json`, `--help`.
+
+
 ## `config`
 
 Show or update SpinDoctor configuration.
