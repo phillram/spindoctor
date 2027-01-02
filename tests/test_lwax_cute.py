@@ -300,6 +300,8 @@ def test_cli_making_an_animation_again_keeps_the_signed_one(cli_config):
         for more in ([], ["--apply"]):
             output = again(*more)
             assert "mine.lwax was signed or changed" in output and "mine_2.lwax" in output
+            # LEDBlinky plays it unsigned, so signing is never a step to take.
+            assert ("Signing it is optional" in output) is bool(more) and "not signed" not in output
         assert (folder / "mine.lwax").read_bytes() == b"signed"
     assert sorted(f.name for f in folder.glob("*.lwax")) == ["mine.lwax", "mine_2.lwax"]
 

@@ -424,7 +424,7 @@ def test_admin_set_one_game(config, cab):
 
 
 def test_admin_set_games_needs_emulator(config):
-    with pytest.raises(ValueError, match="requires --emulator"):
+    with pytest.raises(ValueError, match="requires --system or --emulator"):
         lb.set_admin_led_controls(config, {"exit": "off"}, games=["x"])
 
 
@@ -519,6 +519,18 @@ def test_cli_admin_set_games_and_no_port(monkeypatch, config, cab):
     assert res.exit_code == 0, res.output
     assert "Can't light lmouse" in res.flat
     assert "MOUSECODE_1_BUTTON1" in res.flat
+
+
+def test_cli_admin_set_takes_the_wheels_own_name(monkeypatch, config, cab):
+    """The command wanted the name in LEDBlinkyControls.xml, which only that file shows."""
+    command = ["ledblinky", "admin-leds", "set", "--exit", "off"]
+    for args, said in [(["--system", "Atari 2600"], "has no lights for Atari 2600 yet"),
+                       (["--system", SNES, "--emulator", "MAME"], "give one of them")]:
+        res = _cli(monkeypatch, config, [*command, *args, "--apply"])
+        assert res.exit_code == 1 and said in res.flat and _xml(cab) == CONTROLS_XML
+    by_emulator = _cli(monkeypatch, config, [*command, "--emulator", "Super_Nintendo_Entertainment_System"])
+    by_system = _cli(monkeypatch, config, [*command, "--system", SNES])
+    assert by_system.exit_code == 0 and by_system.flat == by_emulator.flat
 
 
 def test_cli_unify_preview_counts_the_games_with_their_own_colors(monkeypatch, config):
@@ -666,7 +678,7 @@ def test_cli_fill_override_says_which_colors_it_replaces(monkeypatch, config, ca
 @pytest.mark.parametrize("override, asks", [(True, True), (False, False)])
 def test_gui_fill_override_asks_before_it_replaces_a_color(monkeypatch, config, cab, override, asks):
     (cab / "LEDBlinky" / "Colors.ini").write_text(ONE_COLOR_GAMES, encoding="utf-8")
-    app = _fill_app(monkeypatch, _fd_system_var="MAME", _fd_override_uniform_var=override)
+    app = _fill_app(monkeypatch, _fd_every_var=False, _uc_system_var="MAME", _fd_override_uniform_var=override)
     asked = _ask_with(monkeypatch, app, config, False)
     app._global_apply_var.set(True)
     app._run_fill_defaults()
@@ -709,6 +721,112 @@ def test_cli_admin_leds_take_any_game_without_the_wheels_database(monkeypatch, c
     assert 'groupName="New_Game_(USA)"' in _xml(cab)
 
 
+# ── random colors for one wheel or game ───────────────────────────────────────
+
+def test_randomize_one_wheel_changes_only_its_lit_buttons(config, cab):
+    before = _xml(cab)
+    result = lb.randomize_entry_colors(config, system=SNES, seed=3, dry_run=False, backup=False)
+    after = _xml(cab)
+    section = "Super_Nintendo_Entertainment_System"
+    old, new = (_colors(_group(text, section, "DEFAULT")) for text in (before, after))
+    lit = {"P1_BUTTON1", "P1_BUTTON2", "P1_BUTTON9"}
+    assert len({new[name] for name in lit}) == 3            # three colors stay three colors
+    assert {name for name in old if old[name] != new[name]} <= lit
+    assert result.kept_dark == 2 and _lit_state(before) == _lit_state(after)
+    assert (result.wheels_changed, result.games_changed) == (1, 3)
+    for other in ("Tiger_Game", "MAME"):
+        assert _group(after, other, "DEFAULT") == _group(before, other, "DEFAULT")
+    assert _ini(cab) == COLORS_INI
+
+
+@pytest.mark.parametrize("game, group", [("Other Game (USA)", "Other_Game_(USA)"), ("Some Game (USA)", "Some_Game_(USA)")])
+def test_randomize_one_game_leaves_its_wheel_alone(config, cab, game, group):
+    before = _xml(cab)
+    lb.randomize_entry_colors(config, system=SNES, games=[game], seed=3, dry_run=False, backup=False)
+    after = _xml(cab)
+    section = "Super_Nintendo_Entertainment_System"
+    default = _group(before, section, "DEFAULT")
+    assert _group(after, section, "DEFAULT") == default
+    was = _colors(_group(before, section, group) or default)
+    now = _colors(_group(after, section, group))
+    assert now.keys() == was.keys() and now != was and now["UI_CANCEL"] == "Plum"
+
+
+def test_randomize_one_mame_game_changes_only_its_section(config, cab):
+    """A copy of DEFAULT in the XML would light DEFAULT's buttons in it."""
+    before = _xml(cab)
+    lb.randomize_entry_colors(config, system="MAME", games=["pacman"], seed=3, dry_run=False, backup=False)
+    assert _xml(cab) == before
+    pacman, rest = _ini(cab).split("[galaga]")
+    assert rest == COLORS_INI.split("[galaga]")[1]
+    assert pacman != COLORS_INI.split("[galaga]")[0] and "P1_COIN=Black" in pacman
+
+
+def test_randomize_every_wheel_changes_both_files(config, cab):
+    lb.randomize_entry_colors(config, seed=3, dry_run=False, backup=False)
+    assert _xml(cab) == CONTROLS_XML                        # as before: Colors.ini only
+    result = lb.randomize_entry_colors(config, every_wheel=True, seed=3, dry_run=False, backup=False)
+    assert _colors(_group(_xml(cab), "Tiger_Game", "DEFAULT"))["P1_BUTTON1"] != "Red"
+    assert _ini(cab) != COLORS_INI and result.wheels_changed == 3
+
+
+@pytest.mark.parametrize("options, error", [
+    (["--game", "pacman"], "--game needs --system"),
+    (["--system", SNES, "--game", "pacman"], f"Not on the {SNES} wheel: pacman"),
+])
+def test_cli_randomize_refuses_a_game_it_cant_place(monkeypatch, config, cab, options, error):
+    res = _cli(monkeypatch, config, ["ledblinky", "colors", "randomize", *options, "--apply"])
+    assert res.exit_code == 1 and error in res.flat
+    assert _xml(cab) == CONTROLS_XML and _ini(cab) == COLORS_INI
+
+
+def test_cli_randomize_one_wheel_previews_then_applies(monkeypatch, config, cab):
+    command = ["ledblinky", "colors", "randomize", "--system", SNES]
+    res = _cli(monkeypatch, config, command)
+    assert "Games would update: 3 on 1 wheel(s)" in res.flat and "--apply" in res.flat
+    assert _xml(cab) == CONTROLS_XML
+    assert _cli(monkeypatch, config, [*command, "--apply"]).exit_code == 0 and _xml(cab) != CONTROLS_XML
+
+
+def test_randomize_never_gives_a_button_the_color_it_has(config, cab):
+    """One in so many games came out as it was, which looked like a missed game."""
+    (cab / "LEDBlinky" / "Color-RGB.ini").write_text("[Colors]\nBlack=0,0,0\nRed=48,0,0\nBlue=0,0,48\n", encoding="utf-8")
+    seen = []
+    for _ in range(12):
+        lb.randomize_entry_colors(config, system="Tiger Game.com", dry_run=False, backup=False)
+        seen.append(_colors(_group(_xml(cab), "Tiger_Game", "DEFAULT"))["P1_BUTTON1"])
+    assert seen == ["Blue", "Red"] * 6
+
+
+# ── what the lights are set to now ────────────────────────────────────────────
+
+@pytest.mark.parametrize("system, game, text", [
+    (SNES, "Some Game (USA)", "Red. Exit Plum"),
+    (SNES, "Other Game (USA)", "Green, Blue, and White. Exit Plum, Pause Amber, Select off"),
+    (SNES, None, "Blue, Green, Red, and White. Exit Plum, Pause Amber, Select off"),
+    ("Tiger Game.com", "Lights Out", "Red"),
+    ("MAME", "pacman", "Red, Yellow, and White. Exit Plum"),
+    ("MAME", "oldgame", "Exit Plum"),
+    ("MAME", None, "Cyan, Green, Red, White, and Yellow. Exit Plum"),
+    ("Colecovision", None, ""),
+])
+def test_colors_now(config, system, game, text):
+    assert lb.colors_now(config, system, game).text == text
+
+
+def test_colors_now_says_when_a_game_follows_its_wheel(config, cab):
+    assert lb.colors_now(config, SNES, "Some Game (USA)").own
+    assert not lb.colors_now(config, SNES, "Other Game (USA)").own
+    assert lb.colors_now(config, "MAME", "oldgame").old_format
+    assert lb.colors_now(config, SNES).games_with_own == 1
+    # Other colors in one game: the wheel's most used one, and that it isn't the only one.
+    lb.set_admin_led_controls(config, {"exit": "Red"}, emulator="Super_Nintendo_Entertainment_System",
+                              games=["Some Game (USA)"], dry_run=False, backup=False)
+    lb.set_admin_led_controls(config, {"exit": "Plum"}, emulator="Super_Nintendo_Entertainment_System",
+                              games=["Other Game (USA)"], dry_run=False, backup=False, add_missing=True)
+    assert "Exit mostly Plum" in lb.colors_now(config, SNES).text
+
+
 # ── GUI: the LEDBlinky page's one-color box and admin game field ──────────────
 
 class _Value:
@@ -723,12 +841,17 @@ class _Value:
 
 
 def _gui_app(monkeypatch, **values):
+    """The LEDBlinky page with SNES picked in the sidebar, and every box as it starts."""
     from spindoctor import gui
     app = object.__new__(gui._SpinDoctorGUI)
-    for name, value in values.items():
+    fields = {"_uc_system_var": SNES, "_uc_every_var": False, "_uc_game_var": gui._UC_EVERY_GAME,
+              "_led_color_mode_var": "one", "_uc_color_var": "White", "_uc_keep_admin_var": False,
+              "_rz_seed_var": "", "_led_ingame_add_missing_var": False,
+              "_global_apply_var": False, "_global_verbose_var": False}
+    for name, value in {**fields, **values}.items():
         setattr(app, name, _Value(value))
-    app._global_apply_var = _Value(False)
-    app._global_verbose_var = _Value(False)
+    app._led_ingame_vars = {name: _Value(gui._LED_NO_CHANGE) for name in ("exit", "pause", "select")}
+    app._led_ingame_off_vars = {name: _Value(gui._LED_NO_CHANGE) for name in ("search", "lmouse", "rmouse")}
     app.flashed = []
     app._flash_validation = app.flashed.append
     app.ran = []
@@ -736,54 +859,64 @@ def _gui_app(monkeypatch, **values):
     return app
 
 
-def test_gui_unify_one_game(monkeypatch):
-    app = _gui_app(monkeypatch, _uc_color_var="Blue", _uc_system_var=SNES,
-                   _uc_game_var="Some Game (USA)", _uc_keep_admin_var=True)
-    app._global_apply_var.set(True)
-    app._run_unify_colors()
-    assert app.ran == [["ledblinky", "colors", "unify", "--color", "Blue", "--system", SNES,
-                        "--game", "Some Game (USA)", "--keep-admin", "--apply"]]
+RANDOM = {"_led_color_mode_var": "random"}
 
 
-def test_gui_unify_every_wheel(monkeypatch):
-    from spindoctor import gui
-    app = _gui_app(monkeypatch, _uc_color_var="Red", _uc_system_var=gui._UC_EVERY_WHEEL,
-                   _uc_game_var=gui._UC_EVERY_GAME, _uc_keep_admin_var=False)
-    app._run_unify_colors()
-    assert app.ran == [["ledblinky", "colors", "unify", "--color", "Red"]]
+@pytest.mark.parametrize("values, sent", [
+    ({"_uc_color_var": "Blue", "_uc_keep_admin_var": True},
+     ["unify", "--color", "Blue", "--system", SNES, "--game", "Some Game (USA)", "--keep-admin"]),
+    ({**RANDOM, "_rz_seed_var": " 42 "},
+     ["randomize", "--system", SNES, "--game", "Some Game (USA)", "--seed", "42"]),
+])
+def test_gui_sets_the_colors_of_one_game(monkeypatch, values, sent):
+    """One game is what was asked for, so nothing more is asked."""
+    app = _gui_app(monkeypatch, _uc_game_var="Some Game (USA)", _global_apply_var=True, **values)
+    app._run_led_colors()
+    assert app.ran == [["ledblinky", "colors", *sent, "--apply"]]
 
 
-def test_gui_unify_game_without_wheel_is_refused(monkeypatch):
-    from spindoctor import gui
-    app = _gui_app(monkeypatch, _uc_color_var="Red", _uc_system_var=gui._UC_EVERY_WHEEL,
-                   _uc_game_var="pacman", _uc_keep_admin_var=False)
-    app._run_unify_colors()
-    assert app.ran == [] and app.flashed
+@pytest.mark.parametrize("values, sent", [
+    ({"_uc_color_var": "Red"}, ["unify", "--color", "Red"]), (RANDOM, ["randomize", "--every-wheel"])])
+def test_gui_every_wheel_leaves_out_the_picked_game(monkeypatch, values, sent):
+    app = _gui_app(monkeypatch, _uc_every_var=True, _uc_game_var="Some Game (USA)", **values)
+    app._run_led_colors()
+    assert app.ran == [["ledblinky", "colors", *sent]]
+
+
+@pytest.mark.parametrize("values, action", [
+    ({}, "_run_led_colors"), (RANDOM, "_run_led_colors"), ({}, "_run_admin_leds"),
+    ({"_fd_every_var": False}, "_run_fill_defaults")])
+def test_gui_with_no_system_changes_nothing(monkeypatch, values, action):
+    """No system in the command means every wheel."""
+    app = _fill_app(monkeypatch, _uc_system_var="", **values)
+    app._led_ingame_vars["exit"].set("Off")
+    getattr(app, action)()
+    assert app.ran == [] and "Every wheel" in app.flashed[0]
 
 
 @pytest.mark.parametrize("answer", [True, False])
-@pytest.mark.parametrize("action, games, sent", [
-    ("_run_unify_colors", ["every wheel: 7 games on 3 wheels.", "4 games with"], ["unify", "--color", "White"]),
-    ("_run_randomize_entry_colors", ["3 games in Colors.ini, used by 1 wheel,"], ["randomize"]),
+@pytest.mark.parametrize("values, asks, sent", [
+    ({"_uc_every_var": True}, ["every wheel: 7 games on 3 wheels.", "4 games with"], ["unify", "--color", "White"]),
+    ({}, ["on the Super Nintendo Entertainment System wheel: 3 games."],
+     ["unify", "--color", "White", "--system", SNES]),
+    ({**RANDOM, "_uc_every_var": True}, ["6 games on 3 wheels will get new random colors"],
+     ["randomize", "--every-wheel"]),
+    ({**RANDOM, "_uc_system_var": "MAME"}, ["2 games on the MAME wheel"], ["randomize", "--system", "MAME"]),
 ])
-def test_gui_asks_before_it_recolors_every_game(monkeypatch, config, action, games, sent, answer):
+def test_gui_asks_before_it_recolors_every_game(monkeypatch, config, values, asks, sent, answer):
     """One click recolored every game, hand-made colors and all."""
-    from spindoctor import gui
-    app = _gui_app(monkeypatch, _uc_color_var="White", _uc_system_var=gui._UC_EVERY_WHEEL,
-                   _uc_game_var=gui._UC_EVERY_GAME, _uc_keep_admin_var=False, _rz_seed_var="")
+    app = _gui_app(monkeypatch, _global_apply_var=True, **values)
     asked = _ask_with(monkeypatch, app, config, answer)
-    app._global_apply_var.set(True)
-    getattr(app, action)()
-    assert len(asked) == 1 and all(text in asked[0] for text in games)
+    app._run_led_colors()
+    assert len(asked) == 1 and all(text in asked[0] for text in asks), asked
     assert app.ran == ([["ledblinky", "colors", *sent, "--apply"]] if answer else [])
 
 
 def test_gui_only_previews_when_it_cant_count_the_games(monkeypatch):
-    app = _gui_app(monkeypatch, _rz_seed_var="")
+    app = _gui_app(monkeypatch, _uc_every_var=True, _global_apply_var=True, **RANDOM)
     app._run_background = lambda work, done, failed: failed(OSError("locked"))
-    app._global_apply_var.set(True)
-    app._run_randomize_entry_colors()
-    assert app.ran == [["ledblinky", "colors", "randomize"]]
+    app._run_led_colors()
+    assert app.ran == [["ledblinky", "colors", "randomize", "--every-wheel"]]
 
 
 def _ask_with(monkeypatch, app, config, answer):
@@ -798,25 +931,27 @@ def _ask_with(monkeypatch, app, config, answer):
     return asked
 
 
-def test_gui_admin_buttons_one_game(monkeypatch):
-    app = _gui_app(monkeypatch, _led_ingame_emu_var="Super_Nintendo_Entertainment_System",
-                   _led_ingame_game_var="Some Game (USA)", _led_ingame_add_missing_var=True)
-    app._led_ingame_vars = {"exit": _Value("off (dark)"), "pause": _Value("Red"),
-                            "select": _Value("(leave unchanged)")}
-    app._led_ingame_off_vars = {"lmouse": _Value("on (lit)")}
+def test_gui_sets_the_buttons_of_one_game(monkeypatch):
+    app = _gui_app(monkeypatch, _uc_game_var="Some Game (USA)", _led_ingame_add_missing_var=True,
+                   _global_apply_var=True)
+    app._led_ingame_vars["exit"].set("Off")
+    app._led_ingame_vars["pause"].set("Red")
+    app._led_ingame_off_vars["lmouse"].set("On")
     app._run_admin_leds()
-    assert app.ran == [["ledblinky", "admin-leds", "set", "--exit", "off", "--pause", "Red",
-                        "--lmouse-on", "--emulator", "Super_Nintendo_Entertainment_System",
-                        "--game", "Some Game (USA)", "--add-missing"]]
+    assert app.ran == [["ledblinky", "admin-leds", "set", "--exit", "off", "--pause", "Red", "--lmouse-on",
+                        "--system", SNES, "--game", "Some Game (USA)", "--add-missing", "--apply"]]
 
 
-def test_gui_admin_buttons_game_needs_console(monkeypatch):
-    app = _gui_app(monkeypatch, _led_ingame_emu_var="(all consoles)",
-                   _led_ingame_game_var="Some Game (USA)", _led_ingame_add_missing_var=False)
-    app._led_ingame_vars = {"exit": _Value("off (dark)")}
-    app._led_ingame_off_vars = {}
+@pytest.mark.parametrize("answer", [True, False])
+def test_gui_asks_before_it_sets_the_buttons_of_every_wheel(monkeypatch, config, answer):
+    app = _gui_app(monkeypatch, _uc_every_var=True, _global_apply_var=True)
+    asked = _ask_with(monkeypatch, app, config, answer)
+    app._led_ingame_vars["exit"].set("Off")
+    app._led_ingame_off_vars["lmouse"].set("Off")
     app._run_admin_leds()
-    assert app.ran == [] and app.flashed
+    assert len(asked) == 1 and "Every game on every wheel gets: Exit off, Left mouse off." in asked[0]
+    assert app.ran == ([["ledblinky", "admin-leds", "set", "--exit", "off", "--lmouse-off", "--apply"]]
+                       if answer else [])
 
 
 # A number the form can't use must stop the run: it used to be dropped, and every
@@ -824,25 +959,23 @@ def test_gui_admin_buttons_game_needs_console(monkeypatch):
 
 @pytest.mark.parametrize("seed", ["abc", "1.5", "12 34"])
 def test_gui_randomize_refuses_a_bad_seed(monkeypatch, seed):
-    app = _gui_app(monkeypatch, _rz_seed_var=seed)
-    app._global_apply_var.set(True)
-    app._run_randomize_entry_colors()
+    app = _gui_app(monkeypatch, _rz_seed_var=seed, _global_apply_var=True, **RANDOM)
+    app._run_led_colors()
     assert app.ran == [] and "Seed" in app.flashed[0]
 
 
-@pytest.mark.parametrize("seed, options", [("", []), (" 42 ", ["--seed", "42"]), ("-7", ["--seed", "-7"])])
+@pytest.mark.parametrize("seed, options", [("", []), ("-7", ["--seed", "-7"])])
 def test_gui_randomize_with_a_good_seed(monkeypatch, seed, options):
-    app = _gui_app(monkeypatch, _rz_seed_var=seed)
-    app._run_randomize_entry_colors()
-    assert app.ran == [["ledblinky", "colors", "randomize", *options]] and not app.flashed
+    app = _gui_app(monkeypatch, _rz_seed_var=seed, **RANDOM)
+    app._run_led_colors()
+    assert app.ran == [["ledblinky", "colors", "randomize", "--system", SNES, *options]] and not app.flashed
 
 
 def _fill_app(monkeypatch, **values):
     fields = {"_fd_color_var": "White", "_fd_buttons_var": "6", "_fd_players_var": "1",
-              "_fd_admin_buttons_var": "0", "_fd_admin_color_var": "White", "_fd_system_var": "",
+              "_fd_admin_buttons_var": "0", "_fd_admin_color_var": "White", "_fd_every_var": True,
               "_fd_override_uniform_var": False, "_fd_no_add_keys_var": False}
-    fields.update(values)
-    return _gui_app(monkeypatch, **fields)
+    return _gui_app(monkeypatch, **{**fields, **values})
 
 
 @pytest.mark.parametrize("field, value, label", [
@@ -860,3 +993,17 @@ def test_gui_fill_defaults_with_good_numbers(monkeypatch):
     app = _fill_app(monkeypatch, _fd_buttons_var="8", _fd_players_var="2", _fd_admin_buttons_var="")
     app._run_fill_defaults()
     assert app.ran == [["ledblinky", "fill-defaults", "--buttons", "8", "--players", "2"]] and not app.flashed
+
+
+@pytest.mark.parametrize("system, game, text, attention", [
+    (SNES, "Other Game (USA)", "Now: Green, Blue, and White. Exit Plum, Pause Amber, Select off "
+                               f"(the same as {SNES})", False),
+    (SNES, "", "Now: Blue, Green, Red, and White. Exit Plum, Pause Amber, Select off. 1 game has colors of its own",
+     False),
+    ("MAME", "oldgame", "Now: color codes from an old version, which LEDBlinky can't read. Convert old colors, "
+                        "under Repairs, turns them into names.", True),
+    ("Colecovision", "", "Now: no colors are set for this system yet. Set up lights, below, adds them.", False),
+])
+def test_gui_says_which_colors_are_set_now(config, system, game, text, attention):
+    from spindoctor import gui
+    assert gui._SpinDoctorGUI._read_led_now(config, system, game) == (text, attention)

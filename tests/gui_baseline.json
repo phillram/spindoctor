@@ -1824,49 +1824,33 @@
     "outcome": "ui"
    }
   },
-  "LEDBlinky / Back up and restore LEDBlinky files / Browse": {
+  "LEDBlinky / Animations / Save": {
    "apply": {
-    "outcome": "dialog"
+    "outcome": "validation",
+    "validation": "Nothing to save. Pick another animation first."
    },
    "dry": {
-    "outcome": "dialog"
+    "outcome": "validation",
+    "validation": "Nothing to save. Pick another animation first."
    }
   },
-  "LEDBlinky / Back up and restore LEDBlinky files / Browse #2": {
-   "apply": {
-    "outcome": "dialog"
-   },
-   "dry": {
-    "outcome": "dialog"
-   }
-  },
-  "LEDBlinky / Back up and restore LEDBlinky files / Create backup": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor backup create --target \"<CAB>/Backups\" --include ledblinky --apply"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor backup create --target \"<CAB>/Backups\" --include ledblinky"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "LEDBlinky / Back up and restore LEDBlinky files / Restore backup": {
+  "LEDBlinky / Animations / Save [filled]": {
    "apply": {
     "commands": [
      {
       "exit": 1,
-      "run": "spindoctor backup restore --backup \"<CAB>/Staging\" --include ledblinky --overwrite --apply"
+      "run": "spindoctor ledblinky patch-settings --fe-lwa \"\" --ss-lwa \"\" --game-lwa \"\" --apply"
      }
+    ],
+    "filled": [
+     "In the menus=None",
+     "Screen saver=None",
+     "Unused buttons in a game=None",
+     "Colors 2=Red",
+     "Colors 3=Red",
+     "Seed=3",
+     "File name=<CAB>/Staging",
+     "entry=Orbit Runner (USA)"
     ],
     "outcome": "command"
    },
@@ -1874,13 +1858,60 @@
     "commands": [
      {
       "exit": 1,
-      "run": "spindoctor backup restore --backup \"<CAB>/Staging\" --include ledblinky --overwrite"
+      "run": "spindoctor ledblinky patch-settings --fe-lwa \"\" --ss-lwa \"\" --game-lwa \"\""
      }
+    ],
+    "filled": [
+     "In the menus=None",
+     "Screen saver=None",
+     "Unused buttons in a game=None",
+     "Colors 2=Red",
+     "Colors 3=Red",
+     "Seed=3",
+     "File name=<CAB>/Staging",
+     "entry=Orbit Runner (USA)",
+     "entry=Orbit Runner (USA)"
     ],
     "outcome": "command"
    }
   },
-  "LEDBlinky / Brightness / Scale brightness": {
+  "LEDBlinky / Color names and brightness / Add as a new color": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "LEDBlinky / Color names and brightness / Change the picked color": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Click a color row in the list, then edit its name or value."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Click a color row in the list, then edit its name or value."
+   }
+  },
+  "LEDBlinky / Color names and brightness / Change the picked color [filled]": {
+   "apply": {
+    "filled": [
+     "Name=Orbit Runner (USA)",
+     "New color (#RRGGBB)=Red"
+    ],
+    "outcome": "validation",
+    "validation": "Click a color row in the list, then edit its name or value."
+   },
+   "dry": {
+    "filled": [
+     "Name=Orbit Runner (USA)",
+     "New color (#RRGGBB)=Red"
+    ],
+    "outcome": "validation",
+    "validation": "Click a color row in the list, then edit its name or value."
+   }
+  },
+  "LEDBlinky / Color names and brightness / Set brightness": {
    "apply": {
     "commands": [
      {
@@ -1900,71 +1931,73 @@
     "outcome": "command"
    }
   },
-  "LEDBlinky / Color definitions (Color-RGB.ini) / Add new color": {
+  "LEDBlinky / Colors / Set colors": {
    "apply": {
-    "outcome": "dialog"
-   },
-   "dry": {
-    "outcome": "dialog"
-   }
-  },
-  "LEDBlinky / Color definitions (Color-RGB.ini) / Refresh list": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "No colors: the LEDBlinky folder has no Color-RGB.ini."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "No colors: the LEDBlinky folder has no Color-RGB.ini."
-   }
-  },
-  "LEDBlinky / Color definitions (Color-RGB.ini) / Refresh list [filled]": {
-   "apply": {
-    "filled": [
-     "New name=Orbit Runner (USA) II",
-     "New name=Orbit Runner (USA) II"
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky colors unify --color White --system \"Nintendo Entertainment System\""
+     }
     ],
-    "outcome": "validation",
-    "validation": "No colors: the LEDBlinky folder has no Color-RGB.ini."
+    "outcome": "command"
    },
    "dry": {
-    "filled": [
-     "New name=Orbit Runner (USA) II",
-     "New name=Orbit Runner (USA) II"
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky colors unify --color White --system \"Nintendo Entertainment System\""
+     }
     ],
-    "outcome": "validation",
-    "validation": "No colors: the LEDBlinky folder has no Color-RGB.ini."
+    "outcome": "command"
    }
   },
-  "LEDBlinky / Color definitions (Color-RGB.ini) / Update and rename": {
+  "LEDBlinky / Exit, Pause, and Select in a game / Set buttons": {
    "apply": {
     "outcome": "validation",
-    "validation": "Click a color row in the list, then edit its name or value."
+    "validation": "Pick a color, Off, or On for at least one button."
    },
    "dry": {
     "outcome": "validation",
-    "validation": "Click a color row in the list, then edit its name or value."
+    "validation": "Pick a color, Off, or On for at least one button."
    }
   },
-  "LEDBlinky / Color definitions (Color-RGB.ini) / Update and rename [filled]": {
+  "LEDBlinky / Exit, Pause, and Select in a game / Set buttons [filled]": {
    "apply": {
-    "filled": [
-     "New name=Orbit Runner (USA) II",
-     "New name=Orbit Runner (USA) II"
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky admin-leds set --exit off --pause off --select off --search-off --lmouse-off --rmouse-off --system \"Nintendo Entertainment System\" --apply"
+     }
     ],
-    "outcome": "validation",
-    "validation": "Click a color row in the list, then edit its name or value."
+    "filled": [
+     "Exit=Off",
+     "Pause=Off",
+     "Select=Off",
+     "Search=Off",
+     "Left mouse=Off",
+     "Right mouse=Off"
+    ],
+    "outcome": "command"
    },
    "dry": {
-    "filled": [
-     "New name=Orbit Runner (USA) II",
-     "New name=Orbit Runner (USA) II"
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky admin-leds set --exit off --pause off --select off --search-off --lmouse-off --rmouse-off --system \"Nintendo Entertainment System\""
+     }
     ],
-    "outcome": "validation",
-    "validation": "Click a color row in the list, then edit its name or value."
+    "filled": [
+     "Exit=Off",
+     "Pause=Off",
+     "Select=Off",
+     "Search=Off",
+     "Left mouse=Off",
+     "Right mouse=Off"
+    ],
+    "outcome": "command"
    }
   },
-  "LEDBlinky / Fill default colors (MAME wheels) / Fill default colors": {
+  "LEDBlinky / Fill in MAME games with no colors / Fill in colors": {
    "apply": {
     "commands": [
      {
@@ -1984,109 +2017,7 @@
     "outcome": "command"
    }
   },
-  "LEDBlinky / Fill default colors (MAME wheels) / Refresh colors": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "No colors: the LEDBlinky folder has no Color-RGB.ini."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "No colors: the LEDBlinky folder has no Color-RGB.ini."
-   }
-  },
-  "LEDBlinky / Fill default colors (MAME wheels) / Refresh colors [filled]": {
-   "apply": {
-    "filled": [
-     "Wheel=MAME"
-    ],
-    "outcome": "validation",
-    "validation": "No colors: the LEDBlinky folder has no Color-RGB.ini."
-   },
-   "dry": {
-    "filled": [
-     "Wheel=MAME"
-    ],
-    "outcome": "validation",
-    "validation": "No colors: the LEDBlinky folder has no Color-RGB.ini."
-   }
-  },
-  "LEDBlinky / In-game admin buttons (Exit / Pause / Select) / Apply in-game admin buttons": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Pick a color, off, or on for at least one button."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Pick a color, off, or on for at least one button."
-   }
-  },
-  "LEDBlinky / In-game admin buttons (Exit / Pause / Select) / Apply in-game admin buttons [filled]": {
-   "apply": {
-    "filled": [
-     "Exit=off (dark)",
-     "Exit=off (dark)",
-     "Exit=off (dark)",
-     "Search=off (dark)",
-     "Search=off (dark)",
-     "Search=off (dark)",
-     "Game=Orbit Runner (USA)"
-    ],
-    "outcome": "validation",
-    "validation": "Pick the game's console first, then the game."
-   },
-   "dry": {
-    "filled": [
-     "Exit=off (dark)",
-     "Exit=off (dark)",
-     "Exit=off (dark)",
-     "Search=off (dark)",
-     "Search=off (dark)",
-     "Search=off (dark)",
-     "Game=Orbit Runner (USA)"
-    ],
-    "outcome": "validation",
-    "validation": "Pick the game's console first, then the game."
-   }
-  },
-  "LEDBlinky / In-game admin buttons (Exit / Pause / Select) / Refresh consoles / colors": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "No colors: the LEDBlinky folder has no Color-RGB.ini."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "No colors: the LEDBlinky folder has no Color-RGB.ini."
-   }
-  },
-  "LEDBlinky / In-game admin buttons (Exit / Pause / Select) / Refresh consoles / colors [filled]": {
-   "apply": {
-    "filled": [
-     "Exit=off (dark)",
-     "Exit=off (dark)",
-     "Exit=off (dark)",
-     "Search=off (dark)",
-     "Search=off (dark)",
-     "Search=off (dark)",
-     "Game=Orbit Runner (USA)"
-    ],
-    "outcome": "validation",
-    "validation": "No colors: the LEDBlinky folder has no Color-RGB.ini."
-   },
-   "dry": {
-    "filled": [
-     "Exit=off (dark)",
-     "Exit=off (dark)",
-     "Exit=off (dark)",
-     "Search=off (dark)",
-     "Search=off (dark)",
-     "Search=off (dark)",
-     "Game=Orbit Runner (USA)"
-    ],
-    "outcome": "validation",
-    "validation": "No colors: the LEDBlinky folder has no Color-RGB.ini."
-   }
-  },
-  "LEDBlinky / LED animations (.lwax) / Browse": {
+  "LEDBlinky / Make or check an animation / Browse": {
    "apply": {
     "outcome": "dialog"
    },
@@ -2094,7 +2025,7 @@
     "outcome": "dialog"
    }
   },
-  "LEDBlinky / LED animations (.lwax) / Check": {
+  "LEDBlinky / Make or check an animation / Check": {
    "apply": {
     "commands": [
      {
@@ -2114,7 +2045,7 @@
     "outcome": "command"
    }
   },
-  "LEDBlinky / LED animations (.lwax) / Make cute animation": {
+  "LEDBlinky / Make or check an animation / Make cute animation": {
    "apply": {
     "commands": [
      {
@@ -2134,7 +2065,7 @@
     "outcome": "command"
    }
   },
-  "LEDBlinky / LED animations (.lwax) / Make fade": {
+  "LEDBlinky / Make or check an animation / Make fade": {
    "apply": {
     "commands": [
      {
@@ -2154,27 +2085,7 @@
     "outcome": "command"
    }
   },
-  "LEDBlinky / LED animations (.lwax) / Make pattern library": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 1,
-      "run": "spindoctor ledblinky lwax batch --apply"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 1,
-      "run": "spindoctor ledblinky lwax batch"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "LEDBlinky / LED animations (.lwax) / Make test animation": {
+  "LEDBlinky / Make or check an animation / Make test animation": {
    "apply": {
     "commands": [
      {
@@ -2194,7 +2105,27 @@
     "outcome": "command"
    }
   },
-  "LEDBlinky / LED animations (.lwax) / Reset colors": {
+  "LEDBlinky / Make or check an animation / Make the library": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky lwax batch --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky lwax batch"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "LEDBlinky / Make or check an animation / Reset colors": {
    "apply": {
     "outcome": "ui"
    },
@@ -2202,12 +2133,12 @@
     "outcome": "ui"
    }
   },
-  "LEDBlinky / MAME controls and colors / Audit wheel coverage": {
+  "LEDBlinky / Repairs / Check the Search menu": {
    "apply": {
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor ledblinky audit"
+      "run": "spindoctor ledblinky check"
      }
     ],
     "outcome": "command"
@@ -2216,69 +2147,13 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor ledblinky audit"
+      "run": "spindoctor ledblinky check"
      }
     ],
     "outcome": "command"
    }
   },
-  "LEDBlinky / MAME controls and colors / Generate controls and colors": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor ledblinky generate --apply"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor ledblinky generate"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "LEDBlinky / MAME controls and colors / Inspect": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Enter a ROM name to inspect."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Enter a ROM name to inspect."
-   }
-  },
-  "LEDBlinky / MAME controls and colors / Inspect [filled]": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor ledblinky inspect-rom pacman"
-     }
-    ],
-    "filled": [
-     "Inspect ROM=pacman"
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor ledblinky inspect-rom pacman"
-     }
-    ],
-    "filled": [
-     "Inspect ROM=pacman"
-    ],
-    "outcome": "command"
-   }
-  },
-  "LEDBlinky / MAME controls and colors / Normalize Colors.ini": {
+  "LEDBlinky / Repairs / Convert old colors": {
    "apply": {
     "commands": [
      {
@@ -2298,12 +2173,12 @@
     "outcome": "command"
    }
   },
-  "LEDBlinky / MAME controls and colors / Prune unused entries": {
+  "LEDBlinky / Repairs / Remove unused entries": {
    "apply": {
     "commands": [
      {
       "exit": 1,
-      "run": "spindoctor ledblinky prune --apply"
+      "run": "spindoctor ledblinky prune"
      }
     ],
     "outcome": "command"
@@ -2318,12 +2193,48 @@
     "outcome": "command"
    }
   },
-  "LEDBlinky / MAME controls and colors / Run full MAME setup": {
+  "LEDBlinky / Repairs / Show its lights": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Enter a ROM name to inspect."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Enter a ROM name to inspect."
+   }
+  },
+  "LEDBlinky / Repairs / Show its lights [filled]": {
    "apply": {
     "commands": [
      {
-      "exit": 1,
-      "run": "spindoctor ledblinky setup --apply"
+      "exit": 0,
+      "run": "spindoctor ledblinky inspect-rom pacman"
+     }
+    ],
+    "filled": [
+     "MAME ROM or game=pacman"
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor ledblinky inspect-rom pacman"
+     }
+    ],
+    "filled": [
+     "MAME ROM or game=pacman"
+    ],
+    "outcome": "command"
+   }
+  },
+  "LEDBlinky / Set up lights / Run one step > Add missing MAME games": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor ledblinky generate --apply"
      }
     ],
     "outcome": "command"
@@ -2331,14 +2242,14 @@
    "dry": {
     "commands": [
      {
-      "exit": 1,
-      "run": "spindoctor ledblinky setup"
+      "exit": 0,
+      "run": "spindoctor ledblinky generate"
      }
     ],
     "outcome": "command"
    }
   },
-  "LEDBlinky / MAME controls and colors / Sync player colors": {
+  "LEDBlinky / Set up lights / Run one step > Copy player 1's colors": {
    "apply": {
     "commands": [
      {
@@ -2358,47 +2269,7 @@
     "outcome": "command"
    }
   },
-  "LEDBlinky / One color for a wheel or game / Make them one color": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 1,
-      "run": "spindoctor ledblinky colors unify --color White"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 1,
-      "run": "spindoctor ledblinky colors unify --color White"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "LEDBlinky / Overlay hook fix (one-time setup) / Check overlay hooks": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor ledblinky check"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor ledblinky check"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "LEDBlinky / Overlay hook fix (one-time setup) / Fix overlay hooks": {
+  "LEDBlinky / Set up lights / Run one step > Fix the Search menu": {
    "apply": {
     "commands": [
      {
@@ -2418,12 +2289,32 @@
     "outcome": "command"
    }
   },
-  "LEDBlinky / Randomize colors / Randomize colors": {
+  "LEDBlinky / Set up lights / Run one step > List games with no lights": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor ledblinky audit"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor ledblinky audit"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "LEDBlinky / Set up lights / Run one step > Make button profiles": {
    "apply": {
     "commands": [
      {
       "exit": 1,
-      "run": "spindoctor ledblinky colors randomize"
+      "run": "spindoctor ledblinky profiles --apply"
      }
     ],
     "outcome": "command"
@@ -2432,58 +2323,88 @@
     "commands": [
      {
       "exit": 1,
-      "run": "spindoctor ledblinky colors randomize"
+      "run": "spindoctor ledblinky profiles"
      }
     ],
     "outcome": "command"
    }
   },
-  "LEDBlinky / Settings.ini (one-time setup) / Patch Settings.ini": {
+  "LEDBlinky / Set up lights / Set up lights": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky setup --all-steps --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor ledblinky setup --all-steps"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "LEDBlinky / Undo / Back up everything": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor backup create --target \"<CAB>/Backups\" --include ledblinky --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor backup create --target \"<CAB>/Backups\" --include ledblinky"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "LEDBlinky / Undo / More > Back up to another folder…": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "LEDBlinky / Undo / More > Restore a backup from another folder…": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor backup restore --backup \"<CAB>/Backups\" --include ledblinky --overwrite --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor backup restore --backup \"<CAB>/Backups\" --include ledblinky --overwrite"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "LEDBlinky / Undo / Put this copy back": {
    "apply": {
     "outcome": "validation",
-    "validation": "Nothing to patch. Pick another animation first."
+    "validation": "There is no copy to put back yet: the first change makes one."
    },
    "dry": {
     "outcome": "validation",
-    "validation": "Nothing to patch. Pick another animation first."
-   }
-  },
-  "LEDBlinky / Settings.ini (one-time setup) / Patch Settings.ini [filled]": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 1,
-      "run": "spindoctor ledblinky patch-settings --fe-lwa <Random> --ss-lwa <Random> --game-lwa <Random> --apply"
-     }
-    ],
-    "filled": [
-     "FE active animation=<Random>",
-     "Screen saver animation=<Random>",
-     "In-game unused buttons=<Random>"
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 1,
-      "run": "spindoctor ledblinky patch-settings --fe-lwa <Random> --ss-lwa <Random> --game-lwa <Random>"
-     }
-    ],
-    "filled": [
-     "FE active animation=<Random>",
-     "Screen saver animation=<Random>",
-     "In-game unused buttons=<Random>"
-    ],
-    "outcome": "command"
-   }
-  },
-  "LEDBlinky / Settings.ini (one-time setup) / Refresh list": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
+    "validation": "There is no copy to put back yet: the first change makes one."
    }
   },
   "Lightgun / Configure one system / Configure system": {
@@ -4779,9 +4700,25 @@
    "exit": 1,
    "run": "spindoctor ledblinky colors randomize --apply"
   },
+  "ledblinky colors randomize --every-wheel --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky colors randomize --every-wheel --apply"
+  },
   "ledblinky colors randomize --seed <N> --apply": {
    "exit": 1,
    "run": "spindoctor ledblinky colors randomize --seed 3 --apply"
+  },
+  "ledblinky colors randomize --system <SYSTEM>": {
+   "exit": 1,
+   "run": "spindoctor ledblinky colors randomize --system \"Nintendo Entertainment System\""
+  },
+  "ledblinky colors randomize --system <SYSTEM> --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky colors randomize --system \"Nintendo Entertainment System\" --apply"
+  },
+  "ledblinky colors randomize --system <SYSTEM> --game <ROM> --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky colors randomize --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --apply"
   },
   "ledblinky colors sync-players": {
    "exit": 1,
@@ -4963,6 +4900,14 @@
    "exit": 1,
    "run": "spindoctor ledblinky setup --all-roms --apply"
   },
+  "ledblinky setup --all-steps": {
+   "exit": 1,
+   "run": "spindoctor ledblinky setup --all-steps"
+  },
+  "ledblinky setup --all-steps --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky setup --all-steps --apply"
+  },
   "ledblinky setup --apply": {
    "exit": 1,
    "run": "spindoctor ledblinky setup --apply"
@@ -4974,6 +4919,18 @@
   "ledblinky setup --overwrite --apply": {
    "exit": 1,
    "run": "spindoctor ledblinky setup --overwrite --apply"
+  },
+  "ledblinky undo": {
+   "exit": 0,
+   "run": "spindoctor ledblinky undo"
+  },
+  "ledblinky undo latest": {
+   "exit": 1,
+   "run": "spindoctor ledblinky undo latest"
+  },
+  "ledblinky undo latest --apply": {
+   "exit": 1,
+   "run": "spindoctor ledblinky undo latest --apply"
   },
   "lightgun audit": {
    "exit": 0,

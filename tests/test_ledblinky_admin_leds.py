@@ -213,26 +213,34 @@ def test_list_emulators(config):
 # ── randomize --games (per-game groups) ───────────────────────────────────────
 
 def test_randomize_per_game_clones_default(config, led_dir):
-    # The sample's MAME has DEFAULT + 005; ask for a game that has no group yet.
+    # The sample's Atari_2600 has only DEFAULT; ask for a game that has no group yet.
     result = lb.randomize_admin_led_controls(
-        config, emulator="MAME", games=["galaga"], seed=1, dry_run=False, backup=False,
+        config, emulator="Atari_2600", games=["Pitfall"], seed=1, dry_run=False, backup=False,
     )
     assert result.groups_added == 1
     text = (led_dir / "LEDBlinkyControls.xml").read_text(encoding="utf-8")
-    mame = text.split('emuname="MAME"')[1].split("</emulator>")[0]
-    assert '<controlGroup groupName="galaga"' in mame
+    atari = text.split('emuname="Atari_2600"')[1].split("</emulator>")[0]
+    assert '<controlGroup groupName="Pitfall"' in atari
     # The cloned group carries the admin controls (inherited from DEFAULT).
-    galaga = re.search(r'<controlGroup groupName="galaga".*?</controlGroup>', mame, re.S).group(0)
-    assert 'name="UI_CANCEL"' in galaga and 'name="UI_SELECT"' in galaga
+    pitfall = re.search(r'<controlGroup groupName="Pitfall".*?</controlGroup>', atari, re.S).group(0)
+    assert 'name="UI_CANCEL"' in pitfall and 'name="UI_SELECT"' in pitfall
     ET.fromstring(text)
 
 
+def test_randomize_refuses_a_mame_game_with_no_group(config, led_dir):
+    """A copy of DEFAULT lit DEFAULT's buttons in it, not the ones the game uses."""
+    before = (led_dir / "LEDBlinkyControls.xml").read_bytes()
+    with pytest.raises(ValueError, match="galaga: no group of its own in the MAME section"):
+        lb.randomize_admin_led_controls(config, emulator="MAME", games=["005", "galaga"], dry_run=False)
+    assert (led_dir / "LEDBlinkyControls.xml").read_bytes() == before
+
+
 def test_randomize_per_game_is_deterministic(config, led_dir):
-    lb.randomize_admin_led_controls(config, emulator="MAME", games=["galaga", "dkong"],
+    lb.randomize_admin_led_controls(config, emulator="Atari_2600", games=["Pitfall", "Asteroids"],
                                     seed=9, dry_run=False, backup=False)
     out1 = (led_dir / "LEDBlinkyControls.xml").read_text(encoding="utf-8")
     shutil.copy(SAMPLE, led_dir / "LEDBlinkyControls.xml")
-    lb.randomize_admin_led_controls(config, emulator="MAME", games=["galaga", "dkong"],
+    lb.randomize_admin_led_controls(config, emulator="Atari_2600", games=["Pitfall", "Asteroids"],
                                     seed=9, dry_run=False, backup=False)
     assert (led_dir / "LEDBlinkyControls.xml").read_text(encoding="utf-8") == out1
 

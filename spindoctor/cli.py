@@ -13395,7 +13395,9 @@ def ledblinky_group():
     \b
     Subcommands:
       generate       Add missing controls.ini / Colors.ini entries for the wheel games
-      setup          Run generate + colors sync-players in one step (MAME)
+      setup          Run generate + colors sync-players in one step (MAME); --all-steps sets up every wheel
+      profiles       Give every game on every wheel a profile that lights only the buttons it uses
+      undo           List the automatic copies, or put one back
       audit          Audit wheel game → controls.ini / Colors.ini coverage
       prune          Remove entries for games in no wheel (kept in SpinDoctor's library)
       inspect-rom    Show what LEDBlinky would see for one ROM (diagnostic)
@@ -13617,16 +13619,66 @@ def ledblinky_generate(system, all_roms, overwrite, apply_changes, output_dir, v
         console.print("\n[yellow]Dry-run — pass [bold]--apply[/bold] to write.[/yellow]")
 
 
+def _set_up_every_light(ctx, config, all_roms, overwrite, apply_changes, no_backup, verbose):
+    """The steps of ``ledblinky setup --all-steps``, up to the first that fails."""
+    from .ledblinky_library import wheel_scope
+
+    changes = {"apply_changes": apply_changes, "no_backup": no_backup}
+    mame = bool(all_roms or wheel_scope(config).systems)
+    steps = [
+        (True, "Menu fix: HyperSpin's Search menu no longer stops LEDBlinky",
+         lambda: ctx.invoke(ledblinky_fix, **changes)),
+        (mame, "MAME games: add buttons and colors for the games that have none",
+         lambda: ctx.invoke(ledblinky_generate, system=None, all_roms=all_roms, overwrite=overwrite,
+                            apply_changes=apply_changes, verbose=verbose)),
+        (mame, "Players: give player 2 and up the colors of player 1",
+         lambda: ctx.invoke(ledblinky_colors_sync_players, verbose=verbose, **changes)),
+        (True, "Button profiles: every game on every wheel lights only the buttons it uses",
+         lambda: ctx.invoke(ledblinky_profiles, verbose=verbose, **changes)),
+        (mame, "Check: list the MAME games that still have no lights",
+         lambda: ctx.invoke(ledblinky_audit, system=None, all_roms=all_roms)),
+    ]
+    steps = [(title, run) for wanted, title, run in steps if wanted]
+    console.print("[bold]The steps, in order:[/bold]")
+    for number, (title, _run) in enumerate(steps, 1):
+        console.print(f"  {number}. {title}")
+    if not mame:
+        console.print("  [dim]No wheel uses MAME games, so the MAME steps are left out.[/dim]")
+    if not apply_changes:
+        console.print("  [dim]In this preview, each step looks at the files as they are now, without what the steps "
+                      "before it would add.[/dim]")
+    for number, (title, run) in enumerate(steps, 1):
+        console.print()
+        console.rule(f"[bold blue]{number}/{len(steps)}  {title.split(':')[0]}[/bold blue]")
+        try:
+            run()
+            failed = ctx.meta.get(_PART_FAILED)
+        except SystemExit as exc:
+            failed = exc.code
+        if failed:
+            left = len(steps) - number
+            after = f", so the {left} after it didn't run" if left > 1 else ", so the last one didn't run" if left else ""
+            console.print(f"\n[red]Step {number} of {len(steps)} failed{after}.[/red] Fix what it says above, then run "
+                          "this again. What the steps before it did stays done.")
+            raise SystemExit(1)
+    console.print("\n[green]All steps are done.[/green] Restart LEDBlinky to see the lights." if apply_changes else
+                  "\n[yellow]Dry-run — pass [bold]--apply[/bold] to set up the lights.[/yellow]")
+
+
 @ledblinky_group.command("setup")
 @click.option("--all-roms", is_flag=True,
               help="Generate for every ROM file in <roms_dir>\\MAME (and every entry in SpinDoctor's "
                    "library), not just the games in the wheels.")
 @click.option("--overwrite", is_flag=True,
               help="Overwrite existing entries (default: preserve community-maintained ones).")
+@click.option("--all-steps", is_flag=True,
+              help="Set up every wheel: the menu fix before these two steps, then button profiles and a check. "
+                   "Stops at the first step that fails.")
 @_apply_backup_options(_LB_APPLY_HELP, _LB_BACKUP_HELP)
 @click.option("--verbose", is_flag=True,
               help="Print per-ROM detail from each step.")
-def ledblinky_setup(all_roms, overwrite, apply_changes, no_backup, verbose):
+@click.pass_context
+def ledblinky_setup(ctx, all_roms, overwrite, all_steps, apply_changes, no_backup, verbose):
     """Run the full MAME LED setup in one step: generate + sync-players.
 
     Chains two operations in order:
@@ -13641,8 +13693,21 @@ def ledblinky_setup(all_roms, overwrite, apply_changes, no_backup, verbose):
     Run after installing SpinDoctor, and again whenever you add MAME games
     to a wheel.
 
+    With --all-steps it sets up the lights of every wheel, in this order:
+
+    \b
+      1. ledblinky fix        the Search menu no longer stops LEDBlinky
+      2. ledblinky generate   buttons and colors for MAME games that have none
+      3. ledblinky colors sync-players
+      4. ledblinky profiles   every game lights only the buttons it uses
+      5. ledblinky audit      lists the MAME games that still have no lights
+
+    Steps 2, 3, and 5 are left out when no wheel uses MAME games. `ledblinky
+    undo` puts back everything one run changed.
+
     \b
     Examples:
+      spindoctor ledblinky setup --all-steps --apply :: every wheel
       spindoctor ledblinky setup                    :: preview
       spindoctor ledblinky setup --apply            :: commit both steps
       spindoctor ledblinky setup --apply --verbose
@@ -13652,6 +13717,10 @@ def ledblinky_setup(all_roms, overwrite, apply_changes, no_backup, verbose):
     from . import ledblinky as lb
 
     config = _checked_cfg()
+    if all_steps:
+        with lb.one_change("Set up lights"):
+            _set_up_every_light(ctx, config, all_roms, overwrite, apply_changes, no_backup, verbose)
+        return
 
     if not config.mame_executable:
         err_console.print(
@@ -13721,6 +13790,82 @@ def ledblinky_setup(all_roms, overwrite, apply_changes, no_backup, verbose):
         )
     elif sync_result.backup_path:
         console.print(f"\n[dim]Backup: {sync_result.backup_path}[/dim]")
+
+
+@ledblinky_group.command("undo")
+@click.argument("copy_id", required=False, metavar="[COPY]")
+@click.option("--json", "as_json", is_flag=True, help="Print the list as JSON.")
+@click.option("--apply", "apply_changes", is_flag=True, help="Put the files back (default: dry-run preview).")
+def ledblinky_undo(copy_id, as_json, apply_changes):
+    """List the automatic copies of LEDBlinky's files, or put one back.
+
+    Every command here copies the files it is about to change. Without COPY,
+    this lists those copies, newest first, with what each was made before.
+    With COPY (from the list, or "latest"), it puts the files of that one
+    change back as they were: all of them, or none when one can't be written.
+
+    Later changes to the same files go too. The files as they are now are
+    copied first, so an undo can be undone. Copies that older versions made
+    show only their time and file.
+
+    \b
+    Examples:
+      spindoctor ledblinky undo                          :: list them
+      spindoctor ledblinky undo latest                   :: what the last one would put back
+      spindoctor ledblinky undo 20260101_142000 --apply
+    """
+    from . import ledblinky as lb
+    from ._errors import humanize_oserror
+
+    config = _cfg()
+    if not config.ledblinky_dir:
+        err_console.print("[red]ledblinky_dir is not configured.[/red]  "
+                          "Run: spindoctor config set ledblinky_dir <path-to-LEDBlinky-folder>")
+        sys.exit(1)
+    if not copy_id:
+        if apply_changes:
+            err_console.print("[red]Say which copy to put back:[/red] spindoctor ledblinky undo COPY --apply. "
+                              "Without --apply, this lists them.")
+            sys.exit(1)
+        entries = lb.undo_entries(config)
+        if as_json:
+            click.echo(json.dumps([{"id": e.id, "when": e.when.isoformat(), "before": e.before,
+                                    "files": [{"file": str(path), "copy": str(copy)} for path, copy in e.files]}
+                                   for e in entries], indent=2))
+            return
+        if not entries:
+            console.print("There are no automatic copies yet: the first change makes one.")
+            return
+        tbl = Table(title="Automatic copies of LEDBlinky's files", box=box.SIMPLE)
+        for column in ("COPY", "Made", "Before", "Files"):
+            tbl.add_column(column, overflow="fold", style="cyan" if column == "COPY" else None)
+        for e in entries:
+            tbl.add_row(escape(e.id), e.time, escape(e.before or "(not recorded)"),
+                        escape(", ".join(path.name for path, _copy in e.files)))
+        console.print(tbl)
+        return
+
+    _print_dry_run(apply_changes)
+    try:
+        result = lb.put_back(config, copy_id, dry_run=not apply_changes)
+    except (ValueError, OSError) as exc:
+        console.print(f"[red]Error:[/red] {escape(humanize_oserror(exc) if isinstance(exc, OSError) else str(exc))}")
+        console.print("Nothing was changed." + (" `spindoctor ledblinky undo` lists the copies."
+                                                if isinstance(exc, ValueError) else ""))
+        raise SystemExit(1)
+    console.print(f"\n[blue bold]Copy of {escape(result.entry.title)}[/blue bold]")
+    for path in result.changed:
+        console.print(f"  {'Would put back' if result.dry_run else '[green]Put back[/green]'}: {escape(str(path))}")
+    for path in result.same:
+        console.print(f"  [dim]Already the same: {escape(str(path))}[/dim]")
+    if not result.changed:
+        console.print("\nNothing to put back: the files are as they were then.")
+    elif result.dry_run:
+        console.print("\nChanges made to these files since then would go too.")
+    else:
+        for path in result.backups:
+            console.print(f"[dim]Backup: {escape(str(path))}[/dim]")
+        console.print("\n[green]Done.[/green] Restart LEDBlinky to see it.")
 
 
 @ledblinky_group.command("inspect-rom")
@@ -13979,7 +14124,9 @@ def ledblinky_audit(system, all_roms, report_csv):
               help="Skip the .bak backup of controls.ini / Colors.ini before writing.")
 @click.option("--verbose", is_flag=True,
               help="List the entries removed (first 200 of each file).")
-def ledblinky_prune(apply_changes, no_backup, verbose):
+@click.option("--json", "as_json", is_flag=True,
+              help="Print the names that would be removed from each file as JSON. Changes nothing.")
+def ledblinky_prune(apply_changes, no_backup, verbose, as_json):
     """Remove controls.ini / Colors.ini entries for games in no wheel.
 
     LEDBlinky loads both files in full when it starts (LoadMameFilesAtStartup=1)
@@ -14003,11 +14150,18 @@ def ledblinky_prune(apply_changes, no_backup, verbose):
 
     from .ledblinky_library import prune_entries
 
+    if as_json and apply_changes:
+        err_console.print("[red]--json only lists; leave out --apply.[/red]")
+        sys.exit(1)
     try:
         result = prune_entries(config, dry_run=not apply_changes, backup=not no_backup)
     except ValueError as e:
         err_console.print(f"[red]{e}[/red]")
         sys.exit(1)
+    if as_json:
+        click.echo(json.dumps({"removed": {
+            result.controls_path.name: result.controls_removed, result.colors_path.name: result.colors_removed}}))
+        return
 
     for w in result.warnings:
         console.print(f"[yellow]WARNING:[/yellow] {w}")
@@ -15005,13 +15159,20 @@ def ledblinky_colors_brightness(scale_pct, apply_changes, no_backup, verbose):
 
 
 @ledblinky_colors_group.command("randomize")
+@_single_system_option("--system", "-s", default=None, metavar="WHEEL",
+                       help="Only this wheel, named as the Main Menu shows it.")
+@click.option("--game", "games", multiple=True, metavar="GAME",
+              help="Only this game, named as the wheel's database lists it. "
+                   "Repeat for more games. Needs --system.")
+@click.option("--every-wheel", is_flag=True,
+              help="Every wheel, not just the MAME games in Colors.ini.")
 @click.option("--seed", type=int, default=None,
               help="Integer seed for reproducible output.  "
                    "Omit for a fresh random shuffle every run.")
 @_apply_backup_options(_LB_APPLY_HELP, _LB_BACKUP_HELP)
 @click.option("--verbose", is_flag=True,
               help="Print the Colors.ini path, palette size, and sections updated.")
-def ledblinky_colors_randomize(seed, apply_changes, no_backup, verbose):
+def ledblinky_colors_randomize(system, games, every_wheel, seed, apply_changes, no_backup, verbose):
     """Give each game its own random button colors.
 
     For every section in Colors.ini that has lit player buttons:
@@ -15027,8 +15188,17 @@ def ledblinky_colors_randomize(seed, apply_changes, no_backup, verbose):
         a button that is dark on purpose (Black, 0,0,0) stays dark.
       - Black / off colors are excluded from the pool.
 
+    With --system, --game or --every-wheel, LEDBlinkyControls.xml changes the
+    same way: that is where every wheel but MAME has its colors. Games with no
+    group of their own there share their wheel's DEFAULT, so on a whole wheel
+    they all get the same new colors; --game gives a game its own first. Exit,
+    Pause, and Select keep theirs (see `ledblinky admin-leds randomize`).
+
     \b
     Examples:
+      spindoctor ledblinky colors randomize -s "Super Nintendo Entertainment System" --apply
+      spindoctor ledblinky colors randomize -s MAME --game pacman --apply
+      spindoctor ledblinky colors randomize --every-wheel --apply
       spindoctor ledblinky colors randomize               :: preview
       spindoctor ledblinky colors randomize --apply       :: commit
       spindoctor ledblinky colors randomize --seed 42 --apply  :: reproducible
@@ -15042,12 +15212,24 @@ def ledblinky_colors_randomize(seed, apply_changes, no_backup, verbose):
             dry_run=not apply_changes,
             backup=not no_backup,
             seed=seed,
+            system=system, games=list(games), every_wheel=every_wheel,
         )
     except ValueError as exc:
         console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
 
     verb = "would update" if result.dry_run else "updated"
+    scope = f"{', '.join(result.games)} on {result.system}" if result.games else result.system or "every wheel"
+    if result.controls_xml_path is not None:
+        console.print(f"\n[blue bold]Random colors[/blue bold] for {escape(scope)}")
+        console.print(f"\n[bold]LEDBlinkyControls.xml[/bold]  {result.controls_xml_path}")
+        if result.system and result.emulator is None:
+            console.print(f"  [yellow]No section for {escape(result.system)} — nothing to change there.[/yellow]")
+        else:
+            if result.xml_groups_added:
+                console.print(f"  New game groups  : [green]{result.xml_groups_added}[/green] "
+                              "(copied from the wheel's DEFAULT)")
+            console.print(f"  Groups {verb:10s}: [green]{result.xml_groups_changed}[/green]")
     console.print(
         f"\n[blue bold]Colors.ini[/blue bold]  {result.colors_ini_path}"
     )
@@ -15080,12 +15262,20 @@ def ledblinky_colors_randomize(seed, apply_changes, no_backup, verbose):
         console.print(f"  Left dark on purpose      : [dim]{result.kept_dark}[/dim] button(s)")
     if result.seed is not None:
         console.print(f"  Seed             : [dim]{result.seed}[/dim]")
-    if result.dry_run and result.sections_updated:
+    if result.wheels_changed:
+        console.print(f"\nGames {verb}: [green]{result.games_changed}[/green] on "
+                      f"[green]{result.wheels_changed}[/green] wheel(s)")
+    if not result.changes and (result.system or every_wheel):
+        console.print(f"\n[yellow]Nothing to change: {escape(scope)} has no buttons set to light, or has these "
+                      "colors already.[/yellow] "
+                      "Run `spindoctor ledblinky setup --all-steps` to set them up.")
+    elif result.dry_run and result.changes:
         console.print(
             "\n[yellow]Dry-run — pass [bold]--apply[/bold] to commit.[/yellow]"
         )
-    elif result.backup_path:
-        console.print(f"\n[dim]Backup: {result.backup_path}[/dim]")
+    for path in (result.xml_backup_path, result.backup_path):
+        if path:
+            console.print(f"\n[dim]Backup: {path}[/dim]")
     if verbose:
         console.print(f"\n[dim][verbose] Colors.ini: {result.colors_ini_path}[/dim]")
         console.print(
@@ -15858,18 +16048,21 @@ def ledblinky_admin_leds_show(emulator, by_console):
               help="Blank the Right Mouse button in-game.")
 @click.option("--search-on", "search_on", is_flag=True,
               help="Re-light the Search button in-game (adds its key back onto the "
-                   "Pause control). Scope-sensitive — pair with --emulator.")
+                   "Pause control). Scope-sensitive — pair with --system.")
 @click.option("--lmouse-on", "lmouse_on", is_flag=True,
               help="Light the Left Mouse button in-game (rides on the Pause control).")
 @click.option("--rmouse-on", "rmouse_on", is_flag=True,
               help="Light the Right Mouse button in-game (rides on the Pause control).")
+@_single_system_option(
+    "--system", "-s", default=None, metavar="WHEEL",
+    help="Only this wheel, named as the Main Menu shows it (default: every game).")
 @click.option("--emulator", default=None,
-              help="Limit to one emulator's games (default: every game).")
+              help="The same by the wheel's name in LEDBlinkyControls.xml.")
 @click.option("--games", default=None, metavar="GAME1,GAME2,...",
               help="Only these games (as the wheel lists them). A game with no "
                    "control group of its own gets a copy of the emulator's DEFAULT "
                    "first, so the rest of the wheel is unchanged. A name that isn't "
-                   "on the wheel is refused. Requires --emulator.")
+                   "on the wheel is refused. Requires --system or --emulator.")
 @click.option("--game", "one_game", multiple=True, metavar="GAME",
               help="Same as --games for one game whose name may have a comma. "
                    "Repeat for more games.")
@@ -15880,7 +16073,7 @@ def ledblinky_admin_leds_show(emulator, by_console):
 @_apply_backup_options("Commit writes (default: dry-run).", "Skip the automatic .bak backup.")
 def ledblinky_admin_leds_set(exit_, pause_, select_, search_off, lmouse_off,
                              rmouse_off, search_on, lmouse_on, rmouse_on,
-                             emulator, games, one_game, add_missing, apply_changes, no_backup):
+                             system, emulator, games, one_game, add_missing, apply_changes, no_backup):
     """Set uniform in-game admin colors/state across all games (default mode).
 
     Exit / Pause / Select take a color (light) or 'off' (dark). Search and the
@@ -15888,8 +16081,8 @@ def ledblinky_admin_leds_set(exit_, pause_, select_, search_off, lmouse_off,
     their key rides on another always-active control (Search's "/" rides on
     Pause) — so they're on/off toggles: --search-off removes just that key
     (Pause stays lit); --search-on adds it back. "On" is scope-sensitive: with
-    no --emulator it lights the button on EVERY console, so pair it with
-    --emulator to restore just one (dry-run first to see the group count).
+    no --system it lights the button on EVERY console, so pair it with
+    --system to restore just one (dry-run first to see the group count).
 
     A button can only light if a port in LEDBlinkyInputMap.xml lists its key;
     one that has none is reported (give that port the key in LEDBlinky's
@@ -15901,11 +16094,11 @@ def ledblinky_admin_leds_set(exit_, pause_, select_, search_off, lmouse_off,
 
     \b
     Undo — re-light Search on just GameCube:
-      spindoctor ledblinky admin-leds set --search-on --emulator Nintendo_GameCube --apply
+      spindoctor ledblinky admin-leds set --search-on --system "Nintendo GameCube" --apply
 
     \b
     One game only — Pause dark in one SNES game:
-      spindoctor ledblinky admin-leds set --pause off --emulator Super_Nintendo_Entertainment_System --games "Super Mario World (USA)" --apply
+      spindoctor ledblinky admin-leds set --pause off -s "Super Nintendo Entertainment System" --game "Super Mario World (USA)" --apply
     """
     from . import ledblinky as lb
     updates: "dict[str, object]" = {}
@@ -15921,15 +16114,21 @@ def ledblinky_admin_leds_set(exit_, pause_, select_, search_off, lmouse_off,
                       "(--exit / --pause / --select / --search-off|on / --lmouse-off|on / "
                       "--rmouse-off|on).")
         raise SystemExit(1)
-    if on_buttons and not emulator:
-        console.print("[yellow]Note:[/yellow] turning a button on with no --emulator lights it "
-                      "on [bold]every[/bold] console. Add --emulator to target one.")
+    if system and emulator:
+        console.print("[red]Error:[/red] --system and --emulator both name the wheel; give one of them.")
+        raise SystemExit(1)
+    if on_buttons and not (system or emulator):
+        console.print("[yellow]Note:[/yellow] turning a button on with no --system lights it "
+                      "on [bold]every[/bold] console. Add --system to target one.")
     game_list = [g.strip() for g in [*(games or "").split(","), *one_game] if g.strip()]
     if not apply_changes:
         console.print("[yellow bold][DRY RUN][/yellow bold] No files will be written.")
+    config = _cfg()
     try:
+        if system:
+            emulator = lb.wheel_emulator(config, system)
         result = lb.set_admin_led_controls(
-            _cfg(), updates, off_buttons=off_buttons, on_buttons=on_buttons,
+            config, updates, off_buttons=off_buttons, on_buttons=on_buttons,
             emulator=emulator, dry_run=not apply_changes, backup=not no_backup,
             games=game_list, add_missing=add_missing,
         )
@@ -15974,8 +16173,8 @@ def ledblinky_admin_leds_set(exit_, pause_, select_, search_off, lmouse_off,
               help="Only these ROMs, and force true per-game variety for them: "
                    "each gets its own control group (cloned from the emulator's "
                    "DEFAULT) so it draws its own random colors. Every other game "
-                   "stays as it is. A name that isn't on the wheel is refused. "
-                   "Requires --emulator.")
+                   "stays as it is. A name that isn't on the wheel is refused, and so is "
+                   "a MAME game with no group of its own. Requires --emulator.")
 @click.option("--game", "one_game", multiple=True, metavar="GAME",
               help="Same as --games for one game whose name may have a comma. "
                    "Repeat for more games.")
@@ -15994,7 +16193,7 @@ def ledblinky_admin_leds_randomize(buttons, seed, emulator, games, one_game, app
     \b
     spindoctor ledblinky admin-leds randomize --apply
     spindoctor ledblinky admin-leds randomize --seed 7 --buttons exit,pause --apply
-    spindoctor ledblinky admin-leds randomize --emulator MAME --games 005,pacman,galaga --apply
+    spindoctor ledblinky admin-leds randomize --emulator Atari_2600 --games Pitfall,Asteroids --apply
     """
     from . import ledblinky as lb
     button_list = [b.strip() for b in buttons.split(",") if b.strip()] if buttons else None
@@ -16082,7 +16281,7 @@ def ledblinky_admin_leds_remove(emulator, apply_changes, no_backup):
 
 @ledblinky_group.group("lwax")
 def ledblinky_lwax_group():
-    """Build raw (unsigned) .lwax animation files from LEDBlinkyInputMap.xml.
+    """Make .lwax animation files that fit this cabinet, from LEDBlinkyInputMap.xml.
 
     \b
     Subcommands:
@@ -16092,14 +16291,14 @@ def ledblinky_lwax_group():
       flash-check Score .lwax files for flashing (strobe ... smooth); read-only
       calibrate   Light each control a distinct named color (button-mapping aid)
 
-    IMPORTANT: the output is NOT signed and will not load in LedBlinky as-is.
-    LedBlinky Config validates a per-file signature that cannot be reproduced
-    outside its own tooling. To finish: open the generated file in
-    LEDBlinkyAnimationEditor.exe (ships in <ledblinky_dir>\\Plugins\\LEDBlinky\\)
-    and use Animation -> Save As with no edits -- the editor signs whatever it
-    saves and rewrites the board IDs/attribute format to match its own
-    LEDBlinkyInputMap.xml. See docs/cabinet-architecture-reference.md ->
-    "LEDBlinky Animation Files (.lwax)" for the full story.
+    To play one, copy it into <ledblinky_dir>\\lwa and pick it with `ledblinky
+    patch-settings`, or under Animations on the GUI's LEDBlinky page.
+
+    Signing it is optional. LEDBlinky plays these files as they are; only its
+    own LedBlinky Config program wants a signature, which it calls missing or
+    invalid. To add one, open the file in LEDBlinkyAnimationEditor.exe (ships
+    in <ledblinky_dir>\\Plugins\\LEDBlinky) and use Animation -> Save As with
+    no edits. See docs/led-animations.md.
 
     Making an animation again replaces the file only if it is exactly what
     SpinDoctor wrote. One that was signed or changed since stays, and the new
@@ -16179,13 +16378,7 @@ def ledblinky_lwax_fade(hex_colors, labels, steps_per_leg, duration_ms, name, ou
 
     if not _write_or_preview_lwax(config, animation, out_path, apply_changes):
         return
-    console.print(
-        "\n[yellow]This file is not signed yet.[/yellow] Open it in "
-        "[cyan]LEDBlinkyAnimationEditor.exe[/cyan] "
-        "(<ledblinky_dir>\\Plugins\\LEDBlinky\\) and use "
-        "[cyan]Animation -> Save As[/cyan] with no edits to sign it, "
-        "then copy the result into <ledblinky_dir>\\lwa\\."
-    )
+    _print_how_to_play_lwax()
 
 
 @ledblinky_lwax_group.command("batch")
@@ -16248,7 +16441,7 @@ def ledblinky_lwax_batch(output_dir, apply_changes):
     if not apply_changes:
         console.print(
             f"\n[yellow]Would write {len(plan.write)} of the library's {len(batch.files)} files "
-            "here[/yellow]: raw (unsigned) .lwax animations (22 effect families x 5, a breathe "
+            "here[/yellow]: .lwax animations (22 effect families x 5, a breathe "
             "color library, 2 color-cycle files, flash-free fill/drain twins and 100 cute_* "
             "files) and a README.md."
         )
@@ -16257,12 +16450,7 @@ def ledblinky_lwax_batch(output_dir, apply_changes):
 
     lwax_patterns.write_output(batch, plan, out_dir)
     console.print(f"\n[green]Wrote {len(plan.write)} files[/green] to {out_dir}")
-    console.print(
-        "\n[yellow]These files are not signed yet.[/yellow] For each one you want, open "
-        "it in [cyan]LEDBlinkyAnimationEditor.exe[/cyan] and use "
-        "[cyan]Animation -> Save As[/cyan] (no edits), then copy into "
-        "<ledblinky_dir>\\lwa\\. See the folder's README.md for details."
-    )
+    _print_how_to_play_lwax()
 
 
 def _lwax_output_path(config, output_path, name) -> Path:
@@ -16294,8 +16482,8 @@ def _write_or_preview_lwax(config, animation, path, apply_changes):
                       f"so it stays as it is.[/yellow] This one gets the name {escape(path.name)}.")
         played = (Path(value.replace("\\", "/")).name for value in read_ledblinky_settings_keys(config).values())
         if wanted.name.lower() in (name.lower() for name in played):
-            console.print(f"LEDBlinky's Settings.ini still plays {escape(wanted.name)}. To play the new one, sign it, "
-                          "copy it to the lwa folder, and pick it under Settings.ini on the LEDBlinky page, or with "
+            console.print(f"LEDBlinky's Settings.ini still plays {escape(wanted.name)}. To play the new one, copy it "
+                          "to the lwa folder, and pick it under Animations on the LEDBlinky page, or with "
                           "ledblinky patch-settings.")
     if not apply_changes:
         console.print(f"\n[yellow]Would write:[/yellow] {path}")
@@ -16305,6 +16493,16 @@ def _write_or_preview_lwax(config, animation, path, apply_changes):
     lwax_patterns.write_animation(path, data)
     console.print(f"\n[green]Wrote:[/green] {path}")
     return True
+
+
+def _print_how_to_play_lwax() -> None:
+    console.print(
+        "\n[bold]To play it[/bold]: copy it into <ledblinky_dir>\\lwa\\, then pick it under Animations on the "
+        "GUI's LEDBlinky page, or with [cyan]ledblinky patch-settings[/cyan]."
+    )
+    console.print("[dim]Signing it is optional: LEDBlinky plays it as it is, and only LedBlinky Config asks for a "
+                  "signature. To add one, open it in LEDBlinkyAnimationEditor.exe and use Animation -> Save As with "
+                  "no edits.[/dim]")
 
 
 def _lwax_input_map_or_exit(config) -> Path:
@@ -16496,12 +16694,7 @@ def ledblinky_lwax_cute(list_only, as_json, theme_name, pattern_key, colors1, co
 
     if not _write_or_preview_lwax(config, animation, out_path, apply_changes):
         return
-    console.print(
-        "\n[yellow]This file is not signed yet.[/yellow] Open it in "
-        "[cyan]LEDBlinkyAnimationEditor.exe[/cyan] and use "
-        "[cyan]Animation -> Save As[/cyan] with no edits to sign it, "
-        "then copy the result into <ledblinky_dir>\\lwa\\."
-    )
+    _print_how_to_play_lwax()
 
 
 @ledblinky_lwax_group.command("flash-check")
@@ -16604,9 +16797,9 @@ def ledblinky_lwax_calibrate(labels, name, output_path, apply_changes):
 
     Builds a static `.lwax` that holds each chosen control at a unique color
     (red, green, blue, yellow, magenta, cyan, ...) and prints the legend of
-    which color went to which label. Sign it (Animation Editor Save As),
-    assign it as the FE or screen-saver animation with LightFEControls=0, and
-    report back which physical button shows which color.
+    which color went to which label. Play it in the menus or as the screen
+    saver with LightFEControls=0, and note which physical button shows which
+    color.
 
     \b
     spindoctor ledblinky lwax calibrate                       :: the 6 admin buttons
@@ -16637,12 +16830,9 @@ def ledblinky_lwax_calibrate(labels, name, output_path, apply_changes):
 
     if not _write_or_preview_lwax(config, animation, out_path, apply_changes):
         return
-    console.print(
-        "\n[yellow]Not signed yet.[/yellow] Open in [cyan]LEDBlinkyAnimationEditor.exe[/cyan] -> "
-        "[cyan]Save As[/cyan] (no edits), copy into <ledblinky_dir>\\lwa\\, assign it as the FE "
-        "or screen-saver animation, and set [cyan]LightFEControls=0[/cyan] so nothing overrides "
-        "the calibration colors. Then compare the panel to the legend above."
-    )
+    _print_how_to_play_lwax()
+    console.print("While it plays, set [cyan]LightFEControls=0[/cyan] in Settings.ini so nothing overrides its "
+                  "colors. Then compare the panel to the legend above.")
 
 
 # ─── add-system ───────────────────────────────────────────────────────────────

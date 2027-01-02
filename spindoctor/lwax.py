@@ -10,14 +10,14 @@ See ``docs/cabinet-architecture-reference.md`` → "LEDBlinky Animation Files
   redeclares ``Intensity``/``State`` for a controller when its values changed
   from the previous frame, matching the format LedBlinky's own Animation
   Editor produces.
-- **A file built by this module cannot be loaded by LedBlinky as-is.**
-  LedBlinky Config validates a per-file signature this module cannot
-  reproduce (confirmed to be content-derived but not any standard hash under
-  a wide search — most likely a keyed signature baked into the LedBlinky
-  binary). The one confirmed way to get a valid file: open the generated
-  file in ``LEDBlinkyAnimationEditor.exe`` (ships in
-  ``<ledblinky_dir>\\Plugins\\LEDBlinky\\``) and use Animation → Save As
-  with no edits — the editor signs whatever it saves.
+- **A file built by this module is not signed.** LEDBlinky plays it as it is
+  when ``Settings.ini`` names it. Only LedBlinky Config checks a per-file
+  signature, which this module cannot reproduce (content-derived, but not any
+  standard hash under a wide search — most likely a keyed signature baked into
+  the LedBlinky binary). To add one, open the file in
+  ``LEDBlinkyAnimationEditor.exe`` (ships in
+  ``<ledblinky_dir>\\Plugins\\LEDBlinky\\``) and use Animation → Save As with
+  no edits.
 """
 from __future__ import annotations
 
