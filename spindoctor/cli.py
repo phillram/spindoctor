@@ -1030,7 +1030,7 @@ def config_game_override_set(system_name, game_name,
 
     All ID options accept either a bare integer/numeric string or a full URL
     copied from the scraper or Steam store page — the ID is extracted
-    automatically.
+    automatically. An empty value ("") removes that ID and keeps the others.
 
     \b
     Example — a title that doesn't match well by name:
@@ -1051,7 +1051,7 @@ def config_game_override_set(system_name, game_name,
     from .scraper import extract_screenscraper_id, extract_steam_app_id, extract_thegamesdb_id
 
     screenscraper_id: Optional[int] = None
-    if screenscraper_id_raw is not None:
+    if screenscraper_id_raw:
         screenscraper_id = extract_screenscraper_id(screenscraper_id_raw)
         if screenscraper_id is None:
             err_console.print(
@@ -1061,7 +1061,7 @@ def config_game_override_set(system_name, game_name,
             sys.exit(1)
 
     thegamesdb_id: Optional[int] = None
-    if thegamesdb_id_raw is not None:
+    if thegamesdb_id_raw:
         thegamesdb_id = extract_thegamesdb_id(thegamesdb_id_raw)
         if thegamesdb_id is None:
             err_console.print(
@@ -1071,7 +1071,7 @@ def config_game_override_set(system_name, game_name,
             sys.exit(1)
 
     steam_app_id: Optional[str] = None
-    if steam_app_id_raw is not None:
+    if steam_app_id_raw:
         steam_app_id = extract_steam_app_id(steam_app_id_raw)
         if steam_app_id is None:
             err_console.print(
@@ -1090,10 +1090,21 @@ def config_game_override_set(system_name, game_name,
         entry["thegamesdb_id"] = thegamesdb_id
     if steam_app_id is not None:
         entry["steam_app_id"] = steam_app_id
+    for key, raw in (("screenscraper_id", screenscraper_id_raw), ("thegamesdb_id", thegamesdb_id_raw),
+                     ("steam_app_id", steam_app_id_raw)):
+        if raw == "":
+            entry.pop(key, None)
     system_map[game_name] = entry
+    if not entry:
+        del system_map[game_name]
     overrides[system_name] = system_map
+    if not system_map:
+        del overrides[system_name]
     config.game_overrides = overrides
     save_config(config)
+    if not entry:
+        console.print(f"[green]✓[/green] {escape(game_name)} on {escape(system_name)} has no saved ID any more.")
+        return
     console.print(
         f"[green]✓[/green] Override saved for [cyan]{system_name}[/cyan] / "
         f"[cyan]{game_name}[/cyan]:"
@@ -5940,9 +5951,10 @@ def theme_fill(system, all_systems, default_theme, screen_size, refit, apply, ve
     boxes = {}
     results = _run_one(system, boxes)
     if not results:
+        folder = f"Media\\{system}\\Video"
         console.print(
             f"[yellow]No video files found[/yellow] in "
-            f"[cyan]Media\\{system}\\Video\\[/cyan] — nothing to do."
+            f"[cyan]{escape(folder)}[/cyan] — nothing to do."
         )
         return
 
@@ -7748,18 +7760,136 @@ def _note_source_errors(client, game_name: str, failed: dict, out) -> None:
                       f"sources have was used:[/yellow] {escape(error)}")
 
 
+class _Lookups:
+    """The lookups of one run: how many failed, and when to stop asking.
+
+    A source that refuses the login, or can't be reached, does the same for
+    every other game, and each try takes time or counts against the allowance.
+    """
+
+    _MOST_UNREACHABLE = 3       # games in a row
+
+    def __init__(self) -> None:
+        self.asked = self.went_wrong = self._unreachable = 0
+        self.stopped = False
+        self.not_started: dict[str, int] = {}   # system → games it has to look up
+
+    def answered(self) -> None:
+        self._unreachable = 0
+
+    def failed(self, error, out) -> None:
+        """Count *error* (a MetadataError), and stop the run when the next game would end the same."""
+        self.went_wrong += 1
+        causes = getattr(error, "source_errors", ()) or (str(error),)
+        if error.answered:
+            self._unreachable = 0       # another source works
+        elif all(_is_fatal_scraper_error(cause) for cause in causes):
+            self._stop(out, "The source would answer the same for every other game. Check its login in Setup, "
+                            "or wait if the message says that the lookups are used up.")
+        elif all(_is_fatal_scraper_error(cause) or _is_network_error(cause) for cause in causes):
+            self._unreachable += 1
+            if self._unreachable >= self._MOST_UNREACHABLE:
+                self._stop(out, f"No connection for {self._unreachable} games in a row. Check the internet connection.")
+        else:
+            self._unreachable = 0
+
+    def _stop(self, out, why: str) -> None:
+        self.stopped = True
+        out.print(f"  [red bold]Stopped looking up games.[/red bold] {why}")
+        _mark_failed()
+
+    def skip_system(self, sys_name: str, games: int) -> None:
+        self.not_started[sys_name] = games
+        console.print(f"  [yellow]{games} game(s) not looked up, as the run stopped.[/yellow]")
+
+    def finish(self) -> None:
+        if self.not_started:
+            console.print(f"\n  [yellow bold]Systems not looked up ({len(self.not_started)}):[/yellow bold]")
+            for sys_name, games in self.not_started.items():
+                console.print(f"    {escape(sys_name)}: [yellow]{games} game(s)[/yellow]")
+        if self.went_wrong and self.went_wrong == self.asked:
+            _mark_failed()
+
+
+def _has_games_to_look_up(config: Config, db, sys_name: str) -> bool:
+    """Say so when a system has no games in its database: that isn't complete."""
+    if db.games():
+        return True
+    known = {name.casefold(): name for name in get_systems(config)}
+    if sys_name.casefold() in known:
+        console.print(
+            "  [yellow]No games in its database yet, so there is nothing to look up.[/yellow] "
+            f"Add them first: [cyan]update-db --system \"{escape(sys_name)}\" --apply[/cyan] "
+            "(in the app: Sync database to ROMs)."
+        )
+    else:
+        from difflib import get_close_matches
+
+        near = get_close_matches(sys_name.casefold(), list(known), n=1)
+        hint = f" Did you mean {escape(known[near[0]])}?" if near else ""
+        err_console.print(f"  [red]There is no system named {escape(sys_name)}.[/red]{hint}")
+        _mark_failed()
+    return False
+
+
+def _print_source(client) -> None:
+    """Say which source(s) a run asks: the default depends on which logins exist."""
+    from .scraper import sources_used
+
+    names = sources_used(client)
+    if names:
+        console.print(f"[dim]{'Sources' if len(names) > 1 else 'Source'}: {', then '.join(names)}[/dim]")
+
+
+def _saved_ids(client, sys_name: str, game_name: str) -> "tuple[list[str], list[str]]":
+    """The source IDs set for a game (``config game-override``), as text: those
+    of a source this run asks, and the others."""
+    from .scraper import sources_used
+
+    asked, saved = sources_used(client), get_game_override(sys_name, game_name)
+    used, unused = [], []
+    for key, label in (("screenscraper_id", "ScreenScraper"), ("thegamesdb_id", "TheGamesDB")):
+        if saved.get(key) and asked:
+            (used if label in asked else unused).append(f"{label} ID {saved[key]}")
+    return used, unused
+
+
+def _note_unused_ids(client, sys_name: str, game_name: str, out) -> None:
+    used, unused = _saved_ids(client, sys_name, game_name)
+    if unused and not used:
+        out.print(f"  [yellow]{escape(game_name)} is looked up by its name:[/yellow] its {' and '.join(unused)} "
+                  "needs that source.")
+
+
+def _nothing_found(client, sys_name: str, game_name: str) -> str:
+    """Why a game without a candidate has none."""
+    used, _unused = _saved_ids(client, sys_name, game_name)
+    return f"nothing found for its {' and '.join(used)}" if used else "no match found"
+
+
 def _print_source_errors(failed: dict) -> None:
     for label, games in failed.items():
         console.print(f"  [yellow]{label} failed for {len(games)} game(s).[/yellow] What it has for "
                       "them is missing here. Run again when it works to fill that in.")
 
 
+def _source_id_text(candidate) -> str:
+    """Where a candidate is from, with its ID if ``config game-override`` takes it."""
+    from .scraper import _SOURCE_LABELS
+
+    label = _SOURCE_LABELS.get(candidate.source, candidate.source)
+    if candidate.source in ("screenscraper", "thegamesdb") and candidate.source_id:
+        return f"{label} ID {candidate.source_id}"
+    return label
+
+
 def _settle_matches(candidates_map: dict, sys_name: str, threshold: float,
                     interactive: bool, skip_ambiguous: bool, titles: dict) -> tuple[dict, dict]:
     """Which game each name in *candidates_map* (name → candidates) is.
 
-    The rules of both ``fetch-meta`` and ``fetch-media``: a saved choice or
-    skip comes first, then a best match of at least *threshold*. The rest are
+    The rules of both ``fetch-meta`` and ``fetch-media``: an ID set for the
+    game comes first, then a saved choice or skip, then a best match of at
+    least *threshold*. The rest are
     ambiguous: left out, asked about, or settled for the one the source has
     under the ROM's file name, else for the best match when it looks like the
     game at all. A set name such as ``sf2`` looks like no title, so the game's
@@ -7775,7 +7905,10 @@ def _settle_matches(candidates_map: dict, sys_name: str, threshold: float,
     decisions = load_cache(sys_name)
     settled, undecided = {}, {}
     for name, cands in candidates_map.items():
-        resolved, chosen = cached_match(name, cands, decisions)
+        saved_ids = get_game_override(sys_name, name)
+        forced = next((c for c in cands if c.source_id
+                       and str(c.source_id) == str(saved_ids.get(f"{c.source}_id"))), None)
+        resolved, chosen = (True, forced) if forced else cached_match(name, cands, decisions)
         if not resolved:
             undecided[name] = cands
         elif chosen is not None:
@@ -7784,14 +7917,17 @@ def _settle_matches(candidates_map: dict, sys_name: str, threshold: float,
     settled.update(sure)
 
     if ambiguous and skip_ambiguous:
-        # Explicit skip mode — log and move on. Used by the GUI so
-        # the subprocess never blocks on stdin. The skipped games
-        # remain incomplete and surface in the next `audit` pass.
-        console.print(
-            f"\n[yellow]Skipping {len(ambiguous)} ambiguous "
-            f"match(es)[/yellow] (--skip-ambiguous). Review with "
-            f"[cyan]audit[/cyan] or re-run without the flag."
-        )
+        # Used by the GUI, so the subprocess never blocks on stdin.
+        console.print(f"\n[yellow]{len(ambiguous)}[/yellow] game(s) without a sure match "
+                      f"(confidence < {threshold:.0%}) are left out. The closest ones are:")
+        for name, cands in ambiguous.items():
+            console.print(f"  {escape(name)}")
+            for cand in cands[:3]:
+                year = f" ({cand.year})" if cand.year else ""
+                console.print(f"    {escape(cand.name)}{escape(year)}, {cand.match_score:.0%}, "
+                              f"{escape(_source_id_text(cand))}")
+        console.print("To use one, save its ID for the game ([cyan]config game-override set[/cyan], or in the app: "
+                      "the ID boxes on Metadata & Media), then run this again.")
     elif ambiguous and interactive:
         console.print(
             f"\n[yellow]{len(ambiguous)}[/yellow] game(s) need manual selection "
@@ -7818,7 +7954,8 @@ def _settle_matches(candidates_map: dict, sys_name: str, threshold: float,
                 console.print(f"\n[yellow]{len(games)}[/yellow] game(s) {what}")
             for name, best in games.items():
                 how = ", found by its file name" if best.by_file_name else ""
-                console.print(f"  {escape(name)} → {escape(best.name)} ({best.match_score:.0%}{how})")
+                which = f", {escape(_source_id_text(best))}" if games is far else ""
+                console.print(f"  {escape(name)} → {escape(best.name)} ({best.match_score:.0%}{how}){which}")
     return settled, ambiguous
 
 
@@ -7906,6 +8043,7 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
 
     out_base = Path(output_dir) if output_dir else None
     _print_dry_run(apply_changes)
+    _print_source(client)
 
     if game and not system:
         err_console.print("[red]--game requires --system NAME (one system at a time).[/red]")
@@ -7914,11 +8052,13 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
     # Consolidated cross-system summary, printed after the loop below —
     # (system_name, game_name, reason).
     all_unresolved: list[tuple[str, str, str]] = []
-    asked = went_wrong = 0   # games looked up, and lookups that failed
+    lookups = _Lookups()
 
     for sys_name in systems:
         console.print(f"\n[blue bold]{sys_name}[/blue bold]")
         db = load_database(sys_name, config.databases_dir)
+        if not _has_games_to_look_up(config, db, sys_name):
+            continue
 
         if fetch_all:
             targets = [g for g in db.games().values()
@@ -7954,42 +8094,46 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
             console.print("  [green]All metadata complete (or all ignored).[/green]")
             continue
 
+        if lookups.stopped:
+            lookups.skip_system(sys_name, len(targets))
+            continue
+
         console.print(f"  Looking up metadata for [cyan]{len(targets)}[/cyan] games…")
 
         # ── Phase 1: collect all candidates ──────────────────────────────────
         candidates_map: dict[str, list] = {}
-        fetch_errors: list[str] = []
+        not_found: dict[str, str] = {}      # game name → why it has no candidates
+        not_tried = 0                       # of these, the ones the run stopped before
         failed_sources: dict[str, list[str]] = {}
 
-        scraper_aborted = False
         with _make_progress(count=True) as prog:
             task = prog.add_task("Searching…", total=len(targets))
             for game in targets:
-                if scraper_aborted:
+                if lookups.stopped:
+                    not_found[game.name] = "not looked up, as the run stopped"
+                    not_tried += 1
                     prog.advance(task)
                     continue
-                prog.update(task, description=f"[dim]{game.name[:40]}[/dim]")
-                asked += 1
+                prog.update(task, description=f"[dim]{escape(game.name[:40])}[/dim]")
+                _note_unused_ids(client, sys_name, game.name, prog.console)
+                lookups.asked += 1
                 try:
                     cands = client.fetch_with_search(game.name, sys_name,
                                                      threshold=match_thresh)
                     _note_source_errors(client, game.name, failed_sources, prog.console)
+                    lookups.answered()
                     if cands:
                         candidates_map[game.name] = cands
                     else:
-                        fetch_errors.append(game.name)
+                        not_found[game.name] = _nothing_found(client, sys_name, game.name)
                 except MetadataError as e:
-                    fetch_errors.append(game.name)
-                    went_wrong += 1
-                    err_str = str(e)
-                    console.print(f"  [red]Error [{game.name}]:[/red] {err_str}")
-                    if _is_fatal_scraper_error(err_str):
-                        console.print(
-                            "  [red bold]Fatal scraper error — stopping metadata "
-                            "resolution to protect API quota.[/red bold]"
-                        )
-                        scraper_aborted = True
-                        _mark_failed()
+                    if e.answered:
+                        _note_source_errors(e, game.name, failed_sources, prog.console)
+                        not_found[game.name] = "no match found, and a source failed"
+                    else:
+                        not_found[game.name] = "the lookup failed"
+                        prog.console.print(f"  [red]Error for {escape(game.name)}:[/red] {escape(str(e))}")
+                    lookups.failed(e, prog.console)
                 prog.advance(task)
 
         # ── Phase 2: resolve ambiguous matches ────────────────────────────────
@@ -8033,13 +8177,14 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
 
         for target in targets:
             if not auto_resolved.get(target.name):
-                reason = "not found" if target.name in fetch_errors else "ambiguous — skipped"
+                reason = not_found.get(target.name, "ambiguous — skipped")
                 all_unresolved.append((sys_name, target.name, reason))
 
         console.print(
             f"  Updated: [green]{updated}[/green]  "
             f"Ambiguous: [yellow]{len(ambiguous)}[/yellow]  "
-            f"Not found: [red]{len(fetch_errors)}[/red]"
+            f"Not found: [red]{len(not_found) - not_tried}[/red]"
+            + (f"  Not looked up: [red]{not_tried}[/red]" if not_tried else "")
         )
         if replaced_count:
             console.print(f"  {'Replaced' if apply_changes else 'Would replace'} "
@@ -8058,8 +8203,7 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
         console.print(f"  [yellow bold]Games with unresolved metadata ({len(all_unresolved)}):[/yellow bold]")
         for sys_name, gname, reason in all_unresolved:
             console.print(f"    {escape(f'[{sys_name}] {gname}')}: [yellow]{reason}[/yellow]")
-    if went_wrong and went_wrong == asked:
-        _mark_failed()
+    lookups.finish()
 
     # A dry run writes nothing, the automatic export included.
     _auto_export_audit(config, systems, game_filter=game_filter or None, auto=apply_changes)
@@ -8069,8 +8213,6 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
 
 _FATAL_SCRAPER_PATTERNS = (
     "500 server error",
-    "429 client error",
-    "quota",          # SS: "Erreur : Vous avez atteint votre quota journalier"
     "api error",      # raised by _raise_if_ss_error for any erreur-key response
 )
 
@@ -8089,8 +8231,10 @@ _NETWORK_ERROR_PATTERNS = (
 def _is_fatal_scraper_error(msg: str) -> bool:
     """Return True when a MetadataError indicates a server/quota problem where
     retrying remaining games would just consume more API quota pointlessly."""
+    from .scraper import is_refusal
+
     lower = msg.lower()
-    return any(p in lower for p in _FATAL_SCRAPER_PATTERNS)
+    return is_refusal(msg) or any(p in lower for p in _FATAL_SCRAPER_PATTERNS)
 
 
 def _is_network_error(msg: str) -> bool:
@@ -8188,6 +8332,7 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
     match_thresh = threshold if threshold is not None else config.match_threshold
 
     _print_dry_run(apply_changes)
+    _print_source(client)
 
     if game and not system:
         err_console.print("[red]--game requires --system NAME (one system at a time).[/red]")
@@ -8201,17 +8346,19 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
     before_log: dict[tuple[str, str], dict[str, str]] = {}
     # → LaunchBox platform whose version lent the wheel logo.
     borrow_log: dict[tuple[str, str], str] = {}
-    asked = went_wrong = 0   # games looked up, and lookups that failed
+    lookups = _Lookups()
 
     for sys_name in systems:
         console.print(f"\n[blue bold]{sys_name}[/blue bold]")
         db = load_database(sys_name, config.databases_dir)
+        if not _has_games_to_look_up(config, db, sys_name):
+            continue
         games = [
             g for g in db.games().values()
             if not config.is_ignored(g.name, sys_name)
         ]
         if not games:
-            console.print("  [yellow]No games in database (or all ignored).[/yellow]")
+            console.print("  [yellow]Every game is on the ignore list.[/yellow]")
             continue
 
         if game_filter:
@@ -8267,6 +8414,11 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                 mt: str(getattr(status, mt, False)) for mt in media_types
             }
 
+        if lookups.stopped:
+            lookups.skip_system(sys_name, len(games))
+            download_log.update(((sys_name, g.name), {mt: "aborted" for mt in media_types}) for g in games)
+            continue
+
         console.print(
             f"  Processing [cyan]{len(games)}[/cyan] games · "
             f"types: {', '.join(media_types)} · "
@@ -8282,31 +8434,31 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
         meta_errors: dict[str, str] = {}   # game_name → error text
         no_match: list[str] = []           # game_name with no scraper match
         total_fail = 0
-        scraper_aborted = False            # set True on fatal API or network error
-        consecutive_net_errors = 0
+        not_tried: set[str] = set()        # the run stopped before these
         with _make_progress(count=True) as prog:
             task = prog.add_task("Resolving metadata…", total=len(games))
             for game in games:
-                if scraper_aborted:
-                    # Remaining games skipped — don't burn more quota.
+                if lookups.stopped:
+                    not_tried.add(game.name)
                     total_fail += len(media_types)
                     prog.advance(task)
                     continue
                 if verbose:
-                    prog.console.print(f"  [dim]Fetching:[/dim] {game.name}")
+                    prog.console.print(f"  [dim]Fetching:[/dim] {escape(game.name)}")
                 else:
-                    prog.update(task, description=f"[dim]meta · {game.name[:35]}[/dim]")
+                    prog.update(task, description=f"[dim]meta · {escape(game.name[:35])}[/dim]")
+                _note_unused_ids(client, sys_name, game.name, prog.console)
                 if hasattr(client, "wanted_types"):
                     # A source list stops asking once this game's missing
                     # types are all found, so a quota-limited source last
                     # in the list is asked only for what the others lack.
                     client.wanted_types = set(needed[game.name])
-                asked += 1
+                lookups.asked += 1
                 try:
                     meta = client.fetch_with_search(game.name, sys_name,
                                                     threshold=match_thresh)
                     _note_source_errors(client, game.name, failed_sources, prog.console)
-                    consecutive_net_errors = 0
+                    lookups.answered()
                     if not meta:
                         no_match.append(game.name)
                         if verbose:
@@ -8331,33 +8483,14 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                                            (f" [dim]({src})[/dim]" if src else "") +
                                            ovr_note)
                 except MetadataError as e:
-                    err_str = str(e)
-                    meta_errors[game.name] = err_str
-                    went_wrong += 1
+                    meta_errors[game.name] = str(e)
+                    if e.answered:
+                        _note_source_errors(e, game.name, failed_sources, prog.console)
                     if verbose:
-                        prog.console.print(f"    [red]→ error: {e}[/red]")
+                        prog.console.print(f"    [red]→ error: {escape(str(e))}[/red]")
                     total_fail += len(media_types)
-                    if _is_fatal_scraper_error(err_str):
-                        prog.console.print(
-                            f"  [red bold]Fatal scraper error — stopping metadata "
-                            f"resolution to protect API quota.[/red bold]\n"
-                            f"  {err_str}"
-                        )
-                        scraper_aborted = True
-                    elif _is_network_error(err_str):
-                        consecutive_net_errors += 1
-                        if consecutive_net_errors >= 3:
-                            remaining = len(games) - games.index(game) - 1
-                            prog.console.print(
-                                f"  [red bold]Network unreachable — aborting metadata "
-                                f"resolution ({remaining} games counted as failed).[/red bold]"
-                            )
-                            scraper_aborted = True
-                    else:
-                        consecutive_net_errors = 0
+                    lookups.failed(e, prog.console)
                 prog.advance(task)
-        if scraper_aborted:
-            _mark_failed()
 
         # ── Settle which game each one is, and flatten the download jobs ────
         settled, ambiguous = _settle_matches(
@@ -8420,12 +8553,15 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
             for game in games:
                 gname = game.name
                 console.print(SEP)
-                console.print(f"  [bold]{gname}[/bold]")
+                console.print(f"  [bold]{escape(gname)}[/bold]")
                 if gname in meta_errors:
-                    console.print(f"    [red]metadata error:[/red] {meta_errors[gname]}")
+                    console.print(f"    [red]metadata error:[/red] {escape(meta_errors[gname])}")
                     continue
                 if gname in no_match:
-                    console.print("    [yellow]no match found on scraper[/yellow]")
+                    console.print(f"    [yellow]{_nothing_found(client, sys_name, gname)}[/yellow]")
+                    continue
+                if gname in not_tried:
+                    console.print("    [yellow]not looked up, as the run stopped[/yellow]")
                     continue
                 if gname in not_settled:
                     console.print(f"    [yellow]{escape(not_settled[gname])}[/yellow]")
@@ -8518,15 +8654,15 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
             for game in games:
                 gname = game.name
                 console.print(SEP)
-                console.print(f"  [bold]{gname}[/bold]")
+                console.print(f"  [bold]{escape(gname)}[/bold]")
 
                 if gname in meta_errors:
-                    console.print(f"    [red]metadata error:[/red] {meta_errors[gname]}")
+                    console.print(f"    [red]metadata error:[/red] {escape(meta_errors[gname])}")
                     download_log_sys[gname] = {mt: "no_metadata" for mt in media_types}
                     continue
 
                 if gname in no_match:
-                    console.print("    [yellow]no match found on scraper[/yellow]")
+                    console.print(f"    [yellow]{_nothing_found(client, sys_name, gname)}[/yellow]")
                     download_log_sys[gname] = {mt: "no_match" for mt in media_types}
                     continue
 
@@ -8535,8 +8671,8 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                     download_log_sys[gname] = {mt: "ambiguous" for mt in media_types}
                     continue
 
-                if scraper_aborted and gname not in results_by_game:
-                    console.print("    [dim]skipped — scraper aborted[/dim]")
+                if gname in not_tried:
+                    console.print("    [yellow]not looked up, as the run stopped[/yellow]")
                     download_log_sys[gname] = {mt: "aborted" for mt in media_types}
                     continue
 
@@ -8590,6 +8726,7 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                 f"No URL: [yellow]{dry_no_url}[/yellow]  "
                 f"No match: [yellow]{len(no_match)}[/yellow]  "
                 f"Not sure: [yellow]{len(not_settled)}[/yellow]"
+                + (f"  Not looked up: [red]{len(not_tried)}[/red]" if not_tried else "")
             )
         else:
             console.print(
@@ -8597,6 +8734,7 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                 f"Skipped (existing): [dim]{total_skip}[/dim]  "
                 f"No URL: [yellow]{sum(1 for r in all_results if not r.success and not r.skipped and 'No URL' in (r.error or ''))}[/yellow]  "
                 f"Failed: [red]{sum(1 for r in all_results if not r.success and not r.skipped and 'No URL' not in (r.error or ''))}[/red]"
+                + (f"  Not looked up: [red]{len(not_tried)}[/red]" if not_tried else "")
             )
         # A file its source no longer has is listed, and doesn't fail a whole
         # wheel: it fails again on every run, and the GUI's full refresh would
@@ -8624,8 +8762,7 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
         console.print(f"  [yellow bold]Games with missing media ({len(missing_by_game)}):[/yellow bold]")
         for (sys_name, gname), missing in missing_by_game.items():
             console.print(f"    {escape(f'[{sys_name}] {gname}')}: [yellow]{', '.join(missing)}[/yellow]")
-    if went_wrong and went_wrong == asked:
-        _mark_failed()
+    lookups.finish()
 
     _auto_export_audit(
         config, systems,
@@ -9272,11 +9409,7 @@ def media_scan_cmd(
         console.print(f"\n[dim]CSV report:[/dim] {report_csv}")
 
     if not apply_import:
-        if combined.matched or combined.replacement:
-            console.print(
-                "\n[dim]Re-run with[/dim] [cyan]--apply[/cyan] "
-                "[dim]to import matched files (default action: copy).[/dim]"
-            )
+        _print_import_preview(combined, action, overwrite)
         return
 
     if combined.matched or (overwrite and combined.replacement):
@@ -9311,6 +9444,33 @@ def media_scan_cmd(
             "\n[yellow]Nothing to import.[/yellow] "
             "(Pass --overwrite to also import the 'replacement' bucket.)"
         )
+
+
+def _print_import_preview(report, action: str, overwrite: bool) -> None:
+    """Which file would go where, for ``media-scan`` without --apply."""
+    verb = {"copy": "copied", "move": "moved", "link": "linked"}[action]
+    incoming = [*report.matched, *(report.replacement if overwrite else ())]
+    if incoming:
+        console.print(f"\n[cyan]{len(incoming)}[/cyan] file(s) would be {verb}:")
+    for match in incoming:
+        console.print(f"  {escape(match.local.path.name)} → {escape(f'{match.system}: {match.game_name}')}, "
+                      f"{match.local.media_type}"
+                      + (f", [yellow]replaces {escape(match.target_path.name)}[/yellow]"
+                         if match.target_exists and match.target_path else ""))
+    if report.replacement and not overwrite:
+        console.print(f"\n[yellow]{len(report.replacement)}[/yellow] file(s) would stay out, as their games have "
+                      "that media already. Add [cyan]--overwrite[/cyan] to replace it:")
+        for match in report.replacement:
+            console.print(f"  {escape(match.local.path.name)} → {escape(f'{match.system}: {match.game_name}')}, "
+                          f"{match.local.media_type}")
+    used = {match.local.path for match in (*report.matched, *report.replacement)}
+    for matches, what in ((report.unmatched, "match no game"),
+                          (report.unknown_type, "are of a kind that can't be told from their folder (such as Wheels)")):
+        names = sorted({match.local.path.name for match in matches if match.local.path not in used}, key=str.lower)
+        if names:
+            console.print(f"\n[dim]{len(names)} file(s) {what}:[/dim] {escape(', '.join(names))}")
+    if incoming:
+        console.print(f"\nRe-run with [cyan]--apply[/cyan] to {action} them.")
 
 
 # ─── check-videos ─────────────────────────────────────────────────────────────
@@ -18970,6 +19130,9 @@ def _print_edit_table(plan: dict, title: str) -> None:
 @cli.command("batch-edit")
 @_single_system_option("--system", "-s", required=False, default=None,
               help="System whose database to edit.")
+@click.option("--all", "all_systems", is_flag=True,
+              help="Edit every system's database. Merged wheels, the Toolkit, and the Main Menu "
+                   "are left out.")
 @click.option("--filter", "filters", multiple=True,
               help="Filter clause: name=*Mario*, genre=Action, year=1980-1989, "
                    "manufacturer=Nintendo, missing=rating. May be repeated.")
@@ -18991,7 +19154,9 @@ def _print_edit_table(plan: dict, title: str) -> None:
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Execute the edit. Without this flag, dry-run only.")
 @click.option("--report", "report_path", default=None, type=click.Path(dir_okay=False),
-              help="Write a CSV preview to this path (game,field,before,after).")
+              help="Write a CSV preview to this path (game,field,before,after). Without a "
+                   "change, it lists each matching game's fields, as --from-csv reads them. "
+                   "With --all, a system column comes first.")
 @click.option("--undo", "undo_manifest", default=None, type=click.Path(exists=True),
               help="Put back the fields this manifest's edit changed. One changed "
                    "again since keeps its value and is listed (exit code 1).")
@@ -19000,7 +19165,7 @@ def _print_edit_table(plan: dict, title: str) -> None:
 @click.option("--output-dir", default=None, type=click.Path(),
               help="Write the edited DB into <output-dir>/Databases/<system>/ "
                    "instead of the live HyperSpin tree.")
-def batch_edit(system, filters, game, set_clauses, clear_fields, append_clauses,
+def batch_edit(system, all_systems, filters, game, set_clauses, clear_fields, append_clauses,
                prepend_clauses, csv_file, apply_changes, report_path, undo_manifest,
                list_manifests_flag, output_dir):
     """Edit metadata fields across many games in one shot.
@@ -19013,11 +19178,16 @@ def batch_edit(system, filters, game, set_clauses, clear_fields, append_clauses,
     written.  Only the changed fields' text changes in the XML.
 
     \b
+    Without --set, --clear, --append or --prepend, the games that match are
+    listed and nothing is changed.  --all makes one undo manifest per system.
+
+    \b
     Examples:
       spindoctor batch-edit --system MAME --filter genre=Action --set rating=5
       spindoctor batch-edit --system MAME --filter year=1980-1989 \\
                             --filter manufacturer=Capcom --set genre=Action --apply
       spindoctor batch-edit --system MAME --filter missing=rating --set rating=3
+      spindoctor batch-edit --all --filter missing=genre --report no-genre.csv
       spindoctor batch-edit --system Doom --from-csv doom-details.csv --apply
       spindoctor batch-edit --undo ~/.spindoctor/edits/edit-20260428_120000.json
       spindoctor batch-edit --list-manifests
@@ -19025,7 +19195,8 @@ def batch_edit(system, filters, game, set_clauses, clear_fields, append_clauses,
     from .edit import (
         EDIT_DIR, EditChange, apply_batch_edit, build_filter,
         edit_manifest_summary, find_matching_games, list_edit_manifests,
-        plan_batch_edit, undo_batch_edit, write_edit_report,
+        plan_batch_edit, undo_batch_edit, write_edit_report, write_games_report,
+        write_systems_report,
     )
 
     config = _cfg()
@@ -19089,8 +19260,10 @@ def batch_edit(system, filters, game, set_clauses, clear_fields, append_clauses,
             "--from-csv gives each game its own values; use it without --filter, "
             "--game, --set, --clear, --append and --prepend."
         )
-    if not system:
-        err_console.print("[red]--system is required for batch-edit.[/red]")
+    if all_systems and (system or game or csv_file):
+        raise click.UsageError("--all covers every system; use it without --system, --game and --from-csv.")
+    if not system and not all_systems:
+        err_console.print("[red]batch-edit needs --system NAME, or --all.[/red]")
         sys.exit(1)
     _check_config(config)
 
@@ -19100,9 +19273,9 @@ def batch_edit(system, filters, game, set_clauses, clear_fields, append_clauses,
         return
 
     try:
-        edit_filter = build_filter(system, filters)
+        build_filter(system or "", filters)     # the same for every system
     except ValueError as e:
-        err_console.print(f"[red]Bad --filter:[/red] {e}")
+        err_console.print(f"[red]Bad --filter:[/red] {escape(str(e))}")
         sys.exit(1)
 
     changes: list[EditChange] = []
@@ -19122,13 +19295,14 @@ def batch_edit(system, filters, game, set_clauses, clear_fields, append_clauses,
         err_console.print(f"[red]Bad change spec:[/red] {e}")
         sys.exit(1)
 
-    if not changes:
+    if not changes and not (filters or game or report_path):
         err_console.print(
             "[red]No changes specified. Use --set / --clear / --append / --prepend.[/red]"
         )
         sys.exit(1)
 
-    games = find_matching_games(config, edit_filter)
+    systems = _resolve_systems(config, None, True, own_games=True) if all_systems else [system]
+    matching = {name: find_matching_games(config, build_filter(name, filters)) for name in systems}
     if game:
         known = load_database(system, config.databases_dir).games()
         name = game if game in known else next((n for n in known if n.casefold() == game.casefold()), None)
@@ -19136,49 +19310,86 @@ def batch_edit(system, filters, game, set_clauses, clear_fields, append_clauses,
             err_console.print(f"[red]{escape(system)}'s database has no game named {escape(game)}.[/red] "
                               "Nothing was changed.")
             sys.exit(1)
-        games = [g for g in games if g.name == name]
-    if not games:
+        matching = {system: [g for g in matching[system] if g.name == name]}
+    matching = {name: games for name, games in matching.items() if games}
+    if not matching:
         console.print("[yellow]No games match the filter.[/yellow]")
         return
 
-    plan = plan_batch_edit(games, changes)
-    if not plan:
+    out = Path(report_path) if report_path else None
+    if not changes:
+        for name, games in matching.items():
+            _print_games_to_edit(name, games)
+        if out:
+            write_games_report(matching, out, with_system=all_systems)
+            console.print(f"[dim]CSV report:[/dim] {out}")
+        console.print("No change was given, so nothing is changed. "
+                      "To change these games, add a field and its new value (--set genre=Action).")
+        return
+
+    plans = {name: plan for name, plan in
+             ((name, plan_batch_edit(games, changes)) for name, games in matching.items()) if plan}
+    if not plans:
         console.print("[yellow]Filter matched games but no fields would change.[/yellow]")
         return
 
-    console.print(Panel(
-        f" batch-edit — {system}: {len(plan)} game(s), "
-        f"{sum(len(v) for v in plan.values())} field change(s) ",
-        style="bold blue",
-    ))
-    _print_edit_table(plan, title=f"{system} — pending edits")
+    for name, plan in plans.items():
+        console.print(Panel(
+            f" batch-edit — {escape(name)}: {len(plan)} game(s), "
+            f"{sum(len(v) for v in plan.values())} field change(s) ",
+            style="bold blue",
+        ))
+        _print_edit_table(plan, title=f"{escape(name)} — pending edits")
 
-    if report_path:
-        out = Path(report_path)
-        write_edit_report(games, changes, out)
+    if out:
+        if all_systems:
+            write_systems_report(plans, out)
+        else:
+            write_edit_report(matching[system], changes, out)
         console.print(f"[dim]CSV report:[/dim] {out}")
 
+    where = f" in {len(plans)} system(s)" if all_systems else ""
     if not apply_changes:
         console.print(
-            f"\n[yellow]{len(plan)}[/yellow] game(s) would be edited. "
+            f"\n[yellow]{sum(len(plan) for plan in plans.values())}[/yellow] game(s){where} would be edited. "
             f"Re-run with [cyan]--apply[/cyan] to write."
         )
         return
 
     out_path = Path(output_dir) if output_dir else None
-    results, manifest = apply_batch_edit(
-        config, system, games, changes, output_dir=out_path,
-    )
-    edited = sum(1 for r in results if not r.skipped)
-    console.print(f"\n[green]+[/green] edited {edited} game(s)")
-    for r in results:
-        if r.skipped:
-            console.print(f"  [dim]·[/dim] {r.game_name} — {r.reason}")
-    if manifest:
-        console.print(
-            f"Manifest: {manifest.name}\n"
-            f"  Run [cyan]spindoctor batch-edit --undo {manifest}[/cyan] to revert."
-        )
+    for name in plans:
+        try:
+            results, manifest = apply_batch_edit(
+                config, name, matching[name], changes, output_dir=out_path,
+            )
+        except (OSError, ValueError) as e:
+            if not all_systems:
+                raise
+            err_console.print(f"[red]{escape(name)} was not changed:[/red] {escape(str(e))}")
+            _mark_failed()
+            continue
+        edited = sum(1 for r in results if not r.skipped)
+        console.print(f"\n[green]+[/green] edited {edited} game(s)" + (f" on {escape(name)}" if all_systems else ""))
+        for r in results:
+            if r.skipped:
+                console.print(f"  [dim]·[/dim] {escape(r.game_name)} — {r.reason}")
+        if manifest:
+            console.print(
+                f"Manifest: {manifest.name}\n"
+                f"  Run [cyan]spindoctor batch-edit --undo {manifest}[/cyan] to revert."
+            )
+
+
+def _print_games_to_edit(system: str, games: list) -> None:
+    """``batch-edit`` without a change: what the matching games have now."""
+    tbl = Table(title=f"{escape(system)}: {len(games)} matching game(s)", box=box.SIMPLE)
+    tbl.add_column("Game", style="cyan", overflow="fold")
+    fields = ("year", "genre", "manufacturer", "rating", "players")
+    for field_name in fields:
+        tbl.add_column(field_name.capitalize(), overflow="fold")
+    for game in sorted(games, key=lambda g: g.name.lower()):
+        tbl.add_row(escape(game.name), *(escape(getattr(game, f, "") or "") or "[dim](empty)[/dim]" for f in fields))
+    console.print(tbl)
 
 
 def _batch_edit_from_csv(config, system, csv_path: Path, apply_changes, report_path,

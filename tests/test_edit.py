@@ -1433,3 +1433,82 @@ def test_a_launcher_ini_without_a_program_is_renamed_once(isolated_config, tmp_p
     assert result.exit_code == 0, result.output
     assert (inis / "Hades II.ini").read_bytes() == b"[Hades II]\nFadeTitle=Hades\n"
     assert not (inis / "Hades.ini").exists()
+
+
+# ─── batch-edit over every system, and without a change ──────────────────────
+
+def _two_systems(tmp_path):
+    """nes with three games, snes with one, and a merged wheel."""
+    cfg = build_nes_library(tmp_path)
+    for name in ("snes", "My Mix"):
+        folder = cfg.databases_dir / name
+        folder.mkdir()
+        db = HyperspinDatabase(name, folder / f"{name}.xml")
+        db.upsert_game(GameEntry(name="contra3", description="Contra III", genre="Action", rating=""))
+        db.save()
+    (cfg.databases_dir / "My Mix" / ".spindoctor-synthetic").touch()
+    return cfg
+
+
+def _rating(cfg, system, game):
+    return {g.name: g for g in find_matching_games(cfg, build_filter(system, []))}[game].rating
+
+
+def test_batch_edit_all_edits_every_system_but_the_merged_wheels(isolated_config, tmp_path):
+    cfg = _two_systems(tmp_path)
+    report = tmp_path / "report.csv"
+    command = ["batch-edit", "--all", "--filter", "genre=Action", "--set", "rating=4", "--report", str(report)]
+
+    preview = CliRunner().invoke(cli, command)
+    assert preview.exit_code == 0, preview.output
+    assert "3 game(s) in 2 system(s) would be edited" in preview.output
+    assert _rating(cfg, "nes", "contra") == ""
+    assert report.read_text(encoding="utf-8").splitlines() == [
+        "system,game,field,before,after", "nes,contra,rating,,4", "nes,zelda,rating,5,4", "snes,contra3,rating,,4"]
+
+    applied = CliRunner().invoke(cli, [*command, "--apply"])
+    assert applied.exit_code == 0, applied.output
+    assert [_rating(cfg, *game) for game in (("nes", "contra"), ("snes", "contra3"), ("My Mix", "contra3"))
+            ] == ["4", "4", ""]
+    for manifest in list_edit_manifests():      # one for each system
+        undo_batch_edit(manifest, cfg)
+    assert [_rating(cfg, *game) for game in (("nes", "contra"), ("nes", "zelda"), ("snes", "contra3"))
+            ] == ["", "5", ""]
+
+
+def test_batch_edit_all_goes_on_after_a_system_it_cant_write(isolated_config, tmp_path):
+    cfg = _two_systems(tmp_path)
+    xml = cfg.databases_dir / "nes" / "nes.xml"
+    xml.write_text(xml.read_text(encoding="utf-8").replace("</menu>", '<game name="contra"/></menu>'),
+                   encoding="utf-8")
+
+    result = CliRunner().invoke(cli, ["batch-edit", "--all", "--filter", "missing=rating", "--set", "rating=4",
+                                      "--apply"])
+
+    assert result.exit_code == 1
+    assert "nes was not changed" in result.output and _rating(cfg, "snes", "contra3") == "4"
+
+
+@pytest.mark.parametrize("extra", [["--game", "mario"], ["--system", "nes"]])
+def test_batch_edit_all_is_not_for_one_game_or_system(isolated_config, tmp_path, extra):
+    _two_systems(tmp_path)
+    result = CliRunner().invoke(cli, ["batch-edit", "--all", *extra, "--set", "rating=4"])
+    assert result.exit_code == 2 and "--all covers every system" in result.output
+
+
+def test_batch_edit_without_a_change_lists_the_games(isolated_config, tmp_path):
+    """The app's Report alone was refused."""
+    cfg = build_nes_library(tmp_path)
+    report = tmp_path / "games.csv"
+    before = (cfg.databases_dir / "nes" / "nes.xml").read_bytes()
+
+    result = CliRunner().invoke(cli, ["batch-edit", "--system", "nes", "--filter", "genre=Action",
+                                      "--report", str(report), "--apply"])
+
+    assert result.exit_code == 0, result.output
+    assert "zelda" in result.output and "contra" in result.output and "mario" not in result.output
+    assert (cfg.databases_dir / "nes" / "nes.xml").read_bytes() == before
+    rows, problems = edit_mod.read_edit_csv(report)     # what --from-csv takes
+    assert not problems and {game: values.get("rating") for _line, game, values in rows} == {
+        "zelda": "5", "contra": None}
+    assert CliRunner().invoke(cli, ["batch-edit", "--system", "nes"]).exit_code == 1

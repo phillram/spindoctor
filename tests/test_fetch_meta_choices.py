@@ -343,3 +343,124 @@ def test_a_source_that_fails_is_shown_while_another_answers(
     out = " ".join(result.output.split())
     assert out.count("HTTP 430 (quota)") == 1       # not once per game
     assert "ScreenScraper failed for 3 game(s)" in out
+
+
+def _failing_source(monkeypatch, *errors):
+    """A source whose answers are *errors* in turn, then the last one again; None is "no such game"."""
+    asked = []
+
+    def look_up(name, _system, **_kw):
+        asked.append(name)
+        error = errors[min(len(asked), len(errors)) - 1]
+        if error:
+            raise scraper.MetadataError(error)
+        return []
+
+    monkeypatch.setattr(scraper, "build_client",
+                        lambda *_a, **_kw: SimpleNamespace(source_name="thegamesdb", fetch_with_search=look_up))
+    return asked
+
+
+_REFUSED = "TheGamesDB fetch failed: 403 Client Error (HTTP 403, raw: [invalid] key)"
+_OFFLINE = "TheGamesDB fetch failed: Connection refused"
+
+
+@pytest.mark.parametrize("errors, tries", [
+    ([_REFUSED], 1),
+    ([_OFFLINE], 3),
+    ([_OFFLINE, _OFFLINE, None, _OFFLINE], 6),      # an answer in between starts the count again
+])
+@pytest.mark.parametrize("command", [
+    ["fetch-meta", "--all-games"], ["fetch-media", "--types", "wheel", "--overwrite"]])
+def test_a_run_stops_when_every_lookup_would_fail(
+    isolated_config, tmp_path, monkeypatch, command, errors, tries,
+):
+    build_nes_library(tmp_path)
+    for system in ("genesis", "snes", "turbo", "zx"):
+        _add_system_with_mario(tmp_path, system)
+    asked = _failing_source(monkeypatch, *errors)
+
+    result = CliRunner().invoke(cli, [*command, "--all"])
+
+    out = " ".join(result.output.split())
+    assert result.exit_code == 1, result.output
+    assert len(asked) == tries
+    assert "Stopped looking up games" in out
+    assert "Systems not looked up" in out and "zx: 1 game(s)" in out
+    assert "ambiguous" not in out
+    if errors == [_REFUSED]:
+        assert "[invalid] key" in out           # not taken for markup
+
+
+@pytest.mark.parametrize("command", [
+    ["fetch-meta", "--all-games"], ["fetch-media", "--types", "wheel", "--overwrite"],
+    ["fetch-media", "--types", "wheel", "--overwrite", "--apply"]])
+def test_games_the_run_stopped_before_are_named(isolated_config, tmp_path, monkeypatch, command):
+    build_nes_library(tmp_path)
+    asked = _failing_source(monkeypatch, _REFUSED)
+
+    result = CliRunner().invoke(cli, [*command, "--system", "nes"])
+
+    missed = {"mario", "zelda", "contra"} - set(asked)
+    assert len(missed) == 2
+    for game in missed:
+        at = result.output.index(game)
+        assert "not looked up, as the run stopped" in result.output[at:at + 120]
+
+
+@pytest.mark.parametrize("command", [["fetch-meta"], ["fetch-media"]])
+@pytest.mark.parametrize("system, code, says", [
+    ("Nintendo 46", 1, "There is no system named Nintendo 46. Did you mean Nintendo 64?"),
+    ("Nintendo 64", 0, "No games in its database yet"),
+])
+def test_a_system_without_games_isnt_complete(
+    isolated_config, tmp_path, monkeypatch, command, system, code, says,
+):
+    build_nes_library(tmp_path)
+    (tmp_path / "roms" / "Nintendo 64").mkdir()
+    _failing_source(monkeypatch, None)
+
+    result = CliRunner().invoke(cli, [*command, "--system", system])
+
+    assert result.exit_code == code, result.output
+    assert says in " ".join(result.output.split())
+    assert "complete" not in result.output
+
+
+def test_an_error_names_the_game_whatever_its_name(isolated_config, tmp_path, monkeypatch):
+    cfg = build_nes_library(tmp_path)
+    db = load_database("nes", cfg.databases_dir)
+    db.upsert_game(GameEntry(name="Kirby [b]", description="Kirby"))
+    db.save()
+    _failing_source(monkeypatch, "TheGamesDB returned something odd")
+
+    result = CliRunner().invoke(cli, ["fetch-meta", "--system", "nes", "--game", "Kirby [b]"])
+
+    assert "Error for Kirby [b]: TheGamesDB returned something odd" in result.output
+
+
+def test_a_run_says_which_source_it_asks(isolated_config, tmp_path, monkeypatch):
+    cfg = build_nes_library(tmp_path)
+    cfg.thegamesdb_key = "k"
+    save_config(cfg)
+    monkeypatch.setattr(scraper.TheGamesDBClient, "fetch_with_search", lambda *_a, **_kw: [])
+
+    result = CliRunner().invoke(cli, ["fetch-meta", "--system", "nes", "--source", "both", "--all-games"])
+
+    assert result.exit_code == 0, result.output
+    assert "Source: TheGamesDB" in result.output
+
+
+@pytest.mark.parametrize("command", [["fetch-meta", "--all-games"], ["fetch-media", "--overwrite", "--types", "wheel"]])
+def test_games_without_a_sure_match_are_listed_with_their_ids(isolated_config, tmp_path, monkeypatch, command):
+    build_nes_library(tmp_path)
+    monkeypatch.setattr(scraper, "build_client", lambda *_a, **_kw: SimpleNamespace(
+        fetch_with_search=lambda *_a, **_k: [
+            GameMetadata(name="Mario Bros. 3", source="screenscraper", source_id="1234", year="1988", match_score=.7),
+            GameMetadata(name="Marion", source="launchbox", source_id="5", match_score=.6)]))
+
+    result = CliRunner().invoke(cli, [*command, "--system", "nes", "--game", "mario", "--skip-ambiguous"])
+
+    out = " ".join(result.output.split())
+    assert "mario Mario Bros. 3 (1988), 70%, ScreenScraper ID 1234 Marion, 60%, LaunchBox" in out
+    assert "config game-override set" in out

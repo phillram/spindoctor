@@ -10,8 +10,9 @@ cleaned-up name ``search()`` already used.
 from __future__ import annotations
 
 import pytest
+import requests
 
-from spindoctor.scraper import ScreenScraperClient, TheGamesDBClient
+from spindoctor.scraper import GameMetadata, MetadataError, ScreenScraperClient, TheGamesDBClient
 
 
 class _FakeResp:
@@ -183,15 +184,18 @@ def test_fetch_by_id_returns_none_when_jeu_missing():
     assert client.fetch_by_id("999") is None
 
 
-def test_fetch_by_id_returns_none_on_request_exception():
-    client = _ss_client()
-
-    def raising_get(url, params=None, timeout=None):  # noqa: ARG001
-        raise RuntimeError("boom")
-
+def test_fetch_by_id_offline_is_an_error_and_spoils_no_match():
+    """None would say that ScreenScraper has no such game."""
     import types
-    client._session = types.SimpleNamespace(get=raising_get)
-    assert client.fetch_by_id("999") is None
+
+    def offline(url, params=None, timeout=None):  # noqa: ARG001
+        raise requests.ConnectionError("Connection refused")
+
+    client = _ss_client()
+    client._session = types.SimpleNamespace(get=offline)
+    with pytest.raises(MetadataError, match="Connection refused"):
+        client.fetch_by_id("999")
+    client.load_media(GameMetadata(name="Golden Axe", source_id="999"))     # a match stays one
 
 
 def test_fetch_by_id_returns_none_for_empty_game_id():

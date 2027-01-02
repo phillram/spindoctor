@@ -12,9 +12,11 @@ from spindoctor import config as config_mod
 from spindoctor.config import Config
 from spindoctor.scraper import (
     CombinedMetadataClient,
+    MetadataError,
     ScreenScraperClient,
     TheGamesDBClient,
     build_client,
+    sources_used,
 )
 
 SS = {"screenscraper_user": "u", "screenscraper_pass": "p"}
@@ -29,6 +31,18 @@ TGDB = {"thegamesdb_key": "k"}
 def test_auto_default_uses_what_is_configured(creds, expected):
     client = build_client(Config(**creds), use_cache=False)
     assert type(client) is expected
+
+
+@pytest.mark.parametrize("creds, expected", [(SS, ["ScreenScraper"]), (TGDB, ["TheGamesDB"]),
+                                             ({**SS, **TGDB}, ["ScreenScraper", "TheGamesDB"])])
+def test_both_uses_the_logins_there_are(creds, expected):
+    """The app's default is "both", which failed with one login."""
+    assert sources_used(build_client(Config(**creds), "both", use_cache=False)) == expected
+
+
+def test_both_without_a_login_says_what_to_set():
+    with pytest.raises(MetadataError, match="[Nn]o|not configured"):
+        build_client(Config(), "both", use_cache=False)
 
 
 def test_explicit_screenscraper_stays_screenscraper_only():

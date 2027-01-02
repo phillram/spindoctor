@@ -3031,16 +3031,16 @@
    "apply": {
     "commands": [
      {
+      "exit": 0,
+      "run": "spindoctor update-db --system \"Nintendo Entertainment System\" --apply"
+     },
+     {
       "exit": 1,
       "run": "spindoctor fetch-meta --system \"Nintendo Entertainment System\" --auto-best --source both --apply"
      },
      {
       "exit": 1,
       "run": "spindoctor fetch-media --system \"Nintendo Entertainment System\" --auto-best --types wheel,background --source both --apply"
-     },
-     {
-      "exit": 0,
-      "run": "spindoctor update-db --system \"Nintendo Entertainment System\" --apply"
      }
     ],
     "outcome": "command"
@@ -3048,16 +3048,16 @@
    "dry": {
     "commands": [
      {
+      "exit": 0,
+      "run": "spindoctor update-db --system \"Nintendo Entertainment System\""
+     },
+     {
       "exit": 1,
       "run": "spindoctor fetch-meta --system \"Nintendo Entertainment System\" --auto-best --source both"
      },
      {
       "exit": 1,
       "run": "spindoctor fetch-media --system \"Nintendo Entertainment System\" --auto-best --types wheel,background --source both"
-     },
-     {
-      "exit": 0,
-      "run": "spindoctor update-db --system \"Nintendo Entertainment System\""
      }
     ],
     "outcome": "command"
@@ -3364,7 +3364,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor media-scan \"<CAB>/Staging\" --system \"Nintendo Entertainment System\" --apply --action copy"
+      "run": "spindoctor media-scan \"<CAB>/Staging\" --system \"Nintendo Entertainment System\" --action copy --apply"
      }
     ],
     "outcome": "command"
@@ -3373,7 +3373,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor media-scan \"<CAB>/Staging\" --system \"Nintendo Entertainment System\""
+      "run": "spindoctor media-scan \"<CAB>/Staging\" --system \"Nintendo Entertainment System\" --action copy"
      }
     ],
     "outcome": "command"

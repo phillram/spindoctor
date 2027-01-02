@@ -947,10 +947,33 @@ class GameMetadata:
 
 
 class MetadataError(Exception):
+    # "Source: what went wrong" for each source that failed, where several were
+    # asked, and whether another of them did answer (without having the game).
+    source_errors: tuple = ()
+    answered = False
+
     def __init__(self, *args):
         # Callers interpolate request exceptions, whose text includes the
         # full request URL with its credential query parameters.
         super().__init__(*(_redact_text(a) if isinstance(a, str) else a for a in args))
+
+
+# A wrong or blocked login (401, 403), a closed API or a refused program (423,
+# 426), and too many lookups (429, 430, 431): the same for every game.
+_REFUSED = re.compile(r"\b(?:HTTP |code )(?:401|403|423|426|429|430|431)\b"
+                      r"|\b(?:401|403|423|426|429|430|431) client error\b"
+                      r"|erreur de login|\bquota\b", re.IGNORECASE)
+
+
+def is_refusal(message: str) -> bool:
+    """Whether a source's error *message* says it won't answer for any game."""
+    return bool(_REFUSED.search(message))
+
+
+def _is_too_fast(message: str) -> bool:
+    """Whether a refusal may be over by the next game: 429 also means too many
+    questions at once."""
+    return bool(re.search(r"\b429\b", message)) and "quota" not in message.lower()
 
 
 @contextmanager
@@ -999,10 +1022,12 @@ class MetadataCache:
         root: Path = METADATA_CACHE_DIR,
         ttl_days: int = 30,
         enabled: bool = True,
+        refresh: bool = False,
     ):
         self.root = root
         self.ttl = timedelta(days=ttl_days) if ttl_days > 0 else None
         self.enabled = enabled
+        self.refresh = refresh           # --no-cache: ask again, then save
 
     def _path(self, source: str, system: str, rom_stem: str) -> Path:
         return (
@@ -1013,7 +1038,7 @@ class MetadataCache:
         )
 
     def get(self, source: str, system: str, rom_stem: str) -> Optional[list["GameMetadata"]]:
-        if not self.enabled:
+        if not self.enabled or self.refresh:
             return None
         p = self._path(source, system, rom_stem)
         if not p.exists():
@@ -1087,11 +1112,12 @@ class MetadataCache:
         return n
 
 
-def build_metadata_cache(config: Config) -> MetadataCache:
+def build_metadata_cache(config: Config, *, refresh: bool = False) -> MetadataCache:
     return MetadataCache(
         root=METADATA_CACHE_DIR,
         ttl_days=config.metadata_cache_ttl_days,
         enabled=config.metadata_cache_enabled,
+        refresh=refresh,
     )
 
 
@@ -1117,6 +1143,11 @@ class _FetchWithSearchMixin:
         rules than its score overrides this, so its cached answers from before
         those rules are checked again (see ``TheGamesDBClient``)."""
         return True
+
+    def _forced(self, overrides: dict) -> bool:
+        """Whether *overrides* (``config game-override``) name the game by an
+        ID of this source."""
+        return bool(overrides.get(f"{self.source_name}_id"))
 
     def fetch_with_search(
         self,
@@ -1151,14 +1182,17 @@ class _FetchWithSearchMixin:
             if cached is not None and (not cached or cached[0].match_score >= threshold):
                 return cached
 
-        try:
-            direct = self.fetch(game_name, system_name)
-        except MetadataError:
-            direct = None
-
         # A forced ID is authoritative even when it fails. Name search must
         # not silently substitute another game for the user's explicit pick.
-        if overrides.get(f"{self.source_name}_id"):
+        forced = self._forced(overrides)
+        try:
+            direct = self.fetch(game_name, system_name)
+        except MetadataError as e:
+            if forced or (not e.answered and all(
+                    is_refusal(cause) for cause in e.source_errors or (str(e),))):
+                raise
+            direct = None
+        if forced:
             return [direct] if direct else []
 
         if direct and direct.match_score >= threshold:
@@ -1321,8 +1355,8 @@ class ScreenScraperClient(_FetchWithSearchMixin):
         so a game can "resolve" via search with every media slot empty even
         though the game's own ScreenScraper page has plenty of art. Re-fetching
         by ID hits the same detail endpoint ``fetch()`` uses, which does
-        return the full media gallery. Returns ``None`` on any error — this
-        is a best-effort enrichment, not a required step.
+        return the full media gallery. ``None`` means ScreenScraper has no
+        such game; ``MetadataError`` that it couldn't be asked.
         """
         if not game_id:
             return None
@@ -1331,16 +1365,25 @@ class ScreenScraperClient(_FetchWithSearchMixin):
         url = f"{SCREENSCRAPER_API}/jeuInfos.php"
         try:
             resp = self._session.get(url, params=params, timeout=15)
-            _log_http("screenscraper.fetch_by_id", "GET", url, params,
-                      resp.status_code, resp.text or "")
+        except requests.RequestException as e:
+            _log_http("screenscraper.fetch_by_id", "GET", url, params, None, "", error=e)
+            raise MetadataError(f"ScreenScraper lookup by ID failed: {e}") from e
+        _log_http("screenscraper.fetch_by_id", "GET", url, params,
+                  resp.status_code, resp.text or "")
+        if self._unknown_game(resp):
+            return None
+        try:
             resp.raise_for_status()
             data = self._answer(resp, params)
-            _raise_if_ss_error(data)
-        except Exception:  # noqa: BLE001 — best-effort enrichment only
-            return None
+        except (requests.RequestException, ValueError) as e:
+            raise MetadataError(
+                _api_failure("ScreenScraper lookup by ID failed", e, resp, params)
+            ) from e
+        _raise_if_ss_error(data)
         if "response" not in data or "jeu" not in data.get("response", {}):
             return None
-        return _parse_screenscraper(str(game_id), data["response"]["jeu"])
+        with _parse_guard("ScreenScraper", str(game_id)):
+            return _parse_screenscraper(str(game_id), data["response"]["jeu"])
 
     def search(self, game_name: str, system_name: str, max_results: int = 8) -> list[GameMetadata]:
         """Broad text search — returns up to max_results candidates, scored."""
@@ -1391,7 +1434,10 @@ class ScreenScraperClient(_FetchWithSearchMixin):
     def load_media(self, meta: GameMetadata) -> None:
         if meta.media_candidates or not meta.source_id:
             return
-        enriched = self.fetch_by_id(meta.source_id)
+        try:
+            enriched = self.fetch_by_id(meta.source_id)
+        except MetadataError:            # the match is still good without its media
+            return
         if enriched and enriched.media_candidates:
             meta.media_candidates = enriched.media_candidates
             for slot in SCREENSCRAPER_MEDIA_TYPES:
@@ -1699,7 +1745,6 @@ class TheGamesDBClient(_FetchWithSearchMixin):
 
         Mirrors ``ScreenScraperClient.fetch_by_id``; used by the
         per-game ``thegamesdb_id`` override (see ``config game-override``).
-        Returns ``None`` on any error or empty result — best-effort only.
         """
         if not game_id:
             return None
@@ -1713,13 +1758,19 @@ class TheGamesDBClient(_FetchWithSearchMixin):
         url = f"{THEGAMESDB_API}/Games/ByGameID"
         try:
             resp = self._session.get(url, params=params, timeout=15)
-            _log_http("thegamesdb.fetch_by_id", "GET", url, params,
-                      resp.status_code, resp.text or "")
+        except requests.RequestException as e:
+            _log_http("thegamesdb.fetch_by_id", "GET", url, params, None, "", error=e)
+            raise MetadataError(f"TheGamesDB lookup by ID failed: {e}") from e
+        _log_http("thegamesdb.fetch_by_id", "GET", url, params,
+                  resp.status_code, resp.text or "")
+        try:
             resp.raise_for_status()
             data = resp.json()
-            _raise_if_tgdb_error(data)
-        except Exception:  # noqa: BLE001 — best-effort enrichment only
-            return None
+        except (requests.RequestException, ValueError) as e:
+            raise MetadataError(
+                _api_failure("TheGamesDB lookup by ID failed", e, resp, params)
+            ) from e
+        _raise_if_tgdb_error(data)
         games = _as_dict(data.get("data")).get("games") or []
         if not games:
             return None
@@ -2250,6 +2301,7 @@ class SteamClient:
             raise MetadataError(f"Steam search failed: {exc}") from exc
 
         items = data.get("items") or []
+        items = [item for item in items if item.get("type") == "game"] or items
         return [
             {"appid": str(item["id"]), "name": item.get("name", "")}
             for item in items
@@ -2645,7 +2697,37 @@ _MEDIA_SLOTS = ("wheel", "background", "artwork", "title", "snap", "fade",
 _META_FIELDS = ("description", "manufacturer", "year", "genre", "rating", "players")
 
 
-class ChainedMetadataClient:
+def sources_used(client) -> list[str]:
+    """The names of the sources *client* asks, in order, for people to read."""
+    names = getattr(client, "names", None) or [getattr(client, "source_name", "")]
+    return [_SOURCE_LABELS.get(name, name) for name in names if name]
+
+
+class _SeveralSources:
+    """What clients that ask several sources share: one that refuses the login
+    isn't asked again, and the others go on."""
+
+    def _ask(self, name: str, question, *args, **options):
+        refusals = self.__dict__.setdefault("_refusals", {})
+        if name in refusals:
+            raise MetadataError(refusals[name])
+        try:
+            return question(*args, **options)
+        except MetadataError as e:
+            if is_refusal(str(e)) and not _is_too_fast(str(e)):
+                refusals[name] = str(e)
+            raise
+
+    @staticmethod
+    def _failure(errors: list[str], answered: bool) -> MetadataError:
+        """The error for a game no source gave; *answered* when one of them
+        could be asked."""
+        error = MetadataError("; ".join(errors))
+        error.source_errors, error.answered = tuple(errors), answered
+        return error
+
+
+class ChainedMetadataClient(_SeveralSources):
     """Asks several sources in turn; later ones fill what earlier ones lack.
 
     The first source whose best match clears the match threshold supplies
@@ -2655,6 +2737,9 @@ class ChainedMetadataClient:
     types a game is missing), sources after the first that has them all
     aren't asked, so a quota-limited source last in the list is only used
     for what the others don't have.
+
+    A source whose ID is set for the game (``config game-override``) goes
+    first and decides which game it is.
     """
 
     source_name = "chain"
@@ -2705,13 +2790,20 @@ class ChainedMetadataClient:
         found: list[list[GameMetadata]] = []
         errors: list[str] = []
         self.source_errors = ()
-        for name, client in zip(self.names, self.clients):
+        overrides = get_game_override(system_name, game_name)
+        sources = sorted(zip(self.names, self.clients), key=lambda s: not overrides.get(f"{s[0]}_id"))
+        forced = sum(1 for name, _client in sources if overrides.get(f"{name}_id"))
+        asked = 0
+        for name, client in sources:
             if found:
                 merged = self._merge(found, threshold)
                 if merged.match_score >= threshold and self._covered(merged):
                     break
+            elif forced and asked == forced:
+                break       # the others could only give another game, by its name
+            asked += 1
             try:
-                results = client.fetch_with_search(game_name, system_name, threshold=threshold)
+                results = self._ask(name, client.fetch_with_search, game_name, system_name, threshold=threshold)
             except MetadataError as e:
                 errors.append(f"{_SOURCE_LABELS.get(name, name)}: {e}")
                 continue
@@ -2719,7 +2811,7 @@ class ChainedMetadataClient:
                 found.append(results)
         if not found:
             if errors:
-                raise MetadataError("; ".join(errors))
+                raise self._failure(errors, answered=len(errors) < asked)
             return []
         self.source_errors = tuple(errors)
         base = self._merge(found, threshold)
@@ -2736,7 +2828,7 @@ class ChainedMetadataClient:
         errors: list[str] = []
         for name, client in zip(self.names, self.clients):
             try:
-                out.extend(client.search(game_name, system_name))
+                out.extend(self._ask(name, client.search, game_name, system_name))
             except MetadataError as e:
                 errors.append(f"{_SOURCE_LABELS.get(name, name)}: {e}")
         if not out and errors:
@@ -2744,7 +2836,7 @@ class ChainedMetadataClient:
         return out
 
 
-class CombinedMetadataClient(_FetchWithSearchMixin):
+class CombinedMetadataClient(_SeveralSources, _FetchWithSearchMixin):
     """ScreenScraper primary, TheGamesDB fills any slots SS missed.
 
     For each game:
@@ -2754,11 +2846,16 @@ class CombinedMetadataClient(_FetchWithSearchMixin):
        clearlogos fill the wheel slot when SS has no wheel image).
     4. If SS finds nothing, the full TGDB result is used as fallback.
 
+    With an ID set for the game (``config game-override``), the provider it is
+    for decides which game it is. The other one goes by the name, which found
+    the wrong game before, so it fills media only when its title is that game's.
+
     When one of them fails, the other's answer is still returned;
     ``source_errors`` then says what is missing from it.
     """
 
     source_name = "combined"
+    names = ("screenscraper", "thegamesdb")
 
     def __init__(
         self,
@@ -2775,73 +2872,69 @@ class CombinedMetadataClient(_FetchWithSearchMixin):
         if client is not None:
             client.load_media(meta)
 
-    def _note_errors(self, ss_error: Optional[str], tgdb_error: Optional[str], found: bool) -> None:
-        """Keep the failures of a source for the caller when the other one
-        *found* something; with nothing found they are all there is to say."""
-        errors = [f"{label}: {e}" for label, e in
-                  (("ScreenScraper", ss_error), ("TheGamesDB", tgdb_error)) if e]
+    def _forced(self, overrides: dict) -> bool:
+        return any(overrides.get(f"{name}_id") for name in self.names)
+
+    def _note_errors(self, failed: "dict[str, str]", asked, found: bool) -> None:
+        """Keep the failures of a source (name → what went wrong) for the
+        caller when another one *found* something; with nothing found they are
+        all there is to say."""
+        errors = [f"{_SOURCE_LABELS[name]}: {failed[name]}" for name in asked if name in failed]
         if errors and not found:
-            raise MetadataError("; ".join(errors))
+            raise self._failure(errors, answered=len(errors) < len(asked))
         self.source_errors = tuple(errors)
 
     def fetch(self, game_name: str, system_name: str) -> "Optional[GameMetadata]":
-        ss_meta: Optional[GameMetadata] = None
-        ss_error: Optional[str] = None
-        tgdb_meta: Optional[GameMetadata] = None
-        tgdb_error: Optional[str] = None
+        found: dict[str, GameMetadata] = {}
+        failed: dict[str, str] = {}
+        for name, client in (("screenscraper", self._ss), ("thegamesdb", self._tgdb)):
+            try:
+                meta = self._ask(name, client.fetch, game_name, system_name)
+            except MetadataError as e:
+                failed[name] = str(e)
+                continue
+            if meta is not None:
+                found[name] = meta
 
-        try:
-            ss_meta = self._ss.fetch(game_name, system_name)
-        except MetadataError as e:
-            ss_error = str(e)
+        overrides = get_game_override(system_name, game_name)
+        forced = [name for name in self.names if overrides.get(f"{name}_id")]
+        deciding = forced or self.names
+        first = next((name for name in deciding if name in found), None)
+        self._note_errors(failed, self.names if first else deciding, found=first is not None)
+        if first is None:
+            return None
 
-        try:
-            tgdb_meta = self._tgdb.fetch(game_name, system_name)
-        except MetadataError as e:
-            tgdb_error = str(e)
-
-        self._note_errors(ss_error, tgdb_error, found=bool(ss_meta or tgdb_meta))
-
-        if ss_meta is None:
-            return tgdb_meta
-
-        if tgdb_meta is not None:
-            for slot, cands in (tgdb_meta.media_candidates or {}).items():
-                if not ss_meta.media_candidates.get(slot):
-                    ss_meta.media_candidates[slot] = cands
+        base = found.pop(first)
+        for name, other in found.items():
+            if forced and name not in forced and similarity(other.name, base.name) < 0.80:
+                continue
+            for slot, cands in (other.media_candidates or {}).items():
+                if not base.media_candidates.get(slot):
+                    base.media_candidates[slot] = cands
                     # Also sync the scalar shortcut so jobs_for_metadata()
                     # (which reads *_url, not media_candidates) sees the fill.
                     url_attr = f"{slot}_url"
-                    if cands and not getattr(ss_meta, url_attr, ""):
-                        setattr(ss_meta, url_attr, cands[0].url)
+                    if cands and not getattr(base, url_attr, ""):
+                        setattr(base, url_attr, cands[0].url)
 
-        return ss_meta
+        return base
 
     def search(self, game_name: str, system_name: str) -> "list[GameMetadata]":
         overrides = get_game_override(system_name, game_name)
-        ss_error: Optional[str] = None
-        ss_results: list[GameMetadata] = []
-        try:
-            if overrides.get("screenscraper_id"):
-                forced = self._ss.fetch(game_name, system_name)
-                ss_results = [forced] if forced else []
-            else:
-                ss_results = self._ss.search(game_name, system_name)
-        except MetadataError as e:
-            ss_error = str(e)
-
-        tgdb_error: Optional[str] = None
-        tgdb_results: list[GameMetadata] = []
-        try:
-            if overrides.get("thegamesdb_id"):
-                forced = self._tgdb.fetch(game_name, system_name)
-                tgdb_results = [forced] if forced else []
-            else:
-                tgdb_results = self._tgdb.search(game_name, system_name)
-        except MetadataError as e:
-            tgdb_error = str(e)
-
-        self._note_errors(ss_error, tgdb_error, found=bool(ss_results or tgdb_results))
+        results_of: dict[str, list[GameMetadata]] = {}
+        failed: dict[str, str] = {}
+        for name, client in (("screenscraper", self._ss), ("thegamesdb", self._tgdb)):
+            results_of[name] = []
+            try:
+                if overrides.get(f"{name}_id"):
+                    forced = self._ask(name, client.fetch, game_name, system_name)
+                    results_of[name] = [forced] if forced else []
+                else:
+                    results_of[name] = self._ask(name, client.search, game_name, system_name)
+            except MetadataError as e:
+                failed[name] = str(e)
+        ss_results, tgdb_results = results_of["screenscraper"], results_of["thegamesdb"]
+        self._note_errors(failed, self.names, found=bool(ss_results or tgdb_results))
 
         seen_ids = {(r.source, r.source_id) for r in ss_results}
         results = ss_results + [r for r in tgdb_results if (r.source, r.source_id) not in seen_ids]
@@ -2866,12 +2959,14 @@ def build_client(
     """Return a metadata client for *source*.
 
     When *source* is None the config ``default_metadata_source`` field is used.
-    ``"both"``, and ``"auto"`` (the default) when both credential sets are
-    present, return a :class:`CombinedMetadataClient` that queries
-    ScreenScraper first and fills any gaps from TheGamesDB.  ``"auto"`` with
-    only one set configured uses that one. ``"launchbox"`` reads the local
+    ``"both"`` and ``"auto"`` (the default) return a
+    :class:`CombinedMetadataClient` that queries ScreenScraper first and fills
+    any gaps from TheGamesDB, or with only one of their logins configured that
+    source's client. ``"launchbox"`` reads the local
     LaunchBox database. A comma list (``"launchbox,thegamesdb"``) returns a
     :class:`ChainedMetadataClient` asking those sources in that order.
+
+    *use_cache* False asks for every game again, and saves the new answers.
     """
     source = source or config.default_metadata_source
     _forget_saved_logins(config)
@@ -2884,8 +2979,8 @@ def build_client(
         return ChainedMetadataClient(clients, chain)
     if chain:
         source = chain[0]
-    enabled = config.metadata_cache_enabled if use_cache is None else use_cache
-    cache = build_metadata_cache(config) if enabled else None
+    refresh = not (config.metadata_cache_enabled if use_cache is None else use_cache)
+    cache = build_metadata_cache(config, refresh=refresh) if config.metadata_cache_enabled else None
 
     has_ss   = bool(config.screenscraper_user and config.screenscraper_pass)
     has_tgdb = bool(config.thegamesdb_key)
@@ -2920,15 +3015,12 @@ def build_client(
         return LaunchBoxClient()
 
     if source == "libretro":
-        return LibretroClient(ttl_days=config.metadata_cache_ttl_days, refresh=not enabled)
+        return LibretroClient(ttl_days=config.metadata_cache_ttl_days, refresh=refresh)
 
     if source == "arcadedb":
         return ArcadeDBClient(cache=cache)
 
-    if source in ("both", "combined"):
-        return CombinedMetadataClient(_make_ss(), _make_tgdb(), cache=cache)
-
-    # "auto" (and any unknown value): whatever credentials are present.
+    # "both", "auto" (and any unknown value): whatever credentials are present.
     if has_ss and has_tgdb:
         return CombinedMetadataClient(_make_ss(), _make_tgdb(), cache=cache)
     if has_ss:

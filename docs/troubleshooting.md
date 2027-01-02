@@ -292,12 +292,15 @@ not all identifying data.
 - **Rate limit/closed API/non-JSON response:** inspect the provider message,
   wait or check current account limits. Quotas can change; repeated retries
   will not bypass them.
+- **"Stopped looking up games":** the source refused the login or the allowance is used
+  up, or three games in a row had no connection, so the rest would have failed too. They
+  are listed as not looked up. Fix what the message names, then run again.
 - **"ScreenScraper failed for … game(s)" (or TheGamesDB):** the other source's
   answer was used and not cached. The first failure above it says what went wrong.
   Run the command again later to fill in the rest.
 - **"no sure match: the closest is …":** the best match was below `match_threshold`,
   so nothing was downloaded. Run without `--skip-ambiguous` in a terminal to choose,
-  pin a `config game-override` ID, or use `--auto-best` to take it when it is at
+  pin a `config game-override` ID (`--skip-ambiguous` lists the closest ones), or use `--auto-best` to take it when it is at
   least 60% alike or ScreenScraper has it under the same file name.
 - **Wrong match:** clear the relevant `match` decision or pin a
   `config game-override` ID, then refetch deliberately. Clearing a cache

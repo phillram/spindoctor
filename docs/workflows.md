@@ -143,6 +143,10 @@ spindoctor batch-edit --system Doom --from-csv doom-details.csv
 spindoctor batch-edit --system Doom --from-csv doom-details.csv --apply
 ```
 
+To start from what the wheel has, run
+`batch-edit --system Doom --filter missing=genre --report doom-details.csv`: without a
+change it only lists the games that match, in a file `--from-csv` reads.
+
 The columns are the fields `batch-edit` knows (`description`, `genre`,
 `year`, `manufacturer`, `rating`, `players`), in any case. An empty cell
 leaves the field as it is; `--clear` empties one. Comma, tab or semicolon

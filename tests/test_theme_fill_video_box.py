@@ -520,6 +520,11 @@ def test_command_names_the_screen_and_the_boxes(tmp_path, config_home):
     assert not (hs / "Media" / "MAME" / "Themes").exists()
 
 
+def test_command_without_videos_says_where_it_looked(tmp_path, config_home):
+    out = " ".join(_run(_cabinet(tmp_path, "SNES", {}), config_home, "--system", "SNES").output.split())
+    assert "No video files found in Media\\SNES\\Video — nothing to do." in out      # no stray tag
+
+
 def test_command_screen_option(tmp_path, config_home):
     hs = _cabinet(tmp_path, "SNES", {"Square.mp4": _mp4(640, 480)}, resolution=None)
     out = " ".join(_run(hs, config_home, "--system", "SNES").output.split())

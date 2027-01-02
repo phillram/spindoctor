@@ -1665,13 +1665,45 @@ def write_plan_report(
     out_path: Path,
 ) -> Path:
     """Write *plan* as :func:`write_edit_report`'s CSV preview."""
+    return _write_report(out_path, ["game", "field", "before", "after"], _plan_rows(plan))
+
+
+def write_systems_report(
+    plans: dict[str, dict[str, dict[str, tuple[str, str]]]],
+    out_path: Path,
+) -> Path:
+    """:func:`write_plan_report` for *plans* (system → plan), with a ``system`` column."""
+    return _write_report(out_path, ["system", "game", "field", "before", "after"],
+                         ([system, *row] for system, plan in plans.items() for row in _plan_rows(plan)))
+
+
+def write_games_report(
+    games: dict[str, list[GameEntry]],
+    out_path: Path,
+    *,
+    with_system: bool,
+) -> Path:
+    """What *games* (system → games) have now in each field. Without the
+    system's column, ``batch-edit --from-csv`` reads it back."""
+    lead = ["system"] if with_system else []
+    return _write_report(
+        out_path, [*lead, "game", *EDITABLE_FIELDS],
+        ([*([system] if with_system else []), game.name, *(_current_value(game, f) for f in EDITABLE_FIELDS)]
+         for system, listed in games.items() for game in listed))
+
+
+def _plan_rows(plan: dict[str, dict[str, tuple[str, str]]]) -> Iterable[list[str]]:
+    for game_name, fields in plan.items():
+        for field_name, (before, after) in fields.items():
+            yield [game_name, field_name, before, after]
+
+
+def _write_report(out_path: Path, header: list[str], rows: Iterable[list[str]]) -> Path:
     import csv
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("w", encoding="utf-8", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(["game", "field", "before", "after"])
-        for game_name, fields in plan.items():
-            for field_name, (before, after) in fields.items():
-                writer.writerow([game_name, field_name, before, after])
+        writer.writerow(header)
+        writer.writerows(rows)
     return out_path

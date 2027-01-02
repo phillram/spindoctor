@@ -8,6 +8,7 @@ from spindoctor import scraper
 
 from datetime import datetime, timedelta
 
+from spindoctor.config import Config
 from spindoctor.scraper import GameMetadata, MetadataCache
 
 
@@ -110,3 +111,19 @@ def test_legacy_metadata_cache_requires_original_identity(config_home, tmp_path)
     _write_bytes(legacy, json.dumps(payload).encode())
     assert c.get("screenscraper", "MAME", "忍者")[0].name == "Ninja"
     assert c.get("screenscraper", "MAME", "将棋") is None
+
+
+def test_a_run_without_the_cache_saves_its_answers(config_home):
+    """The media step after it used the old ones."""
+    cfg = Config(screenscraper_user="u", screenscraper_pass="p")
+    old, new = ([scraper.GameMetadata(name=name, source_id=name)] for name in ("old", "new"))
+    cache = scraper.build_client(cfg)._cache
+    cache.put("screenscraper", "NES", "game", old)
+
+    fresh = scraper.build_client(cfg, use_cache=False)._cache
+    assert fresh.get("screenscraper", "NES", "game") is None
+    fresh.put("screenscraper", "NES", "game", new)
+
+    assert [m.name for m in cache.get("screenscraper", "NES", "game")] == ["new"]
+    cfg.metadata_cache_enabled = False
+    assert scraper.build_client(cfg, use_cache=False)._cache is None

@@ -132,7 +132,7 @@ class _FlakySource:
     def fetch(self, game_name, system_name):
         self.asked += 1
         if self.down:
-            raise MetadataError("quota reached")
+            raise MetadataError("Read timed out")
         return GameMetadata(name=game_name, source=self.source, source_id=self.source,
                             match_score=self.score)
 
@@ -176,6 +176,44 @@ def test_a_source_list_names_the_source_that_failed(config_home):
     assert chain.fetch_with_search("Zelda", "NES")
     assert len(chain.source_errors) == 1
     assert chain.source_errors[0].startswith("TheGamesDB: ")
+
+
+@pytest.mark.parametrize("make", [
+    lambda ss, tgdb: _make_combined(ss, tgdb),
+    lambda ss, tgdb: ChainedMetadataClient([ss, tgdb], ["screenscraper", "thegamesdb"]),
+], ids=["both", "list"])
+@pytest.mark.parametrize("answer, code, asks_again", [
+    ("403 Client Error (HTTP 403, raw: Erreur de login)", "HTTP 403", False),
+    ("429 Client Error (HTTP 429, raw: quota journalier)", "HTTP 429", False),
+    ("429 Client Error (HTTP 429, raw: trop de threads)", "HTTP 429", True),     # the next game may work
+])
+def test_a_source_that_refuses_the_login_is_asked_once(config_home, make, answer, code, asks_again):
+    class Refuses:
+        asked = 0
+
+        def fetch(self, *_args, **_kw):
+            self.asked += 1
+            raise MetadataError(f"ScreenScraper fetch failed: {answer}")
+
+        search = fetch_with_search = fetch
+
+    ss, working = Refuses(), _make_combined(_FlakySource("thegamesdb"), _EmptySS())
+    working.fetch = working._ss.fetch
+    client = make(ss, working)
+
+    for game in ("Zelda", "Mario", "Contra"):
+        assert [m.source for m in client.fetch_with_search(game, "NES")][:1] == ["thegamesdb"]
+        assert code in client.source_errors[0]
+    assert (ss.asked > 1) == asks_again
+
+
+def test_a_refused_login_doesnt_keep_the_other_source_from_searching(config_home):
+    ss = _FlakySource("screenscraper")
+    ss.fetch = ss.search = MagicMock(side_effect=MetadataError("HTTP 403"))
+    tgdb = _OneResultTGDB()
+    tgdb.fetch = lambda *_a: None           # only its search knows the game
+    client = _make_combined(ss, tgdb)
+    assert [m.name for m in client.fetch_with_search("Zelda", "NES")] == ["Test Game"]
 
 
 @pytest.mark.parametrize("ask, nothing", [("fetch", None), ("search", [])])
