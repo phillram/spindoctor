@@ -313,9 +313,10 @@ def _build_fav_wheel(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
     return hs_dir, fav_json
 
 
+@pytest.mark.parametrize("command", ["rebuild", "sync"])
 @pytest.mark.parametrize("standalone", [False, True])
-def test_fav_rebuild_dry_run_does_not_save_the_favorites(
-    tmp_path, isolated_config, monkeypatch, standalone, capsys,
+def test_fav_rebuild_and_sync_dry_run_do_not_save_the_favorites(
+    tmp_path, isolated_config, monkeypatch, standalone, capsys, command,
 ):
     """A favorite HyperSpin's own list adds is counted, and saved only with --apply."""
     import spindoctor.favorites as fav_mod
@@ -326,17 +327,18 @@ def test_fav_rebuild_dry_run_does_not_save_the_favorites(
     (hs_dir / "Databases" / "nes" / "favorites.txt").write_text("zelda\n", encoding="utf-8")
     before = _snapshot(hs_dir, tmp_path)
 
-    def rebuild(*args):
+    def run(*args):
         if standalone:
-            assert fav_mod.main(["rebuild", *args]) == 0
+            assert fav_mod.main([command, *args]) == 0
             return capsys.readouterr().out
-        result = CliRunner().invoke(cli, ["fav", "rebuild", *args])
+        result = CliRunner().invoke(cli, ["fav", command, *args])
         assert result.exit_code == 0, result.output
         return result.output
 
-    assert "would sync 1 favorite(s)" in rebuild()
+    said = run().lower()
+    assert "would sync 1" in said and (command == "rebuild" or "nes: zelda" in said)
     assert _snapshot(hs_dir, tmp_path) == before
-    rebuild("--apply")
+    run("--apply")
     assert "zelda" in fav_json.read_text(encoding="utf-8")
 
 

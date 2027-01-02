@@ -97,7 +97,7 @@ IDs, or skip ambiguity in unattended work. Zero-byte media is missing.
 
 ```text
 spindoctor fav add MAME 1942 --apply
-spindoctor fav sync
+spindoctor fav sync --apply
 spindoctor fav rebuild
 spindoctor recent rebuild --limit 20
 spindoctor stats-report
@@ -116,8 +116,8 @@ spindoctor introvideo swap
 spindoctor introvideo swap "Capcom Intro.mp4"
 ```
 
-`fav add`, `fav remove` and `install-tools` preview until `--apply`; `fav sync`
-saves immediately. Power, display and LED-reset Toolkit actions are
+`fav add`, `fav remove`, `fav sync` and `install-tools` preview until
+`--apply`. Power, display and LED-reset Toolkit actions are
 live. See [helpers](standalone-tools.md), [idle tour](idle-tour.md) and
 [HyperSpin watchdog](hyperspin-watchdog.md).
 

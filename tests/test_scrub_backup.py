@@ -633,3 +633,65 @@ def test_nothing_is_scrubbed_when_the_backup_cant_be_made(cabinet, monkeypatch, 
     assert result.exit_code == 1 and "Not changed" in result.output
     assert _files(cabinet) == before
     assert not list(cabinet.glob("backups/here/*"))     # no half-made backup
+
+
+# ─── fav clear, recent clear, stats-report clear-wheel ───────────────────────
+
+CLEARS = [(["fav", "clear"], "Favorites"), (["recent", "clear"], "Recently Played"),
+          (["stats-report", "clear-wheel"], "Most Played")]
+
+
+def _clear(args, standalone, capsys):
+    """(exit code, output) of the command, or of the program the login refresh has for it."""
+    if not standalone:
+        result = CliRunner().invoke(cli, args, env={"COLUMNS": "400"})
+        return result.exit_code, result.output
+    from spindoctor import favorites, playtime, recent
+    main = {"fav": favorites, "recent": recent, "stats-report": playtime}[args[0]].main
+    code = main(args[1:])
+    said = capsys.readouterr()
+    return code, said.out + said.err
+
+
+@pytest.mark.parametrize("standalone", [False, True])
+@pytest.mark.parametrize("args, wheel", CLEARS)
+def test_clearing_one_wheel_can_be_undone(cabinet, monkeypatch, capsys, args, wheel, standalone):
+    monkeypatch.setattr("spindoctor.config.CONFIG_DIR", cabinet / ".spindoctor")
+    backups = cabinet / ".spindoctor" / "backups"
+    before = _files(cabinet)
+
+    code, said = _clear(args, standalone, capsys)
+    assert code == 0 and "Would back up" in said and str(backups) in said
+    assert _files(cabinet) == before and not backups.exists()
+
+    code, said = _clear([*args, "--apply"], standalone, capsys)
+    assert code == 0, said
+    assert str(Path("hs/Media") / wheel / "Themes" / "default.zip") not in _files(cabinet)
+    folder = next(backups.iterdir())
+    assert f'scrub-restore "{folder}"' in said
+    result = CliRunner().invoke(cli, ["scrub-restore", str(folder), "--apply"])
+    assert result.exit_code == 0, result.output
+    assert _files(cabinet) == before
+
+
+@pytest.mark.parametrize("standalone", [False, True])
+@pytest.mark.parametrize("args, wheel", CLEARS)
+def test_a_wheel_stays_when_its_backup_cant_be_made(cabinet, monkeypatch, capsys, args, wheel, standalone):
+    monkeypatch.setattr("spindoctor.config.CONFIG_DIR", cabinet / ".spindoctor")
+    (cabinet / ".spindoctor" / "backups").write_text("a file, not a folder", encoding="utf-8")
+    before = _files(cabinet)
+    code, said = _clear([*args, "--apply"], standalone, capsys)
+    assert code == 1 and "Not changed" in said
+    assert _files(cabinet) == before
+
+
+def test_clearing_a_wheel_says_when_backups_are_off(cabinet, monkeypatch, capsys):
+    from spindoctor.config import load_config, save_config
+
+    config = load_config()
+    config.backup_before_modify = False
+    save_config(config)
+    monkeypatch.setattr("spindoctor.config.CONFIG_DIR", cabinet / ".spindoctor")
+    code, said = _clear(["recent", "clear", "--apply"], False, capsys)
+    assert code == 0 and "can't be undone" in said
+    assert not (cabinet / ".spindoctor" / "backups").exists()

@@ -350,6 +350,49 @@ def set_order(menu: MainMenu, order: list[str], rest_at_end: bool = False) -> li
     return [e.system for e in left_out]
 
 
+@dataclass
+class TableSave:
+    """What :func:`apply_table` found besides the table's own changes."""
+    at_end: list[str]       # on the menu, not in the table, and now last
+    kept: list[str]         # shown or hidden elsewhere since, and left that way
+    other_order: bool       # the order changed elsewhere too, and the table's replaces it
+
+
+def apply_table(
+    menu: MainMenu, loaded: list[tuple[str, str]], table: list[tuple[str, str]],
+) -> TableSave:
+    """Make the changes between *loaded* and *table* to *menu*.
+
+    Both are ``(system, enabled)`` rows: as first read, and as edited since.
+    What the rows don't change stays as *menu* has it now, so a wheel hidden,
+    added or removed elsewhere in the meantime isn't put back.
+    """
+    def key(name: str) -> str:
+        return name.strip().lower()
+
+    def hidden(enabled: str) -> bool:
+        return (enabled or "Yes").strip().lower() == "no"
+
+    was = {key(name): hidden(enabled) for name, enabled in loaded}
+    now = {key(name): enabled for name, enabled in table}
+    kept: list[str] = []
+    for entry in menu.entries:
+        k = key(entry.system)
+        if k not in now:
+            continue
+        if was.get(k) != hidden(now[k]):
+            entry.enabled = now[k].strip() or "Yes"
+        elif entry.visible == hidden(now[k]):
+            kept.append(entry.system)
+
+    if list(was) == list(now):
+        return TableSave([], kept, False)
+    on_menu = [key(e.system) for e in menu.entries]
+    other_order = [k for k in on_menu if k in was] != [k for k in was if k in on_menu]
+    at_end = set_order(menu, [k for k in now if k in on_menu], rest_at_end=True)
+    return TableSave(at_end, kept, other_order)
+
+
 # ─── discovery ────────────────────────────────────────────────────────────────
 
 def discover_systems(config: Config) -> list[str]:

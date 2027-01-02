@@ -865,7 +865,6 @@ _READ_ONLY_COMMANDS: frozenset[str] = frozenset({
     # of SpinDoctor's own store / config). Listing them here suppresses
     # the DRY RUN banner, which would otherwise lie: these commands write
     # immediately. The Logs tab shows "# Dry-run: N/A" for them.
-    "fav sync",
     "ignore add", "ignore remove", "ignore clear",
     "match clear",
     "emulator-title list", "emulator-title set", "emulator-title remove",
@@ -1006,6 +1005,9 @@ def _deletes_for_good(args: Sequence[str]) -> str:
         return "old rescue copies of SpinDoctor's settings and downloads that never finished"
     if not apply:
         return ""
+    if (command in ("fav clear", "recent clear", "stats-report clear-wheel")
+            and load_config().backup_before_modify):
+        return ""       # scrub-restore puts it back
     if command == "fav clear":
         return "your favorites list and the Favorites wheel, with everything in its media folder"
     if command in ("recent clear", "stats-report clear-wheel"):
@@ -1191,6 +1193,7 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "fav remove <SYSTEM> <ROM>",
     "fav remove <SYSTEM> <ROM> --apply",
     "fav sync",
+    "fav sync --apply",
     "recent clear",
     "recent clear --apply",
     "recent list",
@@ -1521,6 +1524,7 @@ class _SpinDoctorGUI:
         # Detected once, cached on self so _build_setup_tab knows
         # whether to register drop targets.
         self._dnd_available = False
+        before_dnd = getattr(tk_mod, "_default_root", None)
         try:
             from tkinterdnd2 import TkinterDnD  # type: ignore
 
@@ -1530,6 +1534,11 @@ class _SpinDoctorGUI:
             # `tkinterdnd2.DND_FILES` without re-importing.
             self._tkdnd = __import__("tkinterdnd2")
         except Exception:  # noqa: BLE001 - any import failure → no DnD
+            # TkinterDnD.Tk() opens its window before it loads tkdnd, and that
+            # empty window would stay, with every field of the app tied to it.
+            leftover = getattr(tk_mod, "_default_root", None)
+            if leftover is not None and before_dnd is None:
+                leftover.destroy()
             self.root = tk_mod.Tk()
         # Version lives in Help → About, not the title bar.
         self.root.title(__app_name__)
@@ -6755,7 +6764,7 @@ class _SpinDoctorGUI:
             return
         index = self._mm_selected_index()
         picked = self._mm_data[index]["system"] if index >= 0 else None
-        self._mm_data = rows
+        self._mm_data, self._mm_loaded = rows, [dict(row) for row in rows]
         self._mm_repopulate_tree()
         self._select_wheel_row("mm", "system", picked)
 
@@ -8406,6 +8415,7 @@ class _SpinDoctorGUI:
             {"system": entry.system, "enabled": entry.enabled or "Yes"}
             for entry in menu.entries
         ]
+        self._mm_loaded = [dict(row) for row in self._mm_data]
         self._mm_repopulate_tree()
         self._append_output(
             f"Main Menu loaded: {len(self._mm_data)} system(s) from {xml_path}\n"
@@ -8521,39 +8531,35 @@ class _SpinDoctorGUI:
         # vars can't be touched from a worker.
         data_snapshot = [dict(entry) for entry in self._mm_data]
 
+        loaded, table = ([(row["system"], row["enabled"] or "Yes") for row in rows]
+                         for rows in (self._mm_loaded, data_snapshot))
+
         from . import mainmenu as _mm_mod
 
         def as_in_table():
-            """The menu in the order of the table, and the systems that aren't in it."""
-            # Load fresh: each entry keeps its metadata, and a system added
-            # since the table was loaded stays on the menu, at the end.
+            """The menu as it is now with the table's changes, and what else changed."""
             menu = _mm_mod.load_main_menu(load_config())
-            enabled = {row["system"]: (row.get("enabled") or "Yes").strip() or "Yes" for row in data_snapshot}
-            for entry in menu.entries:
-                entry.enabled = enabled.get(entry.system, entry.enabled)
-            listed = {entry.system.strip().lower() for entry in menu.entries}
-            order: dict[str, str] = {}
-            for name in enabled:
-                if name.strip().lower() in listed:
-                    order.setdefault(name.strip().lower(), name)
-            return menu, _mm_mod.set_order(menu, list(order.values()), rest_at_end=True)
+            return menu, _mm_mod.apply_table(menu, loaded, table)
 
         try:
-            comments_go = _mm_mod.drops_comments(as_in_table()[0])
+            menu, found = as_in_table()
+            comments_go, rows, notes = _mm_mod.drops_comments(menu), menu.entries, self._mm_save_notes(found)
         except (OSError, ValueError):
-            comments_go = False   # the save itself says what is wrong
+            # the save itself says what is wrong
+            comments_go, rows, notes = False, [_mm_mod.MainMenuEntry(*row) for row in table], ""
         if not self._global_apply_var.get():
             self._set_status(
-                f"[DRY RUN] Would save the Main Menu order ({len(self._mm_data)} systems). "
+                f"[DRY RUN] Would save the Main Menu order ({len(rows)} systems). "
                 "Turn on Apply changes and click Save order to commit."
             )
             self._append_output(
                 f"[DRY RUN] mainmenu save-order: {xml_path}\n"
-                f"  New order ({len(self._mm_data)} systems):\n"
+                f"  New order ({len(rows)} systems):\n"
                 + "".join(
-                    f"  {i:>4}  {row['system']}{' (hidden)' if row['enabled'].strip().lower() == 'no' else ''}\n"
-                    for i, row in enumerate(self._mm_data, start=1)
+                    f"  {i:>4}  {row.system}{'' if row.visible else ' (hidden)'}\n"
+                    for i, row in enumerate(rows, start=1)
                 )
+                + notes
                 + ("  Wheels move, so the comments in the file would be removed.\n" if comments_go else "")
                 + "  Nothing written: Apply changes is off.\n"
             )
@@ -8566,6 +8572,7 @@ class _SpinDoctorGUI:
             "Save Main Menu order",
             f"This will overwrite {xml_path.name} with the current table order "
             "and visibility settings.\n\n"
+            + (f"{notes}\n" if notes else "")
             + ("Wheels move, so the comments in the file will be removed.\n\n" if comments_go else "")
             + "Continue?",
         ):
@@ -8582,9 +8589,9 @@ class _SpinDoctorGUI:
         self._refresh_logs_tab()
 
         def _worker():
-            menu, late = as_in_table()
+            menu, found = as_in_table()
             saved_to = _mm_mod.save_main_menu(menu, load_config())
-            return saved_to, late, [{"system": e.system, "enabled": e.enabled or "Yes"} for e in menu.entries]
+            return saved_to, self._mm_save_notes(found), [{"system": e.system, "enabled": e.enabled or "Yes"} for e in menu.entries]
 
         def failed(exc):
             if isinstance(exc, OSError):
@@ -8605,20 +8612,38 @@ class _SpinDoctorGUI:
             self._mm_save_running = False
             raise
 
-    def _mm_save_succeeded(self, record: "_RunRecord", saved, xml_path, late, rows) -> None:
-        """*saved* is the table as it was when the save began, *late* the systems
-        it didn't list, and *rows* the menu as written."""
+    @staticmethod
+    def _mm_save_notes(found) -> str:
+        """What a save of the Main Menu table keeps or replaces that changed
+        somewhere else since the table was loaded (``mainmenu.TableSave``)."""
+        return "".join(line for line, show in (
+            (f"Kept at the end, not in the table when it was loaded: {', '.join(found.at_end)}\n", found.at_end),
+            (f"Shown or hidden somewhere else since, and kept that way: {', '.join(found.kept)}\n", found.kept),
+            ("The order was also changed somewhere else since; the order in the table replaces it.\n",
+             found.other_order),
+        ) if show)
+
+    def _mm_save_succeeded(self, record: "_RunRecord", saved, xml_path, notes, rows) -> None:
+        """*saved* is the table as it was when the save began, *notes* what the
+        save kept or replaced, and *rows* the menu as written."""
         self._mm_save_running = False
-        # Rows moved while the save ran are still unsaved.
-        if saved == self._mm_data:
+        shown = [dict(row) for row in self._mm_data]
+        if saved == shown:
             self._mm_dirty = False
-            if rows != self._mm_data:
-                self._mm_data = rows
-                self._mm_repopulate_tree()
-        if late:
-            note = f"Kept at the end, not in the table when it was loaded: {', '.join(late)}\n"
-            record.append(note)
-            self._append_output(note)
+            self._mm_data = [dict(row) for row in rows]
+        else:
+            # Rows changed while the save ran are still unsaved; the others are as written.
+            was = {row["system"]: row["enabled"] for row in saved}
+            written = {row["system"]: row["enabled"] for row in rows}
+            for row in self._mm_data:
+                if row["enabled"] == was.get(row["system"]):
+                    row["enabled"] = written.get(row["system"], row["enabled"])
+        self._mm_loaded = [dict(row) for row in rows]
+        if self._mm_data != shown:
+            self._mm_repopulate_tree()
+        if notes:
+            record.append(notes)
+            self._append_output(notes)
         record.append(f"Main Menu order saved to {xml_path}\n")
         record.exit_code = 0
         self._append_output(f"Main Menu order saved to {xml_path}\n")
@@ -11642,6 +11667,7 @@ class _SpinDoctorGUI:
         # the XML itself; that would be a parallel implementation and
         # is exactly what caused the previous Main Menu corruption bug.
         self._mm_data: list[dict] = []  # [{system, enabled}]
+        self._mm_loaded: list[dict] = []  # the same rows as the file had them
         self._mm_dirty = False
 
         mm_lf = self.ttk.LabelFrame(frame, text="Main menu order")
@@ -15593,7 +15619,8 @@ class _SpinDoctorGUI:
         ).pack(fill="x", padx=6, pady=(4, 4))
         sync_btn = self.ttk.Button(
             sync_lf, text="Sync favorites from HyperSpin", width=28,
-            command=lambda: self._run_cli("spindoctor", ["fav", "sync"]),
+            command=lambda: self._run_cli(
+                "spindoctor", ["fav", "sync"] + (["--apply"] if self._global_apply_var.get() else [])),
         )
         sync_btn.pack(anchor="w", padx=6, pady=(0, 6))
         _attach_tooltip(
@@ -15851,7 +15878,7 @@ class _SpinDoctorGUI:
         if sys.platform == "win32":
             self._help_text(
                 sched_frame,
-                text="Refresh all wheels at Windows login as the current user, without a console or UAC prompt. It waits for HyperSpin's intro video to end first; changes take effect when you click Enable auto-run.",
+                text="Refresh all wheels at Windows login as the current user, without a console or UAC prompt. It waits for HyperSpin's intro video to end first. A new number of minutes counts once you click Enable auto-run again.",
             ).pack(fill="x", padx=6, pady=(2, 4))
 
             delay_row = self.ttk.Frame(sched_frame)
@@ -16740,6 +16767,14 @@ class _SpinDoctorGUI:
             return
         if delay is None:
             delay = bat_minutes(self._refresh_bat_path())
+        if not self._global_apply_var.get():
+            bat_path = self._refresh_bat_path()
+            self._preview_autorefresh(
+                f"autorefresh schedule --delay-minutes {delay:g}",
+                f"Would write {bat_path} and {bat_path.with_suffix('.vbs')}\n"
+                f"Would register Task Scheduler task '{autostart.DEFAULT_LOGON_TASK}', which refreshes the "
+                f"wheels {delay:g} minute(s) after HyperSpin's intro video ends.\n")
+            return
         # Build a command string that mirrors the Intro Video auto-run row
         # in the Logs tab: a verb + the delay argument, echoed as a `$ …`
         # header before the operational output. Keeps the two auto-run
@@ -16805,6 +16840,19 @@ class _SpinDoctorGUI:
         self._flash_status(f"Auto-refresh task '{result.name}' registered.")
         self._refresh_autorefresh_status()
 
+    def _preview_autorefresh(self, argv_str: str, text: str) -> None:
+        """Say in Output and History what an auto-run button would do with Apply changes on."""
+        record = _RunRecord(
+            started_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"), argv_str=argv_str, dry_run=True)
+        record.command_slug = argv_str.split(" --")[0].replace(" ", "_")
+        text = f"[DRY RUN] {argv_str}\n{text}Nothing written: Apply changes is off.\n"
+        self._append_output(text)
+        record.append(text)
+        record.exit_code = 0
+        self._run_history.append(record)
+        self._refresh_logs_tab()
+        self._flash_status("[DRY RUN] Nothing changed. Turn on Apply changes and click again to commit.")
+
     def _remove_autorefresh(self) -> None:
         from . import autostart
         started_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -16814,6 +16862,11 @@ class _SpinDoctorGUI:
                     f"No task named '{autostart.DEFAULT_LOGON_TASK}' is "
                     "registered — nothing to remove.",
                 )
+                return
+            if not self._global_apply_var.get():
+                self._preview_autorefresh(
+                    "autorefresh remove",
+                    f"Would remove Task Scheduler task '{autostart.DEFAULT_LOGON_TASK}'.\n")
                 return
             output = autostart.delete_logon_task()
         except autostart.NotSupportedError as exc:

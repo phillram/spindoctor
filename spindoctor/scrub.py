@@ -1,4 +1,5 @@
-"""What ``scrub`` copies before it deletes, and how ``scrub-restore`` puts it back.
+"""What ``scrub`` and the commands that clear one wheel copy before they delete,
+and how ``scrub-restore`` puts it back.
 
 A backup is a ``scrub-<date>_<time>`` folder with a ``manifest.json``:
 ``{"created": ..., "files": [{"original": <path>, "backup": <path in the folder>}]}``.
@@ -12,12 +13,14 @@ from __future__ import annotations
 import filecmp
 import json
 import shutil
+import sys
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
 from typing import Iterable, NamedTuple, Optional
 
-from ._utils import copy_replace, numbered_path_key, unique_path
+from . import config as _config
+from ._utils import copy_replace, format_bytes, numbered_path_key, unique_path
 
 MANIFEST = "manifest.json"
 _HS_FAVORITES = "hs_favorites"
@@ -110,6 +113,41 @@ def back_up(files: Iterable[BackupFile], folder: Path) -> tuple[Path, list[dict]
         shutil.rmtree(folder, ignore_errors=True)
         raise
     return folder, manifest
+
+
+def back_up_before_clearing(config, wheel: str, *, apply: bool, favorites: bool = False) -> list[str]:
+    """Back *wheel* up before it is cleared, with the saved *favorites*, and
+    return what to tell the user; without *apply*, only say it. Raises
+    ``OSError`` when the backup can't be made: then nothing may be deleted."""
+    from ._wheels import validate_target
+
+    validate_target(config, wheel)
+    files = files_to_back_up(config, favorites=True) if favorites else _wheel_files(config, wheel)
+    if not files:
+        return []
+    if not config.backup_before_modify:
+        return ["No backup is made (backup_before_modify is off), so this can't be undone."]
+    folder = Path(config.backup_dir or _config.CONFIG_DIR / "backups")
+    what = f"{len(files)} file(s), {format_bytes(sum(f.path.stat().st_size for f in files))},"
+    if not apply:
+        return [f"Would back up {what} to a new scrub-<timestamp> folder in {folder} first."]
+    folder, _records = back_up(files, folder / f"scrub-{stamp()}")
+    return [f"Backed up {what} to {folder}",
+            f'Restore with: spindoctor scrub-restore "{folder}" --apply']
+
+
+def backed_up_before_clearing(config, wheel: str, *, apply: bool, favorites: bool = False) -> bool:
+    """:func:`back_up_before_clearing` for the standalone programs, printed.
+    ``False`` when it failed: delete nothing then."""
+    from ._errors import humanize_oserror
+
+    try:
+        for line in back_up_before_clearing(config, wheel, apply=apply, favorites=favorites):
+            print(line)
+    except OSError as exc:
+        print(f"Not changed: {humanize_oserror(exc, action='make the backup')}", file=sys.stderr)
+        return False
+    return True
 
 
 def stamp() -> str:

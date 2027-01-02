@@ -1516,6 +1516,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_sync = sub.add_parser("sync", help="Merge per-system HyperSpin favorites into the store")
     p_sync.add_argument("--verbose", action="store_true",
                         help="Print per-console scan detail.")
+    p_sync.add_argument("--apply", action="store_true",
+                        help="Save the favorites (default: dry-run preview).")
 
     p_reb = sub.add_parser("rebuild",
                            help="Regenerate the Favorites system + media + launchers")
@@ -1624,17 +1626,23 @@ def _run_command(args: argparse.Namespace, config: Config, store: FavoriteStore)
         return 0
 
     if args.cmd == "sync":
+        if not args.apply:
+            print("[DRY RUN] No favorites will be saved. Re-run with --apply to commit.")
         _prog, _log = _stdout_sync_progress()
+        before = len(store.entries)
         n, sync_warns, sync_notes = sync_native(
             store, config, progress_cb=_prog, log_cb=_log,
             verbose=getattr(args, "verbose", False),
         )
-        save_store(store, tmp_dir=_tmp_dir)
+        if args.apply and n:
+            save_store(store, tmp_dir=_tmp_dir)
         for w in sync_warns:
             print(f"WARNING: {w}", file=sys.stderr)
         for note in sync_notes:
             print(f"  note: {note}")
-        print(f"Synced {n} favorite(s) from per-system HyperSpin lists.")
+        for entry in store.entries[before:]:
+            print(f"  {entry.system}: {entry.rom_name}")
+        print(f"{'Synced' if args.apply else 'Would sync'} {n} favorite(s) from per-system HyperSpin lists.")
         return 0
 
     if args.cmd == "rebuild":
@@ -1705,6 +1713,9 @@ def _run_command(args: argparse.Namespace, config: Config, store: FavoriteStore)
         if not args.apply:
             print("[DRY RUN] No changes will be made. "
                   "Re-run with --apply to commit.")
+        from .scrub import backed_up_before_clearing
+        if not backed_up_before_clearing(config, store.target_system, apply=args.apply, favorites=True):
+            return 1
         result = clear_favorites(store, config, dry_run=not args.apply)
         verb = "Would remove" if not args.apply else "Removed"
         target_system = store.target_system

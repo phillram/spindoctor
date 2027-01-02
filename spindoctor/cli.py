@@ -3233,22 +3233,30 @@ def _run_native_sync(store, config, verbose: bool):
 @fav_group.command("sync")
 @click.option("--verbose", "-v", is_flag=True,
               help="Show each console as it is scanned.")
-def fav_sync(verbose):
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="Save the favorites (default: preview what would be added).")
+def fav_sync(verbose, apply_changes):
     """Pull HyperSpin's per-system favorites into the cross-system store.
 
     HyperSpin's built-in F-key writes per-system Favorites lists. This
     command merges them into your cross-system favorites so you can use
-    either workflow.
+    either workflow. Previews by default; pass --apply to save them.
     """
     from .favorites import load_store, save_store
     config = _checked_cfg()
     store = load_store()
+    _print_dry_run(apply_changes, "No favorites will be saved.")
+    before = len(store.entries)
     n, sync_warns, sync_notes = _run_native_sync(store, config, verbose)
-    save_store(store, tmp_dir=config.effective_atomic_tmp_dir)
+    if apply_changes and n:
+        save_store(store, tmp_dir=config.effective_atomic_tmp_dir)
     for w in sync_warns:
         console.print(f"[yellow]WARNING:[/yellow] {w}")
     if n > 0:
-        console.print(f"[green]+[/green] synced {n} new favorite(s) from HyperSpin per-system lists.")
+        for entry in store.entries[before:]:
+            console.print(f"  {escape(entry.system)}: {escape(entry.rom_name)}", highlight=False)
+        console.print(f"[green]+[/green] {'synced' if apply_changes else 'would sync'} {n} new "
+                      "favorite(s) from HyperSpin per-system lists.")
     else:
         console.print(
             "[dim]sync: 0 new favorites found in HyperSpin per-system lists — "
@@ -3327,12 +3335,14 @@ def fav_clear(apply_changes):
       * All media files under Media/<Favorites>/
       * PCLauncher INIs under <RocketLauncher>/Modules/PCLauncher/<Favorites>/
 
+    All of it is backed up first, for [cyan]scrub-restore[/cyan].
     RocketLauncher Statistics.ini files are never modified.
     """
     from .favorites import clear_favorites, load_store
     config = _cfg()
     store = load_store()
     _print_dry_run(apply_changes, "No changes will be made.")
+    _back_up_before_clearing(config, store.target_system, apply_changes, favorites=True)
     result = clear_favorites(store, config, dry_run=not apply_changes)
     verb = "Would remove" if not apply_changes else "Removed"
     target_system = store.target_system
@@ -3464,6 +3474,7 @@ def recent_clear(target_system, apply_changes):
       * All media files under Media/<Recently Played>/
       * PCLauncher INIs under <RocketLauncher>/Modules/PCLauncher/<Recently Played>/
 
+    All of it is backed up first, for [cyan]scrub-restore[/cyan].
     RocketLauncher Statistics.ini files are never modified — the wheel
     can be rebuilt at any time with [cyan]recent rebuild --apply[/cyan].
     """
@@ -4518,16 +4529,32 @@ def stats_report_clear_wheel(target_system, apply_changes):
       * All media files under Media/<Most Played>/
       * PCLauncher INIs under <RocketLauncher>/Modules/PCLauncher/<Most Played>/
 
+    All of it is backed up first, for [cyan]scrub-restore[/cyan].
     RocketLauncher Statistics.ini files are never modified — the wheel
     can be rebuilt at any time with [cyan]stats-report build-wheel --apply[/cyan].
     """
     _clear_synthetic_wheel(target_system, apply_changes)
 
 
+def _back_up_before_clearing(config, wheel: str, apply_changes: bool, favorites: bool = False) -> None:
+    """Back *wheel* up before it is cleared, and say so. Ends the command, with
+    nothing deleted, when that fails."""
+    from ._errors import humanize_oserror
+    from .scrub import back_up_before_clearing
+
+    try:
+        for line in back_up_before_clearing(config, wheel, apply=apply_changes, favorites=favorites):
+            console.print(escape(line), highlight=False)
+    except OSError as exc:
+        console.print(f"[red]Not changed:[/red] {escape(humanize_oserror(exc, action='make the backup'))}")
+        raise SystemExit(1)
+
+
 def _clear_synthetic_wheel(target, apply_changes):
     from .recent import clear_wheel_artifacts
     config = _cfg()
     _print_dry_run(apply_changes, "No files will be deleted.")
+    _back_up_before_clearing(config, target, apply_changes)
     summary = clear_wheel_artifacts(config, target, dry_run=not apply_changes)
     _print_clear_wheel_summary(target, summary, apply_changes)
 

@@ -253,7 +253,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor fav sync"
+      "run": "spindoctor fav sync --apply"
      }
     ],
     "outcome": "command"
@@ -4841,6 +4841,10 @@
   "fav sync": {
    "exit": 0,
    "run": "spindoctor fav sync"
+  },
+  "fav sync --apply": {
+   "exit": 0,
+   "run": "spindoctor fav sync --apply"
   },
   "fetch-media --all": {
    "exit": 1,
