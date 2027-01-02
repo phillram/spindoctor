@@ -10,7 +10,7 @@ The sidebar groups **17 pages** and shares a **System** selector. Lists and tabl
 are read again after Setup is saved and after every command that isn't a preview,
 and keep an order you haven't saved. Use the refresh button (↻) after changing
 systems or games outside SpinDoctor. The bottom Output panel shows
-commands, progress and errors; History retains this session's runs.
+commands, progress and errors; History keeps the last 200 runs, also after you close the app.
 The mouse wheel scrolls the page, also over a dropdown or a number box.
 The sidebar navigation scrolls independently, keeping Apply and System visible.
 Above the selector, **(not used here)** marks the pages that do nothing with it.
@@ -34,8 +34,8 @@ end.
 Read warnings before scheduling or invoking live cabinet actions.
 See [command safety](commands.md#safety).
 
-**View** controls verbose output, saved logs, help text, dark mode, Output
-visibility and UI scale (0.6–2.0). Logs save to `output_dir` when enabled.
+**View** controls verbose output, help text, dark mode, Output visibility and UI
+scale (0.6–2.0). **File → Undo a change…** opens History with what can be undone.
 Window size, scale and last page are remembered; a new installation opens Setup.
 Closing the window asks first when Setup fields or an order aren't saved, or when
 something is still running. Closing stops a running command.
@@ -72,8 +72,8 @@ them needs a look:
   saves at once, also with Apply changes off.
 
 **Save** writes only the fields you changed, so paths a migration updated stay. It
-then checks every folder and file, and names the ones that look wrong. **Run health
-check** only checks.
+then checks every folder and file, and names the ones that look wrong. **Check my
+cabinet** only checks.
 Output, History, and saved logs show `***` in place of a password or key, also
 when its option or setting is mistyped.
 
@@ -81,18 +81,31 @@ when its option or setting is mistyped.
 
 ### Diagnostics
 
-Cabinet inspection: preflight (`doctor`, tools inventory, full audit; the end of
-Output says what they found), system audits, duplicates, misplaced/orphan files,
-disc/archive checks, search, DAT verification (XML DATs, not ClrMamePro text files),
-coverage, playtime and previews.
-Reports and caches may be created. **Run health check** only checks, also with
-**Apply changes** on: to repair what it can, run `doctor --apply` in Console.
-**Restore RocketLauncher settings** and **Fix lost play times** do write with it on.
-The scans only report: move misplaced games with
-`find-misplaced --all --apply` in Console, and delete leftover art and videos with
-**Find leftover art and videos** on Maintenance. A scan that
-couldn't read a wheel's database, or a file, says how many it didn't check. A
-**Report CSV** name without a folder is saved in `output_dir`.
+Is the cabinet fine, are the games fine, and where is this game. Only the
+**Repairs** box changes anything. The checks read only, also with **Apply changes** on.
+
+- **Check my cabinet** looks at the folders, emulators, wheels, videos, and lights (`doctor`).
+- **Check games** runs the checks you ticked, for the system in the sidebar or for **Every
+  system**: missing games, info, and art; duplicate games; files in the wrong system; leftover
+  art and videos; disc sets and playlists; videos HyperSpin can't play; and archives with no
+  game inside. Duplicates across systems are looked for with **Every system** on. One check
+  that fails doesn't stop the others. **Save as CSV…** runs the same checks and saves what
+  they find, one file for each check.
+- **Needs attention** then lists what was found, worst first. Pick a problem to read the page
+  and the button that fix it, and press **Go to …** to open that page at that button. A
+  fix that has no button names its command, which **Copy the command** copies. The whole
+  report is in Output and in History. A scan that couldn't read a wheel's database, or a file,
+  says how many it didn't check.
+- **Look up a game** searches every system by part of a name, or shows every file of one game
+  of the sidebar's system.
+- **Repairs** each show what they would do while **Apply changes** is off. **Make safe repairs**
+  adds what `doctor --apply` can add, without the rest of the check. **Fix videos** and **Move
+  misplaced games** follow **Every system** above. Videos, play times, and moved games can be
+  undone in History.
+- **More** holds the check against a DAT file (XML DATs, not ClrMamePro text files), picture
+  sheets of the wheels, totals, and the system's folders.
+
+Leftover art and videos are deleted on **Maintenance**, which asks first.
 
 ![Diagnostics](screenshots/02-diagnostics.png)
 
@@ -385,12 +398,24 @@ starts. The emulators' own settings still need checking by hand.
 
 ### History
 
-Review session commands, their output, and how they ended: **done**, **preview**,
-**found problems** (a check that found something), **stopped** (by you), or
-**failed**. Errors and previews of the window itself are listed too. Of a very long run
-only the start and the end are shown, and a saved log has all of it. For durable recovery
-records use **File → View logs & manifests**, not session History. A folder restructure
-isn't in that list: undo it with `organize --system NAME --undo`.
+Every command SpinDoctor ran, newest first, with its output and how it ended: **done**,
+**preview**, **found problems** (a check that found something), **stopped** (by you), or
+**failed**. Errors and previews of the window itself are listed too. The last 200 runs stay on
+this PC after you close the app, with passwords and keys hidden, and of a very long output only
+the start and the end. **Save…** of a run of this session has all of it.
+[What is stored](privacy.md).
+
+**Can be undone** shows only the changes that left an undo record, also those made from the
+Console, a terminal, or an older version: moves to a new drive, archived extra copies, info
+edits, renames and clones, added and generated media, fixed videos, theme packs, play time
+repairs, misplaced games, and folder layouts. Every layout change stays in the list, not only
+the latest. Pick one to see what it changed, then press **Undo…**. With **Apply changes** off
+that shows what would come back. With it on, it lists what comes back and asks first. For a
+theme pack or archived copies of several systems you choose all of them or one.
+
+Files you changed since stay as they are and are named. **More** shows the undo file, opens
+SpinDoctor's folder, and clears the history. Clearing it deletes the runs, not the undo records.
+If the history can't be written, a line under the list says so, and everything else works.
 
 ![History](screenshots/16-history.png)
 

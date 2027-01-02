@@ -46,11 +46,13 @@ from .config import (
     CONFIG_DIR, CONFIG_FILE, FILE_SETTINGS, REQUIRED_FOLDERS, Config, get_systems, load_config, save_config,
 )
 from .database import game_sort_key, load_database
-from .gui_parts import Fold, LoginTask, Table, day_and_time, menu_button
+from .gui_parts import Table, menu_button
+from .gui_parts import Fold, LoginTask, day_and_time
 from .pc_setup import PcSetup, scan_wheel
 from .rocketlauncher import list_exe_candidates
-from ._findings import read_back
-from ._utils import format_bytes as _format_bytes_util, free_bytes, numbered_path_key, unique_path
+from . import run_history, undo_records
+from ._findings import COMMAND_PAGE, Finding, attention_lines, read_attention
+from ._utils import format_bytes as _format_bytes_util, free_bytes, unique_path
 from ._runtime import (
     TOOL_MODULES, WORKER_FLAG, dispatch_worker, ensure_worker_stdio, remember_exe,
     frozen_tool_command, stop_worker,
@@ -217,7 +219,6 @@ _DISPLAY_TK_SCALING: dict[str, float] = {}
 _SYSTEM_FOLLOWERS: tuple[tuple[str, str], ...] = (
     ("_system_var", ""),
     ("_meta_system_var", ""),
-    ("_verify_system_var", ""),
     ("_inspect_system_var", "_refresh_inspect_games"),
     ("_fav_system_var", "_refresh_fav_games"),
     ("_games_system_var", "_on_games_system_change"),
@@ -248,7 +249,7 @@ _PAGES_WITHOUT_SYSTEM = frozenset({
 # One-line description shown under each page's title.
 _PAGE_SUMMARIES = {
     "Setup": "Tell SpinDoctor where everything is.",
-    "Diagnostics": "Check for problems without changing your library. Reports and caches may be saved.",
+    "Diagnostics": "Find what is wrong with your cabinet. Only Repairs changes anything.",
     "Systems": "Add, sort, and organize the systems on the HyperSpin main menu.",
     "Games": "Order, rename, and fix the games in one system.",
     "Metadata & Media": "Get missing info and artwork.",
@@ -263,7 +264,7 @@ _PAGE_SUMMARIES = {
     "Backup & Restore": "Copy your setup, and put it back.",
     "Migration": "Move your library to another drive, or fix the paths after you moved it yourself.",
     "Console": "Do anything SpinDoctor can do, including what has no button.",
-    "History": "Every command run this session, with its full output.",
+    "History": "What SpinDoctor did, newest first.",
 }
 
 # Sidebar pages follow notebook order, so Ctrl+1..9 keep pointing at the
@@ -870,9 +871,7 @@ def _when_text(iso: str) -> str:
         when = datetime.fromisoformat(iso)
     except ValueError:
         return iso or "Unknown"
-    days = (datetime.now().date() - when.date()).days
-    day = {0: "Today", 1: "Yesterday"}.get(days) or f"{when:%Y-%m-%d}"
-    return f"{day} {when:%H:%M}"
+    return day_and_time(when)
 
 
 def _backup_time(entry: dict) -> str:
@@ -1032,9 +1031,8 @@ def _undo_text(runs: Sequence[dict]) -> str:
 # Commands intentionally kept even though they technically have --apply:
 #   doctor          — Without --apply it is a health diagnostic, not a
 #                     preview of writes: showing "DRY RUN" for a health check
-#                     actively misleads the user.  The health check button
-#                     never adds --apply; typed in Console, doctor --apply makes
-#                     its safe fixes (missing Rom_Extension types, wheel wiring, …).
+#                     actively misleads the user.  "Check my cabinet" never
+#                     adds --apply; doctor --repairs does have a preview.
 #   lightgun detect — Same reasoning: detect scans for hardware, it isn't
 #                     a preview of config writes.
 #   mainmenu show   — No-arg form (the only form the GUI generates) is
@@ -1088,17 +1086,23 @@ _READ_ONLY_COMMANDS: frozenset[str] = _REPORT_COMMANDS | _AT_ONCE_COMMANDS
 # How a scan that the GUI never applies ends, instead of "turn on Apply
 # changes and run it again".
 _SCAN_ONLY_FOOTERS: dict[str, str] = {
-    "spindoctor find-misplaced": (
-        "\n=== SCAN COMPLETE ===\n"
-        "Nothing was moved: the Diagnostics page only reports, also with Apply changes on. To move the "
-        "games, run find-misplaced --all --apply in Console. find-misplaced --undo puts them back.\n"
-    ),
     "spindoctor find-orphan-media": (
         "\n=== SCAN COMPLETE ===\n"
         "Nothing was deleted. To delete them, use Find leftover art and videos on Maintenance, with "
         "Apply changes on.\n"
     ),
 }
+
+# What "Check the games" on Diagnostics can look for: the name in a saved file, the label, and the command.
+_GAME_CHECKS: tuple[tuple[str, str, str], ...] = (
+    ("missing", "Missing games, info, and art", "audit"),
+    ("duplicates", "Duplicate games", "find-dupes"),
+    ("misplaced", "Files in the wrong system", "find-misplaced"),
+    ("leftover", "Leftover art and videos", "find-orphan-media"),
+    ("discs", "Disc sets and playlists", "check-discs"),
+    ("videos", "Videos HyperSpin can't play", "check-videos"),
+    ("archives", "Archives with no game inside", "check-archive-ext"),
+)
 
 # Commands that end with 2 when they ran fine and found something wrong.
 _CHECK_COMMANDS: frozenset[str] = frozenset({"doctor", "self-doctor", "test"})
@@ -1141,8 +1145,10 @@ _WRITE_SUBCOMMAND_PAIRS: frozenset[str] = frozenset({
 
 
 def _is_read_only_invocation(args: tuple) -> bool:
-    if not args or _only_shows(args):
+    if not args or _only_shows(args) or args[0] == "undo" and ("--list" in args or len(args) == 1):
         return True
+    if args[0] == "doctor" and "--repairs" in args:
+        return False
     # Two-token write subcommands override a read-only parent verb.
     if len(args) >= 2 and f"{args[0]} {args[1]}" in _WRITE_SUBCOMMAND_PAIRS:
         return False
@@ -1167,13 +1173,13 @@ def _is_dry_run(args: Sequence[str]) -> Optional[bool]:
     The --apply check comes first so commands that are read-only *without* the
     flag but write *with* it (doctor --apply, lightgun detect --apply) count as
     writes. --undo (and theme-apply's --revert-system) restores files immediately
-    in every CLI command that has it, except check-videos; the others don't wait
-    for --apply. `test --recover` puts a stopped test run's files back right away
+    in every CLI command that has it, except check-videos and play-times; the
+    others don't wait for --apply. `test --recover` puts a stopped test run's files back right away
     too, and `fetch-meta --clear-cache` deletes the saved downloads and ends.
     """
     if not _only_shows(args) and (
         "--apply" in args
-        or (args and args[0] != "check-videos"
+        or (args and args[0] not in ("check-videos", "play-times")
             and any(a.partition("=")[0] in ("--undo", "--revert-system") for a in args))
         or (args and args[0] == "self-doctor" and "--fix" in args)
         or (args and args[0] == "test" and "--recover" in args)
@@ -3221,11 +3227,10 @@ class _SpinDoctorGUI:
         self.root.bind("<FocusIn>", self._reveal_page_focus, add="+")
 
         # Shared run settings. Created before the menubar, whose View menu
-        # binds Verbose / Save log / Show help text to them, and before
+        # binds Verbose / Show help text to them, and before
         # the page builders, which register their help text.
         self._global_apply_var = self.tk.BooleanVar(master=self.root, value=False)
         self._global_verbose_var = self.tk.BooleanVar(master=self.root, value=False)
-        self._global_savelog_var = self.tk.BooleanVar(master=self.root, value=False)
         self._show_help_var = self.tk.BooleanVar(master=self.root, value=False)
         self._build_menubar()
 
@@ -3705,21 +3710,14 @@ class _SpinDoctorGUI:
         self._show_help_var.trace_add(
             "write", lambda *_a: self._apply_help_visibility(),
         )
-        for var in (self._global_verbose_var, self._global_savelog_var):
-            var.trace_add("write", lambda *_a: self._refresh_run_settings_cue())
+        self._global_verbose_var.trace_add("write", lambda *_a: self._refresh_run_settings_cue())
         self._refresh_apply_toggle()
         self._refresh_run_settings_cue()
 
     def _refresh_run_settings_cue(self) -> None:
-        on = [
-            label for label, var in (
-                ("Verbose output", self._global_verbose_var),
-                ("Save log file", self._global_savelog_var),
-            ) if var.get()
-        ]
         cue = self._run_settings_cue
-        if on:
-            cue.configure(text="On: " + ", ".join(on) + " (View menu)")
+        if self._global_verbose_var.get():
+            cue.configure(text="On: Verbose output (View menu)")
             if not cue.winfo_manager():
                 cue.pack(fill="x", pady=(4, 0), before=self._system_heading)
         else:
@@ -4037,153 +4035,238 @@ class _SpinDoctorGUI:
         nb.add(container, text=label)
         self._tab_base_names.append(label)
 
-    # ── Logs tab ──────────────────────────────────────────────────────────────
+    # ── History ───────────────────────────────────────────────────────────────
 
     def _build_logs_tab(self, parent):
-        """Persistent timeline of every command run since GUI launch.
+        """Everything SpinDoctor did, newest first, and where it is undone.
 
-        The bottom Output panel only shows the *current* run; it scrolls
-        away the moment the next command starts. This tab keeps every
-        run's full output addressable by row, so cabinet owners can
-        answer "what did that dry-run actually say?" without re-running.
-
-        Layout: tree on the left (newest first, with status / time /
-        command columns), read-only viewer on the right showing the
-        full output of the selected row.
+        The list on the left has a row for each run, of this session and
+        earlier ones (``run_history``), and for each change made without this
+        window that can still be undone (``undo_records``). The right side
+        shows the picked row's output.
         """
-        frame = self.ttk.Frame(parent, padding=4)
+        frame = self.ttk.Frame(parent, padding=(12, 8, 12, 6))
+        row = self.ttk.Frame(frame)
+        row.pack(fill="x", pady=(0, 6))
+        self.ttk.Label(row, text="Show").pack(side="left", padx=(0, 6))
+        self._history_undo_only = self.tk.BooleanVar(value=False)
+        for text, value in (("Everything", False), ("Can be undone", True)):
+            self.ttk.Radiobutton(row, text=text, value=value, variable=self._history_undo_only,
+                                 command=self._refresh_logs_tab).pack(side="left", padx=(0, 8))
+        self.ttk.Label(row, text="Find").pack(side="left", padx=(8, 6))
+        self._history_find = self.tk.StringVar()
+        self._history_find.trace_add("write", lambda *_a: self._refresh_logs_tab())
+        find = self.ttk.Entry(row, textvariable=self._history_find)
+        find.pack(side="left", fill="x", expand=True)
+        find.bind("<Escape>", lambda _e: self._history_find.set(""))
 
-        # The page summary already says what this is; one line covers
-        # how to read it. Undo history is behind "Browse manifests / undo".
-        intro = self._responsive_label(
-            frame,
-            text=("Click a row to see its output. Preview = it only showed what it would do, "
-                  "done = finished, found problems = a check found something, "
-                  "stopped = you stopped it, failed = an error. Cleared when "
-                  "you close SpinDoctor."),
-        )
-        intro.pack(fill="x", padx=6, pady=(4, 0))
+        # Before the two panes, so that a low window takes from them, not from the buttons.
+        buttons = self.ttk.Frame(frame)
+        buttons.pack(side="bottom", fill="x", pady=(6, 0))
+        self._history_undo_btn = self.ttk.Button(buttons, text="Undo…", command=self._undo_selected)
+        self._history_copy_btn = self.ttk.Button(buttons, text="Copy", command=self._copy_selected_log)
+        self._history_save_btn = self.ttk.Button(buttons, text="Save…", command=self._save_selected_log)
+        for button in (self._history_undo_btn, self._history_copy_btn, self._history_save_btn):
+            button.pack(side="left", padx=(0, 6))
+        menu_button(self, buttons, "More", (
+            ("Show the undo file", self._open_undo_file),
+            ("Open SpinDoctor's folder", self._open_spindoctor_folder),
+            None,
+            ("Clear history…", self._clear_logs),
+        )).pack(side="left")
+        self._history_note = self._responsive_label(buttons, text="")
+        self._history_note.pack(side="left", fill="x", expand=True, padx=(8, 0))
 
         paned = self.ttk.PanedWindow(frame, orient="horizontal")
-        paned.pack(fill="both", expand=True, padx=4, pady=4)
-
-        # Left pane: tree of runs.
-        tree_frame = self.ttk.Frame(paned)
-        tree = self.ttk.Treeview(
-            tree_frame, columns=("status", "time", "command"),
-            show="headings", selectmode="browse",
-        )
-        tree.heading("status", text="Status")
-        tree.heading("time", text="Started")
-        tree.heading("command", text="Command")
-        for column, longest in (("status", FOUND_PROBLEMS), ("time", "2000-00-00 00:00:00")):
-            tree.column(column, width=self._cell_width(longest), stretch=False)
-        tree.column("command", width=self._px(420), stretch=True)
-        tscroll = self._vertical_scrollbar(tree_frame, tree)
-        tree.pack(side="left", fill="both", expand=True)
-        tscroll.pack(side="right", fill="y")
-        paned.add(tree_frame, weight=1)
-
-        # Right pane: full output of the selected run.
-        viewer_frame = self.ttk.Frame(paned)
-        viewer = self._make_scrolled_text(
-            viewer_frame, wrap="word", font="TkFixedFont",
-        )
+        paned.pack(fill="both", expand=True)
+        left = self.ttk.Frame(paned)
+        self._logs_table = Table(self, left, (
+            ("when", "When", 125), ("what", "What", 120, True), ("result", "Result", 100)),
+            height=2, empty="Nothing has run yet.")
+        self._logs_table.frame.pack(fill="both", expand=True)
+        self._logs_tree = tree = self._logs_table.tree
+        paned.add(left, weight=1)
+        right = self.ttk.Frame(paned)
+        viewer = self._make_scrolled_text(right, wrap="word", font="TkFixedFont", width=14, height=4)
         viewer.configure(state="disabled")
-        viewer.pack(fill="both", expand=True, padx=4, pady=4)
-        paned.add(viewer_frame, weight=2)
+        viewer.pack(fill="both", expand=True, padx=(6, 0))
+        paned.add(right, weight=1)
 
-        # Stash widgets so _refresh_logs_tab() can update them.
-        self._logs_tree = tree
         self._logs_viewer = viewer
-        # Row → its run. A row stays while its run is in _run_history, so the
-        # picked one stays picked when another command starts or ends.
-        self._logs_records: "dict[str, _RunRecord]" = {}
-        # The run the viewer shows, and its status when it was drawn.
-        self._logs_shown: "tuple[Optional[_RunRecord], str]" = (None, "")
+        # Row → its run, or the undo record of a change made without this window.
+        self._logs_records: dict = {}
+        # What the viewer shows, and its state when it was drawn.
+        self._logs_shown: tuple = (None, "")
+        self._run_writer = run_history.Writer()
+        self._history_loaded = False
+        # The undo records read last: SpinDoctor's own, and those kept on the ROM drive.
+        self._undo_lists: "dict[str, list]" = {}
+        self._undo_by_name: dict = {}
+        self._history_problem = ""
 
         def on_select(_evt) -> None:
-            record = self._logs_records.get("".join(tree.selection()[:1]))
-            if record is not None and record is not self._logs_shown[0]:
-                self._show_record(record)
+            picked = self._logs_records.get("".join(tree.selection()[:1]))
+            if picked is not self._logs_shown[0]:
+                self._show_record(picked)
 
         tree.bind("<<TreeviewSelect>>", on_select)
-
-        btn_row = self.ttk.Frame(frame)
-        btn_row.pack(fill="x", padx=4, pady=(0, 4))
-        # No Refresh button: the tree re-renders whenever a run starts
-        # or finishes (_refresh_logs_tab).
-        self.ttk.Button(
-            btn_row, text="Copy selected",
-            command=self._copy_selected_log,
-        ).pack(side="left")
-        self.ttk.Button(
-            btn_row, text="Save selected",
-            command=self._save_selected_log,
-        ).pack(side="left", padx=6)
-        self.ttk.Button(
-            btn_row, text="Clear in-memory log",
-            command=self._clear_logs,
-        ).pack(side="left", padx=6)
-        # The in-memory log doesn't track manifest paths, but the
-        # File → View logs & manifests modal does — and it has the
-        # "Undo this run" button per manifest. Surface a shortcut here
-        # so users discovering the Logs tab for the first time don't
-        # have to hunt through the menu for the undo workflow.
-        self.ttk.Separator(btn_row, orient="vertical").pack(
-            side="left", fill="y", padx=6,
-        )
-        self.ttk.Button(
-            btn_row, text="Browse manifests / undo",
-            command=self._show_log_viewer,
-        ).pack(side="left")
-
-        # First paint.
+        self._when_shown("History", self._read_history)
+        self._show_record(None)
         self._refresh_logs_tab()
         return frame
 
-    def _refresh_logs_tab(self) -> None:
-        """Bring the Logs tab tree up to date with ``self._run_history``.
+    def _read_history(self, undone_by: Sequence[str] = ()) -> None:
+        """Read the runs of earlier sessions, once, and the undo records.
 
-        Called whenever a run starts or finishes so the tree updates
-        live. Rows that are still there are changed in place, or the
-        picked one would be dropped each time.
+        *undone_by*: the command that just undid something, so a record that is gone now was undone.
         """
-        tree = getattr(self, "_logs_tree", None)
-        if tree is None:
-            # Tab hasn't been built yet (first call from _run_cli
-            # during construction). Will catch up on next refresh.
+        if getattr(self, "_logs_tree", None) is None:
             return
-        # Newest first — cabinet owners want "what did I just do?"
-        # not "what did I do an hour ago?".
-        records = {f"run{id(record)}": record for record in reversed(self._run_history)}
-        tree.delete(*(iid for iid in tree.get_children() if records.get(iid) is not self._logs_records[iid]))
-        for at, (iid, record) in enumerate(records.items()):
-            values = (record.tag(), record.started_at, record.title or record.argv_str)
-            if tree.exists(iid):
-                tree.item(iid, values=values)
-            else:
-                tree.insert("", at, iid=iid, values=values)
-        self._logs_records = records
-        shown, tag = self._logs_shown
-        if shown is not None and shown.tag() != tag:
-            self._show_record(shown)        # it has ended
+        load_runs, self._history_loaded = not self._history_loaded, True
+        roms_dir = load_config().roms_dir
 
-    def _show_record(self, record: "_RunRecord") -> None:
-        """Show *record*'s run in History. One shown again stays where you read."""
+        def fail(exc) -> None:
+            self._history_problem = f"The list may not be complete: {exc}"
+            self._refresh_logs_tab()
+
+        def own():
+            return (run_history.load() if load_runs else []), undo_records.list_records()
+
+        def show_own(found) -> None:
+            runs, records = found
+            # This session's are on disk too by now.
+            mine = {run.started for run in self._run_history}
+            runs = [(path, run) for path, run in runs if float(run["started"]) not in mine]
+            # To the left of this session's, and only as many as fit beside them.
+            room = (self._run_history.maxlen or len(runs)) - len(self._run_history)
+            self._run_history.extendleft(_RunRecord.from_saved(path, run) for path, run in runs[:max(0, room)])
+            self._take_undo_records("own", records, undone_by)
+            if roms_dir:        # apart: that drive can be asleep, or gone
+                self._run_background(
+                    lambda: undo_records.list_records(roms_dir, own_folder=False),
+                    lambda records: self._take_undo_records("roms", records, undone_by), fail)
+
+        self._run_background(own, show_own, fail)
+
+    def _take_undo_records(self, source: str, records: list, undone_by: Sequence[str]) -> None:
+        """Tie *records* to the runs that made them, and show them."""
+        self._undo_lists[source] = records
+        found = {record.name: record for record in records}
+        named = undone_by[1] if list(undone_by[:1]) == ["undo"] else ""
+        for run in self._run_history:
+            if not run.undo or run.undone or os.path.isabs(run.undo) != (source == "roms"):
+                continue
+            record = found.get(run.undo)
+            if record is not None:
+                run.undone = record.undone
+            elif undone_by and run.undo == (named or run.undo):
+                run.undone = True
+            else:
+                run.undo = ""       # cleaned up, or its drive is away: it is tied again when it is back
+        taken = {run.undo for run in self._run_history if run.undo}
+        for record in records:
+            if record.name not in taken:
+                run = run_history.made_by(record, [run for run in self._run_history if not run.undo])
+                if run is not None:
+                    run.undo, run.undone = record.name, record.undone
+        self._undo_by_name = {record.name: record for group in self._undo_lists.values() for record in group}
+        self._refresh_logs_tab()
+
+    def _undo_record_of(self, picked):
+        """The record that undoes *picked*, a row of History, or None."""
+        record = self._undo_by_name.get(picked.undo) if isinstance(picked, _RunRecord) else picked
+        return None if record is None or record.undone else record
+
+    def _refresh_logs_tab(self) -> None:
+        """Bring History's list up to date, and keep its runs on disk.
+
+        Called whenever a run starts or ends, so the list follows along.
+        """
+        if getattr(self, "_logs_tree", None) is None:
+            return                  # before the page is built
+        taken = {run.undo for run in self._run_history if run.undo}
+        items = [(run.started, f"run{id(run)}", run) for run in reversed(self._run_history)]
+        items += [(record.time, f"undo {record.name}", record)
+                  for records in self._undo_lists.values() for record in records if record.name not in taken]
+        items.sort(key=lambda item: item[0], reverse=True)
+        undo_only, wanted = self._history_undo_only.get(), self._history_find.get().strip().casefold()
+        rows, tags, shown_items = [], {}, {}
+        for started, iid, item in items:
+            what, result, tag = _history_row(item)
+            if undo_only and self._undo_record_of(item) is None:
+                continue
+            if wanted and wanted not in f"{what}\n{getattr(item, 'title', '')}\n{result}".casefold():
+                continue
+            rows.append((iid, (day_and_time(datetime.fromtimestamp(started)) if started else "", what, result)))
+            tags[iid], shown_items[iid] = tag, item
+        self._logs_records = shown_items
+        self._logs_table.set_empty(
+            "Nothing matches." if wanted else "Nothing to undo." if undo_only else "Nothing has run yet.")
+        self._logs_table.fill(rows, tags=tags)
+        shown, state = self._logs_shown
+        if shown is not None and shown not in shown_items.values():
+            self._show_record(None)
+        elif shown is not None and self._record_state(shown) != state:
+            self._show_record(shown)        # it has ended, or was undone
+        self._keep_runs()
+
+    def _keep_runs(self) -> None:
+        """Write the runs that changed since they were last written."""
+        writer = getattr(self, "_run_writer", None)
+        if writer is None:
+            return
+        for run in self._run_history:
+            if run.kept != run.mark():
+                run.kept = run.mark()
+                writer.save(run, run.as_saved())
+        problem = f"These runs won't be here next time: {writer.problem}" if writer.problem else self._history_problem
+        self._history_note.configure(text=problem, style="Warn.TLabel")
+
+    def _record_state(self, item) -> tuple:
+        return (*_history_row(item)[1:], self._undo_record_of(item) is not None)
+
+    def _show_record(self, record) -> None:
+        """Show *record*, a run or an undo record, on the right. One shown again stays where you read."""
         viewer = self._logs_viewer
-        again = record is self._logs_shown[0]
-        at_end = viewer.yview()[1] >= 1 if again else record.exit_code is None
+        again = record is not None and record is self._logs_shown[0]
+        at_end = viewer.yview()[1] >= 1 if again else getattr(record, "exit_code", 0) is None
         top = viewer.index("@0,0") if again else "1.0"
+        undo = None if record is None else self._undo_record_of(record)
         viewer.configure(state="normal")
         viewer.delete("1.0", "end")
-        viewer.insert("end", _run_log_header(record) + _fold_long_lines(record.joined_output()))
+        viewer.insert("end", "Pick a row to see what it did." if record is None else self._record_text(record, undo))
         viewer.configure(state="disabled")
         viewer.yview(top)
         if at_end:
             viewer.see("end")
-        self._logs_shown = (record, record.tag())
+        self._logs_shown = (record, "" if record is None else self._record_state(record))
         self._logs_added = 0        # characters put in the viewer since
+        self._history_undo_btn.state(["disabled" if undo is None else "!disabled"])
+        for button in (self._history_copy_btn, self._history_save_btn):
+            button.state(["disabled" if record is None else "!disabled"])
+        if record is not None and undo is record and not record.damaged:
+            self._show_undo_steps(record)
+
+    def _record_text(self, record, undo) -> str:
+        """The lines History shows for *record*, whose undo record is *undo*."""
+        if isinstance(record, _RunRecord):
+            return _run_log_header(record, _changed_text(undo)) + _fold_long_lines(record.joined_output())
+        return "\n".join(filter(None, (
+            record.what, _history_row(record)[1], f"Made: {record.when}", _changed_text(undo), record.damaged))) + "\n"
+
+    def _show_undo_steps(self, record) -> None:
+        """Add what undoing *record* brings back: it has no output of its own to show."""
+        def show(text: str) -> None:
+            if self._logs_shown[0] is record:
+                viewer = self._logs_viewer
+                viewer.configure(state="normal")
+                viewer.insert("end", text)
+                viewer.configure(state="disabled")
+
+        self._run_background(
+            lambda: undo_records.steps(record),
+            lambda steps: show("\nUndoing it would:\n" + "".join(f"  {line}\n" for line in steps)),
+            lambda exc: show(f"\nIts record can't be read: {exc}\n"))
 
     def _add_to_record(self, record: "_RunRecord", text: str) -> None:
         """Keep *text* as output of *record*'s run, and show it when History shows that run."""
@@ -4202,76 +4285,110 @@ class _SpinDoctorGUI:
         if at_end:
             viewer.see("end")
 
-    def _selected_record(self, what: str) -> "Optional[_RunRecord]":
-        tree = getattr(self, "_logs_tree", None)
-        if tree is None:
-            return None
-        sel = tree.selection()
-        if not sel:
-            self._flash_validation(f"Select a row in the list, then click {what} selected.")
-            return None
-        return self._logs_records.get(sel[0])
+    def _show_undo_list(self) -> None:
+        """History, with only what can be undone."""
+        self._history_undo_only.set(True)
+        self._history_find.set("")
+        self._select_page("History")
+        self._refresh_logs_tab()
+
+    def _undo_selected(self) -> None:
+        """Undo the picked row: all of it, or one system where its record has several."""
+        record = self._undo_record_of(self._logs_shown[0]) if self._logs_shown[0] is not None else None
+        if record is None:
+            return
+        if record.damaged:
+            self.messagebox.showerror("Can't undo this", record.damaged)
+            return
+        if len(record.systems) < 2:
+            self._undo_change(record)
+            return
+        menu = self.tk.Menu(self.root, tearoff=0)
+        menu.add_command(label=f"All {len(record.systems)} systems", command=lambda: self._undo_change(record))
+        for system in record.systems:
+            menu.add_command(label=f"Only {system}", command=lambda s=system: self._undo_change(record, s))
+        button = self._history_undo_btn
+        menu.tk_popup(button.winfo_rootx(), button.winfo_rooty() + button.winfo_height())
+
+    def _undo_change(self, record, system: str = "") -> None:
+        """Preview undoing *record*, or only *system*'s part; with Apply changes on, ask, then do it."""
+        args = ["undo", record.name] + (["--system", system] if system else [])
+        what = record.what + (f", only {system}" if system else "")
+        if not self._global_apply_var.get():
+            self._run_cli("spindoctor", args, what=f"Undo: {what}")
+            return
+
+        def ask(steps: "list[str]") -> None:
+            shown = "\n".join(f"• {line}" for line in steps[:8])
+            more = f"\n• and {len(steps) - 8} more" if len(steps) > 8 else ""
+            if self.messagebox.askyesno(
+                "Undo this?",
+                f"{what}\n{record.when}\n\n" + (f"This makes {len(steps)} change{'' if len(steps) == 1 else 's'}:\n"
+                                               f"{shown}{more}" if steps else "There is nothing left to bring back."),
+                icon="warning", default="no",
+            ):
+                self._run_cli("spindoctor", args + ["--apply"], what=f"Undo: {what}")
+
+        self._run_background(lambda: undo_records.steps(record, system), ask,
+                             lambda exc: self.messagebox.showerror("Can't undo this", str(exc)))
+
+    def _open_undo_file(self) -> None:
+        picked = self._logs_shown[0]
+        record = self._undo_record_of(picked) if picked is not None else None
+        if record is None:
+            self._flash_validation("Pick a row that can be undone first.")
+            return
+        self._open_path(record.paths[0].parent, missing_label="The folder of the undo file")
 
     def _copy_selected_log(self) -> None:
-        record = self._selected_record("Copy")
-        if record is None:
-            return
-        text = (
-            f"# {record.started_at}  [{record.tag()}]  "
-            f"{record.argv_str}\n\n{record.joined_output()}"
-        )
+        text = self._logs_viewer.get("1.0", "end-1c")
         self.root.clipboard_clear()
         self.root.clipboard_append(text)
-        self._set_status(
-            f"Copied {len(text)} characters to clipboard."
-        )
+        self._flash_status(f"Copied {len(text):,} characters.")
 
     def _save_selected_log(self) -> None:
-        """Write the selected log entry to a .txt file chosen by the user."""
-        record = self._selected_record("Save")
+        """Write what the picked row shows to a text file, a run with all of its output."""
+        record = self._logs_shown[0]
         if record is None:
             return
-        from tkinter import filedialog
-        default_name = _default_run_log_filename(record)
-        path = filedialog.asksaveasfilename(
-            defaultextension=".txt",
+        is_run = isinstance(record, _RunRecord)
+        path = self.filedialog.asksaveasfilename(
+            defaultextension=".txt", title="Save this output",
             filetypes=[("Text files", "*.txt"), ("All files", "*.*")],
-            initialfile=default_name,
-            title="Save log output",
+            initialdir=self._resolve_initialdir(load_config().output_dir or ""),
+            initialfile=_default_run_log_filename(record) if is_run else "undo record.txt",
         )
         if not path:
             return
         try:
-            _write_run_log(record, Path(path))
-            self._set_status(f"Saved log to {path}")
-            self._record_action(f"logs export → {Path(path).name}", f"$ logs export\n  saved: {path}\n",
-                                show=False)
+            if is_run:
+                _write_run_log(record, Path(path), _changed_text(self._undo_record_of(record)))
+            else:
+                Path(path).write_text(self._logs_viewer.get("1.0", "end-1c"), encoding="utf-8")
+            self._flash_status(f"Saved {path}")
         except OSError as exc:
-            self._report_action_error("logs export", "Save failed", str(exc))
+            self._report_action_error("Save a run's output", "Save failed", str(exc))
 
     def _clear_logs(self) -> None:
         if self._proc is not None:
-            self._flash_validation(
-                "A command is still running — wait for it (or Stop) "
-                "before clearing the log."
-            )
+            self._flash_validation("A command is still running. Wait for it, or stop it, before you clear the history.")
             return
         runs = len(self._run_history)
-        if not runs or not self.messagebox.askyesno(
-            "Clear the log?",
-            f"This removes the {runs} row{'' if runs == 1 else 's'} in this list, with "
-            f"{'its' if runs == 1 else 'their'} output. It can't be undone.\n\n"
-            "Saved log files and the records that Browse manifests / undo lists stay.",
+        if not runs:
+            self._flash_status("The history is empty already.")
+            return
+        if not self.messagebox.askyesno(
+            "Clear the history?",
+            f"This deletes {'the run' if runs == 1 else f'all {runs} runs'} in this list, with "
+            f"{'its' if runs == 1 else 'their'} output, also from the disk. They can't be brought back.\n\n"
+            "What can be undone stays in the list.",
+            icon="warning", default="no",
         ):
             return
         self._run_history.clear()
-        self._logs_shown = (None, "")
+        self._run_writer.clear()
+        self._show_record(None)
         self._refresh_logs_tab()
-        viewer = getattr(self, "_logs_viewer", None)
-        if viewer is not None:
-            viewer.configure(state="normal")
-            viewer.delete("1.0", "end")
-            viewer.configure(state="disabled")
 
     # ── Menubar / About / cross-tab folder helpers ────────────────────────────
 
@@ -4297,7 +4414,7 @@ class _SpinDoctorGUI:
         )
         file_menu.add_separator()
         file_menu.add_command(
-            label="View logs & manifests", command=self._show_log_viewer,
+            label="Undo a change…", command=self._show_undo_list,
         )
         file_menu.add_separator()
         file_menu.add_command(label="Exit", command=self._on_close)
@@ -4320,11 +4437,9 @@ class _SpinDoctorGUI:
         )
         view_menu.add_separator()
         # Shared run settings, rarely changed, so they live here rather
-        # than crowding the sidebar (which shows a reminder while Verbose
-        # or Save log is on).
+        # than crowding the sidebar (which shows a reminder while Verbose is on).
         for label, var in (
             ("Verbose output", self._global_verbose_var),
-            ("Save log file", self._global_savelog_var),
             ("Show help text", self._show_help_var),
         ):
             view_menu.add_checkbutton(label=label, variable=var)
@@ -4736,570 +4851,6 @@ class _SpinDoctorGUI:
         media_dir = Path(cfg.hyperspin_dir) / "Media" / system
         self._open_path(media_dir, missing_label=f"Media/{system}")
 
-    # ── Log / manifest viewer ─────────────────────────────────────────────────
-
-    # Where SpinDoctor's apply-mode commands write their per-run
-    # manifests. Tuple is (label, dirname under ~/.spindoctor/) — order
-    # matters: newest-style categories near the top so they win the
-    # default selection. The viewer scans whichever of these exist on
-    # disk; users without `migrate` history just see fewer rows.
-    # (label, dirname, depth) — depth=0 means "files directly inside
-    # the dir"; depth=1 means "manifest.json one level deep" which is
-    # how theme-apply organizes a run-folder per swap. Adding categories
-    # at unusual depths is rare enough that we keep the populator
-    # simple instead of accepting a callable. find-misplaced writes its
-    # records into roms_dir instead, so "misplaced" is no folder.
-    _LOG_CATEGORIES: tuple[tuple[str, str, int], ...] = (
-        ("Migrations",     "migrations",     0),
-        ("Curation",       "curation",       0),
-        ("Edits",          "edits",          0),
-        ("Renames",        "renames",        0),
-        ("Media imports",  "media_imports",  0),
-        ("Theme swaps",    "themes",         1),
-        ("Misplaced ROMs", "misplaced",      0),
-    )
-
-    # Per-category undo recipes for the "Undo this run" button on the
-    # Logs & Manifests viewer. Each entry maps a manifest dir name to a
-    # callable that builds the argv (without the leading `spindoctor`)
-    # for the matching `--undo` invocation. Each one names the manifest:
-    # `--undo` alone takes the newest run, which may not be the row picked.
-    _UNDO_RECIPES: dict = {
-        "migrations": lambda path: ["migrate", "--undo", str(path)],
-        "curation": lambda path: ["curate", "--undo", "--manifest", str(path)],
-        "edits": lambda path: ["batch-edit", "--undo", str(path)],
-        "renames": lambda path: ["rename", "--undo", str(path)],
-        "media_imports": lambda path: ["media-scan", "--undo", "--manifest", str(path)],
-        "themes": lambda path: ["theme-apply", "--undo", str(path)],
-        "misplaced": lambda path: ["find-misplaced", "--undo", "--manifest", str(path)],
-    }
-
-    def _show_log_viewer(self) -> None:
-        """Open a Toplevel window listing recent manifests on the left
-        and showing the selected file's contents on the right.
-
-        SpinDoctor's destructive commands write JSON / NDJSON manifests
-        under ~/.spindoctor/<category>/ for `--undo` to consume. They
-        also serve as an audit trail — but until now the only way to
-        browse them was a file explorer + a text editor. This window
-        is a quick read-only viewer for that pile.
-        """
-        win = self.tk.Toplevel(self.root)
-        win.title(f"{__app_name__} — Logs & Manifests")
-        self._fit_geometry(win, 960, 600)
-        win.transient(self.root)
-
-        # Top description so first-time users understand what the panel
-        # is showing — these aren't application logs (SpinDoctor doesn't
-        # have a logfile), they're per-run manifests.
-        self.ttk.Label(
-            win,
-            text=("Per-run manifests written by SpinDoctor's apply-mode "
-                  "commands (curate, migrate, batch-edit, rename, clone, "
-                  "media-scan, check-videos, theme-apply, and find-misplaced). Each one is the "
-                  "file `--undo` reads to reverse a run. Read-only — "
-                  "use the file menu's 'Open ~/.spindoctor' to edit."),
-            wraplength=self._px(920), justify="left", padding=(10, 6),
-        ).pack(fill="x")
-
-        paned = self.ttk.PanedWindow(win, orient="horizontal")
-        paned.pack(fill="both", expand=True, padx=8, pady=4)
-
-        # ── Left pane: tree ──────────────────────────────────────────────────
-        tree_frame = self.ttk.Frame(paned)
-        tree = self.ttk.Treeview(
-            tree_frame, columns=("modified", "size"), show="tree headings",
-            selectmode="browse",
-        )
-        tree.heading("#0", text="File")
-        tree.heading("modified", text="Modified")
-        tree.heading("size", text="Size")
-        tree.column("#0", width=self._px(320), stretch=True)
-        tree.column("modified", width=self._px(160), stretch=False, anchor="w")
-        tree.column("size", width=self._px(80), stretch=False, anchor="e")
-        scrollbar = self._vertical_scrollbar(tree_frame, tree)
-        tree.pack(side="left", fill="both", expand=True)
-        scrollbar.pack(side="right", fill="y")
-        paned.add(tree_frame, weight=1)
-
-        # ── Right pane: viewer ───────────────────────────────────────────────
-        viewer_frame = self.ttk.Frame(paned)
-        # TkFixedFont resolves to the platform monospace default and
-        # honors the user's ui_scale setting (Consolas/Menlo hard-codes
-        # bypass the scale knob — papercut from earlier releases).
-        viewer = self._make_scrolled_text(
-            viewer_frame, wrap="none", font="TkFixedFont",
-        )
-        viewer.configure(state="disabled")
-        viewer.pack(fill="both", expand=True, padx=4, pady=4)
-        paned.add(viewer_frame, weight=2)
-
-        # Path → file text. Cached so re-clicking a row doesn't re-read
-        # disk, until Refresh: an undo can write to a manifest.
-        loaded: dict[str, str] = {}
-        # Tree iid → (manifest path, category dirname).
-        item_meta: dict[str, tuple] = {}
-
-        def add_group(at, label: str, dirname: str, files: list[tuple]) -> None:
-            """Show *files*, ``(path, its stat)`` each, as the group at index *at*."""
-            from . import themes as themes_mod
-
-            if not files:
-                return
-            cat_iid = tree.insert(
-                "", at, text=f"{label}  ({len(files)})",
-                values=("", ""), open=True,
-            )
-            for f, stat in files:
-                undone = dirname == "themes" and themes_mod.is_undone(f)
-                iid = tree.insert(
-                    cat_iid, "end", text=self._manifest_label(f) + (" (undone)" if undone else ""),
-                    values=(
-                        self._format_mtime(stat.st_mtime),
-                        self._format_bytes(stat.st_size),
-                    ),
-                )
-                item_meta[iid] = (f, dirname)
-                if f == picked[0]:
-                    tree.selection_set(iid)
-
-        def misplaced_records() -> list[tuple]:
-            from .misplaced import list_misplaced_manifests
-
-            roms_dir = load_config().roms_dir
-            files = [(p, p.stat()) for p in list_misplaced_manifests(Path(roms_dir))] if roms_dir else []
-            return sorted(files, key=lambda f: f[1].st_mtime, reverse=True)
-
-        asked = [0]     # which populate() the rows are for
-        picked: list = [None]       # the record whose row stays picked
-
-        def populate(_rc=None) -> None:
-            if not win.winfo_exists():
-                return      # closed while an undo ran
-            picked[0] = item_meta.get((tree.selection() or [""])[0], (None,))[0]
-            viewer.configure(state="normal")
-            viewer.delete("1.0", "end")
-            viewer.configure(state="disabled")
-            tree.delete(*tree.get_children())
-            item_meta.clear()
-            loaded.clear()
-            asked[0] += 1
-            this = asked[0]
-
-            def add_misplaced(at, label: str, files: list[tuple]) -> None:
-                if asked[0] != this or not win.winfo_exists():
-                    return
-                add_group(at, label, "misplaced", files)
-                if not tree.get_children():
-                    tree.insert(
-                        "", "end",
-                        text="No manifests yet — run something with --apply.",
-                        values=("", ""),
-                    )
-
-            for label, dirname, depth in self._LOG_CATEGORIES:
-                cat_dir = CONFIG_DIR / dirname
-                if dirname == "misplaced":
-                    # In the ROM folder, maybe on a network drive that is asleep.
-                    add = functools.partial(add_misplaced, len(tree.get_children()), label)
-                    self._run_background(misplaced_records, add, lambda _exc, add=add: add([]))
-                    continue
-                elif not cat_dir.exists():
-                    continue
-                elif depth == 0:
-                    candidates = (p for p in cat_dir.iterdir()
-                                  if p.is_file())
-                else:
-                    # depth=1: subdir-per-run with a manifest.json
-                    # inside (theme-apply layout). The manifest.json
-                    # is what the Undo command consumes, so that's
-                    # what the user sees in the tree.
-                    candidates = (sub / "manifest.json"
-                                  for sub in cat_dir.iterdir()
-                                  if sub.is_dir()
-                                  and (sub / "manifest.json").exists())
-                files = sorted(
-                    candidates,
-                    # A theme run's undo writes to its manifest.
-                    key=(lambda p: numbered_path_key(p.parent)) if depth else (lambda p: p.stat().st_mtime),
-                    reverse=True,
-                )
-                add_group("end", label, dirname, [(f, f.stat()) for f in files])
-
-        def on_select(_evt) -> None:
-            sel = tree.selection()
-            if not sel:
-                return
-            meta = item_meta.get(sel[0])
-            if meta is None:
-                return
-            path, _dirname = meta
-            key = str(path)
-            if key not in loaded:
-                try:
-                    loaded[key] = path.read_text(
-                        encoding="utf-8", errors="replace",
-                    )
-                except OSError as exc:
-                    loaded[key] = f"[could not read {path}]\n{exc}"
-            viewer.configure(state="normal")
-            viewer.delete("1.0", "end")
-            # Header line shows the absolute path so the viewer pane is
-            # self-describing if the user takes a screenshot.
-            viewer.insert("end", f"# {path}\n\n")
-            viewer.insert("end", loaded[key])
-            viewer.configure(state="disabled")
-
-        tree.bind("<<TreeviewSelect>>", on_select)
-
-        # ── Bottom button row ────────────────────────────────────────────────
-        btn_row = self.ttk.Frame(win)
-        btn_row.pack(fill="x", padx=8, pady=(0, 8))
-        self.ttk.Button(
-            btn_row, text="Refresh", command=populate,
-        ).pack(side="left")
-        self.ttk.Button(
-            btn_row, text="Undo this run",
-            command=lambda: self._undo_selected_manifest(tree, item_meta, populate),
-        ).pack(side="left", padx=6)
-        self.ttk.Button(
-            btn_row, text="Show diff",
-            command=lambda: self._show_manifest_diff(tree, item_meta),
-        ).pack(side="left", padx=6)
-        self.ttk.Button(
-            btn_row, text="Revert just <SYSTEM>",
-            command=lambda: self._revert_system_from_manifest(tree, item_meta, populate),
-        ).pack(side="left", padx=6)
-        self.ttk.Button(
-            btn_row, text="Open in file explorer",
-            command=lambda: self._open_selected_manifest_in_explorer(
-                tree, item_meta,
-            ),
-        ).pack(side="left", padx=6)
-        self.ttk.Button(
-            btn_row, text="Open ~/.spindoctor",
-            command=self._open_spindoctor_folder,
-        ).pack(side="left", padx=6)
-        self.ttk.Button(btn_row, text="Close", command=win.destroy).pack(
-            side="right",
-        )
-        needed = sum(b.winfo_reqwidth() + 12 for b in btn_row.winfo_children()) + self._px(20)
-        if needed > self._px(960):      # large text
-            self._fit_geometry(win, needed * 1000 // self._px(1000), 600)
-
-        populate()
-
-    def _selected_manifest(self, tree, item_meta, *, title, message):
-        sel = tree.selection()
-        if not sel:
-            self.messagebox.showinfo(title, message)
-            return None
-        meta = item_meta.get(sel[0])
-        if meta is None:
-            self.messagebox.showinfo(
-                "Pick a file",
-                "Selected row is a category folder. Pick a specific "
-                "manifest underneath it.",
-            )
-        return meta
-
-    @staticmethod
-    def _manifest_label(path: Path) -> str:
-        """What tells *path*'s run from the others: every theme run's record
-        has the same file name, in a folder of its own."""
-        return path.parent.name if path.name == "manifest.json" else path.name
-
-    def _undo_record(self, path: Path, key: Optional[str], title: str) -> Optional[dict]:
-        """The undo record at *path*, or None after a message that says why not."""
-        from ._undo import read_record
-
-        try:
-            return read_record(path, key)
-        except FileNotFoundError:
-            self.messagebox.showinfo(
-                "Nothing to undo",
-                f"The record of this run is gone: {self._manifest_label(path)}\n\n"
-                "A run that was undone has no record any more. Click Refresh to update the list.",
-            )
-        except (OSError, ValueError) as exc:
-            self.messagebox.showerror(title, str(exc))
-        return None
-
-    def _undo_selected_manifest(self, tree, item_meta: dict, refresh=None) -> None:
-        """Run the matching `--undo` command for the selected manifest, from
-        the recipe in ``_UNDO_RECIPES`` for its category."""
-        from . import themes as themes_mod
-
-        meta = self._selected_manifest(
-            tree, item_meta, title="Nothing selected",
-            message="Pick a manifest from the tree first.",
-        )
-        if meta is None:
-            return
-        path, dirname = meta
-        recipe = self._UNDO_RECIPES.get(dirname)
-        if recipe is None:
-            self.messagebox.showwarning(
-                "No undo for this category",
-                f"Undo isn't wired up for the '{dirname}' manifest "
-                "type. Open the file in your editor and reverse the "
-                "changes manually, or see Help → About for where to "
-                "find the documentation.",
-            )
-            return
-        name = self._manifest_label(path)
-        record = self._undo_record(path, "moves" if dirname == "curation" else None, "Can't undo this run")
-        if record is None:
-            return
-        if dirname == "themes" and themes_mod.is_undone(path):
-            self.messagebox.showinfo("Nothing to undo", f"This run was undone already: {name}")
-            return
-        if dirname == "curation":
-            what = (f"Put back the {len(record.get('moves') or [])} file(s) that this run took out of "
-                    f"{record.get('system') or 'a system it does not name'}?\n\nRecord: {name}")
-        else:
-            what = f"Run the matching `--undo` command for {name}?"
-        if not self.messagebox.askyesno(
-            "Confirm undo",
-            f"{what}\n\n"
-            "This restores files right away, even with Apply changes "
-            "off: undo has no preview. "
-            "Output streams to the panel below the tree window. "
-            "Most undos are themselves reversible by re-running the "
-            "original apply, but back up first if you're unsure.",
-        ):
-            return
-        argv = recipe(path)
-        if self._global_apply_var.get():
-            argv = argv + ["--apply"]
-        self._run_cli("spindoctor", argv, on_complete=refresh)
-
-    def _open_selected_manifest_in_explorer(
-        self, tree, item_meta: dict,
-    ) -> None:
-        sel = tree.selection()
-        if not sel:
-            return
-        meta = item_meta.get(sel[0])
-        if meta is None:
-            return
-        path, _dirname = meta
-        if path is None or not path.exists():
-            return
-        # Open the *parent* — the file selected handler already showed
-        # the contents, so what's useful here is "show me where this
-        # lives so I can poke around its siblings".
-        self._open_path(path.parent, missing_label=str(path.parent))
-
-    def _show_manifest_diff(self, tree, item_meta: dict) -> None:
-        """Render the selected manifest's recorded changes as a readable
-        before/after table instead of raw JSON.
-
-        Handles theme-apply manifests (source → target swaps) and
-        migration manifests (component → from/to moves). Other manifest
-        types fall back to a nicely formatted JSON view.
-        """
-        import json as _json
-
-        meta = self._selected_manifest(
-            tree, item_meta, title="Pick a row first",
-            message="Select a manifest from the tree, then click Show diff.",
-        )
-        if meta is None:
-            return
-        path, dirname = meta
-        data = self._undo_record(
-            path, {"themes": "swaps", "migrations": "moves"}.get(dirname), "Could not read manifest")
-        if data is None:
-            return
-
-        win = self.tk.Toplevel(self.root)
-        win.title(f"Diff — {path.name}")
-        self._fit_geometry(win, 960, 540)
-        win.transient(self.root)
-
-        self.ttk.Label(
-            win,
-            text=f"Changes recorded in {path.name}",
-            font=("TkDefaultFont", 10, "bold"),
-            padding=(10, 6),
-        ).pack(anchor="w")
-        self.ttk.Label(
-            win,
-            text=f"Timestamp: {data.get('timestamp', 'unknown')}",
-            foreground=_FG_DIM, padding=(10, 0),
-        ).pack(anchor="w")
-
-        tree_frame = self.ttk.Frame(win)
-        tree_frame.pack(fill="both", expand=True, padx=8, pady=4)
-
-        if dirname == "themes" and "swaps" in data:
-            cols = ("scope", "bucket", "source", "target")
-            diff_tree = self.ttk.Treeview(
-                tree_frame, columns=cols, show="headings",
-            )
-            diff_tree.heading("scope", text="Scope")
-            diff_tree.heading("bucket", text="Bucket")
-            diff_tree.heading("source", text="Source file")
-            diff_tree.heading("target", text="Target path (overwritten)")
-            diff_tree.column("scope", width=self._px(120), stretch=False)
-            diff_tree.column("bucket", width=self._px(110), stretch=False)
-            diff_tree.column("source", width=self._px(200), stretch=False)
-            diff_tree.column("target", width=self._px(460), stretch=True)
-            for swap in data["swaps"]:
-                diff_tree.insert("", "end", values=(
-                    swap.get("target_scope", ""),
-                    swap.get("target_bucket", ""),
-                    Path(swap.get("source", "")).name,
-                    swap.get("target", ""),
-                ))
-            n = len(data["swaps"])
-            self.ttk.Label(
-                win, text=f"{n} swap(s) recorded.",
-                padding=(10, 4),
-            ).pack(anchor="w")
-
-        elif dirname == "migrations" and "moves" in data:
-            cols = ("component", "from_path", "to_path")
-            diff_tree = self.ttk.Treeview(
-                tree_frame, columns=cols, show="headings",
-            )
-            diff_tree.heading("component", text="Component")
-            diff_tree.heading("from_path", text="From")
-            diff_tree.heading("to_path", text="To")
-            diff_tree.column("component", width=self._px(120), stretch=False)
-            diff_tree.column("from_path", width=self._px(380), stretch=True)
-            diff_tree.column("to_path", width=self._px(380), stretch=True)
-            for move in data["moves"]:
-                diff_tree.insert("", "end", values=(
-                    move.get("component", ""),
-                    move.get("src", ""),
-                    move.get("dest", ""),
-                ))
-
-        else:
-            # Generic: render keys as rows.
-            cols = ("key", "value")
-            diff_tree = self.ttk.Treeview(
-                tree_frame, columns=cols, show="headings",
-            )
-            diff_tree.heading("key", text="Field")
-            diff_tree.heading("value", text="Value")
-            diff_tree.column("key", width=self._px(180), stretch=False)
-            diff_tree.column("value", width=self._px(720), stretch=True)
-            for k, v in data.items():
-                if isinstance(v, (list, dict)):
-                    display = _json.dumps(v, indent=2)[:200]
-                else:
-                    display = str(v)
-                diff_tree.insert("", "end", values=(k, display))
-
-        vsb = self._vertical_scrollbar(tree_frame, diff_tree)
-        diff_tree.pack(side="left", fill="both", expand=True)
-        vsb.pack(side="right", fill="y")
-
-        self.ttk.Button(win, text="Close", command=win.destroy).pack(
-            anchor="e", padx=8, pady=(0, 8),
-        )
-
-    def _revert_system_from_manifest(self, tree, item_meta: dict, refresh=None) -> None:
-        """Open a dialog to pick one system from a theme-apply manifest
-        and revert only that system's swaps, leaving all other wheels
-        untouched.
-
-        Only available for Theme swaps manifests — other manifest types
-        don't have per-system scope so the button shows an info message
-        for those.
-        """
-        meta = self._selected_manifest(
-            tree, item_meta, title="Pick a row first",
-            message="Select a theme-apply manifest from the tree first.",
-        )
-        if meta is None:
-            return
-        path, dirname = meta
-        if dirname != "themes":
-            self.messagebox.showinfo(
-                "Theme manifests only",
-                "Per-system revert is only available for Theme swaps "
-                "manifests. Select a row under the 'Theme swaps' category.",
-            )
-            return
-
-        if self._undo_record(path, "swaps", "Could not read manifest") is None:
-            return
-        from . import themes as themes_mod
-        systems = themes_mod.list_systems_in_manifest(path)
-        if not systems:
-            self.messagebox.showwarning(
-                "No systems found",
-                f"Could not read system names from {self._manifest_label(path)}.",
-            )
-            return
-
-        # Small dialog: label + listbox + OK/Cancel.
-        dialog = self.tk.Toplevel(self.root)
-        dialog.title("Revert just one system")
-        self._fit_geometry(dialog, 380, 260)
-        dialog.transient(self.root)
-        dialog.resizable(False, False)
-
-        self.ttk.Label(
-            dialog,
-            text=(f"Pick the system to revert from\n{self._manifest_label(path)}.\n\n"
-                  "Only that system's files will be restored from the\n"
-                  "backup — all other wheels are left as-is."),
-            wraplength=self._px(350), justify="left", padding=(12, 8),
-        ).pack(fill="x")
-
-        lb_frame = self.ttk.Frame(dialog)
-        lb_frame.pack(fill="both", expand=True, padx=12)
-        lb = self.tk.Listbox(lb_frame, selectmode="single", height=6)
-        for s in systems:
-            lb.insert("end", s)
-        lb.selection_set(0)
-        lb_sb = self._vertical_scrollbar(lb_frame, lb)
-        lb.pack(side="left", fill="both", expand=True)
-        lb_sb.pack(side="right", fill="y")
-
-        chosen: list = []
-
-        def _ok() -> None:
-            sel_idx = lb.curselection()
-            if not sel_idx:
-                return
-            chosen.append(lb.get(sel_idx[0]))
-            dialog.destroy()
-
-        btn_row = self.ttk.Frame(dialog)
-        btn_row.pack(fill="x", padx=12, pady=(4, 10))
-        self.ttk.Button(btn_row, text="Revert", command=_ok).pack(side="left")
-        self.ttk.Button(
-            btn_row, text="Cancel", command=dialog.destroy,
-        ).pack(side="left", padx=6)
-
-        dialog.wait_window()
-
-        if not chosen:
-            return
-        system = chosen[0]
-        if not self.messagebox.askyesno(
-            "Confirm per-system revert",
-            f"Revert '{system}' files from {self._manifest_label(path)}?\n\n"
-            "Only that system's overwritten files will be restored. "
-            "Other wheels are untouched.",
-        ):
-            return
-        self._run_cli(
-            "spindoctor",
-            ["theme-apply", "--undo", str(path), "--revert-system", system],
-            on_complete=refresh,
-        )
-
-    @staticmethod
-    def _format_mtime(ts: float) -> str:
-        return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
-
     @staticmethod
     def _format_bytes(n: int) -> str:
         return _format_bytes_util(n)
@@ -5519,8 +5070,7 @@ class _SpinDoctorGUI:
 
         Two-step UI: pick a folder + scope, click Plan to see the dry-
         run table, then Apply to commit. Apply writes a manifest under
-        ``~/.spindoctor/themes/`` that the Logs & Manifests viewer's
-        Undo this run button can reverse later.
+        ``~/.spindoctor/themes/`` that Undo on the History page reads.
         """
         win = self.tk.Toplevel(self.root)
         win.title(f"{__app_name__} — Apply theme replacement pack")
@@ -5535,8 +5085,7 @@ class _SpinDoctorGUI:
                   "looks up each filename in the cabinet's Frontend / "
                   "Special A / Special B folders and copies the "
                   "source over each match. Every overwritten file is "
-                  "backed up so the run is reversible via the Logs & "
-                  "Manifests viewer."),
+                  "backed up, so you can undo the run on the History page."),
             wraplength=self._px(940), justify="left", padding=(10, 6),
         ).pack(fill="x")
 
@@ -5778,8 +5327,7 @@ class _SpinDoctorGUI:
                 "Confirm apply",
                 f"Replace {len(plans_holder)} file(s) on disk? Every "
                 "overwritten file is backed up under "
-                "~/.spindoctor/themes/ — reversible via the Logs & "
-                "Manifests viewer (or `theme-apply --undo latest`).",
+                "~/.spindoctor/themes/, so you can undo this on the History page.",
             ):
                 apply_btn.configure(state="normal")
                 plan_btn.configure(state="normal")
@@ -5830,6 +5378,8 @@ class _SpinDoctorGUI:
                     self._append_output(output_text)
                     record.append(output_text)
                     record.exit_code = 1 if skipped else 0
+                    if result.manifest_path:
+                        record.undo = f"{undo_records.THEMES}/{Path(result.manifest_path).parent.name}"
                     self._set_status(
                         f"Theme apply: swapped {result.swapped} file(s)"
                         + (f", {len(skipped)} could not be replaced." if skipped else ".")
@@ -5842,11 +5392,9 @@ class _SpinDoctorGUI:
                            + "\n".join(f"  · {line}" for line in skipped[:10])
                            + (f"\n  (+{len(skipped) - 10} more, in the Output panel)" if len(skipped) > 10 else "")
                            + "\n\n" if skipped else "")
-                        + (f"Manifest: {result.manifest_path}\n"
-                           "Undo via File → View logs & manifests → Theme "
-                           "swaps → Undo this run."
+                        + ("You can undo this on the History page."
                            if result.manifest_path else
-                           "No manifest written."),
+                           "There is nothing to undo."),
                     )
                     win.destroy()
                 finally:
@@ -5922,7 +5470,7 @@ class _SpinDoctorGUI:
         row = self.ttk.Frame(frame)
         row.pack(fill="x", pady=(14, 0))
         self.ttk.Button(row, text="Save", style="Main.TButton", command=self._save_setup).pack(side="left")
-        self.ttk.Button(row, text="Run health check", command=self._run_health_check).pack(side="left", padx=6)
+        self.ttk.Button(row, text="Check my cabinet", command=self._run_cabinet_check).pack(side="left", padx=6)
         self._setup_unsaved_label = self.ttk.Label(row, text="Unsaved changes", style="Dim.TLabel")
         self._show_setup_start()
         self._show_accounts_hint()
@@ -6451,7 +5999,7 @@ class _SpinDoctorGUI:
         else:
             outcome = "Settings saved."
             record.append("All folders and files were found.\n")
-            self._append_output("All folders and files were found. Try Run health check next.\n")
+            self._append_output("All folders and files were found. Try Check my cabinet next.\n")
         for problem in problems:
             record.append(f"  ! {problem}\n")
             self._append_output(f"  ! {problem}\n")
@@ -6513,355 +6061,397 @@ class _SpinDoctorGUI:
             )
         return proceed
 
-    def _run_rl_settings_restore(self) -> None:
-        """`rl-settings --restore`: with Apply changes off it checks
-        RocketLauncher.ini and says what it would put back; on, it writes."""
-        self._run_cli("spindoctor", ["rl-settings", "--restore"]
-                      + (["--apply"] if self._global_apply_var.get() else []))
-
-    def _run_health_check(self) -> None:
-        """`doctor`, never with --apply: this button only checks."""
-        def done(_rc: int) -> None:
-            found = read_back(self._current_run.joined_output()) if self._current_run else None
-            if found and any(found):
-                self._tell(
-                    "\nThis was only a check, also with Apply changes on. SpinDoctor can repair some of it: run "
-                    "doctor --apply in Console. That creates missing media folders, writes missing HyperSpin and "
-                    "RocketLauncher settings files and default themes, adds missing file types to the emulators' "
-                    "settings, and clears saved match choices of games that are gone. It never deletes games, "
-                    "databases, or media.\n"
-                )
-
-        self._run_cli("spindoctor", ["doctor"], on_complete=done)
-
-    def _run_play_times(self) -> None:
-        """`play-times`: previews with Apply changes off; on, it writes."""
-        self._run_cli("spindoctor", ["play-times"]
-                      + (["--apply"] if self._global_apply_var.get() else []))
-
-    def _run_preflight(self) -> None:
-        """One-button "is the cabinet ready for guests?" health check.
-
-        Chains the three high-signal read-only commands — `doctor`,
-        `tools-audit`, `audit --all` — through the existing chained-
-        workflow infrastructure (so the user sees a determinate "step
-        2 of 3" progress bar). The verdict comes from what each one says
-        it found: their exit codes only say whether they could run.
-
-        The chain continues past a non-zero exit code (unlike the wheel
-        workflows) because a partial cab state is still informative:
-        if `tools-audit` reports missing MAME, the user wants to know
-        about that *and* whether `audit --all` flagged broken media too.
-        Cabinet owners about to ship cabs to LAN events have repeatedly
-        asked for "one button that tells me everything's OK" — this is
-        that button.
-        """
-        steps: list[tuple[str, list[str]]] = [
-            ("doctor",      ["doctor"]),
-            ("tools-audit", ["tools-audit"]),
-            ("audit --all", ["audit", "--all"]),
-        ]
-        total = len(steps)
-        if not self._chain_start(total):
-            return
-        results: list[tuple[str, int, Optional[tuple[str, str]]]] = []
-
-        self._append_output(
-            "\n=== Preflight check — running "
-            f"{total} read-only diagnostics. ===\n"
-        )
-
-        def run_next(remaining: list[tuple[str, list[str]]], last_rc: int) -> None:
-            if not remaining:
-                self._chain_end()
-                self._summarize_preflight(results)
-                return
-            step_num = total - len(remaining) + 1
-            self._chain_advance(step_num)
-            name, args = remaining[0]
-            self._set_status(f"Preflight step {step_num}/{total}: {name}")
-            self._append_output(
-                f"\n--- Preflight {step_num}/{total}: spindoctor {name} ---\n"
-            )
-
-            def on_complete(code: int, _name=name) -> None:
-                if getattr(self, "_in_stopped_callback", False):
-                    self._chain_end()
-                    self._tell(f"\nYou stopped the Preflight check at step {step_num} of {total}, {_name}.\n")
-                    return
-                run = getattr(self, "_current_run", None)
-                results.append((_name, code, read_back(run.joined_output()) if run is not None else None))
-                # Continue past failures — partial cab health is still
-                # information the user needs to act on.
-                run_next(remaining[1:], code)
-
-            self._run_cli(
-                "spindoctor", args, on_complete=on_complete,
-            )
-
-        run_next(steps, 0)
-
-    def _summarize_preflight(self, results: "list[tuple[str, int, Optional[tuple[str, str]]]]") -> None:
-        """Say what the checks found, as the last lines of Output and as a row in History.
-
-        Each of *results* is a check's name, its exit code, and what it found
-        (:func:`read_back`).
-        """
-        lines, broken, problems, minor = [], 0, 0, 0
-        for name, code, found in results:
-            if code and not (found and found[0]):
-                broken += 1
-                lines.append(f"  ✗ {name} couldn't finish (exit code {code}). Its output says why.")
-            for what, mark in zip(found or (), ("✗", "·")):
-                if what:
-                    lines.append(f"  {mark} {name}: {what}")
-            problems += bool(found and found[0])
-            minor += bool(found and found[1])
-        if broken or problems:
-            verdict = "The cabinet needs attention."
-        elif minor:
-            verdict = "Nothing stops your games from starting. Some things could be better."
-        else:
-            verdict = "No problems found. The cabinet is ready."
-        details = "The output of each check is above, and in History.\n" if lines else ""
-        self._record_action(
-            "Preflight check",
-            "\n".join([f"\n=== Preflight complete: {verdict} ===", *lines, details]),
-            exit_code=1 if broken else 0, outcome=FOUND_PROBLEMS if problems and not broken else "",
-        )
-        self._set_status(f"Preflight: {verdict}" + (" See the end of Output." if lines else ""))
-
-    # ── Diagnostics tab (combines Audit & Doctor + Diagnose) ─────────────────
+    # ── Diagnostics ───────────────────────────────────────────────────────────
 
     def _build_diagnostics_tab(self, parent):
         frame = self.ttk.Frame(parent, padding=12)
-
-        # Audit, Verify and Inspect all use the sidebar's System picker.
         self._system_var = self.tk.StringVar()
-        self._verify_system_var = self.tk.StringVar()
         self._inspect_system_var = self.tk.StringVar()
-        self._sidebar_system_row(frame, self._system_var).pack(
-            fill="x", pady=(0, 10),
-        )
+        self._check_every_var = self.tk.BooleanVar(value=False)
 
-        # ── Step 1 — Cabinet health check ────────────────────────────────────
-        # The one-click "is my cab OK?" surface leads the tab: a brand-new
-        # user lands here straight after Setup, and these three buttons
-        # need no inputs at all. The per-system audit (which needs a
-        # system picked first) follows as Step 2.
-        health_lf = self.ttk.LabelFrame(
-            frame, text="Cabinet health check",
-        )
-        health_lf.pack(fill="x", pady=(0, 8))
-        self._help_text(
-            health_lf,
-            text="Health Check validates paths and installs. Installed Tools inventories cabinet utilities. Preflight runs both plus a full library audit.",
-        ).pack(fill="x", padx=6, pady=(4, 4))
-        health_row = self.ttk.Frame(health_lf)
-        health_row.pack(anchor="w", padx=6, pady=(0, 6))
-        self.ttk.Button(
-            health_row, text="Preflight check",
-            command=self._run_preflight,
-        ).pack(side="left")
-        self.ttk.Button(health_row, text="Run health check",
-                        command=self._run_health_check,
-                        ).pack(side="left", padx=6)
-        self.ttk.Button(health_row, text="Check installed tools",
-                        command=lambda: self._run_cli("spindoctor", ["tools-audit"])
-                        ).pack(side="left", padx=6)
-        # RocketLauncher.ini applies to every system; when the health check
-        # finds it damaged, this puts back the copy a wheel rebuild saved.
-        rl_row = self.ttk.Frame(health_lf)
-        rl_row.pack(anchor="w", padx=6, pady=(0, 6))
-        self.ttk.Button(rl_row, text="Restore RocketLauncher settings",
-                        command=self._run_rl_settings_restore,
-                        ).pack(side="left")
-        self.ttk.Label(
-            rl_row, text="Puts back the good copy of RocketLauncher.ini saved at the last wheel rebuild.",
-            foreground=_FG_DIM,
-        ).pack(side="left", padx=6)
-        times_row = self.ttk.Frame(health_lf)
-        times_row.pack(anchor="w", padx=6, pady=(0, 6))
-        self.ttk.Button(times_row, text="Fix lost play times",
-                        command=self._run_play_times,
-                        ).pack(side="left")
-        self.ttk.Label(
-            times_row, text="Stops a failed launch from erasing a game's play time, and repairs blank ones.",
-            foreground=_FG_DIM,
-        ).pack(side="left", padx=6)
+        box = self.ttk.LabelFrame(frame, text="Check my cabinet")
+        box.pack(fill="x", pady=(0, 8))
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", padx=6, pady=6)
+        self.ttk.Button(row, text="Check my cabinet", style="Main.TButton",
+                        command=self._run_cabinet_check).pack(side="left")
+        self.ttk.Label(row, text="Folders, emulators, wheels, videos, and lights", style="Dim.TLabel",
+                       ).pack(side="left", padx=8)
 
-        # ── Step 2 — Audit a system ──────────────────────────────────────────
-        audit_lf = self.ttk.LabelFrame(frame, text="Audit a system")
-        audit_lf.pack(fill="x", pady=(0, 8))
-
-        btn_row = self.ttk.Frame(audit_lf)
-        btn_row.grid(row=1, column=0, columnspan=3, sticky="w", padx=6, pady=(6, 2))
-        self.ttk.Button(btn_row, text="Audit selected system",
-                        command=self._run_audit).pack(side="left")
-        self.ttk.Button(btn_row, text="Audit all systems",
-                        command=self._run_audit_all,
-                        ).pack(side="left", padx=6)
-
-        browse_row = self.ttk.Frame(audit_lf)
-        browse_row.grid(row=2, column=0, columnspan=3, sticky="w", padx=6, pady=(2, 2))
-        self.ttk.Label(
-            browse_row, text="Browse on disk:",
-            foreground=_FG_DIM,
-        ).pack(side="left")
-        self.ttk.Button(
-            browse_row, text="Open Media folder",
-            command=self._open_audit_media_folder,
-        ).pack(side="left", padx=6)
-        self.ttk.Button(
-            browse_row, text="Open ROMs folder",
-            command=self._open_audit_roms_folder,
-        ).pack(side="left", padx=6)
-
-        opts_row = self.ttk.Frame(audit_lf)
-        opts_row.grid(row=3, column=0, columnspan=3, sticky="w", padx=6, pady=(4, 2))
-        self.ttk.Label(opts_row, text="Report CSV (optional)").pack(side="left")
-        self._audit_report_var = self.tk.StringVar()
-        _rep_entry = self.ttk.Entry(
-            opts_row, textvariable=self._audit_report_var, width=42,
-        )
-        _rep_entry.pack(side="left", padx=6, fill="x", expand=True)
-        self.ttk.Button(
-            opts_row, text="Browse",
-            command=self._browse_audit_report,
-        ).pack(side="left")
-
-        flags_row = self.ttk.Frame(audit_lf)
-        flags_row.grid(row=4, column=0, columnspan=3, sticky="w", padx=6, pady=(2, 6))
+        box = self.ttk.LabelFrame(frame, text="Check the games")
+        box.pack(fill="x", pady=(0, 8))
+        self._sidebar_system_row(box, self._system_var, all_var=self._check_every_var).pack(
+            fill="x", padx=6, pady=(4, 2))
         self._audit_no_media_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(
-            flags_row, text="Skip media checks",
-            variable=self._audit_no_media_var,
-        ).pack(side="left")
         self._audit_detailed_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(
-            flags_row, text="Show detailed output",
-            variable=self._audit_detailed_var,
-        ).pack(side="left", padx=10)
+        self._game_check_vars = {}
+        first = self.ttk.Frame(box)
+        first.pack(fill="x", padx=6, pady=(2, 0))
+        ticks = self.ttk.Frame(box)
+        ticks.pack(fill="x", padx=6, pady=(0, 4))
+        for at, (key, label, _command) in enumerate(_GAME_CHECKS):
+            var = self._game_check_vars[key] = self.tk.BooleanVar(value=at == 0)
+            tick = self.ttk.Checkbutton(ticks if at else first, text=label, variable=var)
+            if at:
+                tick.grid(row=(at - 1) // 2, column=(at - 1) % 2, sticky="w", padx=(0, 24), pady=1)
+            else:
+                tick.pack(side="left", pady=1)
+        # Only the first check has these choices.
+        options = [self.ttk.Checkbutton(first, text=text, variable=var) for text, var in (
+            ("File details", self._audit_detailed_var), ("Skip art (faster)", self._audit_no_media_var))]
+        for option in options:
+            option.pack(side="left", padx=(14, 0))
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", padx=6, pady=(0, 6))
+        self.ttk.Button(row, text="Check games", style="Main.TButton",
+                        command=self._run_game_checks).pack(side="left")
+        self.ttk.Button(row, text="Save as CSV…", command=self._save_game_checks).pack(side="left", padx=6)
+        self.ttk.Checkbutton(row, text="Every system", variable=self._check_every_var).pack(side="left", padx=(6, 0))
 
-        # ── Step 3 — Library-wide scans ──────────────────────────────────────
-        scans_lf = self.ttk.LabelFrame(frame, text="Library-wide scans")
-        scans_lf.pack(fill="x", pady=(0, 8))
+        def follow(*_a) -> None:
+            for option in options:
+                option.state(["!disabled" if self._game_check_vars["missing"].get() else "disabled"])
 
-        rows_scan: list[tuple[str, object]] = [
-            ("Find duplicate ROMs",        ["find-dupes", "--all"]),
-            ("Find cross-system dupes",    ["find-dupes", "--all", "--cross-systems"]),
-            ("Find misplaced ROMs",        ["find-misplaced", "--all"]),
-            ("Find orphan media",          ["find-orphan-media", "--all"]),
-            ("Check disc-set consistency", ["check-discs", "--all"]),
-            ("Check archive extensions",   ["check-archive-ext", "--all"]),
-            ("Generate report",            ["report", "--all"]),
-            ("Preview HyperSpin XML",      lambda: self._run_preview()),
-            ("Coverage by system",         ["stats"]),
-            ("Playtime overview",          ["stats-report"]),
-        ]
-        scan_grid = self.ttk.Frame(scans_lf)
-        scan_grid.pack(anchor="w", padx=6, pady=(0, 6))
+        self._game_check_vars["missing"].trace_add("write", follow)
 
-        for i, (label, args) in enumerate(rows_scan):
-            r, c = divmod(i, 2)
-            command = args if callable(args) else (
-                lambda a=args: self._run_cli("spindoctor", a)
-            )
-            self.ttk.Button(
-                scan_grid, text=label, width=32, command=command,
-            ).grid(row=r, column=c, sticky="w", padx=4, pady=2)
+        # What the last check found. Shown from the first check on.
+        self._attention_box = self.ttk.LabelFrame(frame, text="Needs attention")
+        self._attention_line = self._responsive_label(self._attention_box, text="")
+        self._attention_line.pack(fill="x", padx=6, pady=(4, 4))
+        self._attention_table = Table(self, self._attention_box, (
+            ("problem", "Problem", 250, True), ("fix", "Fix it on", 150, True)), height=8)
+        self._attention_table.tree.bind("<<TreeviewSelect>>", lambda _e: self._show_finding())
+        self._attention_table.tree.bind("<Return>", lambda _e: self._go_to_finding())
+        self._attention_table.tree.bind("<Double-1>", lambda _e: self._go_to_finding())
+        self._attention_foot = self.ttk.Frame(self._attention_box)
+        self._attention_go = self.ttk.Button(self._attention_foot, text="Go there", command=self._go_to_finding)
+        self._attention_go.pack(side="left", anchor="n")
+        self._attention_fix = self._responsive_label(self._attention_foot, text="")
+        self._attention_fix.pack(side="left", fill="x", expand=True, padx=(8, 0))
+        self._findings = []
 
-        # ── Step 4 — Search & verify ─────────────────────────────────────────
-        sv_lf = self.ttk.LabelFrame(frame, text="Search and verify")
-        sv_lf.pack(fill="x", pady=(0, 8))
-
-        # Global search
-        self.ttk.Label(
-            sv_lf, text="Global search",
-            font=("TkDefaultFont", 10, "bold"),
-        ).pack(anchor="w", padx=6, pady=(6, 2))
-        self.ttk.Label(
-            sv_lf,
-            text="Search every system's database for a ROM or display name.",
-            foreground=_FG_DIM,
-        ).pack(anchor="w", padx=6, pady=(0, 4))
-        search_row = self.ttk.Frame(sv_lf)
-        search_row.pack(fill="x", padx=6, pady=2)
-        self.ttk.Label(search_row, text="Query").pack(side="left")
+        box = self._look_up_box = self.ttk.LabelFrame(frame, text="Look up a game")
+        box.pack(fill="x", pady=(0, 8))
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", padx=6, pady=(6, 2))
+        self.ttk.Label(row, text="Name").pack(side="left")
         self._diagnose_query_var = self.tk.StringVar()
-        _search_entry = self.ttk.Entry(
-            search_row, textvariable=self._diagnose_query_var,
-        )
-        _search_entry.pack(side="left", fill="x", expand=True, padx=6)
-        _search_entry.bind("<Return>", lambda _e: self._run_find_global())
-        self.ttk.Button(
-            search_row, text="Search", command=self._run_find_global,
-        ).pack(side="left")
-
-        # Verify against a DAT
-        self.ttk.Separator(sv_lf, orient="horizontal").pack(fill="x", padx=6, pady=8)
-        self.ttk.Label(
-            sv_lf, text="Verify ROMs against a DAT file",
-            font=("TkDefaultFont", 10, "bold"),
-        ).pack(anchor="w", padx=6, pady=(0, 4))
-
-        verify_row = self.ttk.Frame(sv_lf)
-        verify_row.pack(fill="x", padx=6, pady=2)
-        self.ttk.Label(verify_row, text="DAT path").pack(side="left")
-        self._verify_dat_var = self.tk.StringVar()
-        _verify_entry = self.ttk.Entry(
-            verify_row, textvariable=self._verify_dat_var,
-        )
-        _verify_entry.pack(side="left", fill="x", expand=True, padx=6)
-        _verify_entry.bind("<Return>", lambda _e: self._run_verify())
-        self.ttk.Button(
-            verify_row, text="Browse",
-            command=self._browse_verify_dat,
-        ).pack(side="left")
-        self.ttk.Button(
-            verify_row, text="Verify",
-            command=self._run_verify,
-        ).pack(side="left", padx=6)
-
-        # Inspect a single game
-        self.ttk.Separator(sv_lf, orient="horizontal").pack(fill="x", padx=6, pady=8)
-        self.ttk.Label(
-            sv_lf, text="Inspect a single game (or whole system)",
-            font=("TkDefaultFont", 10, "bold"),
-        ).pack(anchor="w", padx=6, pady=(0, 4))
-        self._help_text(
-            sv_lf,
-            text="Leave ROM blank to inspect every game in the system.",
-        ).pack(fill="x", padx=6, pady=(0, 4))
-        inspect_row = self.ttk.Frame(sv_lf)
-        inspect_row.pack(fill="x", padx=6, pady=(2, 8))
-        self.ttk.Label(inspect_row, text="ROM (optional)").pack(side="left")
+        entry = self.ttk.Entry(row, textvariable=self._diagnose_query_var, width=12)
+        entry.pack(side="left", fill="x", expand=True, padx=6)
+        entry.bind("<Return>", lambda _e: self._run_find_global())
+        self.ttk.Button(row, text="Search every system", command=self._run_find_global).pack(side="left")
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", padx=6, pady=(2, 6))
+        game_label = self.ttk.Label(row, text="Game")
+        game_label.pack(side="left")
         self._inspect_rom_var = self.tk.StringVar()
-        self._inspect_rom_combo = self.ttk.Combobox(
-            inspect_row, textvariable=self._inspect_rom_var,
-            state="readonly",
-        )
+        self._inspect_rom_combo = self.ttk.Combobox(row, textvariable=self._inspect_rom_var, state="readonly", width=12)
         self._inspect_rom_combo.pack(side="left", fill="x", expand=True, padx=6)
         self._inspect_rom_combo.bind("<Return>", lambda _e: self._run_inspect())
-        self.ttk.Button(
-            inspect_row, text="↻", width=3,
-            command=self._refresh_inspect_games,
-        ).pack(side="left")
-        self.ttk.Button(
-            inspect_row, text="Inspect", command=self._run_inspect,
-        ).pack(side="left", padx=(6, 0))
+        self.ttk.Button(row, text="Show its files", command=self._run_inspect).pack(side="left")
 
+        box = self.ttk.LabelFrame(frame, text="Repairs")
+        box.pack(fill="x", pady=(0, 8))
+        self._responsive_label(box, text=(
+            "With Apply changes off, each one shows what it would do. Undo the last three on the History page.")).pack(
+            fill="x", padx=6, pady=(4, 2))
+        rows = self.ttk.Frame(box)
+        rows.pack(fill="x", padx=6, pady=(0, 6))
+        rows.columnconfigure(1, weight=1)
+        scoped = []
+        for at, (label, what, command) in enumerate((
+            ("Make safe repairs", "Adds missing media folders, settings files, default themes, and file types.",
+             lambda: self._run_repair("doctor", "--repairs")),
+            ("Restore RocketLauncher settings", "Puts back the good copy saved at the last wheel rebuild.",
+             lambda: self._run_repair("rl-settings", "--restore")),
+            ("Fix lost play times", "Stops a failed launch from erasing a game's play time, and repairs blank ones.",
+             lambda: self._run_repair("play-times")),
+            ("Fix videos", "Repairs videos that stay black or silent in HyperSpin, on {}.",
+             lambda: self._run_system_repair("check-videos")),
+            ("Move misplaced games", "Moves files that are in the wrong system's folder, on {}.",
+             lambda: self._run_system_repair("find-misplaced")),
+        )):
+            self.ttk.Button(rows, text=label, command=command).grid(row=at, column=0, sticky="ew", pady=1)
+            text = self._responsive_label(rows, text=what)
+            text.configure(style="Dim.TLabel")
+            text.grid(row=at, column=1, sticky="ew", padx=(8, 0))
+            if "{}" in what:
+                scoped.append((text, what))
+
+        def show_scope(*_a) -> None:
+            system = self._system_var.get()
+            where = "every system" if self._check_every_var.get() else system or "the sidebar's system"
+            for text, what in scoped:
+                text.configure(text=what.format(where))
+            short = system if len(system) <= 24 else system[:23] + "…"
+            game_label.configure(text=f"Game in {short}" if system else "Game")
+
+        self._system_var.trace_add("write", show_scope)
+        self._check_every_var.trace_add("write", show_scope)
+        show_scope()
+
+        row = self.ttk.Frame(frame)
+        row.pack(fill="x")
+        menu_button(self, row, "More", (
+            ("Check ROMs with a DAT file…", self._run_verify),
+            ("Make picture sheets of the wheels…", self._run_preview),
+            ("Totals for each system", lambda: self._run_cli("spindoctor", ["stats"])),
+            ("Play time totals", lambda: self._run_cli("spindoctor", ["stats-report"])),
+            ("Library report", lambda: self._run_cli("spindoctor", ["report", "--all"])),
+            ("Other arcade programs on this PC", lambda: self._run_cli("spindoctor", ["tools-audit"])),
+            None,
+            ("Open the system's media folder", self._open_audit_media_folder),
+            ("Open the system's ROMs folder", self._open_audit_roms_folder),
+        )).pack(side="left")
+        self.ttk.Label(row, text="Check ROMs with a DAT file, picture sheets, totals", style="Dim.TLabel").pack(
+            side="left", padx=8)
         return frame
 
-    def _browse_audit_report(self) -> None:
-        path = self.filedialog.asksaveasfilename(
-            title="Save audit CSV as",
-            defaultextension=".csv",
-            initialfile="audit.csv",
-            filetypes=[("CSV files", "*.csv"), ("All files", "*.*")],
+    def _run_repair(self, *command: str) -> None:
+        """Run a repair, which only previews while Apply changes is off."""
+        apply = bool(self._global_apply_var.get())
+
+        def done(rc: int) -> None:
+            if apply and not rc and self._findings:
+                self._attention_line.configure(text="A repair ran after this check. Check again to see what is left.",
+                                               style="Dim.TLabel")
+
+        self._run_cli("spindoctor", [*command] + (["--apply"] if apply else []), on_complete=done)
+
+    def _run_system_repair(self, command: str) -> None:
+        scope = self._check_scope()
+        if scope:
+            self._run_repair(command, *scope)
+
+    def _check_scope(self) -> "list[str]":
+        """``--all``, or the sidebar's system. Empty, after saying so, without one."""
+        if self._check_every_var.get():
+            return ["--all"]
+        system = self._system_var.get().strip()
+        if not system:
+            self._flash_validation("Pick a system in the sidebar, or tick Every system.")
+            return []
+        return ["--system", system]
+
+    def _run_cabinet_check(self) -> None:
+        self._run_checks("Check my cabinet", [("Check my cabinet", ["doctor"])])
+
+    def _save_game_checks(self) -> None:
+        """Ask where, then run the ticked checks and save what each finds."""
+        self._run_game_checks(save=True)
+
+    def _run_game_checks(self, *, save: bool = False) -> None:
+        picked = [check for check in _GAME_CHECKS if self._game_check_vars[check[0]].get()]
+        if not picked:
+            self._flash_validation("Tick at least one check first.")
+            return
+        scope = self._check_scope()
+        if not scope or self._refused_as_busy():
+            return
+        path = None
+        if save:
+            chosen = self.filedialog.asksaveasfilename(
+                title="Save what the checks find", defaultextension=".csv", initialfile="games.csv",
+                initialdir=self._resolve_initialdir(load_config().output_dir or ""),
+                filetypes=[("CSV files", "*.csv"), ("All files", "*.*")],
+            )
+            if not chosen:
+                return
+            path = Path(chosen)
+        steps = []
+        for key, label, command in picked:
+            args = [command, *scope]
+            if command == "audit":
+                args += ["--no-media"] if self._audit_no_media_var.get() else []
+                args += ["--detailed"] if self._audit_detailed_var.get() else []
+            elif command == "find-dupes" and scope == ["--all"]:
+                args.append("--cross-systems")
+            if path is not None:
+                # Each check has its own columns, so each gets its own file.
+                args += ["--report", str(path if len(picked) == 1 else unique_path(
+                    path.with_name(f"{path.stem}-{key}{path.suffix}")))]
+            steps.append((label, args))
+        self._run_checks(f"Check games, {'every system' if scope == ['--all'] else scope[1]}", steps)
+
+    def _run_checks(self, name: str, steps: "list[tuple[str, list[str]]]") -> None:
+        """Run *steps* (label, arguments), which only read, and list what needs attention.
+
+        Goes on after one that fails: what the others find still helps. What
+        they found comes from their output, as their exit codes only say
+        whether they could run.
+        """
+        total = len(steps)
+        if not self._chain_start(total):
+            return
+        found: "list[Finding]" = []
+        failed: "list[str]" = []
+
+        def run(at: int) -> None:
+            if at == total:
+                self._chain_end()
+                self._finish_checks(name, found, failed, total)
+                return
+            label, args = steps[at]
+            self._chain_advance(at + 1)
+            self._show_findings(f"{name}: running" + (f" {at + 1} of {total}, {label}…" if total > 1 else "…"), found)
+            if total > 1:
+                self._append_output(f"\n--- {name}, {at + 1} of {total}: {label} ---\n")
+
+            def done(rc: int) -> None:
+                if getattr(self, "_in_stopped_callback", False):
+                    self._chain_end()
+                    self._tell(f"\nYou stopped this check at {at + 1} of {total}, {label}.\n")
+                    self._show_findings(f"{name}: you stopped it before the end.", found, "Warn.TLabel")
+                    return
+                record = self._current_run
+                here = read_attention(record.joined_output()) if record is not None else []
+                if rc and not (rc == 2 and here):
+                    failed.append(label)
+                elif record is not None and not rc and any(not finding.minor for finding in here):
+                    record.outcome = FOUND_PROBLEMS
+                found.extend(finding for finding in here if finding not in found)
+                run(at + 1)
+
+            if not self._run_cli("spindoctor", args, done, only_checks=True):
+                self._show_findings(f"{name}: it couldn't start. See Output.", found, "Bad.TLabel")
+
+        run(0)
+
+    def _finish_checks(self, name: str, found: "list[Finding]", failed: "list[str]", total: int) -> None:
+        """Say what the checks found, on the page and as the last lines of Output."""
+        serious = sum(not finding.minor for finding in found)
+        minor = len(found) - serious
+        parts = []
+        if failed:
+            parts.append(f"{_listed(failed)} couldn't finish: Output says why.")
+        if serious:
+            parts.append("1 thing needs attention." if serious == 1 else f"{serious} things need attention.")
+        if minor:
+            parts.append(("" if serious or failed else "Nothing is broken. ")
+                         + ("1 thing could be better." if minor == 1 else f"{minor} things could be better."))
+        verdict = " ".join(parts) or "No problems found."
+        self._show_findings(f"{name}: {verdict}", found,
+                            "Bad.TLabel" if failed else "Warn.TLabel" if found else "Ok.TLabel")
+        if total > 1:
+            # The rows above it in History hold one check each.
+            self._record_action(name, "\n".join(["", f"=== {name}: {verdict} ===", *attention_lines(found), ""]),
+                                exit_code=1 if failed else 0, outcome=FOUND_PROBLEMS if serious and not failed else "")
+        self._set_status(f"{name}: {verdict}")
+
+    def _show_findings(self, line: str, found: "Sequence[Finding]", style: str = "Dim.TLabel") -> None:
+        """Put *line* and a row for each of *found* under "Needs attention"."""
+        if not self._attention_box.winfo_manager():
+            self._attention_box.pack(fill="x", pady=(0, 8), before=self._look_up_box)
+        self._attention_line.configure(text=line, style=style)
+        self._findings = sorted(found, key=lambda finding: finding.minor)
+        self._attention_table.fill(
+            [(str(at), (finding.problem, f"{finding.page}: {finding.button}" if finding.page else "By hand"
+                        if finding.by_hand else "")) for at, finding in enumerate(self._findings)],
+            tags={str(at): "warn" if finding.minor else "bad" for at, finding in enumerate(self._findings)},
         )
-        if path:
-            self._audit_report_var.set(str(Path(path)))
+        if self._findings:
+            self._attention_table.frame.pack(fill="x", padx=6)
+            self._attention_foot.pack(fill="x", padx=6, pady=(4, 6))
+            if not self._attention_table.tree.selection():
+                self._attention_table.tree.selection_set("0")
+                self._attention_table.tree.focus("0")
+        else:
+            self._attention_table.frame.pack_forget()
+            self._attention_foot.pack_forget()
+        self._show_finding()
+
+    def _picked_finding(self) -> "Optional[Finding]":
+        picked = self._attention_table.tree.selection()
+        return self._findings[int(picked[0])] if picked else None
+
+    def _show_finding(self) -> None:
+        """The selected problem in full, with the way to fix it."""
+        finding = self._picked_finding()
+        if finding is None:
+            self._attention_fix.configure(text="")
+            self._attention_go.state(["disabled"])
+            return
+        is_command = finding.page == COMMAND_PAGE
+        if is_command:
+            how = f"Fix it with this command: spindoctor {finding.button}"
+        elif finding.page:
+            how = f"Fix it on {finding.page}: {finding.button}" + ("" if finding.button.endswith("…") else ".")
+        else:
+            how = f"Fix it by hand: {finding.by_hand}" if finding.by_hand else ""
+        self._attention_fix.configure(text="\n".join(filter(None, (finding.problem, how))))
+        self._attention_go.configure(text="Copy the command" if is_command else
+                                     f"Go to {finding.page}" if finding.page not in ("", "Diagnostics") else "Go there")
+        self._attention_go.state(["!disabled" if is_command or finding.page in self._tab_base_names else "disabled"])
+
+    def _go_to_finding(self) -> None:
+        finding = self._picked_finding()
+        if finding is None:
+            return
+        if finding.page == COMMAND_PAGE:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(f"spindoctor {finding.button}")
+            self._flash_status("Copied. Paste it into Console or a terminal.")
+        elif finding.page in self._tab_base_names:
+            self._show_control(finding.page, finding.button)
+
+    def _find_control(self, label: str):
+        """The control of the page on screen called *label*, in a fold or not, or None.
+
+        Its text can go on after the name, as "More folders (8)", or name the
+        picked system where *label* says "the system". A control whose text
+        depends on what is picked lists its other names in ``_spindoctor_also``.
+        """
+        exact, wanted = label.rstrip("…:").casefold(), label.rstrip("…:").replace(" the system", " ").casefold()
+        near = []
+
+        def names(widget):
+            yield from getattr(widget, "_spindoctor_also", ())
+            fold = getattr(widget, "_spindoctor_fold", None)
+            if fold is not None:
+                yield fold.title
+            menu = getattr(widget, "_spindoctor_menu", None)
+            if menu is not None:
+                yield from (menu.entrycget(at, "label") for at in range((menu.index("end") or -1) + 1)
+                            if menu.type(at) == "command")
+            try:
+                yield str(widget.cget("text"))
+            except self.tk.TclError:
+                pass
+
+        def find(widget):
+            for name in names(widget):
+                name = name.rstrip("…:").casefold()
+                if name in (exact, wanted):
+                    return widget
+                if wanted in name and widget.winfo_class() != "TLabel":     # not a sentence that mentions it
+                    near.append(widget)
+            return next((hit for hit in map(find, widget.winfo_children()) if hit is not None), None)
+
+        return find(self.root.nametowidget(self._nb.select())) or (near[0] if near else None)
+
+    def _show_control(self, page: str, label: str) -> None:
+        """Open *page*, and put the focus on its control called *label*."""
+        self._select_page(page)
+        target = self._find_control(label)
+        if target is None:
+            return
+        parent = target
+        while parent is not None:
+            fold = getattr(parent, "_spindoctor_fold", None)
+            if fold is not None:
+                fold.open()
+            parent = parent.master
+        fold = getattr(target, "_spindoctor_fold", None)
+        target = fold.button if fold is not None else target
+        # The name of a box is a label beside it, or around it: the focus goes to the box.
+        if target.winfo_class() in ("TLabel", "TLabelframe"):
+            beside = target.master.winfo_children()
+            inside = target.winfo_children() or beside[beside.index(target) + 1:]
+            while inside and inside[0].winfo_class() in ("TFrame", "TLabel", "TLabelframe"):
+                inside = inside[0].winfo_children() + inside[1:]
+            target = inside[0] if inside else target
+        self.root.update_idletasks()
+        target.focus_set()
 
     def _open_audit_media_folder(self) -> None:
         system = self._system_var.get().strip()
@@ -6885,6 +6475,43 @@ class _SpinDoctorGUI:
             return
         folder = next((f for f in folders if f.is_dir()), folders[0])
         self._open_path(folder, missing_label=str(folder))
+
+    def _run_inspect(self) -> None:
+        system = self._inspect_system_var.get().strip()
+        rom = self._inspect_rom_var.get().strip()
+        if not system or not rom:
+            self._flash_validation("Pick a game first." if system else "Pick a system in the sidebar first.")
+            return
+        self._run_cli("spindoctor", ["inspect", "--system", system, "--game", rom])
+
+    def _run_preview(self) -> None:
+        """Ask where the picture sheets go, then make one of every system's wheel there."""
+        path = self.filedialog.askdirectory(
+            title="Pick a folder for the picture sheets",
+            initialdir=self._resolve_initialdir(load_config().output_dir or ""),
+        )
+        if path:
+            self._run_cli("spindoctor", ["preview", "--all", "--output-dir", str(Path(path)), "--open"])
+
+    def _run_find_global(self) -> None:
+        query = self._diagnose_query_var.get().strip()
+        if not query:
+            self._flash_validation("Type something to search for first.")
+            return
+        self._run_cli("spindoctor", ["find-global", query])
+
+    def _run_verify(self) -> None:
+        """Ask for a DAT file, and check the sidebar's system with it."""
+        system = self._system_var.get().strip()
+        if not system:
+            self._flash_validation("Pick a system in the sidebar first.")
+            return
+        path = self.filedialog.askopenfilename(
+            title=f"Pick the DAT file for {system}", initialdir=str(Path.home()),
+            filetypes=[("DAT files", "*.dat *.xml"), ("All files", "*.*")],
+        )
+        if path:
+            self._run_cli("spindoctor", ["verify", "--system", system, "--dat", str(Path(path))])
 
     @staticmethod
     def _scan_systems(cfg=None) -> "tuple[list[str], set[str], str]":
@@ -7167,53 +6794,6 @@ class _SpinDoctorGUI:
                 self._set_status(f"Reloaded {len(systems)} system(s).")
             else:
                 self._set_status("No systems found — check paths in the Setup tab.")
-
-    def _run_audit_all(self) -> None:
-        args = ["audit", "--all"]
-        if self._audit_args_extend(args):
-            self._run_cli("spindoctor", args)
-
-    def _run_audit(self) -> None:
-        system = self._system_var.get().strip()
-        if not system:
-            self._flash_validation(
-                "Pick a system in the sidebar (or click ↻ next to it "
-                "after configuring paths in the Setup tab)."
-            )
-            return
-        args = ["audit", "--system", system]
-        if self._audit_args_extend(args):
-            self._run_cli("spindoctor", args)
-
-    def _audit_args_extend(self, args: list[str]) -> bool:
-        """Append the shared audit-options row's flags to *args*.
-
-        Used by both `Audit selected system` and `Audit all systems`
-        so the CSV / no-media / detailed toggles work for either.
-        False, after saying why, when there is no folder for the CSV.
-        """
-        report = getattr(self, "_audit_report_var", None)
-        if report is not None:
-            path = report.get().strip()
-            if path and not os.path.isabs(path):
-                # The command would save it in the folder the GUI runs from.
-                folder = load_config().output_dir
-                if not folder:
-                    self._flash_validation(
-                        "Type the whole path of the report CSV, with its folder, or set the folder for "
-                        "'Saved logs and generated files' on the Setup page."
-                    )
-                    return False
-                path = str(Path(folder) / path)
-            if path:
-                args += ["--report", path]
-        no_media = getattr(self, "_audit_no_media_var", None)
-        if no_media is not None and no_media.get():
-            args.append("--no-media")
-        detailed = getattr(self, "_audit_detailed_var", None)
-        if detailed is not None and detailed.get():
-            args.append("--detailed")
-        return True
 
     # ── Backup & Restore tab ──────────────────────────────────────────────────
 
@@ -8976,58 +8556,6 @@ class _SpinDoctorGUI:
             return
         self._run_steps([(name, _with_names(["mainmenu", sub], [name], ["--apply"] if applied else []))
                          for name in systems], "The main menu is done.")
-
-    def _run_inspect(self) -> None:
-        system = self._inspect_system_var.get().strip()
-        rom = self._inspect_rom_var.get().strip()
-        if not system:
-            self._flash_validation("Pick a system in the sidebar first.")
-            return
-        args = ["inspect", "--system", system]
-        args += ["--game", rom] if rom else ["--all"]
-        self._run_cli("spindoctor", args)
-
-    def _browse_verify_dat(self) -> None:
-        path = self.filedialog.askopenfilename(
-            title="Pick a DAT file",
-            initialdir=str(Path.home()),
-            filetypes=[("DAT files", "*.dat *.xml"), ("All files", "*.*")],
-        )
-        if path:
-            self._verify_dat_var.set(str(Path(path)))
-
-    def _run_preview(self) -> None:
-        """Ask where the preview pages go, then render every system's wheels there."""
-        cfg = load_config()
-        path = self.filedialog.askdirectory(
-            title="Pick a folder for the preview pages",
-            initialdir=self._resolve_initialdir(cfg.output_dir or ""),
-        )
-        if not path:
-            return
-        self._run_cli(
-            "spindoctor",
-            ["preview", "--all", "--output-dir", str(Path(path)), "--open"],
-        )
-
-    def _run_find_global(self) -> None:
-        query = self._diagnose_query_var.get().strip()
-        if not query:
-            self._flash_validation("Type something to search for first.")
-            return
-        self._run_cli("spindoctor", ["find-global", query])
-
-    def _run_verify(self) -> None:
-        system = self._verify_system_var.get().strip()
-        dat = self._verify_dat_var.get().strip().strip('"')     # "Copy as path" adds quotes
-        if not system or not dat:
-            self._flash_validation(
-                "Verify needs both a system name and a DAT file path."
-            )
-            return
-        self._run_cli(
-            "spindoctor", ["verify", "--system", system, "--dat", dat],
-        )
 
     # ── Metadata & Media tab ──────────────────────────────────────────────────
 
@@ -11671,6 +11199,7 @@ class _SpinDoctorGUI:
         self._mm_hide_btn.pack(side="left")
         self._mm_on_menu_btn = self.ttk.Button(
             row, text="Take off menu", width=13, command=self._mm_put_on_or_take_off)
+        self._mm_on_menu_btn._spindoctor_also = ("Put on menu",)
         self._mm_on_menu_btn.pack(side="left", padx=(4, 0))
         menu_button(self, row, "Start on", [
             (label, lambda m=mode: self._ws_choose(m)) for mode, label in self._WHEEL_START_CHOICES
@@ -11704,6 +11233,7 @@ class _SpinDoctorGUI:
 
     def _build_system_settings(self, parent) -> None:
         fold = self._ovr_fold = Fold(self, parent, "Settings")
+        fold.frame._spindoctor_also = ("Settings for the system",)
         fold.frame.pack(fill="x")
         self._help_text(
             fold.body,
@@ -12990,8 +12520,9 @@ class _SpinDoctorGUI:
     def _refresh_inspect_games(self) -> None:
         self._fill_game_combo(
             self._inspect_system_var.get().strip(),
-            getattr(self, "_inspect_rom_combo", None), self._inspect_rom_var, blank_entry=True, select_first=False,
+            getattr(self, "_inspect_rom_combo", None), self._inspect_rom_var, select_first=False,
         )
+        self._take_last_game()
 
     def _refresh_ignore_games(self) -> None:
         self._fill_game_combo(
@@ -15623,7 +15154,7 @@ class _SpinDoctorGUI:
         box = self.ttk.LabelFrame(frame, text="3. Check and put in", padding=(8, 4))
         box.pack(fill="x", pady=(0, 8))
         self._gm_table = Table(
-            self, box, (("made", "Made", 118), ("what", "What", 118), ("systems", "Systems", 104, True),
+            self, box, (("made", "Made", 125), ("what", "What", 118), ("systems", "Systems", 104, True),
                         ("files", "Files", 44), ("state", "State", 72)),
             height=7, empty="Reading…")
         self._gm_table.frame.pack(fill="x", pady=(0, 6))
@@ -17875,6 +17406,7 @@ class _SpinDoctorGUI:
         self.ttk.Button(buttons, text="Add videos", command=self._introvideo_add).pack(side="left")
         self._introvideo_play_btn = self.ttk.Button(
             buttons, style="Main.TButton", command=self._introvideo_play_next)
+        self._introvideo_play_btn._spindoctor_also = ("Play this next",)
         self._introvideo_play_btn.pack(side="left", padx=(6, 0))
         self._introvideo_toggle_btn = self.ttk.Button(buttons, command=self._introvideo_toggle)
         self._introvideo_toggle_btn.pack(side="left", padx=(6, 0))
@@ -18496,8 +18028,15 @@ class _SpinDoctorGUI:
         binary: str,
         args: Sequence[str],
         on_complete: Optional[Callable[[int], None]] = None,
+        *,
+        only_checks: bool = False,
+        what: str = "",
     ) -> bool:
         """Spawn `binary args…` in the background and stream output to the panel.
+
+        *only_checks*: the button only looks, so a command that could also
+        apply isn't a preview of something. *what*: what History calls it,
+        where the arguments alone don't say.
 
         Returns True if the command started. On False (busy, CLI missing,
         launch failed) *on_complete* never runs, so callers that set
@@ -18540,7 +18079,7 @@ class _SpinDoctorGUI:
         # Tag the run so the Logs tab can label it, and prepend a banner to the
         # streaming output so the user can't miss "this was a preview, not a
         # real change".
-        is_dry_run = _is_dry_run(args)
+        is_dry_run = None if only_checks else _is_dry_run(args)
         shown_args, hidden = _hide_secrets(args)
         argv_str = _format_argv(argv[:len(argv) - len(shown_args)] + shown_args)
         record = _RunRecord(
@@ -18550,6 +18089,7 @@ class _SpinDoctorGUI:
         )
         record.is_check = bool(args) and args[0] in _CHECK_COMMANDS
         record.args = shown_args
+        record.what = what
         # Build a human-readable slug from the binary tag + positional args
         # so auto-saved log files get a meaningful name (e.g. "recent_rebuild"
         # rather than "--apply" or "--verbose").
@@ -18911,6 +18451,7 @@ class _SpinDoctorGUI:
         # the window is gone. The reader thread is daemonic, so any output
         # still in flight is dropped.
         proc = getattr(self, "_proc", None)
+        running = getattr(self, "_current_run", None)
         if proc is not None and proc.poll() is None:
             # A game test gets a few seconds to close its game and put the
             # play statistics back; `spindoctor test --recover` does the rest.
@@ -18923,6 +18464,14 @@ class _SpinDoctorGUI:
                 stop_worker(proc, timeout=3.0)
             except (OSError, AttributeError):
                 pass
+        try:
+            if running is not None and running.exit_code is None:
+                running.append("\nYou closed SpinDoctor before this ended.\n")
+                running.finish(1, stopped=True)
+            self._keep_runs()
+            self._run_writer.finish(3.0)
+        except Exception:  # noqa: BLE001 - history must not keep the window open
+            pass
         try:
             self.root.destroy()
         except Exception:  # noqa: BLE001
@@ -18989,6 +18538,7 @@ class _SpinDoctorGUI:
         old_proc = self._proc
         stopped = bool(getattr(self, "_stop_requested", False))
         was_dry_run = False
+        ended = self._current_run
         try:
             # Stamp the result on the run record + emit a closing banner for
             # a finished preview. It says how to go ahead, not that nothing
@@ -19009,7 +18559,6 @@ class _SpinDoctorGUI:
                     self._tell(footer)
                 elif not stopped and self._current_run.why_nothing_ran():
                     self._tell(f"\n{self._current_run.why_nothing_ran()}\n")
-                self._maybe_save_run_log(self._current_run)
 
             # Compute elapsed wall-clock for the status bar summary.
             # Falls back to '' if _run_cli wasn't called via the normal path
@@ -19100,37 +18649,13 @@ class _SpinDoctorGUI:
                         self._reload_changed_views()
                     except Exception:  # noqa: BLE001
                         pass
-
-    def _maybe_save_run_log(self, record: "_RunRecord") -> None:
-        """Back up a finished run's exact output to output_dir as a .txt file.
-
-        Only fires when the "Save Log" checkbox is checked. The Logs tab
-        already keeps this same content in memory for the session — this
-        is purely a durable copy for cabinet owners who want to keep or
-        share a record after the GUI closes.
-        """
-        if not self._global_savelog_var.get():
-            return
-        cfg = load_config()
-        if not cfg.output_dir:
-            self._append_output(
-                "\n[Save Log] No log was saved: set the folder for 'Saved logs and generated "
-                "files' on the Setup page first.\n"
-            )
-            return
-        out_dir = Path(cfg.output_dir)
-        try:
-            out_dir.mkdir(parents=True, exist_ok=True)
-            # Two runs of one command can start within a second.
-            path = unique_path(out_dir / _default_run_log_filename(record))
-            _write_run_log(record, path)
-            self._append_output(f"\n[Save Log] wrote {path}\n")
-        except OSError as exc:
-            from ._errors import humanize_oserror
-            self._append_output(
-                f"\n[Save Log] failed: "
-                f"{humanize_oserror(exc, action='write log file')}\n"
-            )
+            try:
+                if ended is not None and ended.dry_run is False:
+                    self._read_history(ended.args if _undoes(ended.args) and not marker.rc else ())
+                else:
+                    self._keep_runs()       # with what the callback said about it
+            except Exception:  # noqa: BLE001
+                pass
 
     def _stop_running(self) -> None:
         if self._proc is None or self._proc.poll() is not None:
@@ -19143,7 +18668,7 @@ class _SpinDoctorGUI:
             threading.Thread(target=self._stop_test_worker, args=(self._proc,), daemon=True).start()
         else:
             threading.Thread(target=stop_worker, args=(self._proc,), daemon=True).start()
-        # Chained workflows (Preflight, Full metadata refresh, wheel
+        # Chained workflows (Check games, Full metadata refresh, wheel
         # refreshes) start their next step from the done callback; this
         # makes that start end the chain instead.
         self._stop_requested = True
@@ -20078,7 +19603,8 @@ class _RunRecord:
     """
 
     __slots__ = ("started_at", "argv_str", "title", "args", "command_slug", "output", "exit_code", "dry_run",
-                 "is_check", "outcome", "_start", "_output_chars", "_truncated", "_whole")
+                 "is_check", "outcome", "what", "started", "ended", "undo", "undone", "path", "kept",
+                 "_start", "_output_chars", "_truncated", "_whole", "_added")
 
     def __init__(self, started_at: str, argv_str: str, dry_run: Optional[bool]) -> None:
         self.started_at = started_at
@@ -20095,9 +19621,55 @@ class _RunRecord:
         self.dry_run = dry_run
         self.is_check = False  # one of _CHECK_COMMANDS
         self.outcome = ""      # STOPPED or FOUND_PROBLEMS, where the exit code alone would mislead
+        self.what = ""         # what History calls it, when the arguments don't say
+        self.started = time.time()
+        self.ended: Optional[float] = None
+        self.undo = ""         # the undo record it left (undo_records)
+        self.undone = False
+        self.path: Optional[Path] = None    # its file in run_history
+        self.kept: tuple = ()  # its mark() when it was last written there
+        self._added = 0
+
+    def mark(self) -> tuple:
+        """Changes whenever there is something new to keep."""
+        return self.exit_code, self.outcome, self.what, self.undo, self.undone, self._added
+
+    def as_saved(self) -> dict:
+        return {
+            "started": self.started, "ended": self.ended, "title": self.title or self.argv_str, "what": self.what,
+            "command": self.argv_str, "slug": self.command_slug, "args": self.args, "dry_run": self.dry_run,
+            "exit_code": self.exit_code, "outcome": self.outcome, "is_check": self.is_check,
+            "undo": self.undo, "undone": self.undone, "output": self.joined_output(),
+        }
+
+    @classmethod
+    def from_saved(cls, path: Path, run: dict) -> "_RunRecord":
+        """A run of an earlier session, from :func:`run_history.load`."""
+        started = float(run["started"])
+        try:
+            started_at = datetime.fromtimestamp(started).strftime("%Y-%m-%d %H:%M:%S")
+        except (OSError, OverflowError, ValueError):
+            started_at, started = "", 0.0
+        dry_run = run.get("dry_run")
+        record = cls(started_at, str(run.get("command") or run["title"]), dry_run if dry_run is None else bool(dry_run))
+        ended = run.get("ended")
+        record.started, record.ended = started, ended if isinstance(ended, (int, float)) else None
+        record.title, record.what = run["title"], str(run.get("what") or "")
+        record.command_slug = str(run.get("slug") or "")
+        record.args = [str(arg) for arg in run.get("args") or ()]
+        record.undo, record.undone = str(run.get("undo") or ""), bool(run.get("undone"))
+        record.is_check, record.outcome = bool(run.get("is_check")), str(run.get("outcome") or "")
+        record.append(str(run.get("output") or ""))
+        code = run.get("exit_code")
+        record.exit_code = code if isinstance(code, int) else 1
+        if code is None:        # SpinDoctor or the PC went down
+            record.outcome = STOPPED
+        record.path, record.kept = path, record.mark()
+        return record
 
     def finish(self, exit_code: int, *, stopped: bool = False) -> None:
         self.exit_code = exit_code
+        self.ended = time.time()
         if stopped:
             self.outcome = STOPPED
         elif self._mistyped():
@@ -20123,6 +19695,7 @@ class _RunRecord:
     def append(self, text: str) -> None:
         if not text:
             return
+        self._added += len(text)
         if self._truncated:
             self._keep_whole(text)
         self.output.append(text)
@@ -20191,22 +19764,52 @@ class _RunRecord:
         return FAILED
 
 
-def _run_log_header(record: "_RunRecord") -> str:
-    """The lines above a run's output, in History and in a saved log."""
-    _dr = ("N/A" if record.dry_run is None
-           else ("Yes" if record.dry_run else "No"))
-    return (
-        f"# Started: {record.started_at}\n"
-        f"# Status:  {record.tag()}\n"
-        f"# Dry-run: {_dr}\n"
-        f"# Command: {record.argv_str}\n\n"
-    )
+def _history_row(item) -> "tuple[str, str, str]":
+    """What History says about *item*, a run or an undo record: what it was, its result, and the row's color."""
+    if not isinstance(item, _RunRecord):
+        if item.damaged:
+            return item.what, "Damaged", "bad"
+        return item.what, "Undone" if item.undone else "Done", "dim" if item.undone else "ok"
+    what = item.what or run_history.describe(item.args)
+    if not what:                    # something the window did itself
+        name = " ".join(item.argv_str.split(" → ")[0].split())
+        what = run_history.describe(name.split())
+        what = item.argv_str if what == name else what
+    if item.undone:
+        return what, "Undone", "dim"
+    state = item.tag()
+    return what, state.capitalize(), {
+        DONE: "ok", FOUND_PROBLEMS: "warn", FAILED: "bad", STOPPED: "", "running": ""}.get(state, "dim")
 
 
-def _write_run_log(record: "_RunRecord", path: Path) -> None:
+def _changed_text(undo) -> str:
+    """How much a run changed, by the undo record it left."""
+    if undo is None or undo.damaged or not undo.count:
+        return ""
+    thing = "game" if undo.kind == undo_records.EDIT else "file"
+    return f"Changed: {undo.count} {thing}{'' if undo.count == 1 else 's'}. Undo brings {'it' if undo.count == 1 else 'them'} back."
+
+
+def _undoes(args: Sequence[str]) -> bool:
+    """Whether a command that ran for real brought something back."""
+    return list(args[:1]) == ["undo"] or any(arg.partition("=")[0] in ("--undo", "--revert-system") for arg in args)
+
+
+def _run_log_header(record: "_RunRecord", changed: str = "") -> str:
+    """The lines above a run's output, in History and in a saved file."""
+    what, result, _color = _history_row(record)
+    if record.ended is not None:
+        minutes, seconds = divmod(max(0, round(record.ended - record.started)), 60)
+        result += f", took {f'{minutes} min ' if minutes else ''}{seconds} s"
+    return "\n".join(filter(None, (
+        what, result, changed, f"Started: {record.started_at}",
+        "" if record.argv_str == what else f"Command: {record.argv_str}"))) + "\n\n"
+
+
+def _write_run_log(record: "_RunRecord", path: Path, changed: str = "") -> None:
     """Save all of a run's output, with its header, at *path*."""
     with open(path, "w", encoding="utf-8", errors="replace") as fh:
-        fh.write(_run_log_header(record))
+        fh.write(_run_log_header(record, changed))
         fh.writelines(record.whole_output())
 
 

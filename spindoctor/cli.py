@@ -111,13 +111,36 @@ def _print_nothing_found(nothing: str, clean: str, unread: int = 0) -> None:
 
 
 def _print_closing_lines(problems, minor=()) -> None:
-    """What a check found in all, in lines the GUI's Preflight check reads back."""
+    """What a check found in all, in lines the GUI reads back."""
     from ._findings import CLEAN, PROBLEMS, closing_lines
 
     console.print()
     for line in closing_lines(problems, minor):
         style = "green" if line == CLEAN else "red" if line.startswith(PROBLEMS) else "yellow"
         console.print(f"[{style}]{escape(line)}[/{style}]", highlight=False)
+
+
+def _print_attention(findings) -> None:
+    """What needs attention, and where the app fixes it. The Diagnostics page reads it back."""
+    from rich.text import Text
+
+    from ._findings import NEEDS_ATTENTION, attention_lines
+
+    for line in attention_lines(findings):
+        # Whole lines: a wrapped one couldn't be read back.
+        console.print(Text(("\n" if line == NEEDS_ATTENTION else "") + line), soft_wrap=True)
+
+
+_REPORT_OPTION = click.option("--report", "-r", "report", type=click.Path(dir_okay=False), default=None,
+                              help="Write what was found to this CSV file.")
+
+
+def _save_report(path, fields, rows) -> None:
+    """The ``--report`` of a scan: *rows* (tuples in the order of *fields*) as a CSV file."""
+    if not path:
+        return
+    _write_dict_csv(path, fields, [dict(zip(fields, row)) for row in rows])
+    console.print(f"\n[green]Report saved:[/green] {escape(str(path))}")
 
 
 def _resolve_systems(config: Config, system: Optional[str], all_systems: bool,
@@ -1305,7 +1328,7 @@ def audit(system, all_systems, no_media, no_fuzzy, detailed, report, show_matche
     Add --detailed to append a per-file breakdown (path, size, dimensions,
     video length) for every game that needs attention.
     """
-    from ._findings import audit_findings
+    from ._findings import audit_attention, audit_findings
 
     config = _checked_cfg()
     if as_json:
@@ -1340,6 +1363,7 @@ def audit(system, all_systems, no_media, no_fuzzy, detailed, report, show_matche
         console.print(f"\n[green]Report saved:[/green] {escape(str(report))}")
     else:
         _auto_export_audit(config, systems, results=all_results)
+    _print_attention(audit_attention(all_results, _wheels_skipped()))
     _print_closing_lines(*audit_findings(all_results, _wheels_skipped()))
 
 
@@ -1967,7 +1991,8 @@ def _write_inspect_csv(reports, path) -> None:
 @click.option("--by-content", is_flag=True,
               help="Hash file bytes (slow) to catch identical files renamed differently. "
                    "SNES copier, iNES and fwNES headers are left out.")
-def find_dupes(system, all_systems, cross_systems, by_content):
+@_REPORT_OPTION
+def find_dupes(system, all_systems, cross_systems, by_content, report):
     """Scan for duplicated games within a system (and optionally across systems).
 
     \b
@@ -1977,12 +2002,15 @@ def find_dupes(system, all_systems, cross_systems, by_content):
     bytes, apart from a ROM header; --cross-systems to find a title filed
     under multiple systems.
     """
+    from ._findings import Finding, count, per_system, skipped_wheels
     from .dupes import find_cross_system_duplicates, find_duplicates_in_system
 
     config = _checked_cfg()
     systems = _resolve_systems(config, system, all_systems)
 
-    total = unread = 0
+    total = unread = shared = 0
+    extra: dict[str, int] = {}
+    rows = []
     for sys_name in systems:
         unreadable: list[Path] = []
         groups = find_duplicates_in_system(sys_name, config, by_content=by_content, unreadable=unreadable)
@@ -2001,7 +2029,9 @@ def find_dupes(system, all_systems, cross_systems, by_content):
             for p in g.files:
                 note = " [dim](ROM header ignored)[/dim]" if p in g.headers_ignored else ""
                 console.print(f"    [yellow]·[/yellow] {escape(str(p))}{note}")
+                rows.append((sys_name, g.key, "title" if g.reason == "title" else "content", str(p)))
         total += len(groups)
+        extra[sys_name] = len(groups)
 
     if cross_systems and len(systems) > 1:
         matches = find_cross_system_duplicates(systems, config)
@@ -2013,7 +2043,9 @@ def find_dupes(system, all_systems, cross_systems, by_content):
                 console.print(f"  [cyan]{m.key}[/cyan] [dim]→ {', '.join(m.systems)}[/dim]")
                 for sys_name, p in m.occurrences:
                     console.print(f"    [yellow]·[/yellow] [dim]{sys_name}:[/dim] {escape(str(p))}")
-            total += len(matches)
+                    rows.append((sys_name, m.key, "in several systems", str(p)))
+            shared = len(matches)
+            total += shared
         else:
             console.print("[green]✓[/green] no cross-system overlap")
 
@@ -2022,6 +2054,16 @@ def find_dupes(system, all_systems, cross_systems, by_content):
     else:
         console.print(f"\n[yellow]{total}[/yellow] duplicate group(s) total."
                       + (f" {unread} file(s) weren't checked (named above)." if unread else ""))
+    _save_report(report, ["system", "title", "same", "file"], rows)
+    findings = per_system(extra, "game has extra copies", "games have extra copies",
+                          page="Maintenance", button="Find extra copies", minor=True)
+    if shared:
+        findings.append(Finding(count(shared, "game is in more than one system", "games are in more than one system"),
+                                "Games", "Remove from wheel…", minor=True))
+    if unread:
+        findings.append(Finding(f"{count(unread, 'file', 'files')} couldn't be read",
+                                by_hand="Look at the files named with ! above", minor=True))
+    _print_attention(findings + skipped_wheels(_wheels_skipped()))
 
 
 @cli.command("find-misplaced")
@@ -2034,7 +2076,8 @@ def find_dupes(system, all_systems, cross_systems, by_content):
 @click.option("--manifest", "manifest_name", default=None, metavar="FILE", help=_NAMED_RECORD_HELP)
 @click.option("--verbose", is_flag=True,
               help="Print full source → destination path for each file moved.")
-def find_misplaced(system, all_systems, apply_moves_flag, undo, manifest_name, verbose):
+@_REPORT_OPTION
+def find_misplaced(system, all_systems, apply_moves_flag, undo, manifest_name, verbose, report):
     """Scan for ROMs whose extension doesn't match the folder's system.
 
     \b
@@ -2052,6 +2095,9 @@ def find_misplaced(system, all_systems, apply_moves_flag, undo, manifest_name, v
       spindoctor find-misplaced --system snes --apply
       spindoctor find-misplaced --undo
     """
+    from collections import Counter
+
+    from ._findings import per_system, skipped_wheels
     from .misplaced import (
         apply_moves, find_latest_misplaced_manifest,
         find_misplaced_in_system, undo_moves,
@@ -2108,13 +2154,24 @@ def find_misplaced(system, all_systems, apply_moves_flag, undo, manifest_name, v
         total += len(items)
         all_items.extend(items)
 
+    _save_report(report, ["system", "file", "extension", "belongs_to"],
+                 [(m.current_system, str(m.path), m.extension, ", ".join(m.suggested_systems)) for m in all_items])
     if total == 0:
         _print_nothing_found("No misplaced ROMs found", "every ROM lives in a matching folder.")
+        _print_attention(skipped_wheels(_wheels_skipped()))
         return
 
     console.print(f"\n[yellow]{total}[/yellow] misplaced ROM(s) total.")
+    clear = Counter(m.current_system for m in all_items if len(m.suggested_systems) == 1)
+    unsure = Counter(m.current_system for m in all_items if len(m.suggested_systems) != 1)
 
     if not apply_moves_flag:
+        _print_attention(
+            per_system(clear, "file is in the wrong system's folder", "files are in the wrong system's folder",
+                       page="Diagnostics", button="Move misplaced games")
+            + per_system(unsure, "file fits more than one other system", "files fit more than one other system",
+                         by_hand="Move each one to the system it belongs to (they are listed above)")
+            + skipped_wheels(_wheels_skipped()))
         console.print(
             "[dim]Re-run with[/dim] [cyan]--apply[/cyan] [dim]to move the ones "
             "that only one wheel takes into its folder.[/dim]"
@@ -2445,7 +2502,8 @@ def curate(system, all_systems, regions, include_proto, prefer_revision,
 @click.option("--json", "as_json", is_flag=True, help="Print the orphans as JSON. Deletes nothing.")
 @click.option("--verbose", is_flag=True,
               help="Print the full path of each file as it is deleted.")
-def find_orphan_media(system, all_systems, apply_changes, files_from, yes, as_json, verbose):
+@_REPORT_OPTION
+def find_orphan_media(system, all_systems, apply_changes, files_from, yes, as_json, verbose, report):
     """Find media files whose game no longer exists in DB or ROMs.
 
     \b
@@ -2456,6 +2514,9 @@ def find_orphan_media(system, all_systems, apply_changes, files_from, yes, as_js
     (an unplugged drive, say) is skipped: all its media would look orphaned.
     With --apply, removes the orphan files (this is destructive; no undo).
     """
+    from collections import Counter
+
+    from ._findings import Finding, count, per_system
     from .orphan_media import MediaUse, delete_orphans, find_orphan_media as _find
 
     if as_json and apply_changes:
@@ -2480,50 +2541,56 @@ def find_orphan_media(system, all_systems, apply_changes, files_from, yes, as_js
     grand_total = 0
     skipped = _wheels_skipped()
     pending_delete: list = []
+    leftover: Counter = Counter()
     use = MediaUse(config)
     for sys_name in systems:
-        report = _find(sys_name, config, use)
-        if report.skipped:
+        found = _find(sys_name, config, use)
+        if found.skipped:
             skipped += 1
-            err_console.print(f"[yellow]Skipping {escape(sys_name)}: {escape(report.skipped)}. "
+            err_console.print(f"[yellow]Skipping {escape(sys_name)}: {escape(found.skipped)}. "
                               "Its media can't be told from orphans.[/yellow]")
             continue
-        if report.videos_skipped:
+        if found.videos_skipped:
             skipped += 1
             err_console.print(f"[yellow]Skipping {escape(sys_name)}'s videos: "
-                              f"{escape(report.videos_skipped)}.[/yellow]")
+                              f"{escape(found.videos_skipped)}.[/yellow]")
         if only is not None:
-            report.orphans = [o for o in report.orphans if str(o.path) in only]
-            only -= {str(o.path) for o in report.orphans}
-            report.by_type = Counter(o.media_type for o in report.orphans)
-        if not report.orphans:
+            found.orphans = [o for o in found.orphans if str(o.path) in only]
+            only -= {str(o.path) for o in found.orphans}
+            found.by_type = Counter(o.media_type for o in found.orphans)
+        if not found.orphans:
             console.print(f"[green]✓[/green] {sys_name}: no orphan media")
             continue
         console.print(Panel(
-            f" {sys_name} — {len(report.orphans)} orphan(s) ", style="bold yellow"))
+            f" {sys_name} — {len(found.orphans)} orphan(s) ", style="bold yellow"))
         tbl = Table(box=box.SIMPLE)
         tbl.add_column("Type", style="cyan")
         tbl.add_column("File", style="yellow")
-        for o in report.orphans:
+        for o in found.orphans:
             try:
                 rel = o.path.relative_to(config.media_dir / sys_name)
             except ValueError:
                 rel = o.path
             tbl.add_row(o.media_type, str(rel))
         console.print(tbl)
-        breakdown = ", ".join(f"{k}: {v}" for k, v in report.by_type.items())
+        breakdown = ", ".join(f"{k}: {v}" for k, v in found.by_type.items())
         console.print(f"  [dim]{breakdown}[/dim]")
-        grand_total += len(report.orphans)
-        pending_delete.extend(report.orphans)
+        grand_total += len(found.orphans)
+        pending_delete.extend(found.orphans)
+        leftover[sys_name] = len(found.orphans)
 
     if only:
         if apply_changes:
             _mark_failed()
         err_console.print(f"\n[yellow]{len(only)} file(s) on the list stay, because they are gone or belong to a "
                           f"game now:[/yellow] {escape(', '.join(Path(p).name for p in sorted(only)))}")
+    _save_report(report, ["system", "type", "file"], [(o.system, o.media_type, str(o.path)) for o in pending_delete])
+    unchecked = [Finding(f"{count(skipped, 'wheel', 'wheels')} not fully checked",
+                         by_hand="Look at the lines that start with Skipping", minor=True)] if skipped else []
     if grand_total == 0:
         console.print(f"\n[yellow]No orphan media found, but {skipped} wheel(s) weren't fully checked.[/yellow]"
                       if skipped else "\n[green]Clean — no orphan media.[/green]")
+        _print_attention(unchecked)
         if apply_changes and skipped:
             _mark_failed()
         return
@@ -2537,6 +2604,9 @@ def find_orphan_media(system, all_systems, apply_changes, files_from, yes, as_js
             "[dim]Re-run with[/dim] [cyan]--apply[/cyan] [dim]to remove "
             "them (irreversible).[/dim]"
         )
+        _print_attention(per_system(
+            leftover, "picture, video, or sound has no game", "pictures, videos, and sounds have no game",
+            page="Maintenance", button="Find leftover art and videos…", minor=True) + unchecked)
         return
 
     if not yes and not click.confirm(f"Permanently delete {grand_total} file(s)/folder(s)?",
@@ -2556,7 +2626,8 @@ def find_orphan_media(system, all_systems, apply_changes, files_from, yes, as_js
 
 @cli.command("check-discs")
 @_system_options
-def check_discs_cmd(system, all_systems):
+@_REPORT_OPTION
+def check_discs_cmd(system, all_systems, report):
     """Check multi-disc games, .m3u playlists and .cue/.gdi disc sheets.
 
     \b
@@ -2572,6 +2643,9 @@ def check_discs_cmd(system, all_systems):
         ("Game (Disc 1)", "Game (Disc 2)"), with how to show each game once
     Report only: nothing is changed.
     """
+    from collections import Counter
+
+    from ._findings import per_system, skipped_wheels
     from .audit import RomPathIndex
     from .discs import check_discs
 
@@ -2581,48 +2655,61 @@ def check_discs_cmd(system, all_systems):
     styles = {"fail": "red", "warn": "yellow"}
 
     total_issues = total_per_disc = 0
+    broken: Counter = Counter()
+    doubtful: Counter = Counter()
+    rows = []
     for sys_name in systems:
-        report = check_discs(sys_name, config, rom_index=rom_index)
-        if not report.issues and not report.per_disc:
+        found = check_discs(sys_name, config, rom_index=rom_index)
+        if not found.issues and not found.per_disc:
             console.print(
                 f"[green]✓[/green] {escape(sys_name)}: "
-                f"{report.games_checked} game(s), "
-                f"{report.playlists_checked} playlist(s), "
-                f"{report.sheets_checked} sheet(s) — all good"
+                f"{found.games_checked} game(s), "
+                f"{found.playlists_checked} playlist(s), "
+                f"{found.sheets_checked} sheet(s) — all good"
             )
             continue
         heading = []
-        if report.issues:
-            heading.append(f"{len(report.issues)} disc issue(s)")
-        if report.per_disc:
-            heading.append(f"{len(report.per_disc)} game(s) listed once per disc")
+        if found.issues:
+            heading.append(f"{len(found.issues)} disc issue(s)")
+        if found.per_disc:
+            heading.append(f"{len(found.per_disc)} game(s) listed once per disc")
         console.print(Panel(
             f" {escape(sys_name)} — {', '.join(heading)} ",
-            style="bold yellow" if report.issues else "bold cyan"))
-        for issue in report.issues:
+            style="bold yellow" if found.issues else "bold cyan"))
+        for issue in found.issues:
             style = styles.get(issue.level, "yellow")
             console.print(
                 f"  [{style}]{issue.level.upper()}[/{style}] [cyan]{issue.kind}[/cyan] "
                 f"[dim]{escape(str(issue.location))}[/dim]"
             )
             console.print(f"      {escape(issue.detail)}")
-        if report.per_disc:
-            entries = sum(len(g.entries) for g in report.per_disc)
+            (broken if issue.level == "fail" else doubtful)[sys_name] += 1
+            rows.append((sys_name, issue.level, issue.kind, str(issue.location), issue.detail))
+        if found.per_disc:
+            entries = sum(len(g.entries) for g in found.per_disc)
             console.print(
-                f"  [cyan]INFO[/cyan] {len(report.per_disc)} game(s) listed once per disc, "
+                f"  [cyan]INFO[/cyan] {len(found.per_disc)} game(s) listed once per disc, "
                 f"disk or side ({entries} entries):"
             )
-            for game in report.per_disc:
+            for game in found.per_disc:
                 line = f"      {escape(game.base)}: {escape(', '.join(game.parts))}"
                 if game.playlist:
                     line += f" [dim](later discs already in {escape(game.playlist)})[/dim]"
                 console.print(line)
-            console.print(f"      [dim]{escape(report.one_entry_hint)}[/dim]")
-        total_issues += len(report.issues)
-        total_per_disc += len(report.per_disc)
+            console.print(f"      [dim]{escape(found.one_entry_hint)}[/dim]")
+        rows += [(sys_name, "info", "listed-per-disc", game.base, ", ".join(game.parts)) for game in found.per_disc]
+        total_issues += len(found.issues)
+        total_per_disc += len(found.per_disc)
 
+    _save_report(report, ["system", "level", "problem", "where", "detail"], rows)
+    step = {"by_hand": "Put back or correct the files named above"}
+    findings = (per_system(broken, "disc file is missing or names a file that isn't there",
+                           "disc files are missing or name files that aren't there", **step)
+                + per_system(doubtful, "disc file may not work", "disc files may not work", minor=True, **step)
+                + skipped_wheels(_wheels_skipped()))
     if total_issues == 0 and total_per_disc == 0:
         _print_nothing_found("No disc problems found", "all multi-disc layouts are intact.")
+        _print_attention(findings)
         return
     parts = []
     if total_issues:
@@ -2630,6 +2717,7 @@ def check_discs_cmd(system, all_systems):
     if total_per_disc:
         parts.append(f"[cyan]{total_per_disc}[/cyan] game(s) listed once per disc")
     console.print("\n" + ", ".join(parts) + " total.")
+    _print_attention(findings)
 
 
 @cli.command("check-archive-ext")
@@ -2637,7 +2725,8 @@ def check_discs_cmd(system, all_systems):
               help="Scan a single system by name.")
 @click.option("--all", "all_systems", is_flag=True,
               help="Scan every configured system.")
-def check_archive_ext(system, all_systems):
+@_REPORT_OPTION
+def check_archive_ext(system, all_systems, report):
     """Find ROM archives that RocketLauncher unpacks but can't find a game in.
 
     \b
@@ -2658,6 +2747,7 @@ def check_archive_ext(system, all_systems):
 
     Read-only — never modifies any file.
     """
+    from ._findings import Finding, count, per_system, skipped_wheels
     from .archive_scan import UnpackRules, scan_system_archive_extensions
 
     config = _checked_cfg()
@@ -2670,6 +2760,8 @@ def check_archive_ext(system, all_systems):
     total_opened = 0
     total_left = 0
     unread = 0
+    empty: dict[str, int] = {}
+    rows = []
 
     for sys_name in systems:
         rom_dir = Path(config.roms_dir) / sys_name
@@ -2708,7 +2800,9 @@ def check_archive_ext(system, all_systems):
             if rules is not None:
                 wanted = ", ".join(f".{e}" for e in m.accepted_extensions) or "nothing but archives"
                 console.print(f"      Rom_Extension has: [cyan]{wanted}[/cyan]")
+            rows.append((sys_name, m.archive_name, " ".join(m.inner_extensions), " ".join(m.accepted_extensions or ())))
         total_mismatches += len(result.mismatches)
+        empty[sys_name] = len(result.mismatches)
 
         unread += len(result.scan_errors)
         for err in result.scan_errors:
@@ -2731,6 +2825,14 @@ def check_archive_ext(system, all_systems):
             "[cyan]Rom_Extension=[/cyan] in the emulator's section of [cyan]Global Emulators.ini[/cyan] "
             "(or the wheel's Emulators.ini). Otherwise convert the ROMs."
         )
+    _save_report(report, ["system", "archive", "types_inside", "types_accepted"], rows)
+    findings = [] if rules is None else per_system(
+        empty, "archive has no file its emulator takes", "archives have no file their emulator takes",
+        page="Systems", button="Settings for the system")
+    if unread:
+        findings.append(Finding(f"{count(unread, 'archive', 'archives')} couldn't be read",
+                                by_hand="Look at the archives named with ! above", minor=True))
+    _print_attention(findings + skipped_wheels(_wheels_skipped()))
 
 
 _MAME_INPUTS_FIELDS = ["mame", "game", "description", "wheels", "player", "control", "class",
@@ -9929,7 +10031,8 @@ def _print_import_preview(report, action: str, overwrite: bool) -> None:
               help="Fix them, keeping each original for --undo (or with --undo, undo). Without this flag, "
                    "only list them.")
 @click.option("--undo", is_flag=True, help="Put back the originals the last fix replaced.")
-def check_videos(system, all_systems, apply_changes, undo):
+@_REPORT_OPTION
+def check_videos(system, all_systems, apply_changes, undo, report):
     """Find videos HyperSpin shows black, can't play or plays silent, and fix them.
 
     \b
@@ -10024,10 +10127,24 @@ def check_videos(system, all_systems, apply_changes, undo):
                       "instead.")
         for video in scan.unplayed:
             console.print(f"  {escape(video.system)} > {escape(video.path.name)}")
+    kinds = ((scan.black, "black"), (scan.other, "picture can't play"), (scan.silent, "silent"))
+    _save_report(report, ["system", "video", "problem", "codec"],
+                 [(v.system, str(v.path), kind, getattr(v, "codec", "")) for videos, kind in kinds for v in videos])
     if not (black or others or silent):
         return
     if not apply_changes:
+        from collections import Counter
+
+        from ._findings import per_system
         _print_dry_run(False, "Nothing was changed.")
+        where = {"page": "Diagnostics", "button": "Fix videos"}
+        _print_attention(
+            per_system(Counter(v.system for v in scan.black), "video is black in HyperSpin",
+                       "videos are black in HyperSpin", **where)
+            + per_system(Counter(v.system for v in scan.other), "video can't play in HyperSpin",
+                         "videos can't play in HyperSpin", **where)
+            + per_system(Counter(v.system for v in scan.silent), "video plays without sound",
+                         "videos play without sound", minor=True, **where))
         return
     ffmpeg, ffprobe = _find_ffmpeg(getattr(config, "ffmpeg_path", "") or "")
     if not (ffmpeg and ffprobe):
@@ -12919,8 +13036,12 @@ def rl_settings_cmd(restore, apply_changes):
 
 @cli.command("play-times")
 @click.option("--apply", "apply_changes", is_flag=True,
-              help="Write the fix. Without it, shows what would change.")
-def play_times_cmd(apply_changes):
+              help="Write the fix (or with --undo, undo). Without it, shows what would change.")
+@click.option("--undo", is_flag=True,
+              help="Put back the files the last fix changed. One that changed since, such as the "
+                   "statistics of a wheel you played, stays.")
+@click.option("--manifest", "manifest_name", default=None, metavar="FILE", help=_NAMED_RECORD_HELP)
+def play_times_cmd(apply_changes, undo, manifest_name):
     """Stop RocketLauncher losing play times, and repair the lost ones.
 
     \b
@@ -12934,14 +13055,17 @@ def play_times_cmd(apply_changes):
     Examples:
       spindoctor play-times
       spindoctor play-times --apply
+      spindoctor play-times --undo --apply
     """
     from . import play_time_fix as ptf
     from ._testrun import ActiveRunError, refuse_during_test_run
     from ._wheels import synthetic_names
     from .statsclear import rocketlauncher_running
 
+    if manifest_name and not undo:
+        raise click.UsageError("--manifest names the run to undo; use it with --undo.")
     config = _cfg()
-    if not config.rocketlauncher_dir:
+    if not config.rocketlauncher_dir and not undo:
         err_console.print("[red]rocketlauncher_dir is not set.[/red] Run: "
                           "spindoctor config set rocketlauncher_dir <path>")
         sys.exit(1)
@@ -12955,6 +13079,16 @@ def play_times_cmd(apply_changes):
         except ActiveRunError as exc:
             err_console.print(f"[red]Not changed:[/red] {escape(str(exc))}")
             sys.exit(1)
+    if undo:
+        record = _record_to_undo(manifest_name, ptf.BACKUPS_DIR) if manifest_name else ptf.latest_record()
+        if record is not None and record.is_dir():
+            record = record / ptf.RECORD
+        if record is None:
+            console.print("[yellow]No play time fix to undo.[/yellow]")
+            return
+        _check_undo_record(record, "files", "path", "backup")
+        _undo_play_times(record, apply_changes)
+        return
     plan = ptf.plan(config.rocketlauncher_dir, shortcut_wheels=synthetic_names(config))
     console.print(escape(str(ptf.script_path(config.rocketlauncher_dir))), highlight=False)
     console.print({
@@ -12992,6 +13126,142 @@ def play_times_cmd(apply_changes):
     console.print(f"[dim]The originals are in {escape(str(backup))}[/dim]", highlight=False)
 
 
+def _undo_play_times(record: Path, apply_changes: bool) -> None:
+    from . import play_time_fix as ptf
+    from ._undo import read_record
+
+    lines = ptf.undo_steps(read_record(record, "files"))
+    console.print(f"The play time fix of {escape(record.parent.name)}:", highlight=False)
+    for line in lines:
+        console.print(f"  {escape(line)}", highlight=False, soft_wrap=True)
+    if not lines:
+        console.print("Nothing to undo: every file is as it was before the fix.")
+        return
+    if not apply_changes:
+        _print_dry_run(False, "Nothing was changed.")
+        return
+    summary = ptf.undo(record)
+    console.print(f"[green]✓[/green] Put back {summary['restored']} file{'' if summary['restored'] == 1 else 's'}.")
+    for error in summary["errors"]:
+        err_console.print(f"  [red]✗[/red] {escape(error)}", highlight=False)
+    if summary["errors"]:
+        sys.exit(1)
+
+
+# ─── undo ─────────────────────────────────────────────────────────────────────
+
+@cli.command("undo")
+@click.argument("record_name", metavar="[RECORD]", required=False)
+@click.option("--list", "list_only", is_flag=True, help="List every change that can be undone, newest first.")
+@click.option("--json", "as_json", is_flag=True, help="With --list, print the list as JSON.")
+@_single_system_option("--system", "-s", default=None,
+                       help="Undo only this system's part of a theme pack or of archived extra copies.")
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="Undo it. Without this flag, only show what would come back.")
+@click.pass_context
+def undo_cmd(ctx, record_name, list_only, as_json, system, apply_changes):
+    """Undo one change, whichever command made it.
+
+    \b
+    Lists the changes that left an undo record: moves to a new drive, fixed
+    paths, archived extra copies, info edits, renames and clones, added media,
+    generated media, fixed videos, theme packs, play time fixes, misplaced
+    games, and folder layouts. RECORD is a name from that list, or a record's
+    path. Each is undone by the command that made it, with the same rules about
+    files that were changed since.
+
+    \b
+    Examples:
+      spindoctor undo --list
+      spindoctor undo renames/rename-20260428_120000.json
+      spindoctor undo renames/rename-20260428_120000.json --apply
+    """
+    from . import undo_records
+
+    config = _cfg()
+    if list_only or not record_name:
+        if record_name or system or apply_changes:
+            raise click.UsageError("--list shows the records. Name one to undo it.")
+        records = [r for r in undo_records.list_records(config.roms_dir) if not r.undone]
+        if as_json:
+            click.echo(json.dumps([{"name": r.name, "when": r.when, "what": r.what, "files": r.count,
+                                    "systems": r.systems, "damaged": r.damaged} for r in records]))
+            return
+        if not records:
+            console.print("[yellow]Nothing to undo.[/yellow]")
+            return
+        for record in records:
+            console.print(f"[dim]{record.when}[/dim]  {escape(record.what)}\n  [cyan]{escape(record.name)}[/cyan]",
+                          highlight=False, soft_wrap=True)
+        return
+    if as_json:
+        raise click.UsageError("--json goes with --list.")
+    record = undo_records.find_record(record_name, config.roms_dir)
+    if record is None:
+        err_console.print(f"[red]No such undo record:[/red] {escape(record_name)}\n"
+                          "Once a run is undone, its record is deleted. spindoctor undo --list shows the ones left.")
+        sys.exit(1)
+    if record.damaged:
+        err_console.print(f"[red]{escape(record.damaged)}[/red]")
+        sys.exit(1)
+    if record.undone:
+        console.print(f"[yellow]This run was already undone:[/yellow] {escape(record.what)}\nNothing was changed.")
+        return
+    if system:
+        part = next((s for s in record.systems if s.casefold() == system.casefold()), None)
+        if part is None:
+            err_console.print(f"[red]This run has no part for {escape(system)}.[/red]"
+                              + (f" It has: {escape(', '.join(record.systems))}" if record.systems else ""))
+            sys.exit(1)
+        system = part
+    console.print(f"[bold]Undo:[/bold] {escape(record.what)} [dim]({record.when})[/dim]", highlight=False)
+    if not apply_changes:
+        for line in undo_records.steps(record, system or ""):
+            console.print(f"  {escape(line)}", highlight=False, soft_wrap=True)
+        _print_dry_run(False, "Nothing was undone.")
+        return
+    failed = False
+    for command, options in _undo_calls(record, system):
+        try:
+            ctx.invoke(command, **options)
+        except SystemExit as exc:       # the other systems' parts still come back
+            failed = failed or bool(exc.code)
+        except click.ClickException as exc:
+            failed = True
+            err_console.print(f"[red]{escape(exc.format_message())}[/red]")
+    if failed:
+        sys.exit(1)
+
+
+def _undo_calls(record, system: Optional[str]):
+    """The commands that undo *record*, and the options that name it."""
+    from . import undo_records as kinds
+
+    for path in record.paths:
+        if record.kind == kinds.CURATION:
+            if system and json.loads(path.read_text(encoding="utf-8")).get("system") != system:
+                continue
+            yield curate, {"undo": True, "manifest_file": str(path)}
+        elif record.kind == kinds.MIGRATION:
+            yield migrate, {"undo_path": str(path)}
+        elif record.kind == kinds.PATHS:
+            yield fix_paths_cmd, {"undo_path": str(path)}
+        elif record.kind == kinds.EDIT:
+            yield batch_edit, {"undo_manifest": str(path)}
+        elif record.kind == kinds.RENAME:
+            yield rename_cmd, {"undo_manifest": str(path)}
+        elif record.kind == kinds.IMPORT:
+            yield media_scan_cmd, {"undo": True, "manifest_name": str(path)}
+        elif record.kind == kinds.THEMES:
+            yield theme_apply, {"undo_path": str(path), "revert_system": system}
+        elif record.kind == kinds.PLAY_TIMES:
+            yield play_times_cmd, {"undo": True, "manifest_name": str(path), "apply_changes": True}
+        elif record.kind == kinds.MISPLACED:
+            yield find_misplaced, {"undo": True, "manifest_name": str(path)}
+        else:
+            yield organize, {"system_name": path.parent.name, "undo": True, "manifest_name": str(path)}
+
+
 # ─── doctor ───────────────────────────────────────────────────────────────────
 
 @cli.command("doctor")
@@ -13001,17 +13271,23 @@ def play_times_cmd(apply_changes):
                    "media folders, regenerating Global Emulators.ini if missing, "
                    "and writing missing per-wheel HyperSpin Settings INIs and "
                    "default console themes. Never deletes ROMs/DBs/media.")
-def doctor(apply_changes):
+@click.option("--repairs", "repairs_only", is_flag=True,
+              help="Only the checks with a safe repair, and only what it would repair (with --apply: "
+                   "repaired). Much faster than the whole check.")
+def doctor(apply_changes, repairs_only):
     """Self-diagnose: paths, binaries, DB integrity, cache hygiene, integrations.
 
     Pass --apply to perform safe, idempotent repairs.
     """
     from rich.segment import Segments
     from rich.tree import Tree
-    from ._findings import count
+    from ._findings import count, health_attention
     from .health import Status, run_health_checks
 
     config = _cfg()
+    if repairs_only:
+        _doctor_repairs(config, apply_changes)
+        return
     console.print("[dim]Checking. A large library can take several minutes.[/dim]")
     report = run_health_checks(
         config, fix=apply_changes,
@@ -13055,12 +13331,35 @@ def doctor(apply_changes):
         f"\nOverall: {icon_for[overall]} "
         f"[bold]{overall.value.upper()}[/bold]"
     )
+    _print_attention(health_attention(report.checks))
     _print_closing_lines(
         [count(report.count(Status.FAIL), "check failed", "checks failed")],
         [count(report.count(Status.WARN), "warning", "warnings")],
     )
     if overall == Status.FAIL:
         sys.exit(2)
+
+
+def _doctor_repairs(config: Config, apply_changes: bool) -> None:
+    """``doctor --repairs``: the safe repairs without the rest of the check."""
+    from .health import Status, planned_repairs, run_health_checks
+
+    console.print("[dim]Looking for what can be repaired safely.[/dim]")
+    report = run_health_checks(config, fix=apply_changes, repairs_only=True)
+    lines = report.fixes_applied if apply_changes else planned_repairs(report)
+    if lines:
+        console.print("[green bold]Repaired:[/green bold]" if apply_changes else "[bold]Would repair:[/bold]")
+        for line in lines:
+            console.print(f"  [green]+[/green] {escape(line)}", highlight=False, soft_wrap=True)
+    else:
+        console.print("[green]Nothing to repair.[/green]")
+    crashed = [c for c in report.checks if c.status == Status.FAIL and c.detail.startswith("check crashed")]
+    for check in crashed:
+        err_console.print(f"[red]{escape(check.name)}: {escape(check.detail)}[/red]")
+    if lines and not apply_changes:
+        _print_dry_run(False, "Nothing was changed.")
+    if crashed:
+        sys.exit(1)
 
 
 @cli.command("self-doctor")
@@ -18758,8 +19057,9 @@ def repath_system(system_name, new_rom_path, apply_changes):
 @click.option("--undo", is_flag=True,
               help="Reverse the latest restructure manifest for this system. "
                    "Leaves the sort wheels alone.")
+@click.option("--manifest", "manifest_name", default=None, metavar="FILE", help=_NAMED_RECORD_HELP)
 def organize(system_name, no_sort, axes, overwrite_sort, restructure,
-             apply_changes, undo):
+             apply_changes, undo, manifest_name):
     """Populate sort wheels and (optionally) restructure ROMs into folders.
 
     \b
@@ -18786,6 +19086,8 @@ def organize(system_name, no_sort, axes, overwrite_sort, restructure,
         apply_restructure, find_latest_manifest, plan_restructure, undo_restructure,
     )
 
+    if manifest_name and not undo:
+        raise click.UsageError("--manifest names the run to undo; use it with --undo.")
     config = _checked_cfg()
 
     console.print(Panel(f" organize: {system_name} ", style="bold blue"))
@@ -18793,10 +19095,13 @@ def organize(system_name, no_sort, axes, overwrite_sort, restructure,
     # 1. Undo restructure ──────────────────────────────────────────────────────
     if undo:
         console.print("[blue bold]Undo restructure[/blue bold]")
-        manifest = find_latest_manifest(system_name, Path(config.roms_dir))
+        roms_dir = Path(config.roms_dir)
+        manifest = (_record_to_undo(manifest_name, roms_dir / system_name) if manifest_name
+                    else find_latest_manifest(system_name, roms_dir))
         if not manifest:
             console.print(f"  [yellow]No restructure manifest found for {system_name}.[/yellow]")
             return
+        _check_undo_record(manifest, "moves", "src", "dest")
         console.print(f"  Reverting from {manifest.name}")
         summary = undo_restructure(manifest)
         console.print(

@@ -108,21 +108,21 @@ Options: `--help`.
 
 Find ROM archives that RocketLauncher unpacks but can't find a game in.
 
-Options: `--system/-s`, `--all`, `--help`.
+Options: `--system/-s`, `--all`, `--report/-r`, `--help`.
 
 
 ## `check-discs`
 
 Check multi-disc games, .m3u playlists and .cue/.gdi disc sheets.
 
-Options: `--system/-s`, `--all`, `--help`.
+Options: `--system/-s`, `--all`, `--report/-r`, `--help`.
 
 
 ## `check-videos`
 
 Find videos HyperSpin shows black, can't play or plays silent, and fix them.
 
-Options: `--system/-s`, `--all`, `--apply`, `--undo`, `--help`.
+Options: `--system/-s`, `--all`, `--apply`, `--undo`, `--report/-r`, `--help`.
 
 
 ## `cleanup`
@@ -188,7 +188,7 @@ Options: `--component`, `--help`.
 
 Self-diagnose: paths, binaries, DB integrity, cache hygiene, integrations.
 
-Options: `--apply`, `--help`.
+Options: `--apply`, `--repairs`, `--help`.
 
 
 ## `emulator-title`
@@ -239,7 +239,7 @@ Options: `--system/-s`, `--game/-g`, `--steam-id`, `--types`, `--video-index`, `
 
 Scan for duplicated games within a system (and optionally across systems).
 
-Options: `--system/-s`, `--all`, `--cross-systems`, `--by-content`, `--help`.
+Options: `--system/-s`, `--all`, `--cross-systems`, `--by-content`, `--report/-r`, `--help`.
 
 
 ## `find-global`
@@ -255,14 +255,14 @@ Options: `--limit`, `--exact`, `--help`.
 
 Scan for ROMs whose extension doesn't match the folder's system.
 
-Options: `--system/-s`, `--all`, `--apply`, `--undo`, `--manifest`, `--verbose`, `--help`.
+Options: `--system/-s`, `--all`, `--apply`, `--undo`, `--manifest`, `--verbose`, `--report/-r`, `--help`.
 
 
 ## `find-orphan-media`
 
 Find media files whose game no longer exists in DB or ROMs.
 
-Options: `--system/-s`, `--all`, `--apply`, `--files-from`, `--yes`, `--json`, `--verbose`, `--help`.
+Options: `--system/-s`, `--all`, `--apply`, `--files-from`, `--yes`, `--json`, `--verbose`, `--report/-r`, `--help`.
 
 
 ## `fix-paths`
@@ -479,7 +479,7 @@ Populate sort wheels and (optionally) restructure ROMs into folders.
 
 Arguments: `SYSTEM_NAME`.
 
-Options: `--no-sort`, `--axes`, `--overwrite-sort`, `--restructure`, `--apply`, `--undo`, `--help`.
+Options: `--no-sort`, `--axes`, `--overwrite-sort`, `--restructure`, `--apply`, `--undo`, `--manifest`, `--help`.
 
 
 ## `pc-fix-exe`
@@ -513,7 +513,7 @@ Options: `--set`, `--from-csv`, `--apply`, `--output-dir`, `--help`.
 
 Stop RocketLauncher losing play times, and repair the lost ones.
 
-Options: `--apply`, `--help`.
+Options: `--apply`, `--undo`, `--manifest`, `--help`.
 
 
 ## `preview`
@@ -670,6 +670,15 @@ Options: `--help`.
 Audit third-party arcade tools installed on this PC.
 
 Options: `--extra-path`, `--max-depth`, `--show-unknown`, `--report`, `--help`.
+
+
+## `undo`
+
+Undo one change, whichever command made it.
+
+Arguments: `[RECORD]`.
+
+Options: `--list`, `--json`, `--system/-s`, `--apply`, `--help`.
 
 
 ## `uninstall-tools`

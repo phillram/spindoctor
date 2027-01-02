@@ -25,11 +25,20 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from spindoctor._findings import read_back
+from spindoctor._findings import CLEAN, MINOR, PROBLEMS
 from spindoctor.cli import cli
 from spindoctor.config import Config, save_config
 from spindoctor.database import GameEntry, HyperspinDatabase, load_database
 from tests.helpers import build_nes_library as _build_nes_library
+
+
+def _closing(output):
+    """The problems and the minor findings a check's *output* ends with, each "" for none."""
+    lines = output.splitlines()
+    found = tuple(next((line[len(start):].rstrip(" .") for line in reversed(lines) if line.startswith(start)), "")
+                  for start in (PROBLEMS, MINOR))
+    assert any(found) or CLEAN in lines, output
+    return found
 
 
 # ─── audit ───────────────────────────────────────────────────────────────────
@@ -78,13 +87,12 @@ def test_audit_all_systems_exits_clean(tmp_path, config_home):
 
 
 def test_audit_ends_with_what_it_found(tmp_path, config_home):
-    """The Preflight check called a cabinet without games or ROMs ready: an
+    """A cabinet without games or ROMs was once called ready: an
     audit exits with 0 whatever it finds, and nothing else gave the total."""
     def last_lines():
         result = CliRunner().invoke(cli, ["audit", "--all"])
         assert result.exit_code == 0, result.output
-        assert read_back(result.output) is not None
-        return read_back(result.output)
+        return _closing(result.output)
 
     cfg = _build_nes_library(tmp_path)
     problems, minor = last_lines()
@@ -211,7 +219,7 @@ def test_doctor_runs_against_clean_install(tmp_path, config_home):
     result = runner.invoke(cli, ["doctor"])
     assert result.exit_code in (0, 2), result.output
     assert "SpinDoctor health" in result.output or "health" in result.output.lower()
-    problems, minor = read_back(result.output)
+    problems, minor = _closing(result.output)
     assert ("check" in problems) is (result.exit_code == 2) and "warning" in minor
 
 

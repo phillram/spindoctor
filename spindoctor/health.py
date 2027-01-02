@@ -3350,7 +3350,10 @@ def _known_types(system: str) -> set[str]:
     return {e.lstrip(".").lower() for e in get_rom_extensions(system)}
 
 
-def _rom_extension_fixer(config: Config, look: _RomLookup, fixes_applied: list[str]):
+_REPAIR_DOES_IT = " (doctor --apply does it)"
+
+
+def _rom_extension_fixer(config: Config, look: _RomLookup, fixes_applied: list[str], write: bool = True):
     """For ``doctor --apply``: a function that appends file types to the
     ``Rom_Extension`` RocketLauncher reads for a group of games, and returns
     what it did ("" when it did nothing).
@@ -3362,6 +3365,9 @@ def _rom_extension_fixer(config: Config, look: _RomLookup, fixes_applied: list[s
     system reading that section; otherwise it is left for the user. The file
     is backed up first (``backup_before_modify``) and keeps its encoding, BOM
     and line endings.
+
+    Without *write* it changes nothing, and returns :data:`_REPAIR_DOES_IT`
+    when it would.
     """
     def readers(where: str) -> list[str]:
         out = []
@@ -3383,9 +3389,11 @@ def _rom_extension_fixer(config: Config, look: _RomLookup, fixes_applied: list[s
         if not addable:
             return ""
         try:
-            backup = _append_rom_extensions(ini, section, addable, config)
+            backup = _append_rom_extensions(ini, section, addable, config, write)
         except (OSError, ValueError):
             return ""
+        if not write:
+            return _REPAIR_DOES_IT
         what = f"added {'|'.join(addable)} to Rom_Extension in {src.ext_where}"
         fixes_applied.append(what + (f" (backup: {backup})" if backup else ""))
         left = [t for t in types if t not in addable]
@@ -3395,7 +3403,8 @@ def _rom_extension_fixer(config: Config, look: _RomLookup, fixes_applied: list[s
     return fix
 
 
-def _append_rom_extensions(ini: Path, section: str, types: list[str], config: Config) -> Optional[Path]:
+def _append_rom_extensions(ini: Path, section: str, types: list[str], config: Config,
+                           write: bool = True) -> Optional[Path]:
     """Append *types* to ``Rom_Extension`` in ``[section]`` of *ini*, changing
     nothing else. Raises ValueError when that key isn't there (RL wouldn't be
     reading it from here). Returns the backup, if one was made."""
@@ -3416,7 +3425,7 @@ def _append_rom_extensions(ini: Path, section: str, types: list[str], config: Co
         raise ValueError(f"no Rom_Extension in [{section}] of {ini}")
     have = [t.strip() for t in key.group(2).split("|") if t.strip()]
     new = [t for t in types if t.lower() not in {h.lower() for h in have}]
-    if not new:
+    if not new or not write:
         return None
     value = "|".join(have + new)
     backup = None
@@ -3497,10 +3506,10 @@ def _missing_games_check(
         many = len(found) != 1
         types = [e for e, _f in counted]
         done = fix_types(ext_src, types) if fix_types is not None else ""
-        hints.append(done or (
+        hints.append(done if done and done != _REPAIR_DOES_IT else (
             f"{len(found)} of the games {'are' if many else 'is'} there as .{ext} "
             f"(e.g. {found[0]}.{ext}), which Rom_Extension doesn't list: add "
-            f"{'|'.join(types)} to Rom_Extension in {ext_src.ext_where or own.ini}"
+            f"{'|'.join(types)} to Rom_Extension in {ext_src.ext_where or own.ini}{done}"
         ))
 
     # Placeholder hint: MAME alternate names (MameRomName in the MAME module
@@ -3591,8 +3600,7 @@ def check_rom_paths(
         return Check(name="ROM paths", status=Status.INFO, detail="no wheels on the Main Menu")
 
     look = _RomLookup(Path(config.rocketlauncher_dir))
-    fix_types = (_rom_extension_fixer(config, look, fixes_applied if fixes_applied is not None else [])
-                 if fix else None)
+    fix_types = _rom_extension_fixer(config, look, fixes_applied if fixes_applied is not None else [], write=fix)
     hidden = _hidden_main_menu_wheels(mm_path)
     parent = Check(name="ROM paths", status=Status.OK)
     for system in wheels:
@@ -9931,13 +9939,32 @@ def check_orphan_media(config: Config) -> Check:
 
 
 SLOW_CHECK_SECONDS = 5.0
+# The checks that can repair what they find.
+REPAIRS = ("Wheel wiring", "ROM paths", "Match cache", "Global Emulators.ini", "Media folders")
+
+
+def planned_repairs(report: HealthReport) -> list[str]:
+    """What ``doctor --apply`` would repair, from a *report* made without it."""
+    planned: list[str] = []
+
+    def visit(check: Check, path: list[str]) -> None:
+        path = path + [check.name]
+        if "doctor --apply" in (check.fix or ""):
+            planned.append(f"{', '.join(path)}: {check.detail}")
+        for child in check.children:
+            visit(child, path)
+
+    for check in report.checks:
+        visit(check, [])
+    return planned
 
 
 def run_health_checks(config: Config, fix: bool = False,
-                      on_slow: Optional[Callable[[str], None]] = None) -> HealthReport:
-    """Run every check. *on_slow* gets the name of each check that is still
-    running after :data:`SLOW_CHECK_SECONDS`, from another thread: the ones that
-    open every video take minutes on a full cabinet."""
+                      on_slow: Optional[Callable[[str], None]] = None, repairs_only: bool = False) -> HealthReport:
+    """Run every check, or with *repairs_only* the ones in :data:`REPAIRS`.
+    *on_slow* gets the name of each check that is still running after
+    :data:`SLOW_CHECK_SECONDS`, from another thread: the ones that open every
+    video take minutes on a full cabinet."""
     report = HealthReport()
 
     def _safe(name: str, fn) -> None:
@@ -9948,6 +9975,8 @@ def run_health_checks(config: Config, fix: bool = False,
         permission error, a malformed INI it didn't anticipate) must not take
         down the whole report.
         """
+        if repairs_only and name not in REPAIRS:
+            return
         timer = None
         if on_slow is not None:
             timer = threading.Timer(SLOW_CHECK_SECONDS, on_slow, args=(name,))

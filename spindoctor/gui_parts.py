@@ -15,12 +15,12 @@ ROW_COLORS = {"ok": "#8fd18f", "bad": "#ff8f8f", "warn": "#ffb070", "dim": "#aaa
 
 
 def day_and_time(when: datetime, today: Optional[date] = None) -> str:
-    """*when* the way a list says it: "Today 14:40", "Yesterday 09:05", "3 June 14:40", "3 June 2024"."""
+    """*when* the way a list says it: "Today 14:40", "Yesterday 09:05", "3 Jun 14:40", "3 Jun 2024 14:40"."""
     today = today or date.today()
     days = (today - when.date()).days
+    day = ("Today", "Yesterday")[days] if days in (0, 1) else f"{when.day} {when:%b}"
     if days not in (0, 1) and when.year != today.year:
-        return f"{when.day} {when:%B} {when.year}"
-    day = ("Today", "Yesterday")[days] if days in (0, 1) else f"{when.day} {when:%B}"
+        day += f" {when.year}"
     return f"{day} {when:%H:%M}"
 
 

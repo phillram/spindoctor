@@ -619,17 +619,24 @@ command-specific, not universal guarantees.
 | Media import | `media-scan --undo` (the last import), or `media-scan --undo --manifest <manifest>` |
 | Generated media | `generate-media undo --apply` (the last batch put in); `undo --system WHEEL --game GAME --apply` (only those games' files, from any put-in) |
 | Batch edit / rename / clone | Owning command's `--undo <manifest>`. What you changed since stays and is listed: a field, a clone's media, or the whole clone when its ROM, disc sheet, or launcher file changed |
-| Misplaced / restructure | Owning command's undo; manifests live in the ROM tree. `find-misplaced --undo --manifest <manifest>` takes an older one |
+| Misplaced / restructure | Owning command's undo; manifests live in the ROM tree. `find-misplaced --undo --manifest <manifest>` and `organize SYSTEM --undo --manifest <manifest>` take an older one |
 | Theme swap | `theme-apply --undo latest` (the newest run with something to undo) or a manifest path |
+| Play-time repair | `play-times --undo --apply` (the last repair), or `play-times --undo --manifest <record> --apply`. A file changed since stays as it is and is listed |
 | Scrub | `scrub-restore` using its backup, made by `--backup-dir` (a preview makes none) |
 | `fav clear`, `recent clear`, `stats-report clear-wheel` | `scrub-restore` with the folder they name: a `scrub-<timestamp>` one in `backup_dir`, or in `~/.spindoctor/backups` when that isn't set. None is made with `backup_before_modify` off |
 | Backup snapshot | `backup restore`, inspect first |
 | Permanent delete / discarded recovery data | Independent backup only |
 
 Use `--help` before undo: argument forms and gates differ. Undo restores
-files right away, without `--apply`; only `check-videos` and
-`generate-media undo` show a preview first. The GUI's
-**File → View logs & manifests → Undo this run** undoes the run you picked.
+files right away, without `--apply`; only `check-videos`, `generate-media undo`,
+`play-times`, and `undo` show a preview first.
+
+`spindoctor undo` lists every change with a record, newest first, and undoes any of them by
+its name: `spindoctor undo <record>` shows what comes back, and `--apply` does it. With
+`--system` only that system's part of a theme swap or a curation is undone. In the GUI, open
+**History**, choose **Can be undone**, pick the change, and press **Undo…**. With
+**Apply changes** off that is a preview too.
+
 Undoing a media import or a theme swap leaves files you changed or replaced since
 alone, says so, and puts copies of their originals in a `.kept` folder next to the
 manifest. Those files, and what stays of a clone, remain in the record, so the same
