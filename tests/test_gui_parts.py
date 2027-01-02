@@ -82,6 +82,15 @@ def test_the_space_bar_checks_every_picked_row(app):
     table._space(None)
     assert table.checked() == [] and seen.call_count == 2
 
+    table.fill([("title", ["Folders"]), ("a", ["Games"])], plain=["title"])
+    table.tree.selection_set("title", "a")
+    table._space(None)
+    table._space(None)
+    assert table.checked() == [] and table.tree.set("title", "_check") == ""     # a heading has no box
+    table.tree.selection_set("title")
+    table._space(None)
+    assert seen.call_count == 4
+
 
 @pytest.mark.parametrize("row, region, state, picked", [
     ("a", "cell", 0, ()),               # a second click on the picked row

@@ -8,6 +8,7 @@ import re
 import shutil
 import sys
 import uuid
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime
 from itertools import chain
@@ -176,6 +177,12 @@ def _resolve_systems(config: Config, system: Optional[str], all_systems: bool,
         return [system]
     err_console.print("[red]Specify --system NAME or --all.[/red]")
     sys.exit(1)
+
+
+def _systems_for_json(*args, **kwargs) -> list[str]:
+    """:func:`_resolve_systems` without its notes: only the JSON goes to standard output."""
+    with console.capture():
+        return _resolve_systems(*args, **kwargs)
 
 
 def _check_config(config: Config) -> None:
@@ -972,6 +979,19 @@ def config_game_override_group():
     """
 
 
+def _save_game_ids(config: Config, system_name: str, game_name: str, ids: dict) -> None:
+    """Save the IDs of one game, or with none left take it off the list."""
+    overrides = dict(config.game_overrides)
+    games = {name: saved for name, saved in overrides.get(system_name, {}).items() if name != game_name}
+    if ids:
+        games[game_name] = ids
+    overrides[system_name] = games
+    if not games:
+        del overrides[system_name]
+    config.game_overrides = overrides
+    save_config(config)
+
+
 @config_game_override_group.command("set")
 @click.argument("system_name")
 @click.argument("game_name")
@@ -1039,9 +1059,7 @@ def config_game_override_set(system_name, game_name,
             sys.exit(1)
 
     config = _cfg()
-    overrides = dict(config.game_overrides)
-    system_map = dict(overrides.get(system_name, {}))
-    entry = dict(system_map.get(game_name, {}))
+    entry = dict(config.game_overrides.get(system_name, {}).get(game_name, {}))
     if screenscraper_id is not None:
         entry["screenscraper_id"] = screenscraper_id
     if thegamesdb_id is not None:
@@ -1052,14 +1070,7 @@ def config_game_override_set(system_name, game_name,
                      ("steam_app_id", steam_app_id_raw)):
         if raw == "":
             entry.pop(key, None)
-    system_map[game_name] = entry
-    if not entry:
-        del system_map[game_name]
-    overrides[system_name] = system_map
-    if not system_map:
-        del overrides[system_name]
-    config.game_overrides = overrides
-    save_config(config)
+    _save_game_ids(config, system_name, game_name, entry)
     if not entry:
         console.print(f"[green]✓[/green] {escape(game_name)} on {escape(system_name)} has no saved ID any more.")
         return
@@ -1082,15 +1093,7 @@ def config_game_override_clear(system_name, game_name):
             f"[yellow]No override set for '{game_name}' on {system_name}.[/yellow]"
         )
         return
-    overrides = dict(config.game_overrides)
-    system_map = dict(overrides[system_name])
-    del system_map[game_name]
-    if system_map:
-        overrides[system_name] = system_map
-    else:
-        del overrides[system_name]
-    config.game_overrides = overrides
-    save_config(config)
+    _save_game_ids(config, system_name, game_name, {})
     console.print(
         f"[green]✓[/green] Cleared override for [cyan]{system_name}[/cyan] / "
         f"[cyan]{game_name}[/cyan]."
@@ -1099,12 +1102,16 @@ def config_game_override_clear(system_name, game_name):
 
 @config_game_override_group.command("list")
 @_single_system_option("--system", default=None, help="Limit to one system.")
-def config_game_override_list(system):
+@click.option("--json", "as_json", is_flag=True, help="Print them as JSON: system, then game, then its IDs.")
+def config_game_override_list(system, as_json):
     """Show all per-game scraper-ID overrides."""
     config = _cfg()
     overrides = config.game_overrides
     if system:
         overrides = {system: overrides[system]} if system in overrides else {}
+    if as_json:
+        click.echo(json.dumps(overrides))
+        return
     if not overrides:
         console.print("[dim]No game overrides configured.[/dim]")
         return
@@ -1286,7 +1293,10 @@ def list_systems(pc_only, as_json):
 @click.option("--show-matched", is_flag=True,
               help="Also print the count of fully-matched games "
                    "(default: only problems are shown).")
-def audit(system, all_systems, no_media, no_fuzzy, detailed, report, show_matched):
+@click.option("--json", "as_json", is_flag=True,
+              help="Print per system, as JSON: the number of games, the ROMs that aren't in the database, "
+                   "the games without a ROM, and the ones that lack info or media.")
+def audit(system, all_systems, no_media, no_fuzzy, detailed, report, show_matched, as_json):
     """Audit ROM files against the Hyperspin database and media assets.
 
     Reports ROMs missing from the database, orphan DB entries, incomplete
@@ -1298,6 +1308,9 @@ def audit(system, all_systems, no_media, no_fuzzy, detailed, report, show_matche
     from ._findings import audit_findings
 
     config = _checked_cfg()
+    if as_json:
+        _print_missing_json(config, system, all_systems, no_media)
+        return
     systems = _resolve_systems(config, system, all_systems)
 
     from .audit import RomPathIndex, audit_system
@@ -1328,6 +1341,26 @@ def audit(system, all_systems, no_media, no_fuzzy, detailed, report, show_matche
     else:
         _auto_export_audit(config, systems, results=all_results)
     _print_closing_lines(*audit_findings(all_results, _wheels_skipped()))
+
+
+def _print_missing_json(config: Config, system, all_systems: bool, no_media: bool) -> None:
+    from .audit import RomPathIndex, audit_system, missing_rom_folders
+
+    systems = _systems_for_json(config, system, all_systems, own_games=True)
+    rom_index, out = RomPathIndex(config), []
+    for name in systems:
+        result = audit_system(name, config, check_media_flag=not no_media, fuzzy=False, rom_index=rom_index)
+        listed = [e for e in result.entries if e.in_database and not e.ignored]
+        no_rom = [e.rom_name for e in result.db_only]
+        if no_rom and missing_rom_folders(name, config, no_rom, rom_index):
+            no_rom = []         # the drive is away: nothing is known to be gone
+        lacking = [{"game": e.rom_name, "info": e.missing_metadata,
+                    "media": [] if no_media else e.media.missing()} for e in listed]
+        out.append({
+            "system": name, "games": len(listed), "new_roms": [e.rom_name for e in result.roms_only],
+            "without_rom": no_rom, "missing": [game for game in lacking if game["info"] or game["media"]],
+        })
+    click.echo(json.dumps(out))
 
 
 def _print_audit_result(result: SystemAuditResult, show_matched: bool,
@@ -2404,9 +2437,15 @@ def curate(system, all_systems, regions, include_proto, prefer_revision,
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Delete the reported orphans (irreversible, no undo). "
                    "Default: dry-run preview.")
+@click.option("--files-from", "files_from", default=None, metavar="FILE",
+              type=click.Path(exists=True, dir_okay=False),
+              help="Only the files listed in FILE, one full path per line. "
+                   "One that is no longer an orphan stays.")
+@click.option("--yes", is_flag=True, help="With --apply: delete without asking.")
+@click.option("--json", "as_json", is_flag=True, help="Print the orphans as JSON. Deletes nothing.")
 @click.option("--verbose", is_flag=True,
               help="Print the full path of each file as it is deleted.")
-def find_orphan_media(system, all_systems, apply_changes, verbose):
+def find_orphan_media(system, all_systems, apply_changes, files_from, yes, as_json, verbose):
     """Find media files whose game no longer exists in DB or ROMs.
 
     \b
@@ -2419,7 +2458,23 @@ def find_orphan_media(system, all_systems, apply_changes, verbose):
     """
     from .orphan_media import MediaUse, delete_orphans, find_orphan_media as _find
 
+    if as_json and apply_changes:
+        raise click.UsageError("--json only lists; use it without --apply.")
     config = _checked_cfg()
+    if as_json:
+        use = MediaUse(config)
+        reports = [_find(name, config, use)
+                   for name in _systems_for_json(config, system, all_systems, with_main_menu=True)]
+        click.echo(json.dumps([{
+            "system": r.system, "skipped": r.skipped, "videos_skipped": r.videos_skipped,
+            "files": [{"type": o.media_type, "path": str(o.path)} for o in r.orphans],
+        } for r in reports]))
+        return
+    only = None
+    if files_from:
+        from ._text import read_windows_text
+
+        only = {line.strip() for line in read_windows_text(Path(files_from)).splitlines() if line.strip()}
     systems = _resolve_systems(config, system, all_systems, with_main_menu=True)
 
     grand_total = 0
@@ -2437,6 +2492,10 @@ def find_orphan_media(system, all_systems, apply_changes, verbose):
             skipped += 1
             err_console.print(f"[yellow]Skipping {escape(sys_name)}'s videos: "
                               f"{escape(report.videos_skipped)}.[/yellow]")
+        if only is not None:
+            report.orphans = [o for o in report.orphans if str(o.path) in only]
+            only -= {str(o.path) for o in report.orphans}
+            report.by_type = Counter(o.media_type for o in report.orphans)
         if not report.orphans:
             console.print(f"[green]✓[/green] {sys_name}: no orphan media")
             continue
@@ -2457,6 +2516,11 @@ def find_orphan_media(system, all_systems, apply_changes, verbose):
         grand_total += len(report.orphans)
         pending_delete.extend(report.orphans)
 
+    if only:
+        if apply_changes:
+            _mark_failed()
+        err_console.print(f"\n[yellow]{len(only)} file(s) on the list stay, because they are gone or belong to a "
+                          f"game now:[/yellow] {escape(', '.join(Path(p).name for p in sorted(only)))}")
     if grand_total == 0:
         console.print(f"\n[yellow]No orphan media found, but {skipped} wheel(s) weren't fully checked.[/yellow]"
                       if skipped else "\n[green]Clean — no orphan media.[/green]")
@@ -2475,8 +2539,8 @@ def find_orphan_media(system, all_systems, apply_changes, verbose):
         )
         return
 
-    if not click.confirm(f"Permanently delete {grand_total} file(s)/folder(s)?",
-                         default=False):
+    if not yes and not click.confirm(f"Permanently delete {grand_total} file(s)/folder(s)?",
+                                     default=False):
         console.print("[yellow]Canceled.[/yellow]")
         return
     if verbose:
@@ -7464,20 +7528,22 @@ def ignore_add(game_name: str, system: str):
 
 
 @ignore_group.command("remove")
-@click.argument("game_name")
-@_single_system_option("--system", "-s", default="_global")
-def ignore_remove(game_name: str, system: str):
-    """Remove a game from the ignore list.
+@click.argument("game_names", nargs=-1, required=True, metavar="GAME_NAME...")
+@_single_system_option("--system", "-s", default="_global",
+              help="The list they are on: a system name, or _global (default) for the one of all systems.")
+def ignore_remove(game_names: tuple[str, ...], system: str):
+    """Remove games from the ignore list.
 
     GAME_NAME is the name in the wheel, or the ROM's file name.
     """
     config = _cfg()
-    game_name = _without_rom_extension(game_name)
-    if config.remove_ignore(game_name, system):
-        save_config(config)
-        console.print(f"[green]✓[/green] Removed [yellow]{game_name}[/yellow] from ignore list.")
-    else:
-        console.print(f"[yellow]{game_name}[/yellow] not found in ignore list for {system}.")
+    for game_name in game_names:
+        # An entry can end like a ROM file, so the name as it was given comes first.
+        if config.remove_ignore(game_name, system) or config.remove_ignore(_without_rom_extension(game_name), system):
+            save_config(config)
+            console.print(f"[green]✓[/green] Removed [yellow]{escape(game_name)}[/yellow] from ignore list.")
+        else:
+            console.print(f"[yellow]{escape(game_name)}[/yellow] not found in ignore list for {escape(system)}.")
 
 
 @ignore_group.command("list")
@@ -7635,7 +7701,13 @@ def cleanup_categories():
               help="Limit audit to one or more category keys (repeatable, comma-separated).")
 @click.option("--report", "report_csv", type=click.Path(dir_okay=False), default=None,
               help="Write a CSV summary to this path.")
-def cleanup_audit(detail: bool, categories: tuple[str, ...], report_csv: Optional[str]):
+@click.option("--older-than", type=int, default=None, metavar="DAYS",
+              help="Only count files older than DAYS, as `cleanup run --older-than` removes them.")
+@click.option("--keep-recent", type=int, default=None, metavar="N",
+              help="Leave out what `cleanup run --keep-recent N` would keep.")
+@click.option("--json", "as_json", is_flag=True, help="Print the categories as JSON, with sizes in bytes.")
+def cleanup_audit(detail: bool, categories: tuple[str, ...], report_csv: Optional[str],
+                  older_than: Optional[int], keep_recent: Optional[int], as_json: bool):
     """Show disk usage for each SpinDoctor cache and manifest category.
 
     \b
@@ -7643,9 +7715,10 @@ def cleanup_audit(detail: bool, categories: tuple[str, ...], report_csv: Optiona
       spindoctor cleanup audit
       spindoctor cleanup audit --detail
       spindoctor cleanup audit -c metadata-cache -c db-backups
+      spindoctor cleanup audit --older-than 30 --keep-recent 3
       spindoctor cleanup audit --report D:\\cleanup.csv
     """
-    from .cleanup import CATEGORY_KEYS, format_size, scan
+    from .cleanup import CATEGORY_KEYS, filter_files, format_size, scan
 
     keys: Optional[list[str]] = None
     if categories:
@@ -7662,6 +7735,17 @@ def cleanup_audit(detail: bool, categories: tuple[str, ...], report_csv: Optiona
 
     config = _cfg()
     reports = scan(config, keys=keys)
+    for r in reports.values():
+        r.files = filter_files(r.files, older_than_days=older_than, keep_recent=keep_recent)
+
+    if as_json:
+        if report_csv:
+            _write_cleanup_audit_csv(reports, Path(report_csv))
+        click.echo(json.dumps([{
+            "key": r.key, "label": r.label, "description": r.description, "note": r.note,
+            "location": r.location, "safe": r.safe, "files": r.count, "bytes": r.total_bytes,
+        } for r in reports.values()]))
+        return
 
     summary = Table(title="SpinDoctor cleanup audit", box=box.ROUNDED)
     summary.add_column("Category", style="cyan")
@@ -7897,45 +7981,6 @@ def cleanup_run(
         _mark_failed()
 
 
-# ─── match ────────────────────────────────────────────────────────────────────
-
-@cli.group("match")
-def match_group():
-    """Manage cached metadata match decisions."""
-
-
-@match_group.command("list")
-@_single_system_option("--system", "-s", default=None)
-def match_list(system: Optional[str]):
-    """Show cached match selections."""
-    from .matcher import list_cache, SKIP_SENTINEL
-    cached = list_cache(system)
-    if not cached:
-        console.print("[dim]No cached match decisions.[/dim]")
-        return
-    tbl = Table(title="Cached Match Decisions", box=box.ROUNDED)
-    tbl.add_column("System")
-    tbl.add_column("ROM name", style="yellow")
-    tbl.add_column("Chosen ID / Action", style="cyan")
-    for sys_name, entries in sorted(cached.items()):
-        for rom_name, chosen in sorted(entries.items()):
-            action = "[dim]skip[/dim]" if chosen == SKIP_SENTINEL else chosen
-            tbl.add_row(sys_name, rom_name, action)
-    console.print(tbl)
-
-
-@match_group.command("clear")
-@_single_system_option("--system", "-s", default=None, help="Clear only this system.")
-@click.confirmation_option(prompt="Clear cached match decisions?")
-def match_clear(system: Optional[str]):
-    """Delete cached match selections so games are re-evaluated."""
-    from .matcher import clear_cache
-    n = clear_cache(system)
-    console.print(f"[green]✓[/green] Cleared {n} cache file(s).")
-
-
-# ─── metadata sources ─────────────────────────────────────────────────────────
-
 class _SourceParam(click.ParamType):
     """``--source``: one source, or a comma list asked in that order."""
 
@@ -7964,6 +8009,167 @@ _SOURCE_HELP = ("Scraper to use, or a comma list asked in that order, each "
                 "filling what the ones before it lack (e.g. launchbox,thegamesdb). "
                 "Default: both when credentials exist, else whichever is configured.")
 
+
+# ─── match ────────────────────────────────────────────────────────────────────
+
+@cli.group("match")
+def match_group():
+    """Manage cached metadata match decisions."""
+
+
+@match_group.command("list")
+@_single_system_option("--system", "-s", default=None)
+@click.option("--json", "as_json", is_flag=True, help="Print them as JSON: system, then game, then the choice.")
+def match_list(system: Optional[str], as_json: bool):
+    """Show cached match selections."""
+    from .matcher import list_cache, SKIP_SENTINEL
+    cached = list_cache(system)
+    if as_json:
+        click.echo(json.dumps({name: {rom: "skip" if chosen == SKIP_SENTINEL else chosen
+                                      for rom, chosen in games.items()} for name, games in cached.items()}))
+        return
+    if not cached:
+        console.print("[dim]No cached match decisions.[/dim]")
+        return
+    tbl = Table(title="Cached Match Decisions", box=box.ROUNDED)
+    tbl.add_column("System")
+    tbl.add_column("ROM name", style="yellow")
+    tbl.add_column("Chosen ID / Action", style="cyan")
+    for sys_name, entries in sorted(cached.items()):
+        for rom_name, chosen in sorted(entries.items()):
+            action = "[dim]skip[/dim]" if chosen == SKIP_SENTINEL else chosen
+            tbl.add_row(sys_name, rom_name, action)
+    console.print(tbl)
+
+
+@match_group.command("candidates")
+@_single_system_option("--system", "-s", required=True)
+@click.option("--game", "-g", required=True, help="The game's name in the wheel.")
+@click.option("--source", default=None, type=_SourceParam(), help=_SOURCE_HELP)
+@click.option("--json", "as_json", is_flag=True, help="Print them as JSON.")
+def match_candidates(system: str, game: str, source: Optional[str], as_json: bool):
+    """List the online games that one of yours could be, the most alike first.
+
+    Changes nothing. Save the right one with `match set`.
+    """
+    from .scraper import MetadataError, build_client
+
+    config = _checked_cfg()
+    system = _resolve_systems(config, system, False)[0]
+    try:
+        client = build_client(config, source)
+        found = client.fetch_with_search(game, system, threshold=config.match_threshold)
+        errors = list(getattr(client, "source_errors", ()))
+        if found and found[0].match_score >= config.match_threshold:
+            # A sure match is the only one a run gets; here the others count too.
+            try:
+                found = found + client.search(game, system)
+            except MetadataError as e:
+                errors.append(str(e))
+    except MetadataError as e:
+        err_console.print(f"[red]{escape(str(e))}[/red]")
+        sys.exit(1)
+    games = {(c.source, c.source_id): c for c in reversed(found) if c.source_id}
+    ranked = sorted(reversed(list(games.values())), key=lambda c: c.match_score, reverse=True)
+    if as_json:
+        click.echo(json.dumps({"errors": errors, "games": [{
+            "choice": f"{c.source}:{c.source_id}", "name": c.name, "year": c.year, "maker": c.manufacturer,
+            "alike": round(c.match_score, 3), "source": _source_id_text(c), "link": c.source_url,
+        } for c in ranked]}))
+        return
+    for error in errors:
+        err_console.print(f"[yellow]{escape(error)}[/yellow]")
+    if not ranked:
+        console.print(f"[yellow]No online game looks like {escape(game)}.[/yellow]")
+        return
+    tbl = Table(title=f"What {escape(game)} could be", box=box.ROUNDED)
+    for heading in ("Choice", "Title", "Year", "Made by", "Alike"):
+        tbl.add_column(heading)
+    for c in ranked:
+        tbl.add_row(*map(escape, (f"{c.source}:{c.source_id}", c.name, c.year, c.manufacturer, f"{c.match_score:.0%}")))
+    console.print(tbl)
+    console.print("To save one: [cyan]spindoctor match set --system NAME --game NAME CHOICE[/cyan]")
+
+
+@match_group.command("set")
+@_single_system_option("--system", "-s", required=True)
+@click.option("--game", "-g", required=True, help="The game's name in the wheel.")
+@click.argument("choice")
+def match_set(system: str, game: str, choice: str):
+    """Save which online game one of yours is, or that it has none.
+
+    CHOICE is one from `match candidates`, such as screenscraper:5775, or
+    "skip" to leave the game out of fetch-meta and fetch-media.
+
+    \b
+    A ScreenScraper or TheGamesDB game is saved as the game's ID
+    (config game-override), which every run uses. Another source's game is
+    used by the runs that ask that source.
+
+    \b
+    Examples:
+      spindoctor match candidates --system NES --game "Pixel Rally"
+      spindoctor match set --system NES --game "Pixel Rally" screenscraper:5775
+      spindoctor match set --system NES --game "Pixel Rally" skip
+      spindoctor match clear --system NES --game "Pixel Rally" --yes
+    """
+    from .matcher import SKIP_SENTINEL, load_cache, save_cache
+    from .scraper import SINGLE_SOURCES
+
+    config = _checked_cfg()
+    system = _resolve_systems(config, system, False)[0]
+    source, _, source_id = choice.partition(":")
+    source, skip = source.strip().lower(), choice.strip().lower() == "skip"
+    own_id = source in ("screenscraper", "thegamesdb")
+    if not skip and (source not in SINGLE_SOURCES or not source_id.strip()
+                     or (own_id and not source_id.strip().isdigit())):
+        raise click.BadParameter(
+            f"{choice!r} is not a choice. Use one from `match candidates`, such as screenscraper:5775, or skip.",
+            param_hint="CHOICE")
+    if game not in load_database(system, config.databases_dir).games():
+        raise click.ClickException(f"{system}'s database has no game named {game}.")
+
+    choices = load_cache(system)
+    ids = dict(config.game_overrides.get(system, {}).get(game, {}))
+    if own_id:
+        choices.pop(game, None)
+        ids[f"{source}_id"] = int(source_id)
+    else:
+        choices[game] = SKIP_SENTINEL if skip else f"{source}:{source_id.strip()}"
+        # A saved ID comes before a choice, so it would undo this one.
+        for name in ("screenscraper", "thegamesdb"):
+            old = ids.pop(f"{name}_id", None)
+            if old:
+                console.print(f"  This replaces the saved {name} ID {old}.")
+    if ids != config.game_overrides.get(system, {}).get(game, {}):
+        _save_game_ids(config, system, game, ids)
+    save_cache(system, choices)
+    console.print(f"[green]✓[/green] {escape(game)} on {escape(system)} "
+                  + ("is left out of downloads." if skip else f"is {escape(source)}:{escape(source_id.strip())}."))
+
+
+@match_group.command("clear")
+@_single_system_option("--system", "-s", default=None, help="Clear only this system.")
+@click.option("--game", "-g", default=None, help="Clear only this game's choice. Requires --system.")
+@click.confirmation_option(prompt="Clear cached match decisions?")
+def match_clear(system: Optional[str], game: Optional[str]):
+    """Delete cached match selections so games are re-evaluated."""
+    from .matcher import clear_cache, load_cache, save_cache
+    if game:
+        if not system:
+            raise click.UsageError("--game requires --system NAME.")
+        choices = load_cache(system)
+        if choices.pop(game, None) is None:
+            console.print(f"[yellow]{escape(game)} has no saved choice on {escape(system)}.[/yellow]")
+            return
+        save_cache(system, choices)
+        console.print(f"[green]✓[/green] Cleared the saved choice of {escape(game)} on {escape(system)}.")
+        return
+    n = clear_cache(system)
+    console.print(f"[green]✓[/green] Cleared {n} cache file(s).")
+
+
+# ─── metadata sources ─────────────────────────────────────────────────────────
 
 def _note_source_errors(client, game_name: str, failed: dict, out) -> None:
     """Say when a source failed for a game that another source answered.
@@ -8041,7 +8247,7 @@ def _has_games_to_look_up(config: Config, db, sys_name: str) -> bool:
         console.print(
             "  [yellow]No games in its database yet, so there is nothing to look up.[/yellow] "
             f"Add them first: [cyan]update-db --system \"{escape(sys_name)}\" --apply[/cyan] "
-            "(in the app: Sync database to ROMs)."
+            "(in the app: New ROMs on Metadata & Media)."
         )
     else:
         from difflib import get_close_matches
@@ -8147,8 +8353,8 @@ def _settle_matches(candidates_map: dict, sys_name: str, threshold: float,
                 year = f" ({cand.year})" if cand.year else ""
                 console.print(f"    {escape(cand.name)}{escape(year)}, {cand.match_score:.0%}, "
                               f"{escape(_source_id_text(cand))}")
-        console.print("To use one, save its ID for the game ([cyan]config game-override set[/cyan], or in the app: "
-                      "the ID boxes on Metadata & Media), then run this again.")
+        console.print("To pick one, use [cyan]match candidates[/cyan] and [cyan]match set[/cyan] (in the app: "
+                      "Fix one game on Metadata & Media), then run this again.")
     elif ambiguous and interactive:
         console.print(
             f"\n[yellow]{len(ambiguous)}[/yellow] game(s) need manual selection "
@@ -8299,7 +8505,7 @@ def fetch_meta(system, all_systems, game, source, fetch_all,
                     console.print(
                         f"  {escape(game_filter)}: metadata already complete, so its values stay. "
                         "To replace them, add [cyan]--all-games[/cyan] "
-                        "(in the app: Re-scrape already-complete entries too)."
+                        "(in the app: Replace info that is filled in)."
                     )
                     targets = [found]
                 else:
@@ -8489,6 +8695,8 @@ def _is_network_error(msg: str) -> bool:
 @click.option("--threshold", default=None, type=float,
               help="Fuzzy confidence (0 to 1) at which a match is sure and taken unasked "
                    "(default: from config).")
+@click.option("--no-cache", is_flag=True,
+              help="Ask the sources again instead of using their saved answers.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Commit downloads (default: dry-run preview).")
 @click.option("--verbose", "-v", is_flag=True,
@@ -8503,7 +8711,7 @@ def _is_network_error(msg: str) -> bool:
                    "transparent margins are trimmed and they are fitted to the size of "
                    "the wheel's other pictures, which HyperSpin shows as they are.")
 def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
-                interactive, skip_ambiguous, threshold, apply_changes, verbose,
+                interactive, skip_ambiguous, threshold, no_cache, apply_changes, verbose,
                 output_dir, report_csv, no_fit):
     """Download media assets for games in the database.
 
@@ -8540,7 +8748,7 @@ def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
         sys.exit(1)
 
     try:
-        client = build_client(config, source)
+        client = build_client(config, source, use_cache=not no_cache)
     except MetadataError as e:
         err_console.print(f"[red]{e}[/red]")
         sys.exit(1)
@@ -9018,13 +9226,17 @@ def _launchbox_paths():
 
 @launchbox_db_group.command("status")
 @click.option("--offline", is_flag=True, help="Don't ask LaunchBox for its current file.")
-def launchbox_db_status(offline):
+@click.option("--json", "as_json", is_flag=True, help="Print the local copy's details as JSON. Asks nobody.")
+def launchbox_db_status(offline, as_json):
     """Show the local copy, and LaunchBox's current one."""
     from . import launchbox as lb
     from ._net import make_session
     from .backup import format_bytes
 
     st = lb.local_status()
+    if as_json:
+        click.echo(json.dumps(st))
+        return
     z = st.get("zip")
     console.print(
         f"  Metadata.zip:  {format_bytes(z['size'])}, saved {z['modified']}" if z
@@ -9464,6 +9676,9 @@ def media_add(system, game, media_type, source_file, move, overwrite,
 @click.option("--output-dir", type=click.Path(), default=None,
               help="Stage imports under this directory instead of writing "
                    "in-place to hyperspin_dir.")
+@click.option("--json", "as_json", is_flag=True,
+              help="Print only how many files are new, and how many would replace one, as JSON. "
+                   "Imports nothing.")
 @click.option("--undo", is_flag=True,
               help="Reverse the most recent --apply manifest.")
 @click.option("--manifest", "manifest_name", default=None, metavar="FILE", help=_NAMED_RECORD_HELP)
@@ -9473,7 +9688,7 @@ def media_add(system, game, media_type, source_file, move, overwrite,
               help="Print source → destination path for each file imported.")
 def media_scan_cmd(
     source_dir, system, all_systems, detail, types, no_recursive,
-    report_csv, apply_import, action, overwrite, output_dir,
+    report_csv, apply_import, action, overwrite, output_dir, as_json,
     undo, manifest_name, list_manifests_flag, verbose,
 ):
     """Audit a folder of local media files against HyperSpin databases.
@@ -9556,7 +9771,8 @@ def media_scan_cmd(
         sys.exit(1)
 
     _check_config(config)
-    systems = _resolve_systems(config, system, all_systems, with_main_menu=True)
+    resolve = _systems_for_json if as_json else _resolve_systems
+    systems = resolve(config, system, all_systems, with_main_menu=True)
 
     type_filter = None
     if types:
@@ -9569,6 +9785,14 @@ def media_scan_cmd(
             sys.exit(1)
 
     out_path = Path(output_dir) if output_dir else None
+    if as_json:
+        if apply_import:
+            raise click.UsageError("--json only counts; use it without --apply.")
+        files = scan_local_media(Path(source_dir), recursive=not no_recursive)
+        counted = merge_reports(match_to_database(files, name, config, types=type_filter, output_dir=out_path)
+                                for name in systems)
+        click.echo(json.dumps({"new": len(counted.matched), "replaces": len(counted.replacement)}))
+        return
 
     console.print(
         f"Scanning [cyan]{source_dir}[/cyan] "
@@ -16955,7 +17179,7 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
         err_console.print(
             f"[red]{escape(system_name)} isn't a PC system:[/red] {escape(not_pc)} "
             f"To add new ROMs to its wheel, use "
-            f"[cyan]update-db[/cyan] (GUI: Metadata & Media > Sync DB to ROMs). "
+            f"[cyan]update-db[/cyan] (GUI: New ROMs on Metadata & Media). "
             f"For PC games, use a system name of their own."
         )
         sys.exit(1)
@@ -20613,12 +20837,12 @@ def game_remove_cmd(system, game_name, apply_changes, verbose, remove_pclauncher
             console.print(f"  [dim]would delete, after a backup:[/dim] {pclauncher_ini}")
     if not config.is_ignored(game_name, system):
         console.print(
-            "  If the game's files are still there, the next update-db (GUI: Sync DB to ROMs) or "
+            "  If the game's files are still there, the next update-db (GUI: New ROMs on Metadata & Media) or "
             "add-pc-system (GUI: Scan and add new games) puts it back on the wheel. To keep it off, run:"
         )
         end = "-- " if game_name.startswith("-") else ""
         console.print(f'  [cyan]spindoctor ignore add --system "{escape(system)}" {end}"{escape(game_name)}"[/cyan]'
-                      "  (GUI: Maintenance > Ignore list)", soft_wrap=True)
+                      "  (GUI: Maintenance > Ignored games)", soft_wrap=True)
 
 
 def _game_move_impl(system, game_name, direction_or_pos, apply_changes, verbose, output_dir):

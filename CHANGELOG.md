@@ -12,6 +12,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **You can pick the right match when a run was unsure.** Before, you had to look up the game's ID yourself. Now "Fix one game" lists what the game could be, and saves the one you pick, or leaves the game out. In a command, use `match candidates` and `match set`.
+- **The IDs and matches you saved are in a list.** Before, you saw a game's IDs only after you picked that game and clicked Load. Now you can go to a game from the list, remove its choices, or remove every saved match of the system. `match clear --game` removes one.
+- **"Show what's missing" lists each game without info or media.** Before, only the Diagnostics audit and the CLI showed this. `audit --json` gives the same list to scripts.
+- **The age of your LaunchBox database is on the page, with an Update button.** Before, this needed `launchbox-db` in Console.
+- **A folder import can take only the kinds of media you pick,** and asks with the number of files it replaces. `media-scan --json` gives the numbers.
+- **Edit info for many games takes several conditions, or a CSV file with a value for each game.** Before, it took one condition, typed as `genre=Action`.
+- **`fetch-media --no-cache` asks the sources again.** Before, only `fetch-meta` could.
+- **Leftover art and videos can be deleted from the window.** Before, this needed a terminal, and deleted everything it found. Now "Find leftover art and videos" lists the files, and deletes the ones you leave checked after it asks. `find-orphan-media` has `--files-from`, `--yes`, and `--json`.
+- **Cleanup can keep the newest copies, and remove temporary files left by a crash.** Before, only the CLI could. `cleanup audit` now takes `--older-than`, `--keep-recent`, and `--json`, so it can show what a cleanup would free.
 - **The game you pick goes with you to other pages.** Pick one on Games, and Custom Wheels and Maintenance start with it. Where an empty box means every game, a "Use (game)" button offers it instead. A game you typed something for stays as it is.
 - **The sidebar says where its system isn't used.** Pages such as Setup and History do nothing with it.
 - **Launch games asks first.** It launched every picked game at once. It now says how many games there are, on which systems, and about how long they take. Resume last run and Re-test failed ask too.
@@ -63,6 +72,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Intro Video says which video HyperSpin plays next, and why one can't play.** Before, the list didn't show what was in place. `introvideo list` shows it too.
 - **You can convert only the videos you pick.** Before, the button took all that HyperSpin can't play. With none picked it still does.
 - **Disable and Enable are one button that follows the video you pick.** Before, they were "Remove selected" and "Restore selected". The files stay as they were.
+- **One button gets everything that is missing.** Before, five buttons added ROMs, downloaded info, and downloaded media, each in its own way. Now "Get what's missing" adds new ROMs, then gets their info and media, for one system, the ones you choose, or all. The line beside it says what the run covers. To run one part, uncheck the others.
+- **Replacing something is a choice for one run.** Before, "Overwrite existing files" and "Re-scrape already-complete entries too" stayed on until you turned them off. Now each option that replaces info or media, asks the sources again, or removes games goes back to off after a run with Apply changes on. The run asks first and says how many games or files it affects.
+- **Several systems you choose can get new ROMs and media too.** Before, "Download for selected systems" got only game info.
+- **Update RocketLauncher INIs is only on Migration.** Before, it was on this page too. For one system, run `generate-config --system` in Console.
+- **The theme windows are on this page.** Before, the theme browser and theme packs were in the File menu. The page can now also make a theme pack.
+- **"Find extra copies" always shows the list first, also for all systems.** Before, one button showed a list, and another archived or deleted without one. Now only the files still checked in the list move. Deleting copies for good is only in the CLI: `curate --action delete`.
+- **Undo says what it takes back.** Before, the button said only "Undo most recent curate". Now it names the system, the time, and the number of files. "Earlier runs" can undo an older run, or one system of a run.
+- **Every region can be put in order.** Before, you could only check the regions to put first. The list now shows all of them, and you move them up or down.
+- **Ignored games are a list on the page.** Before, you clicked "List entries" or opened a window to see them. Now you can select several and remove them together, and `ignore remove` takes several names.
+- **Cleanup has 3 lines instead of 13 boxes, and says how much it deletes before it asks.** Before, it asked only for backups and choices made by hand, and without numbers. "Choose" still has every kind of file.
+- **"Backups and undo records" includes the dated `.bak` files in your backup folder.** Before, cleanup left them there, and they piled up. Full backups always stay. In a command, this is the new category `backup-folder`, which needs `--include-unsafe`.
+- **`curate` gives its reasons in plain words,** such as "USA; revision 1" instead of "region=USA; rev=1".
 - **Preflight says what it found, not only that the checks ran.** It said "Cabinet is ready" with an empty library or missing ROMs. It now ends with the number of failed checks, games without a ROM, and wheels it couldn't check, and it is a row in History. `doctor` and `audit` print the same closing lines.
 - **Run health check only checks.** With Apply changes on, it could also repair. It now never writes, and says how to repair: run `doctor --apply` in Console.
 - **History and the status bar use the same five words: done, preview, found problems, stopped, and failed.** A run you stopped or a check that found something no longer looks like an error.

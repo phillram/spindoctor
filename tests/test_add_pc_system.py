@@ -312,7 +312,7 @@ def test_a_new_rom_system_names_the_step_that_is_left(cabinet, known):
         cli, ["add-system", "NES", "--no-system-media", "--no-game-media", "--apply"], catch_exceptions=False)
     assert result.exit_code == 0
     command = 'spindoctor generate-config --system "NES" --no-main-menu --apply'
-    assert (command in result.output and "Update RocketLauncher INIs" in result.output) is not known
+    assert (command in result.output and "GUI: Migration > Fix paths" in result.output) is not known
 
 
 @pytest.mark.parametrize("apply", [[], ["--apply"]])

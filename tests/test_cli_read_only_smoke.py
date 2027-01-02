@@ -18,6 +18,8 @@ unbroken.
 """
 from __future__ import annotations
 
+import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -26,7 +28,7 @@ from click.testing import CliRunner
 from spindoctor._findings import read_back
 from spindoctor.cli import cli
 from spindoctor.config import Config, save_config
-from spindoctor.database import GameEntry, HyperspinDatabase
+from spindoctor.database import GameEntry, HyperspinDatabase, load_database
 from tests.helpers import build_nes_library as _build_nes_library
 
 
@@ -46,6 +48,26 @@ def test_audit_single_system_exits_clean(tmp_path, config_home):
     result = runner.invoke(cli, ["audit", "--system", "nes"])
     assert result.exit_code == 0, result.output
     assert "nes" in result.output.lower()
+
+
+def test_audit_json_says_what_a_system_lacks(tmp_path, config_home):
+    cfg = _build_nes_library(tmp_path)
+    save_config(replace(cfg, ignore_lists={"nes": ["contra"]}))
+    database = load_database("nes", cfg.databases_dir)
+    mario = database.games()["mario"]
+    mario.year = ""
+    database.update_game(mario)
+    database.save(backup=False)
+    roms = Path(cfg.roms_dir) / "nes"
+    (roms / "zelda.nes").rename(roms / "metroid.nes")
+    result = CliRunner().invoke(cli, ["audit", "--all", "--json"])
+    system, = json.loads(result.stdout)
+    assert (system["system"], system["games"], system["without_rom"]) == ("nes", 2, ["zelda"])
+    assert system["new_roms"] == ["metroid"]
+    games = {g["game"]: g for g in system["missing"]}
+    assert sorted(games) == ["mario", "zelda"]
+    assert games["mario"]["info"] == ["year"] and "video" in games["mario"]["media"]
+    assert "wheel" not in games["mario"]["media"]
 
 
 def test_audit_all_systems_exits_clean(tmp_path, config_home):

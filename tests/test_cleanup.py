@@ -314,3 +314,40 @@ def test_listing_the_categories_does_not_search_the_cabinet(isolated_home, tmp_p
     result = CliRunner().invoke(cli, ["cleanup", "categories"])
     assert result.exit_code == 0 and "db-backups" in result.output
     assert not [p for p in searched if tmp_path / "Games" == p or tmp_path / "HyperSpin" in p.parents]
+
+
+def test_copies_in_the_backup_folder_are_found_without_touching_full_backups(isolated_home, tmp_path):
+    """Nothing cleaned up the backup folder, which every edit fills when it is set."""
+    backups, lights = tmp_path / "Backups", tmp_path / "LEDBlinky"
+    _touch(lights / "controls.ini")
+    wanted = [_touch(backups / name) for name in (
+        "HyperSpin/MAME.20260102_030405.bak", "RocketLauncher/Settings/MAME/Emulators.20260102_030405.bak",
+        "Emulators/retroarch/retroarch.cfg.20260102_030405.bak", "LEDBlinky/controls.ini.20260102_030405.bak")]
+    for name in ("HyperSpin/mine.bak", "spindoctor-backup-20260102_030405/databases/MAME.20250102_030405.bak"):
+        _touch(backups / name)
+    _touch(backups / "LEDBlinky" / "controls.ini.20250102_030405.bak", "[rally]\nP1NumButtons=2\n")   # in use
+    found = scan(Config(backup_dir=str(backups), ledblinky_dir=str(lights)), ["backup-folder"])["backup-folder"]
+    assert sorted(f.path for f in found.files) == sorted(wanted) and not found.safe
+
+    # The cabinet itself can be in there: its own copies count once, as what they are.
+    live = _touch(backups / "HyperSpin" / "Databases" / "MAME" / "MAME.20260102_030405.bak")
+    reports = scan(Config(backup_dir=str(backups), hyperspin_dir=str(backups / "HyperSpin")))
+    assert [f.path for f in reports["db-backups"].files] == [live]
+    assert not [f for f in reports["backup-folder"].files if f.path.parent.name in ("HyperSpin", "MAME") and
+                "HyperSpin" in f.path.parts]
+
+
+def test_the_audit_counts_what_a_run_would_remove(isolated_home, tmp_path):
+    databases = tmp_path / "HyperSpin" / "Databases" / "MAME"
+    for days in (1, 40, 50, 60):
+        _touch(databases / f"MAME.202601{days:02}_030405.bak", "12345", time.time() - days * 86400)
+    save_config(Config(hyperspin_dir=str(tmp_path / "HyperSpin")))
+
+    def counted(*options):
+        result = CliRunner().invoke(cli, ["cleanup", "audit", "-c", "db-backups", "--json", *options])
+        report, = json.loads(result.output)
+        return report["files"], report["bytes"]
+
+    assert counted() == (4, 20)
+    assert counted("--older-than", "30") == (3, 15)
+    assert counted("--older-than", "30", "--keep-recent", "2") == (1, 5)

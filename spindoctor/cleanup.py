@@ -17,6 +17,7 @@ CLI in :mod:`spindoctor.cli` formats reports and confirms before calling
 """
 from __future__ import annotations
 
+import os
 import re
 import tempfile
 import time
@@ -291,6 +292,41 @@ def _ledblinky_backups(config: Config, *, scan_files=None) -> CategoryReport:
     )
 
 
+# Where SpinDoctor puts its copies inside the backup folder, and whether it keeps
+# folders of the original below it. Nothing else in there is looked at: a full
+# backup holds copies of the cabinet's own .bak files, and needs them.
+_BACKUP_SUBFOLDERS = (("HyperSpin", False), ("RocketLauncher", True), ("LEDBlinky", False), ("Emulators", True))
+
+
+def _backup_folder(config: Config) -> CategoryReport:
+    base = Path(config.backup_dir) if config.backup_dir else None
+    files: list[FileEntry] = []
+    if base and base.exists():
+        from .ledblinky_library import find_community_controls
+
+        live = {_path_key(Path(folder)) for folder in (
+            config.hyperspin_dir, config.rocketlauncher_dir, config.ledblinky_dir, config.emulators_dir) if folder}
+        in_use = find_community_controls(Path(config.ledblinky_dir), config) if config.ledblinky_dir else None
+        for name, nested in _BACKUP_SUBFOLDERS:
+            if _path_key(base / name) not in live:      # the backup folder can hold the cabinet itself
+                files += [f for f in _own_backups(_scan_glob(base / name, "*.bak", recursive=nested))
+                          if f.path != in_use]
+    return CategoryReport(
+        key="backup-folder",
+        label="Copies in your backup folder",
+        description="Timestamped `.bak` copies of game lists and settings files in `backup_dir`. "
+                    "Full backups there are left alone.",
+        location=str(base) if base else "<backup_dir not set>",
+        safe=False,
+        files=files,
+        note="Each copy is a recovery point for one edit. Use --keep-recent to thin.",
+    )
+
+
+def _path_key(path: Path) -> str:
+    return os.path.normcase(os.path.abspath(path))
+
+
 def _audit_exports(config: Config) -> CategoryReport:
     base = Path(config.auto_audit_export_dir) if config.auto_audit_export_dir else None
     files: list[FileEntry] = []
@@ -387,6 +423,7 @@ _CATEGORY_FNS: dict[str, _CategoryFn] = {
     "restructure-manifests": _restructure_manifests,
     "db-backups": _db_backups,
     "ledblinky-backups": _ledblinky_backups,
+    "backup-folder": _backup_folder,
 }
 
 
@@ -394,6 +431,7 @@ CATEGORY_KEYS: tuple[str, ...] = tuple(_CATEGORY_FNS)
 SAFE_CATEGORY_KEYS = tuple(k for k in CATEGORY_KEYS if k not in {
     "match-cache", "media-pick-cache", "pc-titles-cache",
     "misplaced-manifests", "migration-manifests", "restructure-manifests", "db-backups", "ledblinky-backups",
+    "backup-folder",
 })
 
 

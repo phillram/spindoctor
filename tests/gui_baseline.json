@@ -2546,47 +2546,21 @@
     "outcome": "command"
    }
   },
-  "Maintenance / Cache cleanup / Check cache status": {
+  "Maintenance / Extra copies of the same game / Change…": {
    "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor cleanup audit"
-     }
-    ],
-    "outcome": "command"
+    "outcome": "window",
+    "windows": [
+     "Which copy to keep"
+    ]
    },
    "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor cleanup audit"
-     }
-    ],
-    "outcome": "command"
+    "outcome": "window",
+    "windows": [
+     "Which copy to keep"
+    ]
    }
   },
-  "Maintenance / Cache cleanup / Clean up caches": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor cleanup run --include metadata-cache,listxml-cache,preview-temp,partial-downloads,audit-exports --older-than 30 --apply --yes"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor cleanup run --include metadata-cache,listxml-cache,preview-temp,partial-downloads,audit-exports --older-than 30"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Maintenance / Cache cleanup / Reset to defaults": {
+  "Maintenance / Extra copies of the same game / Earlier runs…": {
    "apply": {
     "outcome": "ui"
    },
@@ -2594,7 +2568,79 @@
     "outcome": "ui"
    }
   },
-  "Maintenance / Ignore list / Add to ignore": {
+  "Maintenance / Extra copies of the same game / Find extra copies": {
+   "apply": {
+    "outcome": "window",
+    "windows": [
+     "Extra copies: Nintendo Entertainment System"
+    ]
+   },
+   "dry": {
+    "outcome": "window",
+    "windows": [
+     "Extra copies: Nintendo Entertainment System"
+    ]
+   }
+  },
+  "Maintenance / Extra copies of the same game / Nothing to undo": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Maintenance / Free up space / Check sizes": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Maintenance / Free up space / Choose…": {
+   "apply": {
+    "outcome": "window",
+    "windows": [
+     "What to clean up"
+    ]
+   },
+   "dry": {
+    "outcome": "window",
+    "windows": [
+     "What to clean up"
+    ]
+   }
+  },
+  "Maintenance / Free up space / Clean up checked": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor cleanup run --include metadata-cache,listxml-cache,preview-temp,partial-downloads,stale-atomic-writes,audit-exports --older-than 30"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Maintenance / Free up space / Find leftover art and videos…": {
+   "apply": {
+    "outcome": "window",
+    "windows": [
+     "Leftover art and videos"
+    ]
+   },
+   "dry": {
+    "outcome": "window",
+    "windows": [
+     "Leftover art and videos"
+    ]
+   }
+  },
+  "Maintenance / Ignored games / Add": {
    "apply": {
     "commands": [
      {
@@ -2614,193 +2660,27 @@
     "outcome": "command"
    }
   },
-  "Maintenance / Ignore list / List entries": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor ignore list --system \"Nintendo Entertainment System\""
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor ignore list --system \"Nintendo Entertainment System\""
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Maintenance / Ignore list / Remove from ignore": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor ignore remove \"Orbit Runner (USA)\" --system \"Nintendo Entertainment System\""
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor ignore remove \"Orbit Runner (USA)\" --system \"Nintendo Entertainment System\""
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Maintenance / Ignore list / View / un-ignore": {
-   "apply": {
-    "outcome": "window",
-    "windows": [
-     "SpinDoctor — Ignore list viewer"
-    ]
-   },
-   "dry": {
-    "outcome": "window",
-    "windows": [
-     "SpinDoctor — Ignore list viewer"
-    ]
-   }
-  },
-  "Maintenance / Ignore list / ↻": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Maintenance / Metadata-match cache / Clear cache": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor match clear --yes --system \"Nintendo Entertainment System\""
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor match list --system \"Nintendo Entertainment System\""
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Maintenance / Metadata-match cache / List cached matches": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor match list --system \"Nintendo Entertainment System\""
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor match list --system \"Nintendo Entertainment System\""
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Maintenance / Remove duplicate region and revision variants / Archive or delete duplicates": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor curate --system \"Nintendo Entertainment System\" --prefer-revision latest --apply"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor curate --system \"Nintendo Entertainment System\" --prefer-revision latest"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Maintenance / Remove duplicate region and revision variants / List manifests": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor curate --list-manifests"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor curate --list-manifests"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Maintenance / Remove duplicate region and revision variants / Preview (interactive)": {
-   "apply": {
-    "outcome": "window",
-    "windows": [
-     "Curate preview — Nintendo Entertainment System"
-    ]
-   },
-   "dry": {
-    "outcome": "window",
-    "windows": [
-     "Curate preview — Nintendo Entertainment System"
-    ]
-   }
-  },
-  "Maintenance / Remove duplicate region and revision variants / Undo most recent curate": {
+  "Maintenance / Ignored games / Remove selected": {
    "apply": {
     "outcome": "validation",
-    "validation": "Nothing to undo: no archived ROMs are on record. A delete can't be undone."
+    "validation": "Click a game in the list first."
    },
    "dry": {
     "outcome": "validation",
-    "validation": "Nothing to undo: no archived ROMs are on record. A delete can't be undone."
+    "validation": "Click a game in the list first."
    }
   },
-  "Metadata & Media / Add one local media file / Add media file": {
+  "Metadata & Media / Add media from this PC / Add media": {
    "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor media-add --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --type wheel --file \"<CAB>/HyperSpin/Media/MAME/Images/Wheel/pacman.png\" --apply"
-     }
-    ],
-    "outcome": "command"
+    "outcome": "validation",
+    "validation": "Pick a system in the sidebar, and a game at the top of this page."
    },
    "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor media-add --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --type wheel --file \"<CAB>/HyperSpin/Media/MAME/Images/Wheel/pacman.png\""
-     }
-    ],
-    "outcome": "command"
+    "outcome": "validation",
+    "validation": "Pick a system in the sidebar, and a game at the top of this page."
    }
   },
-  "Metadata & Media / Add one local media file / Browse": {
+  "Metadata & Media / Add media from this PC / File…": {
    "apply": {
     "outcome": "dialog"
    },
@@ -2808,141 +2688,15 @@
     "outcome": "dialog"
    }
   },
-  "Metadata & Media / Add one local media file / ↻": {
+  "Metadata & Media / Add media from this PC / Folder…": {
    "apply": {
-    "outcome": "ui"
+    "outcome": "dialog"
    },
    "dry": {
-    "outcome": "ui"
+    "outcome": "dialog"
    }
   },
-  "Metadata & Media / Batch edit metadata / Run bulk edit": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Provide at least one of: filter clause, set clause, or report path."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Provide at least one of: filter clause, set clause, or report path."
-   }
-  },
-  "Metadata & Media / Batch edit metadata / Run bulk edit [filled]": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor batch-edit --system \"Nintendo Entertainment System\" --filter genre=Action --set rating=5 --report \"<CAB>/Staging/report.csv\" --apply"
-     }
-    ],
-    "filled": [
-     "Filter (e.g. genre=Action)=genre=Action",
-     "Set (e.g. rating=5)=rating=5",
-     "Report CSV (optional path)=<CAB>/Staging/report.csv"
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor batch-edit --system \"Nintendo Entertainment System\" --filter genre=Action --set rating=5 --report \"<CAB>/Staging/report.csv\""
-     }
-    ],
-    "filled": [
-     "Filter (e.g. genre=Action)=genre=Action",
-     "Set (e.g. rating=5)=rating=5",
-     "Report CSV (optional path)=<CAB>/Staging/report.csv"
-    ],
-    "outcome": "command"
-   }
-  },
-  "Metadata & Media / Fetch media / Download media files": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 1,
-      "run": "spindoctor fetch-media --system \"Nintendo Entertainment System\" --auto-best --types wheel,background --source both --apply"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 1,
-      "run": "spindoctor fetch-media --system \"Nintendo Entertainment System\" --auto-best --types wheel,background --source both"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Metadata & Media / Fetch metadata / Download for selected systems": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "No subset picked — click 'Pick subset' first, then try again."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "No subset picked — click 'Pick subset' first, then try again."
-   }
-  },
-  "Metadata & Media / Fetch metadata / Download for selected systems [filled]": {
-   "apply": {
-    "filled": [
-     "Threshold=Orbit Runner (USA)"
-    ],
-    "outcome": "validation",
-    "validation": "No subset picked — click 'Pick subset' first, then try again."
-   },
-   "dry": {
-    "filled": [
-     "Threshold=Orbit Runner (USA)"
-    ],
-    "outcome": "validation",
-    "validation": "No subset picked — click 'Pick subset' first, then try again."
-   }
-  },
-  "Metadata & Media / Fetch metadata / Download game info": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 1,
-      "run": "spindoctor fetch-meta --system \"Nintendo Entertainment System\" --auto-best --source both --apply"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 1,
-      "run": "spindoctor fetch-meta --system \"Nintendo Entertainment System\" --auto-best --source both"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Metadata & Media / Fill theme zips / Fill console default theme": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor theme-fill --default --system \"Nintendo Entertainment System\" --apply"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor theme-fill --default --system \"Nintendo Entertainment System\""
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Metadata & Media / Fill theme zips / Fill missing game themes": {
+  "Metadata & Media / Blank themes that play the video / Fill missing themes": {
    "apply": {
     "commands": [
      {
@@ -2962,7 +2716,119 @@
     "outcome": "command"
    }
   },
-  "Metadata & Media / Full metadata refresh / Run full metadata refresh": {
+  "Metadata & Media / Blank themes that play the video / Fill the system's own theme": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor theme-fill --default --system \"Nintendo Entertainment System\" --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor theme-fill --default --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Metadata & Media / Clear": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Metadata & Media / Databases and backups / Restore RocketLauncher settings…": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Metadata & Media / Databases and backups / Restore the game list…": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Metadata & Media / Databases and backups / Update": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor launchbox-db update --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor launchbox-db update"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Metadata & Media / Edit info for many games / Browse": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Metadata & Media / Edit info for many games / Edit info": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor batch-edit --system \"Nintendo Entertainment System\" --report \"<CAB>/Output/saved.csv\" --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor batch-edit --system \"Nintendo Entertainment System\" --report \"<CAB>/Output/saved.csv\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Metadata & Media / Edit info for many games / Use a CSV file…": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor batch-edit --system \"Nintendo Entertainment System\" --from-csv \"<CAB>/Lists/games.csv\" --report \"<CAB>/Output/saved.csv\" --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor batch-edit --system \"Nintendo Entertainment System\" --from-csv \"<CAB>/Lists/games.csv\" --report \"<CAB>/Output/saved.csv\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Metadata & Media / Get what's missing / Get what's missing": {
    "apply": {
     "commands": [
      {
@@ -2975,7 +2841,7 @@
      },
      {
       "exit": 1,
-      "run": "spindoctor fetch-media --system \"Nintendo Entertainment System\" --auto-best --types wheel,background --source both --apply"
+      "run": "spindoctor fetch-media --system \"Nintendo Entertainment System\" --auto-best --source both --types wheel,background --apply"
      }
     ],
     "outcome": "command"
@@ -2992,314 +2858,46 @@
      },
      {
       "exit": 1,
-      "run": "spindoctor fetch-media --system \"Nintendo Entertainment System\" --auto-best --types wheel,background --source both"
+      "run": "spindoctor fetch-media --system \"Nintendo Entertainment System\" --auto-best --source both --types wheel,background"
      }
     ],
     "outcome": "command"
    }
   },
-  "Metadata & Media / Per-game & override (Optional) / Apply selected": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Pick a System above and select a Game in the optional override box — a per-game override needs to know exactly which game."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Pick a System above and select a Game in the optional override box — a per-game override needs to know exactly which game."
-   }
-  },
-  "Metadata & Media / Per-game & override (Optional) / Apply selected [filled]": {
-   "apply": {
-    "filled": [
-     "Game (blank = all games)=Orbit Runner (USA)",
-     "ScreenScraper ID=3",
-     "ScreenScraper ID=3",
-     "Steam App ID=3",
-     "Steam URL / App ID=3"
-    ],
-    "outcome": "validation",
-    "validation": "Scan first, then pick at least one video, screenshot, background, artwork, or wheel."
-   },
-   "dry": {
-    "filled": [
-     "Game (blank = all games)=Orbit Runner (USA)",
-     "ScreenScraper ID=3",
-     "ScreenScraper ID=3",
-     "Steam App ID=3",
-     "Steam URL / App ID=3"
-    ],
-    "outcome": "validation",
-    "validation": "Scan first, then pick at least one video, screenshot, background, artwork, or wheel."
-   }
-  },
-  "Metadata & Media / Per-game & override (Optional) / Clear override": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Pick a System above and select a Game in the optional override box — a per-game override needs to know exactly which game."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Pick a System above and select a Game in the optional override box — a per-game override needs to know exactly which game."
-   }
-  },
-  "Metadata & Media / Per-game & override (Optional) / Clear override [filled]": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor config game-override clear \"Nintendo Entertainment System\" \"Orbit Runner (USA)\""
-     }
-    ],
-    "filled": [
-     "Game (blank = all games)=Orbit Runner (USA)",
-     "ScreenScraper ID=3",
-     "ScreenScraper ID=3",
-     "Steam App ID=3",
-     "Steam URL / App ID=3"
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor config game-override clear \"Nintendo Entertainment System\" \"Orbit Runner (USA)\""
-     }
-    ],
-    "filled": [
-     "Game (blank = all games)=Orbit Runner (USA)",
-     "ScreenScraper ID=3",
-     "ScreenScraper ID=3",
-     "Steam App ID=3",
-     "Steam URL / App ID=3"
-    ],
-    "outcome": "command"
-   }
-  },
-  "Metadata & Media / Per-game & override (Optional) / Find": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Pick a System above and select a Game in the optional override box — a per-game override needs to know exactly which game."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Pick a System above and select a Game in the optional override box — a per-game override needs to know exactly which game."
-   }
-  },
-  "Metadata & Media / Per-game & override (Optional) / Find [filled]": {
-   "apply": {
-    "filled": [
-     "Game (blank = all games)=Orbit Runner (USA)",
-     "ScreenScraper ID=3",
-     "ScreenScraper ID=3",
-     "Steam App ID=3",
-     "Steam URL / App ID=3"
-    ],
-    "outcome": "ui"
-   },
-   "dry": {
-    "filled": [
-     "Game (blank = all games)=Orbit Runner (USA)",
-     "ScreenScraper ID=3",
-     "ScreenScraper ID=3",
-     "Steam App ID=3",
-     "Steam URL / App ID=3"
-    ],
-    "outcome": "ui"
-   }
-  },
-  "Metadata & Media / Per-game & override (Optional) / Load current override": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Pick a System above and select a Game in the optional override box — a per-game override needs to know exactly which game."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Pick a System above and select a Game in the optional override box — a per-game override needs to know exactly which game."
-   }
-  },
-  "Metadata & Media / Per-game & override (Optional) / Load current override [filled]": {
-   "apply": {
-    "filled": [
-     "Game (blank = all games)=Orbit Runner (USA)",
-     "ScreenScraper ID=3",
-     "ScreenScraper ID=3",
-     "Steam App ID=3",
-     "Steam URL / App ID=3"
-    ],
-    "outcome": "ui"
-   },
-   "dry": {
-    "filled": [
-     "Game (blank = all games)=Orbit Runner (USA)",
-     "ScreenScraper ID=3",
-     "ScreenScraper ID=3",
-     "Steam App ID=3",
-     "Steam URL / App ID=3"
-    ],
-    "outcome": "ui"
-   }
-  },
-  "Metadata & Media / Per-game & override (Optional) / Save override": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Pick a System above and select a Game in the optional override box — a per-game override needs to know exactly which game."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Pick a System above and select a Game in the optional override box — a per-game override needs to know exactly which game."
-   }
-  },
-  "Metadata & Media / Per-game & override (Optional) / Save override [filled]": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor config game-override set \"Nintendo Entertainment System\" \"Orbit Runner (USA)\" --screenscraper-id 3 --thegamesdb-id 3 --steam-app-id 3"
-     }
-    ],
-    "filled": [
-     "Game (blank = all games)=Orbit Runner (USA)",
-     "ScreenScraper ID=3",
-     "ScreenScraper ID=3",
-     "Steam App ID=3",
-     "Steam URL / App ID=3"
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor config game-override set \"Nintendo Entertainment System\" \"Orbit Runner (USA)\" --screenscraper-id 3 --thegamesdb-id 3 --steam-app-id 3"
-     }
-    ],
-    "filled": [
-     "Game (blank = all games)=Orbit Runner (USA)",
-     "ScreenScraper ID=3",
-     "ScreenScraper ID=3",
-     "Steam App ID=3",
-     "Steam URL / App ID=3"
-    ],
-    "outcome": "command"
-   }
-  },
-  "Metadata & Media / Per-game & override (Optional) / Scan": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Pick a System above and select a Game in the optional override box — a per-game override needs to know exactly which game."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Pick a System above and select a Game in the optional override box — a per-game override needs to know exactly which game."
-   }
-  },
-  "Metadata & Media / Per-game & override (Optional) / Scan [filled]": {
-   "apply": {
-    "filled": [
-     "Game (blank = all games)=Orbit Runner (USA)",
-     "ScreenScraper ID=3",
-     "ScreenScraper ID=3",
-     "Steam App ID=3",
-     "Steam URL / App ID=3"
-    ],
-    "outcome": "ui"
-   },
-   "dry": {
-    "filled": [
-     "Game (blank = all games)=Orbit Runner (USA)",
-     "ScreenScraper ID=3",
-     "ScreenScraper ID=3",
-     "Steam App ID=3",
-     "Steam URL / App ID=3"
-    ],
-    "outcome": "ui"
-   }
-  },
-  "Metadata & Media / Per-game & override (Optional) / Store page": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Metadata & Media / Per-game & override (Optional) / View": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Metadata & Media / Per-game & override (Optional) / View #2": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Metadata & Media / Per-game & override (Optional) / View #3": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Metadata & Media / Per-game & override (Optional) / View #4": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Metadata & Media / Per-game & override (Optional) / View #5": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Metadata & Media / Per-game & override (Optional) / ✕": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Metadata & Media / Pick subset": {
+  "Metadata & Media / Get what's missing / Show what's missing": {
    "apply": {
     "outcome": "window",
     "windows": [
-     "Pick systems for fetch-meta"
+     "What's missing: Nintendo Entertainment System, all games"
     ]
    },
    "dry": {
     "outcome": "window",
     "windows": [
-     "Pick systems for fetch-meta"
+     "What's missing: Nintendo Entertainment System, all games"
     ]
    }
   },
-  "Metadata & Media / Scan a local media folder / Browse": {
+  "Metadata & Media / HyperSpin's own art, such as the button hints / Look through the art…": {
    "apply": {
-    "outcome": "dialog"
+    "outcome": "window",
+    "windows": [
+     "SpinDoctor — HyperSpin theme browser"
+    ]
    },
    "dry": {
-    "outcome": "dialog"
+    "outcome": "window",
+    "windows": [
+     "SpinDoctor — HyperSpin theme browser"
+    ]
    }
   },
-  "Metadata & Media / Scan a local media folder / Import local media": {
+  "Metadata & Media / HyperSpin's own art, such as the button hints / Make a theme pack…": {
    "apply": {
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor media-scan \"<CAB>/Staging\" --system \"Nintendo Entertainment System\" --action copy --apply"
+      "run": "spindoctor theme-pack-create \"<CAB>/Staging/HyperSpin art\""
      }
     ],
     "outcome": "command"
@@ -3308,13 +2906,245 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor media-scan \"<CAB>/Staging\" --system \"Nintendo Entertainment System\" --action copy"
+      "run": "spindoctor theme-pack-create \"<CAB>/Staging/HyperSpin art\""
      }
     ],
     "outcome": "command"
    }
   },
-  "Metadata & Media / Sync database to ROMs / Restore DB backup": {
+  "Metadata & Media / HyperSpin's own art, such as the button hints / Use a theme pack…": {
+   "apply": {
+    "outcome": "window",
+    "windows": [
+     "SpinDoctor — Apply theme replacement pack"
+    ]
+   },
+   "dry": {
+    "outcome": "window",
+    "windows": [
+     "SpinDoctor — Apply theme replacement pack"
+    ]
+   }
+  },
+  "Metadata & Media / Its IDs / Remove IDs": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Pick a system in the sidebar, and a game at the top of this page."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick a system in the sidebar, and a game at the top of this page."
+   }
+  },
+  "Metadata & Media / Its IDs / Remove IDs [filled]": {
+   "apply": {
+    "filled": [
+     "ScreenScraper=Orbit Runner (USA)",
+     "TheGamesDB=Orbit Runner (USA)",
+     "Steam=Orbit Runner (USA)"
+    ],
+    "outcome": "validation",
+    "validation": "Pick a system in the sidebar, and a game at the top of this page."
+   },
+   "dry": {
+    "filled": [
+     "ScreenScraper=Orbit Runner (USA)",
+     "TheGamesDB=Orbit Runner (USA)",
+     "Steam=Orbit Runner (USA)"
+    ],
+    "outcome": "validation",
+    "validation": "Pick a system in the sidebar, and a game at the top of this page."
+   }
+  },
+  "Metadata & Media / Its IDs / Save IDs": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Pick a system in the sidebar, and a game at the top of this page."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick a system in the sidebar, and a game at the top of this page."
+   }
+  },
+  "Metadata & Media / Its IDs / Save IDs [filled]": {
+   "apply": {
+    "filled": [
+     "ScreenScraper=Orbit Runner (USA)",
+     "TheGamesDB=Orbit Runner (USA)",
+     "Steam=Orbit Runner (USA)"
+    ],
+    "outcome": "validation",
+    "validation": "Pick a system in the sidebar, and a game at the top of this page."
+   },
+   "dry": {
+    "filled": [
+     "ScreenScraper=Orbit Runner (USA)",
+     "TheGamesDB=Orbit Runner (USA)",
+     "Steam=Orbit Runner (USA)"
+    ],
+    "outcome": "validation",
+    "validation": "Pick a system in the sidebar, and a game at the top of this page."
+   }
+  },
+  "Metadata & Media / Pick the right match / Find matches": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Pick a system in the sidebar, and a game at the top of this page."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick a system in the sidebar, and a game at the top of this page."
+   }
+  },
+  "Metadata & Media / Pick the right match / None of these: leave the game out": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Pick a system in the sidebar, and a game at the top of this page."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick a system in the sidebar, and a game at the top of this page."
+   }
+  },
+  "Metadata & Media / Pick the right match / Open its page": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Click Find matches, and then the right game in the list."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Click Find matches, and then the right game in the list."
+   }
+  },
+  "Metadata & Media / Pick the right match / Use this match": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Click Find matches, and then the right game in the list."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Click Find matches, and then the right game in the list."
+   }
+  },
+  "Metadata & Media / Saved IDs and choices / Go to this game": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Click a line in Saved IDs and choices first."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Click a line in Saved IDs and choices first."
+   }
+  },
+  "Metadata & Media / Saved IDs and choices / Remove every saved match": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor match clear --yes --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor match list --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Metadata & Media / Saved IDs and choices / Remove selected": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Click a line in Saved IDs and choices first."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Click a line in Saved IDs and choices first."
+   }
+  },
+  "Metadata & Media / Steam media / Download these": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Pick a system in the sidebar, and a game at the top of this page."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick a system in the sidebar, and a game at the top of this page."
+   }
+  },
+  "Metadata & Media / Steam media / Download these [filled]": {
+   "apply": {
+    "filled": [
+     "Steam page or ID=3"
+    ],
+    "outcome": "validation",
+    "validation": "Pick a system in the sidebar, and a game at the top of this page."
+   },
+   "dry": {
+    "filled": [
+     "Steam page or ID=3"
+    ],
+    "outcome": "validation",
+    "validation": "Pick a system in the sidebar, and a game at the top of this page."
+   }
+  },
+  "Metadata & Media / Steam media / Find by name": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Pick a system in the sidebar, and a game at the top of this page."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick a system in the sidebar, and a game at the top of this page."
+   }
+  },
+  "Metadata & Media / Steam media / Find by name [filled]": {
+   "apply": {
+    "filled": [
+     "Steam page or ID=3"
+    ],
+    "outcome": "validation",
+    "validation": "Pick a system in the sidebar, and a game at the top of this page."
+   },
+   "dry": {
+    "filled": [
+     "Steam page or ID=3"
+    ],
+    "outcome": "validation",
+    "validation": "Pick a system in the sidebar, and a game at the top of this page."
+   }
+  },
+  "Metadata & Media / Steam media / Scan": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Pick a system in the sidebar, and a game at the top of this page."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick a system in the sidebar, and a game at the top of this page."
+   }
+  },
+  "Metadata & Media / Steam media / Scan [filled]": {
+   "apply": {
+    "filled": [
+     "Steam page or ID=3"
+    ],
+    "outcome": "validation",
+    "validation": "Pick a system in the sidebar, and a game at the top of this page."
+   },
+   "dry": {
+    "filled": [
+     "Steam page or ID=3"
+    ],
+    "outcome": "validation",
+    "validation": "Pick a system in the sidebar, and a game at the top of this page."
+   }
+  },
+  "Metadata & Media / Steam media / Store page": {
    "apply": {
     "outcome": "ui"
    },
@@ -3322,7 +3152,7 @@
     "outcome": "ui"
    }
   },
-  "Metadata & Media / Sync database to ROMs / Restore RL INI backup": {
+  "Metadata & Media / Steam media / View": {
    "apply": {
     "outcome": "ui"
    },
@@ -3330,44 +3160,36 @@
     "outcome": "ui"
    }
   },
-  "Metadata & Media / Sync database to ROMs / Sync database to ROMs": {
+  "Metadata & Media / Steam media / View #2": {
    "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor update-db --system \"Nintendo Entertainment System\" --apply"
-     }
-    ],
-    "outcome": "command"
+    "outcome": "ui"
    },
    "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor update-db --system \"Nintendo Entertainment System\""
-     }
-    ],
-    "outcome": "command"
+    "outcome": "ui"
    }
   },
-  "Metadata & Media / Sync database to ROMs / Update RocketLauncher INIs": {
+  "Metadata & Media / Steam media / View #3": {
    "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor generate-config --system \"Nintendo Entertainment System\" --no-main-menu --apply"
-     }
-    ],
-    "outcome": "command"
+    "outcome": "ui"
    },
    "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor generate-config --system \"Nintendo Entertainment System\" --no-main-menu"
-     }
-    ],
-    "outcome": "command"
+    "outcome": "ui"
+   }
+  },
+  "Metadata & Media / Steam media / View #4": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Metadata & Media / Steam media / View #5": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
    }
   },
   "Migration / Fix paths / Browse": {

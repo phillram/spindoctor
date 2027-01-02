@@ -299,10 +299,11 @@ not all identifying data.
   answer was used and not cached. The first failure above it says what went wrong.
   Run the command again later to fill in the rest.
 - **"no sure match: the closest is …":** the best match was below `match_threshold`,
-  so nothing was downloaded. Run without `--skip-ambiguous` in a terminal to choose,
-  pin a `config game-override` ID (`--skip-ambiguous` lists the closest ones), or use `--auto-best` to take it when it is at
-  least 60% alike or ScreenScraper has it under the same file name.
-- **Wrong match:** clear the relevant `match` decision or pin a
+  so nothing was downloaded. Pick the right one with **Fix one game** on Metadata & Media
+  (`match candidates`, then `match set`), pin a `config game-override` ID, or use
+  `--auto-best` to take the closest when it is at least 60% alike or ScreenScraper has it
+  under the same file name.
+- **Wrong match:** pick the right one in the same place, or pin a
   `config game-override` ID, then refetch deliberately. Clearing a cache
   does not undo already-written XML.
 - **Region tags:** matching normalizes common variant tags; review ambiguity.
