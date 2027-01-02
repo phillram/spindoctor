@@ -42,7 +42,7 @@ GUI_GAPS = {
     "ledblinky admin-leds add", "ledblinky admin-leds randomize", "ledblinky admin-leds remove",
     "ledblinky admin-leds show",
     "ledblinky colors list",
-    "ledblinky profiles", "mainmenu down", "mainmenu edit", "mainmenu hide",
+    "mainmenu down", "mainmenu edit", "mainmenu hide",
     "mainmenu reorder", "mainmenu set-order", "mainmenu show", "mainmenu up", "mame-inputs",
     "pc-rename", "pc-set", "recent clear", "self-doctor", "stats-report clear-wheel",
     "theme-scan",

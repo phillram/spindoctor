@@ -45,6 +45,7 @@ from .ledblinky import (
     _backup,
     _config_backup_dir,
     _split_ini_by_sections,
+    one_change,
 )
 
 #: SpinDoctor's LEDBlinky library (module attribute so tests can redirect it).
@@ -658,6 +659,7 @@ class PruneResult:
     warnings: list[str] = field(default_factory=list)
 
 
+@one_change("Remove unused entries")
 def prune_entries(
     config: Config,
     dry_run: bool = True,

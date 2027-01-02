@@ -5,9 +5,9 @@ buttons: calm "cute" animations in 100 colorways, color fades, a button-mapping
 test, and a library of about 280 ready-made effects. It also rates any `.lwax`
 file for flashing.
 
-Everything is on the **LEDBlinky** page under **LED animations (.lwax)**, and
-in the `spindoctor ledblinky lwax` commands. Nothing is written unless Apply is
-on (`--apply` on the command line).
+Everything is on the **LEDBlinky** page, under **Animations > Make or check an
+animation**, and in the `spindoctor ledblinky lwax` commands. Nothing is written
+unless **Apply changes** is on (`--apply` on the command line).
 
 ## Make an animation
 
@@ -16,8 +16,8 @@ on (`--apply` on the command line).
 | A calm animation, no flashing | Pick a **Cute theme**, then **Make cute animation** | `ledblinky lwax cute --theme cute_koi_moonlight --apply` |
 | Your own colors on a cute animation | Change the **Colors** boxes (and **Seed**, where shown) before making it | `ledblinky lwax cute --theme cute_koi_pond --color2 FF9FFF --color2 D435FF ... --apply` |
 | Every button fading through some colors | **Fade colors**, then **Make fade** | `ledblinky lwax fade --color FF0000 --color 0000FF --apply` |
-| Find out which physical button is which | **Button map test** | `ledblinky lwax calibrate --apply` |
-| Lots of effects to choose from | **Make pattern library** | `ledblinky lwax batch --apply` |
+| Find out which physical button is which | **Button test**, then **Make test animation** | `ledblinky lwax calibrate --apply` |
+| Lots of effects to choose from | **Make the library** | `ledblinky lwax batch --apply` |
 
 Each cute theme belongs to one of 20 patterns (koi pond, fireflies, gumballs,
 aurora, ...). The patterns use their colors in different ways: the GUI says what
@@ -44,8 +44,8 @@ On a panel laid out differently, try them before relying on them.
 ## Check for flashing
 
 Every animation SpinDoctor makes prints its **flash check** rating. To rate
-other files, signed or not, use **Flash check folder** (a folder or one file),
-or `ledblinky lwax flash-check <folder or file>`. Ratings, worst first:
+other files, signed or not, use **Flash check** (a folder or one file), or
+`ledblinky lwax flash-check <folder or file>`. Ratings, worst first:
 
 | Rating | Means |
 |---|---|
@@ -60,20 +60,24 @@ checker, marquee and flashing fill/drain effects flash on purpose; the
 `_soft` fill and drain files are their calm versions. The rating is a guide,
 not a photosensitivity certification.
 
-## Sign and install
+## Install
 
-LEDBlinky only loads signed animations, and SpinDoctor's files aren't signed:
+1. Copy the file into LEDBlinky's `lwa` folder.
+2. Pick it under **Animations** on the LEDBlinky page and choose **Save**, or use
+   `ledblinky patch-settings --fe-lwa "<file name>" --apply`. Only the settings
+   you change are written, and the file has to be in the `lwa` folder.
+
+### Signing (optional)
+
+SpinDoctor's files aren't signed, and LEDBlinky plays them as they are. Only its
+LedBlinky Config program checks for a signature. To add one:
 
 1. Open the file in `LEDBlinkyAnimationEditor.exe` (in LEDBlinky's
    `Plugins\LEDBlinky` folder).
 2. Choose **Animation > Save As** without editing anything. Saving signs the
    file and matches it to the editor's own input map.
-3. Copy the saved file into LEDBlinky's `lwa` folder.
-4. Pick it on the LEDBlinky page's **Settings.ini** section, or with
-   `ledblinky patch-settings --fe-lwa "<file name>" --apply`. Only the settings
-   you change are written, and the file has to be in the `lwa` folder.
 
-Editing a signed file by hand breaks its signature; make a new one instead.
+Editing a signed file by hand breaks its signature.
 
 ## If something looks wrong
 
@@ -81,7 +85,8 @@ Editing a signed file by hand breaks its signature; make a new one instead.
   animation:** LEDBlinky's `Settings.ini` has `LightFEControls=1`, which lights
   the frontend's controls on their own. Set it to `0` to let the animation use
   every button. Which you prefer is up to you.
-- **LEDBlinky says the signature is missing:** the file wasn't saved through
-  the Animation Editor (see above).
+- **LedBlinky Config says the signature is missing or invalid:** the file wasn't
+  saved through the Animation Editor. It still plays; to stop the message, sign
+  it (see above).
 - **An effect lights the wrong buttons:** check your `LEDBlinkyInputMap.xml`
-  with the button map test.
+  with the button test.

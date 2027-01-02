@@ -373,7 +373,7 @@ Options: `--help`.
   - `ledblinky admin-leds add`: Add the admin LED buttons to games/consoles that don't have them. Options: `--emulator`, `--exit`, `--pause`, `--select`, `--apply`, `--no-backup`, `--help`.
   - `ledblinky admin-leds randomize`: Assign a random admin color per control group (per-game variety). Options: `--buttons`, `--seed`, `--emulator`, `--games`, `--game`, `--apply`, `--no-backup`, `--help`.
   - `ledblinky admin-leds remove`: Remove the admin LED buttons (they go dark in-game). Options: `--emulator`, `--apply`, `--no-backup`, `--help`.
-  - `ledblinky admin-leds set`: Set uniform in-game admin colors/state across all games (default mode). Options: `--exit`, `--pause`, `--select`, `--search-off`, `--lmouse-off`, `--rmouse-off`, `--search-on`, `--lmouse-on`, `--rmouse-on`, `--emulator`, `--games`, `--game`, `--add-missing`, `--apply`, `--no-backup`, `--help`.
+  - `ledblinky admin-leds set`: Set uniform in-game admin colors/state across all games (default mode). Options: `--exit`, `--pause`, `--select`, `--search-off`, `--lmouse-off`, `--rmouse-off`, `--search-on`, `--lmouse-on`, `--rmouse-on`, `--system/-s`, `--emulator`, `--games`, `--game`, `--add-missing`, `--apply`, `--no-backup`, `--help`.
   - `ledblinky admin-leds show`: Print which admin buttons light in-game, and in what colors. Options: `--emulator`, `--by-console`, `--help`.
 - `ledblinky audit`: Show LEDBlinky coverage of the wheel games: covered / can be added / no data. Options: `--system/-s`, `--all-roms`, `--report`, `--help`.
 - `ledblinky check`: Find LedBlinky process hooks in HyperSpin's menu settings, and wheel sections it can't reach. Options: `--menus`, `--help`.
@@ -383,14 +383,14 @@ Options: `--help`.
   - `ledblinky colors edit COLOR_NAME`: Edit a color definition and propagate the rename to all LEDBlinky files. Options: `--name`, `--hex`, `--rgb`, `--apply`, `--no-backup`, `--help`.
   - `ledblinky colors list`: List all named color definitions from Color-RGB.ini. Options: `--help`.
   - `ledblinky colors normalize`: Convert hex-format Colors.ini entries to named P1_BUTTON format. Options: `--apply`, `--no-backup`, `--verbose`, `--help`.
-  - `ledblinky colors randomize`: Give each game its own random button colors. Options: `--seed`, `--apply`, `--no-backup`, `--verbose`, `--help`.
+  - `ledblinky colors randomize`: Give each game its own random button colors. Options: `--system/-s`, `--game`, `--every-wheel`, `--seed`, `--apply`, `--no-backup`, `--verbose`, `--help`.
   - `ledblinky colors sync-players`: Mirror P1 colors to all additional players based on controls.ini. Options: `--apply`, `--no-backup`, `--override`, `--verbose`, `--help`.
   - `ledblinky colors unify`: Light every lit button of a wheel or game in one color. Options: `--color`, `--system/-s`, `--game`, `--keep-admin`, `--apply`, `--no-backup`, `--verbose`, `--help`.
 - `ledblinky fill-defaults`: Add default Colors.ini entries for ROMs with no LED mapping. Options: `--color`, `--buttons`, `--players`, `--admin-buttons`, `--admin-color`, `--override-uniform`, `--no-add-keys`, `--system`, `--apply`, `--no-backup`, `--verbose`, `--help`.
 - `ledblinky fix`: Comment out LEDBlinky process hooks in HyperSpin's Search / Genre / Favorites menu settings. Options: `--apply`, `--output-dir`, `--no-backup`, `--menus`, `--help`.
 - `ledblinky generate`: Add the missing LEDBlinky controls.ini and Colors.ini entries. Options: `--system/-s`, `--all-roms`, `--overwrite`, `--apply`, `--output-dir`, `--verbose`, `--help`.
 - `ledblinky inspect-rom ROM_NAME`: Diagnose why a ROM's LED colors may not be applying. Options: `--help`.
-- `ledblinky lwax`: Build raw (unsigned) .lwax animation files from LEDBlinkyInputMap.xml. Options: `--help`.
+- `ledblinky lwax`: Make .lwax animation files that fit this cabinet, from LEDBlinkyInputMap.xml. Options: `--help`.
   - `ledblinky lwax batch`: Generate the whole color-diverse pattern library (~280 raw .lwax files). Options: `--output`, `--apply`, `--help`.
   - `ledblinky lwax calibrate`: Light each control a distinct, named color to map buttons to positions. Options: `--labels`, `--name`, `--output`, `--apply`, `--help`.
   - `ledblinky lwax cute`: Build a smooth multi-color cute_* animation, or a new colorway of one. Options: `--list`, `--json`, `--theme`, `--pattern`, `--color`, `--color2`, `--color3`, `--seed`, `--name`, `--output`, `--apply`, `--help`.
@@ -398,8 +398,9 @@ Options: `--help`.
   - `ledblinky lwax flash-check PATHS`: Score .lwax animations for flashing. Read-only. Options: `--help`.
 - `ledblinky patch-settings`: Patch Settings.ini to fix animations and silence unused buttons. Options: `--fe-lwa`, `--ss-lwa`, `--game-lwa`, `--apply`, `--no-backup`, `--verbose`, `--help`.
 - `ledblinky profiles`: Give every game a profile that lights only the buttons it can use. Options: `--apply`, `--no-backup`, `--verbose/-v`, `--help`.
-- `ledblinky prune`: Remove controls.ini / Colors.ini entries for games in no wheel. Options: `--apply`, `--no-backup`, `--verbose`, `--help`.
-- `ledblinky setup`: Run the full MAME LED setup in one step: generate + sync-players. Options: `--all-roms`, `--overwrite`, `--apply`, `--no-backup`, `--verbose`, `--help`.
+- `ledblinky prune`: Remove controls.ini / Colors.ini entries for games in no wheel. Options: `--apply`, `--no-backup`, `--verbose`, `--json`, `--help`.
+- `ledblinky setup`: Run the full MAME LED setup in one step: generate + sync-players. Options: `--all-roms`, `--overwrite`, `--all-steps`, `--apply`, `--no-backup`, `--verbose`, `--help`.
+- `ledblinky undo [COPY]`: List the automatic copies of LEDBlinky's files, or put one back. Options: `--json`, `--apply`, `--help`.
 
 ## `lightgun`
 

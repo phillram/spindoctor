@@ -46,6 +46,7 @@ from .ledblinky import (
     is_mame_named as is_mame_named,
     ledblinky_file,
     wheel_section_name,
+    one_change,
 )
 from .ledblinky_library import Library, RawIni, find_community_controls, render_section
 from .mame_pedals import PEDAL
@@ -3132,8 +3133,10 @@ class ProfileBuilder:
                 raise ValueError(f"The new {path.name} would be broken XML ({exc}). Nothing was written.") from exc
         return data
 
-    def write(self, dry_run: bool, backup: bool = True) -> ProfilesResult:
-        """Write the changed files, or nothing at all when one of them can't be written as planned."""
+    def write(self, dry_run: bool, backup: bool = True, before: str = "Button profiles") -> ProfilesResult:
+        """Write the changed files, or nothing at all when one of them can't be written as planned.
+
+        *before* is what the Undo list says the copies were made before."""
         self.result.dry_run = dry_run
         xml_text = None
         if self.doc.text != self._xml_original:
@@ -3145,10 +3148,9 @@ class ProfileBuilder:
         # before the first one changes.
         ready = [(path, self._encode(path, text)) for path, text in outputs if text is not None]
         if backup and not dry_run:
-            for path, _data in ready:
-                b = _backup(path, _config_backup_dir(self.config))
-                if b:
-                    self.result.backups.append(b)
+            with one_change(before):
+                copies = [_backup(path, _config_backup_dir(self.config)) for path, _data in ready]
+            self.result.backups.extend(b for b in copies if b)
         done: list[tuple[Path, bytes]] = []
         try:
             for path, data in ready:
@@ -3242,4 +3244,4 @@ def sync_collection(config: Config, system: str, dry_run: bool = True,
     """Refresh one collection wheel's profiles (called after a wheel rebuild)."""
     b = ProfileBuilder(config)
     b.collection(system)
-    return b.write(dry_run=dry_run, backup=backup)
+    return b.write(dry_run=dry_run, backup=backup, before=f"Lights of {system}")

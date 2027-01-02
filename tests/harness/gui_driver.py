@@ -267,9 +267,9 @@ def _safe(call):
 
 
 def _unset(value) -> bool:
-    """Blank, or a "(leave unchanged)"-style placeholder choice."""
+    """Blank, or a "No change" or "(leave unchanged)"-style placeholder choice."""
     text = str(value).strip()
-    return not text or (text.startswith("(") and text.endswith(")"))
+    return not text or text == "No change" or (text.startswith("(") and text.endswith(")"))
 
 
 def filled_tick(filled) -> bool:
@@ -612,7 +612,7 @@ class GuiDriver:
                 # The first real choice: some lists start with a blank or "(leave unchanged)".
                 choice = next((str(v) for v in (w.cget("values") or ()) if not _unset(v)), "")
                 if choice:
-                    undo.append(lambda w=w: w.set(""))
+                    undo.append(lambda w=w, before=w.get(): w.set(before))
                     w.set(choice)
                     w.event_generate("<<ComboboxSelected>>")
                     filled.append("{}={}".format(" ".join(_field_hint(w).split()).rstrip(":") or "choice", choice))

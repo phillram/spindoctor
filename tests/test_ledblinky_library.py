@@ -8,6 +8,7 @@ back exactly as they were. Every fixture lives in a temp dir; MAME never runs
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import time
@@ -291,7 +292,7 @@ def test_generate_adds_only_missing_wheel_games_and_parents(cab):
     assert ll.RawIni(_text(controls)).render(remove=new).rstrip() == _text(CONTROLS).rstrip()
     assert b"\r\n[galaga]\r\nnumPlayers=2\r\n" in controls     # the file's own line ends
     # Backups went to backup_dir, not next to the live files.
-    assert sorted(p.name.split(".")[0] for p in (cab.tmp / "backups" / "LEDBlinky").iterdir()) \
+    assert sorted(p.name.split(".")[0] for p in (cab.tmp / "backups" / "LEDBlinky").glob("*.bak")) \
         == ["Colors", "controls"]
 
 
@@ -347,6 +348,59 @@ def test_setup_uses_the_wheel_scope(cab):
     assert "galaga" in _names(cab.controls.read_bytes())
 
 
+def _menu_settings(cab):
+    return _write(cab.hs / "Menu" / "Search" / "Settings.ini",
+                  "[Main]\nStart_Hyperspin_Process=C:\\LEDBlinky\\LEDBlinky.exe 1\n")
+
+
+def test_setup_all_steps_sets_up_every_wheel_as_one_change(cab, monkeypatch):
+    """`profiles` had to be run by hand in Console, and after `setup`, or it had nothing to read."""
+    _menu_settings(cab)
+    menu = cab.hs / "Menu" / "Search" / "Settings.ini"
+    before = {path: path.read_bytes() for path in (menu, cab.controls, cab.colors)}
+    seen = []
+
+    def profiles(config):
+        seen.append(_names(cab.controls.read_bytes()))
+        return types.SimpleNamespace(write=lambda dry_run, backup: lp.ProfilesResult(dry_run=dry_run))
+    monkeypatch.setattr(lp, "plan_profiles", profiles)
+
+    preview = _run("setup", "--all-steps")
+    assert {path: path.read_bytes() for path in before} == before
+    assert "1. Menu fix" in preview and "4. Button profiles" in preview and "5. Check" in preview
+    out = _run("setup", "--all-steps", "--apply")
+    assert b";Start_Hyperspin_Process" in menu.read_bytes()
+    assert "galaga" in seen[-1]                     # profiles came after the games were added
+    assert out.index("2/5 MAME games") < out.index("3/5 Players") < out.index("4/5 Button profiles")
+    assert "All steps are done" in out
+
+    (entry,) = ledblinky.undo_entries(cab.cfg)
+    assert entry.before == "Set up lights"
+    _run("undo", entry.id, "--apply")
+    assert {path: path.read_bytes() for path in before} == before
+
+
+def test_setup_all_steps_stops_at_the_first_step_that_fails(cab):
+    _menu_settings(cab)
+    cab.cfg.mame_executable = ""
+    result = CliRunner().invoke(cli, ["ledblinky", "setup", "--all-steps", "--apply"])
+    assert result.exit_code == 1
+    flat = " ".join(unstyle(result.output).split())
+    assert "Step 2 of 5 failed, so the 3 after it didn't run" in flat and "3/5" not in flat
+    assert cab.controls.read_bytes() == CONTROLS
+
+
+def test_setup_all_steps_without_a_mame_wheel_leaves_the_mame_steps_out(cab, monkeypatch):
+    for wheel in ("MAME", "MAME Hidden Gems", "Capcom Play System II", "Colecovision"):
+        (cab.hs / "Databases" / wheel / f"{wheel}.xml").unlink()
+    _menu_settings(cab)
+    cab.cfg.mame_executable = ""
+    monkeypatch.setattr(lp, "plan_profiles", lambda config: types.SimpleNamespace(
+        write=lambda dry_run, backup: lp.ProfilesResult(dry_run=dry_run)))
+    out = _run("setup", "--all-steps")
+    assert "No wheel uses MAME games" in out and "2/2 Button profiles" in out
+
+
 def test_setup_with_overwrite_says_what_it_replaces_and_where_the_original_is(cab):
     """It named only the copy made after step 1 had changed the file."""
     assert "Would replace existing: 1 controls, 1 colors" in _run("setup", "--overwrite")
@@ -387,7 +441,7 @@ def test_prune_saves_to_the_library_first_then_trims(cab):
     assert sorted(lib.colors.entries()) == ["dkong", "robby"]
     assert lib.community_path.read_text(encoding="utf-8").startswith("[galaga]")
     # Backups of both files.
-    assert len(list((cab.tmp / "backups" / "LEDBlinky").iterdir())) == 2
+    assert len(list((cab.tmp / "backups" / "LEDBlinky").glob("*.bak"))) == 2
 
 
 def test_prune_keeps_parents_of_wheel_games(cab):
@@ -657,25 +711,50 @@ def test_profiles_read_the_community_file_from_the_library(builder_cab):
 # ── GUI ───────────────────────────────────────────────────────────────────────
 
 
-def _gui_stub(all_roms=False, apply=False):
-    calls = []
-    flag = types.SimpleNamespace
-    return types.SimpleNamespace(
-        _led_all_roms_var=flag(get=lambda: all_roms), _led_overwrite_var=flag(get=lambda: False),
-        _global_apply_var=flag(get=lambda: apply), _global_verbose_var=flag(get=lambda: False),
-        _run_cli=lambda binary, args: calls.append(args), calls=calls)
+def _led_gui(all_roms=False, overwrite=False, apply=False, answer=True):
+    app = object.__new__(gui._SpinDoctorGUI)
+    for name, value in (("_led_all_roms_var", all_roms), ("_led_overwrite_var", overwrite),
+                        ("_global_apply_var", apply), ("_global_verbose_var", False)):
+        setattr(app, name, types.SimpleNamespace(get=lambda value=value: value))
+    app.calls, app.asked = [], []
+    app._run_cli = lambda binary, args: app.calls.append(args)
+    app.messagebox = types.SimpleNamespace(askyesno=lambda title, text: app.asked.append(text) or answer)
+    app._run_background = lambda work, done, failed: done(work())
+    return app
 
 
 def test_gui_buttons_use_the_wheel_scope_unless_all_roms_is_checked():
-    stub = _gui_stub()
-    gui._SpinDoctorGUI._run_led_generate(stub)
-    gui._SpinDoctorGUI._run_led_audit(stub)
-    gui._SpinDoctorGUI._run_led_setup(stub)
-    assert stub.calls == [["ledblinky", "generate"], ["ledblinky", "audit"], ["ledblinky", "setup"]]
-    stub = _gui_stub(all_roms=True, apply=True)
-    gui._SpinDoctorGUI._run_led_generate(stub)
-    gui._SpinDoctorGUI._run_led_prune(stub)
-    assert stub.calls == [["ledblinky", "generate", "--all-roms", "--apply"], ["ledblinky", "prune", "--apply"]]
+    app = _led_gui()
+    for run in (app._run_led_generate, app._run_led_audit, app._run_led_setup, app._run_led_profiles):
+        run()
+    assert app.calls == [["ledblinky", "generate"], ["ledblinky", "audit"], ["ledblinky", "setup", "--all-steps"],
+                         ["ledblinky", "profiles"]]
+    app = _led_gui(all_roms=True, apply=True)
+    app._run_led_setup()
+    app._run_led_generate()
+    assert app.calls == [["ledblinky", "setup", "--all-steps", "--all-roms", "--apply"],
+                         ["ledblinky", "generate", "--all-roms", "--apply"]]
+    assert app.asked == []
+
+
+@pytest.mark.parametrize("apply, answer, ran", [(True, True, True), (True, False, False), (False, False, True)])
+def test_gui_asks_before_set_up_replaces_colors_made_by_hand(apply, answer, ran):
+    app = _led_gui(overwrite=True, apply=apply, answer=answer)
+    app._run_led_setup()
+    assert len(app.asked) == apply and bool(app.calls) is ran
+
+
+@pytest.mark.parametrize("answer", [True, False])
+def test_gui_asks_before_it_removes_entries(cab, answer):
+    before = {path.name: path.read_bytes() for path in (cab.controls, cab.colors)}
+    app = _led_gui(apply=True, answer=answer)
+    app._cli_json = lambda args, timeout=None: json.loads(CliRunner().invoke(cli, args).output)
+    app._run_led_prune()
+    removed = app._cli_json(["ledblinky", "prune", "--json"])["removed"]
+    assert all(removed.values())
+    assert all(f"{len(names)} in {file}" in app.asked[0] for file, names in removed.items())
+    assert app.calls == [["ledblinky", "prune", "--apply"]] * answer
+    assert {path.name: path.read_bytes() for path in (cab.controls, cab.colors)} == before
 
 
 @pytest.mark.parametrize("operation", ("remove", "replace"))

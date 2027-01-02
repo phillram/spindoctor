@@ -915,6 +915,7 @@ def test_presets_give_everything_their_command_needs():
     ("config", "show"),
     # lightgun detect scans for hardware — diagnostic, not a write preview.
     ("lightgun", "detect"),
+    ("ledblinky", "undo", "--json"),
 ])
 def test_read_only_invocations_are_recognized(args):
     """Read-only commands must NOT get the DRY RUN banner.
@@ -5066,7 +5067,7 @@ def test_repeated_controls_appear_once(monkeypatch):
         assert health == ["Setup", "Diagnostics"]
         assert page_buttons("Metadata & Media").count("Restore the game list…") == 1
         led = page_buttons("LEDBlinky")
-        assert led.count("Normalize Colors.ini") == 1
+        assert led.count("Convert old colors") == 1
         assert "Create backup now" not in page_buttons("Migration")
         assert "Back up…" in page_buttons("Migration")
         assert not hasattr(app, "_games_system_combo")
@@ -5706,13 +5707,12 @@ def test_led_restore_button_can_replace_the_ledblinky_folder(monkeypatch, tmp_pa
     (live / "Settings.ini").write_text("changed", encoding="utf-8")
 
     app = object.__new__(gui._SpinDoctorGUI)
-    app._led_restore_path_var = _Value(str(plan.backup_root))
     app._global_apply_var = _Value(True)
     app._global_verbose_var = _Value(False)
     app.messagebox = SimpleNamespace(askyesno=Mock(return_value=True))
     app._run_cli = Mock()
 
-    app._run_led_restore()
+    app._run_led_restore(str(plan.backup_root))
 
     app.messagebox.askyesno.assert_called_once()
     result = CliRunner().invoke(cli_mod.cli, app._run_cli.call_args.args[1])
@@ -6359,12 +6359,10 @@ def test_game_lists_load_for_a_not_in_wheel_system(monkeypatch):
     assert seen == ["Orphan"]
 
 
-def test_fill_defaults_badge_binding_is_added_once(monkeypatch):
+def test_the_badge_binding_of_a_system_list_is_added_once(monkeypatch):
     app, _tk = _build_gui_for_test(monkeypatch)
     try:
-        combo = getattr(app, "_fd_system_combo", None)
-        if combo is None:
-            pytest.skip("Fill Defaults combo not built")
+        combo = app._current_system_combo
         _fake_systems(monkeypatch, ["MAME"])
         app._refresh_systems()
         before = combo.bind("<<ComboboxSelected>>")
@@ -8583,46 +8581,164 @@ def test_removing_every_saved_match_follows_apply_changes(monkeypatch, apply_on)
 # ─── LEDBlinky: animations, and questions before a big change ─────────────────
 
 
-def _led_settings_gui(monkeypatch, config_home, led_dir, settings):
-    from spindoctor import config
-
-    (led_dir / "lwa").mkdir(parents=True)
+def test_patch_settings_sends_only_what_changed_in_the_form(tmp_path):
+    """All three values were written back, over a change made in LEDBlinky since."""
+    (tmp_path / "lwa").mkdir()
     for name in ("Fade.lwa", "Saver.lwa"):
-        (led_dir / "lwa" / name).touch()
-    (led_dir / "Settings.ini").write_text(settings, encoding="utf-8")
+        (tmp_path / "lwa" / name).touch()
+    settings = tmp_path / "Settings.ini"
     app = object.__new__(gui._SpinDoctorGUI)
     for which in ("fe", "ss", "game"):
-        setattr(app, f"_led_{which}_lwa_var", _Value(gui._LWA_LEAVE_UNCHANGED))
+        setattr(app, f"_led_{which}_lwa_var", _Value(gui._LED_NO_CHANGE))
         setattr(app, f"_led_{which}_lwa_combo", {})
     app._global_apply_var, app._global_verbose_var = _Value(True), _Value(False)
     app._run_cli, app._flash_status = Mock(), Mock()
-    config.save_config(config.Config())
-    app._refresh_led_lwa_list()                    # the page was opened before the folder was set
-    config.save_config(config.Config(ledblinky_dir=str(led_dir)))
-    return app
 
+    def page_shown(led_dir=str(tmp_path)):
+        app._show_led_animations(*app._read_led_animations(gui.Config(ledblinky_dir=led_dir)))
 
-def test_patch_settings_sends_only_what_changed_in_the_form(monkeypatch, config_home, tmp_path):
-    """All three values were written back, over a change made in LEDBlinky since."""
-    app = _led_settings_gui(monkeypatch, config_home, tmp_path / "LEDBlinky",
-                            "[GameOptions]\nGamePlayLWAFile=<Random>\n[FEOptions]\nFELWAFile=Fade.lwa\n")
+    page_shown("")                                 # before the folder is set
+    settings.write_text("[GameOptions]\nGamePlayLWAFile=<Random>\n[FEOptions]\nFELWAFile=Fade.lwa\n", encoding="utf-8")
     app._run_led_patch_settings()
     app._run_cli.assert_not_called()               # nothing was picked, so nothing is cleared
     app._flash_status.assert_called_once()
 
-    app._refresh_led_lwa_list()
-    assert (app._led_fe_lwa_var.get(), app._led_game_lwa_var.get()) == ("Fade.lwa", "<Random>")
+    page_shown()
+    assert (app._led_fe_lwa_var.get(), app._led_ss_lwa_var.get(), app._led_game_lwa_var.get()) == (
+        "Fade.lwa", gui._LED_NO_CHANGE, "Random")
     app._led_fe_lwa_var.set("Saver.lwa")
+    page_shown()                                   # another command ran before it was saved
     app._run_led_patch_settings()
     assert app._run_cli.call_args.args[1] == ["ledblinky", "patch-settings", "--fe-lwa", "Saver.lwa", "--apply"]
 
     # What was written is where the next change starts from.
-    settings = tmp_path / "LEDBlinky" / "Settings.ini"
     settings.write_text(settings.read_text(encoding="utf-8").replace("Fade.lwa", "Saver.lwa"), encoding="utf-8")
-    app._run_cli.call_args.kwargs["on_complete"](0)
-    app._led_game_lwa_var.set("")
+    page_shown()
+    app._led_game_lwa_var.set("None")
+    app._led_ss_lwa_var.set("Random montage")
     app._run_led_patch_settings()
-    assert app._run_cli.call_args.args[1] == ["ledblinky", "patch-settings", "--game-lwa", "", "--apply"]
+    assert app._run_cli.call_args.args[1] == [
+        "ledblinky", "patch-settings", "--ss-lwa", "<Random Montage>", "--game-lwa", "", "--apply"]
+
+
+# ─── LEDBlinky: what is set now, and undo ─────────────────────────────────────
+
+
+def _led_page(monkeypatch, tmp_path):
+    """The LEDBlinky page, with its folder and two systems. Returns (app, folder, what was run)."""
+    from spindoctor import config
+    from tests.harness.cabinet import build_cabinet, write_config
+
+    cab = build_cabinet(tmp_path / "Cab")
+    write_config(cab, backup_dir=str(tmp_path / "Backups"))
+    (cab.ledblinky / "Color-RGB.ini").write_text("[Colors]\nRed=48,0,0\nBlue=0,0,48\nBlack=0,0,0\n", encoding="utf-8")
+    (cab.ledblinky / "Colors.ini").write_text("[pacman]\nP1_BUTTON1=Red\n", encoding="utf-8")
+    monkeypatch.setattr(gui, "CONFIG_FILE", config.CONFIG_FILE)
+    app, _tk = _build_gui_for_test(monkeypatch)
+    app.root.update()
+    app._load_led_cute_themes = Mock()
+    app._run_background = _run_now
+    ran = []
+    app._run_cli = lambda _binary, args, on_complete=None: ran.append(args)
+    app._refresh_systems()
+    _pick_in_sidebar(app, "MAME")
+    app._select_page("LEDBlinky")
+    app.root.update()
+    return app, cab.ledblinky, ran
+
+
+def _pick_in_sidebar(app, system):
+    app._current_system_var.set(system)
+    app._current_system_combo.event_generate("<<ComboboxSelected>>")
+    app.root.update()
+
+
+def _wait_for(app, text):
+    """The line under the Game box is read a moment after the last key."""
+    end = time.monotonic() + 5
+    while app._led_now_label.cget("text") != text and time.monotonic() < end:
+        app.root.update()
+        time.sleep(0.01)
+    assert app._led_now_label.cget("text") == text
+
+
+def test_led_page_follows_the_sidebar_and_says_what_is_set_now(monkeypatch, config_home, tmp_path):
+    app, led, ran = _led_page(monkeypatch, tmp_path)
+    try:
+        assert app._system_heading.cget("text") == "SYSTEM"
+        assert app._uc_system_var.get() == "MAME" and "pacman" in app._uc_game_combo["values"]
+        assert app._led_scope_label.cget("text") == "For every game on MAME"
+        app._uc_game_var.set("pacman")
+        _wait_for(app, "Now: Red")
+        assert app._led_scope_label.cget("text") == "For pacman on MAME"
+
+        # A command changed the file, and the page shows it.
+        (led / "Colors.ini").write_text("[pacman]\nP1_BUTTON1=Blue\nP1_BUTTON2=Blue\n", encoding="utf-8")
+        app._show_new_folders(gui.load_config())
+        assert "Blue" in app._led_now_label.cget("text")
+
+        # Another system starts with every game: no game of MAME's is left in the box.
+        _pick_in_sidebar(app, "Nintendo Entertainment System")
+        assert app._uc_game_var.get() == gui._UC_EVERY_GAME and "pacman" not in app._uc_game_combo["values"]
+
+        app._uc_every_var.set(True)
+        app._led_scope_changed()
+        assert app._uc_game_combo.instate(["disabled"])
+        assert app._led_scope_label.cget("text") == "For every game on every wheel"
+        assert app._uc_color_combo["values"] == ("Red", "Blue")        # Black would dim every button
+    finally:
+        app.root.destroy()
+
+
+def test_led_undo_lists_every_copy_and_puts_the_picked_one_back(monkeypatch, config_home, tmp_path):
+    from click.testing import CliRunner
+
+    from spindoctor import cli as cli_mod
+    from spindoctor import ledblinky
+    from spindoctor.backup import apply_backup, plan_backup
+
+    app, led, ran = _led_page(monkeypatch, tmp_path)
+    try:
+        app._cli_json = lambda args, timeout=None: json.loads(CliRunner().invoke(cli_mod.cli, args).output)
+        app._run_led_undo()
+        assert ran == [] and "No copies yet" in app._led_copies_var.get()
+
+        cfg = gui.load_config()
+        original = (led / "Colors.ini").read_bytes()
+        ledblinky.unify_colors(cfg, "Blue", system="MAME", dry_run=False)
+        ledblinky.scale_colors_brightness(cfg, 50, dry_run=False)
+        app._show_new_folders(cfg)
+        titles = app._led_copies_combo["values"]
+        assert len(titles) == 2 and app._led_copies_combo.current() == 0
+        older = next(i for i, title in enumerate(titles) if title.endswith('before "One color: Blue (MAME)"'))
+        app._led_copies_combo.current(older)
+        app._led_copies_combo.event_generate("<<ComboboxSelected>>")
+        app.root.update()
+        assert "Colors.ini" in app._led_copy_label.cget("text")
+
+        # A newer copy doesn't change what is picked.
+        plan = plan_backup(cfg, tmp_path / "Backups", components=["ledblinky"])
+        apply_backup(plan, cfg)
+        app._show_new_folders(cfg)
+        assert app._led_copies_combo.get() == titles[older]
+        answers = [False, True]
+        asked = []
+        app.messagebox = SimpleNamespace(askyesno=lambda _title, text: asked.append(text) or answers.pop(0))
+        app._global_apply_var.set(True)
+        app._run_led_undo()
+        assert ran == [] and "Colors.ini" in asked[0]
+        app._run_led_undo()
+        assert CliRunner().invoke(cli_mod.cli, ran.pop()).exit_code == 0
+        assert (led / "Colors.ini").read_bytes() == original
+
+        # The full backup is in the list too, and is restored as a backup.
+        row = next(i for i, title in enumerate(app._led_copies_combo["values"]) if title.endswith("full backup"))
+        app._led_copies_combo.current(row)
+        app._global_apply_var.set(False)
+        app._run_led_undo()
+        assert ran == [["backup", "restore", "--backup", str(plan.backup_root), "--include", "ledblinky", "--overwrite"]]
+    finally:
+        app.root.destroy()
 
 
 # ─── LED animations (.lwax) ───────────────────────────────────────────────────
@@ -9411,13 +9527,14 @@ def test_lists_and_folders_follow_a_command_or_a_setup_save(monkeypatch, tmp_pat
         config.CONFIG_FILE.write_text(saved, encoding="utf-8")
 
         # Nothing of the old folders stays listed once they are gone from Setup.
+        app._select_page("LEDBlinky")
         app._color_tree.insert("", "end", iid="Old color")
         cfg = config.load_config()
         cfg.ledblinky_dir = str(tmp_path / "No colors here")
         config.save_config(cfg)
         app._reload_changed_views()
-        assert app._color_tree.get_children() == (gui._NO_COLORS_ROW,)
-        assert app._led_game_lwa_var.get() == gui._LWA_LEAVE_UNCHANGED
+        assert app._color_tree.get_children() == ()
+        assert app._led_game_lwa_var.get() == gui._LED_NO_CHANGE
 
         # An order that isn't saved yet stays.
         app._gwm_data.reverse()
@@ -9433,24 +9550,21 @@ def test_lists_and_folders_follow_a_command_or_a_setup_save(monkeypatch, tmp_pat
 def test_the_color_list_keeps_the_picked_row_and_follows_its_file(monkeypatch, config_home, tmp_path):
     """A preview emptied the selection, so Apply asked for a color again. And a
     brightness change or a restore showed the old colors until a restart."""
-    from click.testing import CliRunner
-
-    from spindoctor import cli as cli_mod
     from spindoctor import config
-    from spindoctor.backup import apply_backup, plan_backup
 
-    led, backups = tmp_path / "LEDBlinky", tmp_path / "backups"
+    led = tmp_path / "LEDBlinky"
     led.mkdir()
     palette = led / "Color-RGB.ini"
     palette.write_text("[Colors]\nRed=48,0,0\n007=0,48,0\nRed=1,1,1\n", encoding="utf-8")
-    cfg = config.Config(ledblinky_dir=str(led), backup_dir=str(backups))
+    cfg = config.Config(ledblinky_dir=str(led))
     config.save_config(cfg)
     app, _tk = _build_gui_for_test(monkeypatch)
     try:
         app._load_led_cute_themes = Mock()
-        app._cli_json = lambda args: json.loads(CliRunner().invoke(cli_mod.cli, args).output)
         app._run_background = lambda work, on_done, _on_error: on_done(work())
+        app.root.update()
         app._select_page("LEDBlinky")
+        app.root.update()
         tree = app._color_tree
         ran = []
         app._run_cli = lambda _binary, args, on_complete=None: (ran.append(args), on_complete and on_complete(0))
@@ -9468,25 +9582,15 @@ def test_the_color_list_keeps_the_picked_row_and_follows_its_file(monkeypatch, c
         assert ran[1] == ran[0] + ["--apply"]
         assert tree.selection() == ("Lime",) and tree.get_children() == ("Red", "Lime")
 
-        # Another command changed the file, and made the first backup.
-        assert app._led_restore_path_var.get() == ""
-        plan = plan_backup(cfg, backups, components=["ledblinky"])
-        apply_backup(plan, cfg)
+        # Another command changed the file.
         palette.write_text("[Colors]\nRed=24,0,0\nLime=0,24,0\n", encoding="utf-8")
         app._show_new_folders(config.load_config())
         assert str(tree.set("Lime", "g")) == "24" and tree.selection() == ("Lime",)
-        assert app._led_restore_path_var.get() == str(plan.backup_root)
-        # One the user picked stays.
-        app._led_restore_path_var.set("E:/Mine")
-        app._show_new_folders(config.load_config())
-        assert app._led_restore_path_var.get() == "E:/Mine"
 
         palette.unlink()
         app._show_new_folders(config.load_config())
-        row, = tree.get_children()
-        assert tree.set(row, "name") == "No colors: the LEDBlinky folder has no Color-RGB.ini."
-        tree.selection_set(row)
-        app.root.update()
+        assert tree.get_children() == ()
+        assert app._color_table._empty.cget("text") == "No colors: the LEDBlinky folder has no Color-RGB.ini."
         app._run_color_edit()
         assert len(ran) == 2
     finally:

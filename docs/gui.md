@@ -232,23 +232,35 @@ the list, with the reason.
 
 ### LEDBlinky
 
-Set up controls, generate/audit/prune profiles, adjust colors and brightness,
-manage lighting behavior, and back up or restore the LEDBlinky folder.
-**LED animations (.lwax)** makes animations
-(cute themes and your own colorways of them, fades, a button map test, the
-pattern library) and rates any animation for flashing. New animations need
-signing in LEDBlinky's Animation Editor: see [LED animations](led-animations.md).
+Change button colors and light animations. The page works on the sidebar's
+system, or on one **Game** of it; **Every wheel** takes the whole cabinet.
 
-With **Apply changes** on, **Make them one color**, **Randomize colors**, and a
-fill that overrides games of one color ask first, and say how many games change
-or lose their own colors. Brightness 100% is your own colors, as they were
-before you dimmed them. **Restore from** starts with the newest backup that has
-LEDBlinky's files.
+- **Colors**: one color, or random ones for each game. **Now** shows what is set
+  for the system or game you picked.
+- **Exit, Pause, and Select in a game**: what those buttons do during a game.
+  Search and the mouse buttons are in a fold below.
+- **Animations**: what plays in the menus, as a screen saver, and on the buttons
+  a game doesn't use. **Make or check an animation** makes new ones, and rates
+  any animation for flashing: see [LED animations](led-animations.md).
+- **Undo**: every automatic copy, with its time and the change it was made
+  before, and your full backups of the LEDBlinky folder. Pick one, and
+  **Put this copy back**. Copies from older versions show their time only.
+- **Set up lights**: runs the setup steps in the right order, and stops at the
+  first one that fails. **Run one step** runs one of them.
+- **Color names and brightness**: what each color name is, and how bright the
+  lights are. Brightness 100% is your own colors, as they were before you dimmed
+  them.
+- **Repairs**: checks for the Search menu, old color codes, entries for games in
+  no wheel, one game's lights, and MAME games with no colors.
 
-Run full setup before **Fill default colors**: the fill gives MAME games without
-an entry plain colors, and setup then skips them. LEDBlinky reads those colors
-only for wheels with MAME in the name; for every other wheel,
-`ledblinky profiles` sets up the lights.
+With **Apply changes** on, a change to every game of a system or of every wheel
+asks first, and says how many games change. So do **Remove unused entries**,
+**Put this copy back**, and a set up that replaces colors games have already.
+
+Run **Set up lights** before **Fill in colors**: the fill gives MAME games
+without an entry plain colors, and setup then skips them. LEDBlinky reads those
+colors only for wheels with MAME in the name; for every other wheel, the button
+profiles that **Set up lights** makes have the lights.
 
 ![LEDBlinky](screenshots/10-ledblinky.png)
 

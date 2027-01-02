@@ -858,9 +858,10 @@ ends LEDBlinky straight away (its quit, `LEDBlinky.exe 2`, would play a random
 
 LWAX is XML: frames have millisecond durations and controller-addressed intensity
 (0–48) and state (0/1) data; omitted values persist between frames.
-Generated files are **unsigned**. Open them in LEDBlinky's Animation Editor and
-use **Animation → Save As** to obtain a valid signature. Renaming/editing XML
-does not sign it.
+Generated files are **unsigned**, and LEDBlinky plays them as they are. Only
+LedBlinky Config checks for a signature: to add one, open the file in LEDBlinky's
+Animation Editor and use **Animation → Save As**. Renaming/editing XML does not
+sign it.
 
 `ledblinky lwax` offers fade, batch, cute, calibration and flash-check commands
 (also on the GUI's LEDBlinky page; how-to in [LED animations](led-animations.md)).

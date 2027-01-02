@@ -45,11 +45,13 @@ import sys
 import threading
 import xml.etree.ElementTree as ET
 import xml.sax.saxutils as _xml_saxutils
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache, partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Iterable, Optional
+from typing import TYPE_CHECKING, Callable, Iterable, Iterator, Optional
 
 from ._text import read_editable_text as _read_editable_text, write_windows_text as _write_windows_text
 from ._utils import atomic_write_bytes
@@ -747,13 +749,15 @@ def synth_colors_section(
 # ─── merge + emit ──────────────────────────────────────────────────────────────
 
 
-def _backup(path: Path, backup_dir: Optional[Path] = None) -> Optional[Path]:
+def _backup(path: Path, backup_dir: Optional[Path] = None, before: str = "") -> Optional[Path]:
     """Create a timestamped backup of *path*.
 
     When *backup_dir* is provided the backup is written to
     ``backup_dir / "LEDBlinky" / "<filename>.<stamp>.bak"`` (the subdirectory
     is created on demand).  When omitted the backup sits next to the source
     file as before.
+
+    *before* says what is about to change the file, for :func:`undo_entries`.
     """
     if not path.exists():
         return None
@@ -767,12 +771,225 @@ def _backup(path: Path, backup_dir: Optional[Path] = None) -> Optional[Path]:
     from ._utils import unique_path
     backup = unique_path(backup)
     shutil.copy2(path, backup)
+    _note_copy(path, backup, stamp, before)
     return backup
 
 
 def _config_backup_dir(config: "Config") -> Optional[Path]:
     """Return ``Path(config.backup_dir)`` when configured, else ``None``."""
     return Path(config.backup_dir) if getattr(config, "backup_dir", None) else None
+
+
+# ─── undo: the automatic copies, and what each was made before ────────────────
+
+#: SpinDoctor's record beside its copies: per copy, the file it is ``of``, what
+#: it was made ``before``, and the ``change`` that made it. One change can copy
+#: several files, which are only right together.
+COPIES_RECORD = "spindoctor-copies.json"
+
+
+@dataclass
+class _Change:
+    before: str
+    id: str = ""
+
+
+_change: "ContextVar[Optional[_Change]]" = ContextVar("ledblinky_change", default=None)
+
+
+@contextmanager
+def one_change(before: str) -> "Iterator[None]":
+    """Copies made inside are one entry of :func:`undo_entries`, made before *before*.
+
+    Inside another one this does nothing: setting up the lights is one change,
+    however many steps it takes."""
+    if _change.get() is not None:
+        yield
+        return
+    token = _change.set(_Change(before))
+    try:
+        yield
+    finally:
+        _change.reset(token)
+
+
+def _read_copies_record(folder: Path) -> "dict[str, dict[str, str]]":
+    try:
+        copies = json.loads((folder / COPIES_RECORD).read_text(encoding="utf-8"))["copies"]
+        return {name: {key: str(note[key]) for key in ("of", "before", "change")} for name, note in copies.items()}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def _note_copy(path: Path, backup: Path, stamp: str, before: str) -> None:
+    change = _change.get() or _Change(before)
+    notes = {name: note for name, note in _read_copies_record(backup.parent).items()
+             if (backup.parent / name).exists()}
+    if not change.id:
+        taken = {note["change"] for note in notes.values()}
+        change.id = next(i for i in itertools.chain([stamp], (f"{stamp}_{n}" for n in itertools.count(2)))
+                         if i not in taken)
+    notes[backup.name] = {"of": str(path), "before": change.before, "change": change.id}
+    try:
+        atomic_write_bytes(backup.parent / COPIES_RECORD, json.dumps({"copies": notes}, indent=1).encode("utf-8"))
+    except OSError:
+        pass        # the copy itself is there; the list then shows it with its time only
+
+
+def _scope_text(system: "Optional[str]", games: "Iterable[str]" = ()) -> str:
+    games = list(games)
+    if games:
+        return games[0] if len(games) == 1 else f"{len(games)} games"
+    return (system or "every wheel").replace("_", " ")
+
+
+def short_time(when: datetime) -> str:
+    """``1 Jan 14:20``, with the year when it isn't this one."""
+    year = f" {when.year}" if when.year != datetime.now().year else ""
+    return f"{when.day} {when:%b}{year} {when:%H:%M}"
+
+
+@dataclass
+class UndoEntry:
+    """One change's automatic copies, newest first in :func:`undo_entries`."""
+
+    id: str
+    when: datetime
+    before: str = ""     # "" when an older version made the copy
+    #: (the file, its copy)
+    files: "list[tuple[Path, Path]]" = field(default_factory=list)
+
+    @property
+    def time(self) -> str:
+        return short_time(self.when)
+
+    @property
+    def title(self) -> str:
+        """``1 Jan 14:20, before "One color"``; an older copy has its time and its file's name."""
+        return f'{self.time}, before "{self.before}"' if self.before else f"{self.time} ({self.files[0][0].name})"
+
+
+def _files_with_copies(config: Config) -> "list[Path]":
+    """Every file the commands here change and copy first."""
+    files: "list[Path]" = []
+    if config.ledblinky_dir:
+        led = Path(config.ledblinky_dir)
+        files = [led / CONTROLS_XML_NAME, ledblinky_file(led, COLORS_INI_NAME), ledblinky_file(led, CONTROLS_INI_NAME),
+                 led / COLOR_RGB_NAME, led / "Settings.ini"]
+    menus = (_menu_ini_path(config, menu) for menu in SEARCH_MENU_NAMES)
+    return files + [path for path in menus if path is not None]
+
+
+def _is_of(note: "dict[str, str]", path: Path) -> bool:
+    """Whether the noted copy is of *path*, also after the folders moved to another drive."""
+    if os.path.normcase(note["of"]) == os.path.normcase(str(path)):
+        return True
+    folder_and_name = [part.lower() for part in re.split(r"[\\/]", note["of"])[-2:]]
+    return folder_and_name == [path.parent.name.lower(), path.name.lower()]
+
+
+def _older_copy_is_of(copy: Path, path: Path, config: Config) -> bool:
+    """Whether a copy with no note is of *path*. ``ledblinky fix`` keeps its copies of a
+    HyperSpin menu's Settings.ini among those of LEDBlinky's own file of that name."""
+    if path.name.lower() != "settings.ini":
+        return True
+    try:
+        own = re.search(rb"^\s*\[(?:FEOptions|GameOptions)\]", copy.read_bytes(), re.M | re.I) is not None
+    except OSError:
+        return False
+    return own if path.parent == Path(config.ledblinky_dir) else not own and copy.parent == path.parent
+
+
+def undo_entries(config: Config) -> "list[UndoEntry]":
+    """Every automatic copy of LEDBlinky's files, newest first. Read-only."""
+    from .backup import sidecar_pattern
+
+    backup_dir = _config_backup_dir(config)
+    notes: "dict[Path, dict[str, dict[str, str]]]" = {}
+    found: "dict[str, UndoEntry]" = {}
+    first: "dict[tuple[str, Path], tuple[datetime, int]]" = {}
+    for path in _files_with_copies(config):
+        pattern = sidecar_pattern(path)
+        for folder in dict.fromkeys([path.parent] + ([backup_dir / "LEDBlinky"] if backup_dir else [])):
+            if not folder.is_dir():
+                continue
+            if folder not in notes:
+                notes[folder] = _read_copies_record(folder)
+            for copy in folder.iterdir():
+                match = pattern.fullmatch(copy.name)
+                if match is None:
+                    continue
+                note = notes[folder].get(copy.name)
+                if not (_is_of(note, path) if note else _older_copy_is_of(copy, path, config)):
+                    continue
+                try:
+                    when = datetime.strptime(match.group(1), "%Y%m%d_%H%M%S")
+                except ValueError:
+                    continue
+                key = note["change"] if note else copy.name
+                entry = found.setdefault(key, UndoEntry(key, when, note["before"] if note else ""))
+                entry.when = min(entry.when, when)
+                # A change of several steps can copy a file more than once: the first
+                # copy is the file as it was before all of them.
+                made = (when, int(match.group(2) or 1))
+                if made < first.get((key, path), (datetime.max, 0)):
+                    first[key, path] = made
+                    entry.files = [pair for pair in entry.files if pair[0] != path] + [(path, copy)]
+    from ._utils import numbered_path_key
+    return sorted(found.values(), key=lambda e: (e.when, numbered_path_key(Path(e.id))), reverse=True)
+
+
+@dataclass
+class UndoResult:
+    """Outcome of :func:`put_back`."""
+
+    entry: UndoEntry
+    dry_run: bool
+    changed: "list[Path]" = field(default_factory=list)
+    same: "list[Path]" = field(default_factory=list)     # already as in the copy
+    backups: "list[Path]" = field(default_factory=list)
+
+
+def put_back(config: Config, copy_id: str, dry_run: bool = True) -> UndoResult:
+    """Put the files of one :func:`undo_entries` entry back, all or none.
+
+    *copy_id* is the entry's ``id``, or ``latest``. The files as they are now
+    are copied first, so this can be undone too.
+
+    Raises ValueError for an unknown id, OSError when a file can't be read or
+    written."""
+    entries = undo_entries(config)
+    entry = next((e for e in entries if copy_id in (e.id, "latest")), None)
+    if entry is None:
+        raise ValueError(f"There is no copy {copy_id!r}." if entries
+                         else "There are no automatic copies yet: the first change makes one.")
+    result = UndoResult(entry, dry_run)
+    todo: "list[tuple[Path, bytes, Optional[bytes]]]" = []
+    for path, copy in entry.files:
+        data = copy.read_bytes()
+        now = path.read_bytes() if path.exists() else None
+        if data == now:
+            result.same.append(path)
+        else:
+            result.changed.append(path)
+            todo.append((path, data, now))
+    if dry_run or not todo:
+        return result
+    with one_change(f"Put back the copy of {entry.time}"):
+        result.backups = [b for b in (_backup(path, _config_backup_dir(config)) for path, _d, _n in todo) if b]
+    done: "list[tuple[Path, Optional[bytes]]]" = []
+    try:
+        for path, data, now in todo:
+            atomic_write_bytes(path, data)
+            done.append((path, now))
+    except OSError:
+        for path, now in done:
+            if now is None:
+                path.unlink()
+            else:
+                atomic_write_bytes(path, now)
+        raise
+    return result
 
 
 @dataclass
@@ -800,6 +1017,7 @@ class GenerateResult:
     backups: list[Path] = field(default_factory=list)
 
 
+@one_change("Add missing games")
 def generate_for_roms(
     config: Config,
     rom_names: Iterable[str],
@@ -1534,7 +1752,7 @@ def apply_fix(
         if changed and not dry_run:
             try:
                 if backup and output_base is None:
-                    _backup(src_ini, _config_backup_dir(config))
+                    _backup(src_ini, _config_backup_dir(config), before=f"{menu} menu fix")
                 dst_ini.parent.mkdir(parents=True, exist_ok=True)
                 _write_windows_text(dst_ini, new_text, source=src_ini)
                 info["wrote"] = True
@@ -1727,7 +1945,7 @@ def patch_ledblinky_settings(
 
     if changes and not dry_run:
         if backup:
-            result.backup_path = _backup(settings_path, _config_backup_dir(config))
+            result.backup_path = _backup(settings_path, _config_backup_dir(config), before="Animations")
         _write_windows_text(settings_path, new_text)
 
     return result
@@ -2100,33 +2318,34 @@ def apply_color_rename(
         return result
 
     # ── 3. Write with backups ─────────────────────────────────────────────────
-    _bd = _config_backup_dir(config)
-    if backup:
-        bp = _backup(color_rgb_path, _bd)
-        if bp:
-            result.backup_paths.append(bp)
-    originals = _read_brightness_record(color_rgb_path)
-    record = dict(originals)
-    record.pop(new_name.lower(), None)      # of an earlier color of that name
-    if old_name.lower() in originals and (new_r, new_g, new_b) == (None, None, None):
-        record[new_name.lower()] = originals[old_name.lower()]
-    if record != originals:
-        _write_brightness_record(color_rgb_path, record)
-    write_color_rgb_ini(header, updated_entries, color_rgb_path)
-
-    if colors_ini_count > 0:
-        if backup and colors_ini_path.exists():
-            bp = _backup(colors_ini_path, _bd)
+    with one_change(f"Color {old_name}" if new_name == old_name else f"Color {old_name}, now {new_name}"):
+        _bd = _config_backup_dir(config)
+        if backup:
+            bp = _backup(color_rgb_path, _bd)
             if bp:
                 result.backup_paths.append(bp)
-        _write_windows_text(colors_ini_path, new_colors_ini_text)
+        originals = _read_brightness_record(color_rgb_path)
+        record = dict(originals)
+        record.pop(new_name.lower(), None)      # of an earlier color of that name
+        if old_name.lower() in originals and (new_r, new_g, new_b) == (None, None, None):
+            record[new_name.lower()] = originals[old_name.lower()]
+        if record != originals:
+            _write_brightness_record(color_rgb_path, record)
+        write_color_rgb_ini(header, updated_entries, color_rgb_path)
 
-    if controls_xml_count > 0:
-        if backup and controls_xml_path.exists():
-            bp = _backup(controls_xml_path, _bd)
-            if bp:
-                result.backup_paths.append(bp)
-        _write_windows_text(controls_xml_path, new_controls_xml_text)
+        if colors_ini_count > 0:
+            if backup and colors_ini_path.exists():
+                bp = _backup(colors_ini_path, _bd)
+                if bp:
+                    result.backup_paths.append(bp)
+            _write_windows_text(colors_ini_path, new_colors_ini_text)
+
+        if controls_xml_count > 0:
+            if backup and controls_xml_path.exists():
+                bp = _backup(controls_xml_path, _bd)
+                if bp:
+                    result.backup_paths.append(bp)
+            _write_windows_text(controls_xml_path, new_controls_xml_text)
 
     return result
 
@@ -2215,7 +2434,7 @@ def add_color(
 
     originals = _read_brightness_record(color_rgb_path)
     if backup:
-        result.backup_path = _backup(color_rgb_path, _config_backup_dir(config))
+        result.backup_path = _backup(color_rgb_path, _config_backup_dir(config), before=f"New color {cleaned}")
     if originals.pop(cleaned.lower(), None):
         # Of an earlier color of that name: it would pass this one off as dimmed.
         _write_brightness_record(color_rgb_path, originals)
@@ -2444,7 +2663,7 @@ def normalize_colors_ini(
 
     if keys_converted > 0 and not dry_run:
         if backup:
-            result.backup_path = _backup(colors_ini_path, _config_backup_dir(config))
+            result.backup_path = _backup(colors_ini_path, _config_backup_dir(config), before="Convert old colors")
         _write_windows_text(colors_ini_path, "".join(out_lines))
 
     return result
@@ -2959,7 +3178,7 @@ def fill_default_colors(
 
     if needs_write and not dry_run:
         if backup:
-            result.backup_path = _backup(colors_ini_path, _config_backup_dir(config))
+            result.backup_path = _backup(colors_ini_path, _config_backup_dir(config), before="Fill in colors")
 
         if roms_to_override:
             new_text, _ = _rewrite_colors_ini_with_overrides(
@@ -3105,7 +3324,8 @@ def scale_colors_brightness(
 
     if not dry_run:
         if backup:
-            result.backup_path = _backup(color_rgb_path, _config_backup_dir(config))
+            result.backup_path = _backup(color_rgb_path, _config_backup_dir(config),
+                                         before=f"Brightness {factor * 100:.0f}%")
         _write_brightness_record(color_rgb_path, record)
         write_color_rgb_ini(header, scaled_entries, color_rgb_path)
 
@@ -3391,6 +3611,15 @@ def list_admin_led_emulators(config: Config) -> "list[str]":
     return sorted({_xml_unescape(n) for n in re.findall(r'<emulator emuname="([^"]+)"', text)})
 
 
+def wheel_emulator(config: Config, system: str) -> str:
+    """The ``emuname`` a wheel's lights are under. Raises ValueError when it has none."""
+    found = _emulator_in_text(_read_editable_text(_require_controls_xml(config)), system)
+    if found is None:
+        raise ValueError(f"{CONTROLS_XML_NAME} has no lights for {system} yet. Set them up first: "
+                         "spindoctor ledblinky setup --all-steps --apply")
+    return found
+
+
 def _palette_names(config: Config) -> "list[str]":
     """Named colors from Color-RGB.ini (empty list if the file is absent)."""
     color_rgb_path = Path(config.ledblinky_dir) / COLOR_RGB_NAME
@@ -3559,13 +3788,13 @@ def _set_admin_color_in_block(block: str, friendly: str, color: str) -> "tuple[s
 
 
 def _write_xml(result: AdminLedPatchResult, xml_path: Path, text: str,
-               config: Config, dry_run: bool, backup: bool) -> None:
+               config: Config, dry_run: bool, backup: bool, before: str) -> None:
     if dry_run or (result.active_changes == 0 and result.color_changes == 0
                    and result.keycode_changes == 0
                    and result.groups_changed == 0 and result.groups_added == 0):
         return
     if backup:
-        result.backup_path = _backup(xml_path, _config_backup_dir(config))
+        result.backup_path = _backup(xml_path, _config_backup_dir(config), before=before)
     _write_windows_text(xml_path, text)
 
 
@@ -3617,7 +3846,7 @@ def set_admin_led_controls(
     if not updates and not off_buttons and not on_buttons:
         raise ValueError("No admin LED updates requested.")
     if games and not emulator:
-        raise ValueError("--games requires --emulator (a game's group is in its wheel's section).")
+        raise ValueError("--game requires --system or --emulator (a game's group is in its wheel's section).")
 
     unknown = [k for k in updates if k not in ADMIN_LED_CONTROLS]
     if unknown:
@@ -3664,22 +3893,7 @@ def set_admin_led_controls(
     only_groups = None
     cloned_groups = set()
     if games:
-        _refuse_games_not_on_wheel(config, text, emulator, games)
-        pre, region, post = _scoped_region(text, emulator)
-        mame = is_mame_section(emulator)
-        region, names, cloned = _ensure_game_groups(region, games, clone=not mame)
-        missing = [g for g in games if g not in names]
-        if missing:
-            # A MAME game's group lists the buttons it lights; a copy of
-            # DEFAULT would light DEFAULT's buttons instead of the game's.
-            raise ValueError(
-                f"{', '.join(missing)}: no group of its own in the {emulator} section. "
-                "MAME games light the buttons Controls.ini lists, and a copy of "
-                "DEFAULT would light DEFAULT's instead, so it can't be changed alone."
-            )
-        cloned_groups = {_xml_unescape(names[g]).lower() for g in cloned}
-        text = pre + region + post
-        only_groups = {_xml_unescape(n).lower() for n in names.values()}
+        text, only_groups, cloned_groups = _only_these_games(config, text, emulator, games)
     matched_off: "set[str]" = set()
     matched_on: "set[str]" = set()
 
@@ -3719,7 +3933,8 @@ def set_admin_led_controls(
     result.already_dark = [b for b in off_buttons if b not in matched_off]
     # on-buttons that found no host control to attach to (can't be lit here)
     result.no_host = [b for b in on_buttons if b not in matched_on]
-    _write_xml(result, xml_path, text, config, dry_run, backup)
+    _write_xml(result, xml_path, text, config, dry_run, backup,
+               f"Exit, Pause, and Select ({_scope_text(emulator, games)})")
     return result
 
 
@@ -3922,6 +4137,29 @@ def _refuse_games_not_on_wheel(config: Config, text: str, emulator: str, games: 
         )
 
 
+def _only_these_games(
+    config: Config, text: str, emulator: str, games: "list[str]",
+) -> "tuple[str, set[str], set[str]]":
+    """Make ready to change *games* alone: ``(text, their groups, the groups added for them)``.
+
+    Group names are in lower case. Raises ValueError for a game that isn't on
+    the wheel, and for a MAME game with no group of its own."""
+    _refuse_games_not_on_wheel(config, text, emulator, games)
+    pre, region, post = _scoped_region(text, emulator)
+    region, names, cloned = _ensure_game_groups(region, games, clone=not is_mame_section(emulator))
+    missing = [g for g in games if g not in names]
+    if missing:
+        # A MAME game's group lists the buttons it lights; a copy of
+        # DEFAULT would light DEFAULT's buttons instead of the game's.
+        raise ValueError(
+            f"{', '.join(missing)}: no group of its own in the {emulator} section. "
+            "MAME games light the buttons Controls.ini lists, and a copy of "
+            "DEFAULT would light DEFAULT's instead, so it can't be changed alone."
+        )
+    return (pre + region + post, {_xml_unescape(n).lower() for n in names.values()},
+            {_xml_unescape(names[g]).lower() for g in cloned})
+
+
 def randomize_admin_led_controls(
     config: Config,
     buttons: "Optional[list[str]]" = None,
@@ -3942,7 +4180,8 @@ def randomize_admin_led_controls(
     Pass ``games`` (with ``emulator``) to recolor only those games: each named
     ROM first gets its own control group cloned from the emulator's DEFAULT (if
     it doesn't have one already), so it then draws its own random colors, and
-    every other group stays as it is.
+    every other group stays as it is.  A MAME game with no group is refused, as
+    :func:`set_admin_led_controls` does: the copy would light DEFAULT's buttons.
 
     ``buttons`` defaults to all of ``exit``/``pause``/``select``. Active state
     (alwaysActive) and keys are left unchanged; only ``color=`` is randomized,
@@ -3977,12 +4216,8 @@ def randomize_admin_led_controls(
     # each ends up with its own (independently-randomized) control group.
     only_groups = None
     if games:
-        _refuse_games_not_on_wheel(config, text, emulator, games)
-        pre, region, post = _scoped_region(text, emulator)
-        region, names, cloned = _ensure_game_groups(region, games)
+        text, only_groups, cloned = _only_these_games(config, text, emulator, games)
         result.groups_added = len(cloned)
-        text = pre + region + post
-        only_groups = {_xml_unescape(n).lower() for n in names.values()}
 
     def _fn(block):
         # Deterministic per-group: draw a fresh color per requested button that
@@ -3996,7 +4231,8 @@ def randomize_admin_led_controls(
         return block
 
     text, result.groups_changed = _transform_control_groups(text, emulator, _fn, groups=only_groups)
-    _write_xml(result, xml_path, text, config, dry_run, backup)
+    _write_xml(result, xml_path, text, config, dry_run, backup,
+               f"Random Exit, Pause, and Select ({_scope_text(emulator, games or ())})")
     return result
 
 
@@ -4045,7 +4281,8 @@ def add_admin_led_controls(
         return _insert_admin_controls(block, {f: colors[f] for f in missing})
 
     text, result.groups_changed = _transform_control_groups(text, emulator, _fn)
-    _write_xml(result, xml_path, text, config, dry_run, backup)
+    _write_xml(result, xml_path, text, config, dry_run, backup,
+               f"Add Exit, Pause, and Select ({_scope_text(emulator)})")
     return result
 
 
@@ -4080,7 +4317,8 @@ def remove_admin_led_controls(
         return block
 
     text, result.groups_changed = _transform_control_groups(text, emulator, _fn)
-    _write_xml(result, xml_path, text, config, dry_run, backup)
+    _write_xml(result, xml_path, text, config, dry_run, backup,
+               f"Remove Exit, Pause, and Select ({_scope_text(emulator)})")
     return result
 
 
@@ -4171,7 +4409,7 @@ def patch_admin_button_colors(
 
     if not dry_run and result.sections_updated > 0:
         if backup:
-            result.backup_path = _backup(colors_ini_path, _config_backup_dir(config))
+            result.backup_path = _backup(colors_ini_path, _config_backup_dir(config), before="Admin button colors")
         _write_windows_text(colors_ini_path, new_text)
 
     return result
@@ -4196,6 +4434,20 @@ class RandomizeColorsResult:
     wheels: "dict[str, int]" = field(default_factory=dict)  # wheel -> its games that were recolored
     # Per-section detail for --verbose output: (section_name, button_colors, coin_start_colors)
     updated_details: "list[tuple[str, str, str]]" = field(default_factory=list)
+    # With a wheel, games or every wheel, LEDBlinkyControls.xml changes too.
+    system: Optional[str] = None
+    games: "list[str]" = field(default_factory=list)
+    controls_xml_path: Optional[Path] = None
+    emulator: Optional[str] = None          # the wheel's section there (None: no section)
+    xml_groups_changed: int = 0
+    xml_groups_added: int = 0               # a game's own group, copied from DEFAULT
+    xml_backup_path: Optional[Path] = None
+    wheels_changed: int = 0
+    games_changed: int = 0                  # 0 with *games* given
+
+    @property
+    def changes(self) -> int:
+        return self.sections_updated + self.xml_groups_changed
 
 
 #: Matches P{n}_COIN or P{n}_START keys — the "meta" button family.
@@ -4204,12 +4456,52 @@ _RAND_COIN_START_KEY_RE = re.compile(
     re.IGNORECASE,
 )
 
+#: The same family's controls in LEDBlinkyControls.xml.
+_RAND_COIN_START_CONTROL_RE = re.compile(r"P\d+_(?:COIN|START)", re.IGNORECASE)
+
+
+def _pick_for(old: str, family: "dict[str, str]", palette: "list[str]", rng: "_random.Random",
+              seeded: bool) -> str:
+    """The random color that replaces *old* in this game: the same for the same
+    color, and a different one for each while the palette has enough. It is never
+    *old* itself, except with a seed, which gives the same colors whatever they were."""
+    old = old.lower()
+    if old not in family:
+        unused = [c for c in palette if c not in family.values() and (seeded or c.lower() != old)]
+        family[old] = rng.choice(unused or palette)
+    return family[old]
+
+
+def _randomize_group_block(block: str, palette: "list[str]", is_dark, rng: "_random.Random",
+                           result: RandomizeColorsResult) -> str:
+    """Random colors for one ``<controlGroup>``'s lit buttons, as Colors.ini's
+    sections get them. Exit, Pause, and Select keep theirs."""
+    buttons: "dict[str, str]" = {}
+    coin_start: "dict[str, str]" = {}
+
+    def _one(m):
+        ctrl = m.group(0)
+        name, color = (re.search(rf'\b{key}="([^"]*)"', ctrl) for key in ("name", "color"))
+        if color is None or not color.group(1).strip() or (name and name.group(1) in _ADMIN_CONTROL_NAMES):
+            return ctrl
+        old = _xml_unescape(color.group(1))
+        if is_dark(old):
+            result.kept_dark += 1
+            return ctrl
+        family = coin_start if name and _RAND_COIN_START_CONTROL_RE.fullmatch(name.group(1)) else buttons
+        return ctrl[:color.start(1)] + _xml_attr(_pick_for(old, family, palette, rng, result.seed is not None)) + ctrl[color.end(1):]
+
+    return re.sub(r"<control\b[^>]*/>", _one, block)
+
 
 def randomize_entry_colors(
     config: Config,
     dry_run: bool = True,
     backup: bool = True,
     seed: Optional[int] = None,
+    system: Optional[str] = None,
+    games: "Optional[list[str]]" = None,
+    every_wheel: bool = False,
 ) -> RandomizeColorsResult:
     """Assign a random color to each game section's existing button keys.
 
@@ -4235,8 +4527,21 @@ def randomize_entry_colors(
     seed:
         Optional integer seed for the PRNG.  ``None`` (default) uses system
         entropy so each run produces a fresh shuffle.
+    system, games:
+        Only this wheel, or only these games on it, in ``Colors.ini`` (MAME
+        ROMs) and ``LEDBlinkyControls.xml`` (every other wheel).  A game with
+        no group of its own there first gets a copy of the wheel's DEFAULT,
+        except in a MAME section, as :func:`unify_colors` does.  On a whole
+        wheel, games with no group of their own share DEFAULT's new colors.
+        The in-game Exit, Pause, and Select keep their colors.
+    every_wheel:
+        Every wheel, in both files.  With none of the three, only
+        ``Colors.ini`` changes.
     """
-    result = RandomizeColorsResult(dry_run=dry_run, seed=seed)
+    games = [g.strip() for g in (games or []) if g.strip()]
+    result = RandomizeColorsResult(dry_run=dry_run, seed=seed, system=system, games=games)
+    if games and not system:
+        raise ValueError("--game needs --system (the wheel the game is on).")
 
     if not config.ledblinky_dir:
         raise ValueError(
@@ -4246,8 +4551,11 @@ def randomize_entry_colors(
 
     colors_ini_path = ledblinky_file(config.ledblinky_dir, COLORS_INI_NAME)
     result.colors_ini_path = colors_ini_path
-    if not colors_ini_path.exists():
+    xml_path = Path(config.ledblinky_dir) / CONTROLS_XML_NAME
+    with_xml = bool(system or every_wheel) and xml_path.exists()
+    if not colors_ini_path.exists() and not with_xml:
         raise ValueError(f"Colors.ini not found at {colors_ini_path}")
+    wheel_games = _listed_games(config, system, games)
 
     # Build the palette of non-black named colors from Color-RGB.ini
     color_rgb_path = Path(config.ledblinky_dir) / COLOR_RGB_NAME
@@ -4270,8 +4578,9 @@ def randomize_entry_colors(
     rng = _random.Random(seed)
 
     # Parse Colors.ini into (name, header, body) sections
-    existing_text = _read_editable_text(colors_ini_path)
+    existing_text = _read_editable_text(colors_ini_path) if colors_ini_path.exists() else ""
     sections = _split_ini_by_sections(existing_text)
+    wanted = {g.lower() for g in games or wheel_games or []} if system else None
 
     # Pre-compile the regex for old-format keys so we can classify skips.
     _OLD_FORMAT_RE = re.compile(
@@ -4293,6 +4602,9 @@ def randomize_entry_colors(
 
         assert header_line is not None
         parts.append(header_line)
+        if wanted is not None and section_name.lower() not in wanted:
+            parts.extend(body_lines)
+            continue
 
         # The color each old color becomes, per family of buttons.
         buttons: "dict[str, str]" = {}
@@ -4306,11 +4618,8 @@ def randomize_entry_colors(
                 parts.append(line)
                 continue
             family = coin_start if _RAND_COIN_START_KEY_RE.match(content) else buttons
-            old = m.group(2).lower()
-            if old not in family:
-                unused = [c for c in non_black if c not in family.values()]
-                family[old] = rng.choice(unused or non_black)
-            parts.append(m.group(1) + family[old] + m.group(3) + line[len(content):])
+            parts.append(m.group(1) + _pick_for(m.group(2), family, non_black, rng, seed is not None)
+                         + m.group(3) + line[len(content):])
 
         if buttons or coin_start:
             sections_updated += 1
@@ -4331,12 +4640,34 @@ def randomize_entry_colors(
     result.sections_skipped = sections_skipped
     result.sections_skipped_old_format = sections_skipped_old_format
     result.updated_details = updated_details
-    result.wheels = _mame_wheels_listing(config, {name.lower() for name, _b, _c in updated_details})
+    updated = {name.lower() for name, _b, _c in updated_details}
+    result.wheels = _mame_wheels_listing(config, updated)
 
-    if not dry_run and sections_updated > 0:
-        if backup:
-            result.backup_path = _backup(colors_ini_path, _config_backup_dir(config))
-        _write_windows_text(colors_ini_path, "".join(parts))
+    before = after = ""
+    if with_xml:
+        result.controls_xml_path = xml_path
+        before = after = _read_editable_text(xml_path)
+        result.emulator = _emulator_in_text(before, system) if system else None
+        only_groups, cloned = None, set()
+        if result.emulator and games:
+            pre, region, post = _scoped_region(before, result.emulator)
+            region, names, added = _ensure_game_groups(region, games, clone=not is_mame_section(result.emulator))
+            only_groups = {_xml_unescape(n).lower() for n in names.values()}
+            cloned = {_xml_unescape(names[g]).lower() for g in added}
+            after = pre + region + post
+        if result.emulator or not system:
+            after, result.xml_groups_changed = _transform_control_groups(
+                after, result.emulator, lambda block: _randomize_group_block(block, non_black, is_dark, rng, result),
+                groups=only_groups, cloned_groups=cloned)
+            result.xml_groups_added = len(cloned)
+
+    if not dry_run:
+        result.xml_backup_path, result.backup_path = _write_colors(
+            config, f"Random colors ({_scope_text(system, games) if with_xml else 'Colors.ini'})", backup,
+            (xml_path, after if result.xml_groups_changed else None),
+            (colors_ini_path, "".join(parts) if sections_updated else None))
+    if with_xml and not games and result.changes:
+        result.wheels_changed, result.games_changed = _count_recolored(config, system, before, after, updated)
 
     return result
 
@@ -4478,7 +4809,7 @@ def sync_player_colors(
 
     if not dry_run and result.roms_updated > 0:
         if backup:
-            result.backup_path = _backup(colors_ini_path, _config_backup_dir(config))
+            result.backup_path = _backup(colors_ini_path, _config_backup_dir(config), before="Copy player 1's colors")
         _write_windows_text(colors_ini_path, new_text)
 
     return result
@@ -4676,6 +5007,21 @@ def _wheel_game_names(config: Config, system: str) -> "Optional[list[str]]":
         return None
 
 
+def _listed_games(config: Config, system: "Optional[str]", games: "list[str]") -> "Optional[list[str]]":
+    """The games on the *system* wheel (None: no wheel, or no list of them to
+    read). Raises ValueError when one of *games* isn't on it."""
+    listed = _wheel_game_names(config, system) if system else None
+    if games and listed is not None:
+        known = {g.lower() for g in listed}
+        missing = [g for g in games if g.lower() not in known]
+        if missing:
+            raise ValueError(
+                f"Not on the {system} wheel: {', '.join(missing)}. "
+                "Use the game's name as the wheel's database lists it."
+            )
+    return listed
+
+
 def _mame_wheels_listing(config: Config, roms: "set[str]") -> "dict[str, int]":
     """The wheels LEDBlinky treats as MAME that list any of *roms* (lower
     case), and how many of them: the only wheels it reads Colors.ini for."""
@@ -4720,6 +5066,18 @@ def _count_recolored(config: Config, system: "Optional[str]", before: str, after
         games += n
         wheels += bool(n or changed)
     return wheels, games
+
+
+def _write_colors(config: Config, before: str, backup: bool,
+                  *files: "tuple[Path, Optional[str]]") -> "list[Optional[Path]]":
+    """Write the files that have a new text, as one change; returns each one's copy."""
+    copies: "list[Optional[Path]]" = []
+    with one_change(before):
+        for path, text in files:
+            copies.append(_backup(path, _config_backup_dir(config)) if backup and text is not None else None)
+            if text is not None:
+                _write_windows_text(path, text)
+    return copies
 
 
 def unify_colors(
@@ -4785,16 +5143,8 @@ def unify_colors(
     if not xml_path.exists() and not ini_path.exists():
         raise ValueError(f"Neither {CONTROLS_XML_NAME} nor {COLORS_INI_NAME} found in {led_dir}")
 
-    wheel_games = _wheel_game_names(config, system) if system else None
+    wheel_games = _listed_games(config, system, games)
     result.wheel_games = None if wheel_games is None else len(wheel_games)
-    if games and wheel_games is not None:
-        listed = {g.lower() for g in wheel_games}
-        missing = [g for g in games if g.lower() not in listed]
-        if missing:
-            raise ValueError(
-                f"Not on the {system} wheel: {', '.join(missing)}. "
-                "Use the game's name as the wheel's database lists it."
-            )
 
     # ── LEDBlinkyControls.xml ────────────────────────────────────────────────
     before = text = ""
@@ -4826,13 +5176,10 @@ def unify_colors(
                 groups=only_groups, cloned_groups=cloned_groups,
             )
             result.xml_groups_added = len(cloned_groups)
-            if not dry_run and result.xml_controls_changed:
-                if backup:
-                    result.xml_backup_path = _backup(xml_path, _config_backup_dir(config))
-                _write_windows_text(xml_path, text)
     after = text
 
     # ── Colors.ini ───────────────────────────────────────────────────────────
+    ini_text = new_ini_text = ""
     if ini_path.exists():
         sections: "Optional[set[str]]" = None
         if games:
@@ -4841,14 +5188,131 @@ def unify_colors(
             sections = {g.lower() for g in (wheel_games or [])}
         if sections is None or sections:
             result.colors_ini_path = ini_path
-            text = _read_editable_text(ini_path)
-            new_text = _unify_colors_ini_text(text, sections, color, is_dark, result)
-            if not dry_run and new_text != text:
-                if backup:
-                    result.ini_backup_path = _backup(ini_path, _config_backup_dir(config))
-                _write_windows_text(ini_path, new_text)
+            ini_text = _read_editable_text(ini_path)
+            new_ini_text = _unify_colors_ini_text(ini_text, sections, color, is_dark, result)
+
+    if not dry_run:
+        result.xml_backup_path, result.ini_backup_path = _write_colors(
+            config, f"One color: {color} ({_scope_text(system, games)})", backup,
+            (xml_path, after if result.xml_controls_changed else None),
+            (ini_path, new_ini_text if new_ini_text != ini_text else None))
 
     if not games and result.changes:
         result.wheels_changed, result.games_changed = _count_recolored(
             config, system, before, after, result.own_sections)
     return result
+
+
+# ─── what the lights are set to now ───────────────────────────────────────────
+
+
+@dataclass
+class ColorsNow:
+    """The colors set for one wheel or game (:func:`colors_now`)."""
+
+    #: A game's lit colors in button order; a wheel's, the most used first.
+    colors: "list[str]" = field(default_factory=list)
+    #: exit / pause / select -> its colors, the most used first ("off" for dark)
+    admin: "dict[str, list[str]]" = field(default_factory=dict)
+    own: bool = False           # the game has colors of its own, not its wheel's
+    games_with_own: int = 0     # of a wheel
+    old_format: bool = False    # only hex colors, which LEDBlinky doesn't read
+
+    @property
+    def text(self) -> str:
+        """``Red, Yellow, and Blue. Exit Red, Pause Yellow``"""
+        shown = self.colors[:6]
+        if len(self.colors) > len(shown):
+            shown.append(f"{len(self.colors) - len(shown)} more")
+        admin = [f"{name.capitalize()} {'mostly ' if len(colors) > 1 else ''}{colors[0]}"
+                 for name, colors in self.admin.items()]
+        return ". ".join(part for part in (and_list(shown), ", ".join(admin)) if part)
+
+
+def and_list(names: "list[str]") -> str:
+    if len(names) < 3:
+        return " and ".join(names)
+    return ", ".join(names[:-1]) + f", and {names[-1]}"
+
+
+def _most_used(counts: "dict[str, int]") -> "list[str]":
+    return sorted(counts, key=lambda name: (-counts[name], name.lower()))
+
+
+def _group_colors(block: str, is_dark) -> "tuple[list[str], dict[str, str]]":
+    """The lit button colors of one ``<controlGroup>``, and its Exit, Pause, and Select."""
+    colors: "list[str]" = []
+    admin: "dict[str, str]" = {}
+    friendly = {control: name for name, control in ADMIN_LED_CONTROLS.items()}
+    for ctrl in re.findall(r"<control\b[^>]*/>", block):
+        name, color, active, keys = ((re.search(rf'\b{key}="([^"]*)"', ctrl) or [None, ""])[1]
+                                     for key in ("name", "color", "alwaysActive", "inputCodes"))
+        color = _xml_unescape(color).strip()
+        if name in friendly:
+            own = ADMIN_LED_OWN_KEYCODES[friendly[name]]
+            dark = active == "0" and not any(key in own for key in keys.split("|"))
+            admin.setdefault(friendly[name], "off" if dark or not color or is_dark(color) else color)
+        elif color and not is_dark(color) and color not in colors:
+            colors.append(color)
+    return colors, admin
+
+
+def colors_now(config: Config, system: str, game: "Optional[str]" = None) -> ColorsNow:
+    """What a wheel's or a game's buttons are set to light. Read-only.
+
+    Found as LEDBlinky finds it: a MAME game's colors are its Colors.ini
+    section's, and any other's are its group's in LEDBlinkyControls.xml, or its
+    wheel's DEFAULT."""
+    now = ColorsNow()
+    if not config.ledblinky_dir:
+        return now
+    led = Path(config.ledblinky_dir)
+    is_dark = _dark_color_test(config)
+    groups: "dict[str, str]" = {}
+    xml_path = led / CONTROLS_XML_NAME
+    if xml_path.exists():
+        text = _read_editable_text(xml_path)
+        emulator = _emulator_in_text(text, system)
+        for block in _CONTROLGROUP_RE.findall(_scoped_region(text, emulator)[1] if emulator else ""):
+            name = _GROUP_NAME_RE.match(block)
+            if name:
+                groups.setdefault(_xml_unescape(name.group(1)).lower(), block)
+
+    sections: "dict[str, list[str]]" = {}
+    ini_path = ledblinky_file(led, COLORS_INI_NAME)
+    if is_mame_named(system) and ini_path.exists():
+        listed = {g.lower() for g in ([game] if game else _wheel_game_names(config, system) or [])}
+        for name, _header, body in _split_ini_by_sections(_read_editable_text(ini_path)):
+            if name is None or name.lower() not in listed:
+                continue
+            keys = [m.group(2) for m in (_PLAYER_KEY_LINE_RE.match(line.rstrip("\r\n")) for line in body) if m]
+            if keys:
+                sections[name.lower()] = list(dict.fromkeys(c for c in keys if c and not is_dark(c)))
+            else:
+                now.old_format = now.old_format or any(_LEDCOLOR_RE.match(ln.split("=", 1)[0].strip())
+                                                       for ln in body if "=" in ln)
+
+    if game:
+        group = groups.get(game_group_name(game).lower())
+        colors, admin = _group_colors(group or groups.get("default", ""), is_dark)
+        own = sections.get(game.lower())
+        now.own = own is not None or group is not None
+        # A MAME game doesn't light its wheel's DEFAULT buttons.
+        now.colors = own if own is not None else colors if group or not is_mame_named(system) else []
+        now.admin = {name: [color] for name, color in admin.items()}
+        return now
+
+    used: "dict[str, int]" = {}
+    buttons: "dict[str, dict[str, int]]" = {}
+    blocks = [_group_colors(block, is_dark) for block in groups.values()]
+    for colors in list(sections.values()) + [colors for colors, _admin in blocks]:
+        for color in colors:
+            used[color] = used.get(color, 0) + 1
+    for _colors, admin in blocks:
+        for name, color in admin.items():
+            counts = buttons.setdefault(name, {})
+            counts[color] = counts.get(color, 0) + 1
+    now.colors = _most_used(used)
+    now.admin = {name: _most_used(buttons[name]) for name in ADMIN_LED_CONTROLS if name in buttons}
+    now.games_with_own = len({game_group_name(name) for name in sections} | (set(groups) - {"default"}))
+    return now

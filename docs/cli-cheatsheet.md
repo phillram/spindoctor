@@ -130,7 +130,8 @@ live. See [helpers](standalone-tools.md), [idle tour](idle-tour.md) and
 
 ```text
 spindoctor ledblinky --help
-spindoctor ledblinky setup
+spindoctor ledblinky setup --all-steps
+spindoctor ledblinky undo
 spindoctor ledblinky audit
 spindoctor ledblinky lwax cute --list
 spindoctor ledblinky lwax cute --theme cute_koi_moonlight
@@ -141,8 +142,8 @@ spindoctor lightgun audit
 spindoctor lightgun configure --system "Sega Naomi"
 ```
 
-LWAX generation is unsigned; save through LEDBlinky's Animation Editor before
-use. Flash scoring is descriptive, not a medical/photosensitivity guarantee.
+LWAX files are unsigned, and LEDBlinky plays them as they are; saving one through
+its Animation Editor adds a signature. Flash scoring is descriptive, not a medical/photosensitivity guarantee.
 
 ## Launch tests
 

@@ -46,7 +46,7 @@ from .config import (
     CONFIG_DIR, CONFIG_FILE, FILE_SETTINGS, REQUIRED_FOLDERS, Config, get_systems, load_config, save_config,
 )
 from .database import game_sort_key, load_database
-from .gui_parts import Fold, LoginTask, Table, day_and_time
+from .gui_parts import Fold, LoginTask, Table, day_and_time, menu_button
 from .pc_setup import PcSetup
 from .rocketlauncher import list_exe_candidates
 from ._findings import read_back
@@ -189,13 +189,13 @@ _FG_DIMMER        = "#969696"  # secondary text: >=4.5:1 on all three dark surfa
 _DARK_BORDER      = "#3c3c3c"
 _DARK_ACCENT      = "#007acc"  # focus ring / progress bar / hyperlink-ish
 
-# Sentinel shown in the LedBlinky FE/screen-saver animation comboboxes to mean
-# "don't touch this Settings.ini key at all" (patch_ledblinky_settings's
-# fe_lwa_file/ss_lwa_file=None). Deliberately distinct from the literal string
-# "<Random>", which LedBlinky itself treats as a real value meaning "pick a
-# random animation" — conflating the two used to make "<Random>" unselectable
-# as an actual choice.
-_LWA_LEAVE_UNCHANGED = "(leave unchanged)"
+# The LEDBlinky page's choices that aren't a color or a file. "No change" leaves
+# the setting out of the command, unlike the values LEDBlinky itself has a
+# meaning for, which are shown by these names.
+_LED_NO_CHANGE = "No change"
+_LED_OFF, _LED_ON = "Off", "On"
+_LWA_NAMES = {"": "None", "<Random>": "Random", "<Random Montage>": "Random montage",
+              "<Audio Animation>": "Follow the sound"}
 
 # Scrollbar thumb (the draggable rectangle) needs noticeably more contrast
 # against the trough than the regular button face — picked by eye so the
@@ -229,6 +229,7 @@ _SYSTEM_FOLLOWERS: tuple[tuple[str, str], ...] = (
     ("_test_system_var", "_refresh_test_genres"),
     ("_gm_system_var", "_gm_preview_soon"),
     ("_custom_system_var", "_custom_system_changed"),
+    ("_uc_system_var", "_refresh_unify_games"),
 )
 # Each game dropdown with its system: (system var, dropdown, game var, whether
 # an empty box is safe, fields typed for that game). Where an empty box isn't
@@ -243,7 +244,7 @@ _GAME_PICKERS: tuple[tuple[str, str, str, bool, tuple[str, ...]], ...] = (
 )
 # Pages that do nothing with the system picked in the sidebar.
 _PAGES_WITHOUT_SYSTEM = frozenset({
-    "Setup", "Intro Video", "LEDBlinky", "Backup & Restore", "Migration", "History", "Cabinet Tools",
+    "Setup", "Intro Video", "Backup & Restore", "Migration", "History", "Cabinet Tools",
 })
 # One-line description shown under each page's title.
 _PAGE_SUMMARIES = {
@@ -256,7 +257,7 @@ _PAGE_SUMMARIES = {
     "Custom Wheels": "Favorites, Recently Played, and Most Played.",
     "Cabinet Tools": "Helper programs that run on the cabinet.",
     "Intro Video": "Choose what HyperSpin plays when it starts.",
-    "LEDBlinky": "Set up LEDBlinky and manage button colors, brightness and animations.",
+    "LEDBlinky": "Button colors and light animations.",
     "Lightgun": "Find your light gun software, and set up systems to start DemulShooter.",
     "Test games": "Launch games through RocketLauncher, one after another, and see which ones break.",
     "Generate Media": "Make the wheel pictures, videos and screenshots a wheel is missing. Works without internet.",
@@ -282,11 +283,7 @@ _SIDEBAR_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
 # strips this suffix before passing the name to any CLI command so it never
 # appears in file paths or output.
 _NOT_IN_WHEEL_SUFFIX = " (Not in wheel)"
-#: The row that says why the LEDBlinky color list is empty. No color has a "=".
-_NO_COLORS_ROW = "="
-
-# "Whole scope" entries in the LEDBlinky page's one-color Wheel / Game pickers.
-_UC_EVERY_WHEEL = "(every wheel)"
+# The "whole system" entry of the LEDBlinky page's Game box.
 _UC_EVERY_GAME = "(every game)"
 
 # ─── UI scale helpers (module-level for test access) ──────────────────────────
@@ -1135,6 +1132,9 @@ def _is_read_only_invocation(args: tuple) -> bool:
     # "ledblinky colors list") — exact-form entries only.
     if len(args) >= 3 and f"{args[0]} {args[1]} {args[2]}" in _READ_ONLY_COMMANDS:
         return True
+    # With no copy named, it lists them.
+    if tuple(args[:2]) == ("ledblinky", "undo") and all(a.startswith("-") for a in args[2:]):
+        return True
     return False
 
 
@@ -1785,6 +1785,10 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "ledblinky colors randomize",
     "ledblinky colors randomize --apply",
     "ledblinky colors randomize --seed <N> --apply",
+    "ledblinky colors randomize --system <SYSTEM>",
+    "ledblinky colors randomize --system <SYSTEM> --apply",
+    "ledblinky colors randomize --system <SYSTEM> --game <ROM> --apply",
+    "ledblinky colors randomize --every-wheel --apply",
     "ledblinky colors unify --color <COLOR> --system <SYSTEM>",
     "ledblinky colors unify --color <COLOR> --system <SYSTEM> --apply",
     "ledblinky colors unify --color <COLOR> --system <SYSTEM> --game <ROM> --apply",
@@ -1802,6 +1806,8 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "ledblinky fill-defaults --system <SYSTEM> --apply",
     "ledblinky fix",
     "ledblinky fix --apply",
+    "ledblinky setup --all-steps",
+    "ledblinky setup --all-steps --apply",
     "ledblinky setup",
     "ledblinky setup --apply",
     "ledblinky setup --apply --verbose",
@@ -1815,6 +1821,9 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "ledblinky prune",
     "ledblinky prune --apply",
     "ledblinky prune --verbose",
+    "ledblinky undo",
+    "ledblinky undo latest",
+    "ledblinky undo latest --apply",
     "ledblinky inspect-rom <ROM>",
     "ledblinky profiles",
     "ledblinky profiles --apply",
@@ -2249,11 +2258,8 @@ class _SpinDoctorGUI:
         # The settings the intro and color lists were read with, once they were.
         self._introvideo_shown_for: Optional[tuple] = None
         self._led_files_shown: Optional[tuple] = None
-        # The backup the LEDBlinky page's restore box was last given; None once
-        # it isn't to follow the newest one.
-        self._led_restore_given: Optional[str] = None
-        # ((folder, its date), the newest backup in it with LEDBlinky's files)
-        self._led_newest_backup: tuple = (None, "")
+        # ((folder, its date), the backups in it with LEDBlinky's files)
+        self._led_full_backups: tuple = (None, [])
         self._boot_intros_shown_for: Optional[tuple] = None
 
         # Setup-tab field vars; populated in _build_setup_tab().
@@ -3109,12 +3115,12 @@ class _SpinDoctorGUI:
         self.ttk.Button(row, text="Go", command=move_to, width=4).pack(side="left")
         return goto
 
-    def _sidebar_system_row(self, parent, var, *, all_var=None, instead=None):
+    def _sidebar_system_row(self, parent, var, *, all_var=None, all_text="All systems", instead=None):
         """``System: MAME  (change it in the sidebar)`` for a section that follows the sidebar.
 
         *var* is the section's follower var from ``_SYSTEM_FOLLOWERS``.
         With *all_var* (an "All systems" checkbox), the label reads
-        "All systems" while it's checked, since the system is then ignored.
+        *all_text* while it's checked, since the system is then ignored.
         With *instead*, its text is shown in place of the system unless it is blank.
         """
         row = self.ttk.Frame(parent)
@@ -3124,7 +3130,7 @@ class _SpinDoctorGUI:
             shown = self.tk.StringVar(master=self.root)
 
             def _sync(*_a):
-                shown.set((instead.get() if instead is not None else "All systems" if all_var.get() else "")
+                shown.set((instead.get() if instead is not None else all_text if all_var.get() else "")
                           or var.get())
 
             for watched in filter(None, (var, all_var, instead)):
@@ -7037,56 +7043,7 @@ class _SpinDoctorGUI:
             if self._boot_intros_shown_for != (cfg.rocketlauncher_dir, cfg.emulators_dir):
                 self._refresh_boot_intros_list()
         if "LEDBlinky" not in self._lazy_pages:
-            self._reload_led_lists(cfg)
-
-    @staticmethod
-    def _led_files(cfg) -> tuple:
-        """The LEDBlinky folder, and the date and size of the files its page shows."""
-        def stamp(name):
-            try:
-                found = (Path(cfg.ledblinky_dir) / name).stat()
-            except OSError:
-                return None
-            return found.st_mtime_ns, found.st_size
-
-        folder = cfg.ledblinky_dir or ""
-        names = ("Color-RGB.ini", "LEDBlinkyControls.xml", "Settings.ini") if folder else ()
-        return (folder, *(stamp(name) for name in names))
-
-    def _find_newest_led_backup(self, folder: str) -> tuple:
-        """What `_led_newest_backup` holds, for *folder* as it is now."""
-        try:
-            seen = (folder, os.stat(folder).st_mtime_ns)
-        except OSError:
-            return (folder, None), ""
-        if seen == self._led_newest_backup[0]:
-            return self._led_newest_backup
-        try:
-            backups = self._cli_json(["backup", "list", "--target", folder, "--json"])
-        except Exception:  # noqa: BLE001 - the box stays as it is, and is filled another time
-            return self._led_newest_backup
-        newest = {b["status"]: b["path"] for b in backups if "ledblinky" in b["components"]}
-        return seen, newest.get("complete") or newest.get("unchecked") or ""
-
-    def _reload_led_lists(self, cfg) -> None:
-        """Read the LEDBlinky page's lists again when a command changed their
-        files, and put the newest backup in its restore box."""
-        folder = self._led_backup_dir_var.get().strip()
-
-        def show(found) -> None:
-            if self._dropdown_open():
-                self.root.after(200, show, found)
-                return
-            files, self._led_newest_backup = found
-            if files != self._led_files_shown:
-                self._refresh_color_list()
-                self._refresh_led_lwa_list()
-            if self._led_restore_path_var.get() == self._led_restore_given:
-                self._led_restore_given = self._led_newest_backup[1]
-                self._led_restore_path_var.set(self._led_restore_given)
-
-        self._run_background(lambda: (self._led_files(cfg), self._find_newest_led_backup(folder)),
-                             show, lambda _exc: None)
+            self._refresh_led_page(cfg=cfg)
 
     def _fill_migrate_systems(self) -> None:
         """Fill Migration's list of systems to copy from the latest scan, keeping the ticks."""
@@ -7129,9 +7086,6 @@ class _SpinDoctorGUI:
                     f"{len(systems)} of {unfiltered_count} systems shown."
                 )
 
-        # Built after the filter, so the dropdowns actually narrow.
-        display_systems = _badged(systems)
-
         # Every tab that has a system picker. Attributes may not exist yet
         # on the first call (tabs build lazily), so we guard with getattr.
         combos_and_vars = [
@@ -7139,7 +7093,6 @@ class _SpinDoctorGUI:
             ("_mainmenu_system_combo", "_mainmenu_system_var", None),
             ("_organize_system_combo", "_organize_system_var", None),
             ("_ovr_system_combo",      "_ovr_system_var",      None),
-            # _led_system_combo removed — Step 1 is MAME-only, hardcoded in _run_led_generate/_run_led_audit
             ("_lg_system_combo",       "_lg_system_var",       None),
             ("_tools_wheel_combo",     "_tools_wheel_var",     "Toolkit"),
         ]
@@ -7199,28 +7152,6 @@ class _SpinDoctorGUI:
                 and getattr(self, "_fixexe_looking", None) is looking):
             if getattr(self, "_games_system_var", None) and self._games_system_var.get():
                 self._refresh_fixexe_games()
-
-        # LEDBlinky one-color wheel picker: every wheel first, never auto-select.
-        uc_combo = getattr(self, "_uc_system_combo", None)
-        if uc_combo is not None:
-            uc_combo["values"] = [_UC_EVERY_WHEEL] + [
-                s for s in systems if s.lower() != "main menu"
-            ]
-
-        # Fill Defaults system combo — populate values but never auto-select;
-        # blank = all systems is the intended default.
-        fd_combo = getattr(self, "_fd_system_combo", None)
-        if fd_combo is not None:
-            fd_combo["values"] = [""] + display_systems
-            if "_fd_system_combo" not in _badge_bound:
-                _badge_bound.add("_fd_system_combo")
-                _fd_var = getattr(self, "_fd_system_var", None)
-                if _fd_var is not None:
-                    def _strip_fd(event, _v=_fd_var):
-                        val = _v.get()
-                        if val.endswith(_NOT_IN_WHEEL_SUFFIX):
-                            _v.set(val[:-len(_NOT_IN_WHEEL_SUFFIX)])
-                    fd_combo.bind("<<ComboboxSelected>>", _strip_fd, add=True)
 
         if notify:
             if systems:
@@ -13086,654 +13017,184 @@ class _SpinDoctorGUI:
 
     def _build_ledblinky_tab(self, parent):
         frame = self.ttk.Frame(parent, padding=12)
+        self._build_led_colors(frame)
+        self._build_led_admin(frame)
+        self._build_led_animations(frame)
+        self._build_led_undo(frame)
+        self._build_led_setup(frame)
+        self._build_led_palette(frame)
+        self._build_led_repairs(frame)
+        self._led_scope_changed()
+        self._when_shown("LEDBlinky", self._refresh_led_page)
+        return frame
 
-        # ── Step 3 — MAME: Generate, Normalize & Sync Players ────────────────
-        gen_frame = self.ttk.LabelFrame(
-            frame, text="MAME controls and colors",
-        )
-        gen_frame.grid(row=3, column=0, columnspan=4, sticky="ew", pady=(12, 0))
-        gen_frame.columnconfigure(1, weight=1)
+    def _led_note(self, parent, text: str = ""):
+        """A quieter line that says what the control beside it or above it does."""
+        label = self._responsive_label(parent, text=text)
+        label.configure(style="Dim.TLabel")
+        return label
 
+    def _build_led_colors(self, frame) -> None:
+        box = self.ttk.LabelFrame(frame, text="Colors", padding=(8, 4))
+        box.pack(fill="x")
         self._help_text(
-            gen_frame,
-            text="Full MAME Setup generates missing wheel-game entries and syncs player colors. Existing entries stay unless Overwrite is checked. Normalize Colors.ini is only for legacy hex Colors.ini files. Re-run setup after adding games; Prune archives entries absent from every wheel. Writes are backed up automatically. Audit shows missing control data.",
-        ).grid(row=0, column=0, columnspan=4, sticky="ew", padx=6, pady=(6, 4))
+            box,
+            text="Only colors change: no button is lit or turned off, and dark buttons stay dark. A picked game gets "
+                 "colors of its own, and the rest of its system keeps its colors. Random colors come out the same "
+                 "again for the same Seed number. Restart LEDBlinky to see the change.",
+        ).pack(fill="x")
 
-        self._led_overwrite_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(
-            gen_frame, text="Overwrite existing entries (Generate step only)",
-            variable=self._led_overwrite_var,
-        ).grid(row=1, column=0, columnspan=2, sticky="w", padx=6, pady=2)
-        self._led_all_roms_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(
-            gen_frame, text="Every MAME ROM file, not just wheel games",
-            variable=self._led_all_roms_var,
-        ).grid(row=1, column=2, columnspan=2, sticky="w", padx=6, pady=2)
-
-        # Chain button — runs 3a + 3c via ledblinky setup
-        gen_chain_row = self.ttk.Frame(gen_frame)
-        gen_chain_row.grid(row=2, column=0, columnspan=4, sticky="w",
-                           padx=6, pady=(6, 2))
-        self.ttk.Button(
-            gen_chain_row, text="Run full MAME setup",
-            command=self._run_led_setup,
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", pady=(0, 4))
+        self._uc_system_var = self.tk.StringVar()
+        self._uc_every_var = self.tk.BooleanVar(value=False)
+        self._sidebar_system_row(
+            row, self._uc_system_var, all_var=self._uc_every_var, all_text="Every wheel",
         ).pack(side="left")
-
-        # Individual step buttons
-        gen_btn_row = self.ttk.Frame(gen_frame)
-        gen_btn_row.grid(row=3, column=0, columnspan=4, sticky="w",
-                         padx=6, pady=(2, 4))
-        self.ttk.Button(
-            gen_btn_row, text="Generate controls and colors",
-            command=self._run_led_generate,
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", pady=(0, 4))
+        self.ttk.Checkbutton(
+            row, text="Every wheel", variable=self._uc_every_var, command=self._led_scope_changed,
         ).pack(side="left")
-        self.ttk.Button(
-            gen_btn_row, text="Normalize Colors.ini",
-            command=self._run_color_normalize,
-        ).pack(side="left", padx=(8, 0))
-        self.ttk.Button(
-            gen_btn_row, text="Sync player colors",
-            command=self._run_led_sync_players,
-        ).pack(side="left", padx=(8, 0))
-        self.ttk.Button(
-            gen_btn_row, text="Audit wheel coverage",
-            command=self._run_led_audit,
-        ).pack(side="left", padx=(8, 0))
-        self.ttk.Button(
-            gen_btn_row, text="Prune unused entries",
-            command=self._run_led_prune,
-        ).pack(side="left", padx=(8, 0))
-
-        # Inspect ROM row
-        gen_inspect_row = self.ttk.Frame(gen_frame)
-        gen_inspect_row.grid(row=4, column=0, columnspan=4, sticky="w",
-                             padx=6, pady=(2, 4))
-        self.ttk.Label(gen_inspect_row, text="Inspect ROM:").pack(side="left")
-        self._led_inspect_rom_var = self.tk.StringVar()
-        self.ttk.Entry(
-            gen_inspect_row, textvariable=self._led_inspect_rom_var, width=20,
-        ).pack(side="left", padx=(6, 0))
-        self.ttk.Button(
-            gen_inspect_row, text="Inspect",
-            command=self._run_led_inspect_rom,
-        ).pack(side="left", padx=(6, 0))
-
-
-        # ── Fill Defaults ────────────────────────────────────────────────────
-        fd_frame = self.ttk.LabelFrame(
-            frame, text="Fill default colors (MAME wheels)",
-        )
-        fd_frame.grid(row=4, column=0, columnspan=4, sticky="ew", pady=(12, 0))
-        fd_frame.columnconfigure(1, weight=1)
-
-        self._help_text(
-            fd_frame,
-            text="Add default colors for MAME games without LED mappings so their buttons stay lit. Run full MAME setup first: it gives new games their real buttons and colors, but skips games that are filled already. LEDBlinky uses these colors only for wheels with MAME in the name. For any other wheel, run ledblinky profiles on the Console page.",
-        ).grid(row=0, column=0, columnspan=3, sticky="ew", padx=6, pady=(6, 4))
-
-        self.ttk.Label(fd_frame, text="Wheel").grid(
-            row=1, column=0, sticky="w", padx=6, pady=2,
-        )
-        self._fd_system_var = self.tk.StringVar(value="")
-        self._fd_system_combo = self.ttk.Combobox(
-            fd_frame, textvariable=self._fd_system_var, width=24,
-        )
-        self._fd_system_combo.grid(row=1, column=1, sticky="w", padx=6, pady=2)
-        self.ttk.Label(
-            fd_frame,
-            text="(leave blank = all wheels incl. Favorites / Recently Played)",
-            foreground=_FG_DIM,
-        ).grid(row=1, column=2, sticky="w", padx=(0, 6))
-
-        self.ttk.Label(fd_frame, text="Default color").grid(
-            row=2, column=0, sticky="w", padx=6, pady=2,
-        )
-        self._fd_color_var = self.tk.StringVar(value="White")
-        self._fd_color_combo = self.ttk.Combobox(
-            fd_frame, textvariable=self._fd_color_var, width=16, state="readonly",
-        )
-        self._fd_color_combo.grid(row=2, column=1, sticky="w", padx=6, pady=2)
-        self.ttk.Button(
-            fd_frame, text="Refresh colors",
-            command=self._reread_colors,
-        ).grid(row=2, column=2, sticky="w", padx=(0, 4), pady=2)
-
-        self.ttk.Label(fd_frame, text="Buttons (1-8)").grid(
-            row=3, column=0, sticky="w", padx=6, pady=2,
-        )
-        self._fd_buttons_var = self.tk.StringVar(value="6")
-        self.ttk.Spinbox(
-            fd_frame, textvariable=self._fd_buttons_var,
-            from_=1, to=8, width=5,
-        ).grid(row=3, column=1, sticky="w", padx=6, pady=2)
-        self.ttk.Label(
-            fd_frame, text="per player", foreground=_FG_DIM,
-        ).grid(row=3, column=2, sticky="w", padx=(0, 6))
-
-        self.ttk.Label(fd_frame, text="Players (1-4)").grid(
-            row=4, column=0, sticky="w", padx=6, pady=2,
-        )
-        self._fd_players_var = self.tk.StringVar(value="1")
-        self.ttk.Spinbox(
-            fd_frame, textvariable=self._fd_players_var,
-            from_=1, to=4, width=5,
-        ).grid(row=4, column=1, sticky="w", padx=6, pady=2)
-        self.ttk.Label(
-            fd_frame,
-            text="P1–P4 blocks, all mirrored to same color",
-            foreground=_FG_DIM,
-        ).grid(row=4, column=2, sticky="w", padx=(0, 6))
-
-        self.ttk.Label(fd_frame, text="Admin buttons").grid(
-            row=5, column=0, sticky="w", padx=6, pady=2,
-        )
-        _fd_admin_inner = self.ttk.Frame(fd_frame)
-        _fd_admin_inner.grid(row=5, column=1, columnspan=2, sticky="w",
-                             padx=6, pady=2)
-        self._fd_admin_buttons_var = self.tk.StringVar(value="0")
-        self.ttk.Spinbox(
-            _fd_admin_inner, textvariable=self._fd_admin_buttons_var,
-            from_=0, to=12, width=5,
-        ).grid(row=0, column=0, sticky="w")
-        self.ttk.Label(_fd_admin_inner, text="  Color:").grid(
-            row=0, column=1, sticky="w",
-        )
-        self._fd_admin_color_var = self.tk.StringVar(value="White")
-        self._fd_admin_color_combo = self.ttk.Combobox(
-            _fd_admin_inner, textvariable=self._fd_admin_color_var,
-            width=14, state="readonly",
-        )
-        self._fd_admin_color_combo.grid(row=0, column=2, sticky="w", padx=(4, 0))
-        self.ttk.Label(
-            _fd_admin_inner,
-            text="  (0 = none; they go on the player after the last one)",
-            foreground=_FG_DIM,
-        ).grid(row=0, column=3, sticky="w", padx=(4, 0))
-
-        # Override options
-        _fd_override_inner = self.ttk.Frame(fd_frame)
-        _fd_override_inner.grid(row=6, column=0, columnspan=3, sticky="w",
-                                padx=6, pady=(4, 2))
-        self._fd_override_uniform_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(
-            _fd_override_inner,
-            text="Override existing entries if all buttons are the same color",
-            variable=self._fd_override_uniform_var,
-        ).grid(row=0, column=0, sticky="w")
-        self.ttk.Label(
-            _fd_override_inner,
-            text="  (mixed-color entries are never touched)",
-            foreground=_FG_DIM,
-        ).grid(row=0, column=1, sticky="w")
-
-        self._fd_no_add_keys_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(
-            _fd_override_inner,
-            text="Don't add new keys when overriding",
-            variable=self._fd_no_add_keys_var,
-        ).grid(row=1, column=0, sticky="w")
-        self.ttk.Label(
-            _fd_override_inner,
-            text="  (only update values of existing keys)",
-            foreground=_FG_DIM,
-        ).grid(row=1, column=1, sticky="w")
-
-        self.ttk.Button(
-            fd_frame, text="Fill default colors",
-            command=self._run_fill_defaults,
-        ).grid(row=7, column=0, columnspan=2, sticky="w", padx=6, pady=(4, 8))
-
-        # ── Step 3 — Randomize Entry Colors ─────────────────────────────────
-        rz_frame = self.ttk.LabelFrame(frame, text="Randomize colors")
-        rz_frame.grid(row=5, column=0, columnspan=4, sticky="ew", pady=(12, 0))
-        rz_frame.columnconfigure(1, weight=1)
-
-        self._help_text(
-            rz_frame,
-            text="Randomize existing button/joystick colors per game, with separate coin/start colors. Games with several colors keep several, and dark buttons stay dark. If entries are skipped, run Normalize Colors.ini in the MAME section. Leave Seed blank for a new shuffle, or use an integer to repeat it.",
-        ).grid(row=0, column=0, columnspan=3, sticky="ew", padx=6, pady=(6, 4))
-
-        self.ttk.Label(rz_frame, text="Seed (optional)").grid(
-            row=1, column=0, sticky="w", padx=6, pady=2,
-        )
-        self._rz_seed_var = self.tk.StringVar(value="")
-        self.ttk.Entry(
-            rz_frame, textvariable=self._rz_seed_var, width=12,
-        ).grid(row=1, column=1, sticky="w", padx=6, pady=2)
-
-        self.ttk.Button(
-            rz_frame, text="Randomize colors",
-            command=self._run_randomize_entry_colors,
-        ).grid(row=2, column=0, columnspan=2, sticky="w", padx=6, pady=(4, 8))
-
-        # ── One color for a wheel or game ────────────────────────────────────
-        # The opposite of Randomize: every lit button of the wheel / game in
-        # one palette color (ledblinky colors unify). Only colors change.
-        uc_frame = self.ttk.LabelFrame(frame, text="One color for a wheel or game")
-        uc_frame.grid(row=6, column=0, columnspan=4, sticky="ew", pady=(12, 0))
-        uc_frame.columnconfigure(1, weight=1)
-
-        self._help_text(
-            uc_frame,
-            text="Light every lit button of a wheel, one game or every wheel in one color. Only colors change: no button is lit or turned off, and dark buttons stay dark. Restart LEDBlinky to see it.",
-        ).grid(row=0, column=0, columnspan=3, sticky="ew", padx=6, pady=(6, 4))
-
-        self.ttk.Label(uc_frame, text="Wheel").grid(row=1, column=0, sticky="w", padx=6, pady=2)
-        self._uc_system_var = self.tk.StringVar(value=_UC_EVERY_WHEEL)
-        self._uc_system_combo = self.ttk.Combobox(
-            uc_frame, textvariable=self._uc_system_var, width=30, state="readonly",
-            values=[_UC_EVERY_WHEEL],
-        )
-        self._uc_system_combo.grid(row=1, column=1, sticky="w", padx=6, pady=2)
-        self._uc_system_combo.bind(
-            "<<ComboboxSelected>>", lambda _e: self._refresh_unify_games(), add=True,
-        )
-
-        self.ttk.Label(uc_frame, text="Game").grid(row=2, column=0, sticky="w", padx=6, pady=2)
+        self.ttk.Label(row, text="Game").pack(side="left", padx=(16, 6))
         self._uc_game_var = self.tk.StringVar(value=_UC_EVERY_GAME)
         self._uc_game_combo = self.ttk.Combobox(
-            uc_frame, textvariable=self._uc_game_var, width=40,
-            values=[_UC_EVERY_GAME],
+            row, textvariable=self._uc_game_var, width=24, values=[_UC_EVERY_GAME],
         )
-        self._uc_game_combo.grid(row=2, column=1, sticky="w", padx=6, pady=2)
-        self.ttk.Label(
-            uc_frame, text="(a game gets its own copy of the wheel's buttons)",
-            foreground=_FG_DIM,
-        ).grid(row=2, column=2, sticky="w", padx=(0, 6))
-        self._last_game_button(uc_frame, "_uc_game_combo").grid(row=3, column=2, sticky="w")
+        self._uc_game_combo.pack(side="left", fill="x", expand=True)
+        self._last_game_button(row, "_uc_game_combo").pack(side="left", padx=(6, 0))
 
-        self.ttk.Label(uc_frame, text="Color").grid(row=3, column=0, sticky="w", padx=6, pady=2)
+        self._led_now_label = self._led_note(box, "Reading…")
+        self._led_now_label.pack(fill="x", pady=(0, 6))
+
+        self._led_color_mode_var = self.tk.StringVar(value="one")
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", pady=(0, 4))
+        self.ttk.Radiobutton(
+            row, text="One color", value="one", variable=self._led_color_mode_var,
+        ).pack(side="left")
         self._uc_color_var = self.tk.StringVar(value="White")
         self._uc_color_combo = self.ttk.Combobox(
-            uc_frame, textvariable=self._uc_color_var, width=16, state="readonly",
+            row, textvariable=self._uc_color_var, width=14, state="readonly",
         )
-        self._uc_color_combo.grid(row=3, column=1, sticky="w", padx=6, pady=2)
-
+        self._uc_color_combo.pack(side="left", padx=(6, 0))
         self._uc_keep_admin_var = self.tk.BooleanVar(value=False)
         self.ttk.Checkbutton(
-            uc_frame, text="Leave the in-game Exit / Pause / Select colors as they are",
-            variable=self._uc_keep_admin_var,
-        ).grid(row=4, column=0, columnspan=3, sticky="w", padx=6, pady=2)
+            box, text="Leave Exit, Pause, and Select as they are", variable=self._uc_keep_admin_var,
+        ).pack(anchor="w", padx=(18, 0), pady=(0, 4))
+
+        row = self.ttk.Frame(box)
+        row.pack(fill="x")
+        self.ttk.Radiobutton(
+            row, text="Random per game", value="random", variable=self._led_color_mode_var,
+        ).pack(side="left")
+        self.ttk.Label(row, text="Seed (optional)").pack(side="left", padx=(12, 6))
+        self._rz_seed_var = self.tk.StringVar()
+        seed = self.ttk.Entry(row, textvariable=self._rz_seed_var, width=8)
+        seed.pack(side="left")
+        # A choice made in an option's own box picks that option.
+        self._uc_color_combo.bind(
+            "<<ComboboxSelected>>", lambda _e: self._led_color_mode_var.set("one"), add="+")
+        self._rz_seed_var.trace_add(
+            "write", lambda *_a: self._rz_seed_var.get().strip() and self._led_color_mode_var.set("random"))
 
         self.ttk.Button(
-            uc_frame, text="Make them one color",
-            command=self._run_unify_colors,
-        ).grid(row=5, column=0, columnspan=2, sticky="w", padx=6, pady=(4, 8))
+            box, text="Set colors", style="Main.TButton", command=self._run_led_colors,
+        ).pack(anchor="w", pady=(6, 2))
+        for entry in (self._uc_game_combo, seed):
+            entry.bind("<Return>", lambda _e: self._run_led_colors())
+        self._uc_game_var.trace_add("write", lambda *_a: self._led_scope_soon())
 
-        # ── Step 4 — Admin Button Colors ─────────────────────────────────────
-        # In-game admin buttons — the always-on Exit/Pause/Select LEDs lit
-        # DURING gameplay, driven by the UI_* controls in LEDBlinkyControls.xml.
-        # (The old Colors.ini "P3 admin buttons" block was removed: on cabinets
-        # like this one — where admin buttons are UI controls, not a player slot
-        # — it had no in-game effect. The `ledblinky admin-buttons set` CLI
-        # command still exists for cabinets that do map admin to a player slot.)
-        ab_frame = self.ttk.LabelFrame(
-            frame, text="In-game admin buttons (Exit / Pause / Select)",
-        )
-        ab_frame.grid(row=7, column=0, columnspan=4, sticky="ew", pady=(12, 0))
-
-        self._help_text(
-            ab_frame,
-            text="Choose in-game Exit, Pause and Select colors, or off (dark). Select one console or all consoles, and optionally one game. Restart LEDBlinky to reload.",
-        ).grid(row=0, column=0, columnspan=9, sticky="ew", padx=6, pady=(6, 6))
-
+    def _build_led_admin(self, frame) -> None:
+        # These always-on lights are the UI_* controls in LEDBlinkyControls.xml.
+        # A panel that has them as a player's buttons needs the
+        # `ledblinky admin-buttons set` command instead.
+        box = self.ttk.LabelFrame(frame, text="Exit, Pause, and Select in a game", padding=(8, 4))
+        box.pack(fill="x", pady=(10, 0))
+        self._led_scope_label = self._led_note(box)
+        self._led_scope_label.pack(fill="x", pady=(0, 4))
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", pady=(0, 4))
         self._led_ingame_vars = {}
         self._led_ingame_combos = {}
-        for i, (friendly, label) in enumerate(
-            (("exit", "Exit"), ("pause", "Pause"), ("select", "Select")),
-        ):
-            self.ttk.Label(ab_frame, text=f"{label}:").grid(
-                row=1, column=i * 2, sticky="e", padx=(8 if i == 0 else 4, 2), pady=2,
+        for friendly, label in (("exit", "Exit"), ("pause", "Pause"), ("select", "Select")):
+            self.ttk.Label(row, text=label).pack(side="left", padx=(12 if self._led_ingame_vars else 0, 4))
+            var = self._led_ingame_vars[friendly] = self.tk.StringVar(value=_LED_NO_CHANGE)
+            combo = self._led_ingame_combos[friendly] = self.ttk.Combobox(
+                row, textvariable=var, width=11, state="readonly", values=[_LED_NO_CHANGE, _LED_OFF],
             )
-            var = self.tk.StringVar(value="(leave unchanged)")
-            combo = self.ttk.Combobox(ab_frame, textvariable=var, width=14, state="readonly")
-            combo.grid(row=1, column=i * 2 + 1, sticky="w", padx=(0, 4), pady=2)
-            self._led_ingame_vars[friendly] = var
-            self._led_ingame_combos[friendly] = combo
+            combo.pack(side="left")
 
-        # Secondary (optional) row — Search / mouse buttons. These aren't their
-        # own LED control (their key rides on another admin control), so they
-        # can only be turned off (dark) or on (lit, in the Pause control's
-        # color), not independently colored.
-        self.ttk.Label(
-            ab_frame, text="Search / mouse (optional):", foreground=_FG_DIM,
-        ).grid(row=2, column=0, columnspan=2, sticky="w", padx=(8, 2), pady=(4, 0))
-        self._led_ingame_off_vars = {}
-        for i, (friendly, label) in enumerate(
-            (("search", "Search"), ("lmouse", "Left Mouse"), ("rmouse", "Right Mouse")),
-        ):
-            self.ttk.Label(ab_frame, text=f"{label}:").grid(
-                row=3, column=i * 2, sticky="e", padx=(8 if i == 0 else 4, 2), pady=2,
-            )
-            v = self.tk.StringVar(value="(leave unchanged)")
-            self.ttk.Combobox(
-                ab_frame, textvariable=v, width=13, state="readonly",
-                values=["(leave unchanged)", "off (dark)", "on (lit)"],
-            ).grid(row=3, column=i * 2 + 1, sticky="w", padx=(0, 4), pady=2)
-            self._led_ingame_off_vars[friendly] = v
-
-        # Console scope: apply to all consoles, or just one (per-console
-        # coloration). Populated from LEDBlinkyControls.xml on refresh.
-        self.ttk.Label(ab_frame, text="Console:").grid(
-            row=4, column=0, sticky="e", padx=(8, 2), pady=2,
-        )
-        self._led_ingame_emu_var = self.tk.StringVar(value="(all consoles)")
-        self._led_ingame_emu_combo = self.ttk.Combobox(
-            ab_frame, textvariable=self._led_ingame_emu_var, width=22, state="readonly",
-            values=["(all consoles)"],
-        )
-        self._led_ingame_emu_combo.grid(row=4, column=1, columnspan=2, sticky="w",
-                                        padx=(0, 4), pady=2)
-        self.ttk.Button(
-            ab_frame, text="Refresh consoles / colors",
-            command=self._reread_colors,
-        ).grid(row=4, column=3, sticky="w", padx=(4, 4), pady=2)
-
-        # Optional one-game scope (needs a console): the game gets its own
-        # copy of the console's DEFAULT group, so only it changes.
-        self.ttk.Label(ab_frame, text="Game:").grid(
-            row=5, column=0, sticky="e", padx=(8, 2), pady=2,
-        )
-        self._led_ingame_game_var = self.tk.StringVar(value="")
-        self.ttk.Entry(
-            ab_frame, textvariable=self._led_ingame_game_var, width=30,
-        ).grid(row=5, column=1, columnspan=2, sticky="w", padx=(0, 4), pady=2)
-        self.ttk.Label(
-            ab_frame, text="(optional, as the wheel lists it)", foreground=_FG_DIM,
-        ).grid(row=5, column=3, columnspan=3, sticky="w", padx=(4, 4), pady=2)
-
+        row = self.ttk.Frame(box)
+        row.pack(fill="x")
+        self.ttk.Button(row, text="Set buttons", command=self._run_admin_leds).pack(side="left")
         self._led_ingame_add_missing_var = self.tk.BooleanVar(value=False)
         self.ttk.Checkbutton(
-            ab_frame, text="Light a button in games that have no control for it yet",
-            variable=self._led_ingame_add_missing_var,
-        ).grid(row=6, column=0, columnspan=6, sticky="w", padx=6, pady=2)
+            row, text="Also where a game has none", variable=self._led_ingame_add_missing_var,
+        ).pack(side="left", padx=(12, 0))
 
-        self.ttk.Button(
-            ab_frame, text="Apply in-game admin buttons",
-            command=self._run_admin_leds,
-        ).grid(row=7, column=0, columnspan=4, sticky="w", padx=6, pady=(6, 8))
+        # Search and the mouse buttons have no light control of their own: their
+        # key rides on Pause's, so they are only on or off.
+        fold = Fold(self, box, "Search and mouse buttons", hint="they light with Pause, in its color")
+        fold.frame.pack(fill="x")
+        self._led_ingame_off_vars = {}
+        for line, (friendly, label) in enumerate((
+                ("search", "Search"), ("lmouse", "Left mouse"), ("rmouse", "Right mouse"))):
+            self.ttk.Label(fold.body, text=label).grid(row=line, column=0, sticky="w", padx=(0, 8), pady=2)
+            var = self._led_ingame_off_vars[friendly] = self.tk.StringVar(value=_LED_NO_CHANGE)
+            self.ttk.Combobox(
+                fold.body, textvariable=var, width=11, state="readonly",
+                values=[_LED_NO_CHANGE, _LED_OFF, _LED_ON],
+            ).grid(row=line, column=1, pady=2)
 
-        # ── Step 5 — Brightness ───────────────────────────────────────────────
-        br2_frame = self.ttk.LabelFrame(frame, text="Brightness")
-        br2_frame.grid(row=8, column=0, columnspan=4, sticky="ew", pady=(12, 0))
-        br2_frame.columnconfigure(1, weight=1)
-
+    def _build_led_animations(self, frame) -> None:
+        box = self.ttk.LabelFrame(frame, text="Animations", padding=(8, 4))
+        box.pack(fill="x", pady=(10, 0))
         self._help_text(
-            br2_frame,
-            text="Dim every color by the same share: 100% is your own colors, 50% is half as bright, 10% is dim, and 0% turns the lights off.",
-        ).grid(row=0, column=0, columnspan=4, sticky="ew", padx=6, pady=(6, 4))
+            box,
+            text="None in the menus keeps the buttons in steady colors, and Follow the sound moves with it. For the "
+                 "screen saver and for unused buttons, None turns them off. Random montage joins several animations. "
+                 "The animations are those in LEDBlinky's lwa folder.",
+        ).pack(fill="x")
+        rows = self.ttk.Frame(box)
+        rows.pack(fill="x")
+        rows.columnconfigure(1, weight=1)
+        for line, (which, label) in enumerate((
+                ("fe", "In the menus"), ("ss", "Screen saver"), ("game", "Unused buttons in a game"))):
+            self.ttk.Label(rows, text=label).grid(row=line, column=0, sticky="w", padx=(0, 8), pady=2)
+            var = self.tk.StringVar(value=_LED_NO_CHANGE)
+            combo = self.ttk.Combobox(rows, textvariable=var, width=16)
+            combo.grid(row=line, column=1, sticky="ew", pady=2)
+            combo.bind("<Return>", lambda _e: self._run_led_patch_settings())
+            setattr(self, f"_led_{which}_lwa_var", var)
+            setattr(self, f"_led_{which}_lwa_combo", combo)
+        self.ttk.Button(rows, text="Save", command=self._run_led_patch_settings).grid(
+            row=2, column=2, sticky="e", padx=(8, 0), pady=2)
+        make = Fold(self, box, "Make or check an animation", hint="themes, fades, a button test, and a flash check")
+        make.frame.pack(fill="x")
+        self._build_led_make_animation(make.body)
 
-        self.ttk.Label(br2_frame, text="Brightness %").grid(
-            row=1, column=0, sticky="w", padx=6, pady=4,
-        )
-        self._led_brightness_var = self.tk.IntVar(value=100)
-        self.ttk.Scale(
-            br2_frame, from_=0, to=100,
-            variable=self._led_brightness_var, orient="horizontal",
-            command=lambda _: self._led_brightness_label.config(
-                text=f"{self._led_brightness_var.get()}%"
-            ),
-        ).grid(row=1, column=1, sticky="ew", padx=6, pady=4)
-        self._led_brightness_label = self.ttk.Label(br2_frame, text="100%", width=6)
-        self._led_brightness_label.grid(row=1, column=2, sticky="w", padx=(0, 6))
-
-        self.ttk.Button(
-            br2_frame, text="Scale brightness",
-            command=self._run_led_brightness,
-        ).grid(row=2, column=0, columnspan=2, sticky="w", padx=6, pady=(4, 8))
-
-        # ── Step 6 — Settings.ini Patch ───────────────────────────────────────
-        sp_frame = self.ttk.LabelFrame(frame, text="Settings.ini (one-time setup)")
-        sp_frame.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(12, 0))
-        sp_frame.columnconfigure(1, weight=1)
-
-        self._help_text(
-            sp_frame,
-            text="Set animations for frontend browsing and unused in-game buttons.",
-        ).grid(row=0, column=0, columnspan=3, sticky="ew", padx=6, pady=(6, 4))
-
-        self.ttk.Label(sp_frame, text="FE active animation").grid(
-            row=1, column=0, sticky="w", padx=6, pady=2,
-        )
-        self._led_fe_lwa_var = self.tk.StringVar(value=_LWA_LEAVE_UNCHANGED)
-        self._led_fe_lwa_combo = self.ttk.Combobox(
-            sp_frame, textvariable=self._led_fe_lwa_var, width=36,
-        )
-        self._led_fe_lwa_combo.grid(row=1, column=1, sticky="ew", padx=6, pady=2)
-        self.ttk.Button(
-            sp_frame, text="Refresh list",
-            command=self._refresh_led_lwa_list,
-        ).grid(row=1, column=2, sticky="w", padx=(0, 6), pady=2)
-
-        self._help_text(
-            sp_frame,
-            text="Frontend animation: blank uses static colors; Random picks an animation; Audio Animation follows audio. Refresh list loads files from your LEDBlinky folder.",
-        ).grid(row=2, column=0, columnspan=3, sticky="ew", padx=6, pady=(0, 4))
-
-        self.ttk.Label(sp_frame, text="Screen saver animation").grid(
-            row=3, column=0, sticky="w", padx=6, pady=2,
-        )
-        self._led_ss_lwa_var = self.tk.StringVar(value=_LWA_LEAVE_UNCHANGED)
-        self._led_ss_lwa_combo = self.ttk.Combobox(
-            sp_frame, textvariable=self._led_ss_lwa_var, width=36,
-        )
-        self._led_ss_lwa_combo.grid(row=3, column=1, sticky="ew", padx=6, pady=2)
-
-        self._help_text(
-            sp_frame,
-            text="Screen saver: blank disables animation; Random picks a file; "
-                 "Random Montage combines files. Choose a file for a fixed animation, "
-                 f"or {_LWA_LEAVE_UNCHANGED} to keep the saved setting.",
-        ).grid(row=4, column=0, columnspan=3, sticky="ew", padx=6, pady=(0, 4))
-
-        self.ttk.Label(sp_frame, text="In-game unused buttons").grid(
-            row=5, column=0, sticky="w", padx=6, pady=2,
-        )
-        self._led_game_lwa_var = self.tk.StringVar(value=_LWA_LEAVE_UNCHANGED)
-        self._led_game_lwa_combo = self.ttk.Combobox(
-            sp_frame, textvariable=self._led_game_lwa_var, width=36,
-        )
-        self._led_game_lwa_combo.grid(row=5, column=1, sticky="ew", padx=6, pady=2)
-
-        self._help_text(
-            sp_frame,
-            text="Unused in-game buttons: blank turns them off; Random or a file animates them. Applies to all games.",
-        ).grid(row=6, column=0, columnspan=3, sticky="ew", padx=6, pady=(0, 4))
-
-        self.ttk.Button(
-            sp_frame, text="Patch Settings.ini",
-            command=self._run_led_patch_settings,
-        ).grid(row=7, column=0, columnspan=2, sticky="w", padx=6, pady=(4, 8))
-
-        # Populate .lwa list immediately if ledblinky_dir is already set
-        self._refresh_led_lwa_list()
-
-        # ── Overlay Hooks (one-time fix) ──────────────────────────────────────
-        oh_frame = self.ttk.LabelFrame(
-            frame, text="Overlay hook fix (one-time setup)",
-        )
-        oh_frame.grid(row=1, column=0, columnspan=4, sticky="ew", pady=(0, 0))
-        oh_frame.columnconfigure(0, weight=1)
-
-        self._help_text(
-            oh_frame,
-            text="Find and turn off LEDBlinky process hooks in HyperSpin's Search menu settings (the lines that start or stop LEDBlinky as the menu opens or closes). Writes to the configured HyperSpin folder, not the output folder.",
-        ).grid(row=0, column=0, columnspan=3, sticky="ew", padx=6, pady=(6, 4))
-
-        oh_btn_row = self.ttk.Frame(oh_frame)
-        oh_btn_row.grid(row=1, column=0, columnspan=3, sticky="w", padx=6, pady=(2, 8))
-        self.ttk.Button(
-            oh_btn_row, text="Check overlay hooks",
-            command=lambda: self._run_cli("spindoctor", ["ledblinky", "check"]),
-        ).pack(side="left")
-        self.ttk.Button(
-            oh_btn_row, text="Fix overlay hooks",
-            command=self._run_led_fix,
-        ).pack(side="left", padx=(8, 0))
-
-        # ── Color Definitions (advanced) ──────────────────────────────────────
-        self._color_original_hex: str = ""   # set when a row is selected
-
-        cd_frame = self.ttk.LabelFrame(
-            frame, text="Color definitions (Color-RGB.ini)",
-        )
-        cd_frame.grid(row=9, column=0, columnspan=4, sticky="ew", pady=(12, 0))
-        cd_frame.columnconfigure(0, weight=1)
-
-        self._help_text(
-            cd_frame,
-            text="Select a palette color to edit and rename it, or enter a new name and color to add one. Renames update Color-RGB.ini, Colors.ini and LEDBlinkyControls.xml together.",
-        ).grid(row=0, column=0, columnspan=3, sticky="ew", padx=6, pady=(6, 4))
-
-        # Treeview + vertical scrollbar
-        tree_outer = self.ttk.Frame(cd_frame)
-        tree_outer.grid(row=1, column=0, columnspan=3, sticky="ew", padx=6, pady=(0, 2))
-        tree_outer.columnconfigure(0, weight=1)
-
-        _led_cols = ("name", "r", "g", "b", "hex")
-        self._color_tree = self.ttk.Treeview(
-            tree_outer, columns=_led_cols, show="headings",
-            height=6, selectmode="browse",
-        )
-        for _col, _heading, _w, _stretch in [
-            ("name", "Name",     110, True),
-            ("r",    "R (0-48)",  70, False),
-            ("g",    "G (0-48)",  70, False),
-            ("b",    "B (0-48)",  70, False),
-            ("hex",  "Hex",       86, False),
-        ]:
-            self._color_tree.heading(_col, text=_heading)
-            self._color_tree.column(_col, width=_w, stretch=_stretch)
-        _led_vsb = self._vertical_scrollbar(tree_outer, self._color_tree)
-        self._color_tree.grid(row=0, column=0, sticky="nsew")
-        _led_vsb.grid(row=0, column=1, sticky="ns")
-        self._color_tree.bind("<<TreeviewSelect>>", self._on_color_tree_select)
-
-        self.ttk.Button(
-            cd_frame, text="Refresh list",
-            command=self._reread_colors,
-        ).grid(row=2, column=0, sticky="w", padx=6, pady=(2, 4))
-
-        # Edit fields
-        edit_f = self.ttk.Frame(cd_frame)
-        edit_f.grid(row=3, column=0, columnspan=3, sticky="ew", padx=6, pady=2)
-
-        self.ttk.Label(edit_f, text="New name:").grid(
-            row=0, column=0, sticky="w", padx=(0, 4),
-        )
-        self._color_new_name_var = self.tk.StringVar()
-        self.ttk.Entry(
-            edit_f, textvariable=self._color_new_name_var, width=16,
-        ).grid(row=0, column=1, sticky="w")
-
-        self.ttk.Label(edit_f, text="New color (#RRGGBB):").grid(
-            row=0, column=2, sticky="w", padx=(14, 4),
-        )
-        self._color_hex_var = self.tk.StringVar()
-        self.ttk.Entry(
-            edit_f, textvariable=self._color_hex_var, width=10,
-        ).grid(row=0, column=3, sticky="w")
-
-        # Plain tk.Label so background= is honored (ttk.Label uses styles)
-        self._color_preview = self.tk.Label(
-            edit_f, text="  ", background="#FFFFFF",
-            relief="solid", width=3,
-        )
-        self._color_preview.grid(row=0, column=4, sticky="w", padx=(4, 0))
-        self._color_hex_var.trace_add("write", self._update_color_preview)
-
-        cd_btn_row = self.ttk.Frame(cd_frame)
-        cd_btn_row.grid(row=4, column=0, columnspan=3, sticky="w", padx=6, pady=(2, 8))
-
-        self.ttk.Button(
-            cd_btn_row, text="Add new color",
-            command=self._run_color_add,
-        ).pack(side="left", padx=(0, 8))
-
-        self.ttk.Button(
-            cd_btn_row, text="Update and rename",
-            command=self._run_color_edit,
-        ).pack(side="left")
-
-        # Populate immediately if ledblinky_dir is already configured
-        self._refresh_color_list()
-
-        # ── Backup / Restore ─────────────────────────────────────────────────
-        br_frame = self.ttk.LabelFrame(frame, text="Back up and restore LEDBlinky files")
-        br_frame.grid(row=10, column=0, columnspan=4, sticky="ew", pady=(12, 0))
-        br_frame.columnconfigure(1, weight=1)
-
-        self.ttk.Label(br_frame, text="Backup folder").grid(
-            row=0, column=0, sticky="w", padx=6, pady=2,
-        )
-        self._led_backup_dir_var = self._backup_dir_var()
-        self.ttk.Entry(
-            br_frame, textvariable=self._led_backup_dir_var, width=48,
-        ).grid(row=0, column=1, sticky="ew", padx=6, pady=2)
-        self.ttk.Button(
-            br_frame, text="Browse",
-            command=lambda: self._browse_backup_dir(
-                self._led_backup_dir_var, "Pick LEDBlinky backup folder",
-            ),
-        ).grid(row=0, column=2, sticky="w", padx=(0, 6), pady=2)
-
-        self.ttk.Button(
-            br_frame, text="Create backup",
-            command=self._run_led_backup,
-        ).grid(row=1, column=0, columnspan=2, sticky="w", padx=6, pady=(4, 6))
-
-        self.ttk.Separator(br_frame, orient="horizontal").grid(
-            row=2, column=0, columnspan=3, sticky="ew", padx=6, pady=(0, 4),
-        )
-
-        self.ttk.Label(br_frame, text="Restore from").grid(
-            row=3, column=0, sticky="w", padx=6, pady=2,
-        )
-        self._led_restore_path_var = self.tk.StringVar(value="")
-        self._led_restore_given = ""
-        self._reload_led_lists(load_config())     # fills it with the newest backup
-        self.ttk.Entry(
-            br_frame, textvariable=self._led_restore_path_var, width=48,
-        ).grid(row=3, column=1, sticky="ew", padx=6, pady=2)
-        self.ttk.Button(
-            br_frame, text="Browse",
-            command=lambda: self._browse_backup_dir(
-                self._led_restore_path_var, "Pick LEDBlinky backup to restore",
-            ),
-        ).grid(row=3, column=2, sticky="w", padx=(0, 6), pady=2)
-
-        self.ttk.Button(
-            br_frame, text="Restore backup",
-            command=self._run_led_restore,
-        ).grid(row=4, column=0, columnspan=2, sticky="w", padx=6, pady=(4, 6))
-
-        # ── LED Animations (.lwax) ───────────────────────────────────────────
+    def _build_led_make_animation(self, body) -> None:
         # Every control here runs a `ledblinky lwax` command; the theme list
         # comes from `lwax cute --list --json`.
-        anim_frame = self.ttk.LabelFrame(
-            frame, text="LED animations (.lwax)",
-        )
-        anim_frame.grid(row=11, column=0, columnspan=4, sticky="ew", pady=(12, 0))
-        anim_frame.columnconfigure(1, weight=1)
+        body.columnconfigure(1, weight=1)
+        self._responsive_label(
+            body,
+            text="New animations go to the LEDBlinky\\lwax folder in your output folder. To use one, copy it into "
+                 "LEDBlinky's lwa folder, and pick it above. Each new one is checked for flashing; the cute themes "
+                 "are calm.",
+        ).grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, 4))
 
-        self._help_text(
-            anim_frame,
-            text="Make animations for LEDBlinky. New animations go to the output folder's LEDBlinky\\lwax folder; the pattern library goes to Downloads\\spindoctor-lwax-patterns. Each new animation gets a flash check. For a calm animation with no flashing, pick a cute theme. Writing needs Apply.",
-        ).grid(row=0, column=0, columnspan=4, sticky="ew", padx=6, pady=(6, 4))
-
-        # Cute animation: a built-in theme, optionally recolored.
-        self.ttk.Label(anim_frame, text="Cute theme:").grid(
-            row=1, column=0, sticky="w", padx=6, pady=2)
+        self.ttk.Label(body, text="Cute theme").grid(row=1, column=0, sticky="w", pady=2)
         self._led_cute_theme_var = self.tk.StringVar()
         self._led_cute_theme_combo = self.ttk.Combobox(
-            anim_frame, textvariable=self._led_cute_theme_var,
-            state="readonly", width=48, values=[],
+            body, textvariable=self._led_cute_theme_var, state="readonly", width=30, values=[],
         )
-        self._led_cute_theme_combo.grid(row=1, column=1, columnspan=3, sticky="ew", padx=6, pady=2)
+        self._led_cute_theme_combo.grid(row=1, column=1, columnspan=2, sticky="ew", padx=(8, 0), pady=2)
         self._led_cute_theme_combo.bind(
             "<<ComboboxSelected>>", lambda _e: self._on_led_cute_theme_selected())
-        self._led_cute_blurb = self._responsive_label(anim_frame, text="")
-        self._led_cute_blurb.grid(row=2, column=1, columnspan=3, sticky="ew", padx=6)
+        self._led_cute_blurb = self._led_note(body)
+        self._led_cute_blurb.grid(row=2, column=1, columnspan=2, sticky="ew", padx=(8, 0))
 
         # One row per color slot (what the pattern uses it for beside it);
         # a pattern's unused slots are hidden.
@@ -13741,126 +13202,103 @@ class _SpinDoctorGUI:
         self._led_cute_slot_widgets = []
         self._led_cute_slot_meanings = []
         for i in range(3):
-            label = self.ttk.Label(anim_frame, text=("Colors:", "Colors 2:", "Colors 3:")[i])
+            label = self.ttk.Label(body, text=self._led_cute_slot_name(i))
             var = self.tk.StringVar()
-            entry = self.ttk.Entry(anim_frame, textvariable=var, width=40)
-            meaning = self.ttk.Label(anim_frame, text="", foreground=_FG_DIM)
-            label.grid(row=3 + i, column=0, sticky="w", padx=6, pady=2)
-            entry.grid(row=3 + i, column=1, sticky="ew", padx=6, pady=2)
-            meaning.grid(row=3 + i, column=2, columnspan=2, sticky="w", padx=(0, 6), pady=2)
+            entry = self.ttk.Entry(body, textvariable=var, width=18)
+            meaning = self.ttk.Label(body, text="", style="Dim.TLabel")
+            label.grid(row=3 + i, column=0, sticky="w", pady=2)
+            entry.grid(row=3 + i, column=1, sticky="ew", padx=(8, 0), pady=2)
+            meaning.grid(row=3 + i, column=2, sticky="w", padx=(6, 0), pady=2)
             for widget in (label, entry, meaning):
                 widget.grid_remove()
             self._led_cute_slot_vars.append(var)
             self._led_cute_slot_widgets.append((label, entry, meaning))
             self._led_cute_slot_meanings.append(meaning)
 
-        cute_row = self.ttk.Frame(anim_frame)
-        cute_row.grid(row=6, column=0, columnspan=4, sticky="w", padx=6, pady=(2, 2))
-        self._led_cute_seed_label = self.ttk.Label(cute_row, text="Seed:")
+        row = self.ttk.Frame(body)
+        row.grid(row=6, column=0, columnspan=3, sticky="w", pady=2)
+        self._led_cute_seed_label = self.ttk.Label(row, text="Seed")
         self._led_cute_seed_var = self.tk.StringVar()
-        self._led_cute_seed_entry = self.ttk.Entry(
-            cute_row, textvariable=self._led_cute_seed_var, width=8)
-        self._led_cute_name_label = self.ttk.Label(cute_row, text="File name:")
+        self._led_cute_seed_entry = self.ttk.Entry(row, textvariable=self._led_cute_seed_var, width=8)
+        self._led_cute_name_label = self.ttk.Label(row, text="File name")
         self._led_cute_name_label.pack(side="left")
         self._led_cute_name_var = self.tk.StringVar()
-        self.ttk.Entry(cute_row, textvariable=self._led_cute_name_var, width=24).pack(
+        self.ttk.Entry(row, textvariable=self._led_cute_name_var, width=18).pack(side="left", padx=(6, 0))
+        self._led_note(
+            body,
+            "Colors are hex codes such as FF9FFF, with commas between them. With no file name, it gets the "
+            "theme's name.",
+        ).grid(row=7, column=0, columnspan=3, sticky="ew", pady=(0, 4))
+        row = self.ttk.Frame(body)
+        row.grid(row=8, column=0, columnspan=3, sticky="w", pady=2)
+        self.ttk.Button(row, text="Make cute animation", command=self._run_led_lwax_cute).pack(
+            side="left")
+        self.ttk.Button(row, text="Reset colors", command=self._on_led_cute_theme_selected).pack(
             side="left", padx=(6, 0))
-        self.ttk.Button(
-            cute_row, text="Make cute animation",
-            command=self._run_led_lwax_cute,
-        ).pack(side="left", padx=(6, 0))
-        self.ttk.Button(
-            cute_row, text="Reset colors",
-            command=self._on_led_cute_theme_selected,
-        ).pack(side="left", padx=(6, 0))
-        self._responsive_label(
-            anim_frame,
-            text="Colors are hex (RRGGBB), separated by commas. Change any color to make a new colorway; leave File name blank to use the theme's name (or <theme>_custom once changed).",
-        ).grid(row=7, column=0, columnspan=4, sticky="ew", padx=6, pady=(0, 4))
-
-        self.ttk.Separator(anim_frame).grid(
-            row=8, column=0, columnspan=4, sticky="ew", padx=6, pady=4)
+        self.ttk.Separator(body).grid(row=9, column=0, columnspan=3, sticky="ew", pady=4)
 
         # Color fade: every lit control cycles through the colors together.
-        self.ttk.Label(anim_frame, text="Fade colors:").grid(
-            row=9, column=0, sticky="w", padx=6, pady=2)
-        fade_row = self.ttk.Frame(anim_frame)
-        fade_row.grid(row=9, column=1, columnspan=3, sticky="w", padx=6, pady=2)
+        self.ttk.Label(body, text="Fade colors").grid(row=10, column=0, sticky="w", pady=2)
         self._led_lwax_fade_var = self.tk.StringVar(value="FF0000,00FF00,0000FF")
-        self.ttk.Entry(
-            fade_row, textvariable=self._led_lwax_fade_var, width=28,
-        ).pack(side="left")
-        self.ttk.Label(fade_row, text="File name:").pack(side="left", padx=(6, 0))
+        self.ttk.Entry(body, textvariable=self._led_lwax_fade_var, width=18).grid(
+            row=10, column=1, columnspan=2, sticky="ew", padx=(8, 0), pady=2)
+        row = self.ttk.Frame(body)
+        row.grid(row=11, column=0, columnspan=3, sticky="w", pady=2)
+        self.ttk.Label(row, text="File name").pack(side="left")
         self._led_lwax_fade_name_var = self.tk.StringVar(value="fade")
-        self.ttk.Entry(fade_row, textvariable=self._led_lwax_fade_name_var, width=16).pack(
-            side="left", padx=(6, 0))
-        self.ttk.Button(
-            fade_row, text="Make fade",
-            command=self._run_led_lwax_fade,
-        ).pack(side="left", padx=(6, 0))
+        self.ttk.Entry(row, textvariable=self._led_lwax_fade_name_var, width=18).pack(side="left", padx=(6, 0))
+        self.ttk.Button(row, text="Make fade", command=self._run_led_lwax_fade).pack(side="left", padx=(6, 0))
+        self.ttk.Separator(body).grid(row=12, column=0, columnspan=3, sticky="ew", pady=4)
 
         # Button map test: each control lit a different named color.
-        self.ttk.Label(anim_frame, text="Button map test:").grid(
-            row=10, column=0, sticky="w", padx=6, pady=2)
-        cal_row = self.ttk.Frame(anim_frame)
-        cal_row.grid(row=10, column=1, columnspan=3, sticky="w", padx=6, pady=2)
+        self.ttk.Label(body, text="Button test").grid(row=13, column=0, sticky="w", pady=2)
+        row = self.ttk.Frame(body)
+        row.grid(row=13, column=1, columnspan=2, sticky="ew", padx=(8, 0), pady=2)
         self._led_lwax_cal_labels_var = self.tk.StringVar()
-        self.ttk.Entry(
-            cal_row, textvariable=self._led_lwax_cal_labels_var, width=28,
-        ).pack(side="left")
-        self.ttk.Button(
-            cal_row, text="Make test animation",
-            command=self._run_led_lwax_calibrate,
-        ).pack(side="left", padx=(6, 0))
-        self._responsive_label(
-            anim_frame,
-            text="Control labels separated by commas (e.g. P1B1,P1B2); blank lights the admin row. The output lists which color went to which control, so you can see which physical button is which.",
-        ).grid(row=11, column=0, columnspan=4, sticky="ew", padx=6, pady=(0, 4))
+        self.ttk.Entry(row, textvariable=self._led_lwax_cal_labels_var, width=12).pack(
+            side="left", fill="x", expand=True)
+        self.ttk.Button(row, text="Make test animation", command=self._run_led_lwax_calibrate).pack(
+            side="left", padx=(6, 0))
+        self._led_note(
+            body,
+            "Lights each button in a color of its own, and lists which is which. Type names such as P1B1,P1B2, "
+            "or nothing for the Exit, Pause, and Select row.",
+        ).grid(row=14, column=0, columnspan=3, sticky="ew", pady=(0, 4))
+        self.ttk.Separator(body).grid(row=15, column=0, columnspan=3, sticky="ew", pady=4)
 
-        # Pattern library: the whole batch.
-        lib_row = self.ttk.Frame(anim_frame)
-        lib_row.grid(row=12, column=0, columnspan=4, sticky="w", padx=6, pady=(2, 2))
-        self.ttk.Button(
-            lib_row, text="Make pattern library",
-            command=self._run_led_lwax_batch,
-        ).pack(side="left")
-        self.ttk.Label(
-            lib_row,
-            text="  — about 280 animations, including every cute theme. Files you signed or changed are kept.",
-            foreground=_FG_DIM,
-        ).pack(side="left")
-
-        self.ttk.Separator(anim_frame).grid(
-            row=13, column=0, columnspan=4, sticky="ew", padx=6, pady=4)
+        row = self.ttk.Frame(body)
+        row.grid(row=16, column=0, columnspan=3, sticky="ew", pady=2)
+        self.ttk.Button(row, text="Make the library", command=self._run_led_lwax_batch).pack(side="left")
+        self._led_note(
+            row,
+            "About 280 animations, with every cute theme, in Downloads\\spindoctor-lwax-patterns. Files you "
+            "signed or changed are kept.",
+        ).pack(side="left", fill="x", expand=True, padx=(8, 0))
+        self.ttk.Separator(body).grid(row=17, column=0, columnspan=3, sticky="ew", pady=4)
 
         # Flash check: read-only, so it runs whether or not Apply is on.
-        self.ttk.Label(anim_frame, text="Flash check folder:").grid(
-            row=14, column=0, sticky="w", padx=6, pady=2)
+        self.ttk.Label(body, text="Flash check").grid(row=18, column=0, sticky="w", pady=2)
+        row = self.ttk.Frame(body)
+        row.grid(row=18, column=1, columnspan=2, sticky="ew", padx=(8, 0), pady=2)
         self._led_lwax_check_var = self.tk.StringVar()
-        self.ttk.Entry(
-            anim_frame, textvariable=self._led_lwax_check_var, width=48,
-        ).grid(row=14, column=1, sticky="ew", padx=6, pady=2)
-        check_btns = self.ttk.Frame(anim_frame)
-        check_btns.grid(row=14, column=2, columnspan=2, sticky="w", padx=(0, 6), pady=2)
+        check = self.ttk.Entry(row, textvariable=self._led_lwax_check_var, width=10)
+        check.pack(side="left", fill="x", expand=True)
+        check.bind("<Return>", lambda _e: self._run_led_lwax_flash_check())
         self.ttk.Button(
-            check_btns, text="Browse",
+            row, text="Browse",
             command=lambda: self._browse_backup_dir(
-                self._led_lwax_check_var, "Pick a folder of .lwax animations",
-            ),
-        ).pack(side="left")
-        self.ttk.Button(
-            check_btns, text="Check",
-            command=self._run_led_lwax_flash_check,
+                self._led_lwax_check_var, "Pick a folder of .lwax animations"),
         ).pack(side="left", padx=(6, 0))
+        self.ttk.Button(row, text="Check", command=self._run_led_lwax_flash_check).pack(side="left", padx=(6, 0))
+        self._led_note(
+            body, "Rates each .lwax file in a folder, or the one you type, from Strobe to Smooth. It only reads."
+        ).grid(row=19, column=0, columnspan=3, sticky="ew", pady=(0, 4))
         self._responsive_label(
-            anim_frame,
-            text="Rates each .lwax file in a folder (or one file, if you type its path) from worst to calmest: Strobe, Fast blink, Borderline, Fast motion, Smooth. Works on signed and unsigned files. Reads only.",
-        ).grid(row=15, column=0, columnspan=4, sticky="ew", padx=6, pady=(0, 4))
-
-        self._responsive_label(
-            anim_frame,
-            text="New animations must be signed before LEDBlinky loads them: open each in LEDBlinkyAnimationEditor (in LEDBlinky's Plugins\\LEDBlinky folder), choose Animation > Save As without editing, then copy the saved file into LEDBlinky's lwa folder and pick it in the Settings.ini section above.",
-        ).grid(row=16, column=0, columnspan=4, sticky="ew", padx=6, pady=(2, 6))
+            body,
+            text="Signing is optional: an animation plays without it. To sign one, open it in "
+                 "LEDBlinkyAnimationEditor (in LEDBlinky's Plugins\\LEDBlinky folder), and choose Animation > "
+                 "Save As without changing anything.",
+        ).grid(row=20, column=0, columnspan=3, sticky="ew", pady=(2, 2))
 
         # Loaded the first time the picker is on screen, not while the page is
         # built: that runs the CLI, which a page nobody opens shouldn't cost.
@@ -13870,21 +13308,531 @@ class _SpinDoctorGUI:
         self._led_cute_theme_combo.bind("<Map>", lambda _e: self._load_led_cute_themes(), add="+")
         self._led_cute_theme_combo.configure(postcommand=self._load_led_cute_themes)
 
-        frame.columnconfigure(1, weight=1)
-        return frame
+    def _build_led_undo(self, frame) -> None:
+        box = self.ttk.LabelFrame(frame, text="Undo", padding=(8, 4))
+        box.pack(fill="x", pady=(10, 0))
+        self._led_copies: list = []
+        self._led_copy_picked = ""      # "" follows the newest one
+        self._led_copies_var = self.tk.StringVar(value="Reading…")
+        self._led_copies_combo = self.ttk.Combobox(
+            box, textvariable=self._led_copies_var, state="readonly", width=40)
+        self._led_copies_combo.pack(fill="x", pady=(0, 2))
+        self._led_copies_combo.bind("<<ComboboxSelected>>", self._on_led_copy_picked)
+        self._led_copy_label = self._led_note(box)
+        self._led_copy_label.pack(fill="x", pady=(0, 4))
+        row = self.ttk.Frame(box)
+        row.pack(fill="x")
+        self._led_backup_dir_var = self._backup_dir_var()
+        self.ttk.Button(row, text="Put this copy back", command=self._run_led_undo).pack(side="left")
+        self.ttk.Button(row, text="Back up everything", command=self._run_led_backup).pack(
+            side="left", padx=(6, 0))
+        menu_button(self, row, "More", (
+            ("Back up to another folder…", self._pick_led_backup_folder),
+            ("Restore a backup from another folder…", self._pick_led_restore_folder),
+        )).pack(side="left", padx=(6, 0))
+        note = self._led_note(box)
+        note.pack(fill="x", pady=(4, 0))
+
+        def show_folder(*_a) -> None:
+            folder = self._led_backup_dir_var.get().strip()
+            note.configure(text=f"Full backups go to {folder}" if folder else "Set a Backup folder on the Setup page.")
+
+        self._led_backup_dir_var.trace_add("write", show_folder)
+        show_folder()
+
+    def _build_led_setup(self, frame) -> None:
+        fold = Fold(self, frame, "Set up lights", hint="once, and after adding games")
+        fold.frame.pack(fill="x", pady=(6, 0))
+        self._responsive_label(
+            fold.body,
+            text="1.  Keep LEDBlinky running when HyperSpin's Search menu opens.\n"
+                 "2.  Add buttons and colors for the MAME games that have none.\n"
+                 "3.  Give players 2 to 4 the colors of player 1.\n"
+                 "4.  Make button profiles, so that every game lights only the buttons it uses.\n"
+                 "5.  List the MAME games that still have no lights.",
+        ).pack(fill="x")
+        self._led_note(
+            fold.body, "It stops at the first step that fails. Colors you set yourself stay, and Undo puts "
+                       "everything one run changed back."
+        ).pack(fill="x", pady=(2, 4))
+        self._led_all_roms_var = self.tk.BooleanVar(value=False)
+        self.ttk.Checkbutton(
+            fold.body, text="Every MAME ROM file, not just the games in your wheels",
+            variable=self._led_all_roms_var,
+        ).pack(anchor="w")
+        self._led_overwrite_var = self.tk.BooleanVar(value=False)
+        self.ttk.Checkbutton(
+            fold.body, text="Replace the buttons and colors MAME games have already",
+            variable=self._led_overwrite_var,
+        ).pack(anchor="w")
+        row = self.ttk.Frame(fold.body)
+        row.pack(fill="x", pady=(6, 2))
+        self.ttk.Button(
+            row, text="Set up lights", style="Main.TButton", command=self._run_led_setup,
+        ).pack(side="left")
+        menu_button(self, row, "Run one step", (
+            ("Fix the Search menu", self._run_led_fix),
+            ("Add missing MAME games", self._run_led_generate),
+            ("Copy player 1's colors", self._run_led_sync_players),
+            ("Make button profiles", self._run_led_profiles),
+            ("List games with no lights", self._run_led_audit),
+        )).pack(side="left", padx=(6, 0))
+
+    def _build_led_palette(self, frame) -> None:
+        fold = Fold(self, frame, "Color names and brightness", hint="what Red is, and how bright")
+        fold.frame.pack(fill="x")
+        body = fold.body
+        row = self.ttk.Frame(body)
+        row.pack(fill="x", pady=(0, 2))
+        self.ttk.Label(row, text="Brightness").pack(side="left")
+        self._led_brightness_var = self.tk.IntVar(value=100)
+        self.ttk.Scale(
+            row, from_=0, to=100, variable=self._led_brightness_var, orient="horizontal",
+            command=lambda _v: self._led_brightness_label.configure(text=f"{self._led_brightness_var.get()}%"),
+        ).pack(side="left", fill="x", expand=True, padx=(8, 0))
+        self._led_brightness_label = self.ttk.Label(row, text="100%", width=6)
+        self._led_brightness_label.pack(side="left", padx=6)
+        self.ttk.Button(row, text="Set brightness", command=self._run_led_brightness).pack(side="left")
+        self._led_note(
+            body, "Dims every color by the same share: 100% is your own colors, 50% is half as bright, and 0% "
+                  "turns the lights off."
+        ).pack(fill="x", pady=(0, 6))
+
+        self._color_original_hex = ""   # set when a row is selected
+        self._color_table = Table(
+            self, body,
+            (("name", "Name", 120, True), ("r", "R (0-48)", 70), ("g", "G (0-48)", 70), ("b", "B (0-48)", 70),
+             ("hex", "Hex", 86)),
+            height=6, empty="Reading…")
+        self._color_table.frame.pack(fill="x")
+        self._color_tree = self._color_table.tree
+        self._color_tree.bind("<<TreeviewSelect>>", self._on_color_tree_select)
+
+        row = self.ttk.Frame(body)
+        row.pack(fill="x", pady=(6, 4))
+        self.ttk.Label(row, text="Name").pack(side="left", padx=(0, 4))
+        self._color_new_name_var = self.tk.StringVar()
+        self.ttk.Entry(row, textvariable=self._color_new_name_var, width=14).pack(side="left")
+        self.ttk.Label(row, text="New color (#RRGGBB)").pack(side="left", padx=(12, 4))
+        self._color_hex_var = self.tk.StringVar()
+        self.ttk.Entry(row, textvariable=self._color_hex_var, width=9).pack(side="left")
+        # Plain tk.Label so background= is honored (ttk.Label uses styles)
+        self._color_preview = self.tk.Label(row, text="  ", background="#FFFFFF", relief="solid", width=3)
+        self._color_preview.pack(side="left", padx=(4, 0))
+        self._color_hex_var.trace_add("write", self._update_color_preview)
+        row = self.ttk.Frame(body)
+        row.pack(fill="x")
+        self.ttk.Button(row, text="Change the picked color", command=self._run_color_edit).pack(side="left")
+        self.ttk.Button(row, text="Add as a new color", command=self._run_color_add).pack(side="left", padx=(6, 0))
+        self._led_note(row, "A new name also changes in every game that uses it.").pack(
+            side="left", fill="x", expand=True, padx=(8, 0))
+
+    def _build_led_repairs(self, frame) -> None:
+        fold = Fold(self, frame, "Repairs", hint="old color codes, unused entries, and games with no colors")
+        fold.frame.pack(fill="x")
+        rows = self.ttk.Frame(fold.body)
+        rows.pack(fill="x")
+        rows.columnconfigure(1, weight=1)
+        for line, (text, command, does) in enumerate((
+                ("Check the Search menu", lambda: self._run_cli("spindoctor", ["ledblinky", "check"]),
+                 "Says whether HyperSpin's Search menu still stops or starts LEDBlinky."),
+                ("Convert old colors", self._run_color_normalize,
+                 "Turns the color codes an old version wrote in Colors.ini into names, which LEDBlinky can read."),
+                ("Remove unused entries", self._run_led_prune,
+                 "Takes games in no wheel out of LEDBlinky's files, so that it starts sooner. SpinDoctor keeps "
+                 "them for when a game comes back."))):
+            self.ttk.Button(rows, text=text, command=command).grid(row=line, column=0, sticky="ew", pady=2)
+            self._led_note(rows, does).grid(row=line, column=1, sticky="ew", padx=(8, 0), pady=2)
+        row = self.ttk.Frame(fold.body)
+        row.pack(fill="x", pady=(2, 0))
+        self.ttk.Label(row, text="MAME ROM or game").pack(side="left")
+        self._led_inspect_rom_var = self.tk.StringVar()
+        rom = self.ttk.Entry(row, textvariable=self._led_inspect_rom_var, width=16)
+        rom.pack(side="left", padx=(6, 0))
+        rom.bind("<Return>", lambda _e: self._run_led_inspect_rom())
+        self.ttk.Button(row, text="Show its lights", command=self._run_led_inspect_rom).pack(
+            side="left", padx=(6, 0))
+        self._led_note(fold.body, "Lists the buttons and colors LEDBlinky has for that one game.").pack(
+            fill="x", pady=(2, 0))
+        self._build_led_fill(fold.body)
+
+    def _build_led_fill(self, parent) -> None:
+        box = self.ttk.LabelFrame(parent, text="Fill in MAME games with no colors", padding=(8, 4))
+        box.pack(fill="x", pady=(8, 0))
+        self._led_note(
+            box,
+            "Set up lights comes first: it gives games their real buttons, and skips the ones filled in here. "
+            "LEDBlinky uses these colors only for wheels with MAME in their name.",
+        ).pack(fill="x", pady=(0, 4))
+        self._fd_every_var = self.tk.BooleanVar(value=True)
+        self._sidebar_system_row(
+            box, self._uc_system_var, all_var=self._fd_every_var, all_text="Every wheel",
+        ).pack(fill="x")
+        self.ttk.Checkbutton(box, text="Every wheel", variable=self._fd_every_var).pack(anchor="w", pady=(0, 4))
+
+        fields = self.ttk.Frame(box)
+        fields.pack(fill="x", pady=(0, 2))
+
+        def label(line: int, column: int, text: str) -> None:
+            self.ttk.Label(fields, text=text).grid(
+                row=line, column=column, sticky="w", padx=(16 if column else 0, 6), pady=2)
+
+        def color(line: int, text: str, which: str) -> None:
+            label(line, 0, text)
+            var = self.tk.StringVar(value="White")
+            combo = self.ttk.Combobox(fields, textvariable=var, width=12, state="readonly")
+            combo.grid(row=line, column=1, sticky="w", pady=2)
+            setattr(self, f"_fd_{which}color_var", var)
+            setattr(self, f"_fd_{which}color_combo", combo)
+
+        def number(line: int, column: int, text: str, which: str, start: str, low: int, high: int) -> None:
+            label(line, column, text)
+            var = self.tk.StringVar(value=start)
+            setattr(self, f"_fd_{which}_var", var)
+            self.ttk.Spinbox(fields, textvariable=var, from_=low, to=high, width=4).grid(
+                row=line, column=column + 1, sticky="w", pady=2)
+
+        color(0, "Color", "")
+        number(0, 2, "Buttons (1-8)", "buttons", "6", 1, 8)
+        number(1, 0, "Players (1-4)", "players", "1", 1, 4)
+        number(1, 2, "Admin buttons (0-12)", "admin_buttons", "0", 0, 12)
+        color(2, "Their color", "admin_")
+        self._led_note(box, "Admin buttons go on the player after the last one, in their own color.").pack(fill="x", pady=(0, 4))
+
+        self._fd_override_uniform_var = self.tk.BooleanVar(value=False)
+        self.ttk.Checkbutton(
+            box, text="Also change games whose buttons all have one color now",
+            variable=self._fd_override_uniform_var,
+        ).pack(anchor="w")
+        self._fd_no_add_keys_var = self.tk.BooleanVar(value=False)
+        only = self.ttk.Checkbutton(
+            box, text="In those games, add no buttons: only change the colors", variable=self._fd_no_add_keys_var)
+        only.pack(anchor="w", padx=(18, 0))
+
+        def sync(*_a) -> None:
+            only.state(["!disabled" if self._fd_override_uniform_var.get() else "disabled"])
+
+        self._fd_override_uniform_var.trace_add("write", sync)
+        sync()
+        self.ttk.Button(box, text="Fill in colors", command=self._run_fill_defaults).pack(anchor="w", pady=(6, 2))
+
+    # ── what the page shows ───────────────────────────────────────────────────
+
+    @staticmethod
+    def _led_files(cfg) -> tuple:
+        """The LEDBlinky folder, and the date and size of the files its page shows."""
+        from . import ledblinky as lb
+
+        def stamp(path):
+            try:
+                found = path.stat()
+            except OSError:
+                return None
+            return found.st_mtime_ns, found.st_size
+
+        if not cfg.ledblinky_dir:
+            return ("",)
+        folder = Path(cfg.ledblinky_dir)
+        return (str(folder), stamp(lb.ledblinky_file(folder, "Colors.ini")), *(
+            stamp(folder / name) for name in ("Color-RGB.ini", "LEDBlinkyControls.xml", "Settings.ini")))
+
+    def _refresh_led_page(self, select: str = "", *, cfg=None) -> None:
+        """Read the page's lists off the Tk thread, and show what changed.
+
+        *select* is the color to pick in the list of colors afterwards."""
+        self._led_select = select or getattr(self, "_led_select", "")
+        self._led_reads = this_read = getattr(self, "_led_reads", 0) + 1
+        shown, folder = self._led_files_shown, self._led_backup_dir_var.get().strip()
+
+        def read():
+            now = cfg or load_config()
+            if now.load_error:
+                raise ValueError(now.load_error)     # these are the defaults, with no folder
+            files = self._led_files(now)
+            return (files, self._read_led_palette(now) if files != shown else None,
+                    self._read_led_animations(now), self._read_led_copies(now, folder))
+
+        def show(found) -> None:
+            if self._led_reads != this_read:
+                return      # a later one is on its way
+            if self._dropdown_open():
+                self.root.after(200, show, found)
+                return
+            files, palette, animations, copies = found
+            if palette is not None:
+                self._led_files_shown = files
+                self._show_led_palette(*palette)
+                self._refresh_led_now()
+            self._show_led_animations(*animations)
+            self._show_led_copies(*copies)
+
+        def failed(exc) -> None:
+            if self._led_files_shown is None:
+                self._color_table.set_empty(f"The colors couldn't be read: {exc}")
+                self._led_now_label.configure(text=f"LEDBlinky's files couldn't be read: {exc}", style="Warn.TLabel")
+                self._led_copies_var.set("The copies couldn't be read.")
+
+        self._run_background(read, show, failed)
+
+    @staticmethod
+    def _read_led_palette(cfg) -> tuple:
+        """Color-RGB.ini's colors, those that light, and why there are none, if so."""
+        from . import ledblinky as lb
+
+        if not cfg.ledblinky_dir:
+            return [], [], "No colors: the LEDBlinky folder isn't set in Setup."
+        try:
+            _, entries = lb.parse_color_rgb_ini(Path(cfg.ledblinky_dir) / lb.COLOR_RGB_NAME)
+            dark = lb._dark_color_test(cfg)
+        except FileNotFoundError:
+            return [], [], f"No colors: the LEDBlinky folder has no {lb.COLOR_RGB_NAME}."
+        except Exception as exc:  # noqa: BLE001 - locked, or not a text file
+            return [], [], f"No colors: {lb.COLOR_RGB_NAME} can't be read ({exc})."
+        by_name: dict = {}
+        for entry in entries:
+            if entry.name:
+                by_name.setdefault(entry.name, entry)       # a hand-edited file can have a name twice
+        colors = [(e.name, e.r, e.g, e.b, e.to_hex()) for e in by_name.values()]
+        return (colors, [name for name in by_name if not dark(name)],
+                "" if colors else f"No colors: {lb.COLOR_RGB_NAME} lists none.")
+
+    def _show_led_palette(self, colors, lit: "list[str]", problem: str) -> None:
+        """Fill the list of colors and every color dropdown.
+
+        The picked row stays picked, with what is typed for it, unless
+        ``_led_select`` names another."""
+        tree, names = self._color_tree, [color[0] for color in colors]
+        for place, row in enumerate(colors):
+            if tree.exists(row[0]):
+                tree.item(row[0], values=row)
+                tree.move(row[0], "", place)
+            else:
+                tree.insert("", place, iid=row[0], values=row)
+        tree.delete(*[row for row in tree.get_children() if row not in names])
+        self._color_table.set_empty(problem)
+        select, self._led_select = self._led_select, ""
+        if select in names:
+            tree.selection_set(select)
+            tree.see(select)
+            self._on_color_tree_select()
+        elif self._picked_color():
+            hex_now = tree.set(self._picked_color(), "hex").lstrip("#")
+            if self._color_hex_var.get().strip().lstrip("#") == self._color_original_hex:
+                self._color_hex_var.set(hex_now)
+            self._color_original_hex = hex_now
+        # One color takes only colors that light: Black would dim every button.
+        for combo, var, offered in ((self._uc_color_combo, self._uc_color_var, lit),
+                                    (self._fd_color_combo, self._fd_color_var, names),
+                                    (self._fd_admin_color_combo, self._fd_admin_color_var, names)):
+            combo["values"] = offered
+            if offered and var.get() not in offered:
+                var.set("White" if "White" in offered else offered[0])
+        for combo in self._led_ingame_combos.values():
+            combo["values"] = [_LED_NO_CHANGE, _LED_OFF] + names
+
+    @staticmethod
+    def _read_led_animations(cfg) -> tuple:
+        """The animation files, and the three animations LEDBlinky plays now."""
+        from . import ledblinky as lb
+
+        try:
+            return lb.list_lwa_files(cfg), lb.read_ledblinky_settings_keys(cfg)
+        except Exception:  # noqa: BLE001 - an unreadable folder or file: nothing to offer, nothing to change
+            return [], {}
+
+    def _show_led_animations(self, files: "list[str]", current: "dict[str, str]") -> None:
+        """Fill the animation boxes. A choice that isn't saved yet stays."""
+        # LEDBlinky knows Random Montage only for the screen saver, and Audio
+        # Animation only for the menus.
+        shown = getattr(self, "_led_lwa_loaded", {})
+        self._led_lwa_loaded = {}
+        for option, which, key, only_here in (
+                ("--fe-lwa", "fe", "FELWAFile", "<Audio Animation>"),
+                ("--ss-lwa", "ss", "FEScreenSaverLWAFile", "<Random Montage>"),
+                ("--game-lwa", "game", "GamePlayLWAFile", None)):
+            var = getattr(self, f"_led_{which}_lwa_var")
+            values = ["", "<Random>"] + ([only_here] if only_here else [])
+            getattr(self, f"_led_{which}_lwa_combo")["values"] = (
+                [_LED_NO_CHANGE] + [_LWA_NAMES[value] for value in values] + files)
+            now = current.get(key)
+            now = _LED_NO_CHANGE if now is None else _LWA_NAMES.get(now.strip(), now)
+            if var.get() == shown.get(option, (var, _LED_NO_CHANGE))[1]:
+                var.set(now)
+            self._led_lwa_loaded[option] = (var, now)
+
+    def _read_led_copies(self, cfg, folder: str) -> tuple:
+        """Every automatic copy and every full backup in *folder*, newest first,
+        as ``(key, title, what putting it back does, the entry or folder)``,
+        and what is wrong, if so."""
+        from . import ledblinky as lb
+
+        found, problem = [], ""
+        try:
+            for entry in lb.undo_entries(cfg):
+                names = list(dict.fromkeys(path.name for path, _copy in entry.files))
+                one = len(names) == 1
+                found.append((entry.when, entry.id, entry.title,
+                              f"Puts {lb.and_list(names)} back as {'it was' if one else 'they were'} then. Later "
+                              f"changes to {'it' if one else 'them'} go too.", entry))
+        except OSError as exc:
+            problem = f"The copies couldn't be read: {exc}"
+        for backup in self._find_led_backups(folder):
+            try:
+                when = datetime.fromisoformat(backup["timestamp"]).replace(tzinfo=None)
+            except ValueError:
+                continue
+            found.append((when, backup["path"], f"{lb.short_time(when)}, full backup",
+                          f"Puts the whole LEDBlinky folder back from {backup['name']}.", backup["path"]))
+        found.sort(key=lambda row: row[0], reverse=True)
+        return [row[1:] for row in found], problem
+
+    def _find_led_backups(self, folder: str) -> "list[dict]":
+        """The backups in *folder* that have LEDBlinky's files and can be restored."""
+        if not folder:
+            return []
+        try:
+            seen = (folder, os.stat(folder).st_mtime_ns)
+        except OSError:
+            return []
+        if seen != self._led_full_backups[0]:
+            try:
+                backups = self._cli_json(["backup", "list", "--target", folder, "--json"])
+            except Exception:  # noqa: BLE001 - listed another time
+                return self._led_full_backups[1]
+            self._led_full_backups = (seen, [b for b in backups if "ledblinky" in b["components"]
+                                             and b["status"] in ("complete", "unchecked")])
+        return self._led_full_backups[1]
+
+    def _show_led_copies(self, copies, problem: str = "") -> None:
+        self._led_copies = copies
+        self._led_copies_combo["values"] = [title for _key, title, _does, _what in copies]
+        if copies:
+            keys = [key for key, *_rest in copies]
+            self._led_copies_combo.current(keys.index(self._led_copy_picked) if self._led_copy_picked in keys else 0)
+        else:
+            self._led_copies_var.set(problem or "No copies yet: the first change makes one.")
+        self._show_led_copy()
+
+    def _picked_led_copy(self) -> "Optional[tuple]":
+        at = self._led_copies_combo.current() if self._led_copies else -1
+        return self._led_copies[at] if at >= 0 else None
+
+    def _on_led_copy_picked(self, _event=None) -> None:
+        at = self._led_copies_combo.current()
+        self._led_copy_picked = self._led_copies[at][0] if at > 0 else ""
+        self._show_led_copy()
+
+    def _show_led_copy(self) -> None:
+        picked = self._picked_led_copy()
+        self._led_copy_label.configure(text=picked[2] if picked else "")
+
+    def _led_scope(self) -> "Optional[tuple[str, str]]":
+        """The system and game picked in Colors: "" for every wheel, and for every
+        game. None, after saying so, when there is no system."""
+        if self._uc_every_var.get():
+            return "", ""
+        system, game = self._uc_system_var.get().strip(), self._uc_game_var.get().strip()
+        if system.endswith(_NOT_IN_WHEEL_SUFFIX):
+            system = system[:-len(_NOT_IN_WHEEL_SUFFIX)]
+        if not system:
+            self._flash_validation("Pick a system in the sidebar first, or check Every wheel.")
+            return None
+        return system, "" if game == _UC_EVERY_GAME else game
+
+    def _led_scope_soon(self) -> None:
+        """:meth:`_led_scope_changed` once a name typed in the Game box is finished."""
+        self._forget_led_scope_pending()
+        self._led_scope_pending = self.root.after(200, self._led_scope_changed)
+
+    def _forget_led_scope_pending(self) -> None:
+        pending, self._led_scope_pending = getattr(self, "_led_scope_pending", None), None
+        if pending is not None:
+            self.root.after_cancel(pending)
+
+    def _led_scope_changed(self) -> None:
+        """Say what a click changes now, and which colors that has."""
+        self._forget_led_scope_pending()
+        every = bool(self._uc_every_var.get())
+        self._uc_game_combo.state(["disabled" if every else "!disabled"])
+        system, game = self._uc_system_var.get().strip(), self._uc_game_var.get().strip()
+        if every:
+            text = "For every game on every wheel"
+        elif not system:
+            text = ""
+        else:
+            text = f"For {'every game' if game in ('', _UC_EVERY_GAME) else game} on {system}"
+        self._led_scope_label.configure(text=text)
+        self._refresh_led_now()
+
+    def _refresh_led_now(self) -> None:
+        """Show the colors that are set for the picked system or game."""
+        self._led_now_reads = this_read = getattr(self, "_led_now_reads", 0) + 1
+        system, game = self._uc_system_var.get().strip(), self._uc_game_var.get().strip()
+        game = "" if game == _UC_EVERY_GAME else game
+
+        def show(found) -> None:
+            if self._led_now_reads == this_read:
+                text, attention = found
+                self._led_now_label.configure(text=text, style="Warn.TLabel" if attention else "Dim.TLabel")
+
+        if self._uc_every_var.get():
+            show(("Uncheck Every wheel to see the colors one system has now.", False))
+        elif not system:
+            show(("Pick a system in the sidebar to see its colors.", False))
+        else:
+            self._run_background(
+                lambda: self._read_led_now(load_config(), system, game), show,
+                lambda exc: show((f"The colors set now couldn't be read: {exc}", True)))
+
+    @staticmethod
+    def _read_led_now(cfg, system: str, game: str) -> "tuple[str, bool]":
+        """The line that says which colors are set now, and whether it is a warning."""
+        from . import ledblinky as lb
+
+        if not cfg.ledblinky_dir:
+            return "Set the LEDBlinky folder on the Setup page first.", True
+        now = lb.colors_now(cfg, system, game or None)
+        if now.old_format:
+            return ("Now: color codes from an old version, which LEDBlinky can't read. Convert old colors, under "
+                    "Repairs, turns them into names."), True
+        if not now.text:
+            return (f"Now: no colors are set for this {'game' if game else 'system'} yet. Set up lights, below, "
+                    "adds them."), False
+        text = f"Now: {'' if now.colors else 'no button colors. '}{now.text}"
+        if game and not now.own:
+            text += f" (the same as {system})"
+        elif now.games_with_own:
+            n = now.games_with_own
+            text += f". {n:,} {'game has' if n == 1 else 'games have'} colors of {'its' if n == 1 else 'their'} own"
+        return text, False
 
     def _run_led_setup(self) -> None:
-        """Run ledblinky setup (3a generate + 3c sync-players) in one step."""
-        args = ["ledblinky", "setup"]
+        """Run every set-up step in order, for every wheel."""
+        self._run_led_entries(["ledblinky", "setup", "--all-steps"])
+
+    def _run_led_entries(self, args: "list[str]") -> None:
+        """Run a step that makes MAME games' entries, with the two boxes about them."""
         if self._led_all_roms_var.get():
             args.append("--all-roms")
         if self._led_overwrite_var.get():
             args.append("--overwrite")
+            if self._global_apply_var.get() and not self.messagebox.askyesno(
+                    "Replace the buttons and colors?",
+                    "Every MAME game gets its buttons and colors anew, and loses the ones it has now, including "
+                    "any you set yourself.\n\nSpinDoctor saves a copy of each file it changes first.\n\nContinue?"):
+                return
+        self._run_led_writer(args)
+
+    def _run_led_writer(self, args: "list[str]") -> None:
         if self._global_apply_var.get():
             args.append("--apply")
         if self._global_verbose_var.get():
             args.append("--verbose")
         self._run_cli("spindoctor", args)
+
+    def _run_led_profiles(self) -> None:
+        """Give every game a profile that lights only the buttons it uses."""
+        self._run_led_writer(["ledblinky", "profiles"])
 
     def _run_led_inspect_rom(self) -> None:
         """Run ledblinky inspect-rom to diagnose a specific ROM."""
@@ -13896,16 +13844,7 @@ class _SpinDoctorGUI:
 
     def _run_led_generate(self) -> None:
         # Every wheel that uses MAME ROM names; --all-roms for the MAME ROM folder.
-        args = ["ledblinky", "generate"]
-        if self._led_all_roms_var.get():
-            args.append("--all-roms")
-        if self._led_overwrite_var.get():
-            args.append("--overwrite")
-        if self._global_apply_var.get():
-            args.append("--apply")
-        if self._global_verbose_var.get():
-            args.append("--verbose")
-        self._run_cli("spindoctor", args)
+        self._run_led_entries(["ledblinky", "generate"])
 
     def _run_led_audit(self) -> None:
         args = ["ledblinky", "audit"]
@@ -13916,11 +13855,18 @@ class _SpinDoctorGUI:
     def _run_led_prune(self) -> None:
         """Remove entries for games in no wheel (saved to the library first)."""
         args = ["ledblinky", "prune"]
-        if self._global_apply_var.get():
-            args.append("--apply")
-        if self._global_verbose_var.get():
-            args.append("--verbose")
-        self._run_cli("spindoctor", args)
+        if not self._global_apply_var.get():
+            self._run_led_writer(args)
+            return
+
+        def question(found) -> str:
+            counts = [f"{len(names):,} in {file}" for file, names in found["removed"].items() if names]
+            return counts and (
+                f"Entries for games in no wheel will be removed: {' and '.join(counts)}. SpinDoctor keeps them, and "
+                "Set up lights puts one back when its game is in a wheel again.")
+
+        self._ask_then_run("Remove unused entries?", lambda: self._cli_json(args[:2] + ["--json"], timeout=300),
+                           question, args + ["--apply"] + ["--verbose"] * bool(self._global_verbose_var.get()))
 
     def _run_led_lwax_batch(self) -> None:
         """Generate the whole .lwax pattern library (respects Apply checkbox)."""
@@ -14137,26 +14083,48 @@ class _SpinDoctorGUI:
             args.append("--apply")
         self._run_cli("spindoctor", args)
 
+    def _run_led_undo(self) -> None:
+        """Put the picked copy back: one change's files, or a whole LEDBlinky folder."""
+        picked = self._picked_led_copy()
+        if picked is None:
+            self._flash_validation("There is no copy to put back yet: the first change makes one.")
+            return
+        key, title, does, what = picked
+        if isinstance(what, str):
+            self._run_led_restore(what)
+            return
+        if self._global_apply_var.get() and not self.messagebox.askyesno(
+                "Put this copy back?",
+                f"{title}\n\n{does}\n\nThe files as they are now are copied first, so this can be undone too."
+                "\n\nContinue?"):
+            return
+        self._run_cli("spindoctor", ["ledblinky", "undo", key] + ["--apply"] * bool(self._global_apply_var.get()))
+
+    def _pick_led_backup_folder(self) -> None:
+        """Back up everything to a folder picked now. Its backups are then in the list."""
+        before = self._led_backup_dir_var.get()
+        self._browse_backup_dir(self._led_backup_dir_var, "Pick the folder for LEDBlinky backups")
+        if self._led_backup_dir_var.get() != before:
+            self._refresh_led_page()
+            self._run_led_backup()
+
+    def _pick_led_restore_folder(self) -> None:
+        folder = self.filedialog.askdirectory(
+            title="Pick the LEDBlinky backup to restore",
+            initialdir=self._led_backup_dir_var.get() or str(Path.home()))
+        if folder:
+            self._run_led_restore(str(Path(folder)))
+
     def _run_led_backup(self) -> None:
         target = self._led_backup_dir_var.get().strip()
         if not target:
             self._flash_validation(
-                "Pick the folder where the backup should be written."
+                "Set a Backup folder on the Setup page first, or pick one under More."
             )
             return
-        args = ["backup", "create", "--target", target, "--include", "ledblinky"]
-        if self._global_apply_var.get():
-            args.append("--apply")
-            self._led_restore_given = self._led_restore_path_var.get()     # to follow the new one
-        if self._global_verbose_var.get():
-            args.append("--verbose")
-        self._run_cli("spindoctor", args)
+        self._run_led_writer(["backup", "create", "--target", target, "--include", "ledblinky"])
 
-    def _run_led_restore(self) -> None:
-        backup_path = self._led_restore_path_var.get().strip()
-        if not backup_path:
-            self._flash_validation("Pick the backup folder to restore from.")
-            return
+    def _run_led_restore(self, backup_path: str) -> None:
         if self._global_apply_var.get():
             if not self.messagebox.askyesno(
                 "Restore LEDBlinky backup?",
@@ -14168,172 +14136,31 @@ class _SpinDoctorGUI:
                 return
         # LEDBlinky's folder always exists here, and without --overwrite the
         # restore stops at any folder that does.
-        args = ["backup", "restore", "--backup", backup_path, "--include", "ledblinky", "--overwrite"]
-        if self._global_apply_var.get():
-            args.append("--apply")
-            # The newest backup is then the copy of what this one replaces.
-            self._led_restore_given = None
-        if self._global_verbose_var.get():
-            args.append("--verbose")
-        self._run_cli("spindoctor", args)
-
-    def _refresh_led_lwa_list(self) -> None:
-        """Populate the FE, screen saver, and in-game animation comboboxes from ledblinky_dir.
-
-        Also reads Settings.ini and pre-selects each combobox to the currently
-        configured value so the GUI reflects what is actually set on disk.
-        """
-        try:
-            from . import ledblinky as lb
-            cfg = load_config()
-            lwa_files = lb.list_lwa_files(cfg)
-            current = lb.read_ledblinky_settings_keys(cfg)
-        except Exception:
-            lwa_files = []
-            current = {}
-        # Blank (silence/static) and <Random> (LedBlinky's own "pick a
-        # different animation each time" value) are always offered alongside
-        # whatever .lwa/.lwax files are on disk. <Random Montage> (string
-        # several animations together) and <Audio Animation> (sync to audio)
-        # are additional literal values LedBlinky recognizes, but only for
-        # specific keys per LedBlinky's own docs — Random Montage for the
-        # screen saver, Audio Animation for FE active — so each combo only
-        # pre-populates the one(s) that key actually supports; either can
-        # still be typed into any combo by hand since they're editable.
-        # Each also offers the "leave unchanged" sentinel, which is where a
-        # box starts when its key can't be read from Settings.ini.
-        base_values = [_LWA_LEAVE_UNCHANGED, "", "<Random>"] + lwa_files
-        fe_values = [_LWA_LEAVE_UNCHANGED, "", "<Random>", "<Audio Animation>"] + lwa_files
-        ss_values = [_LWA_LEAVE_UNCHANGED, "", "<Random>", "<Random Montage>"] + lwa_files
-        self._led_fe_lwa_combo["values"] = fe_values
-        if hasattr(self, "_led_ss_lwa_combo"):
-            self._led_ss_lwa_combo["values"] = ss_values
-        if hasattr(self, "_led_game_lwa_combo"):
-            self._led_game_lwa_combo["values"] = base_values
-        # Pre-select current values from Settings.ini.
-        boxes = {"--fe-lwa": (self._led_fe_lwa_var, "FELWAFile"),
-                 "--ss-lwa": (self._led_ss_lwa_var, "FEScreenSaverLWAFile"),
-                 "--game-lwa": (self._led_game_lwa_var, "GamePlayLWAFile")}
-        self._led_lwa_loaded = {}
-        for option, (var, key) in boxes.items():
-            self._led_lwa_loaded[option] = (var, current.get(key, _LWA_LEAVE_UNCHANGED))
-            var.set(self._led_lwa_loaded[option][1])
+        self._run_led_writer(
+            ["backup", "restore", "--backup", backup_path, "--include", "ledblinky", "--overwrite"])
 
     def _run_led_patch_settings(self) -> None:
-        """Run ``ledblinky patch-settings`` for the boxes changed since they
-        were filled in: LEDBlinky's own program may have changed the others."""
+        """Save the animation boxes changed since they were filled in:
+        LEDBlinky's own program may have changed the others."""
         args = ["ledblinky", "patch-settings"]
+        raw = {shown: value for value, shown in _LWA_NAMES.items()}
         for option, (var, loaded) in self._led_lwa_loaded.items():
             value = var.get().strip()
-            # "<Random>" is a real value that goes into Settings.ini as it is
-            # (see docs/cabinet-architecture-reference.md); only the
-            # "(leave unchanged)" text isn't.
-            if value not in (loaded.strip(), _LWA_LEAVE_UNCHANGED):
+            value = raw.get(value, value)
+            if value not in (raw.get(loaded.strip(), loaded.strip()), _LED_NO_CHANGE):
                 args += [option, value]
         if len(args) == 2:
-            self._flash_validation("Nothing to patch. Pick another animation first.")
+            self._flash_validation("Nothing to save. Pick another animation first.")
             return
-        apply = self._global_apply_var.get()
-        if apply:
-            args.append("--apply")
-        if self._global_verbose_var.get():
-            args.append("--verbose")
-        self._run_cli(
-            "spindoctor", args,
-            on_complete=lambda rc: self._refresh_led_lwa_list() if apply and rc == 0 else None,
-        )
+        self._run_led_writer(args)
 
     # ── Color Definitions helpers ─────────────────────────────────────────────
-
-    def _reread_colors(self) -> None:
-        """A Refresh button: read the colors again, and say why there are none."""
-        problem = self._refresh_color_list()
-        if problem:
-            self._flash_validation(problem)
-
-    def _refresh_color_list(self, select: str = "") -> str:
-        """Load Color-RGB.ini into the color list and the color pickers.
-
-        The picked row stays picked, with what is typed for it, unless
-        *select* names another. Returns why there are no colors, if so."""
-        from . import ledblinky as lb
-
-        cfg = load_config()
-        self._led_files_shown = self._led_files(cfg)
-        entries, problem = [], ""
-        if not cfg.ledblinky_dir:
-            problem = "No colors: the LEDBlinky folder isn't set in Setup."
-        else:
-            try:
-                _, entries = lb.parse_color_rgb_ini(Path(cfg.ledblinky_dir) / lb.COLOR_RGB_NAME)
-            except FileNotFoundError:
-                problem = f"No colors: the LEDBlinky folder has no {lb.COLOR_RGB_NAME}."
-            except Exception as exc:  # noqa: BLE001 - locked, or not a text file
-                problem = f"No colors: {lb.COLOR_RGB_NAME} can't be read ({exc})."
-            else:
-                problem = "" if entries else f"No colors: {lb.COLOR_RGB_NAME} lists none."
-        tree = self._color_tree
-        color_names: list[str] = []
-        for e in entries:
-            if not e.name or e.name in color_names:
-                continue        # a hand-edited file can have a name twice
-            row = (e.name, e.r, e.g, e.b, e.to_hex())
-            if tree.exists(e.name):
-                tree.item(e.name, values=row)
-                tree.move(e.name, "", len(color_names))
-            else:
-                tree.insert("", len(color_names), iid=e.name, values=row)
-            color_names.append(e.name)
-        tree.delete(*[row for row in tree.get_children() if row not in color_names])
-        if problem:
-            tree.insert("", "end", iid=_NO_COLORS_ROW, values=(problem, "", "", "", ""))
-        if select in color_names:
-            tree.selection_set(select)
-            tree.see(select)
-            self._on_color_tree_select()
-        elif self._picked_color():
-            hex_now = tree.set(self._picked_color(), "hex").lstrip("#")
-            if self._color_hex_var.get().strip().lstrip("#") == self._color_original_hex:
-                self._color_hex_var.set(hex_now)
-            self._color_original_hex = hex_now
-        # Also populate the Fill Defaults color dropdowns (default + admin)
-        dark = lb._dark_color_test(cfg) if entries else None
-        lit_names = [n for n in color_names if not dark(n)]
-        uc_combo = getattr(self, "_uc_color_combo", None)
-        if uc_combo is not None:
-            # One color: only colors that light (Black would dim every button).
-            uc_combo["values"] = lit_names
-            if lit_names and self._uc_color_var.get() not in lit_names:
-                self._uc_color_var.set("White" if "White" in lit_names else lit_names[0])
-        for combo_attr, var_attr in (
-            ("_fd_color_combo", "_fd_color_var"),
-            ("_fd_admin_color_combo", "_fd_admin_color_var"),
-        ):
-            combo = getattr(self, combo_attr, None)
-            var = getattr(self, var_attr, None)
-            if combo is not None and var is not None:
-                combo["values"] = color_names
-                if color_names and var.get() not in color_names:
-                    var.set("White" if "White" in color_names else color_names[0])
-
-        # In-game admin LED combos: leave-unchanged + off + every palette color.
-        for combo in getattr(self, "_led_ingame_combos", {}).values():
-            combo["values"] = ["(leave unchanged)", "off (dark)"] + color_names
-        # Console scope dropdown: (all) + every emulator in LEDBlinkyControls.xml.
-        emu_combo = getattr(self, "_led_ingame_emu_combo", None)
-        if emu_combo is not None:
-            try:
-                emus = lb.list_admin_led_emulators(cfg)
-            except Exception:
-                emus = []
-            emu_combo["values"] = ["(all consoles)"] + emus
-        return problem
 
     def _picked_color(self) -> str:
         """The name of the color picked in the list. Its row id, because Tk
         gives a name such as 007 back as a number."""
         sel = self._color_tree.selection()
-        return sel[0] if sel and sel[0] != _NO_COLORS_ROW else ""
+        return sel[0] if sel else ""
 
     def _on_color_tree_select(self, _event=None) -> None:
         """Populate the edit fields when the user clicks a color row."""
@@ -14379,7 +14206,7 @@ class _SpinDoctorGUI:
             args.append("--apply")
         self._run_cli(
             "spindoctor", args,
-            on_complete=lambda rc: self._refresh_color_list(name) if apply and rc == 0 else None,
+            on_complete=lambda rc: self._refresh_led_page(name) if apply and rc == 0 else None,
         )
 
     def _run_color_edit(self) -> None:
@@ -14433,29 +14260,16 @@ class _SpinDoctorGUI:
             args.append("--apply")
         self._run_cli(
             "spindoctor", args,
-            on_complete=lambda rc: self._refresh_color_list(new_name) if apply and rc == 0 else None,
+            on_complete=lambda rc: self._refresh_led_page(new_name) if apply and rc == 0 else None,
         )
 
     def _run_color_normalize(self) -> None:
-        """Run ``ledblinky colors normalize`` to convert hex entries to named format."""
-        args = ["ledblinky", "colors", "normalize"]
-        if self._global_apply_var.get():
-            args.append("--apply")
-        if self._global_verbose_var.get():
-            args.append("--verbose")
-        self._run_cli(
-            "spindoctor", args,
-            on_complete=lambda rc: self._refresh_color_list() if rc == 0 else None,
-        )
+        """Turn the hex colors of an old Colors.ini into names."""
+        self._run_led_writer(["ledblinky", "colors", "normalize"])
 
     def _run_led_sync_players(self) -> None:
-        """Mirror P1 colors to all additional players (P2, P3, P4, …) based on controls.ini."""
-        args = ["ledblinky", "colors", "sync-players"]
-        if self._global_apply_var.get():
-            args.append("--apply")
-        if self._global_verbose_var.get():
-            args.append("--verbose")
-        self._run_cli("spindoctor", args)
+        """Give players 2, 3, and 4 the colors of player 1, where Controls.ini lists their buttons."""
+        self._run_led_writer(["ledblinky", "colors", "sync-players"])
 
     def _led_whole_number(self, var, label: str, blank: int, low: int, high: int):
         """The number typed in *var* (*blank* when empty), or None after telling
@@ -14491,13 +14305,16 @@ class _SpinDoctorGUI:
             admin_color = self._fd_admin_color_var.get().strip()
             if admin_color and admin_color != "White":
                 args += ["--admin-color", admin_color]
-        system = self._fd_system_var.get().strip()
+        system = "" if self._fd_every_var.get() else self._uc_system_var.get().strip()
+        if not system and not self._fd_every_var.get():
+            self._flash_validation("Pick a system in the sidebar first, or check Every wheel.")
+            return
         if system:
             args += ["--system", system]
         if self._fd_override_uniform_var.get():
             args.append("--override-uniform")
-        if self._fd_no_add_keys_var.get():
-            args.append("--no-add-keys")
+            if self._fd_no_add_keys_var.get():
+                args.append("--no-add-keys")
         if self._global_apply_var.get():
             args.append("--apply")
         if self._global_verbose_var.get():
@@ -14556,9 +14373,24 @@ class _SpinDoctorGUI:
         preview = [a for a in args if a != "--apply"]
         self._run_background(count, ask, lambda _exc: self._run_cli("spindoctor", preview))
 
+    def _run_led_colors(self) -> None:
+        """Set colors, the way that is picked."""
+        if self._led_color_mode_var.get() == "random":
+            self._run_randomize_entry_colors()
+        else:
+            self._run_unify_colors()
+
     def _run_randomize_entry_colors(self) -> None:
-        """Run ``ledblinky colors randomize`` to assign random colors per game."""
+        """Give the picked game, each game of the system, or each game there is random colors."""
+        scope = self._led_scope()
+        if scope is None:
+            return
+        system, game = scope
         args = ["ledblinky", "colors", "randomize"]
+        if system:
+            args += ["--system", system] + (["--game", game] if game else [])
+        else:
+            args.append("--every-wheel")
         seed_raw = self._rz_seed_var.get().strip()
         if seed_raw:
             try:
@@ -14569,94 +14401,102 @@ class _SpinDoctorGUI:
                 )
                 return
             args += ["--seed", seed_raw]
+        if game or not self._global_apply_var.get():
+            self._run_led_writer(args)
+            return
+
+        def count():
+            from . import ledblinky as lb
+            return lb.randomize_entry_colors(load_config(), system=system or None, every_wheel=not system)
+
+        def question(result):
+            who = self._games(result.games_changed) if result.games_changed else "Every game"
+            return result.changes and (
+                f"{who} on {f'the {system} wheel' if system else self._wheels(result.wheels_changed)} will get new "
+                "random colors, including any you colored yourself. Games that share their system's colors share "
+                "the new ones too.")
+
+        self._ask_then_run("Randomize colors?", count, question, args + ["--apply"]
+                           + ["--verbose"] * bool(self._global_verbose_var.get()))
+
+    def _run_admin_leds(self) -> None:
+        """Set the in-game Exit, Pause, and Select lights of what is picked in Colors."""
+        scope = self._led_scope()
+        if scope is None:
+            return
+        system, game = scope
+        args, updates, off, on = ["ledblinky", "admin-leds", "set"], {}, [], []
+        for friendly, var in self._led_ingame_vars.items():
+            value = var.get().strip()
+            if value and value != _LED_NO_CHANGE:
+                updates[friendly] = "off" if value == _LED_OFF else value
+                args += [f"--{friendly}", updates[friendly]]
+        for friendly, var in self._led_ingame_off_vars.items():
+            choice = var.get().strip()
+            if choice == _LED_OFF:
+                off.append(friendly)
+                args.append(f"--{friendly}-off")
+            elif choice == _LED_ON:
+                on.append(friendly)
+                args.append(f"--{friendly}-on")
+        if len(args) == 3:
+            self._flash_validation(
+                "Pick a color, Off, or On for at least one button.",
+            )
+            return
+        if system:
+            args += ["--system", system] + (["--game", game] if game else [])
+        add_missing = bool(self._led_ingame_add_missing_var.get())
+        if add_missing:
+            args.append("--add-missing")
         if self._global_apply_var.get():
             args.append("--apply")
-        if self._global_verbose_var.get():
-            args.append("--verbose")
-        if not self._global_apply_var.get():
+        if system or not self._global_apply_var.get():
             self._run_cli("spindoctor", args)
             return
 
         def count():
             from . import ledblinky as lb
-            return lb.randomize_entry_colors(load_config())
+            return lb.set_admin_led_controls(
+                load_config(), updates, off_buttons=off, on_buttons=on, add_missing=add_missing)
 
         def question(result):
-            n, wheels = result.sections_updated, len(result.wheels)
-            where = f", used by {self._wheels(wheels)}," if wheels else ""
-            return n and (f"{self._games(n)} in Colors.ini{where} will get new random colors, including any you "
-                          "colored yourself.")
+            names = {"lmouse": "Left mouse", "rmouse": "Right mouse"}
+            picked = ", ".join(f"{names.get(name, name.capitalize())} {value}" for name, value in
+                               [*updates.items(), *((b, "off") for b in off), *((b, "on") for b in on)])
+            return result.groups_changed and (
+                f"Every game on every wheel gets: {picked}. Games where you set these buttons yourself "
+                "change too.")
 
-        self._ask_then_run("Randomize colors?", count, question, args)
-
-    def _run_admin_leds(self) -> None:
-        """Run ``ledblinky admin-leds set`` for the in-game admin LEDs."""
-        args = ["ledblinky", "admin-leds", "set"]
-        for friendly, var in self._led_ingame_vars.items():
-            value = var.get().strip()
-            if not value or value == "(leave unchanged)":
-                continue
-            cli_value = "off" if value == "off (dark)" else value
-            args += [f"--{friendly}", cli_value]
-        # Optional secondary-row Search / mouse on|off toggles.
-        for friendly, var in self._led_ingame_off_vars.items():
-            choice = var.get().strip()
-            if choice.startswith("off"):
-                args.append(f"--{friendly}-off")
-            elif choice.startswith("on"):
-                args.append(f"--{friendly}-on")
-        if len(args) == 3:
-            self._flash_validation(
-                "Pick a color, off, or on for at least one button.",
-            )
-            return
-        emu = self._led_ingame_emu_var.get().strip()
-        game = getattr(self, "_led_ingame_game_var", None)
-        game = game.get().strip() if game is not None else ""
-        if game and (not emu or emu == "(all consoles)"):
-            self._flash_validation("Pick the game's console first, then the game.")
-            return
-        if emu and emu != "(all consoles)":
-            args += ["--emulator", emu]
-        if game:
-            args += ["--game", game]
-        add_missing = getattr(self, "_led_ingame_add_missing_var", None)
-        if add_missing is not None and add_missing.get():
-            args.append("--add-missing")
-        if self._global_apply_var.get():
-            args.append("--apply")
-        self._run_cli("spindoctor", args)
+        self._ask_then_run("Change every wheel?", count, question, args)
 
     def _refresh_unify_games(self) -> None:
-        """Fill the one-color Game picker with the chosen wheel's games."""
+        """Fill the Game box with the sidebar system's games, off the Tk thread."""
         system = self._uc_system_var.get().strip()
-        games: list[str] = []
-        if system and system != _UC_EVERY_WHEEL:
-            try:
-                cfg = load_config()
-                games = list(self._database_summary(system, cfg.databases_dir)[0])
-            except Exception:  # noqa: BLE001 - missing / bad XML: no game list
-                games = []
-        self._uc_game_combo["values"] = [_UC_EVERY_GAME] + sorted(games, key=str.lower)
+        self._uc_game_combo["values"] = [_UC_EVERY_GAME]
         self._uc_game_var.set(_UC_EVERY_GAME)
+        self._led_scope_changed()
+
+        def show(games) -> None:
+            if self._uc_system_var.get().strip() == system:
+                self._uc_game_combo["values"] = [_UC_EVERY_GAME] + sorted(games, key=str.lower)
+                self._refresh_last_game_buttons()
+
+        if system:
+            self._run_background(
+                lambda: self._database_summary(system, load_config().databases_dir)[0], show,
+                lambda _exc: None)      # no database, or a damaged one: no games to list
 
     def _run_unify_colors(self) -> None:
-        """Run ``ledblinky colors unify`` for the chosen wheel / game."""
+        """Run ``ledblinky colors unify`` for the picked system or game."""
         color = self._uc_color_var.get().strip()
         if not color:
             self._flash_validation("Pick a color.")
             return
-        system = self._uc_system_var.get().strip()
-        if system.endswith(_NOT_IN_WHEEL_SUFFIX):
-            system = system[: -len(_NOT_IN_WHEEL_SUFFIX)]
-        game = self._uc_game_var.get().strip()
-        if game == _UC_EVERY_GAME:
-            game = ""
-        if system == _UC_EVERY_WHEEL:
-            system = ""
-        if game and not system:
-            self._flash_validation("Pick the game's wheel first, then the game.")
+        scope = self._led_scope()
+        if scope is None:
             return
+        system, game = scope
         args = ["ledblinky", "colors", "unify", "--color", color]
         if system:
             args += ["--system", system]
@@ -14665,12 +14505,8 @@ class _SpinDoctorGUI:
         keep_admin = self._uc_keep_admin_var.get()
         if keep_admin:
             args.append("--keep-admin")
-        if self._global_apply_var.get():
-            args.append("--apply")
-        if self._global_verbose_var.get():
-            args.append("--verbose")
         if game or not self._global_apply_var.get():
-            self._run_cli("spindoctor", args)
+            self._run_led_writer(args)
             return
 
         def count():
@@ -14688,7 +14524,8 @@ class _SpinDoctorGUI:
                 + (f": {count}." if result.games_changed else ".")
                 + (f" {self._games(n)} with colors of {'its' if n == 1 else 'their'} own will lose them." if n else ""))
 
-        self._ask_then_run("Make them one color?", count, question, args)
+        self._ask_then_run("Make them one color?", count, question, args + ["--apply"]
+                           + ["--verbose"] * bool(self._global_verbose_var.get()))
 
     # ── Lightgun tab ──────────────────────────────────────────────────────────
 
