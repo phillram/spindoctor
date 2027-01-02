@@ -1,9 +1,11 @@
 # Generate missing media
 
 `generate-media` makes the wheel pictures, videos and screenshots a wheel is
-missing, on the PC. The GUI's **Generate Media** page runs the same commands.
+missing, on the PC. The GUI's **Generate Media** page runs the same commands:
+pick the games in step 1, one kind of media in step 2, and look at the batch and
+put it in in step 3. Options you rarely need are under **More options**.
 
-![The Generate Media page, with its numbered steps](screenshots/13-generate-media.png)
+![The Generate Media page, with its three steps](screenshots/13-generate-media.png)
 
 It needs no internet: no scraper account, artwork service or AI. Titles are
 drawn with a font Windows already has, and videos are recorded from the games.
@@ -45,7 +47,7 @@ replaced since it was put in is left alone and named
 
 A bad take found after it went in (an error screen, a black clip, a first-run
 menu) comes out on its own: `undo --system WHEEL --game GAME` (GUI: type the
-games in **Game names** and press **Undo these games**) takes out only those
+games in **Only these games**, then **Undo**) takes out only those
 games' files, by name or title with `*` and `?`, from whichever put-in brought
 them, not just the last. For each place it takes out the file there now and
 brings back what that file replaced. The rest of the put-in stays in, and its
@@ -69,7 +71,7 @@ matches as it is written. A name that matches nothing is named in the output.
 
 To skip the look first, `--put-in` on `wheel-pictures`, `record`,
 `placeholders`, `menu-video` or `launch-screens` puts the batch in as soon as it is made, the same way (GUI: check
-**Put each new batch in when it's made**). A long recording then ends with the
+**Put in as soon as it's made**). A long recording then ends with the
 videos on the wheel. The batch stays in staging, and `undo` takes it out.
 
 So each step is its own choice: without `--apply` a run only plans (what, and
@@ -81,19 +83,21 @@ replaces it: `wheel-pictures -g "Sega*" --overwrite` draws
 those games' titles again whatever they have. The old files are kept, and
 `undo` puts them back. Placeholders never replace media, even with it.
 
-In the GUI, **Replace media the games already have** is for putting in: with
-**Apply changes** on, **Put in** and **Put in all waiting** first say how many
-files they replace, and with files from which batches, and ask. HyperSpin's own
-No Video clip is replaced also with it off, so SpinDoctor asks about that one
-either way. Wheel pictures, recordings, and launch screens are
-still made only for games that lack them; use `--overwrite` in a terminal or
-Console for the rest. Only a Main Menu logo or video for the one system you
-picked is made again with it checked.
+In the GUI these are two boxes. **Also games that have one**, in step 2, is for
+making: it also makes media for games that have it. It is off again when you pick
+another kind. **Replace what the games already have**, in step 3, is for putting
+in: with **Apply changes** on, **Put in** and **Put in all waiting** first say how
+many files they replace, and with files from which batches, and ask. HyperSpin's
+own No Video clip is replaced also with it off, so SpinDoctor asks about that one
+either way. With **Also games that have one** and **Put in as soon as it's made**
+both checked, making asks first, because the new files then replace the old ones
+at once.
 
-In the GUI all of this is **6. Put it in**. With **Apply changes** off, its
-buttons read **Show what goes in** and **Show all waiting** and only preview.
+**Put in only the games named in step 1** puts in part of a batch, and the rest
+goes on waiting. With **Apply changes** off, the buttons of step 3 read **Show
+what goes in** and **Show all waiting** and only preview.
 
-![Put it in: the batch, the buttons to look at it, put it in and undo it, and two checkboxes](screenshots/13-generate-media-put-in.png)
+![Check and put in: the list of batches, the buttons to look at one, put it in, undo it, and delete it, and two checkboxes](screenshots/13-generate-media-put-in.png)
 
 A video for a game that has a still in the video's place (`<game>.png` in its
 `Video` folder) goes in as `<game>.mp4`. With `--overwrite` it replaces the
@@ -104,7 +108,18 @@ still beside it.
 
 Staging is `<output_dir>\generated-media`, or `~/.spindoctor/generated-media`
 without an `output_dir`; `--stage-dir` names another. Batches stay there after
-`put-in`: delete them by hand when you no longer want them.
+`put-in`. Delete one you no longer want with **Delete batch…**, or:
+
+```text
+spindoctor generate-media stages
+spindoctor generate-media delete "2026-11-22_100000 recordings"
+spindoctor generate-media delete "2026-11-22_100000 recordings" --apply
+```
+
+That deletes the batch's folder, with every file in it. What was put in from it
+stays in HyperSpin, and `undo` still takes that out. A batch that is being
+recorded is left alone. `stages --json` gives each batch's systems and how many
+files it holds, have been put in, and still wait.
 
 ## What counts as missing
 
@@ -192,11 +207,12 @@ Alchemist of Dusk", but "Another World" / "20th Anniversary" / "Edition".
 "The", "of", "&" and the like are never left alone on a line below the
 first ("E.T." / "The Extra-Terrestrial").
 
-In the GUI, **2. Wheel pictures** is a small designer: draw the wheel's games
-or the wheel's own Main Menu logo; pick a style, any installed font (the list
-loads the first time it opens), your own top, middle and bottom colors (click
-a color button for the color dialog), and an effect with its glow color; and
-see a preview of the wheel's name or any text before anything is made. It is
+In the GUI, **Wheel pictures** and the logo under **Main Menu logo and video**
+share a small designer: pick a style, any installed font (the list
+loads the first time it opens), an effect with its glow color, and your own top,
+middle and bottom colors (click a color button for the color dialog), and
+see a preview of the wheel's name or any text before anything is made. The
+design is remembered for the next time. The preview is
 drawn as large as it fits, while a batch gives its titles one letter size. With
 **All systems** checked, every wheel's Main Menu logo is drawn. The
 preview's background (dark and light, dark, light, or a checkerboard) is only
@@ -250,7 +266,7 @@ Before it starts:
 - It picks the games with no video, those with nothing at all first. A still
   in the video's place doesn't count as a video, so those games are picked
   too, last, and the plan says how many of them only have a still.
-  `--skip-stills` (the GUI's **Skip games with a still**) leaves them out and
+  `--skip-stills` (the GUI's **Skip games that have a screenshot**) leaves them out and
   records only games with nothing; `--screenshots` already does.
 - It launches nothing without `--apply`, and asks first (`--yes` skips that).
   The plan says how many games and how long: the wait, half the settle time and
@@ -418,7 +434,9 @@ with no black bars, so at 640x480 a 16:9 game comes out 640x360 and a 4:3 one
 `--size 1280x720` for it, and a 16:9 game comes out 1280x720, a 4:3 one
 960x720. A game is recorded at most 1280 wide, so `--size` goes up to
 1280x960, no larger. `--resume` keeps the size the run was started with. GUI:
-**Size**, beside **Picture**.
+**Size**, beside **Picture**, under **More options**. That **Picture** is
+`--crop`: **Cut off black bars** is `auto`, **Middle 4:3 part** is `4:3`, and
+**Everything** is `full`.
 
 ```text
 spindoctor generate-media record -s "PC Games" --size 1280x720 --apply
@@ -581,7 +599,9 @@ matches. `audit`, `inspect`, `stats` and `fetch-media` go on counting those
 games as missing, and `fetch-media`, `media-add` and `media-scan` replace a
 placeholder without `--overwrite`. `doctor` reports what HyperSpin shows, so a
 drawn title counts there. `remove` deletes only files that haven't changed;
-`--kind drawn` removes drawn titles.
+`--kind drawn` removes drawn titles (GUI: **Remove placeholders…** and **Remove
+the drawn pictures…**, under **More options**). `placeholders --redo` makes the
+ones that are there again (GUI: **Make again the ones that are there**).
 
 Real media that `fetch-media`, `media-add`, `media-scan --apply` or `put-in`
 brings over a placeholder takes it out of the list, and their undo puts it back.

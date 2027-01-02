@@ -226,7 +226,7 @@ _SYSTEM_FOLLOWERS: tuple[tuple[str, str], ...] = (
     ("_ignore_system_var", "_refresh_ignore_games"),
     ("_lg_system_var", ""),
     ("_test_system_var", "_refresh_test_genres"),
-    ("_gm_system_var", "_gm_preview_soon"),
+    ("_gm_system_var", "_gm_system_changed"),
     ("_custom_system_var", "_custom_system_changed"),
     ("_uc_system_var", "_refresh_unify_games"),
 )
@@ -239,6 +239,7 @@ _GAME_PICKERS: tuple[tuple[str, str, str, bool, tuple[str, ...]], ...] = (
     ("_ignore_system_var", "_ignore_game_combo", "_ignore_game_var", True, ()),
     ("_meta_system_var", "_meta_game_combo", "_meta_game_var", False, ()),
     ("_uc_system_var", "_uc_game_combo", "_uc_game_var", False, ()),
+    ("_gm_system_var", "_gm_games_combo", "_gm_games_var", False, ()),
 )
 # Pages that do nothing with the system picked in the sidebar.
 _PAGES_WITHOUT_SYSTEM = frozenset({
@@ -258,7 +259,7 @@ _PAGE_SUMMARIES = {
     "LEDBlinky": "Button colors and light animations.",
     "Lightgun": "Find your light gun software, and set up systems to start DemulShooter.",
     "Test games": "Launch games through RocketLauncher, one after another, and see which ones break.",
-    "Generate Media": "Make the wheel pictures, videos and screenshots a wheel is missing. Works without internet.",
+    "Generate Media": "Make pictures and videos for games that have none.",
     "Backup & Restore": "Copy your setup, and put it back.",
     "Migration": "Move your library to another drive, or fix the paths after you moved it yourself.",
     "Console": "Do anything SpinDoctor can do, including what has no button.",
@@ -283,6 +284,29 @@ _SIDEBAR_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
 _NOT_IN_WHEEL_SUFFIX = " (Not in wheel)"
 # The "whole system" entry of the LEDBlinky page's Game box.
 _UC_EVERY_GAME = "(every game)"
+
+# The Test games page: the genre box's "no genre", the words for --cleanup, and
+# each result in words with its row color.
+_ANY_GENRE = "Any"
+_TEST_CLEANUPS = {"report": "List them in the report", "remove": "Back them up and remove them",
+                  "off": "Don't look for them"}
+_TEST_RESULTS = {"FAIL": ("Failed", "bad"), "WARN": ("Warning", "warn"), "PASS": ("Passed", "ok"),
+                 "SKIPPED": ("Skipped", "dim")}
+
+# The Generate Media page: what it makes, its main button for each with Apply
+# changes off and on, and the words for record --crop.
+_GM_KINDS = (("wheels", "Wheel pictures"), ("videos", "Videos"), ("screenshots", "Screenshots"),
+             ("menu", "Main Menu logo and video"), ("launch", "Launch screens"), ("placeholders", "Placeholders"))
+_GM_MAKES = {
+    "wheels": ("Show wheel pictures", "Make wheel pictures"),
+    "videos": ("Show games to record", "Record videos…"),
+    "screenshots": ("Show games to open", "Take screenshots…"),
+    "logo": ("Show Main Menu logo", "Make Main Menu logo"),
+    "video": ("Show Main Menu video clips", "Make Main Menu video"),
+    "launch": ("Show launch screens", "Make launch screens"),
+    "placeholders": ("Show placeholders", "Make placeholders"),
+}
+_GM_CROPS = {"auto": "Cut off black bars", "4:3": "Middle 4:3 part", "full": "Everything"}
 
 # ─── UI scale helpers (module-level for test access) ──────────────────────────
 
@@ -1311,6 +1335,8 @@ def _deletes_for_good(args: Sequence[str]) -> str:
         game = "".join(_option_values(args, "--game", "-g")[-1:])
         return (f"the media files {game + ' on ' if game else ''}{systems or 'every system'} has now, wherever a "
                 "new one comes in")
+    if command == "generate-media delete":
+        return f"the batch {' '.join(a for a in args[2:] if a[:1] != '-')}, with every file in its folder"
     if command == "generate-media remove":
         return f"the placeholders SpinDoctor put in for {systems or 'every wheel'}"
     if args[:1] == ["uninstall-tools"]:
@@ -1643,6 +1669,7 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "fetch-meta --all --source thegamesdb --apply",
     "fetch-meta --system <SYSTEM> --apply",
     "fetch-meta --system <SYSTEM> --no-cache --apply",
+    "generate-media delete <BATCH>",
     "generate-media launch-screens --system <SYSTEM> --apply",
     "generate-media list --all",
     "generate-media list --system <SYSTEM> --details",
@@ -3119,17 +3146,21 @@ class _SpinDoctorGUI:
         *var* is the section's follower var from ``_SYSTEM_FOLLOWERS``.
         With *all_var* (an "All systems" checkbox), the label reads
         *all_text* while it's checked, since the system is then ignored.
-        With *instead*, its text is shown in place of the system unless it is blank.
+        With *instead*, its text (systems picked on the page) is shown in place of
+        the sidebar's system, unless it is blank.
         """
         row = self.ttk.Frame(parent)
         self.ttk.Label(row, text="System:").pack(side="left")
         shown = var
+        hint = self.ttk.Label(row, text="(change it in the sidebar)", foreground=_FG_DIM)
         if all_var is not None or instead is not None:
             shown = self.tk.StringVar(master=self.root)
 
             def _sync(*_a):
-                shown.set((instead.get() if instead is not None else all_text if all_var.get() else "")
-                          or var.get())
+                every = all_text if all_var is not None and all_var.get() else ""
+                here = instead.get() if instead is not None else ""
+                shown.set(every or here or var.get())
+                hint.configure(text="(picked here)" if here and not every else "(change it in the sidebar)")
 
             for watched in filter(None, (var, all_var, instead)):
                 watched.trace_add("write", _sync)
@@ -3137,9 +3168,7 @@ class _SpinDoctorGUI:
         self.ttk.Label(row, textvariable=shown, font="TkHeadingFont").pack(
             side="left", padx=(6, 0),
         )
-        self.ttk.Label(
-            row, text="(change it in the sidebar)", foreground=_FG_DIM,
-        ).pack(side="left", padx=(8, 0))
+        hint.pack(side="left", padx=(8, 0))
         return row
 
     def _help_text(self, parent, *, text):
@@ -14848,176 +14877,318 @@ class _SpinDoctorGUI:
     # ── Test games page (spindoctor test) ─────────────────────────────────────
 
     def _build_test_games_tab(self, parent):
+        from .gui_parts import Fold, Table
+
         self._when_shown("Test games", self._refresh_test_results)
         cfg = load_config()
         frame = self.ttk.Frame(parent, padding=12)
         self._help_text(
             frame,
-            text=("Launches each picked game through RocketLauncher, the way HyperSpin does, lets it "
-                  "run, and judges it: it didn't start or closed by itself, an error pop-up, a Windows "
-                  "crash report, not responding, errors in RocketLauncher's log, or a black screen. "
-                  "With Apply changes off, Show games lists the picked games with their file check "
-                  "and doctor notes and launches nothing."),
+            text=("Each game starts through RocketLauncher, the way HyperSpin starts it. SpinDoctor lets it "
+                  "run, then looks for what went wrong: it didn't start or closed by itself, a pop-up, a "
+                  "crash, an error in RocketLauncher's log, or a black screen. Show games lists the games "
+                  "Launch games would start, and launches nothing. With Apply changes off, Launch games does "
+                  "the same."),
         ).pack(fill="x", pady=(0, 4))
-        self._test_warning = self.ttk.Label(
-            frame, style="Warn.TLabel", justify="left", wraplength=self._px(860),
-            text=("Games open full screen: leave the cabinet alone while a test runs. "
-                  "RocketLauncher's play statistics are put back after every game, so test "
-                  "launches stay out of Recently Played and Most Played. Stop after this game "
-                  "lets the open game finish its test first; Stop closes it at once."),
-        )
-        self._test_warning.pack(anchor="w", pady=(0, 8))
+        self._test_notice = self._cut_off_notice(frame)
 
-        # A run the Stop button or a crash ended before it could tidy up.
-        self._test_banner = self.ttk.Frame(frame)
-        self._test_banner_label = self.ttk.Label(
-            self._test_banner, style="Warn.TLabel", justify="left", wraplength=self._px(700),
-        )
-        self._test_banner_label.pack(side="left")
-        self.ttk.Button(self._test_banner, text="Recover now",
-                        command=self._test_recover).pack(side="left", padx=8)
-
-        pick = self.ttk.LabelFrame(frame, text="Games to test")
+        pick = self.ttk.LabelFrame(frame, text="What to test", padding=(8, 4))
         pick.pack(fill="x", pady=(0, 8))
-        sys_row = self.ttk.Frame(pick)
-        sys_row.pack(fill="x", padx=6, pady=(4, 4))
+        row = self.ttk.Frame(pick)
+        row.pack(fill="x", pady=(0, 4))
         self._test_system_var = self.tk.StringVar()
         self._test_all_var = self.tk.BooleanVar(value=False)
-        self._sidebar_system_row(sys_row, self._test_system_var,
-                                 all_var=self._test_all_var).pack(side="left")
-        self.ttk.Checkbutton(sys_row, text="All systems", variable=self._test_all_var).pack(
-            side="left", padx=6)
+        self._test_systems: list[str] = []
+        self._test_systems_var = self.tk.StringVar()
+        self._sidebar_system_row(row, self._test_system_var, all_var=self._test_all_var,
+                                 instead=self._test_systems_var).pack(side="left")
+        self.ttk.Checkbutton(row, text="All systems", variable=self._test_all_var,
+                             command=self._refresh_test_genres).pack(side="left", padx=(12, 6))
+        self.ttk.Button(row, text="Pick several…", command=self._test_pick_systems).pack(side="left")
 
-        grid = self.ttk.Frame(pick)
-        grid.pack(fill="x", padx=6, pady=(0, 4))
-        self.ttk.Label(grid, text="Genre").grid(row=0, column=0, sticky="w", pady=2)
-        self._test_genre_var = self.tk.StringVar()
-        self._test_genre_combo = self.ttk.Combobox(grid, textvariable=self._test_genre_var, width=32)
-        self._test_genre_combo.grid(row=0, column=1, sticky="w", padx=6, pady=2)
-        self.ttk.Label(grid, text="Game names").grid(row=1, column=0, sticky="w", pady=2)
-        self._test_games_var = self.tk.StringVar()
-        self.ttk.Entry(grid, textvariable=self._test_games_var, width=48).grid(
-            row=1, column=1, sticky="w", padx=6, pady=2)
-        self._help_text(
-            grid, text="Genre and names take * and ? wildcards; separate several names with |. A name "
-                       "without wildcards is always tested; the random number is for the rest.",
-        ).grid(row=2, column=1, sticky="ew", padx=6)
-
-        count_row = self.ttk.Frame(pick)
-        count_row.pack(fill="x", padx=6, pady=(0, 4))
-        self._test_pick_var = self.tk.StringVar(value="per")
+        row = self.ttk.Frame(pick)
+        row.pack(fill="x", pady=(0, 4))
+        self._test_pick_var = self.tk.StringVar(value="random")
         self._test_n_var = self.tk.StringVar(value=str(cfg.test_per_system))
-        for value, label in (("per", "Random, per system:"), ("count", "Random, in total:"),
-                             ("all", "Every game")):
-            self.ttk.Radiobutton(count_row, text=label, value=value,
-                                 variable=self._test_pick_var).pack(side="left", padx=(0, 6))
-        self.ttk.Spinbox(count_row, from_=1, to=100000, width=6,
-                         textvariable=self._test_n_var).pack(side="left", padx=(0, 12))
-        self.ttk.Label(count_row, text="Seconds per game").pack(side="left")
+        self._test_games_var = self.tk.StringVar()
+        self.ttk.Label(row, text="Games").pack(side="left", padx=(0, 6))
+        self.ttk.Radiobutton(row, text="Random:", value="random",
+                             variable=self._test_pick_var).pack(side="left")
+        number = self.ttk.Spinbox(row, from_=1, to=100000, width=5, textvariable=self._test_n_var)
+        number.pack(side="left", padx=(2, 12))
+        self.ttk.Radiobutton(row, text="Every game", value="all",
+                             variable=self._test_pick_var).pack(side="left", padx=(0, 12))
+        self.ttk.Radiobutton(row, text="These:", value="names",
+                             variable=self._test_pick_var).pack(side="left")
+        these = self.ttk.Entry(row, textvariable=self._test_games_var, width=12)
+        these.pack(side="left", fill="x", expand=True, padx=(2, 0))
+        # Typing in a choice's own box picks that choice.
+        self._test_n_var.trace_add("write", lambda *_a: self._test_pick_var.set("random"))
+        self._test_games_var.trace_add(
+            "write", lambda *_a: self._test_games_var.get().strip() and self._test_pick_var.set("names"))
+        self._help_text(
+            pick, text="Put | between two names. * stands for any text, and ? for one letter: orbit | pix*",
+        ).pack(fill="x")
+
+        row = self.ttk.Frame(pick)
+        row.pack(fill="x", pady=(0, 2))
+        self.ttk.Label(row, text="Genre").pack(side="left", padx=(0, 6))
+        self._test_genre_var = self.tk.StringVar(value=_ANY_GENRE)
+        self._test_genre_combo = self.ttk.Combobox(row, textvariable=self._test_genre_var, width=22)
+        self._test_genre_combo.pack(side="left", padx=(0, 16))
+        self.ttk.Label(row, text="Run each for").pack(side="left")
         self._test_seconds_var = self.tk.StringVar(value=str(cfg.test_game_seconds))
-        self.ttk.Spinbox(count_row, from_=1, to=3600, width=5,
-                         textvariable=self._test_seconds_var).pack(side="left", padx=6)
+        seconds = self.ttk.Spinbox(row, from_=1, to=3600, width=5, textvariable=self._test_seconds_var)
+        seconds.pack(side="left", padx=4)
+        self.ttk.Label(row, text="seconds").pack(side="left")
+        for box in (number, these, self._test_genre_combo, seconds):
+            box.bind("<Return>", lambda _e: self._test_show())
 
-        opt_row = self.ttk.Frame(pick)
-        opt_row.pack(fill="x", padx=6, pady=(0, 6))
+        more = self._test_more = Fold(self, pick, "More options")
+        more.frame.pack(fill="x")
+        row = self.ttk.Frame(more.body)
+        row.pack(fill="x", pady=(0, 4))
         self._test_hs_var = self.tk.BooleanVar(value=False)
+        self._test_intro_var = self.tk.BooleanVar(value=False)
+        self._test_leave_hs_var = self.tk.BooleanVar(value=False)
+        self.ttk.Checkbutton(row, text="Open HyperSpin first", variable=self._test_hs_var).pack(side="left")
+        self._test_hs_options = [
+            self.ttk.Checkbutton(row, text="Play its intro", variable=self._test_intro_var),
+            self.ttk.Checkbutton(row, text="Leave it open at the end", variable=self._test_leave_hs_var),
+        ]
+        for box in self._test_hs_options:
+            box.pack(side="left", padx=(12, 0))
         self._test_skipped_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(opt_row, text="Open HyperSpin first",
-                             variable=self._test_hs_var).pack(side="left")
-        self.ttk.Checkbutton(opt_row, text="Include skipped wheels and PCLauncher games",
-                             variable=self._test_skipped_var).pack(side="left", padx=12)
-        self.ttk.Label(opt_row, text="Files the games create").pack(side="left")
-        self._test_cleanup_var = self.tk.StringVar(value=cfg.test_cleanup or "report")
-        self.ttk.Combobox(opt_row, textvariable=self._test_cleanup_var, state="readonly", width=8,
-                          values=("report", "remove", "off")).pack(side="left", padx=6)
+        self.ttk.Checkbutton(more.body, text="Include skipped systems and PCLauncher games",
+                             variable=self._test_skipped_var).pack(anchor="w", pady=(0, 4))
+        row = self.ttk.Frame(more.body)
+        row.pack(fill="x", pady=(0, 4))
+        self.ttk.Label(row, text="New files the games make").pack(side="left")
+        self._test_cleanup_var = self.tk.StringVar(
+            value=_TEST_CLEANUPS.get(cfg.test_cleanup, _TEST_CLEANUPS["report"]))
+        self.ttk.Combobox(row, textvariable=self._test_cleanup_var, state="readonly", width=29,
+                          values=tuple(_TEST_CLEANUPS.values())).pack(side="left", padx=6)
+        self._test_total_var = self.tk.BooleanVar(value=False)
+        self.ttk.Checkbutton(more.body, text="Share the random number between the systems, instead of that many for each",
+                             variable=self._test_total_var).pack(anchor="w", pady=(0, 4))
+        row = self.ttk.Frame(more.body)
+        row.pack(fill="x")
+        self.ttk.Label(row, text="Random games only from names like").pack(side="left")
+        self._test_like_var = self.tk.StringVar()
+        like = self.ttk.Entry(row, textvariable=self._test_like_var, width=16)
+        like.pack(side="left", padx=6)
+        like.bind("<Return>", lambda _e: self._test_show())
+        for var in (self._test_hs_var, self._test_skipped_var, self._test_cleanup_var, self._test_total_var,
+                    self._test_like_var):
+            var.trace_add("write", lambda *_a: self._show_test_options())
+        self._show_test_options()
 
-        btn_row = self.ttk.Frame(frame)
-        btn_row.pack(fill="x", pady=(0, 8))
-        self._test_run_btn = self.ttk.Button(btn_row, width=16, command=self._test_run)
-        self._test_run_btn.pack(side="left")
-        self.ttk.Button(btn_row, text="Resume last run",
-                        command=lambda: self._test_launch(["test", "--resume"])).pack(side="left", padx=6)
-        self.ttk.Button(btn_row, text="Re-test failed",
-                        command=self._test_again_failed).pack(side="left")
-        self.ttk.Button(btn_row, text="Stop after this game",
-                        command=self._test_stop_after_game).pack(side="left", padx=6)
-        self._global_apply_var.trace_add("write", lambda *_a: self._label_test_run_btn())
-        self._label_test_run_btn()
+        row = self.ttk.Frame(frame)
+        row.pack(fill="x", pady=(0, 8))
+        self._test_show_btn = self.ttk.Button(row, text="Show games", command=self._test_show)
+        self._test_show_btn.pack(side="left")
+        self._test_run_btn = self.ttk.Button(row, text="Launch games…", style="Main.TButton",
+                                             command=self._test_run)
+        self._test_run_btn.pack(side="left", padx=6)
+        self._test_stop_btn = self.ttk.Button(row, text="Stop after this game",
+                                              command=self._test_stop_after_game)
 
-        last = self.ttk.LabelFrame(frame, text="Last run")
-        last.pack(fill="both", expand=True)
-        head = self.ttk.Frame(last)
-        head.pack(fill="x", padx=6, pady=(4, 4))
-        self._test_run_label = self.ttk.Label(head, text="", foreground=_FG_DIM)
-        self._test_run_label.pack(side="left")
-        self.ttk.Button(head, text="Open report", command=self._test_open_report).pack(side="right")
-        self.ttk.Button(head, text="Open run folder",
-                        command=self._test_open_folder).pack(side="right", padx=6)
-        tree_frame = self.ttk.Frame(last)
-        tree_frame.pack(fill="both", expand=True, padx=6, pady=(0, 6))
-        tree_frame.columnconfigure(0, weight=1)
-        self._test_tree = self.ttk.Treeview(
-            tree_frame, columns=("status", "system", "game", "reason", "seconds"),
-            show="headings", selectmode="browse", height=10)
-        for col, text, width, stretch in (("status", "Result", 70, False), ("system", "System", 170, False),
-                                          ("game", "Game", 240, False), ("reason", "Why", 380, True),
-                                          ("seconds", "s", 40, False)):
-            self._test_tree.heading(col, text=text, anchor="w")
-            self._test_tree.column(col, width=self._px(width), stretch=stretch, anchor="w")
-        self._test_tree.tag_configure("FAIL", foreground="#d04040")
-        self._test_tree.tag_configure("WARN", foreground="#c07000")
-        self._test_tree.tag_configure("SKIPPED", foreground=_FG_DIMMER)
-        vsb = self._vertical_scrollbar(tree_frame, self._test_tree)
-        self._test_tree.grid(row=0, column=0, sticky="nsew")
-        vsb.grid(row=0, column=1, sticky="ns")
+        results = self.ttk.LabelFrame(frame, text="Results", padding=(8, 4))
+        results.pack(fill="both", expand=True)
+        row = self.ttk.Frame(results)
+        row.pack(fill="x", pady=(0, 6))
+        self.ttk.Button(row, text="Open folder", command=self._test_open_folder).pack(side="right")
+        self.ttk.Button(row, text="Open report", command=self._test_open_report).pack(side="right", padx=6)
+        self._test_continue_btn = self.ttk.Button(row, text="Continue", command=self._test_continue)
+        self._test_runs_combo = self.ttk.Combobox(row, state="readonly", width=20)
+        self._test_runs_combo.pack(side="left", fill="x", expand=True)
+        self._test_runs_combo.bind("<<ComboboxSelected>>", self._test_run_picked)
+        self._test_table = Table(
+            self, results, (("status", "Result", 76), ("system", "System", 150), ("game", "Game", 200),
+                            ("reason", "Why", 220, True)),
+            height=9, empty="Reading…")
+        self._test_table.frame.pack(fill="x")
+        self._test_tree = self._test_table.tree
+        self._test_tree.bind("<<TreeviewSelect>>", self._show_test_row)
         self._test_tree.bind("<Double-Button-1>", self._test_open_screenshot)
         self._test_tree.bind("<Return>", self._test_open_screenshot)
+        self._test_why = self._responsive_label(results, text="")
+        self._test_why.pack(fill="x", pady=(6, 6))
+        row = self.ttk.Frame(results)
+        row.pack(fill="x", pady=(0, 2))
+        for text, command in (("Test again", self._test_again), ("Test all failed", self._test_again_failed),
+                              ("Screenshot", self._test_open_screenshot), ("RocketLauncher log", self._test_open_log)):
+            self.ttk.Button(row, text=text, command=command).pack(side="left", padx=(0, 6))
         self._test_rows: dict[str, dict] = {}
-        self._test_last_run: Optional[Path] = None
+        self._test_runs: list[tuple[Path, dict]] = []
+        self._test_shown_run: Optional[Path] = None
 
+        self._show_stop_after_game()
         self._refresh_test_genres()
         self._refresh_test_results()
         return frame
 
-    def _label_test_run_btn(self) -> None:
-        apply = bool(self._global_apply_var.get())
-        self._test_run_btn.configure(text="Launch games" if apply else "Show games")
+    def _cut_off_notice(self, parent):
+        """A line, shown only while it says something, about a test or a
+        recording that ended before it could tidy up, with Clean up now.
+        Returns ``show(text)``."""
+        place = self.ttk.Frame(parent, height=1)
+        place.pack(fill="x")
+        notice = self.ttk.Frame(place)
+        self.ttk.Button(notice, text="Clean up now", command=self._test_recover).pack(side="right", padx=(8, 0))
+        label = self._responsive_label(notice, text="")
+        label.configure(style="Warn.TLabel")
+        label.pack(side="left", fill="x", expand=True)
+
+        def show(text: str) -> None:
+            label.configure(text=text)
+            if text and not getattr(self, "_test_run_active", False):
+                notice.pack(fill="x", pady=(0, 8))
+            else:
+                notice.pack_forget()
+                place.configure(height=1)       # pack keeps the last size
+
+        show.notice, show.label = notice, label
+        return show
+
+    @staticmethod
+    def _cut_off_text() -> str:
+        """What :meth:`_cut_off_notice` says now; "" when nothing was cut off."""
+        from . import _testrun, gametest
+        from .gui_parts import name_list
+
+        state, kind = gametest.active_state()
+        if state != "interrupted":
+            return ""
+        what, where, far = ("recording" if kind == "capture" else "test"), "", ""
+        folder = Path((_testrun.active_run() or {}).get("run_dir") or "")
+        if (folder / "run.json").is_file():
+            run = gametest.summarize_run(folder, gametest.read_run(folder))
+            where = f" on {name_list(run['systems'])}" if run["systems"] else ""
+            if run["planned"]:
+                far = f" after {run['tested']} of {run['planned']} game{'' if run['planned'] == 1 else 's'}"
+        return (f"A {what}{where} was cut off{far}. Its game may still be open, and RocketLauncher may "
+                "still count that launch as played.")
+
+    def _show_stop_after_game(self) -> None:
+        """Show each page's Stop after this game only while its own kind of run is going."""
+        going = getattr(self, "_games_command", "") if getattr(self, "_test_run_active", False) else ""
+        for command, attr in (("test", "_test_stop_btn"), ("generate-media", "_gm_stop_btn")):
+            button = getattr(self, attr, None)
+            if button is None:
+                continue
+            if command == going:
+                button.pack(side="left", padx=(0, 6))
+            else:
+                button.pack_forget()
+                if not button.master.pack_slaves():
+                    button.master.configure(height=1)       # pack keeps the last size
+        if hasattr(self, "_gm_resume_row"):
+            self._gm_show_resume()
+
+    def _show_test_options(self) -> None:
+        """Gray out what needs HyperSpin, and name the options in use on the closed fold."""
+        hs = bool(self._test_hs_var.get())
+        for box in self._test_hs_options:
+            box.state(["!disabled" if hs else "disabled"])
+        removes = self._test_cleanup() == "remove"
+        used = [text for on, text in (
+            (hs, "opens HyperSpin first"), (self._test_skipped_var.get(), "skipped systems too"),
+            (removes, "removes new files"), (self._test_total_var.get(), "shared random number"),
+            (self._test_like_var.get().strip(), f"random from {self._test_like_var.get().strip()}")) if on]
+        self._test_more.set_hint(", ".join(used) or "HyperSpin, skipped systems, new files, and random games",
+                                 attention=removes)
+
+    def _test_cleanup(self) -> str:
+        """The ``--cleanup`` value for the words picked."""
+        picked = self._test_cleanup_var.get()
+        return next((mode for mode, words in _TEST_CLEANUPS.items() if words == picked), "report")
+
+    def _test_pick_systems(self) -> None:
+        """Pick several systems for one run, instead of the sidebar's."""
+        from .gui_parts import pick_names
+
+        def work():
+            return get_systems(load_config())
+
+        def done(systems: list[str]) -> None:
+            pick_names(self, "Systems to test",
+                       "Check the systems to test in one run. With none checked, the system in the sidebar is tested.",
+                       systems, self._test_systems, self._test_set_systems)
+
+        self._run_background(work, done, lambda exc: self._report_action_error(
+            "systems list", "Could not list systems", str(exc)))
+
+    def _test_set_systems(self, systems: list[str]) -> None:
+        from .gui_parts import name_list
+
+        self._test_systems = list(systems)
+        self._test_systems_var.set(name_list(self._test_systems))
+        if systems:
+            self._test_all_var.set(False)
+        self._refresh_test_genres()
 
     def _refresh_test_genres(self) -> None:
-        """Fill the genre list from the sidebar system's database, and clear a
-        genre that system doesn't have (it would match no game), but not a
-        typed pattern."""
-        genres: set[str] = set()
-        system = self._test_system_var.get().strip()
-        if system:
-            try:
-                genres = set(self._database_summary(system, load_config().databases_dir)[1])
-            except Exception:  # noqa: BLE001 - a missing database just means no suggestions
-                genres = set()
-        self._test_genre_combo.configure(values=[""] + sorted(genres, key=str.lower))
-        picked = self._test_genre_var.get().strip()
-        if (picked and genres and not self._test_all_var.get() and not set("*?") & set(picked)
-                and picked.lower() not in {genre.strip().lower() for genre in genres}):
-            self._test_genre_var.set("")
+        """Fill the genre list from the picked systems' databases, and clear a
+        genre they don't have (it would match no game), but not a typed pattern."""
+        def picked_systems() -> list[str]:
+            return list(self._test_systems) or [self._test_system_var.get().strip()]
+
+        systems = picked_systems()
+
+        def read() -> set[str]:
+            genres: set[str] = set()
+            for name in filter(None, systems):
+                try:
+                    genres |= set(self._database_summary(name, load_config().databases_dir)[1])
+                except Exception:  # noqa: BLE001 - a missing database just means no suggestions
+                    continue
+            return genres
+
+        def show(genres: set[str]) -> None:
+            if systems != picked_systems():
+                return      # another system was picked meanwhile, and its own list is coming
+            self._test_genre_combo.configure(values=[_ANY_GENRE] + sorted(genres, key=str.lower))
+            picked = self._test_genre()
+            if (picked and genres and not self._test_all_var.get() and not set("*?") & set(picked)
+                    and picked.lower() not in {genre.strip().lower() for genre in genres}):
+                self._test_genre_var.set(_ANY_GENRE)
+
+        self._run_background(read, show, lambda _exc: None)
+
+    def _test_genre(self) -> str:
+        genre = self._test_genre_var.get().strip()
+        return "" if genre.lower() == _ANY_GENRE.lower() else genre
 
     def _test_run_options(self) -> Optional[list[str]]:
-        """``--seconds``, ``--with-hyperspin``, and ``--cleanup`` as chosen;
+        """``--seconds``, the HyperSpin options, and ``--cleanup`` as chosen;
         None (after saying why) when the seconds aren't a number."""
         seconds = _whole_number(self._test_seconds_var.get(), 1, 3600)
         if seconds is None:
             self._flash_validation("Seconds per game must be a whole number from 1 to 3600.")
             return None
-        return (["--seconds", str(seconds)] + (["--with-hyperspin"] if self._test_hs_var.get() else [])
-                + ["--cleanup", self._test_cleanup_var.get() or "report"])
+        args = ["--seconds", str(seconds)]
+        if self._test_hs_var.get():
+            args.append("--with-hyperspin")
+            args += ["--play-intro"] if self._test_intro_var.get() else []
+            args += ["--leave-hyperspin-open"] if self._test_leave_hs_var.get() else []
+        return args + ["--cleanup", self._test_cleanup()]
 
     def _test_args(self) -> Optional[list[str]]:
         """``spindoctor test`` arguments for the page's choices (without --apply)."""
         args = ["test"]
-        system = self._test_system_var.get().strip()
-        genre = self._test_genre_var.get().strip()
-        names = [n.strip() for n in self._test_games_var.get().split("|") if n.strip()]
+        system, pick = self._test_system_var.get().strip(), self._test_pick_var.get()
+        genre = self._test_genre()
+        typed = {"names": self._test_games_var, "random": self._test_like_var}.get(pick)
+        names = [n.strip() for n in typed.get().split("|") if n.strip()] if typed is not None else []
+        if pick == "names" and not names:
+            self._flash_validation("Type the names of the games to test, or pick another choice.")
+            return None
         if self._test_all_var.get():
             args.append("--all-systems")
+        elif self._test_systems:
+            for name in self._test_systems:
+                args += ["--system", name]
         elif system:
             args += ["--system", system]
         elif not (genre or names):
@@ -15027,18 +15198,17 @@ class _SpinDoctorGUI:
             args += ["--genre", genre]
         for name in names:
             args += ["--game", name]
-        pick = self._test_pick_var.get()
-        if pick == "all":
-            args.append("--all")
-        else:
+        if pick == "random":
             n = _whole_number(self._test_n_var.get(), 1)
             if n is None:
                 self._flash_validation("The number of games must be a whole number, 1 or more.")
                 return None
-            args += ["--count" if pick == "count" else "--per-system", str(n)]
+            args += ["--count" if self._test_total_var.get() else "--per-system", str(n)]
+        else:
+            args.append("--all")
         if self._test_skipped_var.get():
             args.append("--include-skipped")
-        if pick != "all":
+        if pick == "random":
             # The same seed while the choices stay the same: Launch games then
             # launches the random games Show games listed.
             if getattr(self, "_test_seed", ([], ""))[0] != args:
@@ -15051,25 +15221,50 @@ class _SpinDoctorGUI:
     def _new_test_seed() -> str:
         return str(random.randrange(1, 1000000))
 
+    def _test_show(self) -> None:
+        """List the games Launch games would start, also with Apply changes on."""
+        args = self._test_args()
+        if args is not None:
+            self._test_list(args)
+
     def _test_run(self) -> None:
         args = self._test_args()
         if args is not None:
             self._test_launch(args)
 
+    def _test_again(self) -> None:
+        """Launch only the picked game again."""
+        row, options = self._test_row(), self._test_run_options()
+        if row is None:
+            self._flash_validation("Pick a game in the results first.")
+        elif options is not None:
+            self._test_launch(["test", "--system", row["System"], "--game", row["Game"]] + options)
+
     def _test_again_failed(self) -> None:
+        if self._test_shown_run is None:
+            self._flash_validation("No test runs yet.")
+            return
         options = self._test_run_options()
         if options is not None:
-            self._test_launch(["test", "--only-failed"] + options)
+            self._test_launch(["test", "--only-failed", "--run", self._test_shown_run.name] + options)
+
+    def _test_continue(self) -> None:
+        if self._test_shown_run is not None:
+            self._test_launch(["test", "--resume", "--run", self._test_shown_run.name])
+
+    def _test_list(self, args: list[str]) -> None:
+        verbose = self._global_verbose_var is not None and self._global_verbose_var.get()
+        self._run_cli("spindoctor", args + (["--verbose"] if verbose else []), on_complete=self._test_done)
 
     def _test_launch(self, args: list[str]) -> None:
         """List the games ``spindoctor ARGS`` picks.  With Apply changes on,
         count them, ask, and launch them."""
         args = list(args)
+        if not self._global_apply_var.get():
+            self._test_list(args)
+            return
         if self._global_verbose_var is not None and self._global_verbose_var.get():
             args.append("--verbose")
-        if not self._global_apply_var.get():
-            self._run_cli("spindoctor", args, on_complete=self._test_done)
-            return
         if getattr(self, "_test_counting", False) or self._refused_as_busy():
             return
 
@@ -15112,7 +15307,9 @@ class _SpinDoctorGUI:
             text = f"Launch {which} on {where}? That takes"
         text += (", " if plan.get("resumes") else " ") + f"about {format_duration(plan['about_seconds'])}."
         text += ("\n\nThey open full screen, one after another, so leave the cabinet alone meanwhile. "
-                 "Stop ends it at any time.")
+                 "Stop ends it at any time, and Stop after this game lets the open game finish first."
+                 "\n\nRocketLauncher's play counts are put back after every game, so a test stays out of "
+                 "Recently Played and Most Played.")
         if plan.get("cleanup") == "remove":
             text += "\n\nNew files the games create are backed up, then removed."
         return text
@@ -15121,7 +15318,12 @@ class _SpinDoctorGUI:
         self._refresh_test_results()
 
     def _test_recover(self) -> None:
-        self._run_cli("spindoctor", ["test", "--recover"], on_complete=self._test_done)
+        def done(rc: int) -> None:
+            self._test_done(rc)
+            if hasattr(self, "_gm_notice"):
+                self._gm_refresh_stages()
+
+        self._run_cli("spindoctor", ["test", "--recover"], on_complete=done)
 
     def _test_request_stop(self, *, after_game: bool = False) -> bool:
         """Ask the running test to close its game and stop, or with
@@ -15158,334 +15360,678 @@ class _SpinDoctorGUI:
         except subprocess.TimeoutExpired:
             stop_worker(proc)
 
-    def _refresh_test_results(self) -> None:
-        """Show the newest run's results, and the banner when a run is unfinished."""
+    # ── Test games: results ───────────────────────────────────────────────────
+
+    def _read_test_runs(self, shown: Optional[Path], newest: Optional[Path]):
+        """Every past run with what it holds, newest first, the one to show
+        (*shown*, unless a newer one than *newest* came), and that one's games."""
         from . import _testrun, gametest
 
-        cfg = load_config()
-        state, kind = gametest.active_state()
-        if state == "interrupted" and not getattr(self, "_test_run_active", False):
-            self._test_banner_label.configure(
-                text=f"{'A recording' if kind == 'capture' else 'A test run'} was interrupted. Its game may "
-                     "still be open, and RocketLauncher's play statistics may still count its last launch.")
-            self._test_banner.pack(fill="x", pady=(0, 8), after=self._test_warning)
-        else:
-            self._test_banner.pack_forget()
-        selected = [(self._test_last_run, r.get("System"), r.get("Game"))
-                    for r in map(self._test_rows.get, self._test_tree.selection()) if r]
-        self._test_tree.delete(*self._test_tree.get_children())
-        self._test_rows = {}
-        runs = gametest.list_runs(_testrun.tests_dir(cfg))
-        if not runs:
-            self._test_last_run = None
-            self._test_run_label.configure(text="No test runs yet.")
-            return
-        run_dir, info = runs[0]
-        self._test_last_run = run_dir
-        damaged: list[str] = []
-        rows = gametest.read_csv(run_dir / "results.csv", damaged)
-        order = {"FAIL": 0, "WARN": 1, "PASS": 2, "SKIPPED": 3}
-        rows.sort(key=lambda r: (order.get(r.get("Status", ""), 4), r.get("System", ""), r.get("Game", "")))
-        for i, r in enumerate(rows):
-            iid = str(i)
-            self._test_rows[iid] = r
-            self._test_tree.insert("", "end", iid=iid, tags=(r.get("Status", ""),), values=(
-                r.get("Status", ""), r.get("System", ""), r.get("Game", ""), r.get("Reason", ""),
-                r.get("Seconds", "")))
-            if (run_dir, r.get("System"), r.get("Game")) in selected:
-                self._test_tree.selection_set(iid)
-        tally: dict[str, int] = {}
-        for r in rows:
-            tally[r.get("Status", "")] = tally.get(r.get("Status", ""), 0) + 1
-        state = "finished" if info.get("finished") else "not finished"
-        counts = ", ".join(f"{n} {s.lower()}" for s, n in sorted(tally.items())) or "no games"
-        if damaged:
-            counts += f" ({gametest.damaged_lines(len(damaged))} left out)"
-        self._test_run_label.configure(text=f"{run_dir.name} ({state}): {counts}")
+        known, self._test_summaries = getattr(self, "_test_summaries", {}), {}
+        runs = []
+        for folder, info in gametest.list_runs(_testrun.tests_dir(load_config())):
+            stamp = []
+            for name in ("run.json", "plan.csv", "results.csv"):
+                try:
+                    found = (folder / name).stat()
+                    stamp.append((found.st_mtime_ns, found.st_size))
+                except OSError:
+                    stamp.append((0, 0))
+            kept = known.get(folder)
+            summary = kept[1] if kept and kept[0] == stamp else gametest.summarize_run(folder, info)
+            self._test_summaries[folder] = (stamp, summary)
+            runs.append((folder, {**info, **summary}))
+        folders = [folder for folder, _run in runs]
+        show = shown if shown in folders and folders[0] == newest else folders[0] if folders else None
+        return runs, show, gametest.read_csv(show / "results.csv") if show else [], self._cut_off_text()
 
-    def _test_open_screenshot(self, _event=None) -> None:
-        sel = self._test_tree.selection()
-        row = self._test_rows.get(sel[0]) if sel else None
-        if row is None or self._test_last_run is None:
+    def _refresh_test_results(self) -> None:
+        """Fill the list of past runs and the picked run's games, and say when a run was cut off."""
+        token = self._test_reading = object()
+        newest = self._test_runs[0][0] if self._test_runs else None
+
+        def show(found) -> None:
+            if self._test_reading is token:     # not a slower, older reading
+                self._show_test_results(*found)
+
+        def failed(exc: Exception) -> None:
+            if self._test_reading is token:
+                self._test_table.fill([])
+                self._test_table.set_empty(f"Couldn't read the past test runs: {exc}")
+
+        shown = self._test_shown_run
+        self._run_background(lambda: self._read_test_runs(shown, newest), show, failed)
+
+    def _test_run_picked(self, _event=None) -> None:
+        index = self._test_runs_combo.current()
+        if 0 <= index < len(self._test_runs):
+            self._test_shown_run = self._test_runs[index][0]
+            self._refresh_test_results()
+
+    def _show_test_results(self, runs, shown: Optional[Path], rows: list[dict], cut_off: str) -> None:
+        self._test_runs, self._test_shown_run = runs, shown
+        self._test_notice(cut_off)
+        self._test_runs_combo.configure(values=[self._test_run_line(folder, run) for folder, run in runs])
+        picked = next((i for i, (folder, _run) in enumerate(runs) if folder == shown), None)
+        if picked is None:
+            self._test_runs_combo.set("")
+        else:
+            self._test_runs_combo.current(picked)
+        going = getattr(self, "_test_run_active", False)
+        if picked is not None and runs[picked][1]["state"] != "finished" and not going:
+            self._test_continue_btn.pack(side="right", before=self._test_runs_combo)
+        else:
+            self._test_continue_btn.pack_forget()
+
+        order = {"FAIL": 0, "WARN": 1, "PASS": 2, "SKIPPED": 3}
+        rows = sorted(rows, key=lambda r: (order.get(r.get("Status", ""), 4), r.get("System", ""), r.get("Game", "")))
+        self._test_rows, listed, tags = {}, [], {}
+        for r in rows:
+            iid = f"{r.get('System', '')}|{r.get('Game', '')}"
+            while iid in self._test_rows:
+                iid += "|"
+            self._test_rows[iid] = r
+            word, tags[iid] = _TEST_RESULTS.get(r.get("Status", ""), (r.get("Status", ""), ""))
+            listed.append((iid, (word, r.get("System", ""), r.get("Game", ""), r.get("Reason", ""))))
+        several = len({r.get("System", "") for r in rows}) > 1
+        self._test_tree.configure(
+            displaycolumns=("status", "system", "game", "reason") if several else ("status", "game", "reason"))
+        self._test_table.set_empty("This run has no results yet." if runs else
+                                   "No test runs yet. Choose Launch games to start one.")
+        self._test_table.fill(listed, tags=tags)
+        if listed and not self._test_tree.selection():
+            self._test_tree.selection_set(listed[0][0])
+        self._show_test_row()
+
+    @staticmethod
+    def _test_run_line(folder: Path, run: dict) -> str:
+        """One past run in the list: "Today 14:40, MAME, 1 failed of 3"."""
+        from . import gametest
+        from .gui_parts import day_and_time, name_list
+
+        try:
+            when = day_and_time(datetime.fromisoformat(str(run.get("started") or "")))
+        except ValueError:
+            when = folder.name
+        counts, tested = run["counts"], run["tested"]
+        bad = [f"{counts[status]} {word}" for status, word in (
+            ("FAIL", "failed"), ("WARN", "with a warning" if counts.get("WARN") == 1 else "with warnings"))
+            if counts.get(status)]
+        if not tested:
+            said = "no games launched"
+        elif bad:
+            said = " and ".join(bad) + f" of {tested}"
+        else:
+            said = "1 game passed" if tested == 1 else f"all {tested} passed"
+        line = ", ".join(filter(None, (when, name_list(run["systems"]), said)))
+        if run["state"] != "finished":
+            line += f", stopped after {tested} of {run['planned']}"
+        if run["damaged"]:
+            line += f" ({gametest.damaged_lines(run['damaged'])} left out)"
+        return line
+
+    def _test_row(self) -> Optional[dict]:
+        picked = self._test_tree.selection()
+        return self._test_rows.get(picked[0]) if picked else None
+
+    def _show_test_row(self, _event=None) -> None:
+        """Under the table: why the picked game got its result, and what to try."""
+        from . import gametest
+
+        row = self._test_row()
+        if row is None:
+            self._test_why.configure(text="")
             return
-        if row.get("Screenshot"):
-            self._open_path(self._test_last_run / row["Screenshot"], missing_label="The screenshot",
+        word = _TEST_RESULTS.get(row.get("Status", ""), (row.get("Status", ""), ""))[0]
+        after = f" after {row['Seconds']} seconds" if row.get("Seconds") not in (None, "", "0") else ""
+        lines = [f"{row.get('Game', '')} on {row.get('System', '')}: {word.lower()}{after}", row.get("Reason", "")]
+        fix = gametest.suggested_fix(row)
+        if fix:
+            lines.append(f"What to try: {fix}")
+        if row.get("Doctor"):
+            lines.append(f"Also found: {row['Doctor']}")
+        # The reason is the first of the details, or begins with it.
+        more = [line for line in (row.get("Details") or "").splitlines()
+                if line.strip() and not row.get("Reason", "").startswith(line)]
+        lines += more[:6] + ([f"{len(more) - 6} more in the report."] if len(more) > 6 else [])
+        self._test_why.configure(text="\n".join(line for line in lines if line))
+
+    def _test_open_file(self, column: str, label: str) -> None:
+        """Open the file in *column* (Screenshot, Log) of the picked game's row."""
+        row = self._test_row()
+        if row is None or self._test_shown_run is None:
+            self._flash_validation("Pick a game in the results first.")
+        elif row.get(column):
+            self._open_path(self._test_shown_run / row[column], missing_label=f"The {label}",
                             hint="it was moved or deleted.")
         else:
-            self._flash_validation(f"No screenshot for {row.get('Game', 'this game')}.")
+            self._flash_validation(f"No {label} for {row.get('Game', 'this game')}.")
+
+    def _test_open_screenshot(self, _event=None) -> None:
+        self._test_open_file("Screenshot", "screenshot")
+
+    def _test_open_log(self) -> None:
+        self._test_open_file("Log", "RocketLauncher log")
 
     def _test_open_report(self) -> None:
-        if self._test_last_run is None:
+        if self._test_shown_run is None:
             self._flash_validation("No test runs yet.")
             return
-        self._open_path(self._test_last_run / "report.html", missing_label="The report",
-                        hint="a run writes it when it ends. Resume last run finishes one that was cut off.")
+        self._open_path(self._test_shown_run / "report.html", missing_label="The report",
+                        hint="a run writes it when it ends. Continue finishes one that was cut off.")
 
     def _test_open_folder(self) -> None:
-        if self._test_last_run is None:
+        if self._test_shown_run is None:
             self._flash_validation("No test runs yet.")
             return
-        self._open_path(self._test_last_run, missing_label="The run folder", hint="it was moved or deleted.")
+        self._open_path(self._test_shown_run, missing_label="The run folder", hint="it was moved or deleted.")
 
     # ── Generate Media tab ────────────────────────────────────────────────────
 
     def _build_genmedia_tab(self, parent):
+        from .gui_parts import Fold, Table, menu_button
+
         self._when_shown("Generate Media", self._gm_refresh_stages)     # History's undo lets a batch wait again
+        self._gm_batches: dict[str, dict] = {}
+        self._gm_last_put_in: dict = {}
+        cfg = load_config()
         frame = self.ttk.Frame(parent, padding=12)
         self._help_text(
             frame,
-            text=("Finds what a wheel is missing the way HyperSpin looks for it, and makes it on this PC: "
-                  "no internet, no artwork service. Everything made waits in a staging folder; nothing "
-                  "goes into HyperSpin before Put in, which fills only empty places and can be undone. "
-                  "With Apply changes off, each button only lists what it would do."),
+            text=("Finds what a system is missing the way HyperSpin looks for it, and makes it on this PC, "
+                  "without internet. What is made waits in a batch until you put it in, which fills only "
+                  "empty places and can be undone. With Apply changes off, each button only lists what it "
+                  "would do."),
         ).pack(fill="x", pady=(0, 4))
+        self._gm_notice = self._cut_off_notice(frame)
 
-        pick = self.ttk.LabelFrame(frame, text="1. What is missing")
+        pick = self.ttk.LabelFrame(frame, text="1. Which games", padding=(8, 4))
         pick.pack(fill="x", pady=(0, 8))
         row = self.ttk.Frame(pick)
-        row.pack(fill="x", padx=6, pady=(4, 2))
+        row.pack(fill="x", pady=(0, 4))
         self._gm_system_var = self.tk.StringVar()
         self._gm_all_var = self.tk.BooleanVar(value=False)
         self._sidebar_system_row(row, self._gm_system_var, all_var=self._gm_all_var).pack(side="left")
-        self.ttk.Checkbutton(row, text="All systems (not for recording)",
-                             variable=self._gm_all_var).pack(side="left", padx=6)
+        self.ttk.Checkbutton(row, text="All systems", variable=self._gm_all_var).pack(side="left", padx=(12, 0))
         row = self.ttk.Frame(pick)
-        row.pack(fill="x", padx=6, pady=(0, 6))
-        self.ttk.Label(row, text="Game names").pack(side="left")
+        row.pack(fill="x", pady=(0, 4))
+        self.ttk.Label(row, text="Only these games").pack(side="left")
         self._gm_games_var = self.tk.StringVar()
-        self.ttk.Entry(row, textvariable=self._gm_games_var, width=40).pack(side="left", padx=6)
+        self._gm_games_combo = self.ttk.Combobox(row, textvariable=self._gm_games_var, width=24)
+        self._gm_games_combo.bind("<Return>", lambda _e: self._gm_list())
+        self._last_game_button(row, "_gm_games_combo").pack(side="right")
+        self._gm_games_combo.pack(side="left", fill="x", expand=True, padx=6)
+        self._help_text(
+            pick, text="Leave it empty for every game that is missing something. Put | between two names. "
+                       "* stands for any text, and ? for one letter: orbit | pix*",
+        ).pack(fill="x")
+        row = self.ttk.Frame(pick)
+        row.pack(fill="x", pady=(0, 2))
+        self.ttk.Button(row, text="Show what's missing", command=self._gm_list).pack(side="left")
         self._gm_details_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(row, text="List the games", variable=self._gm_details_var).pack(side="left", padx=6)
-        self.ttk.Button(row, text="Show what's missing", command=self._gm_list).pack(side="left", padx=6)
-        self._help_text(
-            pick, text="Leave the names empty for every game that is missing something. Names and titles "
-                       "take * and ? wildcards; separate several with |.",
-        ).pack(fill="x", padx=6)
+        self.ttk.Checkbutton(row, text="Name the games", variable=self._gm_details_var).pack(side="left", padx=8)
 
-        box = self.ttk.LabelFrame(frame, text="2. Wheel pictures")
+        box = self.ttk.LabelFrame(frame, text="2. What to make", padding=(8, 4))
         box.pack(fill="x", pady=(0, 8))
-        self._build_gm_title_designer(box)
         row = self.ttk.Frame(box)
-        row.pack(fill="x", padx=6, pady=(4, 0))
-        self._gm_redraw_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(row, text="Draw again the titles SpinDoctor drew before, in this design",
-                             variable=self._gm_redraw_var).pack(side="left", padx=6)
-        self._help_text(
-            box, text="Titles SpinDoctor drew are left as they are unless this is checked; real pictures are "
-                      "never drawn over. The Main Menu logo is always drawn again: designing it is what that "
-                      "choice is for.",
-        ).pack(fill="x", padx=6)
+        row.pack(fill="x", pady=(0, 6))
+        self._gm_make_var = self.tk.StringVar(value="wheels")
+        for i, (kind, text) in enumerate(_GM_KINDS):
+            self.ttk.Radiobutton(row, text=text, value=kind, variable=self._gm_make_var,
+                                 command=self._gm_kind_picked).grid(row=i // 3, column=i % 3, sticky="w", padx=(0, 16))
+        self._gm_kind_boxes = {}        # the options of each kind, of which only one's show
+        options = self.ttk.Frame(box)
+        options.pack(fill="x")
+        for name, build in (("menu", self._build_gm_menu_choice), ("design", self._build_gm_title_designer),
+                            ("video", self._build_gm_menu_video), ("record", self._build_gm_recording),
+                            ("launch", self._build_gm_launch_screens), ("placeholders", self._build_gm_placeholders)):
+            self._gm_kind_boxes[name] = self.ttk.Frame(options)
+            build(self._gm_kind_boxes[name])
         row = self.ttk.Frame(box)
-        row.pack(fill="x", padx=6, pady=(4, 6))
+        row.pack(fill="x", pady=(4, 0))
         self._gm_copy_var = self.tk.BooleanVar(value=True)
-        self.ttk.Checkbutton(row, text="Reuse pictures already on this PC",
-                             variable=self._gm_copy_var).pack(side="left", padx=6)
+        self._gm_copy_box = self.ttk.Checkbutton(row, text="Reuse pictures on this PC", variable=self._gm_copy_var)
+        self._gm_again_var = self.tk.BooleanVar(value=False)
+        self._gm_again_box = self.ttk.Checkbutton(row, text="Also games that have one", variable=self._gm_again_var)
+        self._gm_again_box.pack(side="left")
         self._gm_hidden_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(row, text="Also games the wheel hides (they appear once they have one)",
-                             variable=self._gm_hidden_var).pack(side="left", padx=6)
-        self._gm_wheel_btn = self.ttk.Button(row, command=self._gm_wheel_pictures)
-        self._gm_wheel_btn.pack(side="left", padx=6)
+        self._gm_more = Fold(self, box, "More options")
+        for name, build in (("more wheels", self._build_gm_more_wheels), ("more record", self._build_gm_more_recording),
+                            ("more placeholders", self._build_gm_more_placeholders)):
+            self._gm_kind_boxes[name] = self.ttk.Frame(self._gm_more.body)
+            build(self._gm_kind_boxes[name])
+        self._gm_make_row = self.ttk.Frame(box)
+        self._gm_make_row.pack(fill="x", pady=(8, 2))
+        self._gm_make_btn = self.ttk.Button(self._gm_make_row, style="Main.TButton", command=self._gm_make)
+        self._gm_make_btn.pack(side="left")
+        self._gm_putin_var = self.tk.BooleanVar(value=False)
+        self.ttk.Checkbutton(self._gm_make_row, text="Put in as soon as it's made",
+                             variable=self._gm_putin_var).pack(side="left", padx=10)
+        # Empty, and no taller than that, while nothing is recorded or left to record.
+        row = self.ttk.Frame(box, height=1)
+        row.pack(fill="x")
+        self._gm_resume_row = self.ttk.Frame(row)
+        self.ttk.Button(self._gm_resume_row, text="Continue last recording",
+                        command=self._gm_resume).pack(side="left", padx=(0, 6))
+        self._gm_resume_label = self._responsive_label(self._gm_resume_row, text="")
+        self._gm_resume_label.configure(style="Dim.TLabel")
+        self._gm_resume_label.pack(side="left", fill="x", expand=True)
+        row = self.ttk.Frame(box, height=1)
+        row.pack(fill="x")
+        self._gm_stop_btn = self.ttk.Button(row, text="Stop after this game", command=self._test_stop_after_game)
 
-        box = self.ttk.LabelFrame(frame, text="3. Videos and screenshots, recorded from the games")
+        box = self.ttk.LabelFrame(frame, text="3. Check and put in", padding=(8, 4))
         box.pack(fill="x", pady=(0, 8))
-        self.ttk.Label(
-            box, style="Warn.TLabel", justify="left", wraplength=self._px(860),
-            text=("Games open full screen: leave the cabinet alone while it records. Any key, panel button, "
-                  "or mouse click stops it, except one on Stop after this game. It won't start while HyperSpin or a game is open."),
-        ).pack(anchor="w", padx=6, pady=(4, 2))
+        self._gm_table = Table(
+            self, box, (("made", "Made", 118), ("what", "What", 118), ("systems", "Systems", 104, True),
+                        ("files", "Files", 44), ("state", "State", 72)),
+            height=7, empty="Reading…")
+        self._gm_table.frame.pack(fill="x", pady=(0, 6))
+        self._gm_tree = self._gm_table.tree
+        self._gm_tree.bind("<Double-Button-1>", lambda _e: self._gm_tree.selection() and self._gm_review())
+        self._gm_tree.bind("<Return>", lambda _e: self._gm_review())
         row = self.ttk.Frame(box)
-        row.pack(fill="x", padx=6, pady=2)
+        row.pack(fill="x", pady=(0, 6))
+        self.ttk.Button(row, text="Look at it", command=self._gm_review).pack(side="left")
+        self._gm_put_btn = self.ttk.Button(row, style="Main.TButton", command=self._gm_put_in)
+        self._gm_put_btn.pack(side="left", padx=6)
+        self._gm_put_all_btn = self.ttk.Button(row, command=self._gm_put_in_all)
+        self._gm_put_all_btn.pack(side="left")
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", pady=(0, 4))
+        self.ttk.Button(row, text="Open folder", command=self._gm_open_folder).pack(side="left")
+        menu_button(self, row, "Undo", self._gm_undo_items).pack(side="left", padx=6)
+        self.ttk.Button(row, text="Delete batch…", command=self._gm_delete).pack(side="left")
+        self._gm_overwrite_var = self.tk.BooleanVar(value=False)
+        self.ttk.Checkbutton(box, text="Replace what the games already have",
+                             variable=self._gm_overwrite_var).pack(anchor="w")
+        self._gm_put_only_var = self.tk.BooleanVar(value=False)
+        self.ttk.Checkbutton(box, text="Put in only the games named in step 1",
+                             variable=self._gm_put_only_var).pack(anchor="w")
+        self._help_text(
+            box,
+            text="Put in all waiting takes every batch that isn't in yet. Each game then gets the best file of "
+                 "them all: a real one before a drawn title or a placeholder, a video before a picture, then the "
+                 "newest. Replacing says how many files it replaces, and asks. The old files are kept, and Undo "
+                 "puts them back. A placeholder never replaces a real video or picture.",
+        ).pack(fill="x", pady=(4, 0))
+
+        self._gm_restore_settings(cfg)
+        self._global_apply_var.trace_add("write", lambda *_a: self._gm_label_buttons())
+        self._gm_kind_picked()
+        self._show_stop_after_game()
+        self._gm_system_changed()
+        self._gm_refresh_stages()
+        return frame
+
+    # ── Generate Media: each kind's options ──────────────────────────────────
+
+    def _build_gm_menu_choice(self, box) -> None:
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", pady=(0, 4))
+        self._gm_menu_what_var = self.tk.StringVar(value="logo")
+        for value, text in (("logo", "The system's logo"), ("video", "The system's video")):
+            self.ttk.Radiobutton(row, text=text, value=value, variable=self._gm_menu_what_var,
+                                 command=self._gm_kind_picked).pack(side="left", padx=(0, 16))
+
+    def _build_gm_menu_video(self, box) -> None:
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", pady=(0, 2))
+        self._gm_menu_from_var = self.tk.StringVar(value="8")
+        self.ttk.Label(row, text="Start each clip at").pack(side="left")
+        self.ttk.Spinbox(row, from_=0, to=600, width=5, textvariable=self._gm_menu_from_var).pack(side="left", padx=4)
+        self.ttk.Label(row, text="seconds into the game's video").pack(side="left")
+        self._gm_menu_wide_var = self.tk.BooleanVar(value=False)
+        self.ttk.Checkbutton(box, text="Wide (16:9), for a theme whose video fills the screen",
+                             variable=self._gm_menu_wide_var).pack(anchor="w")
+        self._help_text(
+            box, text="A few seconds of 8 of the system's own videos, one after another, for its place on the "
+                      "Main Menu. Put its recordings in first. Start the clips later when the recordings open "
+                      "on menus. Wide makes it 1280x720 instead of 640x480, for a theme like the blank one "
+                      "Theme Fill installs.",
+        ).pack(fill="x")
+
+    def _build_gm_recording(self, box) -> None:
+        warning = self._responsive_label(
+            box, text="Games open full screen: leave the cabinet alone while it records. Any key, panel button, or "
+                      "mouse click stops it, except one on Stop after this game. It won't start while HyperSpin or "
+                      "a game is open.")
+        warning.configure(style="Warn.TLabel")
+        warning.pack(fill="x", pady=(0, 4))
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", pady=(0, 2))
         self._gm_count_var = self.tk.StringVar(value="5")
         self._gm_seconds_var = self.tk.StringVar(value="35")
+        self._gm_sound_var = self.tk.BooleanVar(value=True)
+        self.ttk.Label(row, text="Games at most").pack(side="left")
+        number = self.ttk.Spinbox(row, from_=1, to=100000, width=6, textvariable=self._gm_count_var)
+        number.pack(side="left", padx=(4, 12))
+        self._gm_video_only = self.ttk.Frame(row)
+        self.ttk.Label(self._gm_video_only, text="Seconds each").pack(side="left")
+        seconds = self.ttk.Spinbox(self._gm_video_only, from_=5, to=600, width=5, textvariable=self._gm_seconds_var)
+        seconds.pack(side="left", padx=(4, 12))
+        self.ttk.Checkbutton(self._gm_video_only, text="Sound", variable=self._gm_sound_var).pack(side="left")
+        for entry in (number, seconds):
+            entry.bind("<Return>", lambda _e: self._gm_make())
+
+    def _build_gm_more_recording(self, box) -> None:
         self._gm_wait_var = self.tk.StringVar(value="20")
         self._gm_settle_var = self.tk.StringVar(value="40")
         self._gm_minutes_var = self.tk.StringVar(value="30")
-        for label, var, low, high in (("Games at most", self._gm_count_var, 1, 100000),
-                                      ("Seconds", self._gm_seconds_var, 5, 600),
-                                      ("Wait first", self._gm_wait_var, 1, 600),
-                                      ("Then for a picture", self._gm_settle_var, 0, 600),
-                                      ("Stop after minutes (0 = don't)", self._gm_minutes_var, 0, 10000)):
-            self.ttk.Label(row, text=label).pack(side="left")
-            self.ttk.Spinbox(row, from_=low, to=high, width=6, textvariable=var).pack(side="left", padx=(4, 12))
+        grid = self.ttk.Frame(box)
+        grid.pack(fill="x")
+        for i, (label, var, low, high, after) in enumerate((
+                ("Let the game run for", self._gm_wait_var, 1, 600, "seconds first"),
+                ("Wait for a moving picture", self._gm_settle_var, 0, 600, "seconds more at most"),
+                ("Stop after", self._gm_minutes_var, 0, 10000, "minutes (0 = don't)"))):
+            self.ttk.Label(grid, text=label).grid(row=i, column=0, sticky="w", pady=1)
+            self.ttk.Spinbox(grid, from_=low, to=high, width=6, textvariable=var).grid(row=i, column=1, padx=6, pady=1)
+            self.ttk.Label(grid, text=after).grid(row=i, column=2, sticky="w", pady=1)
         row = self.ttk.Frame(box)
-        row.pack(fill="x", padx=6, pady=2)
-        self._gm_sound_var = self.tk.BooleanVar(value=True)
-        self._gm_still_var = self.tk.BooleanVar(value=False)
-        self._gm_skip_stills_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(row, text="Sound", variable=self._gm_sound_var).pack(side="left")
-        self.ttk.Checkbutton(row, text="Screenshots only", variable=self._gm_still_var).pack(side="left", padx=12)
-        self.ttk.Checkbutton(row, text="Skip games with a still",
-                             variable=self._gm_skip_stills_var).pack(side="left", padx=(0, 12))
+        row.pack(fill="x", pady=2)
         self.ttk.Label(row, text="Picture").pack(side="left")
-        self._gm_crop_var = self.tk.StringVar(value="auto")
-        self.ttk.Combobox(row, textvariable=self._gm_crop_var, state="readonly", width=6,
-                          values=("auto", "4:3", "full")).pack(side="left", padx=6)
-        self.ttk.Label(row, text="Size").pack(side="left", padx=(6, 0))
+        self._gm_crop_var = self.tk.StringVar(value=_GM_CROPS["auto"])
+        self.ttk.Combobox(row, textvariable=self._gm_crop_var, state="readonly", width=20,
+                          values=tuple(_GM_CROPS.values())).pack(side="left", padx=(6, 12))
+        self.ttk.Label(row, text="Size").pack(side="left")
         self._gm_record_size_var = self.tk.StringVar(value="640x480")
         self.ttk.Combobox(row, textvariable=self._gm_record_size_var, state="readonly", width=9,
                           values=("640x480", "1280x720")).pack(side="left", padx=6)
         self._gm_part_copy_var = self.tk.BooleanVar(value=True)
-        self.ttk.Checkbutton(row, text="Later disks and sides get the first one's video",
-                             variable=self._gm_part_copy_var).pack(side="left", padx=(6, 0))
-        row = self.ttk.Frame(box)
-        row.pack(fill="x", padx=6, pady=2)
-        self.ttk.Label(row, text="Keys after it opens").pack(side="left")
-        self._gm_press_var = self.tk.StringVar()
-        self.ttk.Entry(row, textvariable=self._gm_press_var, width=18).pack(side="left", padx=(4, 12))
-        self.ttk.Label(row, text="Play with").pack(side="left")
-        self._gm_play_var = self.tk.StringVar()
-        self.ttk.Entry(row, textvariable=self._gm_play_var, width=30).pack(side="left", padx=4)
-        self._help_text(
-            box, text="Leave both empty for games that show their own demo. For games that do nothing until "
-                      "played (handheld games, many computer games): Keys after it opens, as SECONDS:KEY, "
-                      "like 3:Enter for Start or 2:5 3:1 for a coin and Start; Play with, keys pressed at "
-                      "random while it records, like Up Down Left Right A B. Join keys with + to hold them "
-                      "together, like 2:Left+R. Click@X%,Y% clicks that point of the game's window, in "
-                      "percent across and down (a tap on a DS, 3DS or Vita touch screen), like "
-                      "30:Click@50%,75%; RightClick@ uses the right button.",
-        ).pack(fill="x", padx=6)
-        row = self.ttk.Frame(box)
-        row.pack(fill="x", padx=6, pady=2)
-        self.ttk.Label(row, text="Games' own keys (file)").pack(side="left")
+        self._gm_skip_stills_var = self.tk.BooleanVar(value=False)
+        self.ttk.Checkbutton(box, text="Later disks and sides get the first one's video",
+                             variable=self._gm_part_copy_var).pack(anchor="w")
+        self._gm_skip_stills_box = self.ttk.Checkbutton(box, text="Skip games that have a screenshot",
+                                                        variable=self._gm_skip_stills_var)
+        self._gm_skip_stills_box.pack(anchor="w")
+        self.ttk.Checkbutton(box, text="Also games the wheel hides", variable=self._gm_hidden_var).pack(anchor="w")
+        grid = self.ttk.Frame(box)
+        grid.pack(fill="x", pady=2)
+        grid.columnconfigure(1, weight=1)
+        self._gm_press_var, self._gm_play_var = self.tk.StringVar(), self.tk.StringVar()
         self._gm_keys_file_var = self.tk.StringVar()
-        self.ttk.Entry(row, textvariable=self._gm_keys_file_var, width=40).pack(side="left", padx=4)
-        self.ttk.Button(row, text="Browse…", command=self._gm_browse_keys_file).pack(side="left", padx=4)
+        for i, (label, var) in enumerate((("Press these keys", self._gm_press_var), ("Play with", self._gm_play_var),
+                                          ("Games' own keys (file)", self._gm_keys_file_var))):
+            self.ttk.Label(grid, text=label).grid(row=i, column=0, sticky="w", pady=1)
+            self.ttk.Entry(grid, textvariable=var, width=20).grid(row=i, column=1, sticky="ew", padx=6, pady=1)
+        self.ttk.Button(grid, text="Browse…", command=self._gm_browse_keys_file).grid(row=2, column=2)
         self._help_text(
-            box, text="A text file, one game per line: its name or title, then --press and --play as above, "
-                      "like: mcompgin --press 2:D --play \"A B C D\". Those games get their own "
-                      "keys; the rest get the fields above.",
-        ).pack(fill="x", padx=6)
-        row = self.ttk.Frame(box)
-        row.pack(fill="x", padx=6, pady=(2, 6))
-        self._gm_record_btn = self.ttk.Button(row, command=self._gm_record)
-        self._gm_record_btn.pack(side="left")
-        self.ttk.Button(row, text="Carry on last recording",
-                        command=self._gm_resume).pack(side="left", padx=6)
-        self.ttk.Button(row, text="Stop after this game",
-                        command=self._test_stop_after_game).pack(side="left")
-        self._gm_menu_btn = self.ttk.Button(row, command=self._gm_menu_video)
-        self._gm_menu_btn.pack(side="left", padx=(18, 0))
-        self._gm_menu_wide_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(row, text="16:9", variable=self._gm_menu_wide_var).pack(side="left", padx=6)
+            box, text="Leave these empty for games that show their own demo. For games that do nothing until "
+                      "played, such as handheld games and many computer games: Press these keys, as SECONDS:KEY "
+                      "after the game opens, like 3:Enter for Start, or 2:5 3:1 for a coin and Start. Play with "
+                      "presses its keys at random while it records, like Up Down Left Right A B. Join keys with "
+                      "+ to hold them together, like 2:Left+R. Click@X%,Y% clicks that point of the game's "
+                      "window, in percent across and down (a tap on a DS, 3DS, or Vita touch screen), like "
+                      "30:Click@50%,75%. RightClick@ uses the right button.",
+        ).pack(fill="x")
         self._help_text(
-            box, text="Main Menu video: a few seconds of 8 of the wheel's own videos, one after another, "
-                      "for the wheel on the Main Menu. Put its recordings in first. 16:9 makes it 1280x720 "
-                      "(not 640x480), for a Main Menu theme whose video fills the screen, like the blank one "
-                      "Theme Fill installs.",
-        ).pack(fill="x", padx=6, pady=(0, 4))
+            box, text="Games' own keys is a text file with one game per line: its name or title, then --press and "
+                      "--play as above, like: mcompgin --press 2:D --play \"A B C D\". Those games get their own "
+                      "keys, and the rest get the fields above.",
+        ).pack(fill="x")
 
-        box = self.ttk.LabelFrame(frame, text="4. Placeholders for games with no video and no picture")
-        box.pack(fill="x", pady=(0, 8))
+    def _build_gm_more_wheels(self, box) -> None:
+        self._gm_redraw_var = self.tk.BooleanVar(value=False)
+        self.ttk.Checkbutton(box, text="Draw again the titles SpinDoctor drew before",
+                             variable=self._gm_redraw_var).pack(anchor="w")
+        self.ttk.Checkbutton(box, text="Also games the wheel hides (they appear once they have a picture)",
+                             variable=self._gm_hidden_var).pack(anchor="w")
+        self.ttk.Button(box, text="Remove the drawn pictures…",
+                        command=lambda: self._gm_remove("drawn")).pack(anchor="w", pady=(4, 0))
+        self._help_text(
+            box, text="Titles SpinDoctor drew stay as they are unless you draw them again. Real pictures are "
+                      "never drawn over, unless Also games that have one is checked.",
+        ).pack(fill="x")
+
+    def _build_gm_placeholders(self, box) -> None:
         row = self.ttk.Frame(box)
-        row.pack(fill="x", padx=6, pady=(4, 2))
+        row.pack(fill="x", pady=(0, 2))
         self._gm_kind_var = self.tk.StringVar(value="clip")
         for value, label in (("clip", '"No video found" clip'), ("picture", '"No screenshot found" picture')):
             self.ttk.Radiobutton(row, text=label, value=value, variable=self._gm_kind_var).pack(
-                side="left", padx=(0, 8))
+                side="left", padx=(0, 12))
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", pady=(0, 2))
         self.ttk.Label(row, text="Background").pack(side="left")
         self._gm_background_var = self.tk.StringVar(value="blue")
         self.ttk.Combobox(row, textvariable=self._gm_background_var, state="readonly", width=6,
                           values=("blue", "snow")).pack(side="left", padx=6)
-        row = self.ttk.Frame(box)
-        row.pack(fill="x", padx=6, pady=(2, 6))
-        self._gm_holder_btn = self.ttk.Button(row, command=self._gm_placeholders)
-        self._gm_holder_btn.pack(side="left")
-        self.ttk.Button(row, text="Remove placeholders", command=self._gm_remove).pack(side="left", padx=6)
-        self.ttk.Button(row, text="New \"No Video\" clip for every wheel",
-                        command=self._gm_frontend).pack(side="left")
         self._help_text(
-            box, text="HyperSpin already plays one clip of its own, No Video.flv, for every game without a "
-                      "video: a new one covers the whole cabinet with one file. Placeholders carry the "
-                      "game's title instead. Games with one still count as missing their video, and a real "
-                      "video replaces it.",
-        ).pack(fill="x", padx=6)
+            box, text="For games with no video and no picture. A placeholder carries the game's title. The game "
+                      "still counts as missing its video, and a real one replaces the placeholder.",
+        ).pack(fill="x")
 
-        box = self.ttk.LabelFrame(frame, text="5. Launch screens (RocketLauncher)")
-        box.pack(fill="x", pady=(0, 8))
+    def _build_gm_more_placeholders(self, box) -> None:
         row = self.ttk.Frame(box)
-        row.pack(fill="x", padx=6, pady=(4, 2))
-        self.ttk.Label(row, text="Picture").pack(side="left")
+        row.pack(fill="x")
+        self.ttk.Button(row, text="New \"No Video\" clip for every system", command=self._gm_frontend).pack(side="left")
+        self.ttk.Button(row, text="Remove placeholders…", command=self._gm_remove).pack(side="left", padx=6)
+        self._help_text(
+            box, text="HyperSpin plays one clip of its own, No Video.flv, for every game without a video. A new "
+                      "one covers the whole cabinet with one file.",
+        ).pack(fill="x")
+
+    def _build_gm_launch_screens(self, box) -> None:
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", pady=(0, 2))
+        self.ttk.Label(row, text="Background").pack(side="left")
         self._gm_launch_picture_var = self.tk.StringVar()
-        self.ttk.Entry(row, textvariable=self._gm_launch_picture_var, width=40).pack(side="left", padx=4)
-        self.ttk.Button(row, text="Picture…", command=self._gm_browse_launch_picture).pack(side="left", padx=(4, 0))
-        self.ttk.Button(row, text="Folder…", command=self._gm_browse_launch_folder).pack(side="left", padx=4)
+        self.ttk.Button(row, text="Folder…", command=self._gm_browse_launch_folder).pack(side="right")
+        self.ttk.Button(row, text="Picture…", command=self._gm_browse_launch_picture).pack(side="right", padx=4)
+        self.ttk.Entry(row, textvariable=self._gm_launch_picture_var, width=20).pack(
+            side="left", fill="x", expand=True, padx=6)
+        hint = self._responsive_label(box, text="Empty uses each game's own picture. Picture gives one for every "
+                                                "game, and Folder one for each game named like it.")
+        hint.configure(style="Dim.TLabel")
+        hint.pack(fill="x", pady=(0, 2))
         row = self.ttk.Frame(box)
-        row.pack(fill="x", padx=6, pady=(2, 6))
-        self._gm_launch_btn = self.ttk.Button(row, command=self._gm_launch_screens)
-        self._gm_launch_btn.pack(side="left")
+        row.pack(fill="x")
         self._gm_launch_art_var = self.tk.BooleanVar(value=True)
-        self.ttk.Checkbutton(row, text="Box and cartridge", variable=self._gm_launch_art_var).pack(side="left", padx=6)
+        self.ttk.Checkbutton(row, text="Box and cartridge", variable=self._gm_launch_art_var).pack(side="left")
         self._gm_launch_wheel_var = self.tk.BooleanVar(value=True)
-        self.ttk.Checkbutton(row, text="Also the wheel's own screen",
-                             variable=self._gm_launch_wheel_var).pack(side="left")
+        self.ttk.Checkbutton(row, text="Also the system's own screen",
+                             variable=self._gm_launch_wheel_var).pack(side="left", padx=12)
         self._help_text(
-            box, text="The screen RocketLauncher shows while a game starts: the game's own picture, blurred "
-                      "and darkened, with its wheel picture at the top and its box and cartridge (Artwork3 "
-                      "and Artwork4) bottom left. The picture is the game's background picture, else its "
-                      "still, else a frame of its video; Picture gives one of yours for every game, Folder "
-                      "one per game named like it. Games with a launch screen are left alone. They go in "
-                      "RocketLauncher's Media\\Fade folder.",
-        ).pack(fill="x", padx=6, pady=(0, 4))
+            box, text="The screen RocketLauncher shows while a game starts: the game's picture, blurred and "
+                      "darkened, with its wheel picture at the top and its box and cartridge at the bottom left. "
+                      "The picture is the game's background picture, else its screenshot, else a frame of its "
+                      "video. They go in RocketLauncher's Media\\Fade folder.",
+        ).pack(fill="x")
 
-        box = self.ttk.LabelFrame(frame, text="6. Put it in")
-        box.pack(fill="x", pady=(0, 8))
-        row = self.ttk.Frame(box)
-        row.pack(fill="x", padx=6, pady=(4, 6))
-        self.ttk.Label(row, text="Batch").pack(side="left")
-        self._gm_stage_var = self.tk.StringVar()
-        self._gm_stage_combo = self.ttk.Combobox(row, textvariable=self._gm_stage_var, state="readonly", width=40)
-        self._gm_stage_combo.pack(side="left", padx=6)
-        self.ttk.Button(row, text="Refresh", command=self._gm_refresh_stages).pack(side="left")
-        self.ttk.Button(row, text="Look at it", command=self._gm_review).pack(side="left", padx=6)
-        self._gm_put_btn = self.ttk.Button(row, command=self._gm_put_in)
-        self._gm_put_btn.pack(side="left")
-        self._gm_put_all_btn = self.ttk.Button(row, command=self._gm_put_in_all)
-        self._gm_put_all_btn.pack(side="left", padx=(6, 0))
-        self.ttk.Button(row, text="Undo last", command=self._gm_undo).pack(side="left", padx=6)
-        self.ttk.Button(row, text="Undo these games", command=self._gm_undo_games).pack(side="left")
-        self._gm_putin_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(box, text="Put each new batch in when it's made (pictures, recordings, placeholders, "
-                                       "Main Menu videos, launch screens)",
-                             variable=self._gm_putin_var).pack(anchor="w", padx=6)
-        self._gm_overwrite_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(box, text="Replace media the games already have (not with placeholders; Undo last puts "
-                                       "the old files back)",
-                             variable=self._gm_overwrite_var).pack(anchor="w", padx=6)
-        self._help_text(
-            box,
-            text="All waiting: every batch not put in yet, at once. Each game gets the best file of them all "
-                 "(real media over a drawn title or placeholder, a video over a still, then the newest), "
-                 "so the order batches were made in doesn't matter. Undo last takes them all out again. "
-                 "Undo these games takes out only the system's games named in Game names above, from "
-                 "whichever put-in brought them; the rest stays in. "
-                 "Replace media is for Put in, which then says how many files it replaces and asks. Pictures, "
-                 "recordings, and launch screens are still made only for games that lack them; only a Main Menu "
-                 "logo or video for the system you picked is made again.",
-        ).pack(fill="x", padx=6, pady=(0, 4))
+    def _gm_draws_logo(self) -> bool:
+        return self._gm_make_var.get() == "menu" and self._gm_menu_what_var.get() == "logo"
 
-        self._gm_stage_names: list[str] = []
-        self._global_apply_var.trace_add("write", lambda *_a: self._gm_label_buttons())
+    def _gm_kind_picked(self) -> None:
+        """Show the picked kind's own options, and no other's."""
+        kind = self._gm_make_var.get()
+        if kind != getattr(self, "_gm_shown_kind", kind):
+            self._gm_again_var.set(False)       # it was about the kind shown before
+        self._gm_shown_kind = kind
+        logo = self._gm_draws_logo()
+        shown = {"wheels": ("design", "more wheels"), "menu": ("menu", "design" if logo else "video"),
+                 "videos": ("record", "more record"), "screenshots": ("record", "more record"),
+                 "launch": ("launch",), "placeholders": ("placeholders", "more placeholders")}[kind]
+        for name, box in self._gm_kind_boxes.items():
+            box.pack_forget()
+        for name in shown:
+            self._gm_kind_boxes[name].pack(fill="x")
+        if any(name.startswith("more ") for name in shown):
+            self._gm_more.frame.pack(fill="x", before=self._gm_make_row)
+        else:
+            self._gm_more.frame.pack_forget()
+        if kind == "wheels":
+            self._gm_copy_box.pack(side="left", padx=(0, 16), before=self._gm_again_box)
+        else:
+            self._gm_copy_box.pack_forget()
+        self._gm_again_box.configure(text={"menu": f"Also when the system has a {'logo' if logo else 'video'}",
+                                           "placeholders": "Make again the ones that are there"}.get(
+                                               kind, "Also games that have one"))
+        if kind == "videos":
+            self._gm_video_only.pack(side="left")
+            self._gm_skip_stills_box.state(["!disabled"])
+        else:
+            self._gm_video_only.pack_forget()
+            self._gm_skip_stills_box.state(["disabled"])
+        self._gm_show_resume()
+        self._gm_show_options_hint()
         self._gm_label_buttons()
-        self._gm_refresh_stages()
-        return frame
+        if "design" in shown:
+            self._gm_preview_soon()
+
+    def _gm_show_options_hint(self) -> None:
+        """Name, on the closed fold, what it holds, or the keys it will press."""
+        if self._gm_make_var.get() in ("videos", "screenshots"):
+            keys = [text.format(var.get().strip()) for var, text in (
+                (self._gm_press_var, "presses {}"), (self._gm_play_var, "plays with {}"),
+                (self._gm_keys_file_var, "games' own keys from {}")) if var.get().strip()]
+            hint = ", ".join(keys) or "Waits, picture, size, and keys"
+        else:
+            hint = {"wheels": "Drawing again, hidden games, and cleaning up",
+                    "placeholders": "HyperSpin's own \"No Video\" clip, and cleaning up"}.get(self._gm_make_var.get(), "")
+        self._gm_more.set_hint(hint)
 
     def _gm_label_buttons(self) -> None:
         apply = bool(self._global_apply_var.get())
-        for button, show, do in ((self._gm_wheel_btn, "Show wheel pictures", "Make wheel pictures"),
-                                 (self._gm_record_btn, "Show games to record", "Record games"),
-                                 (self._gm_menu_btn, "Show Main Menu video clips", "Make Main Menu video"),
-                                 (self._gm_holder_btn, "Show placeholders", "Make placeholders"),
-                                 (self._gm_launch_btn, "Show launch screens", "Make launch screens"),
-                                 (self._gm_put_btn, "Show what goes in", "Put in"),
-                                 (self._gm_put_all_btn, "Show all waiting", "Put in all waiting")):
+        kind = self._gm_make_var.get()
+        if kind == "menu":
+            kind = "logo" if self._gm_draws_logo() else "video"
+        for button, (show, do) in ((self._gm_make_btn, _GM_MAKES[kind]),
+                                   (self._gm_put_btn, ("Show what goes in", "Put in")),
+                                   (self._gm_put_all_btn, ("Show all waiting", "Put in all waiting"))):
             button.configure(text=do if apply else show)
+
+    def _gm_make(self) -> None:
+        """The main button: make what is picked in step 2."""
+        kind = self._gm_make_var.get()
+        if kind == "wheels" or self._gm_draws_logo():
+            self._gm_wheel_pictures()
+        else:
+            {"videos": self._gm_record, "screenshots": self._gm_record, "menu": self._gm_menu_video,
+             "launch": self._gm_launch_screens, "placeholders": self._gm_placeholders}[kind]()
+
+    def _gm_system_changed(self) -> None:
+        """Another system in the sidebar: its games to pick from, and its name in the preview."""
+        self._gm_preview_soon()
+        system = self._gm_system_var.get().strip()
+
+        def show(games: list) -> None:
+            if system == self._gm_system_var.get().strip():
+                self._gm_games_combo.configure(values=games)
+                self._refresh_last_game_buttons()
+
+        self._run_background(lambda: self._load_games_for_system(system) if system else [], show, lambda _exc: None)
+
+    # ── Generate Media: settings kept between starts ─────────────────────────
+
+    def _gm_recording_settings(self) -> dict:
+        """Each recording setting kept in ``config.gui_gm_recording``: its
+        variable, and what reads a saved text (None for one that isn't valid)."""
+        def number(low, high):
+            return lambda text: text if _whole_number(text, low, high) is not None else None
+
+        def one_of(*texts):
+            return lambda text: text if text in texts else None
+
+        flag = {"yes": True, "no": False}.get
+        return {
+            "count": (self._gm_count_var, number(1, 100000)), "seconds": (self._gm_seconds_var, number(5, 600)),
+            "wait": (self._gm_wait_var, number(1, 600)), "settle": (self._gm_settle_var, number(0, 600)),
+            "minutes": (self._gm_minutes_var, number(0, 10000)),
+            "sound": (self._gm_sound_var, flag), "skip_stills": (self._gm_skip_stills_var, flag),
+            "part_copy": (self._gm_part_copy_var, flag), "crop": (self._gm_crop_var, _GM_CROPS.get),
+            "size": (self._gm_record_size_var, one_of("640x480", "1280x720")),
+            "press": (self._gm_press_var, str), "play": (self._gm_play_var, str),
+            "keys_file": (self._gm_keys_file_var, str),
+        }
+
+    def _gm_recording_to_save(self) -> "dict[str, str]":
+        saved = {}
+        for name, (var, _read) in self._gm_recording_settings().items():
+            value = var.get()
+            saved[name] = ("yes" if value else "no") if isinstance(value, bool) else str(value)
+        saved["crop"] = self._gm_crop()
+        return saved
+
+    def _gm_design_to_save(self) -> "dict[str, str]":
+        font = self._gm_font_var.get()
+        return {
+            "style": self._gm_style_var.get(), "font": "" if font == self._GM_DEFAULT_FONT else font,
+            "font_file": str(self._gm_font_paths.get(font, "")), "effect": self._gm_effect_var.get(),
+            **{where: var.get() for where, var in zip(("top", "middle", "bottom"), self._gm_color_vars)},
+            "glow": self._gm_glow_color_var.get(),
+        }
+
+    def _gm_restore_settings(self, cfg) -> None:
+        """Start with the title design and recording settings used last, and
+        save them whenever they change.  One that isn't valid is left at its default."""
+        from . import titleart
+
+        saved = cfg.gui_gm_recording if isinstance(cfg.gui_gm_recording, dict) else {}
+        for name, (var, read) in self._gm_recording_settings().items():
+            value = read(saved[name]) if isinstance(saved.get(name), str) else None
+            if value is not None:
+                var.set(value)
+        saved = cfg.gui_gm_title_design if isinstance(cfg.gui_gm_title_design, dict) else {}
+        saved = {name: text for name, text in saved.items() if isinstance(text, str)}
+        if saved.get("style") in titleart.STYLES:
+            self._gm_style_var.set(saved["style"])
+            self._gm_style_picked()
+        for var, name in zip([*self._gm_color_vars, self._gm_glow_color_var], ("top", "middle", "bottom", "glow")):
+            try:
+                var.set(titleart.color_text(titleart.parse_color(saved.get(name, ""))))
+            except titleart.TitleArtError:
+                continue
+        if saved.get("effect") in titleart.EFFECTS:
+            self._gm_effect_var.set(saved["effect"])
+        if saved.get("font") and saved.get("font_file") and Path(saved["font_file"]).is_file():
+            self._gm_font_paths = {saved["font"]: Path(saved["font_file"])}
+            self._gm_font_var.set(saved["font"])
+        self._gm_paint_color_buttons()
+
+        self._gm_saved = (self._gm_design_to_save(), self._gm_recording_to_save())
+        self._gm_save_job = None
+        for var in (self._gm_style_var, self._gm_font_var, *self._gm_color_vars, self._gm_effect_var,
+                    self._gm_glow_color_var, *(var for var, _read in self._gm_recording_settings().values())):
+            var.trace_add("write", lambda *_a: self._gm_save_soon())
+        for var in (self._gm_press_var, self._gm_play_var, self._gm_keys_file_var):
+            var.trace_add("write", lambda *_a: self._gm_show_options_hint())
+
+    def _gm_save_soon(self) -> None:
+        if self._gm_save_job is not None:
+            self.root.after_cancel(self._gm_save_job)
+        self._gm_save_job = self.root.after(700, self._gm_save_settings)
+
+    def _gm_save_settings(self) -> None:
+        """Save the title design and recording settings that changed."""
+        if getattr(self, "_gm_save_job", None) is None:
+            return
+        self.root.after_cancel(self._gm_save_job)
+        self._gm_save_job = None
+        now = (self._gm_design_to_save(), self._gm_recording_to_save())
+        for key, before, value in zip(("gui_gm_title_design", "gui_gm_recording"), self._gm_saved, now):
+            if value != before:
+                self._persist_meta_pref(key, value)
+        self._gm_saved = now
+
+    def _gm_crop(self) -> str:
+        """The ``--crop`` value for the words picked."""
+        picked = self._gm_crop_var.get()
+        return next((crop for crop, words in _GM_CROPS.items() if words == picked), "auto")
+
+    # ── Generate Media: making ───────────────────────────────────────────────
+
+    def _gm_typed_games(self) -> list[str]:
+        return [name.strip() for name in self._gm_games_var.get().split("|") if name.strip()]
 
     def _gm_selection(self, *, all_systems: bool = True) -> Optional[list[str]]:
         """``--system`` / ``--all`` and ``--game`` arguments, or None (after
         saying why) without a system."""
         args: list[str] = []
         system = self._gm_system_var.get().strip()
-        if all_systems and self._gm_all_var.get():
+        if self._gm_all_var.get() and not all_systems:
+            self._flash_validation("Recording does one system at a time: uncheck All systems.")
+            return None
+        if self._gm_all_var.get():
             args.append("--all")
         elif system:
             args += ["--system", system]
@@ -15493,9 +16039,8 @@ class _SpinDoctorGUI:
             self._flash_validation("Pick a system in the sidebar"
                                    + (" or check All systems." if all_systems else " to record."))
             return None
-        for name in self._gm_games_var.get().split("|"):
-            if name.strip():
-                args += ["--game", name.strip()]
+        for name in self._gm_typed_games():
+            args += ["--game", name]
         return args
 
     def _gm_run(self, args: list[str], *, apply: bool = True) -> None:
@@ -15506,30 +16051,27 @@ class _SpinDoctorGUI:
         if (verbose is not None and verbose.get()
                 and args[1] in ("wheel-pictures", "record", "placeholders", "launch-screens", "put-in")):
             args.append("--verbose")
-        putin = getattr(self, "_gm_putin_var", None)
         if (live and args[1] in ("wheel-pictures", "record", "placeholders", "menu-video", "launch-screens")
-                and putin is not None and putin.get()):
+                and self._gm_putin_var.get()):
             args.append("--put-in")
         if live:
             args.append("--apply")
         self._run_cli("spindoctor", args, on_complete=self._gm_done)
 
-    def _gm_replaces(self) -> bool:
-        """Whether "Replace media the games already have" is checked."""
-        var = getattr(self, "_gm_overwrite_var", None)
-        return var is not None and bool(var.get())
+    def _gm_goes_in_over(self) -> bool:
+        """Whether what is made now replaces what the games have as soon as it is made."""
+        return bool(self._gm_again_var.get() and self._gm_putin_var.get() and self._global_apply_var.get())
 
-    def _gm_remake(self, what: str) -> Optional[list[str]]:
-        """``--overwrite`` when the picked wheel's Main Menu *what* is made
-        although there may be one (Replace media is checked), ``[]`` when not,
-        or None when the user doesn't want it replaced."""
-        if not self._gm_replaces():
+    def _gm_again_args(self, what: str) -> Optional[list[str]]:
+        """``--overwrite`` when *what* is made also where there is one, ``[]``
+        when not, or None when that would replace some at once and the user
+        doesn't want it."""
+        if not self._gm_again_var.get():
             return []
-        putin = getattr(self, "_gm_putin_var", None)
-        if self._global_apply_var.get() and putin is not None and putin.get() and not self.messagebox.askyesno(
+        if self._gm_goes_in_over() and not self.messagebox.askyesno(
             "Replace media",
-            f"The new Main Menu {what} goes in when it is made. If the wheel has one now, that 1 file is "
-            "replaced. It is kept, and Undo last puts it back.\n\nMake it?",
+            f"The new {what} go in as soon as they are made, and replace the ones there are now. The old files "
+            "are kept, and Undo puts them back.\n\nMake them?",
         ):
             return None
         return ["--overwrite"]
@@ -15542,24 +16084,18 @@ class _SpinDoctorGUI:
         if args is not None:
             self._gm_run(["list"] + args + (["--details"] if self._gm_details_var.get() else []), apply=False)
 
-    # ── title designer ───────────────────────────────────────────────────────
+    # ── Generate Media: title designer ───────────────────────────────────────
 
     _GM_DEFAULT_FONT = "(heavy default)"
     _GM_BACKGROUNDS = ("Dark and light", "Dark", "Light", "Checkerboard")
 
     def _build_gm_title_designer(self, box) -> None:
-        """What to draw (the wheel's games, or its Main Menu logo), how
-        (style, any installed font, own colors, an effect) and a live preview."""
+        """How a title is drawn (style, any installed font, own colors, an
+        effect), with a live preview."""
         from . import titleart
 
         row = self.ttk.Frame(box)
-        row.pack(fill="x", padx=6, pady=(4, 2))
-        self._gm_target_var = self.tk.StringVar(value="games")
-        for value, text in (("games", "The wheel's games"), ("logo", "The wheel's own Main Menu logo")):
-            self.ttk.Radiobutton(row, text=text, value=value, variable=self._gm_target_var,
-                                 command=self._gm_preview_soon).pack(side="left", padx=(0, 10))
-        row = self.ttk.Frame(box)
-        row.pack(fill="x", padx=6, pady=2)
+        row.pack(fill="x", pady=2)
         self.ttk.Label(row, text="Style").pack(side="left")
         self._gm_style_var = self.tk.StringVar(value=titleart.DEFAULT_STYLE)
         style_box = self.ttk.Combobox(row, textvariable=self._gm_style_var, state="readonly", width=8,
@@ -15569,13 +16105,19 @@ class _SpinDoctorGUI:
         self.ttk.Label(row, text="Font").pack(side="left", padx=(8, 0))
         self._gm_font_var = self.tk.StringVar(value=self._GM_DEFAULT_FONT)
         self._gm_font_paths: dict = {}
-        self._gm_font_box = self.ttk.Combobox(row, textvariable=self._gm_font_var, state="readonly", width=26,
+        self._gm_font_box = self.ttk.Combobox(row, textvariable=self._gm_font_var, state="readonly", width=20,
                                               values=(self._GM_DEFAULT_FONT,), postcommand=self._gm_load_fonts)
         self._gm_font_box.pack(side="left", padx=6)
         self._gm_font_box.bind("<<ComboboxSelected>>", lambda _e: self._gm_preview_soon())
+        self.ttk.Label(row, text="Effect").pack(side="left", padx=(8, 0))
+        self._gm_effect_var = self.tk.StringVar(value=titleart.default_effect(titleart.DEFAULT_STYLE))
+        effect_box = self.ttk.Combobox(row, textvariable=self._gm_effect_var, state="readonly", width=7,
+                                       values=titleart.EFFECTS)
+        effect_box.pack(side="left", padx=(6, 0))
+        effect_box.bind("<<ComboboxSelected>>", lambda _e: self._gm_paint_color_buttons() or self._gm_preview_soon())
         row = self.ttk.Frame(box)
-        row.pack(fill="x", padx=6, pady=2)
-        self.ttk.Label(row, text="Colors (click to change)").pack(side="left")
+        row.pack(fill="x", pady=2)
+        self.ttk.Label(row, text="Colors").pack(side="left", padx=(0, 4))
         self._gm_color_vars = [self.tk.StringVar() for _ in range(3)]
         self._gm_color_buttons = []
         for i, where in enumerate(("Top", "Middle", "Bottom")):
@@ -15583,35 +16125,31 @@ class _SpinDoctorGUI:
                                     command=lambda i=i: self._gm_pick_color(i))
             button.pack(side="left", padx=2)
             self._gm_color_buttons.append(button)
-        self.ttk.Label(row, text="Effect").pack(side="left", padx=(12, 0))
-        self._gm_effect_var = self.tk.StringVar(value=titleart.default_effect(titleart.DEFAULT_STYLE))
-        effect_box = self.ttk.Combobox(row, textvariable=self._gm_effect_var, state="readonly", width=7,
-                                       values=titleart.EFFECTS)
-        effect_box.pack(side="left", padx=6)
-        effect_box.bind("<<ComboboxSelected>>", lambda _e: self._gm_paint_color_buttons() or self._gm_preview_soon())
         self._gm_glow_color_var = self.tk.StringVar(value="#00ffe2")
         self._gm_glow_button = self.tk.Button(row, text="Glow color", width=10, relief="raised", cursor="hand2",
                                               command=self._gm_pick_glow_color)
         self._gm_glow_button.pack(side="left", padx=2)
         row = self.ttk.Frame(box)
-        row.pack(fill="x", padx=6, pady=2)
+        row.pack(fill="x", pady=2)
         self.ttk.Label(row, text="Preview with").pack(side="left")
         self._gm_preview_text_var = self.tk.StringVar(value="")
-        entry = self.ttk.Entry(row, textvariable=self._gm_preview_text_var, width=28)
+        entry = self.ttk.Entry(row, textvariable=self._gm_preview_text_var, width=14)
         entry.pack(side="left", padx=6)
         entry.bind("<KeyRelease>", lambda _e: self._gm_preview_soon())
         # Named for what it is: with help text off (View menu) this label is all that explains it.
-        self.ttk.Label(row, text="Background (preview only)").pack(side="left", padx=(6, 0))
+        self.ttk.Label(row, text="Background (preview only)").pack(side="left")
         self._gm_background_choice_var = self.tk.StringVar(value=self._GM_BACKGROUNDS[0])
         background_box = self.ttk.Combobox(row, textvariable=self._gm_background_choice_var, state="readonly",
-                                           width=14, values=self._GM_BACKGROUNDS)
+                                           width=13, values=self._GM_BACKGROUNDS)
         background_box.pack(side="left", padx=6)
         background_box.bind("<<ComboboxSelected>>", lambda _e: self._gm_preview_soon())
         # Its own line: a wrapping help label packed beside other widgets in a row gets no width to show in.
         self._help_text(box, text="The background is only for the preview: the picture itself is see-through, "
-                                  "and shows on the theme behind it.").pack(fill="x", padx=6)
-        self._gm_preview_label = self.ttk.Label(box)
-        self._gm_preview_label.pack(anchor="w", padx=6, pady=(2, 4))
+                                  "and shows on the theme behind it.").pack(fill="x")
+        self._gm_preview_label = self.ttk.Label(box, justify="left")
+        self._gm_preview_label.pack(anchor="w", pady=(2, 4))
+        box.bind("<Configure>", lambda event: self._gm_preview_label.configure(
+            wraplength=max(200, event.width - 8)), add="+")
         self._gm_preview_job = None
         self._gm_preview_image = None
         self._gm_style_picked()
@@ -15675,13 +16213,15 @@ class _SpinDoctorGUI:
         """Every font installed on this PC, read the first time the list opens."""
         from . import titleart
 
-        if self._gm_font_paths or not titleart.pillow_available():
+        if getattr(self, "_gm_fonts_read", False) or not titleart.pillow_available():
             return
         try:
-            self._gm_font_paths = dict(titleart.installed_fonts())
+            self._gm_font_paths = {**titleart.installed_fonts(), **self._gm_font_paths}
         except titleart.TitleArtError:
             return
-        self._gm_font_box.configure(values=(self._GM_DEFAULT_FONT,) + tuple(self._gm_font_paths))
+        self._gm_fonts_read = True
+        self._gm_font_box.configure(
+            values=(self._GM_DEFAULT_FONT,) + tuple(sorted(self._gm_font_paths, key=str.casefold)))
 
     def _gm_title_look(self):
         """``(style, font path or None, colors, effect, glow color)`` as chosen."""
@@ -15711,7 +16251,7 @@ class _SpinDoctorGUI:
         return args
 
     def _gm_preview_soon(self) -> None:
-        if getattr(self, "_gm_preview_label", None) is None:
+        if getattr(self, "_gm_preview_label", None) is None or not self._gm_kind_boxes["design"].winfo_manager():
             return
         if self._gm_preview_job is not None:
             self.root.after_cancel(self._gm_preview_job)
@@ -15748,7 +16288,7 @@ class _SpinDoctorGUI:
 
         text = self._gm_preview_text_var.get().strip()
         if not text:
-            text = (self._gm_system_var.get().strip() or "Your Wheel") if self._gm_target_var.get() == "logo" \
+            text = (self._gm_system_var.get().strip() or "Your Wheel") if self._gm_draws_logo() \
                 else "Sample Game Title"
         try:
             style, font, colors, effect, glow = self._gm_title_look()
@@ -15768,20 +16308,20 @@ class _SpinDoctorGUI:
         if font is not None and titleart.lacks_letters(font, text.upper()):
             notes.append(f"{self._gm_font_var.get()} doesn't have all of these letters, so another font on this PC "
                          "is used where it has them.")
-        if self._gm_target_var.get() != "logo":
+        if not self._gm_draws_logo():
             notes.append("A batch gives all its titles the same letter size, so a short one can come out smaller "
                          "than here.")
         self._gm_preview_label.configure(image=self._gm_preview_image, text="\n".join(notes), compound="top")
 
     def _gm_wheel_pictures(self) -> None:
-        logo = self._gm_target_var.get() == "logo"
+        logo = self._gm_draws_logo()
         every = bool(self._gm_all_var.get())
         if logo and every:
             args = ["--system", "Main Menu"]
         elif logo:
             system = self._gm_system_var.get().strip()
             if not system:
-                self._flash_validation("Pick the wheel in the sidebar: its Main Menu logo is drawn.")
+                self._flash_validation("Pick a system in the sidebar: its Main Menu logo is drawn.")
                 return
             args = ["--system", "Main Menu", "--game", system]
         else:
@@ -15795,15 +16335,15 @@ class _SpinDoctorGUI:
             return
         args = ["wheel-pictures"] + args + look
         # Designing the logo means drawing it, also over a logo drawn before
-        # (a real logo stays unless "Replace media" is checked), and never
-        # copying a picture with a similar name.
-        if logo or self._gm_redraw_var.get():
+        # (a real one stays unless _gm_again_var is set), and never copying a
+        # picture with a similar name.
+        if logo or self._gm_redraw_var.get():       # the box only shows for wheel pictures
             args.append("--redraw")
         if logo or not self._gm_copy_var.get():
             args.append("--no-copy")
-        if self._gm_hidden_var.get():
+        if self._gm_hidden_var.get() and not logo:
             args.append("--show-hidden")
-        again = self._gm_remake("logo") if logo and not every else []
+        again = self._gm_again_args("logos" if logo else "pictures")
         if again is not None:
             self._gm_run(args + again)
 
@@ -15812,12 +16352,13 @@ class _SpinDoctorGUI:
         if args is None:
             return None
         args = ["record"] + args
+        video = self._gm_make_var.get() != "screenshots"
         for option, var, label, low, high in (
                 ("--count", self._gm_count_var, "Games at most", 1, 100000),
-                ("--seconds", self._gm_seconds_var, "Seconds", 5, 600),
-                ("--wait", self._gm_wait_var, "Wait first", 1, 600),
-                ("--settle", self._gm_settle_var, "Then for a picture", 0, 600),
-                ("--minutes", self._gm_minutes_var, "Stop after minutes", 0, 10000)):
+                *((("--seconds", self._gm_seconds_var, "Seconds each", 5, 600),) if video else ()),
+                ("--wait", self._gm_wait_var, "Let the game run for", 1, 600),
+                ("--settle", self._gm_settle_var, "Wait for a moving picture", 0, 600),
+                ("--minutes", self._gm_minutes_var, "Stop after", 0, 10000)):
             text = var.get().strip()
             if _whole_number(text, low, high) is None:
                 self._flash_validation(f"{label} must be a whole number from {low} to {high}.")
@@ -15825,11 +16366,11 @@ class _SpinDoctorGUI:
             args += [option, text]
         if not self._gm_part_copy_var.get():
             args.append("--no-copy")
-        if not self._gm_sound_var.get():
-            args.append("--no-sound")
-        if self._gm_still_var.get():
+        if not video:
             args.append("--screenshots")
-        if self._gm_skip_stills_var.get():
+        elif not self._gm_sound_var.get():
+            args.append("--no-sound")
+        if video and self._gm_skip_stills_var.get():
             args.append("--skip-stills")
         if self._gm_hidden_var.get():
             args.append("--show-hidden")
@@ -15845,12 +16386,11 @@ class _SpinDoctorGUI:
                 self._flash_validation(f"The keys file isn't there: {keys_file}")
                 return None
             args += ["--keys-file", keys_file]
-        args += ["--crop", self._gm_crop_var.get() or "auto"]
+        args += ["--crop", self._gm_crop()]
         # 1280x720 for a theme with a large 16:9 video box; 640x480 (the default) passes nothing.
-        size = getattr(self, "_gm_record_size_var", None)
-        if size is not None and size.get() not in ("", "640x480"):
-            args += ["--size", size.get()]
-        return args
+        if self._gm_record_size_var.get() not in ("", "640x480"):
+            args += ["--size", self._gm_record_size_var.get()]
+        return args + (["--overwrite"] if self._gm_again_var.get() else [])
 
     def _gm_browse_keys_file(self) -> None:
         path = self.filedialog.askopenfilename(
@@ -15865,7 +16405,9 @@ class _SpinDoctorGUI:
         if args is None:
             return
         if self._global_apply_var.get():
-            if not self._gm_confirm_recording():
+            if not self._gm_confirm_recording(
+                    "What it records goes in as soon as it is made, and replaces what the games have now. The old "
+                    "files are kept, and Undo puts them back.\n\n" if self._gm_goes_in_over() else ""):
                 return
             args.append("--yes")
         self._gm_run(args)
@@ -15916,17 +16458,22 @@ class _SpinDoctorGUI:
             which
             + "Games will open full screen, one after another, until they are recorded or the time is up. "
             "It starts once nobody has touched the keyboard or mouse for 15 seconds.\n\n"
-            "Any key, panel button or mouse click stops it. Start?",
+            "Any key, panel button, or mouse click stops it, except one on Stop after this game. Start?",
         ))
 
     def _gm_menu_video(self) -> None:
         args = self._gm_selection()
         if args is None:
             return
-        wide = getattr(self, "_gm_menu_wide_var", None)
-        if wide is not None and wide.get():
+        start = self._gm_menu_from_var.get().strip()
+        if _whole_number(start, 0, 600) is None:
+            self._flash_validation("Start each clip at must be a whole number from 0 to 600.")
+            return
+        if int(start) != 8:         # the default passes nothing
+            args += ["--from", start]
+        if self._gm_menu_wide_var.get():
             args += ["--size", "1280x720"]
-        again = [] if self._gm_all_var.get() else self._gm_remake("video")
+        again = self._gm_again_args("videos")
         if again is not None:
             self._gm_run(["menu-video"] + args + again)
 
@@ -15935,7 +16482,8 @@ class _SpinDoctorGUI:
         if args is None:
             return
         self._gm_run(["placeholders"] + args + ["--kind", self._gm_kind_var.get() or "clip",
-                                                "--background", self._gm_background_var.get() or "blue"])
+                                                "--background", self._gm_background_var.get() or "blue"]
+                     + (["--redo"] if self._gm_again_var.get() else []))
 
     def _gm_launch_screens(self) -> None:
         args = self._gm_selection()
@@ -15948,7 +16496,9 @@ class _SpinDoctorGUI:
             args += ["--art", "none"]
         if not self._gm_launch_wheel_var.get():
             args.append("--no-wheel-screen")
-        self._gm_run(["launch-screens"] + args)
+        again = self._gm_again_args("launch screens")
+        if again is not None:
+            self._gm_run(["launch-screens"] + args + again)
 
     def _gm_browse_launch_picture(self) -> None:
         path = self.filedialog.askopenfilename(
@@ -15965,62 +16515,170 @@ class _SpinDoctorGUI:
     def _gm_frontend(self) -> None:
         from . import genmedia
 
-        putin = getattr(self, "_gm_putin_var", None)
-        if (self._global_apply_var.get() and putin is not None and putin.get()
+        if (self._global_apply_var.get() and self._gm_putin_var.get()
                 and genmedia.no_video_clip(load_config()).exists() and not self.messagebox.askyesno(
                     "Replace the No Video clip",
                     "The new clip goes in when it is made, and replaces the No Video clip HyperSpin has now. That "
-                    "one is kept, and Undo last puts it back.\n\nMake it?")):
+                    "one is kept, and Undo puts it back.\n\nMake it?")):
             return
         self._gm_run(["placeholders", "--no-video-clip", "--background", self._gm_background_var.get() or "blue"])
 
-    def _gm_remove(self) -> None:
+    def _gm_remove(self, kind: str = "") -> None:
+        """Take placeholders, or with *kind* "drawn" the drawn wheel pictures, out of HyperSpin again."""
         args = self._gm_selection()
         if args is None:
             return
-        if self._global_apply_var.get() and not self.messagebox.askyesno(
-            "Remove placeholders",
-            "Delete the \"No video found\" clips and \"No screenshot found\" pictures SpinDoctor put in? "
-            "Only files that haven't changed since are deleted. They can be made again.",
-        ):
+        args = ["remove"] + args + (["--kind", kind] if kind else [])
+        if not self._global_apply_var.get():
+            self._gm_run(args)
             return
-        self._gm_run(["remove"] + args)
+        if getattr(self, "_gm_counting", False) or self._refused_as_busy():
+            return
+        what = ("wheel pictures SpinDoctor drew" if kind
+                else "\"No video found\" clips and \"No screenshot found\" pictures SpinDoctor made")
+        where = "every system" if self._gm_all_var.get() else self._gm_system_var.get().strip()
+
+        def ask(said: str) -> None:
+            self._gm_counting = False
+            self._set_status("Ready.")
+            found = re.search(r"(\d+) file\(s\) would be deleted", said)
+            if not found:       # nothing to delete, or a problem: the preview says which
+                self._gm_run(args, apply=False)
+            elif self.messagebox.askyesno(
+                "Remove the drawn pictures" if kind else "Remove placeholders",
+                f"Delete {found.group(1)} {what}, from {where}? Only files that haven't changed since are "
+                "deleted. They can be made again.",
+            ):
+                self._gm_run(args)
+
+        def failed(exc: Exception) -> None:
+            self._gm_counting = False
+            self._set_status("Ready.")
+            self._report_action_error("generate-media remove", "Nothing was deleted",
+                                      f"Couldn't count what it would delete: {exc}")
+
+        self._gm_counting = True
+        self._set_status("Counting the files to delete")
+        self._run_background(lambda: self._cli_preview(["generate-media"] + args), ask, failed)
 
     def _gm_root(self) -> Path:
         from . import genmedia
 
         return genmedia.stage_root(load_config())
 
-    def _gm_refresh_stages(self) -> None:
-        """Fill the batch list: the ones waiting first, newest first."""
-        from . import genmedia
+    # ── Generate Media: batches ──────────────────────────────────────────────
 
-        try:
-            stages = [s for s in genmedia.list_stages(self._gm_root()) if s.items]
-        except Exception:  # noqa: BLE001 - an unreadable folder just means no batches
-            stages = []
-        stages.sort(key=lambda s: bool(s.put_in_at))
-        before, self._gm_stage_names = self._gm_stage_names, [s.name for s in stages]
-        shown = [s.name + (" (put in)" if s.put_in_at else "") for s in stages]
-        combo = getattr(self, "_gm_stage_combo", None)
-        if combo is None:
-            return
-        combo.configure(values=shown)
+    def _gm_read_batches(self):
+        """The batches (the ones waiting first, newest first), the last
+        put-in, the recording that can go on, and what was cut off."""
+        from . import gamecapture, gametest, genmedia
+
+        batches = [genmedia.summarize_stage(s) for s in genmedia.list_stages(self._gm_root()) if s.items]
+        batches.sort(key=lambda batch: bool(batch["put_in"]))
+        unfinished = gamecapture.unfinished_run(load_config())
+        recording = gametest.summarize_run(*unfinished) if unfinished else {}
+        return batches, genmedia.describe_last_put_in(), recording, self._cut_off_text()
+
+    def _gm_refresh_stages(self) -> None:
+        """Fill the table of batches, and show what can be continued or cleaned up."""
+        token = self._gm_reading = object()
+
+        def show(found) -> None:
+            if self._gm_reading is token:       # not a slower, older reading
+                self._gm_show_batches(*found)
+
+        def failed(exc: Exception) -> None:
+            if self._gm_reading is token:
+                self._gm_table.fill([])
+                self._gm_batches = {}
+                self._gm_table.set_empty(f"Couldn't read the batches: {exc}")
+
+        self._run_background(self._gm_read_batches, show, failed)
+
+    def _gm_show_batches(self, batches: list[dict], last_put_in: dict, recording: dict, cut_off: str) -> None:
+        before, self._gm_batches = self._gm_batches, {batch["name"]: batch for batch in batches}
+        self._gm_last_put_in, self._gm_unfinished = last_put_in, recording
+        self._gm_notice(cut_off)
+        self._gm_show_resume()
+        rows, tags = [], {}
+        for batch in batches:
+            rows.append((batch["name"], self._gm_batch_row(batch)))
+            tags[batch["name"]] = "dim" if batch["put_in"] else ""
+        picked = self._gm_tree.selection()
+        self._gm_table.set_empty("Nothing is made yet. What you make shows here, to look at before it goes in.")
+        self._gm_table.fill(rows, tags=tags)
         # The batch just looked at stays picked, for Put in to act on, unless
         # a new one was made or it went in.
-        was = self._gm_stage_var.get()
-        made = any(s.name not in before and not s.put_in_at for s in stages)
-        keep = [s for s in shown if s == was or s + " (put in)" == was]
-        self._gm_stage_var.set(keep[0] if keep and not made else shown[0] if shown else "")
+        kept = picked[0] if picked and picked[0] in self._gm_batches else ""
+        made = any(name not in before and not batch["put_in"] for name, batch in self._gm_batches.items())
+        went_in = kept and self._gm_batches[kept]["put_in"] and not before.get(kept, {}).get("put_in")
+        if rows and (made or went_in or not kept):
+            self._gm_tree.selection_set(rows[0][0])
+            self._gm_tree.see(rows[0][0])
+
+    @staticmethod
+    def _gm_batch_row(batch: dict) -> tuple:
+        from . import genmedia
+        from .gui_parts import day_and_time, name_list
+
+        try:
+            made = day_and_time(datetime.fromisoformat(batch["made"]))
+        except ValueError:
+            made = batch["name"][:16]
+        what = {"menu videos": "Main Menu videos"}.get(batch["what"]) or batch["what"][:1].upper() + batch["what"][1:]
+        systems = ["every system" if name == genmedia.FRONTEND else name for name in batch["systems"]]
+        state = ("put in" if batch["put_in"] else "waiting" if batch["waiting"] == batch["files"]
+                 else f"{batch['waiting']} waiting")
+        return made, what, name_list(systems), batch["files"], state
+
+    def _gm_show_resume(self) -> None:
+        """Offer Continue last recording only while one can go on, and where recording is picked."""
+        run = getattr(self, "_gm_unfinished", {})
+        if (run and run["tested"] < run["planned"] and not getattr(self, "_test_run_active", False)
+                and self._gm_make_var.get() in ("videos", "screenshots")):
+            from .gui_parts import name_list
+
+            self._gm_resume_label.configure(
+                text=f"{name_list(run['systems'])}: {run['tested']} of {run['planned']} games done")
+            self._gm_resume_row.pack(fill="x", pady=(4, 2))
+        else:
+            self._gm_resume_row.pack_forget()
+            self._gm_resume_row.master.configure(height=1)      # pack keeps the last size
 
     def _gm_chosen_stage(self) -> str:
         """The chosen batch's name, or "" (after saying so)."""
-        shown = self._gm_stage_var.get()
-        for name in self._gm_stage_names:
-            if shown in (name, name + " (put in)"):
-                return name
-        self._flash_validation("No batch is waiting: make something first.")
+        picked = self._gm_tree.selection()
+        if picked:
+            return picked[0]
+        self._flash_validation("Pick a batch first." if self._gm_batches
+                               else "No batch is waiting: make something first.")
         return ""
+
+    def _gm_open_folder(self) -> None:
+        name = self._gm_chosen_stage()
+        if name:
+            self._open_path(self._gm_root() / name, missing_label="The batch's folder",
+                            hint="it was moved or deleted.")
+
+    def _gm_delete(self) -> None:
+        """Delete the picked batch, after saying what that deletes."""
+        name = self._gm_chosen_stage()
+        if not name:
+            return
+        if self._global_apply_var.get():
+            batch = self._gm_batches[name]
+            made, what, systems, files, _state = self._gm_batch_row(batch)
+            waiting = batch["waiting"]
+            text = (f"Delete this batch, and the {files} file{'' if files == 1 else 's'} in its folder?\n\n"
+                    f"{what}, {systems}, made {made}\n\n")
+            if waiting:
+                text += (f"{waiting} of them {'is' if waiting == 1 else 'are'} not in HyperSpin yet, and can't be "
+                         "brought back. ")
+            if files > waiting:
+                text += "What was put in from it stays in HyperSpin, and Undo can still take it out."
+            if not self.messagebox.askyesno("Delete batch", text.strip()):
+                return
+        self._gm_run(["delete", name])
 
     def _gm_review(self) -> None:
         from . import genmedia
@@ -16048,11 +16706,18 @@ class _SpinDoctorGUI:
     def _gm_ask_put_in(self, batch: str = "") -> None:
         """Put *batch* (or every waiting one) in.  When that may replace the
         games' own media, or HyperSpin's own No Video clip, which goes in
-        whatever Replace media says, count the files first and ask."""
+        whatever the Replace box says, count the files first and ask."""
         from . import genmedia
 
-        replaces = self._gm_replaces()      # read once: what is asked about is what runs
-        args = ["put-in", batch or "--all"] + (["--overwrite"] if replaces else [])
+        replaces = bool(self._gm_overwrite_var.get())       # read once: what is asked about is what runs
+        games = self._gm_typed_games() if self._gm_put_only_var.get() else []
+        if self._gm_put_only_var.get() and not games:
+            self._flash_validation("Type the games to put in under Only these games, in step 1.")
+            return
+        args = ["put-in", batch or "--all"]
+        for name in games:
+            args += ["--game", name]
+        args += ["--overwrite"] if replaces else []
         if not (self._global_apply_var.get() and (replaces or batch)):
             self._gm_run(args)
             return
@@ -16061,7 +16726,7 @@ class _SpinDoctorGUI:
 
         def count() -> tuple[dict, bool]:
             config = load_config()
-            found = genmedia.replaced_by_put_in(config, self._gm_root(), batch, overwrite=replaces)
+            found = genmedia.replaced_by_put_in(config, self._gm_root(), batch, overwrite=replaces, games=games)
             return ({name: len(paths) for name, paths in found.items()},
                     [genmedia.no_video_clip(config)] in found.values())
 
@@ -16081,7 +16746,7 @@ class _SpinDoctorGUI:
             if not n or self.messagebox.askyesno(
                 "Replace media",
                 f"This replaces {what}{'The old file is' if n == 1 else 'The old files are'} kept, "
-                f"and Undo last puts {'it' if n == 1 else 'them'} back.\n\nPut it in?",
+                f"and Undo puts {'it' if n == 1 else 'them'} back.\n\nPut it in?",
             ):
                 self._gm_run(args)
 
@@ -16095,16 +16760,31 @@ class _SpinDoctorGUI:
         self._set_status("Counting the files this replaces")
         self._run_background(count, ask, failed)
 
+    def _gm_undo_items(self) -> list:
+        """What Undo offers, each saying what it takes out."""
+        from .gui_parts import day_and_time, name_list
+
+        last, names = self._gm_last_put_in, self._gm_typed_games()
+        do = "Take out" if self._global_apply_var.get() else "Show"
+        what = "the last put-in"
+        if last:
+            try:
+                when = day_and_time(datetime.strptime(last["when"], "%Y-%m-%d %H:%M"))
+            except ValueError:
+                when = last["when"]
+            what += f" ({last['files']} file{'' if last['files'] == 1 else 's'}, {when})"
+        return [(f"{do} {what}", self._gm_undo),
+                (f"{do} only {name_list(names) if names else 'the games named in step 1'}", self._gm_undo_games)]
+
     def _gm_undo(self) -> None:
         self._gm_run(["undo"])
 
     def _gm_undo_games(self) -> None:
         """``undo --system --game``: the games named above, from any put-in."""
-        system = self._gm_system_var.get().strip()
-        names = [name.strip() for name in self._gm_games_var.get().split("|") if name.strip()]
+        system, names = self._gm_system_var.get().strip(), self._gm_typed_games()
         if not system or self._gm_all_var.get() or not names:
-            self._flash_validation("Pick one system in the sidebar and type the games to take out in "
-                                   "Game names.")
+            self._flash_validation("Pick one system in the sidebar, and type the games to take out under Only "
+                                   "these games.")
             return
         args = ["undo", "--system", system]
         for name in names:
@@ -17961,6 +18641,8 @@ class _SpinDoctorGUI:
         self._proc_on_complete = on_complete
         # Only once it runs: a start refused as busy must leave the running one's.
         self._test_run_active = _launches_games(args)
+        self._games_command = args[0] if args else ""
+        self._show_stop_after_game()
         self._reader_thread = threading.Thread(
             target=self._pump_output,
             args=(self._proc, on_complete, hidden),
@@ -18257,6 +18939,7 @@ class _SpinDoctorGUI:
         the saved normal-state size is preserved for when the user later
         un-maximizes the window.
         """
+        self._gm_save_settings()
         maximized = _is_maximized(self.root)
         if not maximized:
             try:
@@ -18366,6 +19049,7 @@ class _SpinDoctorGUI:
             self._proc = None
             self._proc_on_complete = None
             self._test_run_active = False
+            self._show_stop_after_game()
             self._in_stopped_callback = stopped
             if marker.callback is not None:
                 try:
@@ -18397,6 +19081,7 @@ class _SpinDoctorGUI:
                 # because a TclError on one widget shouldn't stop the others.
                 self._proc = None
                 self._test_run_active = False
+                self._show_stop_after_game()
                 self._current_run = None
                 self._run_started_monotonic = None
                 self._run_label = ""

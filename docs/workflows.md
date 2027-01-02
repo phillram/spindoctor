@@ -503,9 +503,13 @@ games (SpinDoctor's Toolkit helpers, shut down / restart / exit entries) are
 never launched, even when their wheel is named; nor are PCLauncher entries
 whose program is an uninstaller, installer, runtime installer or crash handler
 instead of the game (`pc-fix-exe` points them at the game). Options include
-genre/game selection, duration, resume and re-testing failures. In the GUI,
+genre/game selection, several systems in one run (repeat `--system`), duration,
+resume and re-testing failures. In the GUI,
 **Launch games** runs the games **Show games** listed, and says how many there are
 and how long they take before it starts.
+`--resume` and `--only-failed` take the last run; `--run NAME` names an older one
+from `test --list-runs`. The report and the GUI's **Results** say what to try for
+each game that failed.
 Reports are in `~/.spindoctor/tests/<run>/report.html`, with CSV/JSON and logs.
 
 RocketLauncher statistics are backed up and restored after each game.
@@ -516,10 +520,10 @@ there, and another program may add wheel media or lists during a run. Neither
 are SpinDoctor's own settings, results, backup, temporary, and output folders.
 **Stop after this game** lets the open game finish its test, then ends the run;
 **Stop** closes the game at once. Either way the play statistics are put back,
-and **Resume last run** (`spindoctor test --resume --apply`) tests the games left,
+and **Continue** (`spindoctor test --resume --apply`) tests the games left,
 with the cleanup the run began with. A stop ends the last look for new files
-early, and the report says so. After a crash/forced stop, run
-`spindoctor test --recover`; ranked-wheel rebuilds refuse unfinished runs.
+early, and the report says so. After a crash/forced stop, press **Clean up now**
+or run `spindoctor test --recover`; ranked-wheel rebuilds refuse unfinished runs.
 
 A recovery can come days later, so it takes only the launch that was cut off
 out of the play statistics, and keeps what was played since. When it can't tell

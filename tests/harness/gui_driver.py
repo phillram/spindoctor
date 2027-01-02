@@ -201,6 +201,46 @@ def _menu_entries(widget) -> List[MenuEntry]:
     return [MenuEntry(widget, i) for i in range(0 if last is None else last + 1) if menu.type(i) == "command"]
 
 
+class KindButton:
+    """Generate Media's main button with another kind picked than the page opens with."""
+
+    def __init__(self, app, button, kind: str, what: str):
+        self.master, self._app, self._button, self._kind, self._what = button.master, app, button, kind, what
+
+    def _pick(self, kind: str, what: str) -> None:
+        self._app._gm_make_var.set(kind)
+        self._app._gm_menu_what_var.set(what)
+        self._app._gm_kind_picked()
+
+    def cget(self, option: str) -> str:
+        self._pick(self._kind, self._what)
+        try:
+            return self._button.cget(option)
+        finally:
+            self._pick("wheels", "logo")
+
+    def winfo_exists(self):
+        return self._button.winfo_exists()
+
+    def invoke(self):
+        self._pick(self._kind, self._what)
+        try:
+            self._button.invoke()
+        finally:
+            self._pick("wheels", "logo")
+
+    def __str__(self):
+        return "{}#{} {}".format(self._button, self._kind, self._what)
+
+
+def _kind_buttons(app, widget) -> List[KindButton]:
+    if widget is not getattr(app, "_gm_make_btn", None):
+        return []
+    return [KindButton(app, widget, kind, what) for kind, what in (
+        ("videos", "logo"), ("screenshots", "logo"), ("menu", "logo"), ("menu", "video"), ("launch", "logo"),
+        ("placeholders", "logo"))]
+
+
 def _open_folds(container) -> None:
     """Open every fold, so that its buttons are pressed as a person would see them."""
     for w in list(_walk(container)):
@@ -533,6 +573,7 @@ class GuiDriver:
                     if not _is_fold_header(w) and not getattr(w, "_spindoctor_fills_a_box", False):
                         found.extend((name, b) for b in (_intro_buttons(self.app, w) if name == "Intro Video" else [w]))
                 found.extend((name, entry) for entry in _menu_entries(w))
+                found.extend((name, entry) for entry in _kind_buttons(self.app, w))
         for w in _walk(self.root):
             if w.winfo_class() in BUTTON_CLASSES and str(w) not in seen and not isinstance(
                     w.winfo_toplevel(), self.tk.Toplevel):
@@ -682,7 +723,8 @@ class GuiDriver:
         page = self.root.nametowidget(self.app._nb.select())
         for w in _walk(page):
             cls = w.winfo_class()
-            if cls not in ("TEntry", "Entry", "Text"):
+            typed = cls == "TCombobox" and str(w.cget("state")) != "readonly"
+            if cls not in ("TEntry", "Entry", "Text") and not typed:
                 continue
             hint = " ".join(_field_hint(w).split()).rstrip(":")
             if len(hint) < 4 or hint.lower() not in low or "disabled" in str(w.cget("state")):

@@ -7,6 +7,7 @@ instead of stopping at "folder not found".
 """
 from __future__ import annotations
 
+import json
 import struct
 import zipfile
 import zlib
@@ -199,9 +200,23 @@ def build_cabinet(root: Path, *, integrated: bool = False) -> Cabinet:
     _write(cab.root / "Intros" / "Disabled" / "Intro Two.mp4", "")
     for folder in ("Output", "Backups", "AuditExports", "Temp", "Staging"):
         (cab.root / folder).mkdir(parents=True, exist_ok=True)
+    _generated_batch(cab)
     if integrated:
         _integrated_settings(cab)
     return cab
+
+
+def _generated_batch(cab: Cabinet) -> None:
+    """A batch of Generate Media that waits to be put in: one drawn title."""
+    system, game = "Nintendo Entertainment System", "Pixel Rally (Europe)"
+    folder = cab.root / "Output" / "generated-media" / "2026-01-01_120000 wheel pictures"
+    file = "Media/{}/Images/Wheel/{}.png".format(system, game)
+    (folder / file).parent.mkdir(parents=True)
+    (folder / file).write_bytes(_png())
+    _write(folder / "stage.json", json.dumps({
+        "what": "wheel pictures", "made": "2026-01-01T12:00:00", "put_in": "",
+        "items": [{"system": system, "game": game, "title": game, "media": "wheel", "kind": "drawn", "file": file,
+                   "note": ""}]}))
 
 
 def _integrated_settings(cab: Cabinet) -> None:

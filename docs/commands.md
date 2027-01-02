@@ -299,6 +299,7 @@ Make the wheel pictures, videos and screenshots a wheel is missing.
 
 Options: `--help`.
 
+- `generate-media delete BATCH`: Delete a staged batch: its folder, with every file in it. Options: `--stage-dir`, `--apply`, `--help`.
 - `generate-media fonts`: List the fonts installed on this PC, by the name --font takes. Options: `--find`, `--help`.
 - `generate-media launch-screens`: Make RocketLauncher launch screens from each game's own media. Options: `--system/-s`, `--all`, `--game/-g`, `--picture`, `--frame`, `--art`, `--no-logo`, `--wheel-screen/--no-wheel-screen`, `--stage-dir`, `--verbose/-v`, `--overwrite`, `--put-in`, `--apply`, `--help`.
 - `generate-media list`: Show what each wheel is missing, judged the way HyperSpin looks for it. Options: `--system/-s`, `--all`, `--game/-g`, `--details`, `--json`, `--csv`, `--help`.
@@ -307,7 +308,7 @@ Options: `--help`.
 - `generate-media put-in BATCH`: Copy a staged batch into HyperSpin's media (default: the newest with something to put in). Options: `--system/-s`, `--game/-g`, `--stage-dir`, `--all`, `--overwrite`, `--verbose/-v`, `--apply`, `--help`.
 - `generate-media record`: Launch games and record the videos (or stills) a wheel is missing. Options: `--system/-s`, `--game/-g`, `--count`, `--seconds`, `--wait`, `--settle`, `--minutes`, `--stop-after-failures`, `--screenshots`, `--skip-stills`, `--no-sound`, `--crop`, `--size`, `--press`, `--play`, `--keys-file`, `--show-hidden`, `--no-copy`, `--cleanup`, `--resume`, `--stage-dir`, `--verbose/-v`, `--yes/-y`, `--overwrite`, `--put-in`, `--apply`, `--help`.
 - `generate-media remove`: Take placeholders (and drawn titles) out of HyperSpin's media again. Options: `--system/-s`, `--all`, `--game/-g`, `--kind`, `--apply`, `--help`.
-- `generate-media stages`: List the staged batches, newest first. Options: `--stage-dir`, `--help`.
+- `generate-media stages`: List the staged batches, newest first. Options: `--stage-dir`, `--json`, `--help`.
 - `generate-media tidy`: Take files that real media replaced out of the placeholder lists. Options: `--system/-s`, `--all`, `--game/-g`, `--apply`, `--help`.
 - `generate-media undo`: Take the last put-in, or only some games' files, out of HyperSpin's media again. Options: `--system/-s`, `--game/-g`, `--apply`, `--help`.
 - `generate-media wheel-pictures`: Make wheel pictures for games that have none. Options: `--system/-s`, `--all`, `--game/-g`, `--style`, `--font`, `--colors`, `--effect`, `--glow-color`, `--size`, `--letters`, `--show-hidden`, `--redraw`, `--no-copy`, `--count`, `--stage-dir`, `--verbose/-v`, `--overwrite`, `--put-in`, `--apply`, `--help`.
@@ -612,7 +613,7 @@ Options: `--pc-only`, `--json`, `--help`.
 
 Launch games through RocketLauncher, the way HyperSpin does, and judge them.
 
-Options: `--system/-s`, `--all-systems`, `--genre`, `--game/-g`, `--all`, `--count`, `--per-system`, `--seed`, `--include-skipped`, `--seconds`, `--resume`, `--only-failed`, `--recover`, `--list-runs`, `--json`, `--verbose/-v`, `--with-hyperspin`, `--play-intro`, `--leave-hyperspin-open`, `--cleanup`, `--apply`, `--help`.
+Options: `--system/-s`, `--all-systems`, `--genre`, `--game/-g`, `--all`, `--count`, `--per-system`, `--seed`, `--include-skipped`, `--seconds`, `--resume`, `--only-failed`, `--run`, `--recover`, `--list-runs`, `--json`, `--verbose/-v`, `--with-hyperspin`, `--play-intro`, `--leave-hyperspin-open`, `--cleanup`, `--apply`, `--help`.
 
 
 ## `theme-apply`

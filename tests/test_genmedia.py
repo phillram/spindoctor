@@ -979,6 +979,65 @@ def test_pictures_from_dry_run_to_undo(cabinet):
     assert "waiting" in _run("stages").output
 
 
+def test_deleting_a_batch_leaves_what_was_put_in_and_its_undo(cabinet):
+    _run("wheel-pictures", "-s", "NES", "--no-copy", "--apply")
+    _run("put-in", "--game", "Bravo", "--apply")
+    picture = cabinet.media_dir / "NES" / "Images" / "Wheel" / "Bravo.png"
+    root = genmedia.stage_root(cabinet)
+    stage = genmedia.find_stage(root)
+    (stage.folder / "notes").mkdir()
+    (stage.folder / "notes" / "mine.txt").write_text("x", encoding="utf-8")
+    batch = json.loads(_run("stages", "--json").output)[0]
+    assert (batch["name"], batch["what"], batch["systems"]) == (stage.name, "wheel pictures", ["NES"])
+    assert (batch["files"], batch["waiting"], batch["put_in"]) == (3, 2, "")
+
+    dry = " ".join(_run("delete", stage.name).output.split())
+    assert "3 file(s) for NES" in dry and "2 of them are not in HyperSpin yet" in dry and "DRY RUN" in dry
+    assert stage.folder.is_dir()
+    for other in ("", ".", str(stage.folder), "no such batch"):     # only a name from the list
+        assert CliRunner().invoke(cli, ["generate-media", "delete", other, "--apply"]).exit_code == 1
+    assert stage.folder.is_dir()
+
+    assert "deleted" in _run("delete", stage.name, "--apply").output
+    assert not stage.folder.exists() and root.is_dir() and picture.is_file()
+    assert genmedia.describe_last_put_in()["files"] == 1
+    assert "1 file(s) undone" in _run("undo", "--apply").output and not picture.exists()
+    assert genmedia.describe_last_put_in() == {}
+
+
+def test_a_batch_that_cannot_all_be_deleted_stays_listed(cabinet, monkeypatch):
+    """A clip open in a player can't be deleted on Windows."""
+    from spindoctor import backup
+
+    _run("wheel-pictures", "-s", "NES", "--apply")
+    stage = genmedia.find_stage(genmedia.stage_root(cabinet))
+    remove = backup._remove
+
+    def locked(path):
+        if path.name == "Media":
+            raise PermissionError(13, "in use", str(path))
+        remove(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(backup, "_remove", locked)
+        result = CliRunner().invoke(cli, ["generate-media", "delete", stage.name, "--apply"])
+    assert result.exit_code == 1 and "in use" in result.output
+    assert [s.name for s in genmedia.list_stages(stage.folder.parent)] == [stage.name]
+
+
+def test_a_batch_being_recorded_is_not_deleted(cabinet, monkeypatch, tmp_path):
+    from spindoctor import _testrun, gametest
+
+    stage = genmedia.Stage.create(genmedia.stage_root(cabinet), "recordings")
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    gametest._save_run(run_dir, {"kind": "capture", "stage": str(stage.folder)})
+    _testrun.set_active(run_dir, {"pid": 1})
+    monkeypatch.setattr(gametest, "active_state", lambda: ("running", "capture"))
+    result = CliRunner().invoke(cli, ["generate-media", "delete", stage.name, "--apply"])
+    assert result.exit_code == 1 and "being recorded" in result.output and stage.folder.is_dir()
+
+
 def test_media_scan_undo_also_takes_a_batch_out(cabinet):
     _run("wheel-pictures", "-s", "NES", "--apply")
     _run("put-in", "--apply")

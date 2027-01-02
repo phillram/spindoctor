@@ -150,7 +150,10 @@ the folder `install-tools --output-dir` put Tools-menu helpers in. Unused keys i
 such as `gui_last_active_tab` and `gui_last_systems`, are ignored.
 
 `gui_meta_subset`, `gui_meta_auto_best`, and `gui_curate_regions` retain form
-preferences. Apply, and the options that replace info or media, ask the sources
+preferences. `gui_gm_title_design` and `gui_gm_recording` hold the Generate Media
+page's title design (style, font, colors, and effect) and recording settings (games,
+seconds, waits, sound, picture, size, and keys); a value that isn't valid is
+ignored. Apply, and the options that replace info or media, ask the sources
 again, or remove games, are never persisted.
 `curate_keep_files` holds, by system, the names of the files unchecked in the
 GUI's list of extra copies; `curate` leaves them alone.

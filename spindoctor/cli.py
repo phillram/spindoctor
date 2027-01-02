@@ -10564,8 +10564,8 @@ def generate_media_wheel(systems, all_systems, games, style, font, colors, effec
         console.print(f"{drawn_before} game(s) keep the title SpinDoctor drew before: --redraw draws them again "
                       "(GUI: \"Draw again the titles SpinDoctor drew before\").")
     if have and not (jobs or overwrite):
-        console.print(f"{have} game(s) have a picture already: --overwrite makes another (GUI: \"Replace media the "
-                      "games already have\", for a Main Menu logo).")
+        console.print(f"{have} game(s) have a picture already: --overwrite makes another (GUI: \"Also games that "
+                      "have one\").")
     if font_path is not None and titleart.pillow_available():
         lacking = sum(1 for j in jobs if not j.source and titleart.lacks_letters(font_path, j.game.title.upper()))
         if lacking:
@@ -11178,7 +11178,7 @@ def generate_media_remove(systems, all_systems, games, kinds, apply_changes):
             err_console.print(f"  [red]{escape(line)}[/red]")
             _mark_failed()
     if not removed:
-        console.print("No placeholders to remove.")
+        console.print("No drawn pictures to remove." if set(kinds) == {"drawn"} else "No placeholders to remove.")
     elif not apply_changes:
         _print_dry_run(False, f"{removed} file(s) would be deleted.")
 
@@ -11230,12 +11230,16 @@ def generate_media_tidy(systems, all_systems, games, apply_changes):
 
 @generate_media_group.command("stages")
 @click.option("--stage-dir", type=click.Path(file_okay=False), default=None, help=_GEN_STAGE_HELP)
-def generate_media_stages(stage_dir):
+@click.option("--json", "as_json", is_flag=True, help="Print the batches as JSON.")
+def generate_media_stages(stage_dir, as_json):
     """List the staged batches, newest first."""
     from . import genmedia
 
     root = genmedia.stage_root(_cfg(), stage_dir or "")
     stages = genmedia.list_stages(root)
+    if as_json:
+        click.echo(json.dumps([genmedia.summarize_stage(s) for s in stages], indent=2))
+        return
     if not stages:
         console.print(f"No staged batches in {escape(str(root))}.")
         return
@@ -11250,6 +11254,56 @@ def generate_media_stages(stage_dir):
                       else f"{len(s.waiting_items)} waiting")
     console.print(table)
     console.print(f"[dim]{escape(str(root))}[/dim]")
+
+
+@generate_media_group.command("delete")
+@click.argument("batch")
+@click.option("--stage-dir", type=click.Path(file_okay=False), default=None, help=_GEN_STAGE_HELP)
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="Delete it. Without it, only say what would be deleted.")
+def generate_media_delete(batch, stage_dir, apply_changes):
+    """Delete a staged batch: its folder, with every file in it.
+
+    BATCH is its name, as `generate-media stages` lists it. What was put in
+    from it stays in HyperSpin, and `generate-media undo` still takes that out.
+    Files that weren't put in are gone for good.
+    """
+    from . import gametest, genmedia
+    from ._testrun import active_run
+
+    config = _cfg()
+    root = genmedia.stage_root(config, stage_dir or "")
+    # By its name in the list only: a path, or no name, could be another folder than the one meant.
+    stage = next((s for s in genmedia.list_stages(root) if s.name.lower() == batch.strip().lower()), None)
+    if stage is None:
+        err_console.print(f"[red]There's no staged batch {escape(repr(batch))} in {escape(str(root))}.[/red] "
+                          "[cyan]spindoctor generate-media stages[/cyan] lists them.")
+        sys.exit(1)
+    run = active_run()
+    recording = gametest.read_run(Path(run["run_dir"])).get("stage") if run and run.get("run_dir") else None
+    if recording and Path(recording) == stage.folder and gametest.active_state()[0] == "running":
+        err_console.print("[red]This batch is being recorded right now.[/red] Stop the recording first.")
+        sys.exit(1)
+    holds = genmedia.summarize_stage(stage)
+    systems, waiting = holds["systems"], holds["waiting"]
+    console.print(f"{escape(stage.name)}: {holds['files']} file(s)"
+                  + (f" for {escape(', '.join(systems))}" if systems else "") + ".")
+    if waiting:
+        console.print(f"[yellow]{waiting} of them {'is' if waiting == 1 else 'are'} not in HyperSpin yet, and "
+                      "can't be brought back.[/yellow]")
+    if holds["files"] > waiting:
+        console.print("What was put in from it stays in HyperSpin.")
+    console.print(f"[dim]{escape(str(stage.folder))}[/dim]")
+    if not apply_changes:
+        _print_dry_run(False, "Nothing was deleted.")
+        return
+    errors = genmedia.delete_stage(stage)
+    for line in errors:
+        err_console.print(f"[red]Couldn't delete all of it: {escape(line)}[/red]")
+    if errors:
+        err_console.print("Close what has it open, and delete the batch again.")
+        sys.exit(1)
+    console.print("[green]The batch is deleted.[/green]")
 
 
 @generate_media_group.command("put-in")
@@ -13103,6 +13157,9 @@ def _print_test_recovery(report, out=None) -> None:
                    "HyperSpin options unless you give others.")
 @click.option("--only-failed", is_flag=True,
               help="Launch again the games that failed in the newest run with results.")
+@click.option("--run", "run_name", default="", metavar="NAME",
+              help="With --resume or --only-failed: this run instead of the newest one. NAME is its "
+                   "folder's name, as --list-runs shows it.")
 @click.option("--recover", "recover_only", is_flag=True,
               help="Finish a run that was stopped or killed: close what it left open and take its "
                    "launch out of the play statistics. Runs right away, even without --apply.")
@@ -13121,7 +13178,7 @@ def _print_test_recovery(report, out=None) -> None:
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Launch the games. Without it, only list them with their file check.")
 def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_system, seed,
-                  include_skipped, seconds, resume, only_failed, recover_only, list_runs,
+                  include_skipped, seconds, resume, only_failed, run_name, recover_only, list_runs,
                   as_json, verbose, with_hyperspin, play_intro, leave_hyperspin_open, cleanup_mode,
                   apply_changes):
     """Launch games through RocketLauncher, the way HyperSpin does, and judge them.
@@ -13144,6 +13201,7 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
       spindoctor test --all-systems --per-system 3 --apply
       spindoctor test --all-systems --per-system 3 --with-hyperspin --apply
       spindoctor test --resume --apply
+      spindoctor test --only-failed --run 2026-11-22_100000 --apply
 
     Each run folder has a report.html; --with-hyperspin opens HyperSpin first
     and judges its startup.
@@ -13156,7 +13214,8 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
     if list_runs:
         runs = gametest.list_runs(root)
         if as_json:
-            click.echo(json.dumps([{"run_dir": str(d), **info} for d, info in runs], indent=2))
+            click.echo(json.dumps([{"run_dir": str(d), **info, **gametest.summarize_run(d, info)}
+                                   for d, info in runs], indent=2))
             return
         if not runs:
             console.print(f"No test runs in {escape(str(root))}.")
@@ -13165,16 +13224,10 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
         for col in ("Run", "Started", "State", "Results"):
             table.add_column(col)
         for d, info in runs:
-            damaged = []
-            rows = gametest.read_csv(d / "results.csv", damaged)
-            tally = {}
-            for r in rows:
-                tally[r.get("Status", "")] = tally.get(r.get("Status", ""), 0) + 1
-            state = ("finished" if info.get("finished") else
-                     "interrupted" if info.get("interrupted") else "not finished")
-            table.add_row(escape(d.name), escape(str(info.get("started", ""))), state,
-                          ", ".join([f"{v} {k.lower()}" for k, v in sorted(tally.items())]
-                                    + ([gametest.damaged_lines(len(damaged))] if damaged else [])))
+            run = gametest.summarize_run(d, info)
+            table.add_row(escape(d.name), escape(str(info.get("started", ""))), run["state"],
+                          ", ".join([f"{v} {k.lower()}" for k, v in sorted(run["counts"].items())]
+                                    + ([gametest.damaged_lines(run["damaged"])] if run["damaged"] else [])))
         console.print(table)
         console.print(f"[dim]{escape(str(root))}[/dim]")
         return
@@ -13207,15 +13260,29 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
                 {"run_dir": None, "finished": True, "counts": {}, "results": []} if apply_changes
                 else {"games": [], "skipped_systems": []}, indent=2))
 
+    runs = gametest.list_runs(root)
+    carry_on = "spindoctor test --resume --apply"
+    if run_name:
+        if not (resume or only_failed):
+            err_console.print("[red]--run goes with --resume or --only-failed.[/red]")
+            sys.exit(1)
+        runs = [(d, info) for d, info in runs if d.name.lower() == run_name.strip().lower()]
+        if not runs:
+            err_console.print(f"[red]There's no test run {escape(repr(run_name))}.[/red] "
+                              "[cyan]spindoctor test --list-runs[/cyan] lists them.")
+            sys.exit(1)
+        if resume:
+            carry_on = f"spindoctor test --resume --run {runs[0][0].name} --apply"
     run_dir = None
     about = ""      # which run is carried on
     selection = {"systems": list(systems), "all_systems": all_systems, "genres": list(genres),
                  "games": list(games), "all": all_games, "count": count,
                  "per_system": per_system, "seed": seed, "include_skipped": include_skipped}
     if resume:
-        unfinished = [(d, info) for d, info in gametest.list_runs(root) if not info.get("finished")]
+        unfinished = [(d, info) for d, info in runs if not info.get("finished")]
         if not unfinished:
-            nothing_to_do("There's no unfinished test run to resume.")
+            nothing_to_do(f"Test run {escape(runs[0][0].name)} is finished, so there's nothing to resume."
+                          if run_name else "There's no unfinished test run to resume.")
             return
         run_dir, info = unfinished[0]
         damaged = []
@@ -13242,17 +13309,19 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
     elif only_failed:
         # The newest run that launched anything, as the PowerShell tester did.
         latest = None
-        for d, _info in gametest.list_runs(root):
+        for d, _info in runs:
             rows = gametest.read_csv(d / "results.csv")
             if any(r.get("Status") != gametest.SKIPPED for r in rows):
                 latest = (d, rows)
                 break
         if latest is None:
-            nothing_to_do("No earlier test run launched any games.")
+            nothing_to_do(f"Test run {escape(runs[0][0].name)} launched no games." if run_name
+                          else "No earlier test run launched any games.")
             return
         failed = [(r["System"], r["Game"]) for r in latest[1] if r.get("Status") == gametest.FAIL]
         if not failed:
-            nothing_to_do(f"Nothing failed in the newest run ({escape(latest[0].name)}).")
+            nothing_to_do(f"Nothing failed in {'test run' if run_name else 'the newest run'} "
+                          f"{escape(latest[0].name)}.")
             return
         notes.print(f"Re-testing {len(failed)} game{'' if len(failed) == 1 else 's'} that failed in run "
                     f"{escape(latest[0].name)}.")
@@ -13318,7 +13387,7 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
             "Games open full screen, so leave the cabinet alone while this runs.\n"
             "To stop: Ctrl+C here, or create a file named stop-request in the run folder (stop-after-game "
             "lets the open game finish its test first). "
-            "[cyan]spindoctor test --resume --apply[/cyan] carries on."
+            f"[cyan]{escape(carry_on)}[/cyan] carries on."
         )
 
     def show(number, total, item, result, left):
@@ -13349,7 +13418,7 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
                                               "leave_hyperspin_open": leave_hyperspin_open})
     except KeyboardInterrupt:
         err_console.print("\n[yellow]Stopped.[/yellow] The play statistics are back; "
-                          "[cyan]spindoctor test --resume --apply[/cyan] carries on.")
+                          f"[cyan]{escape(carry_on)}[/cyan] carries on.")
         sys.exit(130)
     if as_json:
         click.echo(json.dumps({
@@ -13365,7 +13434,7 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
             f"{', ' + str(c.get('SKIPPED', 0)) + ' skipped' if c.get('SKIPPED') else ''}."
         )
         if not summary.finished:
-            console.print("The run stopped early. [cyan]spindoctor test --resume --apply[/cyan] carries on.")
+            console.print(f"The run stopped early. [cyan]{escape(carry_on)}[/cyan] carries on.")
         console.print(f"Results: {escape(str(summary.run_dir))}")
         clean = gametest.read_run(summary.run_dir).get("cleanup")
         if clean:

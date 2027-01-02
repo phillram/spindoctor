@@ -190,6 +190,7 @@ tr:last-child td { border-bottom:0; }
       <button id="close">Close</button></div>
       <p><span class="badge ${r.Status}">${LABEL[r.Status]}</span> ${esc(r.Reason)}</p>
       ${r.Screenshot ? `<img src="${enc(r.Screenshot)}" alt="">` : ''}
+      ${r.Fix ? `<p>What to try: ${esc(r.Fix)}</p>` : ''}
       ${r.Details ? `<pre>${esc(r.Details)}</pre>` : ''}
       ${r.Doctor ? `<p class="warn">doctor: ${esc(r.Doctor)}</p>` : ''}
       ${r.Log ? `<p><a href="${enc(r.Log)}">RocketLauncher log for this launch</a></p>` : ''}`;

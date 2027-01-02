@@ -64,6 +64,7 @@ STANDALONE_GAPS = {"spindoctor-fav", "spindoctor-recent", "spindoctor-stats"}
 ALLOWED_IMPORTS = {
     # Parts that the pages are built from: widgets, no work.
     "gui_parts:Fold", "gui_parts:Table", "gui_parts:menu_button", "gui_parts:LoginTask", "gui_parts:day_and_time",
+    "gui_parts:name_list", "gui_parts:pick_names",
     ":__app_name__", ":__version__", ":update_check",
     "_errors:humanize_oserror", "_utils:format_bytes", "_utils:numbered_path_key",
     "_runtime:TOOL_MODULES", "_runtime:WORKER_FLAG", "_runtime:dispatch_worker", "_runtime:ensure_worker_stdio",
@@ -87,6 +88,8 @@ ALLOWED_IMPORTS = {
     # The parts pages are built from, and the free space shown beside the backup folder.
     "_utils:free_bytes",
     # Constants and argument formatting for command lines the GUI builds.
+    # Whether a stopped recording can go on (read only), to offer Continue.
+    ":gamecapture",
     "gamecapture:split_keys", "lightgun:demulshooter_default_targets", "scraper:extract_steam_app_id",
     "scraper:_fmt_duration", "scraper:MetadataError", "introvideo:IntroVideoError", "toolkit_helpers:HELPERS",
     "_wheels:DEFAULT_SYNTHETIC_NAMES", "startup_wait:MAX_MINUTES",

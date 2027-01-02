@@ -15,13 +15,12 @@ ROW_COLORS = {"ok": "#8fd18f", "bad": "#ff8f8f", "warn": "#ffb070", "dim": "#aaa
 
 
 def day_and_time(when: datetime, today: Optional[date] = None) -> str:
-    """*when* the way a list says it: "Today 14:40", "Yesterday 09:05", "3 June 14:40"."""
+    """*when* the way a list says it: "Today 14:40", "Yesterday 09:05", "3 June 14:40", "3 June 2024"."""
     today = today or date.today()
     days = (today - when.date()).days
-    if days in (0, 1):
-        day = ("Today", "Yesterday")[days]
-    else:
-        day = f"{when.day} {when:%B}" + ("" if when.year == today.year else f" {when.year}")
+    if days not in (0, 1) and when.year != today.year:
+        return f"{when.day} {when:%B} {when.year}"
+    day = ("Today", "Yesterday")[days] if days in (0, 1) else f"{when.day} {when:%B}"
     return f"{day} {when:%H:%M}"
 
 
@@ -356,3 +355,48 @@ def menu_button(app, parent, text: str, items: Union[MenuItems, Callable[[], Men
     if callable(items):
         menu.configure(postcommand=fill)
     return button
+
+
+def name_list(names: Sequence[str], most: int = 3) -> str:
+    """"NES", "NES and SNES", "NES, SNES, and 4 more": at most *most* names."""
+    shown = list(names[:most]) + ([f"{len(names) - most} more"] if len(names) > most else [])
+    if len(shown) < 3:
+        return " and ".join(shown)
+    return ", ".join(shown[:-1]) + ", and " + shown[-1]
+
+
+def pick_names(app, title: str, text: str, names: Sequence[str], picked: Iterable[str],
+               on_ok: Callable[["list[str]"], None]):
+    """A window with a list of *names* to check, such as systems. *on_ok* gets
+    the checked ones, in list order. Returns the window."""
+    win = app.tk.Toplevel(app.root)
+    win.title(title)
+    win.transient(app.root)
+    app._fit_geometry(win, 380, 520)
+    app._responsive_label(win, text=text).pack(fill="x", padx=12, pady=(10, 6))
+    buttons = app.ttk.Frame(win, padding=12)
+    buttons.pack(side="bottom", fill="x")
+    table = Table(app, win, (("name", "Name", 260, True),), height=18, checks=True, empty="Nothing to pick from.")
+    table.fill([(name, (name,)) for name in names], checked=picked)
+    table.frame.pack(fill="both", expand=True, padx=12)
+
+    def check_all(on: bool) -> None:
+        for name in names:
+            table.set_checked(name, on)
+
+    def ok() -> None:
+        chosen = table.checked()
+        win.destroy()
+        on_ok(chosen)
+
+    app.ttk.Button(buttons, text="Check all", command=lambda: check_all(True)).pack(side="left")
+    app.ttk.Button(buttons, text="Clear", command=lambda: check_all(False)).pack(side="left", padx=6)
+    app.ttk.Button(buttons, text="OK", style="Main.TButton", command=ok).pack(side="right")
+    app.ttk.Button(buttons, text="Cancel", command=win.destroy).pack(side="right", padx=6)
+    win.bind("<Return>", lambda _e: ok())
+    win.bind("<Escape>", lambda _e: win.destroy())
+    table.tree.focus_set()
+    if names:
+        table.tree.focus(names[0])
+        table.tree.selection_set(names[0])
+    return win
