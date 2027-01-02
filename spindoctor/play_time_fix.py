@@ -23,11 +23,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple, Optional
 
+from ._undo import checkpoint, read_record
 from ._utils import atomic_write_bytes, unique_path
 from .config import CONFIG_DIR
 from .statsclear import _is_game, _num, _set_key, _split_blocks
 
 BACKUPS_DIR = CONFIG_DIR / "play-times"
+RECORD = "undo.json"        # beside the originals, in the backup folder of a fix
 GLOBAL_FILE = "Global Statistics.ini"
 
 # ─── the script ───────────────────────────────────────────────────────────────
@@ -201,16 +203,89 @@ def plan(rocketlauncher_dir, *, shortcut_wheels=()) -> Plan:
 
 def apply(planned: Plan) -> Path:
     """Copy every file to a new backup folder, then write the changes; returns
-    that folder.  Raises ``OSError``, before anything is written when a file
-    changed since *planned* was made or can't be backed up."""
+    that folder, which :func:`undo` can put back.  Raises ``OSError``, before
+    anything is written when a file changed since *planned* was made or can't
+    be backed up."""
     for c in planned.changes:
         if c.path.read_bytes() != c.old:
             raise OSError(f"{c.path} changed since it was read. Run it again.")
-    stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
-    folder = unique_path(BACKUPS_DIR / stamp)
+    now = datetime.now()
+    folder = unique_path(BACKUPS_DIR / now.strftime("%Y-%m-%d_%H%M%S"))
     folder.mkdir(parents=True)
     for c in planned.changes:
         atomic_write_bytes(folder / c.path.name, c.old)
+    checkpoint(folder / RECORD, {"timestamp": now.strftime("%Y%m%d_%H%M%S"), "files": [
+        {"path": str(c.path), "backup": str(folder / c.path.name), "written": hashlib.sha256(c.new).hexdigest()}
+        for c in planned.changes]})
     for c in planned.changes:
         atomic_write_bytes(c.path, c.new)
     return folder
+
+
+# ─── undo ─────────────────────────────────────────────────────────────────────
+
+_PUT_BACK, _IS_BACK, _CHANGED, _GONE = "put back", "is back", "changed", "gone"
+
+
+def list_records() -> "list[Path]":
+    """The records of the fixes, oldest first, also of those undone already."""
+    return sorted(BACKUPS_DIR.glob(f"*/{RECORD}")) if BACKUPS_DIR.is_dir() else []
+
+
+def latest_record() -> Optional[Path]:
+    """The newest fix that isn't undone yet."""
+    for path in reversed(list_records()):
+        try:
+            if all(e.get("undone") for e in read_record(path, "files", ("path", "backup"))["files"]):
+                continue
+        except (OSError, ValueError, KeyError):
+            pass            # the undo says what is wrong with it
+        return path
+    return None
+
+
+def _state(entry: dict) -> str:
+    try:
+        now = Path(entry["path"]).read_bytes()
+        if now == Path(entry["backup"]).read_bytes():
+            return _IS_BACK
+    except OSError:
+        return _GONE
+    return _PUT_BACK if hashlib.sha256(now).hexdigest() == entry.get("written") else _CHANGED
+
+
+def undo_steps(data: dict) -> "list[str]":
+    """What undoing the record *data* does, a line for each file."""
+    says = {_PUT_BACK: "Put back {}", _CHANGED: "Stays, because a game was played or it was changed since: {}",
+            _GONE: "Can't come back, because it or its copy isn't there: {}"}
+    found = [(_state(entry), entry["path"]) for entry in data.get("files") or () if not entry.get("undone")]
+    return [says[state].format(path) for state, path in found if state in says]
+
+
+def undo(record: Path) -> dict:
+    """Put back the files the fix of *record* changed.  One changed since, by a
+    game that was played or by hand, stays, and can't be undone later either."""
+    data = read_record(record, "files", ("path", "backup"))
+    summary: dict = {"restored": 0, "kept": [], "errors": []}
+    for entry in data["files"]:
+        if entry.get("undone"):
+            continue
+        state = _state(entry)
+        if state == _GONE:
+            summary["errors"].append(f"{entry['path']} or its copy {entry['backup']} isn't there")
+            continue
+        if state == _CHANGED:
+            summary["kept"].append(entry["path"])
+        elif state == _PUT_BACK:
+            try:
+                atomic_write_bytes(Path(entry["path"]), Path(entry["backup"]).read_bytes())
+            except OSError as exc:
+                summary["errors"].append(f"{entry['path']}: {exc}")
+                continue
+            summary["restored"] += 1
+        entry["undone"] = True
+    try:
+        checkpoint(record, data)
+    except OSError as exc:
+        summary["errors"].append(f"Could not save that this was undone: {exc}")
+    return summary

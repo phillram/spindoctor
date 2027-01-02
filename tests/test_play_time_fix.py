@@ -95,7 +95,34 @@ def test_apply_fixes_the_script_and_the_blank_times_and_keeps_the_originals(cabi
 
     [backup] = cabinet.backups.iterdir()
     originals = {path.name: data for path, data in before.items() if path.name != "RocketLauncher.ini"}
-    assert {p.name: p.read_bytes() for p in backup.iterdir()} == originals
+    assert {p.name: p.read_bytes() for p in backup.iterdir() if p.name != play_time_fix.RECORD} == originals
+
+
+def test_undo_puts_back_what_no_game_changed_since(cabinet):
+    """It had a backup and no way back but copying the files by hand."""
+    before = _tree(cabinet.rl)
+    assert "No play time fix to undo" in _run("--undo", "--apply").output
+    _run("--apply")
+    fixed = _tree(cabinet.rl)
+    played = cabinet.stats / "Wii.ini"
+    played.write_bytes(played.read_bytes().replace(b"Total_Time_Played=600", b"Total_Time_Played=660"))
+    preview = _run("--undo")
+    assert "Stays, because a game was played" in preview.output and "Re-run with --apply" in preview.output
+    assert cabinet.script.read_bytes() == fixed[cabinet.script.relative_to(cabinet.rl)]
+    result = _run("--undo", "--apply")
+    assert result.exit_code == 0 and "Put back 2 files" in result.output
+    after = _tree(cabinet.rl)
+    wii = played.relative_to(cabinet.rl)
+    assert b"=660" in after.pop(wii) and before.pop(wii) and after == before
+    assert "No play time fix to undo" in _run("--undo", "--apply").output
+
+
+def test_undo_says_when_a_copy_is_gone(cabinet):
+    _run("--apply")
+    next(cabinet.backups.glob("*/Statistics.ahk")).unlink()
+    result = _run("--undo", "--apply")
+    assert result.exit_code == 1 and "Statistics.ahk" in result.output
+    assert (cabinet.stats / "Wii.ini").read_bytes() == WII     # the rest came back
 
 
 def test_a_second_apply_changes_nothing(cabinet):
@@ -136,10 +163,11 @@ def test_shortcut_wheels_are_not_counted_twice(cabinet):
     assert b"Total_Global_Played_Time=600\r\n" in (cabinet.stats / "Global Statistics.ini").read_bytes()
 
 
-def test_nothing_is_written_while_rocketlauncher_runs(cabinet, monkeypatch):
+@pytest.mark.parametrize("undo", [(), ("--undo",)])
+def test_nothing_is_written_while_rocketlauncher_runs(cabinet, monkeypatch, undo):
     monkeypatch.setattr(statsclear, "rocketlauncher_running", lambda: True)
     before = _tree(cabinet.rl)
-    assert _run("--apply").exit_code == 1
+    assert _run("--apply", *undo).exit_code == 1
     assert _tree(cabinet.rl) == before
 
 

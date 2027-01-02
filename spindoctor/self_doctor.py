@@ -200,7 +200,7 @@ def _tree_size_and_count(folder: Path, pattern: str = "*") -> tuple[int, int]:
 
 def check_manifest_dir_sizes(report: SelfDoctorReport) -> None:
     """Manifest dirs (curation / migrations / edits / renames / themes /
-    media_imports) accumulate one JSON per --apply run.
+    media_imports / play-times) accumulate one record per --apply run.
     Most are < 1 MB total; over time, dirs over 50 MB indicate the user
     has never cleaned them up — worth surfacing but never auto-deleted
     (manifests are the undo path). Restructure and misplaced manifests
@@ -208,7 +208,7 @@ def check_manifest_dir_sizes(report: SelfDoctorReport) -> None:
     here."""
     manifest_dirs = [
         "curation", "migrations", "edits", "renames", "themes",
-        "media_imports",
+        "media_imports", "play-times",
     ]
     for name in manifest_dirs:
         d = CONFIG_DIR / name

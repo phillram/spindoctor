@@ -279,6 +279,13 @@ def find_latest_manifest(system_name: str, roms_dir: Path) -> Optional[Path]:
     return manifests[-1] if manifests else None
 
 
+def list_manifests(roms_dir: Path) -> list[Path]:
+    """Every system's records under *roms_dir*, oldest first."""
+    if not roms_dir.is_dir():
+        return []
+    return sorted(roms_dir.glob(f"*/{MANIFEST_PREFIX}*.json"), key=numbered_path_key)
+
+
 def _write_manifest(
     plan: RestructurePlan,
     applied_moves: list[FileMove],

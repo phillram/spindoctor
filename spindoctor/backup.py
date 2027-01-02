@@ -45,6 +45,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Optional
 
+from . import run_history
 from ._runtime import EXE_PATH_FILE
 from ._utils import atomic_write_bytes, copy_replace, copy_tree, dir_size as _dir_size
 
@@ -63,8 +64,9 @@ MANIFEST_FILENAME = "manifest.json"
 MANIFEST_VERSION = 1
 # In the settings folder, but true only on this PC right now: the running GUI's
 # lock, and where SpinDoctor was last opened from (an old one would send the
-# cabinet helpers to the wrong place). Never backed up or restored.
-_THIS_PC_ONLY = shutil.ignore_patterns("*.lock", EXE_PATH_FILE)
+# cabinet helpers to the wrong place). History is what ran here, and the app is
+# writing it during a restore. Never backed up or restored.
+_THIS_PC_ONLY = shutil.ignore_patterns("*.lock", EXE_PATH_FILE, run_history.FOLDER)
 # At the top of a drive: Windows' own, never part of a library.
 _DRIVE_ONLY = ("$recycle.bin", "system volume information", "pagefile.sys", "hiberfil.sys", "swapfile.sys")
 

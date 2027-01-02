@@ -505,12 +505,56 @@
     "outcome": "command"
    }
   },
-  "Diagnostics / Audit a system / Audit all systems": {
+  "Diagnostics / Check my cabinet / Check my cabinet": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 2,
+      "run": "spindoctor doctor"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 2,
+      "run": "spindoctor doctor"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / Check the games / Check games": {
    "apply": {
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor audit --all --report \"<CAB>/Output/saved.csv\""
+      "run": "spindoctor audit --system \"Nintendo Entertainment System\""
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor find-dupes --system \"Nintendo Entertainment System\""
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor find-misplaced --system \"Nintendo Entertainment System\""
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor find-orphan-media --system \"Nintendo Entertainment System\""
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor check-discs --system \"Nintendo Entertainment System\""
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor check-videos --system \"Nintendo Entertainment System\""
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor check-archive-ext --system \"Nintendo Entertainment System\""
      }
     ],
     "outcome": "command"
@@ -519,13 +563,37 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor audit --all"
+      "run": "spindoctor audit --system \"Nintendo Entertainment System\""
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor find-dupes --system \"Nintendo Entertainment System\""
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor find-misplaced --system \"Nintendo Entertainment System\""
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor find-orphan-media --system \"Nintendo Entertainment System\""
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor check-discs --system \"Nintendo Entertainment System\""
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor check-videos --system \"Nintendo Entertainment System\""
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor check-archive-ext --system \"Nintendo Entertainment System\""
      }
     ],
     "outcome": "command"
    }
   },
-  "Diagnostics / Audit a system / Audit selected system": {
+  "Diagnostics / Check the games / Save as CSV…": {
    "apply": {
     "commands": [
      {
@@ -539,21 +607,140 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor audit --system \"Nintendo Entertainment System\""
+      "run": "spindoctor audit --system \"Nintendo Entertainment System\" --report \"<CAB>/Output/saved.csv\""
      }
     ],
     "outcome": "command"
    }
   },
-  "Diagnostics / Audit a system / Browse": {
+  "Diagnostics / Look up a game / Search every system": {
    "apply": {
-    "outcome": "dialog"
+    "outcome": "validation",
+    "validation": "Type something to search for first."
    },
    "dry": {
-    "outcome": "dialog"
+    "outcome": "validation",
+    "validation": "Type something to search for first."
    }
   },
-  "Diagnostics / Audit a system / Open Media folder": {
+  "Diagnostics / Look up a game / Search every system [filled]": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor find-global \"Orbit Runner (USA)\""
+     }
+    ],
+    "filled": [
+     "Name=Orbit Runner (USA)"
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor find-global \"Orbit Runner (USA)\""
+     }
+    ],
+    "filled": [
+     "Name=Orbit Runner (USA)",
+     "Game in Nintendo Entertainment …=Orbit Runner (USA)"
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / Look up a game / Show its files": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor inspect --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\""
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick a game first."
+   }
+  },
+  "Diagnostics / Look up a game / Show its files [filled]": {
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor inspect --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\""
+     }
+    ],
+    "filled": [
+     "Name=Orbit Runner (USA)",
+     "Game in Nintendo Entertainment …=Orbit Runner (USA)"
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / More > Check ROMs with a DAT file…": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor verify --system \"Nintendo Entertainment System\" --dat \"<CAB>/DATs/MAME.dat\""
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor verify --system \"Nintendo Entertainment System\" --dat \"<CAB>/DATs/MAME.dat\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / More > Library report": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor report --all"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor report --all"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / More > Make picture sheets of the wheels…": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor preview --all --output-dir \"<CAB>/Output\" --open"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor preview --all --output-dir \"<CAB>/Output\" --open"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / More > Open the system's ROMs folder": {
    "apply": {
     "outcome": "opened"
    },
@@ -561,7 +748,7 @@
     "outcome": "opened"
    }
   },
-  "Diagnostics / Audit a system / Open ROMs folder": {
+  "Diagnostics / More > Open the system's media folder": {
    "apply": {
     "outcome": "opened"
    },
@@ -569,7 +756,7 @@
     "outcome": "opened"
    }
   },
-  "Diagnostics / Cabinet health check / Check installed tools": {
+  "Diagnostics / More > Other arcade programs on this PC": {
    "apply": {
     "commands": [
      {
@@ -589,7 +776,55 @@
     "outcome": "command"
    }
   },
-  "Diagnostics / Cabinet health check / Fix lost play times": {
+  "Diagnostics / More > Play time totals": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor stats-report"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor stats-report"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / More > Totals for each system": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor stats"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor stats"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / Needs attention / Go there": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Diagnostics / Repairs / Fix lost play times": {
    "apply": {
     "commands": [
      {
@@ -609,20 +844,12 @@
     "outcome": "command"
    }
   },
-  "Diagnostics / Cabinet health check / Preflight check": {
+  "Diagnostics / Repairs / Fix videos": {
    "apply": {
     "commands": [
      {
-      "exit": 2,
-      "run": "spindoctor doctor"
-     },
-     {
       "exit": 0,
-      "run": "spindoctor tools-audit"
-     },
-     {
-      "exit": 0,
-      "run": "spindoctor audit --all"
+      "run": "spindoctor check-videos --system \"Nintendo Entertainment System\" --apply"
      }
     ],
     "outcome": "command"
@@ -630,22 +857,54 @@
    "dry": {
     "commands": [
      {
-      "exit": 2,
-      "run": "spindoctor doctor"
-     },
-     {
       "exit": 0,
-      "run": "spindoctor tools-audit"
-     },
-     {
-      "exit": 0,
-      "run": "spindoctor audit --all"
+      "run": "spindoctor check-videos --system \"Nintendo Entertainment System\""
      }
     ],
     "outcome": "command"
    }
   },
-  "Diagnostics / Cabinet health check / Restore RocketLauncher settings": {
+  "Diagnostics / Repairs / Make safe repairs": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor doctor --repairs --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor doctor --repairs"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / Repairs / Move misplaced games": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor find-misplaced --system \"Nintendo Entertainment System\" --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor find-misplaced --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Diagnostics / Repairs / Restore RocketLauncher settings": {
    "apply": {
     "commands": [
      {
@@ -663,321 +922,6 @@
      }
     ],
     "outcome": "command"
-   }
-  },
-  "Diagnostics / Cabinet health check / Run health check": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 2,
-      "run": "spindoctor doctor"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 2,
-      "run": "spindoctor doctor"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Diagnostics / Library-wide scans / Check archive extensions": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor check-archive-ext --all"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor check-archive-ext --all"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Diagnostics / Library-wide scans / Check disc-set consistency": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor check-discs --all"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor check-discs --all"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Diagnostics / Library-wide scans / Coverage by system": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor stats"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor stats"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Diagnostics / Library-wide scans / Find cross-system dupes": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor find-dupes --all --cross-systems"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor find-dupes --all --cross-systems"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Diagnostics / Library-wide scans / Find duplicate ROMs": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor find-dupes --all"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor find-dupes --all"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Diagnostics / Library-wide scans / Find misplaced ROMs": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor find-misplaced --all"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor find-misplaced --all"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Diagnostics / Library-wide scans / Find orphan media": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor find-orphan-media --all"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor find-orphan-media --all"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Diagnostics / Library-wide scans / Generate report": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor report --all"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor report --all"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Diagnostics / Library-wide scans / Playtime overview": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor stats-report"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor stats-report"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Diagnostics / Library-wide scans / Preview HyperSpin XML": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor preview --all --output-dir \"<CAB>/Output\" --open"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor preview --all --output-dir \"<CAB>/Output\" --open"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Diagnostics / Search and verify / Browse": {
-   "apply": {
-    "outcome": "dialog"
-   },
-   "dry": {
-    "outcome": "dialog"
-   }
-  },
-  "Diagnostics / Search and verify / Inspect": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor inspect --system \"Nintendo Entertainment System\" --all"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor inspect --system \"Nintendo Entertainment System\" --all"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Diagnostics / Search and verify / Search": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Type something to search for first."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Type something to search for first."
-   }
-  },
-  "Diagnostics / Search and verify / Search [filled]": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor find-global Orbit"
-     }
-    ],
-    "filled": [
-     "Query=Orbit",
-     "ROM (optional)=Orbit Runner (USA)"
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor find-global Orbit"
-     }
-    ],
-    "filled": [
-     "Query=Orbit",
-     "DAT path=<CAB>/DATs/MAME.dat",
-     "ROM (optional)=Orbit Runner (USA)"
-    ],
-    "outcome": "command"
-   }
-  },
-  "Diagnostics / Search and verify / Verify": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor verify --system \"Nintendo Entertainment System\" --dat \"<CAB>/DATs/MAME.dat\""
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor verify --system \"Nintendo Entertainment System\" --dat \"<CAB>/DATs/MAME.dat\""
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Diagnostics / Search and verify / ↻": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
    }
   },
   "Games / Go": {
@@ -1670,29 +1614,7 @@
     "outcome": "command"
    }
   },
-  "History / Browse manifests / undo": {
-   "apply": {
-    "outcome": "window",
-    "windows": [
-     "SpinDoctor — Logs & Manifests"
-    ]
-   },
-   "dry": {
-    "outcome": "window",
-    "windows": [
-     "SpinDoctor — Logs & Manifests"
-    ]
-   }
-  },
-  "History / Clear in-memory log": {
-   "apply": {
-    "outcome": "dialog"
-   },
-   "dry": {
-    "outcome": "dialog"
-   }
-  },
-  "History / Copy selected": {
+  "History / Copy": {
    "apply": {
     "outcome": "ui"
    },
@@ -1700,12 +1622,56 @@
     "outcome": "ui"
    }
   },
-  "History / Save selected": {
+  "History / More > Clear history…": {
    "apply": {
     "outcome": "dialog"
    },
    "dry": {
     "outcome": "dialog"
+   }
+  },
+  "History / More > Open SpinDoctor's folder": {
+   "apply": {
+    "outcome": "opened"
+   },
+   "dry": {
+    "outcome": "opened"
+   }
+  },
+  "History / More > Show the undo file": {
+   "apply": {
+    "outcome": "opened"
+   },
+   "dry": {
+    "outcome": "opened"
+   }
+  },
+  "History / Save…": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "History / Undo…": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor undo media_imports/import-20260101_100000.json --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor undo media_imports/import-20260101_100000.json"
+     }
+    ],
+    "outcome": "command"
    }
   },
   "Intro Video / Add videos": {
@@ -3371,6 +3337,26 @@
     "outcome": "dialog"
    }
   },
+  "Setup / Check my cabinet": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 2,
+      "run": "spindoctor doctor"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 2,
+      "run": "spindoctor doctor"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
   "Setup / Download accounts / Test accounts": {
    "apply": {
     "commands": [
@@ -3453,26 +3439,6 @@
    },
    "dry": {
     "outcome": "dialog"
-   }
-  },
-  "Setup / Run health check": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 2,
-      "run": "spindoctor doctor"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 2,
-      "run": "spindoctor doctor"
-     }
-    ],
-    "outcome": "command"
    }
   },
   "Setup / Save": {

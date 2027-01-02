@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -352,7 +353,7 @@ def test_the_backups_list_fills_itself_and_keeps_your_pick(monkeypatch, tmp_path
 
     assert list(app._backup_entries) == [str(cut_off), str(root), str(old)]
     made, note, contains, _size, status = zip(*_rows(app._backup_table))
-    assert made[0] == "2030-01-01 08:15" and made[1].startswith("Today ")
+    assert made[0] == gui._when_text("2030-01-01 08:15") and made[1].startswith("Today ")
     assert note == ("", "", "weekly")
     assert contains[1] == "Games (ROMs) and Emulators"
     assert status == ("Not finished", "Complete", "Not checked")
@@ -634,7 +635,8 @@ def test_undo_lists_copies_and_puts_each_kind_back(monkeypatch, tmp_path, config
            "when": "2026-01-02T20:10:00", "size": 1}
     save_config(Config(hyperspin_dir=str(tmp_path / "HyperSpin"), backup_dir=str(tmp_path / "out")))
     app = backup_gui(apply=False)
-    assert _rows(app._undo_table) == [("2026-01-05 20:10", "Main Menu"), ("2026-01-04 20:10", "Gone")]
+    assert _rows(app._undo_table) == [
+        (gui._when_text("2026-01-05 20:10"), "Main Menu"), (gui._when_text("2026-01-04 20:10"), "Gone")]
     app._undo_copies.update({str(reset): {**led, "kind": "reset", "path": str(reset), "what": "Your favorites"},
                              led["path"]: led})
     app._undo_table.fill([(path, ("", copy["what"])) for path, copy in app._undo_copies.items()])
@@ -1048,16 +1050,20 @@ def test_the_override_form_never_saves_one_systems_values_to_another(monkeypatch
 @pytest.mark.parametrize("label, command", [
     ("Restore RocketLauncher settings", ["rl-settings", "--restore"]),
     ("Fix lost play times", ["play-times"]),
+    ("Make safe repairs", ["doctor", "--repairs"]),
+    ("Fix videos", ["check-videos", "--system", "NES"]),
+    ("Move misplaced games", ["find-misplaced", "--system", "NES"]),
 ])
 @pytest.mark.parametrize("apply_on", [False, True])
-def test_rocketlauncher_repair_buttons_follow_apply_changes(monkeypatch, apply_on, label, command):
-    """Diagnostics' RocketLauncher repairs only preview with Apply changes off."""
+def test_repair_buttons_follow_apply_changes(monkeypatch, apply_on, label, command):
+    """Diagnostics' repairs only preview with Apply changes off."""
     app, _tk = _build_gui_for_test(monkeypatch)
     try:
         app._select_page("Diagnostics")
         calls = []
         monkeypatch.setattr(app, "_run_cli", lambda _bin, args, **_k: calls.append(list(args)))
         app._global_apply_var.set(apply_on)
+        app._system_var.set("NES")
 
         def buttons(widget):
             for child in widget.winfo_children():
@@ -1351,7 +1357,7 @@ def test_console_calls_nothing_harmless_that_may_change_files(commands):
             if harmless and not reports and not (has_apply and "--apply" not in line.given):
                 problems.append(typed)
             if harmless and {"--undo", "--revert-system", "--fix", "--recover", "--clear-cache"} & set(line.given) \
-                    and name != "check-videos":     # its --undo previews
+                    and name not in ("check-videos", "play-times"):     # their --undo previews
                 problems.append(typed)
             if has_apply and _effect(commands, line.with_apply(True))[0] == "Ok.TLabel" \
                     and "--apply" in line.with_apply(True).split():
@@ -1597,8 +1603,6 @@ def test_console_works_without_the_list_of_commands(monkeypatch, commands):
 def test_messages_name_pages_that_exist():
     """Messages sent people to the Audit, Logs, Diagnose and Backup tabs, which are gone."""
     import ast
-    import re
-
     pages = set(_PAGE_ORDER)
     named = re.compile(r"\b(?:the|or|GUI's|GUI:) ([A-Z][A-Za-z]+(?: (?:& )?[A-Z][A-Za-z]+)*)(?:'s)? tabs?\b")
     wrong = []
@@ -1620,8 +1624,6 @@ def test_messages_name_pages_that_exist():
 
 def test_the_message_after_setup_names_a_button_that_is_there(monkeypatch):
     """It once said "Try Audit → Run doctor next": there was no such page or button."""
-    import re
-
     source = Path(gui.__file__).read_text(encoding="utf-8")
     button, = re.search(r'were found\. Try (.+?) next\.', source).groups()
     app, _tk = _build_gui_for_test(monkeypatch)
@@ -1727,179 +1729,6 @@ def test_format_bytes_bucketing():
     assert fb(5 * 1024 * 1024 * 1024) == "5.0 GB"
 
 
-def test_format_mtime_returns_iso_like():
-    fm = gui._SpinDoctorGUI._format_mtime
-    out = fm(1778243696.0)
-    # Looks like "YYYY-MM-DD HH:MM:SS" — exact string depends on the
-    # host's local TZ, so we just pin the layout.
-    assert len(out) == 19
-    assert out[4] == "-" and out[7] == "-" and out[10] == " "
-    assert out[13] == ":" and out[16] == ":"
-
-
-def test_log_categories_cover_known_manifest_dirs():
-    """The viewer's category list must track manifest dirs the CLI writes
-    to, or users can't find their history through the GUI."""
-    expected_dirs = {entry[1] for entry in gui._SpinDoctorGUI._LOG_CATEGORIES}
-    for required in ("migrations", "curation", "edits", "renames",
-                     "media_imports"):
-        assert required in expected_dirs
-
-
-def test_undo_recipes_name_the_manifest():
-    """`--undo` alone takes the newest run, whichever row was picked."""
-    path = Path("/tmp/spindoctor-fake-manifest.json")
-    for dirname, recipe in gui._SpinDoctorGUI._UNDO_RECIPES.items():
-        argv = recipe(path)
-        assert "--undo" in argv and argv[-1] == str(path), dirname
-
-
-@pytest.fixture
-def records(monkeypatch, config_home, tmp_path):
-    """The manifests window over made-up records: ``(app, undo, files)``.
-    ``undo(text)`` picks a row, presses Undo this run, and returns the command
-    it starts."""
-    from spindoctor import config, themes
-
-    roms = tmp_path / "roms"
-    runs = config_home / "themes"
-    files = {
-        config_home / "curation" / "curate-1.json": {"system": "NES", "run": "r", "moves": [{}, {}]},
-        config_home / "curation" / "curate-2.json": {"system": "SNES", "run": "r", "moves": [{}]},
-        config_home / "media_imports" / "import-1.json": {"imports": []},
-        config_home / "media_imports" / "import-2.json": {"imports": []},
-        config_home / "renames" / "rename-1.json": None,
-        runs / "theme-apply-1" / "manifest.json": {"swaps": [{"undone": True}]},
-        runs / "theme-apply-2" / "manifest.json": {"swaps": [{}]},
-        roms / "_spindoctor-misplaced-1.json": {"moves": []},
-    }
-    for path, data in files.items():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text('{"moves": [' if data is None else json.dumps(data), encoding="utf-8")
-    config.save_config(config.Config(roms_dir=str(roms)))
-    monkeypatch.setattr(gui, "CONFIG_DIR", config_home)
-    monkeypatch.setattr(gui, "CONFIG_FILE", config.CONFIG_FILE)
-    monkeypatch.setattr(themes, "THEMES_DIR", runs)
-    app, _tk = _build_gui_for_test(monkeypatch)
-    for name in ("showinfo", "showerror", "askyesno"):
-        monkeypatch.setattr(app.messagebox, name, Mock(return_value=True))
-    monkeypatch.setattr(app, "_run_cli", Mock())
-    in_background = []
-    monkeypatch.setattr(app, "_run_background", lambda work, done, _error: in_background.append((work, done)))
-    app._show_log_viewer()
-    win = app.root.winfo_children()[-1]
-    [tree] = [w for w in _descendants(win) if w.winfo_class() == "Treeview"]
-    # The ROM folder can be on a network drive that is asleep.
-    assert "Misplaced" not in "".join(tree.item(i, "text") for i in tree.get_children())
-    [refresh] = [w for w in _descendants(win) if w.winfo_class() == "TButton" and w.cget("text") == "Refresh"]
-    refresh.invoke()
-    for work, done in in_background:        # the first one's answer is out of date
-        done(work())
-    assert [tree.item(i, "text") for i in tree.get_children()].count("Misplaced ROMs  (1)") == 1
-    [button] = [w for w in _descendants(win)
-                if w.winfo_class() == "TButton" and w.cget("text") == "Undo this run"]
-    iids = {tree.item(iid, "text"): iid for group in tree.get_children() for iid in tree.get_children(group)}
-
-    def undo(text):
-        app.messagebox.askyesno.reset_mock()
-        app._run_cli.reset_mock()
-        tree.selection_set(iids[text])
-        button.invoke()
-        return app._run_cli.call_args and app._run_cli.call_args.args[1]
-
-    yield app, undo, files
-    app.root.destroy()
-
-
-def test_undo_this_run_takes_the_picked_row(records):
-    """An older import, or a run made since the window opened, was swapped
-    for the newest one, and a curation undid its run's other systems too."""
-    app, undo, files = records
-    paths = {p.name: str(p) for p in files}
-    assert undo("import-1.json") == ["media-scan", "--undo", "--manifest", paths["import-1.json"]]
-    assert app.messagebox.askyesno.call_count == 1
-    assert undo("curate-1.json") == ["curate", "--undo", "--manifest", paths["curate-1.json"]]
-    question = app.messagebox.askyesno.call_args.args[1]
-    assert "2 file(s)" in question and "NES" in question and "SNES" not in question
-    misplaced = "_spindoctor-misplaced-1.json"      # kept in the ROM folder
-    assert undo(misplaced) == ["find-misplaced", "--undo", "--manifest", paths[misplaced]]
-    assert undo("theme-apply-2")[:2] == ["theme-apply", "--undo"]
-    assert "theme-apply-2" in app.messagebox.askyesno.call_args.args[1]
-
-
-def test_an_undone_record_leaves_the_list(records):
-    """It stayed until Refresh, and could be undone again. The picked row stays picked."""
-    app, undo, files = records
-    win = app.root.winfo_children()[-1]
-    [tree] = [w for w in _descendants(win) if w.winfo_class() == "Treeview"]
-
-    def rows():
-        return [tree.item(i, "text") for group in tree.get_children() for i in tree.get_children(group)]
-
-    undo("import-1.json")
-    done = app._run_cli.call_args.kwargs["on_complete"]
-    done(1)
-    assert "import-1.json" in rows() and tree.item(tree.selection()[0], "text") == "import-1.json"
-    next(p for p in files if p.name == "import-1.json").unlink()
-    done(0)
-    assert "import-1.json" not in rows() and "import-2.json" in rows() and not tree.selection()
-    win.destroy()
-    done(0)     # closed while the undo ran
-
-
-@pytest.mark.parametrize("scale", [1.0, 1.25, 1.4])
-def test_the_manifests_windows_buttons_fit_at_every_text_size(monkeypatch, config_home, scale):
-    monkeypatch.setattr(gui, "CONFIG_DIR", config_home)
-    app, _tk = _build_gui_for_test(monkeypatch)
-    try:
-        app._set_ui_scale(scale)
-        fitted = []
-        monkeypatch.setattr(app, "_fit_geometry", lambda _win, w, _h: fitted.append(app._px(w)))
-        app._show_log_viewer()
-        win = app.root.winfo_children()[-1]
-        buttons = [w for w in _descendants(win) if w.winfo_class() == "TButton"]
-        assert len(buttons) == 7
-        assert sum(b.winfo_reqwidth() + 12 for b in buttons) <= fitted[-1]
-    finally:
-        app.root.destroy()
-
-
-@pytest.mark.parametrize("text", ['{"swaps": [', "[]", '{"swaps": [1]}'])
-@pytest.mark.parametrize("button", ["Show diff", "Revert just <SYSTEM>"])
-def test_a_damaged_record_is_named_not_a_python_error(records, button, text):
-    app, _undo, files = records
-    path = next(p for p in files if p.parent.name == "theme-apply-2")
-    path.write_text(text, encoding="utf-8")
-    win = app.root.winfo_children()[-1]
-    [tree] = [w for w in _descendants(win) if w.winfo_class() == "Treeview"]
-    tree.selection_set(next(i for group in tree.get_children() for i in tree.get_children(group)
-                            if tree.item(i, "text") == "theme-apply-2"))
-    next(w for w in _descendants(win) if w.winfo_class() == "TButton" and w.cget("text") == button).invoke()
-    assert f"{path} is damaged" in app.messagebox.showerror.call_args.args[1]
-    assert app.root.winfo_children()[-1] is win     # no window with half of it
-
-
-def test_undo_this_run_says_why_it_cant(records):
-    app, undo, files = records
-    assert undo("rename-1.json") is None and "damaged" in app.messagebox.showerror.call_args.args[1]
-    assert undo("theme-apply-1 (undone)") is None
-    assert "undone already" in app.messagebox.showinfo.call_args.args[1]
-    next(p for p in files if p.name == "import-2.json").unlink()      # what an undo does
-    assert undo("import-2.json") is None
-    assert "has no record any more" in app.messagebox.showinfo.call_args.args[1]
-    app.messagebox.askyesno.assert_not_called()
-
-
-def test_undo_recipes_only_target_known_log_categories():
-    """A recipe pointing at a category the viewer's tree never shows is
-    a dead button — fail loud when that drifts."""
-    recipe_dirs = set(gui._SpinDoctorGUI._UNDO_RECIPES)
-    category_dirs = {entry[1] for entry
-                     in gui._SpinDoctorGUI._LOG_CATEGORIES}
-    extra = recipe_dirs - category_dirs
-    assert not extra, f"recipes for categories not in tree: {extra}"
-
-
 # ─── _RunRecord (Logs tab buffer) ─────────────────────────────────────────────
 
 @pytest.mark.parametrize("dry_run,exit_code,expected", [
@@ -1989,7 +1818,7 @@ def test_pump_bounds_newline_free_chunks_and_preserves_completion_order():
     assert "".join(received) == text + "\n[exit code 3]\n"
 
 
-# ─── _write_run_log / _default_run_log_filename (Save Log) ───────────────────
+# ─── _write_run_log / _default_run_log_filename (Save… on History) ───────────
 
 def test_a_saved_log_has_a_header_and_the_output(tmp_path):
     rec = gui._RunRecord(started_at="2026-06-16 12:00:00",
@@ -1998,18 +1827,10 @@ def test_a_saved_log_has_a_header_and_the_output(tmp_path):
     rec.exit_code = 0
     gui._write_run_log(rec, tmp_path / "log.txt")
     text = (tmp_path / "log.txt").read_text(encoding="utf-8")
-    assert "# Started: 2026-06-16 12:00:00" in text
-    assert "# Status:  preview" in text
-    assert "# Dry-run: Yes" in text
-    assert "# Command: spindoctor audit --all" in text
+    assert "\nStarted: 2026-06-16 12:00:00\n" in text
+    assert "\nPreview\n" in text
+    assert "spindoctor audit --all" in text
     assert text.endswith("doing the thing\n")
-
-
-def test_run_log_header_dry_run_none_shows_na():
-    """Read-only commands have no dry-run concept — must read N/A, not Yes/No."""
-    rec = gui._RunRecord(started_at="t", argv_str="spindoctor doctor", dry_run=None)
-    rec.exit_code = 0
-    assert "# Dry-run: N/A" in gui._run_log_header(rec)
 
 
 @pytest.mark.parametrize("slug,expected", [
@@ -2303,8 +2124,6 @@ def test_gui_menu_commands_are_safe_to_invoke(monkeypatch):
     # Stub them out on the CLASS *before* construction so the
     # ``command=self._show_…`` references the menu captures point at
     # the no-op, not the real method.
-    monkeypatch.setattr(gui._SpinDoctorGUI,
-                        "_show_log_viewer", lambda self: None)
     # ``_manual_update_check`` spawns a worker thread that calls
     # ``root.after(...)`` to marshal its result back to the main loop;
     # if that thread fires after the test destroys ``root`` it leaks
@@ -2562,7 +2381,7 @@ def test_ui_scale_presets_includes_1x():
 # ─── 2.0-era surfaces with no smoke coverage before now ──────────────────────
 #
 # The GUI features added during the 2.0 cycle — the Output
-# find bar, the preflight chain button,
+# find bar, the check buttons,
 # and the drag-and-drop folder hook — multi-widget surfaces that are
 # *exactly* the shape of bug the project memory flags as having shipped
 # twice already (the v1.7.0 `_output` AttributeError, the v1.7.2
@@ -2937,49 +2756,183 @@ def _end_step(app, output="", rc=0):
     app._on_proc_done(gui._DoneMarker(rc, app._proc_on_complete, app._proc))
 
 
-@pytest.mark.parametrize("doctor, tools, audit, tag, verdict, says", [
-    # Each ended with "all 3 checks passed. Cabinet is ready."
-    (("No problems found.\n", 0), 0, ("Problems: there are no games.\n", 0),
-     "found problems", "needs attention", ["audit --all: there are no games"]),
-    (("Could be better: 4 warnings.\n", 0), 0,
-     ("Problems: 3 games have no ROM.\nCould be better: 9 games miss media.\n", 0), "found problems",
-     "needs attention", ["doctor: 4 warnings", "audit --all: 3 games have no ROM", "audit --all: 9 games miss media"]),
-    (("Problems: 2 checks failed.\n", 2), 0, ("No problems found.\n", 0), "found problems", "needs attention",
-     ["doctor: 2 checks failed"]),
-    (("No problems found.\n", 0), 0, ("Could be better: 9 games miss media.\n", 0), "done",
-     "Nothing stops your games from starting", ["audit --all: 9 games miss media"]),
-    (("No problems found.\n", 0), 1, ("No problems found.\n", 0), "failed", "needs attention",
-     ["tools-audit couldn't finish (exit code 1)"]),
-    (("No problems found.\n", 0), 0, ("No problems found.\n", 0), "done", "The cabinet is ready", []),
-])
-def test_preflight_says_what_its_checks_found(monkeypatch, doctor, tools, audit, tag, verdict, says):
+def _checking_gui(monkeypatch, *ticked, every=True, **options):
+    """A GUI on Diagnostics, with the checks *ticked*."""
     app = _running_gui(monkeypatch)
-    app._run_preflight()
-    for output, rc in (doctor, ("", tools), audit):
-        _end_step(app, output, rc)
-    assert [c.args[0][1:] for c in app.started.call_args_list] == [["doctor"], ["tools-audit"], ["audit", "--all"]]
+    app._show_findings = Mock()
+    app._system_var, app._check_every_var = _Value("NES"), _Value(every)
+    app._game_check_vars = {key: _Value(key in ticked) for key, _label, _command in gui._GAME_CHECKS}
+    app._audit_no_media_var = _Value(options.get("no_media", False))
+    app._audit_detailed_var = _Value(options.get("detailed", False))
+    return app
+
+
+def _sent(app):
+    return [call.args[0][1:] for call in app.started.call_args_list]
+
+
+_ATTENTION = "Needs attention:\n  {} {}\n      Fix: Games → Remove\n"
+
+
+@pytest.mark.parametrize("audit, dupes, tag, verdict, found", [
+    ((_ATTENTION.format("✗", "3 games have no ROM"), 0), ("", 0), "found problems", "1 thing needs attention.", 1),
+    ((_ATTENTION.format("⚠", "9 games miss art"), 0), (_ATTENTION.format("⚠", "1 game has copies"), 0), "done",
+     "Nothing is broken. 2 things could be better.", 2),
+    (("", 1), (_ATTENTION.format("✗", "1 game has copies"), 0), "failed",
+     "Missing games, info, and art couldn't finish: Output says why. 1 thing needs attention.", 1),
+    (("", 0), ("", 0), "done", "No problems found.", 0),
+])
+def test_check_games_says_what_each_check_found(monkeypatch, audit, dupes, tag, verdict, found):
+    """Goes on after a check that fails, and the exit code alone never counts as fine."""
+    app = _checking_gui(monkeypatch, "missing", "duplicates")
+    app._run_game_checks()
+    _end_step(app, *audit)
+    _end_step(app, *dupes)
+    assert _sent(app) == [["audit", "--all"], ["find-dupes", "--all", "--cross-systems"]]
     row = app._run_history[-1]
-    assert row.argv_str == "Preflight check" and row.tag() == tag
-    text = row.joined_output()
-    assert verdict in text and text in app._append_output.call_args.args[0]
-    assert ("is ready" in text) is (not says)
-    for line in says:
-        assert line in text
+    assert row.argv_str == "Check games, every system" and row.tag() == tag
+    assert verdict in row.joined_output() and row.joined_output() in app._append_output.call_args.args[0]
+    line, rows = app._show_findings.call_args.args[:2]
+    assert line == f"Check games, every system: {verdict}"
+    assert len(rows) == found and all((row.page, row.button) == ("Games", "Remove") for row in rows)
     assert app._chain_progress is None
 
 
-@pytest.mark.parametrize("step", [1, 3])
-def test_a_stopped_preflight_is_not_a_failed_check(monkeypatch, step):
-    app = _running_gui(monkeypatch)
-    app._run_preflight()
+def test_check_games_sends_the_ticked_checks_for_one_system(monkeypatch):
+    """None of them is a preview of something, so they don't end with "turn on Apply changes"."""
+    app = _checking_gui(monkeypatch, *(key for key, _label, _command in gui._GAME_CHECKS), every=False,
+                        no_media=True, detailed=True)
+    app._global_apply_var = _Value(True)
+    app._run_game_checks()
+    for _ in gui._GAME_CHECKS:
+        _end_step(app)
+    one = ["--system", "NES"]
+    assert _sent(app) == [["audit", *one, "--no-media", "--detailed"], ["find-dupes", *one], ["find-misplaced", *one],
+                          ["find-orphan-media", *one], ["check-discs", *one], ["check-videos", *one],
+                          ["check-archive-ext", *one]]
+    assert {record.tag() for record in app._run_history} == {"done"}
+    from spindoctor.cli import cli
+    for args in _sent(app):
+        cli.commands[args[0]].make_context(args[0], args[1:])
+
+
+def test_check_my_cabinet_reads_only_also_with_apply_changes_on(monkeypatch):
+    """With Apply changes on it also wrote settings files and themes."""
+    app = _checking_gui(monkeypatch)
+    app._global_apply_var = _Value(True)
+    app._run_cabinet_check()
+    _end_step(app, _ATTENTION.format("✗", "No ROMs folder"), 2)
+    assert _sent(app) == [["doctor"]]
+    assert [record.tag() for record in app._run_history] == ["found problems"]     # no second row for one check
+    assert app._show_findings.call_args.args[0] == "Check my cabinet: 1 thing needs attention."
+
+
+@pytest.mark.parametrize("step", [1, 2])
+def test_a_stopped_check_is_not_a_failed_check(monkeypatch, step):
+    app = _checking_gui(monkeypatch, "missing", "duplicates")
+    app._run_game_checks()
     for _ in range(step - 1):
-        _end_step(app, "No problems found.\n")
+        _end_step(app)
     app._stop_requested = True
     _end_step(app, rc=-15)
     assert app.started.call_count == step and app._chain_progress is None
     assert [r.tag() for r in app._run_history][-1] == "stopped"
-    assert f"You stopped the Preflight check at step {step} of 3" in app._run_history[-1].joined_output()
-    assert "Preflight complete" not in str(app._append_output.call_args_list)
+    assert f"You stopped this check at {step} of 2" in app._run_history[-1].joined_output()
+    assert "you stopped it" in app._show_findings.call_args.args[0]
+
+
+def test_save_as_csv_gives_each_check_its_own_file(monkeypatch, tmp_path):
+    """Their columns differ. A file that is there already stays."""
+    (tmp_path / "games-duplicates.csv").write_text("mine", encoding="utf-8")
+    for ticked, names in ((("missing",), ["games.csv"]),
+                          (("missing", "duplicates"), ["games-missing.csv", "games-duplicates_2.csv"])):
+        app = _checking_gui(monkeypatch, *ticked)
+        monkeypatch.setattr(gui, "load_config", lambda: SimpleNamespace(output_dir=str(tmp_path)))
+        app.filedialog = Mock()
+        app.filedialog.asksaveasfilename.return_value = ""
+        app._save_game_checks()
+        app.started.assert_not_called()
+        app.filedialog.asksaveasfilename.return_value = str(tmp_path / "games.csv")
+        app._save_game_checks()
+        for _ in ticked:
+            _end_step(app)
+        assert [args[args.index("--report") + 1] for args in _sent(app)] == [str(tmp_path / name) for name in names]
+
+
+def test_every_fix_a_check_names_is_on_its_page(monkeypatch):
+    """A page or a button that got another name left the list of problems pointing at nothing."""
+    from spindoctor import _findings
+
+    places = {(page, button) for _start, page, button in _findings._BUTTONS}
+    for name in ("cli.py", "_findings.py"):
+        source = (Path(gui.__file__).parent / name).read_text(encoding="utf-8")
+        places |= set(re.findall(r'"?page"?[=:] ?"([^"]+)",\s*"?button"?[=:] ?"([^"]+)"', source))
+        places |= set(re.findall(r'^\s+"([A-Z][^"]+)", "([A-Z][^"]+)", minor=True', source, re.M))
+    assert ("Games", "Remove from wheel…") in places and ("Diagnostics", "Fix videos") in places
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        missing = []
+        for page, button in sorted(places):
+            app._select_page(page)
+            if app._find_control(button) is None:
+                missing.append(f"{page}: {button}")
+        assert missing == []
+    finally:
+        app.root.destroy()
+
+
+def test_a_finding_leads_to_its_button(monkeypatch):
+    """Also to one in a fold, in a menu, or a box named by a label."""
+    from spindoctor._findings import COMMAND_PAGE, Finding
+    from spindoctor.gui_parts import Fold, menu_button
+
+    app, tk = _build_gui_for_test(monkeypatch)
+    focused = []
+    monkeypatch.setattr(tk.Misc, "focus_set", lambda widget: focused.append(widget))
+    try:
+        for page in ("Games", "Diagnostics"):
+            app._select_page(page)
+        page = app.root.nametowidget(app._nb.tabs()[app._tab_base_names.index("Games")])
+        fold = Fold(app, page, "Clean up")
+        fold.frame.pack()
+        menu = menu_button(app, fold.body, "More", (("Take out…", lambda: None), None))
+        app.ttk.Label(fold.body, text="Where it is:").pack()
+        box = app.ttk.Entry(fold.body)
+        box.pack()
+        menu.pack()
+        other = Fold(app, page, "Settings for NES (2)")
+        other.frame.pack()
+        app._show_findings("2 things", [
+            Finding("Minor", COMMAND_PAGE, 'pc-rename "PC Games"', minor=True), Finding("A", "Games", "Take out"),
+            Finding("B", "Games", "Where it is"), Finding("C", "Games", "Clean up"),
+            Finding("D", "Diagnostics", "Fix videos"), Finding("E", by_hand="Plug it in")])
+        tree = app._attention_table.tree
+        assert tree.item("0", "values") == ("A", "Games: Take out") and tree.selection() == ("0",)
+        assert str(tree.item("5", "tags")[0]) == "warn"
+        for at, expected in (("0", menu), ("1", box), ("2", fold.button)):
+            fold.close()
+            app._select_page("Diagnostics")
+            tree.selection_set(at)
+            app.root.update()
+            app._attention_go.invoke()
+            assert app._nb.index("current") == app._tab_base_names.index("Games")
+            assert focused[-1] is expected
+            assert fold.is_open
+        app._show_control("Games", "Settings for the system")
+        assert focused[-1] is other.button and other.is_open
+        tree.selection_set("3")
+        app.root.update()
+        app._attention_go.invoke()
+        assert focused[-1].cget("text") == "Fix videos"
+        tree.selection_set("4")
+        app.root.update()
+        assert app._attention_go.instate(["disabled"]) and "Plug it in" in app._attention_fix.cget("text")
+        tree.selection_set("5")
+        app.root.update()
+        app._attention_go.invoke()
+        assert app.root.clipboard_get() == 'spindoctor pc-rename "PC Games"'
+    finally:
+        app.root.destroy()
 
 
 @pytest.mark.parametrize("stopped, says", [(False, "failed (exit code 3)"), (True, "You stopped this")])
@@ -3011,9 +2964,9 @@ def test_history_says_why_a_command_could_not_start(monkeypatch, error):
 
 
 def _logs_page(app):
-    """Everything History shows: the rows as (result, command), and the text of the picked one."""
+    """Everything History shows: the rows as (what, result), and the text of the picked one."""
     tree = app._logs_tree
-    return ([tuple(map(str, tree.item(iid, "values")))[::2] for iid in tree.get_children()],
+    return ([tuple(map(str, tree.item(iid, "values")))[1:] for iid in tree.get_children()],
             app._logs_viewer.get("1.0", "end-1c"))
 
 
@@ -3030,31 +2983,212 @@ def test_history_keeps_the_picked_row_and_follows_it_while_it_runs(monkeypatch):
         app.root.update()
         app._tell("Checking.\n")
         rows, text = _logs_page(app)
-        assert rows == [("running", "spindoctor doctor")] and text.endswith("Checking.\n")
+        assert rows == [("Check my cabinet", "Running")] and text.endswith("Checking.\n")
         assert "SpinDoctor.exe" in text     # the list leaves the path out, the details don't
         _end_step(app, "Overall: FAIL\n", 2)
         rows, text = _logs_page(app)
-        assert rows == [("found problems", "spindoctor doctor")]
-        assert "# Status:  found problems" in text and text.endswith("Overall: FAIL\n")
+        assert rows == [("Check my cabinet", "Found problems")]
+        assert re.search(r"\nFound problems, took \d+ s\n", text) and text.endswith("Overall: FAIL\n")
         # Other runs leave the picked one picked.
         app._run_cli("spindoctor", ["audit", "--all"])
         assert app._logs_tree.selection() == (doctor,)
         _end_step(app)
         assert app._logs_tree.selection() == (doctor,) and _logs_page(app)[1] == text
-        assert _logs_page(app)[0] == [("done", "spindoctor audit --all"), ("found problems", "spindoctor doctor")]
+        assert _logs_page(app)[0] == [("Check games: missing games, info, and art, every system", "Done"),
+                                      ("Check my cabinet", "Found problems")]
     finally:
         app.root.destroy()
 
 
-def test_clearing_the_log_asks_first(monkeypatch):
-    app = _process_gui(monkeypatch)
-    app._run_history.append(gui._RunRecord("now", "spindoctor doctor", None))
-    app.messagebox.askyesno = Mock(return_value=False)
-    app._clear_logs()
-    assert len(app._run_history) == 1 and "1 row " in app.messagebox.askyesno.call_args.args[1]
+@pytest.fixture
+def history(monkeypatch, config_home, tmp_path):
+    """History over made-up undo records: ``(app, rows, pick)``. ``pick(text)``
+    selects a row and returns what the right side shows."""
+    from spindoctor import config, edit, themes
+
+    def record(folder, name, data):
+        path = config_home / folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
+        return path
+
+    for module, attr, folder in ((edit, "RENAME_DIR", "renames"), (edit, "EDIT_DIR", "edits"),
+                                 (themes, "THEMES_DIR", "themes")):
+        monkeypatch.setattr(module, attr, config_home / folder)
+    there = tmp_path / "Orbit 2.nes"
+    there.write_bytes(b"rom")
+    record("renames", "rename-20261103_100000.json", {
+        "timestamp": "20261103_100000", "old_name": "Orbit", "new_name": "Orbit 2",
+        "moves": [{"src": str(tmp_path / "Orbit.nes"), "dest": str(there)}]})
+    record("themes/theme-apply-20261102_100000", "manifest.json", {"timestamp": "20261102_100000", "swaps": [
+        {"target": str(tmp_path / f"{system}.png"), "backup": "b", "target_scope": system} for system in ("NES", "SNES")]})
+    record("edits", "edit-20261101_100000.json", '{"games": [')
+    config.save_config(config.Config())
+    monkeypatch.setattr(gui, "CONFIG_DIR", config_home)
+    app, _tk = _build_gui_for_test(monkeypatch)
+    for name in ("showerror", "askyesno"):
+        monkeypatch.setattr(app.messagebox, name, Mock(return_value=True))
+    tree = app._logs_tree
+
+    def rows():
+        return [tuple(map(str, tree.item(iid, "values")))[1:] for iid in tree.get_children()]
+
+    def pick(text):
+        tree.selection_set(next(iid for iid in tree.get_children() if text in tree.item(iid, "values")[1]))
+        app.root.update()
+        return app._logs_viewer.get("1.0", "end-1c")
+
+    app._select_page("History")
+    app._on_tab_changed()       # Tk sends this event late to a window that isn't on screen
+    yield app, rows, pick
+    try:
+        app.root.destroy()
+    except _tk.TclError:
+        pass        # the test closed it
+
+
+def _past_run(app, args, when, output="", **fields):
+    """A run that ended, *when* (``2026-11-03 10:00:00``) it started."""
+    record = gui._RunRecord(when, "spindoctor " + " ".join(args), False if "--apply" in args else None)
+    record.args = args
+    record.started = gui.datetime.strptime(when, "%Y-%m-%d %H:%M:%S").timestamp()
+    record.append(output)
+    record.finish(fields.pop("code", 0))
+    record.ended = record.started + 2
+    app._run_history.append(record)
+    return record
+
+
+def test_history_has_the_runs_and_every_change_that_can_be_undone(history):
+    """Undo was in a window of its own, sorted by folder name."""
+    app, rows, pick = history
+    _past_run(app, ["audit", "--system", "NES"], "2026-11-04 10:00:00")
+    _past_run(app, ["rename", "--system", "NES", "--game", "Orbit", "--apply"], "2026-11-03 09:59:59", "Renamed\n")
+    app._read_history()
+    rename = ("Rename Orbit, NES", "Done")
+    assert rows() == [("Check games: missing games, info, and art, NES", "Done"), rename,
+                      ("Theme pack, NES and SNES", "Done"), ("Edit info (damaged record)", "Damaged")]
+    text = pick("Rename")
+    assert "Changed: 1 file. Undo brings it back." in text and text.endswith("Renamed\n")
+    assert app._history_undo_btn.instate(["!disabled"])
+    assert "Undoing it would:\n  Put back " in pick("Theme pack")      # it has no output of its own
+    pick("Check games")
+    assert app._history_undo_btn.instate(["disabled"])
+
+    app._show_undo_list()
+    assert len(rows()) == 3 and rename in rows()
+    app._history_find.set("theme")
+    assert rows() == [("Theme pack, NES and SNES", "Done")]
+    app._history_find.set("nothing like it")
+    assert not rows() and app._logs_table._empty.cget("text") == "Nothing matches."
+
+
+def test_undo_on_history_previews_then_asks(history, monkeypatch):
+    """It had no preview: it restored right away, also with Apply changes off."""
+    app, _rows, pick = history
+    monkeypatch.setattr(app, "_run_cli", Mock())
+    name = "renames/rename-20261103_100000.json"
+    pick("Rename")
+    app._undo_selected()
+    assert app._run_cli.call_args.args[1] == ["undo", name]
+    app.messagebox.askyesno.assert_not_called()
+
+    app._global_apply_var.set(True)
+    app.messagebox.askyesno.return_value = False
+    app._run_cli.reset_mock()
+    app._undo_selected()
+    question = app.messagebox.askyesno.call_args.args[1]
+    assert "Rename Orbit to Orbit 2" in question and "2 changes" in question and "Orbit.nes" in question
+    app._run_cli.assert_not_called()
     app.messagebox.askyesno.return_value = True
-    app._clear_logs()
-    assert not app._run_history
+    app._undo_selected()
+    assert app._run_cli.call_args.args[1] == ["undo", name, "--apply"]
+
+    # A run of several systems: all of them, or only one.
+    menus = []
+    monkeypatch.setattr(app.tk.Menu, "tk_popup", lambda menu, *_at: menus.append(menu))
+    pick("Theme pack")
+    app._undo_selected()
+    assert [menus[0].entrycget(at, "label") for at in range(3)] == ["All 2 systems", "Only NES", "Only SNES"]
+    menus[0].invoke(1)
+    assert app._run_cli.call_args.args[1] == ["undo", "themes/theme-apply-20261102_100000", "--system", "NES", "--apply"]
+    assert "1 change:" in app.messagebox.askyesno.call_args.args[1]
+
+    app._run_cli.reset_mock()
+    pick("Edit info")
+    app._undo_selected()
+    app._run_cli.assert_not_called()
+    assert "is damaged" in app.messagebox.showerror.call_args.args[1]
+
+
+@pytest.mark.parametrize("command, undone", [
+    (["undo", "renames/rename-20261103_100000.json", "--apply"], True), (["rename", "--undo", "latest"], True),
+    (["undo", "themes/other", "--apply"], False), ((), False)])
+def test_a_run_that_was_undone_says_so(history, config_home, command, undone):
+    app, rows, pick = history
+    _past_run(app, ["rename", "--game", "Orbit", "--apply"], "2026-11-03 10:00:00")
+    app._read_history()
+    pick("Rename")
+    (config_home / "renames" / "rename-20261103_100000.json").unlink()
+    app._read_history(command)
+    assert ("Rename Orbit", "Undone" if undone else "Done") in rows()
+    assert app._history_undo_btn.instate(["disabled"])
+
+
+def test_runs_stay_after_the_app_closes(history, monkeypatch, config_home):
+    from spindoctor import config
+
+    config.save_config(config.Config(screenscraper_pass="hunt er22"))
+    app, rows, _pick = history
+    monkeypatch.setattr(gui.subprocess, "Popen", lambda *_a, **_k: _FakeProc())
+    monkeypatch.setattr(gui, "resolve_cli_command", lambda binary: [binary])
+    monkeypatch.setattr(app, "_pump_output", lambda *_a: None)
+    monkeypatch.setattr(app, "_check_stuck_proc", lambda: None)
+    app._run_cli("spindoctor", ["stats"])
+    _end_step(app, "login hunt er22\n")
+    app._run_cli("spindoctor", ["audit", "--all"])      # still running when the window closes
+    monkeypatch.setattr(gui, "stop_worker", Mock())
+    app._on_close()
+    saved = "".join(p.read_text(encoding="utf-8") for p in (config_home / "history").iterdir())
+    assert "login ***" in saved and "hunt" not in saved
+
+    later, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        later._record_action("newer", "")
+        later._run_writer.finish(5)     # on disk before the page is first shown
+        later._select_page("History")
+        later._on_tab_changed()
+        tree = later._logs_tree
+        assert [tree.item(iid, "values")[1:] for iid in tree.get_children()][:3] == [
+            ("newer", "Done"), ("Check games: missing games, info, and art, every system", "Stopped"),
+            ("Totals for each system", "Done")]
+        later._read_history()       # each time the page is shown: the runs come in once
+        assert len(later._run_history) == 3
+
+        later.messagebox.askyesno = Mock(return_value=False)
+        later._clear_logs()
+        assert len(later._run_history) == 3 and "all 3 runs" in later.messagebox.askyesno.call_args.args[1]
+        later.messagebox.askyesno.return_value = True
+        later._clear_logs()
+        later._run_writer.finish(5)
+        assert not later._run_history and not list((config_home / "history").iterdir())
+        assert "Theme pack" in str([tree.item(iid, "values") for iid in tree.get_children()])
+    finally:
+        later.root.destroy()
+
+
+def test_history_that_cannot_be_written_stops_nothing(history, config_home):
+    app, rows, _pick = history
+    (config_home / "history").write_text("in the way", encoding="utf-8")
+    for name in ("one", "two"):
+        app._record_action(name, "")
+        app._run_writer.finish(5)
+    app._refresh_logs_tab()
+    assert [row[0] for row in rows()][:2] == ["two", "one"]
+    assert "won't be here next time" in app._history_note.cget("text")
+    app._on_close()
+    with pytest.raises(Exception):
+        app.root.winfo_exists()
 
 
 @pytest.mark.parametrize("bad, ending", [
@@ -3421,42 +3555,30 @@ def test_main_menu_parse_error_surfaces_error_dialog(monkeypatch, tmp_path):
         app.root.destroy()
 
 
-def test_library_wide_scan_buttons_run_without_a_system(monkeypatch):
-    """Find cross-system dupes and Generate report left out --all, so they stopped
-    with "Specify --system NAME or --all." on every press."""
+def test_diagnostics_more_menu_sends_whole_commands(monkeypatch):
+    """Generate report left out --all, so it stopped with "Specify --system NAME
+    or --all." on every press."""
     from spindoctor.cli import cli
 
+    # Before the page is built, which hands them to its menu: two of them open a file dialog.
+    for name in ("_run_preview", "_run_verify", "_open_audit_media_folder", "_open_audit_roms_folder"):
+        monkeypatch.setattr(gui._SpinDoctorGUI, name, lambda _self: None)
     app, _tk = _build_gui_for_test(monkeypatch)
     try:
-        app._select_page("Diagnostics")
-        calls = {}
-        monkeypatch.setattr(app, "_run_cli", lambda _bin, args, **_k: calls.setdefault("args", args))
-        monkeypatch.setattr(app, "_run_preview", lambda *_a: None)
-
-        def buttons(widget):
-            for child in widget.winfo_children():
-                if child.winfo_class() == "TLabelframe" and child.cget("text") == "Library-wide scans":
-                    yield from (b for grid in child.winfo_children() for b in grid.winfo_children())
-                else:
-                    yield from buttons(child)
-
         ran = {}
-        for button in buttons(app.root):
-            calls.clear()
-            button.invoke()
-            if calls:
-                ran[button.cget("text")] = list(calls["args"])
-        assert "Find cross-system dupes" in ran and "Generate report" in ran
+        monkeypatch.setattr(app, "_run_cli", lambda _bin, args, **_k: ran.setdefault(label, args))
+        [menu] = [w._spindoctor_menu for w in _page_widgets(app, "Diagnostics") if hasattr(w, "_spindoctor_menu")]
+        for at in range(menu.index("end") + 1):
+            if menu.type(at) == "command":
+                label = menu.entrycget(at, "label")
+                menu.invoke(at)
         # "Stats — playtime overview" ran `stats`, which has no playtime in it.
-        assert ran["Playtime overview"] == ["stats-report"]
-        assert ran["Coverage by system"] == ["stats"]
-        for label, args in ran.items():
-            command = cli.commands[args[0]]
-            takes_all = any("--all" in p.opts for p in command.params)
-            assert not takes_all or args[0] == "stats" or "--all" in args, label
+        assert ran == {"Play time totals": ["stats-report"], "Totals for each system": ["stats"],
+                       "Library report": ["report", "--all"], "Other arcade programs on this PC": ["tools-audit"]}
+        for args in ran.values():
+            cli.commands[args[0]].make_context(args[0], args[1:])
     finally:
         app.root.destroy()
-
 
 
 # ─── status-bar flash helpers (replaces routine showinfo popups) ─────────────
@@ -3725,20 +3847,23 @@ def test_pc_scan_captures_selection_and_flags_before_background_check(apply, mis
     assert ("--remove-missing" in args) == missing
 
 
-@pytest.mark.parametrize("rom,tail", [("Ace of Aces (USA)", ["--game", "Ace of Aces (USA)"]), ("", ["--all"])])
-def test_inspect_button_runs_a_command_the_cli_accepts(rom, tail):
-    """The picked game was passed without --game, so Inspect always failed."""
+def test_show_its_files_runs_a_command_the_cli_accepts():
+    """The picked game was passed without --game, so the button always failed."""
     from spindoctor.cli import cli
 
     app = object.__new__(gui._SpinDoctorGUI)
     app._inspect_system_var = _Value("Atari 7800")
-    app._inspect_rom_var = _Value(rom)
+    app._inspect_rom_var = _Value("")
     app._run_cli = Mock()
+    app._flash_validation = Mock()
 
+    app._run_inspect()
+    app._run_cli.assert_not_called()        # it isn't "every game" there
+    app._inspect_rom_var.set("Ace of Aces (USA)")
     app._run_inspect()
 
     args = app._run_cli.call_args.args[1]
-    assert args == ["inspect", "--system", "Atari 7800", *tail]
+    assert args == ["inspect", "--system", "Atari 7800", "--game", "Ace of Aces (USA)"]
     cli.commands["inspect"].make_context("inspect", args[1:])
 
 
@@ -4441,81 +4566,6 @@ def test_restore_from_backup_window_shows_its_buttons(monkeypatch):
         app.root.destroy()
 
 
-# ─── Save Log checkbox (_maybe_save_run_log) ──────────────────────────────────
-
-
-def test_save_log_checkbox_defaults_off(monkeypatch):
-    app, _tk = _build_gui_for_test(monkeypatch)
-    try:
-        assert app._global_savelog_var.get() is False
-    finally:
-        app.root.destroy()
-
-
-def test_maybe_save_run_log_noop_when_unchecked(monkeypatch, tmp_path):
-    """Nothing should be written to disk when Save Log isn't checked."""
-    from spindoctor import config as cfg_mod
-
-    app = object.__new__(gui._SpinDoctorGUI)
-    app._global_savelog_var = _Value(False)
-    app._append_output = Mock()
-    cfg = cfg_mod.Config()
-    cfg.output_dir = str(tmp_path)
-    monkeypatch.setattr("spindoctor.gui.load_config", lambda: cfg)
-
-    rec = gui._RunRecord(started_at="2026-06-16 12:00:00",
-                         argv_str="spindoctor doctor", dry_run=None)
-    rec.exit_code = 0
-    app._global_savelog_var.set(False)
-    app._maybe_save_run_log(rec)
-    assert list(tmp_path.iterdir()) == []
-
-
-def test_maybe_save_run_log_writes_exact_output_when_checked(monkeypatch, tmp_path):
-    """Checking Save Log must back up the run's full output text into output_dir."""
-    from spindoctor import config as cfg_mod
-
-    app = object.__new__(gui._SpinDoctorGUI)
-    app._global_savelog_var = _Value(False)
-    app._append_output = Mock()
-    cfg = cfg_mod.Config()
-    cfg.output_dir = str(tmp_path)
-    monkeypatch.setattr("spindoctor.gui.load_config", lambda: cfg)
-
-    rec = gui._RunRecord(started_at="2026-06-16 12:00:00",
-                         argv_str="spindoctor doctor", dry_run=None)
-    rec.append("all good\n")
-    rec.exit_code = 0
-    app._global_savelog_var.set(True)
-    app._maybe_save_run_log(rec)
-
-    written = list(tmp_path.glob("*.txt"))
-    assert len(written) == 1
-    text = written[0].read_text(encoding="utf-8")
-    assert "# Command: spindoctor doctor" in text
-    assert text.endswith("all good\n")
-
-
-def test_maybe_save_run_log_notes_missing_output_dir(monkeypatch):
-    """With no output_dir configured, the Output panel must explain why
-    nothing was saved instead of writing somewhere unexpected."""
-    from spindoctor import config as cfg_mod
-
-    app = object.__new__(gui._SpinDoctorGUI)
-    app._global_savelog_var = _Value(False)
-    app._append_output = Mock()
-    cfg = cfg_mod.Config()
-    cfg.output_dir = ""
-    monkeypatch.setattr("spindoctor.gui.load_config", lambda: cfg)
-
-    rec = gui._RunRecord(started_at="t", argv_str="spindoctor doctor", dry_run=None)
-    rec.exit_code = 0
-    app._global_savelog_var.set(True)
-    app._maybe_save_run_log(rec)
-
-    assert "No log was saved" in app._append_output.call_args[0][0]
-
-
 # ─── Post-audit fixes ────────────────────────────────────────────────────────
 
 
@@ -4681,7 +4731,6 @@ def test_run_settings_live_in_view_menu_with_sidebar_cue(monkeypatch):
         }
         # Same BooleanVars every command reads.
         assert entries["Verbose output"] == str(app._global_verbose_var)
-        assert entries["Save log file"] == str(app._global_savelog_var)
         assert entries["Show help text"] == str(app._show_help_var)
 
         cue = app._run_settings_cue
@@ -4689,10 +4738,7 @@ def test_run_settings_live_in_view_menu_with_sidebar_cue(monkeypatch):
         app._global_verbose_var.set(True)
         assert cue.winfo_manager() == "pack"
         assert cue.cget("text") == "On: Verbose output (View menu)"
-        app._global_savelog_var.set(True)
-        assert cue.cget("text") == "On: Verbose output, Save log file (View menu)"
         app._global_verbose_var.set(False)
-        app._global_savelog_var.set(False)
         assert cue.winfo_manager() == ""
     finally:
         app.root.destroy()
@@ -4816,7 +4862,6 @@ def test_sidebar_following_pages_have_no_system_dropdown(monkeypatch):
         }
         assert "Reload list" not in texts
         assert "(change it in the sidebar)" in texts
-        assert {"Open Media folder", "Open ROMs folder"} <= texts
 
         # Metadata and Curate can work on all systems; the label then says so.
         def shown_system(page):
@@ -5062,7 +5107,7 @@ def test_reorder_tables_share_toolbar_layout(monkeypatch):
             w.cget("text") for w in _page_widgets(app, "History")
             if w.winfo_class() == "TButton"
         }
-        assert {"Copy selected", "Save selected"} <= history
+        assert {"Undo…", "Copy", "Save…"} <= history
         assert "Refresh" not in history
     finally:
         app.root.destroy()
@@ -5085,7 +5130,7 @@ def test_repeated_controls_appear_once(monkeypatch):
 
         health = [
             name for name in app._tab_base_names
-            if "Run health check" in page_buttons(name)
+            if "Check my cabinet" in page_buttons(name)
         ]
         assert health == ["Setup", "Diagnostics"]
         assert page_buttons("Metadata & Media").count("Restore the game list…") == 1
@@ -7077,7 +7122,7 @@ def test_test_games_lists_every_past_run(monkeypatch, tmp_path):
     games = lambda: [app._test_tree.set(i, "game") for i in app._test_tree.get_children()]  # noqa: E731
     try:
         newest, before = app._test_runs_combo["values"]
-        assert "NES, 1 game passed" in newest and "5 November" in before and "stopped after 1 of 2" in before
+        assert "NES, 1 game passed" in newest and "5 Nov" in before and "stopped after 1 of 2" in before
         assert games() == ["Alpha"] and not app._test_continue_btn.winfo_manager()
         app._test_runs_combo.current(1)
         app._test_runs_combo.event_generate("<<ComboboxSelected>>")
@@ -7977,7 +8022,7 @@ def test_generate_media_undo_says_what_it_takes_out(monkeypatch):
     app._gm_last_put_in = {"files": 31, "when": "2020-06-03 14:39", "batch": "x"}
     app._gm_games_var.set("Alpha | Bravo")
     assert [text for text, _do in app._gm_undo_items()] == [
-        "Take out the last put-in (31 files, 3 June 2020)", "Take out only Alpha and Bravo"]
+        "Take out the last put-in (31 files, 3 Jun 2020 14:39)", "Take out only Alpha and Bravo"]
 
 
 def test_generate_media_keeps_the_batch_you_look_at(monkeypatch, tmp_path):
@@ -8362,12 +8407,11 @@ def test_run_cli_banner_follows_the_output(monkeypatch):
     assert banner.kwargs == {"follow": True}
 
 
-@pytest.mark.parametrize("command, says", [
-    ("find-misplaced", "Nothing was moved"), ("find-orphan-media", "Nothing was deleted")])
+@pytest.mark.parametrize("command, says", [("find-orphan-media", "Nothing was deleted")])
 def test_scans_say_that_they_only_report(monkeypatch, command, says):
     """They ended with "turn on Apply changes and run it again", which did nothing."""
     app = _process_gui(monkeypatch)
-    app._maybe_save_run_log = app._reload_changed_views = Mock()
+    app._reload_changed_views = Mock()
     monkeypatch.setattr(gui.subprocess, "Popen", lambda *_a, **_k: _FakeProc())
     for args, footer in (([command, "--all"], says), (["update-db", "--all"], "turn on Apply changes")):
         app._run_cli("spindoctor", args)
@@ -8378,24 +8422,16 @@ def test_scans_say_that_they_only_report(monkeypatch, command, says):
         assert ("turn on Apply changes" in shown) == (args[0] == "update-db")
 
 
-@pytest.mark.parametrize("output, rc, says", [
-    ("Problems: 2 checks failed.\n", 2, True), ("Could be better: 1 warning.\n", 0, True), ("No problems found.\n", 0, False)])
-def test_the_health_check_button_only_checks(monkeypatch, output, rc, says):
-    """With Apply changes on it also wrote settings files and themes."""
-    app = _running_gui(monkeypatch)
-    app._global_apply_var = _Value(True)
-    app._run_health_check()
-    assert app.started.call_args.args[0][1:] == ["doctor"]
-    _end_step(app, output, rc)
-    assert ("run doctor --apply in Console" in app._run_history[-1].joined_output()) is says
-
-
-def test_verify_takes_a_path_copied_with_its_quotes(monkeypatch):
+def test_a_dat_check_asks_for_the_file(monkeypatch):
     app = _process_gui(monkeypatch)
-    app._run_cli = Mock()
-    app._verify_system_var, app._verify_dat_var = _Value("NES"), _Value('"D:\\My DATs\\NES.dat" ')
+    app._run_cli, app.filedialog = Mock(), Mock()
+    app._system_var = _Value("NES")
+    app.filedialog.askopenfilename.return_value = ""
     app._run_verify()
-    assert app._run_cli.call_args.args[1][-1] == "D:\\My DATs\\NES.dat"
+    app._run_cli.assert_not_called()
+    app.filedialog.askopenfilename.return_value = "/My DATs/NES.dat"
+    app._run_verify()
+    assert app._run_cli.call_args.args[1] == ["verify", "--system", "NES", "--dat", str(Path("/My DATs/NES.dat"))]
 
 
 def test_open_roms_folder_follows_rocketlauncher(monkeypatch, tmp_path, config_home):
@@ -8418,30 +8454,6 @@ def test_open_roms_folder_follows_rocketlauncher(monkeypatch, tmp_path, config_h
             games.mkdir(parents=True)
         app._open_audit_roms_folder()
         assert app._open_path.call_args.args[0] == (games if there else tmp_path / "unplugged")
-
-
-def test_audit_report_without_a_folder_goes_to_the_output_folder(monkeypatch, tmp_path):
-    """"audit.csv" was saved in whatever folder SpinDoctor was started from."""
-    from spindoctor.config import Config
-
-    cfg = Config()
-    monkeypatch.setattr(gui, "load_config", lambda: cfg)
-    app = _process_gui(monkeypatch)
-    app._run_cli = Mock()
-    app._flash_validation = Mock()
-    app._system_var = _Value("NES")
-    app._audit_report_var = _Value("audit.csv")
-    for run in (app._run_audit, app._run_audit_all):
-        run()
-    app._run_cli.assert_not_called()
-    assert app._flash_validation.call_count == 2
-    cfg.output_dir = str(tmp_path / "out")
-    for run in (app._run_audit, app._run_audit_all):
-        run()
-        assert app._run_cli.call_args.args[1][-1] == str(tmp_path / "out" / "audit.csv")
-    app._audit_report_var.set(str(tmp_path / "mine.csv"))
-    app._run_audit()
-    assert app._run_cli.call_args.args[1][-1] == str(tmp_path / "mine.csv")
 
 
 def test_remove_game_completion_does_not_edit_a_different_system(monkeypatch):
@@ -8680,9 +8692,9 @@ def test_secondary_text_has_readable_contrast(background):
     assert contrast >= 4.5
 
 
-def test_diagnostics_summary_does_not_promise_no_disk_writes():
-    assert "Reports and caches" in gui._PAGE_SUMMARIES["Diagnostics"]
-    assert "Nothing on this page changes files" not in gui._PAGE_SUMMARIES["Diagnostics"]
+def test_diagnostics_summary_says_which_part_changes_files():
+    assert "Only Repairs changes anything" in gui._PAGE_SUMMARIES["Diagnostics"]
+
 
 def test_a_second_window_does_not_scale_tk_twice(monkeypatch):
     """Tk keeps one ``tk scaling`` per display, shared by every root on the
@@ -8805,8 +8817,6 @@ def test_unsaved_game_order_survives_a_system_round_trip(monkeypatch, tmp_path):
 def test_alt_arrow_keys_move_only_the_row(monkeypatch):
     """Tk's own arrow key ran too, from the row clicked last: after Move up or Go
     that was another game, which the next Alt+Down then moved."""
-    import re
-
     app, _tk = _build_gui_for_test(monkeypatch)
     try:
         app.root.update()
@@ -9733,7 +9743,6 @@ def test_the_wheel_over_a_dropdown_or_number_box_scrolls_the_page(monkeypatch):
 def _running_gui(monkeypatch):
     """A `_process_gui` whose commands start and finish without a real process."""
     app = _process_gui(monkeypatch)
-    app._global_savelog_var = _Value(False)
     app.started = Mock(side_effect=lambda *_a, **_k: _FakeProc())
     monkeypatch.setattr(gui, "resolve_cli_command", lambda binary: [binary])
     monkeypatch.setattr(gui.subprocess, "Popen", app.started)

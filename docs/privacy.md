@@ -4,6 +4,13 @@ Redaction is not anonymization. Scraper logs mask passwords/API keys in handled
 paths, but account identifiers, URLs, game names and filesystem paths may remain.
 Subprocess output can have different protections.
 
+The GUI keeps its last 200 commands and their output on this PC, in
+`.spindoctor/history`, so that History still has them after a restart. Your saved
+passwords and keys, and anything given as one, are replaced with `***` before a file is
+written. User names, game names, folders, and other programs' messages are not hidden.
+Nothing is sent anywhere, and backups leave the folder out. To delete it, use
+**History → More → Clear history…**.
+
 Before posting an issue or sharing a report:
 
 1. Include version, OS, command and only the relevant error excerpt.

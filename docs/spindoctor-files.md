@@ -1,8 +1,9 @@
 # Files and storage
 
 User state lives in `%USERPROFILE%\.spindoctor\` on Windows, `~/.spindoctor/`
-elsewhere. **File → Open ~/.spindoctor** and **View logs & manifests** provide
-GUI access. The EXE's folder is not the configuration directory.
+elsewhere. In the GUI, **History → More → Open SpinDoctor's folder** opens it, and
+**Undo** on that page uses the recovery records below. The EXE's folder is not the
+configuration directory.
 
 ## Settings, logs and caches
 
@@ -13,6 +14,7 @@ GUI access. The EXE's folder is not the configuration directory.
 | `favorites.json` | Cross-system favorites, and which of them HyperSpin marked; deleting loses the saved list. One that can't be read is never saved over, and no wheel is built without it |
 | `favorites.corrupt-*.json` | Rescue copies of a `favorites.json` that couldn't be read |
 | `scraper.log[.1/.2]` | Provider diagnostics, 512 KB rotation with two backups |
+| `history/` | The last 200 commands run in the GUI, one file each: the command, when it ran, how it ended, and its output with passwords and keys as `***`. Of an output over 32,000 characters only the start and the end are kept, so the folder stays under about 7 MB. Never in backups; **History → More → Clear history…** empties it |
 | `toolkit.log[.1]` | Cabinet actions, idle tour and HyperSpin watchdog, 256 KB rotation with one backup |
 | `metadata_cache/` | Provider responses without your ScreenScraper account (taken out of older files at the next fetch), default TTL 30 days; safe to rebuild |
 | `match_cache/` | Saved match decisions; deleting re-prompts, does not undo XML edits. `doctor --apply` removes those of games that are neither on the wheel nor in its ROM folders, and keeps a wheel's whole list when either can't be read |
@@ -37,13 +39,15 @@ Do not bulk-delete `.spindoctor` to clear a cache.
 | `renames/` | Rename/clone |
 | `migrations/` | Drive migration |
 | `media_imports/` | Local media import, and generated media that was put in. A `.kept` folder holds files an undo set aside: delete it once you miss nothing in it |
-| `play-times/` | Files `play-times --apply` changed, as they were: one folder per run |
+| `play-times/` | Files `play-times --apply` changed, as they were: one folder per run, with the `undo.json` that `play-times --undo` reads |
 | `rocketlauncher-settings/` | Good copy of `RocketLauncher.ini`, and files `rl-settings --restore` replaced |
 | `themes/` | Theme-swap manifests and overwritten-file backups. A `manifest.kept` folder holds copies of the originals of files an undo left alone because you changed them: delete it once you miss nothing in it |
 | `tests/` | Launch-test and recording runs, and the active recovery journal |
 
 Misplaced-file manifests live at the ROM root; restructure manifests live in
 the system ROM folder. Snapshot manifests live inside the backup destination.
+`spindoctor undo` lists them all, apart from `backups/`, `rocketlauncher-settings/`, and
+`tests/`. **History → Can be undone** shows the same list.
 Keep incomplete manifests until recovery is resolved.
 [Undo commands](workflows.md#recovery-from-mistakes).
 
@@ -70,7 +74,8 @@ media; without it they count as real media. [Guide](generate-media.md).
 
 ### `output_dir`
 
-Used by supporting commands and saved GUI logs, not every writer. Check each
+Used by supporting commands, and the folder the GUI offers when you save a run or
+a check, not by every writer. Check each
 command's `--output`/`--output-dir` behavior before treating it as staging.
 
 ### `backup_dir`

@@ -374,11 +374,13 @@ def test_restore_reuses_snapshot_resolver(isolated_config, tmp_path, monkeypatch
 def test_settings_backup_excludes_runtime_lock(isolated_config, tmp_path):
     _write_bytes(backup.CONFIG_DIR / "gui.lock", b"locked")
     _write_bytes(backup.CONFIG_DIR / "spindoctor-path.txt", b"C:/Now/spindoctor.exe")
+    _write_bytes(backup.CONFIG_DIR / "history" / "run-20260101_100000_000000.json", b"{}")
     _write_bytes(backup.CONFIG_DIR / "config.json", b"{}")
     cfg = config.Config()
     root = backup.apply_backup(backup.plan_backup(cfg, tmp_path / "backups", ["settings"]), cfg)
     assert not (root / "Settings" / "gui.lock").exists()
     assert not (root / "Settings" / "spindoctor-path.txt").exists()
+    assert not (root / "Settings" / "history").exists()
     assert (root / "Settings" / "config.json").exists()
 
 
@@ -389,6 +391,7 @@ def test_settings_restore_does_not_delete_live_lock(isolated_config, tmp_path, m
     live_lock = _write_bytes(backup.CONFIG_DIR / "gui.lock", b"active lock")
     _write_bytes(source / "spindoctor-path.txt", b"C:/Old/spindoctor.exe")
     live_path = _write_bytes(backup.CONFIG_DIR / "spindoctor-path.txt", b"C:/Now/spindoctor.exe")
+    live_run = _write_bytes(backup.CONFIG_DIR / "history" / "run-20260101_100000_000000.json", b"{}")
     _write_bytes(backup.CONFIG_DIR / "config.json", b"{}")
     real_rmtree = shutil.rmtree
 
@@ -403,6 +406,7 @@ def test_settings_restore_does_not_delete_live_lock(isolated_config, tmp_path, m
     assert backup.apply_restore(plan, overwrite=True) == 1
     assert live_lock.read_bytes() == b"active lock"
     assert live_path.read_bytes() == b"C:/Now/spindoctor.exe"
+    assert live_run.exists()
     assert json.loads((backup.CONFIG_DIR / "config.json").read_text()) == {"new": True}
 
 

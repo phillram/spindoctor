@@ -377,11 +377,11 @@ class GuiDriver:
         driver = self
 
         class RecordingGUI(gui._SpinDoctorGUI):
-            def _run_cli(self, binary, args, on_complete=None):
+            def _run_cli(self, binary, args, on_complete=None, **_options):
                 press = driver.current
                 if press is not None:
                     press.commands.append((binary, [driver._capture(str(a)) for a in args]))
-                if on_complete is not None and driver._depth < 5:
+                if on_complete is not None and driver._depth < 8:     # Check games has seven steps
                     driver._depth += 1
                     try:
                         on_complete(0)
@@ -605,6 +605,12 @@ class GuiDriver:
         if page == "Games" and press.label in ("Rename", "Clone"):
             # The boxes hold the picked game's own names, which leaves nothing to do.
             self.app._rename_to_var.set(self.app._rename_game_var.get() + " II")
+        checks = getattr(self.app, "_game_check_vars", {}) if press.label == "Check games" else {}
+        ticked = [(var, var.get()) for var in checks.values()]
+        for var, _on in ticked:     # each check runs a command of its own
+            var.set(True)
+        # History undoes what left a record, and the recorder runs nothing that leaves one.
+        record = self._pick_a_change() if page == "History" and press.label == "Undo…" else None
         before = set(map(str, self._toplevels()))
         self.current = press
         try:
@@ -622,7 +628,24 @@ class GuiDriver:
                     except self.tk.TclError:
                         pass
             self.current = None
+            for var, on in ticked:
+                var.set(on)
+            if record is not None:
+                record.unlink()
         return press
+
+    def _pick_a_change(self) -> Path:
+        """Leave an undo record, and pick its row in History."""
+        from spindoctor import media_scan
+
+        record = media_scan.MANIFEST_DIR / "import-20260101_100000.json"
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text('{"timestamp": "20260101_100000", "imports": [{"src": "a.png", "dest": "b.png"}]}',
+                          encoding="utf-8")
+        self.app._read_history()
+        self.app._logs_tree.selection_set("undo media_imports/import-20260101_100000.json")
+        self.root.update()
+        return record
 
     def _value_for(self, hint: str) -> str:
         game = getattr(self.cab, "sample_game", "") or "Orbit Runner (USA)"

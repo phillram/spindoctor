@@ -46,7 +46,7 @@ lost. It also keeps a copy beside it, `config.corrupt-<date>.json`.
 | `rocketlauncher_dir`, `emulators_dir` | Launcher and emulator roots |
 | `ledblinky_dir` | LEDBlinky installation |
 | `mame_executable` | MAME used for cached `-listxml` controls data |
-| `output_dir` | Output for supporting commands and optional GUI logs, not universal staging |
+| `output_dir` | Output for supporting commands, and where the GUI offers to save a file; not universal staging |
 | `backup_dir` | Default snapshot/backup root; supported writers mirror sidecars here |
 | `atomic_tmp_dir` | Optional temp folder; must share the destination filesystem or writers fall back beside the destination |
 | `auto_audit_export_dir` | Automatic post-write audit CSV destination where supported |

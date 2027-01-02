@@ -140,7 +140,7 @@ def test_a_login_task_says_what_its_buttons_do(app, found, state, button, can_tu
 
 @pytest.mark.parametrize("when, said", [
     (datetime(2026, 1, 2, 0, 5), "Today 00:05"), (datetime(2026, 1, 1, 23, 59), "Yesterday 23:59"),
-    (datetime(2025, 12, 31, 9, 5), "31 December 2025"), (datetime(2026, 1, 3, 1, 0), "3 January 01:00")])
+    (datetime(2025, 12, 31, 9, 5), "31 Dec 2025 09:05"), (datetime(2026, 1, 3, 1, 0), "3 Jan 01:00")])
 def test_a_list_says_the_day_in_words(when, said):
     assert gui_parts.day_and_time(when, today=date(2026, 1, 2)) == said
 
