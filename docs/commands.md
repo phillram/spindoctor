@@ -648,7 +648,7 @@ Options: `--extra-path`, `--max-depth`, `--show-unknown`, `--report`, `--help`.
 
 Remove SpinDoctor tool helpers installed by install-tools.
 
-Options: `--tool`, `--add-to-system`, `--apply`, `--help`.
+Options: `--tool`, `--add-to-system`, `--output-dir`, `--apply`, `--help`.
 
 
 ## `update-db`

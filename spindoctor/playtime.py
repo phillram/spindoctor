@@ -891,7 +891,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         for w in summary.read_warnings:
             print(f"  WARNING:    {w}", file=sys.stderr)
         print_ledblinky_refresh(config, args.target_system)
-        return 0
+        return 1 if summary.media_errors else 0
 
     if cmd == "clear-wheel":
         from .recent import clear_wheel_artifacts

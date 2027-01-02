@@ -300,3 +300,40 @@ def test_no_interactive_covers_the_media_fetch_too(cabinet, monkeypatch):
 
     assert result.exit_code == 0, result.output
     assert "Something else (30%)" in result.output
+
+
+@pytest.mark.parametrize("known", [False, True])
+def test_a_new_rom_system_names_the_step_that_is_left(cabinet, known):
+    if known:
+        (cabinet["rl"] / "Settings" / "NES").mkdir()
+        (cabinet["rl"] / "Settings" / "NES" / "Emulators.ini").write_text(
+            "[ROMS]\nDefault_Emulator=RetroArch\n", encoding="utf-8")
+    result = CliRunner().invoke(
+        cli, ["add-system", "NES", "--no-system-media", "--no-game-media", "--apply"], catch_exceptions=False)
+    assert result.exit_code == 0
+    command = 'spindoctor generate-config --system "NES" --no-main-menu --apply'
+    assert (command in result.output and "Update RocketLauncher INIs" in result.output) is not known
+
+
+@pytest.mark.parametrize("apply", [[], ["--apply"]])
+def test_an_empty_pc_system_names_the_step_that_is_left(cabinet, apply):
+    (cabinet["roms"] / "Indie Games").mkdir()
+    result = CliRunner().invoke(
+        cli, ["add-pc-system", "Indie Games", "--no-system-media", "--no-interactive", *apply], catch_exceptions=False)
+    assert "RocketLauncher settings the system needs" in " ".join(result.output.split())
+    # Not add-system's: generate-config would make it a RetroArch system in a preview.
+    assert "generate-config" not in result.output
+
+
+@pytest.mark.parametrize("args", [
+    ["mainmenu", "add", "Main Menu", "--apply"],
+    ["add-system", "main menu", "--no-system-media", "--no-game-media", "--apply"],
+    ["add-pc-system", "Main Menu", "--no-system-media", "--no-interactive", "--apply"],
+])
+def test_the_main_menu_does_not_go_on_itself(cabinet, args):
+    menu = cabinet["hs"] / "Databases" / "Main Menu" / "Main Menu.xml"
+    menu.parent.mkdir()
+    menu.write_text('<menu><game name="NES"/></menu>', encoding="utf-8")
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code == 1 and "Main Menu" in result.output
+    assert menu.read_text(encoding="utf-8") == '<menu><game name="NES"/></menu>'

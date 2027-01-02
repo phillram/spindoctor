@@ -32,7 +32,7 @@ from . import __app_name__, __version__
 from .config import (
     ROM_EXTENSIONS,
     Config, ConfigUnreadableError, MEDIA_TYPES, PATH_SETTINGS, SECRET_SETTINGS, get_game_override,
-    get_systems, load_config, save_config,
+    get_systems, load_config, rom_extensions_of, save_config,
 )
 from .database import GameEntry, HyperspinDatabase, load_database
 from ._utils import _WIN_FILENAME_FORBIDDEN, atomic_write_bytes, unique_path, win_safe_folder, win_safe_stem
@@ -564,6 +564,8 @@ def config_set(key: str, value: str):
       ffmpeg_path               Path to ffmpeg (blank = looked for on PATH)
       demulshooter_path         Path to DemulShooter.exe (blank = looked for)
       demulshooter_extra_args   Arguments added to every DemulShooter command
+      tools_menu_dir            Folder `install-tools --output-dir` last put Tools-menu
+                                helpers in; SpinDoctor sets it itself
       metadata_cache_ttl_days   Days to keep cached API responses (default 30)
       metadata_cache_enabled    true | false (default true)
       test_skip_systems         Wheels `spindoctor test` never launches unless named
@@ -910,7 +912,7 @@ def config_system_group():
 @click.option("--thegamesdb-id", type=_BlankOr(click.INT), default=None,
               help="TheGamesDB platform ID (integer).")
 @click.option("--rom-extensions", default=None,
-              help="Comma-separated ROM extensions (with or without leading dot).")
+              help="ROM file types, such as zip,7z,iso. \".zip\", \"*.zip\", and \"zip; 7z\" work too.")
 @click.option("--layout", default=None, type=_BlankOr(click.Choice(_LAYOUT_CHOICES)),
               metavar=f"[{'|'.join(_LAYOUT_CHOICES)}]",
               help="ROM folder layout. 'flat' disables a built-in rule.")
@@ -957,15 +959,18 @@ def config_system_set(system_name, screenscraper_id, thegamesdb_id,
     config = _cfg()
     overrides = dict(config.system_overrides)
     entry = dict(overrides.get(system_name, {}))
+    if rom_extensions and rom_extensions.strip():
+        types = rom_extensions_of(rom_extensions)
+        wrong = [t for t in types if any(ch in _WIN_FILENAME_FORBIDDEN for ch in t)] or (not types and [rom_extensions])
+        if wrong:
+            err_console.print(f"[red]Not a file type:[/red] {escape(', '.join(wrong))}. "
+                              "Write them like zip,7z,iso. Nothing was saved.")
+            sys.exit(1)
 
     given = {
         "screenscraper_id": screenscraper_id,
         "thegamesdb_id": thegamesdb_id,
-        "rom_extensions": None if rom_extensions is None else [
-            e.strip() if e.strip().startswith(".") else f".{e.strip()}"
-            for e in rom_extensions.split(",")
-            if e.strip()
-        ],
+        "rom_extensions": None if rom_extensions is None else rom_extensions_of(rom_extensions),
         "layout": layout,
         "emulator": None if emulator is None else emulator.strip(),
         "rom_path": None if rom_path is None else rom_path.strip(),
@@ -3361,6 +3366,8 @@ def fav_rebuild(media_mode, apply_changes, verbose):
     _print_synth_summary("Favorites", summary)
     if apply_changes:
         _sync_ledblinky_collection(config, store.target_system, apply_changes)
+    if summary.media_errors:
+        sys.exit(1)
 
 
 @fav_group.command("clear")
@@ -3450,6 +3457,8 @@ def recent_rebuild(limit, target_system, media_mode, apply_changes, verbose):
     _print_synth_summary("Recently Played", summary)
     if apply_changes:
         _sync_ledblinky_collection(config, target_system, apply_changes)
+    if summary.media_errors:
+        sys.exit(1)
 
 
 @recent_group.command("list")
@@ -3526,7 +3535,8 @@ def recent_clear(target_system, apply_changes):
     _clear_synthetic_wheel(target_system, apply_changes)
 
 
-def _print_clear_wheel_summary(target_system: str, summary, apply_changes: bool) -> None:
+def _print_clear_wheel_summary(target_system: str, summary, apply_changes: bool,
+                               stats_kept: bool = True) -> None:
     """Print a Rich grid summarizing a clear-wheel operation."""
     verb = "Would remove" if not apply_changes else "Removed"
     grid = Table.grid(padding=(0, 2))
@@ -3546,10 +3556,11 @@ def _print_clear_wheel_summary(target_system: str, summary, apply_changes: bool)
         f"[cyan]{verb}:[/cyan]",
         f"{summary.ini_files_removed} PCLauncher INI(s)",
     )
-    grid.add_row(
-        "[cyan]Note:[/cyan]",
-        "RocketLauncher Statistics.ini files are not modified.",
-    )
+    if stats_kept:
+        grid.add_row(
+            "[cyan]Note:[/cyan]",
+            "RocketLauncher Statistics.ini files are not modified.",
+        )
     console.print(grid)
     for e in summary.errors:
         console.print(f"[red]ERROR:[/red] {e}")
@@ -4554,6 +4565,8 @@ def stats_report_build_wheel(limit, target_system, media_mode,
     )
     if not staging:
         _sync_ledblinky_collection(config, target_system, True)
+    if summary.media_errors:
+        sys.exit(1)
 
 
 @stats_report_group.command("clear-wheel")
@@ -4927,7 +4940,8 @@ def scrub_cmd(scrub_favorites, scrub_stats, scrub_hs_favorites, backup_dir,
             f"from [dim]{result.store_path}[/dim]"
         )
         if result.wheel is not None:
-            _print_clear_wheel_summary(store.target_system, result.wheel, apply_changes)
+            _print_clear_wheel_summary(store.target_system, result.wheel, apply_changes,
+                                       stats_kept=not scrub_stats)
 
     # ── Per-system HyperSpin favorites ────────────────────────────────────────
     if scrub_hs_favorites:
@@ -5005,7 +5019,7 @@ def scrub_cmd(scrub_favorites, scrub_stats, scrub_hs_favorites, backup_dir,
                 summary = clear_wheel_artifacts(
                     config, sys_name, dry_run=not apply_changes
                 )
-                _print_clear_wheel_summary(sys_name, summary, apply_changes)
+                _print_clear_wheel_summary(sys_name, summary, apply_changes, stats_kept=False)
 
 
 @cli.command("scrub-restore")
@@ -6257,6 +6271,8 @@ def install_tools(tools, output_dir, add_to_system, after_intro_minutes, apply_c
             _install_startup_helpers(config, out, startup, apply_changes, after_intro_minutes)
         return
     out.mkdir(parents=True, exist_ok=True)
+    if output_dir and not add_to_system:
+        _remember_tools_menu_dir(config, os.path.abspath(out))
 
     written_bats: list[Path] = []
     for name, body in _make_install_tools_bats(picked).items():
@@ -6442,6 +6458,13 @@ def install_tools(tools, output_dir, add_to_system, after_intro_minutes, apply_c
 
 # ─── uninstall-tools ──────────────────────────────────────────────────────────
 
+def _remember_tools_menu_dir(config, folder: str) -> None:
+    """Keep the folder a Tools-menu install used, for `uninstall-tools` and the GUI."""
+    if config.tools_menu_dir != folder:
+        config.tools_menu_dir = folder
+        save_config(config)
+
+
 @cli.command("uninstall-tools")
 @click.option("--tool", "tools", multiple=True, metavar="NAME",
               help="Remove only this helper (same names as install-tools "
@@ -6452,13 +6475,17 @@ def install_tools(tools, output_dir, add_to_system, after_intro_minutes, apply_c
                    "XML should be cleaned. Mirrors the --add-to-system flag "
                    "of install-tools: pass the same system name you used "
                    "when installing (e.g. 'Toolkit'). Without this flag, "
-                   "the command removes bats from the default HyperLaunch "
-                   "Tools folder instead.")
+                   "the command removes bats from the Tools-menu folders "
+                   "instead.")
+@click.option("--output-dir", type=click.Path(), default=None,
+              help="The folder you gave install-tools --output-dir. Without "
+                   "it, the default folder and the custom one install-tools "
+                   "used last are cleaned.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Actually remove the files and database entries. "
                    "Without this flag the command shows a dry-run preview "
                    "of what would be removed.")
-def uninstall_tools(tools, add_to_system, apply_changes):
+def uninstall_tools(tools, add_to_system, output_dir, apply_changes):
     """Remove SpinDoctor tool helpers installed by install-tools.
 
     \b
@@ -6470,9 +6497,10 @@ def uninstall_tools(tools, add_to_system, apply_changes):
     Without --add-to-system:
       Shows (or removes with --apply) every SpinDoctor-written .bat from
       the default output directory
-      (<rocketlauncher_dir>/Modules/HyperLaunch/Tools/spindoctor). For
-      idle-tour and hyperspin-watchdog, also the settings file and the
-      [Startup] entry in HyperSpin's Startup Script (later entries are
+      (<rocketlauncher_dir>/Modules/HyperLaunch/Tools/spindoctor) and from
+      the --output-dir install-tools used last, or only from --output-dir
+      when you pass it. For idle-tour and hyperspin-watchdog, also the
+      settings file and the [Startup] entry in HyperSpin's Startup Script (later entries are
       numbered down).
 
     \b
@@ -6542,7 +6570,8 @@ def uninstall_tools(tools, add_to_system, apply_changes):
         # <system>), so files written by older versions of install-tools are
         # also removed.  dict.fromkeys preserves order and deduplicates when
         # both resolve to the same path.
-        search_dirs: list[Path] = list(dict.fromkeys([detected_out, default_out]))
+        search_dirs: list[Path] = list(dict.fromkeys(
+            [*([Path(output_dir)] if output_dir else []), detected_out, default_out]))
 
         # ── Collect candidate files; delete only when --apply ─────────────────
         pending_files: list[Path] = []
@@ -6663,53 +6692,65 @@ def uninstall_tools(tools, add_to_system, apply_changes):
 
     else:
         # ── Default mode: mirror of install-tools without --add-to-system ─────
-        if not config.rocketlauncher_dir:
+        from .startup_script import helper_bat
+        from .toolkit_status import tools_menu_folder
+
+        remembered = config.tools_menu_dir
+        candidates = ([Path(output_dir)] if output_dir
+                      else [p for p in (tools_menu_folder(config), Path(remembered) if remembered else None) if p])
+        if not candidates:
             err_console.print(
                 "[red]No --add-to-system and rocketlauncher_dir is unset.[/red] "
                 "Either pass --add-to-system <SYSTEM> or configure "
                 "rocketlauncher_dir."
             )
             sys.exit(1)
+        # A startup helper may be in any folder: its Startup Script entry says which.
+        for helper in (h for h in th.STARTUP_HELPERS if h.name in stems):
+            bat = helper_bat(config, f"{helper.name}.bat")
+            if bat is not None and is_own_file(bat):
+                candidates.append(bat.parent)
+        unique: "dict[str, Path]" = {}
+        for folder in candidates:
+            unique.setdefault(os.path.normcase(os.path.abspath(folder)), folder)
+        folders = list(unique.values())
 
-        out = (Path(config.rocketlauncher_dir) / "Modules" / "HyperLaunch"
-               / "Tools" / "spindoctor")
-
-        stems = _leave_others(stems, [out])
-        pending_files = [
-            out / (stem + ".bat")
-            for stem in stems
-            if (out / (stem + ".bat")).exists()
-        ]
-
-        if pending_files:
-            console.print(
-                f"[{'green' if apply_changes else 'yellow'}]"
-                f"{'–' if apply_changes else '?'}[/{'green' if apply_changes else 'yellow'}] "
-                f"{verb} {len(pending_files)} helper(s) from [cyan]{out}[/cyan]:"
-            )
-            for p in pending_files:
-                console.print(f"  [dim]{p.name}[/dim]")
-            if apply_changes:
-                for p in pending_files:
-                    p.unlink()
-        else:
-            console.print(
-                f"[yellow]No SpinDoctor helper files found under[/yellow] "
-                f"[cyan]{out}[/cyan] — nothing to delete."
-            )
-
-        # The startup helpers also have a settings file and a Startup Script entry.
+        stems = _leave_others(stems, folders)
         startup = [h for h in th.STARTUP_HELPERS if h.name in stems]
-        for helper in startup:
-            settings = out / _startup_settings_file(helper)[0]
-            if settings.is_file():
+        found = False
+        for out in folders:
+            pending_files = [p for p in (out / f"{stem}.bat" for stem in stems) if p.exists()]
+            if pending_files:
+                found = True
                 console.print(
                     f"[{'green' if apply_changes else 'yellow'}]"
                     f"{'–' if apply_changes else '?'}[/{'green' if apply_changes else 'yellow'}] "
-                    f"{verb} [dim]{settings.name}[/dim]"
+                    f"{verb} {len(pending_files)} helper(s) from [cyan]{out}[/cyan]:"
                 )
+                for p in pending_files:
+                    console.print(f"  [dim]{p.name}[/dim]")
                 if apply_changes:
-                    settings.unlink()
+                    for p in pending_files:
+                        p.unlink()
+            # The startup helpers also have a settings file and a Startup Script entry.
+            for helper in startup:
+                settings = out / _startup_settings_file(helper)[0]
+                if settings.is_file():
+                    console.print(
+                        f"[{'green' if apply_changes else 'yellow'}]"
+                        f"{'–' if apply_changes else '?'}[/{'green' if apply_changes else 'yellow'}] "
+                        f"{verb} [dim]{settings.name}[/dim]"
+                    )
+                    if apply_changes:
+                        settings.unlink()
+        if not found:
+            console.print(
+                "[yellow]No SpinDoctor helper files found under[/yellow] "
+                + " and ".join(f"[cyan]{f}[/cyan]" for f in folders) + " — nothing to delete."
+            )
+        if apply_changes and remembered and not any(
+                is_own_file(Path(remembered) / f"{name}.bat") for name in th.ALL_NAMES):
+            _remember_tools_menu_dir(config, "")
         if startup:
             _uninstall_startup_helpers(config, startup, apply_changes)
 
@@ -11840,7 +11881,7 @@ def mainmenu_add(system, apply, output_dir):
     missing media is installed: a picture, music, video, or theme that is there
     stays. To get SpinDoctor's own back, delete or move that file first.
     """
-    from .mainmenu import add_system
+    from .mainmenu import MAIN_MENU_FOLDER, add_system
     from .rocketlauncher import (
         SKIP_GENERATE_CONFIG,
         fill_default_theme,
@@ -11851,6 +11892,9 @@ def mainmenu_add(system, apply, output_dir):
         write_hyperspin_system_ini,
     )
     config = _checked_cfg()
+    if system.strip().lower() == MAIN_MENU_FOLDER.lower():
+        err_console.print("[red]Main Menu can't be on the main menu:[/red] it is the menu itself. Nothing was changed.")
+        sys.exit(1)
     menu = _load_menu_or_exit(config)
     added = add_system(menu, system)
     if not added:
@@ -12096,7 +12140,7 @@ def mainmenu_edit(output_dir):
     fails, nothing is saved.
     """
     from .mainmenu import (
-        add_system, hide, move_down, move_up, remove_system, reorder,
+        MAIN_MENU_FOLDER, add_system, hide, move_down, move_up, remove_system, reorder,
         show as _show, sort_alphabetical, sort_by_field,
     )
     config = _checked_cfg()
@@ -12177,6 +12221,8 @@ def mainmenu_edit(output_dir):
                 render()
             elif cmd == "add" and len(parts) >= 2:
                 name = " ".join(parts[1:])
+                if name.lower() == MAIN_MENU_FOLDER.lower():
+                    raise ValueError("Main Menu can't be on the main menu: it is the menu itself.")
                 if add_system(menu, name):
                     dirty = True
                     render()
@@ -16183,6 +16229,9 @@ SYSTEM_MEDIA_SLOTS = ("wheel", "background", "video")
 
 def _check_system_name(name: str) -> None:
     """Exit with a message when *name* can't be the name of a folder."""
+    if name.lower() == "main menu":
+        err_console.print("[red]Main Menu is HyperSpin's own menu, not a system.[/red] Pick another name.")
+        sys.exit(1)
     if name and win_safe_folder(name) == name:
         return
     bad = " ".join(ch for ch in _WIN_FILENAME_FORBIDDEN if ch in name)
@@ -16404,7 +16453,10 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
             existing = set(db.games().keys())
             hidden = {n.lower() for n in db.commented_out_names()}
             left_out = [r for r in roms if r not in existing and r.lower() in hidden]
-            skip = existing.union(left_out)
+            ignored = [r for r in roms if r not in existing and config.is_ignored(r, system_name)]
+            if ignored:
+                console.print(f"  [dim]· {len(ignored)} ROM(s) on the ignore list left out[/dim]")
+            skip = existing.union(left_out, ignored)
             new_count = 0
             for rom_name in sorted(roms):
                 if rom_name in skip:
@@ -16432,6 +16484,7 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
     # 5. Per-game media fetch ──────────────────────────────────────────────────
     if no_game_media:
         console.print("[dim]5. Per-game media — skipped.[/dim]")
+        _note_no_rl_settings(config, system_name, out_base)
         return
     console.print("\n[blue bold]5. Per-game media[/blue bold]")
     extra = ["--system", system_name]
@@ -16449,6 +16502,26 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
     except SystemExit as exc:
         if exc.code:
             raise
+    finally:
+        _note_no_rl_settings(config, system_name, out_base)
+
+
+def _note_no_rl_settings(config: Config, system_name: str, out_base: Optional[Path]) -> None:
+    """Name the step that is left when RocketLauncher can't start *system_name* yet."""
+    from .rocketlauncher import _read_system_default_emulator, guess_emulator
+
+    # add-pc-system writes a PC system's RocketLauncher settings itself.
+    if (out_base or not config.rocketlauncher_dir or guess_emulator(system_name).lower() == "pclauncher"
+            or _read_system_default_emulator(system_name, Path(config.rocketlauncher_dir))):
+        return
+    console.print(
+        f"\n[yellow bold]Still to do:[/yellow bold] RocketLauncher has no settings for "
+        f"{escape(system_name)} yet, so it can't start its games. This command doesn't write them. Run:"
+    )
+    console.print(
+        f'  [cyan]spindoctor generate-config --system "{escape(system_name)}" --no-main-menu --apply[/cyan]'
+        "  (GUI: Metadata & Media > Update RocketLauncher INIs)", soft_wrap=True,
+    )
 
 
 def _print_dl_result(slot: str, r) -> None:
@@ -16756,7 +16829,9 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
     if not proposals:
         rom_dir = Path(config.roms_dir) / system_name
         console.print(
-            f"  [yellow]No game files found under {rom_dir} — drop installs/shortcuts in and re-run.[/yellow]"
+            f"  [yellow]No game files found under {rom_dir} — drop installs/shortcuts in and run this "
+            "again (GUI: Scan and add new games). That also writes the RocketLauncher settings the "
+            "system needs to start its games.[/yellow]"
         )
         return
 
@@ -16809,6 +16884,9 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
         wheel_games = set(load_database(system_name, config.databases_dir).games())
     except Exception:  # noqa: BLE001 — no database yet
         wheel_games = set()
+    for title in sorted(t for t in by_title if t not in wheel_games and config.is_ignored(t, system_name)):
+        console.print(f"  [dim]· {escape(title)}: on the ignore list, left out[/dim]")
+        del by_title[title]
     for title, game in sorted(setup.in_use(by_title, wheel_games).items()):
         console.print(f"  [dim]· {escape(title)}: not a new game, {escape(game)} uses its folder[/dim]")
         del by_title[title]
@@ -17304,7 +17382,9 @@ def pc_fix_exe(system_name, game, exe_path, list_candidates, apply_changes):
 
     config = _checked_cfg()
 
-    game_dir = Path(config.roms_dir) / system_name / game
+    from .pc_setup import PcSetup
+    setup = PcSetup(system_name, config)
+    game_dir = setup.game_folder(game) or Path(config.roms_dir) / system_name / game
 
     if list_candidates:
         paths = [str(p) for p in list_exe_candidates(game_dir, game)]
@@ -17312,22 +17392,32 @@ def pc_fix_exe(system_name, game, exe_path, list_candidates, apply_changes):
         click.echo(_json.dumps(paths))
         return
 
+    through_pclauncher = setup.uses_pclauncher(game)
+    why_not = (_why_not_a_pc_system(system_name, config) if through_pclauncher is None
+               else "" if through_pclauncher else
+               f"RocketLauncher starts {game} with {setup.emulator(game)}.")
+    if why_not:
+        err_console.print(
+            f"[red]{escape(system_name)} / {escape(game)} isn't started by PCLauncher:[/red] {escape(why_not)} "
+            "Only games that PCLauncher starts can be fixed here. Nothing was changed.")
+        raise SystemExit(1)
+
     # ── determine new exe ─────────────────────────────────────────────────────
     if exe_path:
         new_exe = Path(exe_path)
     else:
         if not game_dir.is_dir():
             console.print(
-                f"[red]Game folder not found:[/red] {game_dir}\n"
-                "Use [cyan]--exe[/cyan] to specify the executable path directly, "
+                f"[red]Game folder not found:[/red] {escape(str(game_dir))}\n"
+                "Use [cyan]--exe[/cyan] (GUI: Browse) to pick the program yourself, "
                 "or check that roms_dir / system_name / game matches your layout."
             )
             raise SystemExit(1)
         new_exe = _pick_best_exe(game_dir, game)
         if new_exe is None:
             console.print(
-                f"[red]No suitable .exe found in:[/red] {game_dir}\n"
-                "Use [cyan]--exe[/cyan] to specify the path directly."
+                f"[red]No suitable .exe found in:[/red] {escape(str(game_dir))}\n"
+                "Use [cyan]--exe[/cyan] (GUI: Browse) to pick the program yourself."
             )
             raise SystemExit(1)
 
@@ -17350,9 +17440,8 @@ def pc_fix_exe(system_name, game, exe_path, list_candidates, apply_changes):
     # A game renamed on the wheel keeps its install folder: fix that game, not
     # one with the folder's name.
     try:
-        from .pc_setup import PcSetup
         _wheel = load_database(system_name, config.databases_dir).games()
-        _user = PcSetup(system_name, config).in_use({game: game_dir / "_"}, _wheel).get(game)
+        _user = setup.in_use({game: game_dir / "_"}, _wheel).get(game)
     except Exception:  # noqa: BLE001 — no database yet
         _user = None
     if _user:
@@ -19975,7 +20064,9 @@ def game_remove_cmd(system, game_name, apply_changes, verbose, remove_pclauncher
 
     Removes the <game> entry from the system XML.  The ROM and media files
     are NOT deleted — use this when you want the game gone from the wheel
-    but keep the files on disk.
+    but keep the files on disk.  update-db and add-pc-system add a game
+    whose files are there again, unless it is on the ignore list
+    (spindoctor ignore add).
 
     For PC systems (those that use per-game PCLauncher INIs) pass
     --remove-pclauncher to also delete the matching INI from
@@ -20060,6 +20151,14 @@ def game_remove_cmd(system, game_name, apply_changes, verbose, remove_pclauncher
         console.print("  [dim](dry run — pass --apply to write)[/dim]")
         if pclauncher_ini is not None:
             console.print(f"  [dim]would delete, after a backup:[/dim] {pclauncher_ini}")
+    if not config.is_ignored(game_name, system):
+        console.print(
+            "  If the game's files are still there, the next update-db (GUI: Sync DB to ROMs) or "
+            "add-pc-system (GUI: Scan and add new games) puts it back on the wheel. To keep it off, run:"
+        )
+        end = "-- " if game_name.startswith("-") else ""
+        console.print(f'  [cyan]spindoctor ignore add --system "{escape(system)}" {end}"{escape(game_name)}"[/cyan]'
+                      "  (GUI: Maintenance > Ignore list)", soft_wrap=True)
 
 
 def _game_move_impl(system, game_name, direction_or_pos, apply_changes, verbose, output_dir):
@@ -20208,18 +20307,9 @@ def game_sort_cmd(system, sort_by, apply_changes, verbose, output_dir):
         console.print(f"[yellow]No games found in {system}.[/yellow]")
         return
 
-    _ARTICLES = ("the ", "a ", "an ")
+    from .database import game_sort_key
 
-    def _sort_key(g):
-        value = (g.description if sort_by == "description" else g.name) or g.name
-        lower = value.lower()
-        for article in _ARTICLES:
-            if lower.startswith(article):
-                value = value[len(article):]
-                break
-        return value.lower()
-
-    sorted_games = sorted(games, key=_sort_key)
+    sorted_games = sorted(games, key=lambda g: game_sort_key(g.name, g.description, sort_by))
     sorted_names = [g.name for g in sorted_games]
 
     console.print(f"\n[blue bold]{system}[/blue bold]  ({len(sorted_games)} games)")
@@ -20273,12 +20363,19 @@ def game_save_order_cmd(system, order_file, apply_changes, output_dir):
     names = [n for n in names if n.strip()]
 
     db = _wheel_to_edit(system, config)
+    before = {g.name: at for at, g in enumerate(db.iter_xml_order(), 1)}
+    db.reorder_games(names)
+    moved = [(before[g.name], at, g.name) for at, g in enumerate(db.iter_xml_order(), 1) if before[g.name] != at]
     console.print(f"\n[blue bold]{system}[/blue bold]")
     console.print(f"  [dim]Database:[/dim] {db.xml_path}")
     console.print(f"  [dim]Games in order file:[/dim] {len(names)}")
+    console.print(f"  [dim]Games that change place:[/dim] {len(moved)}")
+    for old, new, name in moved[:20]:
+        console.print(f"    #{old} → #{new}  {escape(name)}")
+    if len(moved) > 20:
+        console.print(f"    [dim]… and {len(moved) - 20} more[/dim]")
 
     if apply_changes:
-        db.reorder_games(names)
         saved = _save_system_db(db, config, system, output_dir)
         console.print(f"  [green]Saved:[/green] {saved}")
     else:

@@ -320,8 +320,8 @@ def apply_plan(plan: LinkPlan, mode: LinkMode = LinkMode.AUTO,
         if action.skip_reason:
             summary["skipped"] += 1
             continue
-        action.dest.parent.mkdir(parents=True, exist_ok=True)
         try:
+            action.dest.parent.mkdir(parents=True, exist_ok=True)
             if action.replace_existing:
                 outcome = _refresh_one(action, mode)
             else:

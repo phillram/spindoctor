@@ -532,7 +532,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor uninstall-tools --tool idle-tour --apply"
+      "run": "spindoctor uninstall-tools --tool idle-tour --output-dir \"<CAB>/Staging\" --apply"
      }
     ],
     "filled": [
@@ -544,7 +544,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor uninstall-tools --tool idle-tour"
+      "run": "spindoctor uninstall-tools --tool idle-tour --output-dir \"<CAB>/Staging\""
      }
     ],
     "filled": [
@@ -561,78 +561,58 @@
     "outcome": "ui"
    }
   },
-  "Custom Wheels / Wheel entries / Install into Toolkit wheel": {
+  "Custom Wheels / Wheel entries / Install into MAME wheel [filled]": {
    "apply": {
+    "filled": [
+     "Wheel=MAME"
+    ],
     "outcome": "validation",
-    "validation": "Check at least one tool before clicking Install into Toolkit wheel."
+    "validation": "Check at least one tool before clicking Install into MAME wheel."
    },
    "dry": {
-    "outcome": "validation",
-    "validation": "Check at least one tool before clicking Install into Toolkit wheel."
-   }
-  },
-  "Custom Wheels / Wheel entries / Install into Toolkit wheel [filled]": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 1,
-      "run": "spindoctor install-tools --tool refresh-favorites --add-to-system Toolkit --apply"
-     }
-    ],
     "filled": [
-     "checked Refresh Favorites"
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 1,
-      "run": "spindoctor install-tools --tool refresh-favorites --add-to-system Toolkit"
-     }
-    ],
-    "filled": [
-     "checked Refresh Favorites",
+     "Wheel=MAME",
      "Folder=<CAB>/Staging"
     ],
-    "outcome": "command"
+    "outcome": "validation",
+    "validation": "Check at least one tool before clicking Install into MAME wheel."
    }
   },
-  "Custom Wheels / Wheel entries / Uninstall from Toolkit wheel": {
+  "Custom Wheels / Wheel entries / Install into wheel": {
    "apply": {
     "outcome": "validation",
-    "validation": "Check at least one tool before clicking Uninstall from Toolkit wheel."
+    "validation": "Pick the wheel to install into (e.g. 'Toolkit') first."
    },
    "dry": {
     "outcome": "validation",
-    "validation": "Check at least one tool before clicking Uninstall from Toolkit wheel."
+    "validation": "Pick the wheel to install into (e.g. 'Toolkit') first."
    }
   },
-  "Custom Wheels / Wheel entries / Uninstall from Toolkit wheel [filled]": {
+  "Custom Wheels / Wheel entries / Uninstall from MAME wheel [filled]": {
    "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor uninstall-tools --tool refresh-favorites --add-to-system Toolkit --apply"
-     }
-    ],
     "filled": [
-     "checked Refresh Favorites"
+     "Wheel=MAME"
     ],
-    "outcome": "command"
+    "outcome": "validation",
+    "validation": "Check at least one tool before clicking Uninstall from MAME wheel."
    },
    "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor uninstall-tools --tool refresh-favorites --add-to-system Toolkit"
-     }
-    ],
     "filled": [
-     "checked Refresh Favorites",
+     "Wheel=MAME",
      "Folder=<CAB>/Staging"
     ],
-    "outcome": "command"
+    "outcome": "validation",
+    "validation": "Check at least one tool before clicking Uninstall from MAME wheel."
+   }
+  },
+  "Custom Wheels / Wheel entries / Uninstall from wheel": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Pick the wheel to uninstall from (e.g. 'Toolkit') first."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick the wheel to uninstall from (e.g. 'Toolkit') first."
    }
   },
   "Diagnostics / Audit a system / Audit all systems": {
@@ -1132,28 +1112,22 @@
   },
   "Games / Fix a game that launches the wrong program / Apply fix": {
    "apply": {
-    "outcome": "validation",
-    "validation": "Select a system and game first."
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor pc-fix-exe \"PC Games\" \"Space Garden\" --apply --exe \"<CAB>/PC/Space Garden/SpaceGarden.exe\""
+     }
+    ],
+    "outcome": "command"
    },
    "dry": {
-    "outcome": "validation",
-    "validation": "Select a system and game first."
-   }
-  },
-  "Games / Fix a game that launches the wrong program / Apply fix [filled]": {
-   "apply": {
-    "filled": [
-     "Executable path=<CAB>/PC/Space Garden\\SpaceGarden.exe"
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor pc-fix-exe \"PC Games\" \"Space Garden\" --exe \"<CAB>/PC/Space Garden/SpaceGarden.exe\""
+     }
     ],
-    "outcome": "validation",
-    "validation": "Select a system and game first."
-   },
-   "dry": {
-    "filled": [
-     "Executable path=<CAB>/PC/Space Garden\\SpaceGarden.exe"
-    ],
-    "outcome": "validation",
-    "validation": "Select a system and game first."
+    "outcome": "command"
    }
   },
   "Games / Fix a game that launches the wrong program / Browse": {
@@ -1207,7 +1181,13 @@
     "outcome": "command"
    },
    "dry": {
-    "outcome": "ui"
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor game remove --system \"Nintendo Entertainment System\" \"Orbit Runner (USA)\" --verbose"
+     }
+    ],
+    "outcome": "command"
    }
   },
   "Games / Manage the game wheel / Save order": {
@@ -1221,7 +1201,13 @@
     "outcome": "command"
    },
    "dry": {
-    "outcome": "ui"
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor game save-order --system \"Nintendo Entertainment System\" --order-file <CAPTURE>/<TMP>.txt"
+     }
+    ],
+    "outcome": "command"
    }
   },
   "Games / Manage the game wheel / Sort A→Z (by ROM name)": {
@@ -4301,7 +4287,7 @@
    "apply": {
     "commands": [
      {
-      "exit": 0,
+      "exit": 1,
       "run": "spindoctor config system set \"Nintendo Entertainment System\" --screenscraper-id 3 --thegamesdb-id 3 --rom-extensions \"<CAB>/Staging/report.csv\" --layout per-game-folder --emulator MAME --rom-path \"Orbit Runner (USA)\""
      }
     ],
@@ -4318,7 +4304,7 @@
    "dry": {
     "commands": [
      {
-      "exit": 0,
+      "exit": 1,
       "run": "spindoctor config system set \"Nintendo Entertainment System\" --screenscraper-id 3 --thegamesdb-id 3 --rom-extensions \"<CAB>/Staging/report.csv\" --layout per-game-folder --emulator MAME --rom-path \"Orbit Runner (USA)\""
      }
     ],

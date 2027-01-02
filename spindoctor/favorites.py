@@ -39,7 +39,7 @@ from .database import GameEntry, HyperspinDatabase, load_database
 from ._errors import humanize_oserror
 from ._text import read_windows_text, read_windows_text_with_encoding
 from ._utils import atomic_write_bytes, win_safe_folder
-from ._wheels import mark_synthetic, print_ledblinky_refresh, validate_target
+from ._wheels import mark_synthetic, print_ledblinky_refresh, synthetic_names, validate_target
 from .medialink import MirrorSourceIndex, LinkMode, apply_plan, plan_mirror, remove_target, _read_hs_video_dir, prune_mirrored_media
 from .rocketlauncher import (
     ensure_rl_game_exe,
@@ -70,10 +70,10 @@ class FavoriteStore:
     target_system: str = DEFAULT_FAV_SYSTEM
 
     def find(self, system: str, rom_name: str) -> Optional[FavoriteEntry]:
-        for e in self.entries:
-            if e.system == system and e.rom_name == rom_name:
-                return e
-        return None
+        """The entry for the game: one spelled the same, else in any capitals."""
+        same = [e for e in self.entries
+                if e.system == system and e.rom_name.casefold() == rom_name.casefold()]
+        return next((e for e in same if e.rom_name == rom_name), same[0] if same else None)
 
 
 # ─── persistence ──────────────────────────────────────────────────────────────
@@ -296,10 +296,11 @@ def sync_native(
     """
     import re as _re
 
-    seen = {(e.system, e.rom_name) for e in store.entries}
+    # HyperSpin's lists may spell a game in other capitals than the database.
+    seen = {(e.system, e.rom_name.casefold()) for e in store.entries}
 
     def _import_favorite(system: str, rom: str, display: str) -> bool:
-        key = (system, rom)
+        key = (system, rom.casefold())
         if key in seen:
             return False
         store.entries.append(_new_favorite(system, rom, display))
@@ -319,6 +320,9 @@ def sync_native(
 
     from .config import get_systems
     systems = [s for s in get_systems(config) if s != store.target_system]
+    # A wheel SpinDoctor builds has its games' entries as they are on their own
+    # wheels, marks included. Those are no favorites of its own.
+    built = {name.casefold() for name in synthetic_names(config)}
     total = len(systems)
     ini_found: list[str] = []       # systems with <System>_Favorites.ini
     txt_found: list[str] = []       # systems with favorites.txt
@@ -343,7 +347,7 @@ def sync_native(
         # file actually contains a favorite="1" marker.
         xml = sys_dir / f"{sys_name}.xml"
         xml_has_fav = False
-        if xml.is_file():
+        if sys_name.casefold() not in built and xml.is_file():
             try:
                 raw = _read_text_robust(xml)
                 xml_has_fav = bool(_FAV_RE.search(raw))
@@ -397,9 +401,9 @@ def sync_native(
                 rom = line.strip()
                 if not rom or rom.startswith(";") or rom.startswith("["):
                     continue
-                source = db.get(rom)
-                display = source.description if source else rom
-                if _import_favorite(sys_name, rom, display):
+                source = _game_in_any_case(db, rom)
+                if _import_favorite(sys_name, source.name if source else rom,
+                                    source.description if source else rom):
                     added += 1
                     sys_added += 1
                 ini_roms.append(rom)
@@ -424,9 +428,9 @@ def sync_native(
             txt_roms = _parse_favorites_txt(text)
             if txt_roms:
                 for rom in txt_roms:
-                    source = db.get(rom)
-                    display = source.description if source else rom
-                    if _import_favorite(sys_name, rom, display):
+                    source = _game_in_any_case(db, rom)
+                    if _import_favorite(sys_name, source.name if source else rom,
+                                        source.description if source else rom):
                         added += 1
                         sys_added += 1
             else:
@@ -471,6 +475,23 @@ def sync_native(
 
 
 # ─── synthetic system rebuild ────────────────────────────────────────────────
+
+def _one_per_game(
+    entries: Iterable[FavoriteEntry], config: Config,
+    src_cache: Optional[dict[str, Optional[HyperspinDatabase]]],
+) -> list[FavoriteEntry]:
+    """*entries* with each game once: older lists can hold one game in two
+    spellings that differ in capitals. The database's spelling stays."""
+    games: dict[tuple[str, str], FavoriteEntry] = {}
+    for e in entries:
+        key = (e.system, e.rom_name.casefold())
+        if key in games:
+            db = _safe_load(e.system, config, src_cache)
+            if db is None or db.get(e.rom_name) is None:
+                continue
+        games[key] = e
+    return list(games.values())
+
 
 def _sorted_entries(entries: Iterable[FavoriteEntry]) -> list[FavoriteEntry]:
     """Order favorites alphabetically by display title (case-insensitive).
@@ -589,7 +610,7 @@ def rebuild(
     if not config.hyperspin_dir:
         return summary
 
-    sorted_entries = _sorted_entries(store.entries)
+    sorted_entries = _sorted_entries(_one_per_game(store.entries, config, src_cache))
 
     if dry_run:
         # Preview-only: report counts without touching disk.
@@ -1161,7 +1182,18 @@ def _source_game(
             stacklevel=2,
         )
         return None
-    return source_db.get(rom_name)
+    return _game_in_any_case(source_db, rom_name)
+
+
+def _game_in_any_case(db: HyperspinDatabase, rom_name: str) -> Optional[GameEntry]:
+    """The game with exactly this name, else the only one that differs in capitals."""
+    game = db.get(rom_name)
+    if game is None:
+        folded = rom_name.casefold()
+        same = [g for name, g in db.games().items() if name.casefold() == folded]
+        if len(same) == 1:
+            game = same[0]
+    return game
 
 
 # ─── a wheel's own HyperSpin favorites list ──────────────────────────────────
@@ -1196,6 +1228,7 @@ class FavoriteChange:
     wheel_list: Optional[Path] = None  # the wheel's favorites.txt, if it has one
     wheel_changed: bool = False        # that list was written
     wheel_created: bool = False        # ... and didn't exist before
+    unmarked: list[Path] = field(default_factory=list)  # other files whose mark went
     store_changed: bool = False        # the store changed; the caller saves it
     notes: list[str] = field(default_factory=list)
 
@@ -1226,13 +1259,7 @@ def _wheel_game(
         db = load_database(system, config.databases_dir)
     except (ValueError, OSError):
         return None, None
-    game = db.get(rom_name)
-    if game is None:
-        folded = rom_name.casefold()
-        same = [g for name, g in db.games().items() if name.casefold() == folded]
-        if len(same) == 1:
-            game = same[0]
-    return db, game
+    return db, _game_in_any_case(db, rom_name)
 
 
 def _read_wheel_list(path: Path) -> tuple[bytes, str, str]:
@@ -1307,20 +1334,44 @@ def _remove_from_wheel_list(
     Returns ``(path, changed)``; *path* is ``None`` when the wheel has no list.
     """
     path = _find_favorites_txt(sys_dir)
-    if path is None:
-        return None, False
+    return path, path is not None and _remove_line(path, name, tmp_dir, dry_run)
+
+
+def _remove_line(path: Path, name: str, tmp_dir: Optional[Path], dry_run: bool) -> bool:
     _data, text, encoding = _read_wheel_list(path)
     bom = "﻿" if text.startswith("﻿") else ""
     lines = _LIST_LINE_RE.findall(text[len(bom):])
     target = name.strip().casefold()
     kept = [line for line in lines if line.strip().casefold() != target]
     if len(kept) == len(lines):
-        return path, False
+        return False
     rest = "".join(kept)
     payload = (bom + rest).encode(encoding, errors="surrogateescape") if rest.strip() else b""
     if not dry_run:
         atomic_write_bytes(path, payload, tmp_dir)
-    return path, True
+    return True
+
+
+def _unmark_in_database(xml_path: Path, name: str, config: Config, dry_run: bool) -> bool:
+    """Take ``favorite="1"`` off *name* (any case). Every other byte stays, and
+    the file is backed up first, as :func:`clear_native_favorites` does."""
+    from .startup_script import backup
+
+    def unmark(match: "re.Match[str]") -> str:
+        tag = match.group(0)
+        if _tag_name(tag).casefold() != name.casefold() or not _is_marked(tag):
+            return tag
+        return _FAVORITE_ATTR_RE.sub("", tag, count=1)
+
+    content, encoding = read_windows_text_with_encoding(xml_path)
+    updated = _GAME_TAG_RE.sub(unmark, content)
+    if updated == content:
+        return False
+    if not dry_run:
+        data = updated.encode(encoding, errors="surrogateescape")
+        backup(xml_path, config)
+        atomic_write_bytes(xml_path, data, config.effective_atomic_tmp_dir)
+    return True
 
 
 def _other_wheel_marks(
@@ -1389,10 +1440,11 @@ def remove_favorite(
 ) -> FavoriteChange:
     """Take *rom_name* off its own wheel's list, the Favorites wheel or both.
 
-    Notes say where the game is still marked, so the next rebuild would put
-    it back on the Favorites wheel (or leave it there).  A changed *store* is
-    left for the caller to save.  With *dry_run*, the wheel's list is left
-    alone and the change says what would happen.
+    Its own wheel's other marks (``<System>_Favorites.ini`` and ``favorite="1"``
+    in the database) go with the list.  Notes say where a game taken off the
+    Favorites wheel alone is still marked, so the next rebuild puts it back.
+    A changed *store* is left for the caller to save.  With *dry_run*, the
+    wheel's files are left alone and the change says what would happen.
     """
     if wheel not in WHEEL_CHOICES:
         raise ValueError(f"wheel must be one of {WHEEL_CHOICES}, not {wheel!r}")
@@ -1419,31 +1471,37 @@ def remove_favorite(
         change.wheel_list, change.wheel_changed = _remove_from_wheel_list(
             sys_dir, name, config.effective_atomic_tmp_dir, dry_run,
         )
+        # A mark left in either file brings the game back at the next rebuild.
+        ini = sys_dir / f"{system}_Favorites.ini"
+        if ini.is_file() and _remove_line(ini, name, config.effective_atomic_tmp_dir, dry_run):
+            change.unmarked.append(ini)
+        if db is not None and game is not None and game.extra_attrs.get("favorite", "") == "1" \
+                and _unmark_in_database(db.xml_path, name, config, dry_run):
+            change.unmarked.append(db.xml_path)
     if wheel != WHEEL_OWN:
-        for candidate in dict.fromkeys((rom_name, name)):
-            if remove(store, system, candidate):
-                change.store_changed = True
-                name = candidate
-                break
+        entry = store.find(system, rom_name)
+        while entry is not None:            # an older list can hold two spellings of it
+            store.entries.remove(entry)
+            change.store_changed = True
+            name = entry.rom_name
+            entry = store.find(system, rom_name)
     change.rom_name = name
 
-    if sys_dir is not None:
+    if sys_dir is not None and wheel == WHEEL_FAVORITES:
         marks = _other_wheel_marks(sys_dir, system, db, game, name)
-        if wheel == WHEEL_FAVORITES:
-            listed = _find_favorites_txt(sys_dir)
-            if listed is not None:
-                try:
-                    text = _read_text_robust(listed)
-                except OSError:
-                    text = ""
-                if name.casefold() in {r.casefold() for r in _parse_favorites_txt(text)}:
-                    marks.insert(0, listed.name)
+        listed = _find_favorites_txt(sys_dir)
+        if listed is not None:
+            try:
+                text = _read_text_robust(listed)
+            except OSError:
+                text = ""
+            if name.casefold() in {r.casefold() for r in _parse_favorites_txt(text)}:
+                marks.insert(0, listed.name)
         if marks:
-            hint = (" Use --wheel both to take it off its own wheel too."
-                    if wheel == WHEEL_FAVORITES else "")
             change.notes.append(
                 f"{system} still marks it as a favorite in {', '.join(marks)}, so the "
-                f"next 'fav rebuild' puts it back on the Favorites wheel.{hint}"
+                "next 'fav rebuild' puts it back on the Favorites wheel. "
+                "Use --wheel both to take it off its own wheel too."
             )
     if wheel == WHEEL_OWN and any(store.find(system, n) for n in (rom_name, name)):
         change.notes.append(
@@ -1461,9 +1519,11 @@ def change_lines(change: FavoriteChange, *, removing: bool = False) -> list[tupl
         if change.wheel_changed:
             lines.append((mark, f"{label}  ({change.system} wheel's favorites: {change.wheel_list})"))
         elif removing:
-            lines.append(("=", f"{label} isn't a favorite on the {change.system} wheel"))
+            if not change.unmarked:
+                lines.append(("=", f"{label} isn't a favorite on the {change.system} wheel"))
         else:
             lines.append(("=", f"{label} is already a favorite on the {change.system} wheel"))
+    lines.extend((mark, f"{label}  (its favorite mark in {path})") for path in change.unmarked)
     if change.wheel != WHEEL_OWN:
         if change.store_changed:
             lines.append((mark, f"{label}  (Favorites wheel; run 'fav rebuild --apply' to update it)"))
@@ -1707,7 +1767,7 @@ def _run_command(args: argparse.Namespace, config: Config, store: FavoriteStore)
             print("  system INI: skipped (rocketlauncher_dir not set)")
         if args.apply:
             print_ledblinky_refresh(config, store.target_system)
-        return 0
+        return 1 if summary.media_errors else 0
 
     if args.cmd == "clear":
         if not args.apply:

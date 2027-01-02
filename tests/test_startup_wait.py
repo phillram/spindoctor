@@ -95,6 +95,7 @@ def _install(monkeypatch, tmp_path, *args):
     return CliRunner().invoke(cli, ["install-tools", *args, "--output-dir", str(tmp_path / "out")])
 
 
+@pytest.mark.usefixtures("isolated_config")
 def test_install_tools_sets_the_wait_of_each_startup_helper(monkeypatch, tmp_path):
     out = tmp_path / "out"
     names = [m.SETTINGS_FILE for m in (idle_tour, hyperspin_watchdog)]

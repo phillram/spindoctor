@@ -662,6 +662,30 @@ def test_rebuild_excludes_favorites_system_via_fallback(config_home, tmp_path):
     assert "Favorites" not in db_text
 
 
+def test_preview_counts_only_the_games_the_refresh_keeps(config_home, tmp_path, capsys):
+    """And a picture that can't be written makes the refresh fail, after the rest of it."""
+    hs, rl = tmp_path / "hs", tmp_path / "rl"
+    (tmp_path / "roms" / "MAME").mkdir(parents=True)
+    (hs / "Databases" / "MAME").mkdir(parents=True)
+    (hs / "Databases" / "MAME" / "MAME.xml").write_text(
+        '<menu><game name="mslug"><description>Metal Slug</description></game></menu>', encoding="utf-8")
+    art = hs / "Media" / "MAME" / "Images" / "Artwork1"
+    art.mkdir(parents=True)
+    (art / "mslug.png").write_bytes(b"w")
+    _write_stats_ini(rl / "Settings" / "Global Statistics" / "MAME.ini",
+                     [("mslug", "2026-05-01 12:00:00", 3), ("not on the wheel", "2026-05-02 12:00:00", 1)])
+    save_config(Config(roms_dir=str(tmp_path / "roms"), hyperspin_dir=str(hs), rocketlauncher_dir=str(rl)))
+    assert recent.main(["rebuild"]) == 0
+    assert "entries:    1" in capsys.readouterr().out
+
+    blocked = hs / "Media" / "Recently Played" / "Images" / "Artwork1"
+    blocked.parent.mkdir(parents=True)
+    blocked.touch()                     # a file where the folder belongs
+    assert recent.main(["rebuild", "--media-mode", "copy", "--apply"]) == 1
+    out, err = capsys.readouterr()
+    assert "mslug.png" in err and "launchers:  1" in out
+
+
 def test_rebuild_uses_description_not_rom_name(config_home, tmp_path):
     """Regression: wheel description must come from the DB description field, not the ROM filename."""
     hs = tmp_path / "hs"

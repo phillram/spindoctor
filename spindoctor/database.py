@@ -421,6 +421,32 @@ class HyperspinDatabase:
         # A new dict on the same entry, so a caller holding it sees the stop.
         heir.extra_attrs = attrs
 
+    def _move_letter_stops(self) -> None:
+        """Give each letter-jump stop to the first game of its character in the
+        new order, as HyperList marks them.
+
+        "The Addams Family" among the A's doesn't take the stop of "t". A
+        character with several stops, or with a stop whose ``image`` is another
+        one, was set up by hand and stays.
+        """
+        marked: dict[str, list[GameEntry]] = {}
+        first: dict[str, GameEntry] = {}
+        for game in self._games.values():
+            char = letter_stop_char(game)
+            if is_letter_stop(game):
+                marked.setdefault(char, []).append(game)
+            if game_sort_key(game.name, game.description)[:1] == char:
+                first.setdefault(char, game)
+        for char, stops in marked.items():
+            old, new = stops[0], first.get(char)
+            if len(stops) > 1 or new is None or new is old or (
+                    old.extra_attrs.get("image") or char).strip().lower() != char:
+                continue
+            # New dicts on the same entries, and blanked, not deleted: see upsert_copy.
+            new.extra_attrs = {**(new.extra_attrs or {}),
+                               **{k: old.extra_attrs[k] for k in _LETTER_STOP_ATTRS if k in old.extra_attrs}}
+            old.extra_attrs = {k: "" if k in _LETTER_STOP_ATTRS else v for k, v in old.extra_attrs.items()}
+
     def _list_order(self) -> list[str]:
         """Game names in the order :meth:`save` writes them: the wheel's order."""
         if self._root is None and not (self._enabled_as_attribute or self._preserve_order):
@@ -432,7 +458,8 @@ class HyperspinDatabase:
 
         Games not present in *names* are appended after the ordered entries
         so no entries are silently dropped.  Also physically reorders the
-        XML elements so the saved file reflects the new order.
+        XML elements so the saved file reflects the new order, and gives each
+        letter's jump stop to the game that now comes first in it.
         """
         self._ensure_loaded()
         name_set = set(names)
@@ -444,6 +471,7 @@ class HyperspinDatabase:
             if n not in name_set:
                 new_games[n] = g
         self._games = new_games
+        self._move_letter_stops()
 
         if self._root is not None and self._game_elements:
             ordered_els = []
@@ -1257,6 +1285,12 @@ def _wheel_sort_key(value: str) -> str:
         if lower.startswith(article):
             return lower[len(article):]
     return lower
+
+
+def game_sort_key(name: str, description: str = "", by: str = "description") -> str:
+    """What a game is sorted by on an A to Z wheel: its title, or its ROM name when
+    *by* is ``"name"`` or it has no title."""
+    return _wheel_sort_key((description if by == "description" else "").strip() or name.strip())
 
 
 def _longest_az_run(keys: list[str]) -> list[int]:

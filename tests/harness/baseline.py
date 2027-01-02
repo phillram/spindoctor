@@ -230,8 +230,10 @@ class _Normalizer:
         text = re.sub(r"([A-Za-z]:(?:\\\\|\\|/)+(?:Users|home)(?:\\\\|\\|/)+)[^\\/\"'\s<>]+",
                       r"\1<USER>", text, flags=re.I)
         # One spelling of a path on every platform: forward slashes after a placeholder.
-        text = re.sub(r"(<(?:CAB|HOME|CAPTURE|SANDBOX|TEMP)>)([^\s\"']*)",
-                      lambda m: m.group(1) + m.group(2).replace("\\\\", "/").replace("\\", "/"), text)
+        # One in double quotes, as a command line has it, can hold spaces.
+        text = re.sub(r'(?:(?<=")<(?:CAB|HOME|CAPTURE|SANDBOX|TEMP)>[^"\n]*(?="))'
+                      r"|<(?:CAB|HOME|CAPTURE|SANDBOX|TEMP)>[^\s\"']*",
+                      lambda m: m.group().replace("\\\\", "/").replace("\\", "/"), text)
         return text
 
 

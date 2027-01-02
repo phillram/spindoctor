@@ -103,11 +103,12 @@ In the GUI it's **Custom Wheels → Cabinet tools for HyperSpin**. Each tool is
 listed with what it does and where it is installed (refreshed after each
 install or uninstall, or with **Check status**):
 
-- **Wheel entries**: pick the wheel (Toolkit by default), check the tools and
+- **Wheel entries**: pick the wheel (Toolkit, if you have one), check the tools and
   click **Install into Toolkit wheel** or **Uninstall from Toolkit wheel**;
   the buttons name the wheel picked and follow **Apply changes** (off: a
   preview). **Or for HyperHQ's Tools menu** writes the same tools as `.bat`
-  files to a folder instead.
+  files to a folder instead; a folder of your own is remembered, and
+  `uninstall-tools` looks there too.
 - **Start with HyperSpin**: `idle-tour` and `hyperspin-watchdog`, with
   **Add to HyperSpin's startup** and **Remove from HyperSpin's startup**.
 

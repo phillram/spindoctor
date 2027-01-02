@@ -226,29 +226,37 @@ def write(path: Path, text: str) -> None:
     write_windows_text(path, text)
 
 
+def helper_bat(config, bat_name: str) -> Optional[Path]:
+    """The *bat_name* this cabinet's Startup Script starts, whether or not the
+    file exists; ``None`` when it starts none. Raises ``OSError`` when the
+    Startup Script's list can't be read."""
+    script = find(getattr(config, "hyperspin_dir", "") or "")
+    if script.path is None:
+        return None
+    for entry in entries(read_editable_text(script.path)):
+        target = entry.target.strip().strip('"')
+        if PureWindowsPath(target).name.lower() != bat_name.lower():
+            continue
+        # The Startup Script runs each entry from its folder, its own when relative.
+        folder = Path(entry.working_dir.strip().strip('"') or ".")
+        if not folder.is_absolute():
+            folder = script.path.parent / folder
+        return Path(target) if Path(target).is_absolute() else folder / target
+    return None
+
+
 def helper_settings_path(config, bat_name: str, settings_file: str) -> Optional[Path]:
     """The settings file a startup helper reads: *settings_file* beside the
     *bat_name* this cabinet's Startup Script starts (install-tools may have
     written it to any ``--output-dir``), else in install-tools' default
     folder, ``<rocketlauncher_dir>\\Modules\\HyperLaunch\\Tools\\spindoctor``;
     ``None`` with neither.  The file itself may not exist yet."""
-    script = find(getattr(config, "hyperspin_dir", "") or "")
-    if script.path is not None:
-        try:
-            items = entries(read_editable_text(script.path))
-        except OSError:
-            items = []
-        for entry in items:
-            target = entry.target.strip().strip('"')
-            if PureWindowsPath(target).name.lower() != bat_name.lower():
-                continue
-            # The Startup Script runs each entry from its folder, its own when relative;
-            # the .bat reads the settings beside itself (%~dp0).
-            folder = Path(entry.working_dir.strip().strip('"') or ".")
-            if not folder.is_absolute():
-                folder = script.path.parent / folder
-            bat = Path(target) if Path(target).is_absolute() else folder / target
-            return bat.parent / settings_file
+    try:
+        bat = helper_bat(config, bat_name)
+    except OSError:
+        bat = None
+    if bat is not None:
+        return bat.parent / settings_file      # the .bat reads them beside itself (%~dp0)
     rl = getattr(config, "rocketlauncher_dir", "") or ""
     if rl:
         return Path(rl) / "Modules" / "HyperLaunch" / "Tools" / "spindoctor" / settings_file

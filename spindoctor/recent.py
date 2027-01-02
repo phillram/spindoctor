@@ -608,6 +608,7 @@ def rebuild(
         for r in top
     ]
     if dry_run:
+        pseudo_entries = drop_unlisted(config, target_system, pseudo_entries, {})
         summary = RecentSummary(target_system=target_system)
         summary.entries = len(pseudo_entries)
         if not skip_launchers:
@@ -755,7 +756,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             print(f"  WARNING:    {w}", file=sys.stderr)
         if args.apply:
             print_ledblinky_refresh(config, args.target_system)
-        return 0
+        return 1 if summary.media_errors else 0
 
     if args.cmd == "clear":
         if not config.hyperspin_dir and not config.rocketlauncher_dir:

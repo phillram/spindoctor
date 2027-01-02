@@ -75,6 +75,37 @@ class PcSetup:
         return any(self._state(lambda key, s=section: s.get(key.lower(), "").strip('"').strip())
                    in (STARTS, UNKNOWN) for section in _read_rl_ini(ini).values())
 
+    def uses_pclauncher(self, game: str) -> Optional[bool]:
+        """Whether RocketLauncher starts *game* through PCLauncher. None when it has no
+        settings for the wheel yet."""
+        src = self.look.game_source(self.system, game, self.overrides)[0] if self.look else None
+        if src is None or not src.emulator:
+            return None
+        module = self.look.module_file(src)
+        return "pclauncher" in (src.emulator.lower(), module.stem.lower() if module else "")
+
+    def emulator(self, game: str) -> str:
+        """The emulator RocketLauncher starts *game* with, or "" when it has no settings for it."""
+        src = self.look.game_source(self.system, game, self.overrides)[0] if self.look else None
+        return src.emulator if src is not None else ""
+
+    def game_folder(self, game: str) -> Optional[Path]:
+        """Where to look for *game*'s programs: its folder in the wheel's ROM folder, else
+        the one its settings start it from. None when neither is there."""
+        if self.roms is not None:
+            for name in dict.fromkeys((game, _win_safe_stem(game))):
+                if (self.roms / name).is_dir():
+                    return self.roms / name
+        if self.look is None:
+            return None
+        program = _resolve_rom_path(self._setting(game, "Application"), self.rl_dir)
+        for folder in (_resolve_rom_path(self._setting(game, "WorkingFolder"), self.rl_dir),
+                       program.parent if program is not None else None):
+            # A whole drive is no game's folder, and takes minutes to read.
+            if folder is not None and folder not in (self.rl_dir, Path(folder.anchor)) and folder.is_dir():
+                return folder
+        return None
+
     def only_shared(self, game: str) -> bool:
         """True for a working game with no INI of its own: writing one would take
         the place of the program set for it in the wheel's shared INI."""

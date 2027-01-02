@@ -35,9 +35,9 @@ def _wheel(tmp_path, entries=(), rom_path=None):
     return Config(hyperspin_dir=str(hs), rocketlauncher_dir=str(rl)), hs, rl
 
 
-def _bat(folder: Path, name: str) -> None:
+def _bat(folder: Path, name: str, body: str = "spindoctor-fav rebuild --apply") -> None:
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / f"{name}.bat").write_text("@echo off\r\n", encoding="utf-8")
+    (folder / f"{name}.bat").write_text(f"@echo off\r\n{body}\r\n", encoding="utf-8")
 
 
 def _startup_script(hs: Path, *targets: str) -> None:
@@ -48,7 +48,7 @@ def _startup_script(hs: Path, *targets: str) -> None:
         "[Startup Program]\r\nExecutable=HyperSpin Startup Script.exe\r\n"
         f"Working_Directory={script_dir}\\\r\n", encoding="utf-8")
     (script_dir / "HyperSpin Startup Script.exe").write_bytes(b"MZ")
-    lines = "".join(f"Program_To_Run_Target_{n}={t}\r\nProgram_To_Run_Working_Dir_{n}=C:\\x\r\n"
+    lines = "".join(f"Program_To_Run_Target_{n}={t}\r\nProgram_To_Run_Working_Dir_{n}=\r\n"
                     for n, t in enumerate(targets, start=1))
     (script_dir / "HyperSpin Startup Script.ini").write_text(
         f"[Startup]\r\n{lines}[Exit]\r\n", encoding="utf-8")
@@ -103,9 +103,28 @@ def test_startup_tools_follow_the_startup_script(tmp_path):
     cfg, hs, rl = _wheel(tmp_path)
     _startup_script(hs, "HyperSearch.exe", '"Idle Tour.bat"')
     _bat(rl / "Modules" / "HyperLaunch" / "Tools" / "spindoctor", "HyperSpin Watchdog")
+    assert ts.statuses(cfg, "Toolkit")["idle-tour"] == "starts with HyperSpin, but its .bat file is missing"
+    _bat(hs / "Utilities" / "Startup and Exit", "Idle Tour")
     found = ts.statuses(cfg, "Toolkit")
     assert found["idle-tour"] == "starts with HyperSpin"
     assert found["hyperspin-watchdog"] == "files only: not started with HyperSpin"
+
+
+def test_another_programs_bat_or_one_whose_exe_is_gone_is_not_an_install(tmp_path):
+    cfg, _hs, rl = _wheel(tmp_path, entries=("Restart Button Lights", "Refresh All"))
+    folder = rl / "Modules" / "PCLauncher" / "Toolkit"
+    exe = tmp_path / "SpinDoctor" / "spindoctor-gui.exe"
+    _bat(folder, "Restart Button Lights", "RestartLights.exe")
+    _bat(folder, "Restart Cabinet", "shutdown /r")
+    _bat(folder, "Refresh All", f'"{exe}" --run-tool spindoctor-fav rebuild --apply')
+    found = ts.statuses(cfg, "Toolkit")
+    assert found["restart-button-lights"] == f"on the Toolkit wheel, but {ts.ANOTHER}"
+    assert found["restart-cabinet"] == f"{ts.NOT_INSTALLED}: {ts.ANOTHER}"
+    assert found["refresh-all"] == ("on the Toolkit wheel, but the SpinDoctor program it runs is gone: "
+                                    "install it again")
+    exe.parent.mkdir()
+    exe.touch()
+    assert ts.statuses(cfg, "Toolkit")["refresh-all"] == "on the Toolkit wheel"
 
 
 def test_a_database_that_cant_be_read_is_a_status(tmp_path):

@@ -434,6 +434,7 @@ def scrub_app(monkeypatch):
     app.asked = []
     monkeypatch.setattr(app, "_run_cli", lambda binary, args: app.ran.append(args), raising=False)
     monkeypatch.setattr(app, "_flash_validation", lambda msg: app.flashed.append(msg), raising=False)
+    monkeypatch.setattr(app, "_append_output", lambda msg: app.flashed.append(msg), raising=False)
 
     def ask(title, message):
         app.asked.append(message)
@@ -489,13 +490,28 @@ def test_gui_game_names_need_a_game_mode(scrub_app):
     assert app.ran == [] and app.flashed
 
 
-def test_gui_picks_refuse_favorites_in_the_same_run(scrub_app):
+@pytest.mark.parametrize("apply_", [False, True])
+def test_gui_picks_leave_the_favorites_checked_by_default(scrub_app, apply_):
+    """The run was refused until Favorites, which starts out checked, was unchecked."""
     app = scrub_app
     app._scrub_favorites_var.set(True)
     app._scrub_stats_mode_var.set(app.modes[1])
     app._scrub_games_var.set("sf2")
+    app._global_apply_var.set(apply_)
     app._run_scrub()
-    assert app.ran == [] and "separate run" in app.flashed[0]
+    assert app.ran == [["scrub", "--stats", "--game", "sf2"] + ["--apply"] * apply_]
+    assert "favorites stay" in app.flashed[0]
+    assert not apply_ or "favorites stay" in app.asked[0]
+
+
+@pytest.mark.parametrize("field", ["_scrub_games_var", "_scrub_wheels_var"])
+def test_gui_typed_names_are_not_ignored_without_play_statistics(scrub_app, field):
+    app = scrub_app
+    app._scrub_favorites_var.set(True)
+    app._scrub_stats_var.set(False)
+    getattr(app, field).set("sf2")
+    app._run_scrub()
+    assert app.ran == [] and "check Play statistics" in app.flashed[0]
 
 
 def test_gui_every_game_keeps_the_old_full_scrub(scrub_app):

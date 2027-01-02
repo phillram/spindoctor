@@ -64,7 +64,8 @@ Section `[IdleTour]` in the helper's settings INI, read at tour startup:
 
 Edit supported counts/limits/skip settings through **Custom Wheels → Idle Tour
 settings** or `toolkit idle-tour-settings --help` (which also sets
-`ReturnSpinMs`); preview before Apply.
+`ReturnSpinMs`). **Save settings** and the command write at once; there is no
+preview.
 Other keys are edited in the INI. Restart the tour/HyperSpin to reload.
 
 ![Idle Tour settings, at their defaults](screenshots/07-custom-wheels-idle-tour.png)

@@ -4,9 +4,10 @@ from __future__ import annotations
 import pytest
 
 from spindoctor.config import Config, save_config
+from spindoctor.database import HyperspinDatabase
 from spindoctor.favorites import (
     FavoriteStore, FavoritesUnreadableError, _resolve_target_names, FavoriteEntry,
-    add, clear_native_favorites, load_store, rebuild, remove, save_store,
+    add, clear_native_favorites, load_store, rebuild, remove, remove_favorite, save_store,
     sync_native, _read_text_robust, _find_favorites_txt, _parse_favorites_txt,
 )
 from spindoctor.medialink import LinkMode
@@ -229,6 +230,29 @@ def test_sync_native_reports_no_favorites_found(config_home, tmp_path, monkeypat
     # Notes should describe what was checked and give actionable guidance
     combined = " ".join(notes)
     assert "databases_dir" in combined or "_Favorites.ini" in combined
+
+
+def test_a_game_in_other_capitals_is_one_favorite(config_home, tmp_path, monkeypatch):
+    """HyperSpin's list and the database can spell a game differently."""
+    roms, hs, rl = _build_layout(tmp_path)
+    monkeypatch.setattr("spindoctor.favorites.FAVORITES_FILE", config_home / "favorites.json")
+    cfg = _cfg(roms, hs, rl)
+    folder = hs / "Databases" / "Super Nintendo"
+    (folder / "Super Nintendo.xml").write_text(
+        '<menu><game name="Tetris" favorite="1"><description>Tetris</description></game></menu>', encoding="utf-8")
+    (folder / "favorites.txt").write_text("TETRIS\n", encoding="utf-8")
+    store = FavoriteStore()
+    assert sync_native(store, cfg)[0] == 1
+    assert [e.rom_name for e in store.entries] == ["Tetris"]
+
+    # An older version saved both spellings: the wheel shows one, and Remove takes off both.
+    store = FavoriteStore(entries=[FavoriteEntry("Super Nintendo", name, name, "") for name in ("TETRIS", "Tetris")])
+    assert sync_native(store, cfg)[0] == 0
+    assert rebuild(store, cfg, skip_media=True, dry_run=True).entries == 1
+    rebuild(store, cfg, skip_media=True)
+    assert list(HyperspinDatabase("Favorites", hs / "Databases" / "Favorites" / "Favorites.xml").games()) == ["Tetris"]
+    remove_favorite(store, cfg, "Super Nintendo", "tetris")
+    assert store.entries == []
 
 
 def test_sync_native_reads_utf8_bom_favorites(config_home, tmp_path, monkeypatch):

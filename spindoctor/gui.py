@@ -40,10 +40,12 @@ from pathlib import Path
 from typing import Callable, Deque, Iterable, Optional, Sequence
 
 from . import __app_name__, __version__
+from ._wheels import DEFAULT_SYNTHETIC_NAMES
 from .config import (
     CONFIG_DIR, CONFIG_FILE, FILE_SETTINGS, REQUIRED_FOLDERS, Config, get_systems, load_config, save_config,
 )
-from .database import load_database
+from .database import game_sort_key, load_database
+from .pc_setup import PcSetup
 from .rocketlauncher import list_exe_candidates
 from ._utils import format_bytes as _format_bytes_util, numbered_path_key
 from ._runtime import (
@@ -983,6 +985,20 @@ def _split_command(raw: str) -> list[str]:
     if arg is not None:
         args.append(arg)
     return args
+
+
+def _listed(names: Sequence[str]) -> str:
+    if len(names) < 3:
+        return " and ".join(names)
+    return ", ".join(names[:-1]) + ", and " + names[-1]
+
+
+def _with_names(command: Sequence[str], names: Sequence[str], options: Sequence[str] = ()) -> list[str]:
+    """*command* with *names* and *options*. A name that starts with "-" goes last,
+    behind "--": the command would take it for an option."""
+    if any(name.startswith("-") for name in names):
+        return [*command, *options, "--", *names]
+    return [*command, *names, *options]
 
 
 def _option_values(args: Sequence[str], *names: str) -> list[str]:
@@ -6202,7 +6218,7 @@ class _SpinDoctorGUI:
         var = getattr(self, "_fav_wheel_var", None)
         wheel = dict(_FAV_WHEEL_LABELS).get(var.get() if var is not None else "", "own")
         apply_flag = ["--apply"] if self._global_apply_var.get() else []
-        self._run_cli("spindoctor", ["fav", "add", sys_, rom, "--wheel", wheel] + apply_flag)
+        self._run_cli("spindoctor", _with_names(["fav", "add"], [sys_, rom], ["--wheel", wheel] + apply_flag))
 
     def _fav_remove(self) -> None:
         sys_ = self._fav_system_var.get().strip()
@@ -6210,24 +6226,17 @@ class _SpinDoctorGUI:
         if not sys_ or not rom:
             self._flash_validation("Pick a system and select a game.")
             return
-        # Confirm before removing — matches the pattern used by the
-        # other destructive controls (ignore remove, mainmenu remove,
-        # curate delete). The favorite itself is reversible via
-        # `fav add` but the user shouldn't have to know that to feel
-        # safe clicking the button.
-        if not self.messagebox.askyesno(
+        if self._global_apply_var.get() and not self.messagebox.askyesno(
             "Remove favorite?",
-            f"Remove {rom!r} from the {sys_} wheel's favorites and from "
-            f"the cross-system Favorites wheel?\n\nThe next `fav rebuild "
-            "--apply` will regenerate the Favorites wheel without this "
-            "entry. Adding it back later is a one-click operation via the "
-            "Add button above.",
+            f"Remove {rom!r} from the {sys_} wheel's favorites and from the Favorites wheel?\n\n"
+            "It leaves the Favorites wheel the next time that wheel is refreshed. "
+            "Add puts the game back.",
         ):
             return
         # Both lists: a game left on its wheel's own list comes back to
         # the Favorites wheel at the next rebuild.
         apply_flag = ["--apply"] if self._global_apply_var.get() else []
-        self._run_cli("spindoctor", ["fav", "remove", sys_, rom, "--wheel", "both"] + apply_flag)
+        self._run_cli("spindoctor", _with_names(["fav", "remove"], [sys_, rom], ["--wheel", "both"] + apply_flag))
 
     def _fav_list(self) -> None:
         self._run_cli("spindoctor", ["fav", "list"])
@@ -6290,20 +6299,32 @@ class _SpinDoctorGUI:
             return
 
         total = len(steps)
+        if not self._chain_start(total):
+            return
+        failed: list[str] = []
 
-        def run_next(remaining: list[tuple[str, str, list[str]]], rc: int) -> None:
-            if rc != 0:
-                self._append_output(f"\nStopped — previous step exited with code {rc}.\n")
-                return
+        def run_next(remaining: list[tuple[str, str, list[str]]]) -> None:
             if not remaining:
-                self._append_output("\nWheel refresh complete.\n")
+                self._chain_end()
+                # One wheel's trouble doesn't keep the others from being built.
+                result = (f"Wheel refresh finished with problems: {_listed(failed)}. "
+                          "See the lines above, or the History page."
+                          if failed else "Wheel refresh complete.")
+                self._append_output(f"\n{result}\n")
+                self._set_status(result)
                 return
             step_num = total - len(remaining) + 1
+            self._chain_advance(step_num)
             name, binary, args = remaining[0]
-            self._set_status(f"Step {step_num}/{total}: {name}")
-            self._run_cli(binary, args, on_complete=lambda code: run_next(remaining[1:], code))
 
-        run_next(steps, 0)
+            def on_complete(code: int) -> None:
+                if code != 0:
+                    failed.append(name)
+                run_next(remaining[1:])
+
+            self._run_cli(binary, args, on_complete=on_complete)
+
+        run_next(steps)
 
     def _confirm_wheel_binary_versions(self, binaries: Iterable[str]) -> bool:
         """Warn if any wheel-builder exe's version differs from this GUI's.
@@ -7022,6 +7043,14 @@ class _SpinDoctorGUI:
             ("_lg_system_combo",       "_lg_system_var",       None),
             ("_tools_wheel_combo",     "_tools_wheel_var",     "Toolkit"),
         ]
+        left_out = {
+            # HyperSpin's own menu is no system of its own. Still listed for the
+            # page that can take it off the menu, if it is on it.
+            **dict.fromkeys(("_ovr_system_combo", "_organize_system_combo", "_tools_wheel_combo"), {"main menu"}),
+            "_mainmenu_system_combo": {"main menu"} - _wheel,
+            # Nor do the wheels SpinDoctor builds have games of their own.
+            "_fav_system_combo": {"main menu", "toolkit", *(n.lower() for n in DEFAULT_SYNTHETIC_NAMES)},
+        }
         # Track which combos already have the badge-stripping binding so we
         # don't accumulate duplicate bindings across repeated _refresh_systems()
         # calls (tabs build lazily, so combos may be created mid-session).
@@ -7034,20 +7063,21 @@ class _SpinDoctorGUI:
             if combo is None:
                 continue
             optional_scope = combo_attr in ("_ignore_system_combo", "_match_system_combo")
-            combo["values"] = ([""] + display_systems) if optional_scope else display_systems
+            offered = [s for s in systems if s.lower() not in left_out.get(combo_attr, ())]
+            combo["values"] = ([""] if optional_scope else []) + _badged(offered)
             var = getattr(self, var_attr, None)
             if var is None:
                 continue
-            if systems and not var.get() and var_attr not in followers:
+            if offered and not var.get() and var_attr not in followers:
                 # Sidebar-following vars are left to _push_current_system
                 # below, which also runs their refresher (game lists);
                 # setting them here made it skip them.
-                # If a default is supplied AND that default is in the list,
-                # use it. Otherwise fall back to systems[0] — never set the
-                # var to a value that isn't in the dropdown, or the user
-                # sees a system that doesn't exist and the resulting argv
-                # references it.
-                var.set(default if default in systems else systems[0])
+                # Never set the var to a value that isn't in the dropdown, or
+                # the user sees a system that doesn't exist and the resulting
+                # argv references it. Without its *default*, a picker that has
+                # one stays empty: another system would be a guess.
+                var.set(offered[0] if default is None
+                        else next((s for s in offered if s.lower() == default.lower()), ""))
             # Add a one-time binding that strips the "(Not in wheel)" badge
             # from the var the moment the user picks from the dropdown so that
             # every downstream CLI call always receives the clean system name.
@@ -7332,6 +7362,11 @@ class _SpinDoctorGUI:
             return
         backup_dir = self._scrub_backup_var.get().strip()
         apply_ = self._global_apply_var.get()
+        if not do_stats and (self._scrub_games_var.get().strip(" |") or self._scrub_wheels_var.get().strip(" |")):
+            self._flash_validation(
+                "The wheels and games typed are for play statistics: check Play statistics, or empty them."
+            )
+            return
         picked = self._scrub_picked_stats_args() if do_stats else []
         if picked is None:
             return
@@ -7413,12 +7448,9 @@ class _SpinDoctorGUI:
     def _run_scrub_picked(self, picked: list[str], backup_dir: str, apply_: bool,
                           favorites_checked: bool) -> None:
         """``scrub --stats`` for picked wheels / games: edits the statistics."""
-        if favorites_checked:
-            self._flash_validation(
-                "Uncheck Favorites and HyperSpin favorites to clear the play statistics "
-                "of picked wheels or games; clear favorites in a separate run."
-            )
-            return
+        # Favorites starts out checked, so it isn't a reason to refuse the pick.
+        favorites_stay = ("Your favorites stay as they are: a run for picked wheels or games only "
+                          "clears play statistics.\n\n" if favorites_checked else "")
         if apply_:
             mode = self._scrub_stats_mode_var.get()
             wheels = [picked[i + 1] for i in range(0, len(picked), 2) if picked[i] == "--system"]
@@ -7432,13 +7464,15 @@ class _SpinDoctorGUI:
             where = ("on " + ", ".join(wheels)) if wheels else "on every wheel"
             if not self.messagebox.askyesno(
                 "Confirm scrub",
-                f"This will clear the play statistics of {what}, {where}.\n\n"
+                f"This will clear the play statistics of {what}, {where}.\n\n{favorites_stay}"
                 + ("The files it changes are backed up first; Restore puts them back.\n\n"
                    if backup_dir else
                    "No backup is set, so this can't be undone.\n\n")
                 + "Continue?",
             ):
                 return
+        if favorites_stay:
+            self._append_output(f"\n{favorites_stay.strip()}\n")
         args = ["scrub", "--stats"] + picked
         if backup_dir:
             args += ["--backup-dir", backup_dir]
@@ -7454,7 +7488,7 @@ class _SpinDoctorGUI:
                 "(a scrub-<timestamp> folder, or the folder it is in for the newest one)."
             )
             return
-        args = ["scrub-restore", path]
+        options = []
         if self._global_apply_var.get():
             if not self.messagebox.askyesno(
                 "Confirm restore",
@@ -7465,8 +7499,8 @@ class _SpinDoctorGUI:
                 "then replaced. Continue?",
             ):
                 return
-            args.append("--apply")
-        self._run_cli("spindoctor", args)
+            options = ["--apply"]
+        self._run_cli("spindoctor", _with_names(["scrub-restore"], [path], options))
 
     def _backup_dir_var(self):
         """A box that shows Setup's backup folder, and follows it until you pick another."""
@@ -8304,8 +8338,8 @@ class _SpinDoctorGUI:
         gwm_vsb = self._vertical_scrollbar(gwm_tree_frame, self._gwm_tree)
         self._gwm_tree.grid(row=0, column=0, sticky="nsew")
         gwm_vsb.grid(row=0, column=1, sticky="ns")
-        self._gwm_tree.bind("<Alt-Up>",   lambda e: self._gwm_move_up())
-        self._gwm_tree.bind("<Alt-Down>", lambda e: self._gwm_move_down())
+        self._gwm_tree.bind("<Alt-Up>",   lambda e: self._gwm_move_up() or "break")
+        self._gwm_tree.bind("<Alt-Down>", lambda e: self._gwm_move_down() or "break")
         self._gwm_tree.bind("<<TreeviewSelect>>", lambda e: self._gwm_pick_game(), add=True)
 
         # Same toolbar layout as Systems → Main menu order: row edits,
@@ -8434,8 +8468,8 @@ class _SpinDoctorGUI:
             "<<ComboboxSelected>>", lambda _e: self._fixexe_load_candidates(),
         )
         self._fixexe_game_combo.bind("<<ComboboxSelected>>", lambda _e: self._gwm_highlight(
-            lambda name: self._folder_name(name) == self._fixexe_game_var.get().replace(
-                _NOT_IN_WHEEL_SUFFIX, "").lower()), add=True)
+            lambda name: self._folder_name(name) == self._folder_name(
+                self._fixexe_game_var.get().replace(_NOT_IN_WHEEL_SUFFIX, ""))), add=True)
         self.ttk.Button(
             fixexe_game_row, text="↻", width=3,
             command=self._refresh_fixexe_games,
@@ -8522,11 +8556,16 @@ class _SpinDoctorGUI:
                 "Main Menu: HyperSpin directory not configured — "
                 "set it in the Setup tab first.\n"
             )
+            self._flash_status("The main menu table is empty: set the HyperSpin folder in Setup first.",
+                               revert_after_ms=None)
             return
         if not xml_path.exists():
             self._mm_data = []
             self._mm_repopulate_tree()
             self._append_output(f"Main Menu.xml not found: {xml_path}\n")
+            self._flash_status(
+                f"The main menu table is empty: there is no {xml_path}. Check the HyperSpin folder in Setup.",
+                revert_after_ms=None)
             return
         try:
             from . import mainmenu as _mm_mod
@@ -8626,6 +8665,7 @@ class _SpinDoctorGUI:
                 tree.item(str(pos + 1), values=(pos + 1, entry["name"], entry["description"]))
         iid = str(target + 1)
         tree.selection_set(iid)
+        tree.focus(iid)     # the arrow keys go on from here
         tree.see(iid)
 
     def _mm_move_up(self) -> None:
@@ -9028,19 +9068,15 @@ class _SpinDoctorGUI:
                 "Select a system from the dropdown before clicking Add or Remove."
             )
             return
-        verb = "add to" if sub == "add" else "remove from"
-        if not self.messagebox.askyesno(
-            f"Confirm Main Menu {sub}",
-            f"{sub.capitalize()} '{system}' {verb} Main Menu.xml?\n\n"
-            "If Apply is checked this writes the file immediately. "
-            "If config.backup_before_modify is enabled (the default), a "
-            "timestamped .bak is kept next to the file.",
+        what = f"Add '{system}' to" if sub == "add" else f"Remove '{system}' from"
+        if self._global_apply_var.get() and not self.messagebox.askyesno(
+            "Add to main menu?" if sub == "add" else "Remove from main menu?",
+            f"{what} the main menu?\n\nThis writes Main Menu.xml right away."
+            + (" A backup is made first." if load_config().backup_before_modify else ""),
         ):
             return
-        args = ["mainmenu", sub, system]
-        if self._global_apply_var.get():
-            args.append("--apply")
-        self._run_cli("spindoctor", args)
+        self._run_cli("spindoctor", _with_names(
+            ["mainmenu", sub], [system], ["--apply"] if self._global_apply_var.get() else []))
 
     def _run_inspect(self) -> None:
         system = self._inspect_system_var.get().strip()
@@ -11153,7 +11189,8 @@ class _SpinDoctorGUI:
 
     @staticmethod
     def _scan_fixexe_games(system: str) -> "tuple[list[str], set[str]]":
-        """*system*'s game folders, and the games in its database (lower case)."""
+        """*system*'s game folders and the other games PCLauncher starts, and the
+        games in its database (lower case)."""
         # Scan the ROM directory so games that exist on disk but are not yet
         # in the HyperSpin XML (e.g. newly installed GOG titles) still appear.
         try:
@@ -11170,20 +11207,30 @@ class _SpinDoctorGUI:
                 )
             games = sorted(
                 p.name for p in system_dir.iterdir() if p.is_dir()
-            )
+            ) if system_dir.exists() else []
         except Exception:  # noqa: BLE001
             return [], set()
+        try:
+            setup = PcSetup(system, cfg)
+            may_start_programs = setup.uses_pclauncher("") or bool(setup.overrides)
+        except Exception:  # noqa: BLE001 - no RocketLauncher settings to go by
+            setup, may_start_programs = None, False
 
         # The picker badges any game folder that has no matching entry in the
         # system's HyperSpin XML.  Other game pickers read from the XML directly
         # so all their entries are already in the database — only this picker
         # needs the annotation.
         listed: set[str] = set()
-        if games:
+        if games or may_start_programs:
             try:
-                listed = {n.lower() for n in load_database(system, cfg.databases_dir).games()}
+                names = list(load_database(system, cfg.databases_dir).games())
+                listed = {n.lower() for n in names}
             except Exception:  # noqa: BLE001
-                pass  # missing / bad XML — skip annotation
+                return games, listed  # missing / bad XML — skip annotation
+            if may_start_programs:   # also the games installed somewhere else
+                folders = {_SpinDoctorGUI._folder_name(g) for g in games}
+                games = sorted(games + [
+                    n for n in names if _SpinDoctorGUI._folder_name(n) not in folders and setup.uses_pclauncher(n)])
         return games, listed
 
     def _fixexe_clear_candidates(self) -> None:
@@ -11212,8 +11259,11 @@ class _SpinDoctorGUI:
                 lb.selection_set(0)
                 self._fixexe_path_var.set(str(paths[0]))
 
-        self._fixexe_look(
-            lambda: list_exe_candidates(Path(load_config().roms_dir) / system / game, game), show)
+        def look():
+            folder = PcSetup(system, load_config()).game_folder(game)
+            return list_exe_candidates(folder, game) if folder is not None else []
+
+        self._fixexe_look(look, show)
 
     def _fixexe_on_select(self) -> None:
         lb = getattr(self, "_fixexe_listbox", None)
@@ -11230,15 +11280,18 @@ class _SpinDoctorGUI:
         if getattr(self, "_fixexe_looking", None) is not None and not exe:
             self._flash_validation("Still reading the game folders. Try again in a moment.")
             return
-        if not (system and game):
-            self._flash_validation("Select a system and game first.")
+        if not system:
+            self._flash_validation("Pick a system in the sidebar first.")
             return
-        args = ["pc-fix-exe", system, game]
-        if self._global_apply_var.get():
-            args.append("--apply")
+        if not game:
+            self._flash_validation(
+                "Pick a game first." if self._fixexe_game_combo["values"] else
+                f"{system} has no game that PCLauncher starts, so there is nothing to fix here.")
+            return
+        options = ["--apply"] if self._global_apply_var.get() else []
         if exe:
-            args.extend(["--exe", exe])
-        self._run_cli("spindoctor", args)
+            options += ["--exe", exe]
+        self._run_cli("spindoctor", _with_names(["pc-fix-exe"], [system, game], options))
 
     def _fixexe_browse(self) -> None:
         """Open a native file browser to locate any executable on the system."""
@@ -11250,8 +11303,7 @@ class _SpinDoctorGUI:
                 cfg = load_config()
                 system = self._fixexe_system_var.get().strip()
                 game = self._fixexe_game_var.get().strip()
-                candidate = Path(cfg.roms_dir) / system / game
-                initial_dir = str(candidate) if candidate.is_dir() else str(Path(cfg.roms_dir))
+                initial_dir = str(PcSetup(system, cfg).game_folder(game) or Path(cfg.roms_dir))
             except Exception:  # noqa: BLE001
                 initial_dir = str(Path.home())
         path = self.filedialog.askopenfilename(
@@ -11916,8 +11968,8 @@ class _SpinDoctorGUI:
         vsb = self._vertical_scrollbar(tree_frame, self._mm_tree)
         self._mm_tree.grid(row=0, column=0, sticky="nsew")
         vsb.grid(row=0, column=1, sticky="ns")
-        self._mm_tree.bind("<Alt-Up>",   lambda e: self._mm_move_up())
-        self._mm_tree.bind("<Alt-Down>", lambda e: self._mm_move_down())
+        self._mm_tree.bind("<Alt-Up>",   lambda e: self._mm_move_up() or "break")
+        self._mm_tree.bind("<Alt-Down>", lambda e: self._mm_move_down() or "break")
 
         # Table action buttons
         # Same toolbar layout as the Games table: row edits, then row
@@ -12250,11 +12302,14 @@ class _SpinDoctorGUI:
         btn_row.grid(row=2, column=0, sticky="ew", padx=6, pady=(2, 4))
         self.ttk.Label(btn_row, text="Start on").pack(side="left")
         self._ws_mode_var = self.tk.StringVar()
-        self.ttk.Combobox(
+        self._ws_mode_picked = False
+        start_on = self.ttk.Combobox(
             btn_row, textvariable=self._ws_mode_var,
             values=[label for _mode, label in self._WHEEL_START_CHOICES],
             state="readonly", width=20,
-        ).pack(side="left", padx=6)
+        )
+        start_on.pack(side="left", padx=6)
+        start_on.bind("<<ComboboxSelected>>", lambda _e: setattr(self, "_ws_mode_picked", True))
         self.ttk.Button(
             btn_row, text="Set selected wheels",
             command=lambda: self._ws_apply(all_wheels=False),
@@ -12274,6 +12329,7 @@ class _SpinDoctorGUI:
         ).grid(row=3, column=0, sticky="w", padx=6, pady=(0, 6))
         self._ws_rows: list = []
         self._ws_problem = ""
+        self._ws_reads = 0
         # Read after first paint, like the main menu table above.
         self.root.after_idle(self._ws_refresh)
 
@@ -12292,11 +12348,24 @@ class _SpinDoctorGUI:
     def _ws_refresh(self, found=None) -> None:
         """Show where each main-menu wheel starts, keeping the selection.
 
-        *found* is what :meth:`_ws_read` returned; without it, it is read now.
+        *found* is what :meth:`_ws_read` returned; without it, it is read off
+        the Tk thread and shown when it is there.
         """
         from . import wheel_start as _ws
 
-        rows, problem = self._ws_read(load_config()) if found is None else found
+        self._ws_reads = read = self._ws_reads + 1
+        if found is None:
+            if not self._ws_rows:
+                self._ws_summary_var.set("Reading where the wheels start…")
+
+            def show(result) -> None:
+                if self._ws_reads == read:  # else a newer one is shown or on its way
+                    self._ws_refresh(result)
+
+            self._run_background(lambda: self._ws_read(load_config()), show,
+                                 lambda exc: show(([], f"Can't read the main menu: {exc}")))
+            return
+        rows, problem = found
         tree = self._ws_tree
         keep = {self._ws_rows[int(i)].name.lower() for i in tree.selection()
                 if int(i) < len(self._ws_rows)}
@@ -12322,8 +12391,8 @@ class _SpinDoctorGUI:
                 if int(i) < len(self._ws_rows)]
 
     def _ws_on_select(self) -> None:
-        """Show the selected wheels' setting in Start on when they share one,
-        and the counts under the table."""
+        """Show the selected wheels' setting in Start on when they share one and
+        nothing was picked there, and the counts under the table."""
         picked = self._ws_selected()
         labels = dict(self._WHEEL_START_CHOICES)
         modes = {r.mode for r in picked if r.mode is not None}
@@ -12332,7 +12401,7 @@ class _SpinDoctorGUI:
         # made for them and not applied yet stays.
         if names != getattr(self, "_ws_mode_for", None):
             self._ws_mode_for = names
-            if len(modes) == 1 and next(iter(modes)) in labels:
+            if len(modes) == 1 and next(iter(modes)) in labels and not self._ws_mode_picked:
                 self._ws_mode_var.set(labels[next(iter(modes))])
         counts: dict = {}
         for row in self._ws_rows:
@@ -12359,7 +12428,13 @@ class _SpinDoctorGUI:
             args.append("--all")
             target = "every wheel on the main menu"
         else:
-            names = [r.name for r in self._ws_selected() if r.path is not None]
+            picked = self._ws_selected()
+            names = [r.name for r in picked if r.path is not None]
+            if picked and not names:
+                self._flash_validation(
+                    f"No settings file in HyperSpin's Settings folder for {_listed([r.name for r in picked])}, "
+                    "so there is nothing to change.")
+                return
             if not names:
                 self._flash_validation(
                     "Select one or more wheels in the table first, or use Set all wheels.")
@@ -12377,7 +12452,13 @@ class _SpinDoctorGUI:
             ):
                 return
             args.append("--apply")
-        self._run_cli("spindoctor", args, on_complete=lambda _rc: self._ws_refresh())
+
+        def finished(rc: int) -> None:
+            if rc == 0 and "--apply" in args:
+                self._ws_mode_picked = False
+            self._ws_refresh()
+
+        self._run_cli("spindoctor", args, on_complete=finished)
 
     def _ovr_fields(self) -> "dict[str, tk_mod.StringVar]":  # noqa: F821
         """Each ``config system set`` option the override form fills in."""
@@ -12495,7 +12576,7 @@ class _SpinDoctorGUI:
 
         self._run_cli(
             "spindoctor",
-            ["config", "system", "set", sys_, *(part for pair in edited.items() for part in pair)],
+            _with_names(["config", "system", "set"], [sys_], [part for pair in edited.items() for part in pair]),
             on_complete=_on_saved,
         )
 
@@ -12504,7 +12585,7 @@ class _SpinDoctorGUI:
         if not sys_:
             self._flash_validation("Pick a system from the dropdown.")
             return
-        args = ["organize", sys_]
+        args = []
         if self._organize_no_sort_var.get():
             args.append("--no-sort")
         if self._organize_overwrite_sort_var.get():
@@ -12522,7 +12603,7 @@ class _SpinDoctorGUI:
             ):
                 return
             args.append("--apply")
-        self._run_cli("spindoctor", args)
+        self._run_cli("spindoctor", _with_names(["organize"], [sys_], args))
 
     def _run_organize_undo(self) -> None:
         sys_ = self._organize_system_var.get().strip()
@@ -12533,12 +12614,11 @@ class _SpinDoctorGUI:
             return
         if not self.messagebox.askyesno(
             "Undo restructure?",
-            f"Reverse the latest 'organize --restructure --apply' for "
-            f"'{sys_}'? Files will be moved back to their original "
-            "locations using the saved manifest.",
+            f"Move the ROM files of '{sys_}' back to where they were before the latest restructure?\n\n"
+            "This happens right away, even with Apply changes off: undo has no preview.",
         ):
             return
-        self._run_cli("spindoctor", ["organize", sys_, "--undo"])
+        self._run_cli("spindoctor", _with_names(["organize"], [sys_], ["--undo"]))
 
     def _database_summary(self, system: str, databases_dir):
         from .database import find_database
@@ -12699,29 +12779,13 @@ class _SpinDoctorGUI:
         self._move_wheel_row("gwm")
 
     def _gwm_sort(self, key: str) -> None:
-        """Sort the in-memory game list alphabetically by *key* ('description' or 'name').
-
-        Falls back to ROM name when description is blank so no entry
-        floats to the top as an empty string.
-        """
+        """Sort the in-memory game list by *key* ('description' or 'name'), as `game sort` does."""
         if not self._gwm_data:
             self._set_status("Load a system's games first.")
             return
         label = "title" if key == "description" else "ROM name"
 
-        def _sort_key(entry: dict) -> str:
-            value = (entry.get(key) or "").strip()
-            if not value:
-                value = (entry.get("name") or "").strip()
-            # Strip leading "The ", "A ", "An " for natural sort (same as HyperSpin).
-            lower = value.lower()
-            for article in ("the ", "a ", "an "):
-                if lower.startswith(article):
-                    value = value[len(article):]
-                    break
-            return value.lower()
-
-        self._gwm_data.sort(key=_sort_key)
+        self._gwm_data.sort(key=lambda entry: game_sort_key(entry["name"], entry["description"], key))
         self._gwm_dirty = True
         self._gwm_repopulate_tree()
         self._set_status(f"Sorted {len(self._gwm_data)} games A→Z by {label}. Click Save order to write.")
@@ -12736,35 +12800,23 @@ class _SpinDoctorGUI:
         apply_ = self._global_apply_var.get()
         rm_pc = getattr(self, "_gwm_remove_pclauncher_var", None) and self._gwm_remove_pclauncher_var.get()
 
-        if not apply_:
-            extra = " + PCLauncher INI" if rm_pc else ""
-            self._set_status(
-                f"[DRY RUN] Would remove '{game_name}' from {system}{extra}. "
-                "Turn on Apply changes and click Remove game again to commit."
-            )
-            dry_flags = "--remove-pclauncher " if rm_pc else ""
-            self._append_output(
-                f"[DRY RUN] game remove --system {system!r} {game_name!r} {dry_flags}\n"
-                "  (pass --apply to write)\n"
-            )
-            return
-
-        ini_note = (
-            "\n\nThe matching PCLauncher INI will also be deleted, after a backup."
-            if rm_pc else
-            "\n\nThe ROM and media files are NOT deleted — only the XML entry."
-        )
-        if not self.messagebox.askyesno(
+        if apply_ and not self.messagebox.askyesno(
             "Remove game?",
-            f"Remove '{game_name}' from the {system} wheel database?{ini_note}",
+            f"Remove '{game_name}' from the {system} wheel database?\n\n"
+            + ("The matching PCLauncher INI will also be deleted, after a backup. " if rm_pc else "")
+            + "The game's files and media stay, so the next Sync DB to ROMs, or Scan and add new "
+            "games, puts it back on the wheel. To keep it off, also add it under "
+            "Maintenance > Ignore list.",
         ):
             return
 
-        args = ["game", "remove", "--system", system, game_name, "--apply", "--verbose"]
+        options = (["--apply"] if apply_ else []) + ["--verbose"]
         if rm_pc:
-            args.append("--remove-pclauncher")
+            options.append("--remove-pclauncher")
 
         def _on_done(rc: int) -> None:
+            if not apply_:
+                return
             if rm_pc:
                 self._gwm_remove_pclauncher_var.set(False)   # for this game, not the next one
             if rc != 0 or self._gwm_loaded_system != system:
@@ -12778,7 +12830,8 @@ class _SpinDoctorGUI:
             count = len(self._gwm_data)
             self._gwm_count_label.configure(text=f"{count} game{'s' if count != 1 else ''}")
 
-        self._run_cli("spindoctor", args, on_complete=_on_done)
+        self._run_cli("spindoctor", _with_names(["game", "remove", "--system", system], [game_name], options),
+                      on_complete=_on_done)
 
     def _gwm_save_order(self) -> None:
         system = self._gwm_loaded_system
@@ -12786,26 +12839,13 @@ class _SpinDoctorGUI:
             self._set_status("Load a system's games first.")
             return
         if not self._gwm_data:
-            self._set_status("No games loaded — click Load games first.")
+            self._set_status(f"{system} has no games.")
             return
 
         apply_ = self._global_apply_var.get()
         names = [entry["name"] for entry in self._gwm_data]
 
-        if not apply_:
-            self._set_status(
-                f"[DRY RUN] Would save new game order for {system} "
-                f"({len(names)} games). Turn on Apply changes and click Save order to commit."
-            )
-            self._append_output(
-                f"[DRY RUN] game save-order --system {system!r}\n"
-                f"  New order ({len(names)} games):\n"
-                + "".join(f"  {i+1:>4}  {n}\n" for i, n in enumerate(names))
-                + "  (pass --apply to write)\n"
-            )
-            return
-
-        if not self.messagebox.askyesno(
+        if apply_ and not self.messagebox.askyesno(
             "Save game order?",
             f"Write the new game order for {system} to its XML database?\n\n"
             f"{len(names)} games will be saved in the current table order.",
@@ -12826,7 +12866,7 @@ class _SpinDoctorGUI:
                 Path(tmp_path).unlink(missing_ok=True)
             except OSError:
                 pass
-            if rc != 0:
+            if rc != 0 or not apply_:
                 return
             if (self._gwm_loaded_system == system
                     and [entry["name"] for entry in self._gwm_data] == names):
@@ -12837,7 +12877,7 @@ class _SpinDoctorGUI:
                 del self._gwm_drafts[system]
 
         args = ["game", "save-order", "--system", system,
-                "--order-file", tmp_path, "--apply"]
+                "--order-file", tmp_path] + (["--apply"] if apply_ else [])
         if not self._run_cli("spindoctor", args, on_complete=_cleanup):
             _cleanup(1)
 
@@ -12896,9 +12936,26 @@ class _SpinDoctorGUI:
             )
             return
         args = [verb, "--system", sys_, "--game", game, "--to", to]
-        if self._global_apply_var.get():
-            args.append("--apply")
-        self._run_cli("spindoctor", args)
+        if not self._global_apply_var.get():
+            self._run_cli("spindoctor", args)
+            return
+        args.append("--apply")
+        if self._refused_as_busy():
+            return
+
+        def warnings():
+            from .edit import plan_rename
+            return plan_rename(load_config(), sys_, game, to, clone=verb == "clone").warnings
+
+        def ask(found) -> None:
+            if not found or self.messagebox.askyesno(
+                f"{verb.capitalize()} game?",
+                "\n\n".join(found) + f"\n\n{verb.capitalize()} '{game}' to '{to}' anyway?",
+            ):
+                self._run_cli("spindoctor", args)
+
+        # What stopped the plan stops the command too, and a preview says what it is.
+        self._run_background(warnings, ask, lambda _exc: self._run_cli("spindoctor", args[:-1]))
 
     def _run_add_system(self, pc: bool) -> None:
         name = self._systems_name_var.get().strip()
@@ -12908,7 +12965,7 @@ class _SpinDoctorGUI:
                 "System' or 'PC Games') first."
             )
             return
-        args = ["add-pc-system" if pc else "add-system", name]
+        args = []
         if self._systems_no_sys_media_var.get():
             args.append("--no-system-media")
         if self._systems_no_game_media_var.get():
@@ -12923,7 +12980,7 @@ class _SpinDoctorGUI:
                 args.append("--overwrite-pclauncher")
         if self._global_apply_var.get():
             args.append("--apply")
-        self._run_cli("spindoctor", args)
+        self._run_cli("spindoctor", _with_names(["add-pc-system" if pc else "add-system"], [name], args))
 
     def _run_pc_rename(self) -> None:
         system = self._systems_old_var.get().strip()
@@ -12936,11 +12993,7 @@ class _SpinDoctorGUI:
         # only the database XML and PCLauncher INIs are updated (the wheel entry
         # and system artwork were already set up when the system was first added).
         # --no-interactive auto-accepts proposed titles so stdin is never needed.
-        args = [
-            "add-pc-system", system,
-            "--no-menu", "--no-system-media", "--no-game-media",
-            "--no-interactive",
-        ]
+        args = ["--no-menu", "--no-system-media", "--no-game-media", "--no-interactive"]
         if self._global_apply_var.get():
             args.append("--apply")
         if getattr(self, "_pc_overwrite_var", None) and self._pc_overwrite_var.get():
@@ -12954,7 +13007,7 @@ class _SpinDoctorGUI:
                     "use Metadata & Media > Sync DB to ROMs."
                 )
                 return
-            self._run_cli("spindoctor", args)
+            self._run_cli("spindoctor", _with_names(["add-pc-system"], [system], args))
 
         self._run_background(
             lambda: self._cli_json(["systems", "--pc-only", "--json"]),
@@ -16025,7 +16078,7 @@ class _SpinDoctorGUI:
         sys_row = self.ttk.Frame(wheel_frame)
         sys_row.pack(fill="x", padx=6, pady=(4, 2))
         self.ttk.Label(sys_row, text="Wheel").pack(side="left")
-        self._tools_wheel_var = self.tk.StringVar(value="Toolkit")
+        self._tools_wheel_var = self.tk.StringVar()  # Toolkit, once a scan finds it
         self._tools_wheel_combo = self.ttk.Combobox(
             sys_row, textvariable=self._tools_wheel_var,
             state="readonly", width=30,
@@ -16063,13 +16116,13 @@ class _SpinDoctorGUI:
         hhq_frame.pack(fill="x", padx=6, pady=(2, 8))
         self._help_text(
             hhq_frame,
-            text="Writes the tools checked above as .bat files to this folder straight away, for you to add in HyperHQ > Tools; no wheel is changed. Blank uses <rocketlauncher_dir>/Modules/HyperLaunch/Tools/spindoctor.",
+            text="With Apply changes on, writes the tools checked above as .bat files to this folder, for you to add in HyperHQ > Tools; no wheel is changed. Blank uses <rocketlauncher_dir>/Modules/HyperLaunch/Tools/spindoctor.",
         ).pack(fill="x", padx=6, pady=(2, 4))
 
         out_row = self.ttk.Frame(hhq_frame)
         out_row.pack(fill="x", padx=6, pady=2)
         self.ttk.Label(out_row, text="Folder").pack(side="left", padx=(0, 6))
-        self._tools_outdir_var = self.tk.StringVar()
+        self._tools_outdir_var = self.tk.StringVar(value=load_config().tools_menu_dir)
         self.ttk.Entry(
             out_row, textvariable=self._tools_outdir_var,
         ).pack(side="left", fill="x", expand=True, padx=(0, 6))
@@ -16492,16 +16545,34 @@ class _SpinDoctorGUI:
         for name, var in self._idle_tour_skip_vars.items():
             var.set(settings.skips(name))
 
-        if exists:
-            text = f"File: {path}"
-        elif path is not None:
-            text = (f"Not installed yet ({path}): install Idle Tour above first; "
-                    "until then these are the defaults.")
-        else:
-            text = "Set the HyperSpin and RocketLauncher folders on the Setup tab first."
-        self._idle_tour_file_label.configure(text=text)
+        self._idle_tour_loaded = self._idle_tour_form()
+        text = self._show_idle_tour_file(path)
         if announce:
             self._set_status("Idle Tour settings loaded." if exists else text)
+
+    def _show_idle_tour_file(self, path: Optional[Path]) -> str:
+        if path is None:
+            text = "Set the HyperSpin and RocketLauncher folders on the Setup tab first."
+        elif path.is_file():
+            text = f"File: {path}"
+        else:
+            text = (f"Not installed yet ({path}): install Idle Tour above first; "
+                    "until then these are the defaults.")
+        self._idle_tour_file_label.configure(text=text)
+        return text
+
+    def _idle_tour_form(self) -> list:
+        """What the form holds, to tell whether something was typed since it was filled."""
+        return [v.get() for v in (self._idle_tour_enabled_var, self._idle_tour_repeats_var,
+                                  self._idle_tour_repeat_secs_var, *self._idle_tour_vars.values(),
+                                  *self._idle_tour_skip_vars.values())]
+
+    def _on_startup_tools_changed(self, _rc: int) -> None:
+        self._refresh_tool_status()
+        if self._idle_tour_form() == self._idle_tour_loaded:
+            self._load_idle_tour_settings(announce=False)
+        else:
+            self._show_idle_tour_file(self._idle_tour_settings_path())
 
     def _save_idle_tour_settings(self) -> None:
         path = self._idle_tour_settings_path()
@@ -16542,7 +16613,8 @@ class _SpinDoctorGUI:
         args += ["--skip", "|".join(name for name, var in self._idle_tour_skip_vars.items() if var.get())]
         self._run_cli(
             "spindoctor", args,
-            on_complete=lambda _rc: self._load_idle_tour_settings(announce=False),
+            # A save that failed leaves the form as typed, to try again.
+            on_complete=lambda rc: rc == 0 and self._load_idle_tour_settings(announce=False),
         )
 
     def _build_tool_checklist(self, parent, helpers) -> None:
@@ -16604,9 +16676,9 @@ class _SpinDoctorGUI:
             found = {key: f"couldn't check: {exc}" for key in labels}
         for key, label in labels.items():
             text = found.get(key, "")
-            if text == NOT_INSTALLED:
+            if text.startswith(NOT_INSTALLED):
                 style = "Help.TLabel"
-            elif text.startswith(("files only", "couldn't")) or "missing" in text:
+            elif text.startswith(("files only", "couldn't")) or ", but " in text:
                 style = "Warn.TLabel"
             else:
                 style = "TLabel"
@@ -16680,7 +16752,7 @@ class _SpinDoctorGUI:
         # Without --apply nothing is written, the Startup Script included.
         if self._tools_apply():
             args.append("--apply")
-        self._run_cli("spindoctor", args, on_complete=lambda _rc: self._refresh_tool_status())
+        self._run_cli("spindoctor", args, on_complete=self._on_startup_tools_changed)
 
     def _run_uninstall_startup_tools(self) -> None:
         from .toolkit_helpers import STARTUP_HELPERS
@@ -16693,14 +16765,16 @@ class _SpinDoctorGUI:
             "Stop starting these with HyperSpin?\n\n"
             + "\n".join(f"  • {h.name}" for h in picked) + "\n\n"
             "This takes their entries out of HyperSpin's Startup Script (after a "
-            "backup) and deletes their .bat and settings files from the default "
-            "Tools-menu folder.",
+            "backup) and deletes their .bat and settings files.",
         ):
             return
         args = ["uninstall-tools"] + self._tool_args(picked)
+        outdir = self._tools_outdir_var.get().strip()
+        if outdir:
+            args += ["--output-dir", outdir]
         if self._tools_apply():
             args.append("--apply")
-        self._run_cli("spindoctor", args, on_complete=lambda _rc: self._refresh_tool_status())
+        self._run_cli("spindoctor", args, on_complete=self._on_startup_tools_changed)
 
     def _run_install_tools_into_wheel(self) -> None:
         from .toolkit_helpers import WHEEL_HELPERS
@@ -17011,12 +17085,14 @@ class _SpinDoctorGUI:
         return self._parse_autorun_delay(self._tools_delay_var)
 
     def _parse_autorun_delay(self, var) -> "Optional[float]":
+        from .startup_wait import MAX_MINUTES
+
         raw = var.get().strip()
         if not raw:
             return None
         # The CLI takes parts of a minute, so a wait read back may have some.
-        if not re.fullmatch(r"[0-9]+(\.[0-9]+)?", raw):
-            self._flash_validation("The wait must be a number of minutes, 0 or more.")
+        if not re.fullmatch(r"[0-9]+(\.[0-9]+)?", raw) or float(raw) > MAX_MINUTES:
+            self._flash_validation(f"The wait must be a number of minutes from 0 to {MAX_MINUTES:g}.")
             return -1  # sentinel: caller should bail
         return float(raw) if "." in raw else int(raw)
 

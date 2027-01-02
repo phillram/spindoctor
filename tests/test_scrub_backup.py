@@ -195,6 +195,7 @@ def test_scrub_stats_apply_deletes_files(tmp_path, monkeypatch):
     assert stat_file.name in flat
     # File must be gone after --apply
     assert not stat_file.exists()
+    assert "not modified" not in flat
 
 
 # ─── CLI: scrub-restore ───────────────────────────────────────────────────────

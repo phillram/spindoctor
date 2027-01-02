@@ -30,6 +30,26 @@ def test_rom_extensions_uses_override(isolated_config):
     assert exts == [".ps7", ".iso"]
 
 
+@pytest.mark.parametrize("written, types", [
+    ("*.zip", [".zip"]), (".iso; .bin", [".iso", ".bin"]), ("zip|7z", [".zip", ".7z"]), ("zip, ZIP 7z,zip", [".zip", ".ZIP", ".7z"]),
+])
+def test_file_types_match_however_they_are_written(isolated_config, written, types):
+    result = CliRunner().invoke(cli, ["config", "system", "set", "NES", "--rom-extensions", written])
+    assert result.exit_code == 0
+    assert load_config().system_overrides["NES"]["rom_extensions"] == types
+    # One an older version saved as it was typed.
+    _save_overrides({"NES": {"rom_extensions": [f".{part}" for part in written.split(",")]}})
+    assert get_rom_extensions("NES") == types
+
+
+@pytest.mark.parametrize("written", ["*", "zip,a/b"])
+def test_what_is_no_file_type_is_refused(isolated_config, written):
+    _save_overrides({"NES": {"rom_extensions": [".nes"]}})
+    result = CliRunner().invoke(cli, ["config", "system", "set", "NES", "--rom-extensions", written])
+    assert result.exit_code == 1 and "Not a file type" in result.output
+    assert load_config().system_overrides["NES"]["rom_extensions"] == [".nes"]
+
+
 def test_rom_extensions_falls_back_to_default(isolated_config):
     exts = get_rom_extensions("Unknown System")
     assert ".zip" in exts
