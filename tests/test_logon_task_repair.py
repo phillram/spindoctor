@@ -18,7 +18,7 @@ from unittest.mock import Mock
 import pytest
 
 import spindoctor.autostart as autostart_mod
-from spindoctor import _runtime, gui, introvideo
+from spindoctor import _runtime, autorefresh, gui, introvideo
 from spindoctor._runtime import missing_exe_guard
 from spindoctor.config import Config
 from spindoctor.startup_wait import task_lines
@@ -106,7 +106,7 @@ def test_refresh_bat_checks_for_its_exe_before_any_start(tmp_path, monkeypatch):
     _home(tmp_path, monkeypatch)
     exe = tmp_path / "spindoctor" / "spindoctor.exe"
     _frozen(monkeypatch, exe)
-    lines = _lines(_app()._write_refresh_bat())
+    lines = _lines(autorefresh.write_bat())
     assert lines[1] == f'if not exist "{exe}" exit /b 2'
     starts = [i for i, line in enumerate(lines) if line.startswith("start ")]
     assert len(starts) == 4 and min(starts) > 1         # the wait, then the three wheels
@@ -125,7 +125,7 @@ def test_swap_bat_checks_for_its_exe_before_start(tmp_path, monkeypatch):
 def test_source_install_bats_have_no_guard(tmp_path, monkeypatch):
     _home(tmp_path, monkeypatch)
     monkeypatch.setattr(sys, "frozen", False, raising=False)
-    assert "if not exist" not in _app()._write_refresh_bat().read_text(encoding="utf-8")
+    assert "if not exist" not in autorefresh.write_bat().read_text(encoding="utf-8")
     assert "if not exist" not in introvideo._write_swap_bat().read_text(encoding="utf-8")
 
 
@@ -161,7 +161,7 @@ def test_refresh_task_is_pointed_at_this_exe_when_its_exe_is_gone(tmp_path, monk
     bat = _old_refresh_bat(folder, old)
     names = _registered(monkeypatch)
 
-    assert _app()._repair_refresh_task() is True
+    assert autorefresh.repair() is True
     text = bat.read_text(encoding="utf-8")
     assert str(old) not in text
     assert text.count(f'"{new}" --run-tool spindoctor-') == 3
@@ -192,11 +192,11 @@ def test_pointing_a_task_at_this_exe_keeps_its_wait(tmp_path, monkeypatch):
     old = tmp_path / "spindoctor" / "old.exe"
     _frozen(monkeypatch, old)
     introvideo._write_swap_bat(7)
-    _app()._write_refresh_bat(0)
+    autorefresh.write_bat(0)
     _frozen(monkeypatch, tmp_path / "spindoctor" / "new.exe")
     old.unlink()
     _registered(monkeypatch)
-    assert introvideo.repair_autorun() is True and _app()._repair_refresh_task() is True
+    assert introvideo.repair_autorun() is True and autorefresh.repair() is True
     assert "set SPINDOCTOR_WAIT=7" in (folder / introvideo.SWAP_BAT_FILENAME).read_text(encoding="utf-8")
     assert "set SPINDOCTOR_WAIT=0" in (folder / REFRESH_BAT).read_text(encoding="utf-8")
 
@@ -213,7 +213,7 @@ def test_a_task_whose_exe_still_exists_is_left_alone(tmp_path, monkeypatch):
     before = (refresh.read_bytes(), swap.read_bytes())
     names = _registered(monkeypatch)
 
-    assert _app()._repair_refresh_task() is False
+    assert autorefresh.repair() is False
     assert introvideo.repair_autorun() is False
     assert (refresh.read_bytes(), swap.read_bytes()) == before
     assert names == []  # no schtasks call when nothing is broken
@@ -228,7 +228,7 @@ def test_a_bat_no_task_runs_is_left_alone(tmp_path, monkeypatch):
     before = (refresh.read_bytes(), swap.read_bytes())
     _registered(monkeypatch, False)
 
-    assert _app()._repair_refresh_task() is False
+    assert autorefresh.repair() is False
     assert introvideo.repair_autorun() is False
     assert (refresh.read_bytes(), swap.read_bytes()) == before
 
@@ -240,7 +240,7 @@ def test_a_source_install_repairs_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "frozen", False, raising=False)
     _registered(monkeypatch)
 
-    assert _app()._repair_refresh_task() is False
+    assert autorefresh.repair() is False
     assert introvideo.repair_autorun() is False
     assert str(old) in refresh.read_text(encoding="utf-8")
 
@@ -284,7 +284,7 @@ def test_launch_repairs_the_other_task_when_one_fails(tmp_path, monkeypatch):
 
     def _boom():
         raise PermissionError("locked")
-    app._repair_refresh_task = _boom
+    monkeypatch.setattr(autorefresh, "repair", _boom)
 
     app._repair_logon_tasks()
 
@@ -334,8 +334,7 @@ def _enable_both_tasks(tmp_path, monkeypatch):
     introvideo.install_autorun(
         Config(intro_randomizer_dir=str(tmp_path / "pool"), intro_video_target=str(tmp_path / "intro.mp4")),
         apply=True)
-    app = _app()
-    autostart_mod.create_logon_task(app._autorefresh_command(app._write_vbs_shim(app._write_refresh_bat())))
+    autorefresh.schedule(apply=True)
     return calls
 
 
@@ -366,7 +365,7 @@ def test_tasks_of_a_user_name_with_an_accent_are_written_as_windows_reads_them(t
          "/SC", "ONLOGON", "/RL", "LIMITED", "/F"]
         for name, bat in ((introvideo.AUTORUN_TASK_NAME, swap), (autostart_mod.DEFAULT_LOGON_TASK, refresh))]
     # Nothing left to repair or to enable again.
-    assert introvideo.repair_autorun() is False and _app()._repair_refresh_task() is False
+    assert introvideo.repair_autorun() is False and autorefresh.repair() is False
     assert introvideo.autorun_status().stale is False
 
 
@@ -382,9 +381,9 @@ def test_a_user_name_the_code_page_lacks_is_left_to_windows(tmp_path, monkeypatc
     in_bat = str(exe).replace(str(folder.parent), "%USERPROFILE%")
     assert swap.read_bytes() == _swap_bat_text(in_bat).encode("ascii")
     assert introvideo.autorun_status().stale is False
-    assert introvideo.repair_autorun() is False and _app()._repair_refresh_task() is False
+    assert introvideo.repair_autorun() is False and autorefresh.repair() is False
     exe.unlink()
-    assert introvideo.repair_autorun() is True and _app()._repair_refresh_task() is True
+    assert introvideo.repair_autorun() is True and autorefresh.repair() is True
 
 
 def test_a_folder_no_bat_can_name_is_refused_with_the_reason(tmp_path, monkeypatch):
@@ -407,12 +406,12 @@ def test_tasks_an_earlier_version_wrote_in_utf8_are_repaired(tmp_path, monkeypat
     _registered(monkeypatch)
     assert introvideo.autorun_status().stale is True
 
-    assert introvideo.repair_autorun() is True and _app()._repair_refresh_task() is True
+    assert introvideo.repair_autorun() is True and autorefresh.repair() is True
     for bat in (refresh, swap):
         assert f'"{exe}"'.encode("cp850") in bat.read_bytes()
         assert str(bat) in bat.with_suffix(".vbs").read_text(encoding="utf-16")
     assert introvideo.autorun_status().stale is False
-    assert introvideo.repair_autorun() is False and _app()._repair_refresh_task() is False
+    assert introvideo.repair_autorun() is False and autorefresh.repair() is False
 
 
 def test_only_the_vbs_is_repaired_when_the_bat_runs_an_exe_that_exists(tmp_path, monkeypatch):
@@ -424,7 +423,7 @@ def test_only_the_vbs_is_repaired_when_the_bat_runs_an_exe_that_exists(tmp_path,
     _frozen(monkeypatch, tmp_path / "spindoctor" / "spindoctor.exe")
     monkeypatch.setattr(_runtime, "_CMD_ENCODING", "ascii")
     _registered(monkeypatch)
-    for bat, repair in ((_old_refresh_bat(folder, other), _app()._repair_refresh_task),
+    for bat, repair in ((_old_refresh_bat(folder, other), autorefresh.repair),
                         (_old_swap_bat(folder, other), introvideo.repair_autorun)):
         before = bat.read_bytes()
         bat.with_suffix(".vbs").write_text(f'rc = ws.Run("{bat}", 0, True)\n', encoding="utf-8")

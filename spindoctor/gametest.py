@@ -1983,7 +1983,7 @@ def _undo_launch(run_dir: Path, rl_dir: Path, manifest: Path, before: dict, file
                    "so they were left as they are.")
         report.messages += [
             why + " To go back to those from before the test, without anything "
-            f"played since, restore {manifest.parent} under Restore from scrub backup on the Custom Wheels "
+            f"played since, restore {manifest.parent} under Put back what a reset deleted on the Custom Wheels "
             "page, or run:",
             f'spindoctor scrub-restore "{manifest.parent}" --apply',
             (f"and delete what wasn't there then: {', '.join(map(str, new))}. " if new else "")

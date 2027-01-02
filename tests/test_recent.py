@@ -802,3 +802,19 @@ def test_marked_custom_wheel_remains_rebuildable(tmp_path):
     _write_bytes(db.parent / ".spindoctor-synthetic", b"")
     favorites.rebuild(favorites.FavoriteStore([], name), cfg, skip_launchers=True)
     assert db.exists()
+
+
+def test_recent_list_json_is_newest_first(config_home, tmp_path):
+    import json
+
+    from click.testing import CliRunner
+
+    from spindoctor.cli import cli
+
+    _write_stats_ini(tmp_path / "rl" / "Settings" / "Global Statistics" / "nes.ini", [
+        ("Mario", "2026-04-27 18:33:12", 3), ("Zelda", "2026-04-28 18:33:12", 1)])
+    save_config(Config(rocketlauncher_dir=str(tmp_path / "rl")))
+    result = CliRunner().invoke(cli, ["recent", "list", "--json"])
+    assert result.exit_code == 0, result.output
+    assert [(g["system"], g["rom_name"], g["last_played"]) for g in json.loads(result.output)["games"]] == [
+        ("nes", "Zelda", "2026-04-28T18:33:12"), ("nes", "Mario", "2026-04-27T18:33:12")]

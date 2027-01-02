@@ -3,7 +3,7 @@
 `generate-media` makes the wheel pictures, videos and screenshots a wheel is
 missing, on the PC. The GUI's **Generate Media** page runs the same commands.
 
-![The Generate Media page, with its numbered steps](screenshots/12-generate-media.png)
+![The Generate Media page, with its numbered steps](screenshots/13-generate-media.png)
 
 It needs no internet: no scraper account, artwork service or AI. Titles are
 drawn with a font Windows already has, and videos are recorded from the games.
@@ -93,7 +93,7 @@ picked is made again with it checked.
 In the GUI all of this is **6. Put it in**. With **Apply changes** off, its
 buttons read **Show what goes in** and **Show all waiting** and only preview.
 
-![Put it in: the batch, the buttons to look at it, put it in and undo it, and two checkboxes](screenshots/12-generate-media-put-in.png)
+![Put it in: the batch, the buttons to look at it, put it in and undo it, and two checkboxes](screenshots/13-generate-media-put-in.png)
 
 A video for a game that has a still in the video's place (`<game>.png` in its
 `Video` folder) goes in as `<game>.mp4`. With `--overwrite` it replaces the
@@ -202,7 +202,7 @@ drawn as large as it fits, while a batch gives its titles one letter size. With
 preview's background (dark and light, dark, light, or a checkerboard) is only
 for looking: the picture is see-through and shows the theme behind it.
 
-![Wheel pictures: style, font, colors, effect and a preview of a sample title](screenshots/12-generate-media-wheel-pictures.png)
+![Wheel pictures: style, font, colors, effect and a preview of a sample title](screenshots/13-generate-media-wheel-pictures.png)
 
 With `wheels_only=true`, a game without a picture isn't on its wheel, and
 appears as soon as it gets one. Such games are left out unless you pass

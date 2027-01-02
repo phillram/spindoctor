@@ -7,6 +7,7 @@ tmp_path, so the log is read the way the cabinet's is.
 """
 from __future__ import annotations
 
+import json
 import os
 import struct
 import sys
@@ -631,6 +632,8 @@ def test_hyperspin_4gb_previews_applies_with_a_backup_and_undoes(cabinet):
     result = _run("toolkit", "hyperspin-4gb")
     assert result.exit_code == 0 and "[DRY RUN]" in result.output and exe.read_bytes() == before
     assert "0x010F → 0x012F" in unstyle(result.output)
+    report = {"exe": str(exe), "memory_gb": 2, "can_change": True, "problem": ""}
+    assert json.loads(_run("toolkit", "hyperspin-4gb", "--json").output) == report
     result = _run("toolkit", "hyperspin-4gb", "--apply")
     assert result.exit_code == 0, result.output
     assert hw.read_exe_header(exe).large_address_aware
@@ -639,6 +642,7 @@ def test_hyperspin_4gb_previews_applies_with_a_backup_and_undoes(cabinet):
     assert "next time HyperSpin starts" in unstyle(result.output)
     again = _run("toolkit", "hyperspin-4gb", "--apply")
     assert "already use 4 GB" in unstyle(again.output)
+    assert json.loads(_run("toolkit", "hyperspin-4gb", "--json").output) == dict(report, memory_gb=4)
     off = _run("toolkit", "hyperspin-4gb", "--off", "--apply")
     assert off.exit_code == 0 and exe.read_bytes() == before
 
@@ -650,6 +654,13 @@ def test_hyperspin_4gb_leaves_other_programs_alone(cabinet, tmp_path):
     (tmp_path / "junk.exe").write_bytes(b"junk")
     result = CliRunner().invoke(cli, ["toolkit", "hyperspin-4gb", "--exe", str(tmp_path / "junk.exe")])
     assert result.exit_code == 1 and "Not a Windows program" in result.output
+
+    def report(exe):
+        found = json.loads(_run("toolkit", "hyperspin-4gb", "--exe", str(exe), "--json").output)
+        return found["memory_gb"], found["can_change"], bool(found["problem"])
+
+    assert report(exe64) == (4, False, False)
+    assert report(tmp_path / "junk.exe") == report(tmp_path / "gone.exe") == (None, False, True)
 
 
 class _RestartProcs:

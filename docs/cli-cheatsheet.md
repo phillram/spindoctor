@@ -100,7 +100,7 @@ IDs, or skip ambiguity in unattended work. Zero-byte media is missing.
 
 ```text
 spindoctor fav add MAME 1942 --apply
-spindoctor fav sync --apply
+spindoctor fav sync --apply             # follow HyperSpin's favorites: new ones join, unmarked ones leave
 spindoctor fav rebuild
 spindoctor recent rebuild --limit 20
 spindoctor stats-report

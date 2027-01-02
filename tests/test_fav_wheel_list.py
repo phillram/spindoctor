@@ -216,7 +216,7 @@ def test_own_wheel_add_reaches_the_favorites_wheel_at_sync(config_home, tmp_path
     cfg, _hs = _config(tmp_path)
     store = _store()
     add_favorite(store, cfg, "Doom", "Doom II")
-    added, warns, _notes = sync_native(store, cfg)
+    added, warns, _notes = sync_native(store, cfg)[:3]
     assert added == 1 and warns == []
     assert store.find("Doom", "Doom II").display_name == "Doom II - Hell on Earth"
 

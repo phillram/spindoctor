@@ -111,12 +111,8 @@ WINDOW = (2520, 1590)
 # first box and last box (cropped from the top of one to the bottom of the other).
 SECTIONS = (
     ("wheel-start", "Systems", "Where wheels start", "Where wheels start"),
-    ("cabinet-tools", "Custom Wheels",
-     "Cabinet tools for HyperSpin (optional)", "Start with HyperSpin"),
-    ("idle-tour", "Custom Wheels", "Idle Tour settings", "Idle Tour settings"),
-    ("auto-refresh", "Custom Wheels",
-     "Auto-refresh on cabinet startup", "Auto-refresh on cabinet startup"),
-    ("reset", "Custom Wheels", "Reset wheel data (scrub)", "Reset wheel data (scrub)"),
+    ("reset", "Custom Wheels", "Reset favorites or play statistics", "Reset favorites or play statistics"),
+    ("idle-tour", "Cabinet Tools", "Idle Tour settings", "Idle Tour settings"),
     ("start-up-logos", "Intro Video", "Console start-up logos", "Console start-up logos"),
     ("wheel-pictures", "Generate Media", "2. Wheel pictures", "2. Wheel pictures"),
     ("put-in", "Generate Media", "6. Put it in", "6. Put it in"),
@@ -181,8 +177,13 @@ def _grab_window(root):
 
 
 def _find_box(parent, title: str):
-    """The mapped LabelFrame called *title* under *parent*."""
+    """The mapped LabelFrame, or opened fold, called *title* under *parent*."""
     for child in parent.winfo_children():
+        fold = getattr(child, "_spindoctor_fold", None)
+        if fold is not None and fold.title == title:
+            fold.open()
+            child.update_idletasks()
+            return child
         if child.winfo_class() == "TLabelframe" and str(child.cget("text")) == title:
             return child
         found = _find_box(child, title)

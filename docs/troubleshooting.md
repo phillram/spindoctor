@@ -21,7 +21,7 @@ command-specific; do not delete manifests to silence errors.
 | Unwanted GitHub update checks | Set `SPINDOCTOR_NO_UPDATE_CHECK=1` before launch. |
 | Startup task access denied | Inspect Task Scheduler permissions/policy and the exact error; elevate only if your policy requires it. |
 | “Windows cannot find '…\spindoctor-gui.exe'” at log on, once per command | A logon task still runs the EXE from before an upgrade. Open the current SpinDoctor once: it points the wheel refresh and intro video tasks at itself and says so in Output. |
-| The wheel refresh or intro video task does nothing at log on, and the Windows user name (or SpinDoctor's folder) has an accent, such as `C:\Users\José` | Versions up to 5.0.0 wrote the task's scripts in an encoding Windows doesn't read, so it looked for a folder that isn't there. Open the current SpinDoctor once: it rewrites them and says so in Output. Running from source, click **Enable auto-run**, or run `introvideo install-autorun --apply`. |
+| The wheel refresh or intro video task does nothing at log on, and the Windows user name (or SpinDoctor's folder) has an accent, such as `C:\Users\José` | Versions up to 5.0.0 wrote the task's scripts in an encoding Windows doesn't read, so it looked for a folder that isn't there. Open the current SpinDoctor once: it rewrites them and says so in Output. Running from source, click **Turn on** or **Update** for that login task on the Custom Wheels or Intro Video page, or run `autorefresh schedule --apply` or `introvideo install-autorun --apply`. |
 
 ## Library and launch routing
 
@@ -429,7 +429,8 @@ not all identifying data.
 | Custom logo not replaced by installer | Intentional: existing art is preserved. Back it up and remove/replace it deliberately. |
 | A game's later disk or side was recorded as "FILE NOT FOUND", "SYNTAX ERROR", garbage or a blank screen | Launched alone, only a game's first disk, side or tape starts it. Current builds don't launch a later part whose first part has a video or still: `generate-media record` copies that to it. For a part recorded before, `generate-media record -s "<wheel>" -g "<its name>" --overwrite --apply --put-in` copies the first part's over it (the old file is kept for `undo`). When no part of a game has media yet, every part is recorded: record its first disk on its own (`-g`) first, and the next run copies that to the rest. [Guide](generate-media.md#games-on-several-disks). |
 
-HyperSpin favorites are per-system lists; `fav sync --apply` imports them, and
+HyperSpin favorites are per-system lists; `fav sync --apply` makes the
+cross-system list follow them ([how](workflows.md#favorites)), and
 `fav rebuild --apply` publishes the cross-system wheel. Recent sorts by last
 played; Most Played by total time. Both depend on RL statistics and a refresh,
 not an always-running SpinDoctor service.
@@ -490,8 +491,8 @@ Set both pool and target paths. Enabled videos live directly in the pool;
 Check accepted extensions and actual playable content.
 
 If logon swap fails, test `introvideo swap` manually (preview, then Apply).
-`introvideo list` says whether auto-run is on or out of date; **Enable auto-run**
-(`introvideo install-autorun --apply`) writes its files and task again.
+`introvideo list` says whether auto-run is on or out of date; **Turn on** or
+**Update** on the Intro Video page (`introvideo install-autorun --apply`) writes its files and task again.
 Task registration is Windows-only and separate from startup wheel refresh.
 
 - **Black screen at start-up until a key is pressed:** HyperSpin is stuck on an
@@ -500,7 +501,7 @@ Task registration is Windows-only and separate from startup wheel refresh.
   is, so an MKV renamed `.mp4` is still an MKV. `introvideo list` (or `doctor`)
   names each video HyperSpin can't play and why, and says when `Intro.mp4` is
   one. The swap skips those videos; `introvideo swap --apply` puts one it can
-  play in place now. `introvideo convert --apply` (**Convert unplayable** on
+  play in place now. `introvideo convert --apply` (**Convert** on
   the GUI's Intro Video page) turns the skipped ones into MP4s HyperSpin
   plays: an H.264 picture is copied as it is, and any other (AV1, VP9, HEVC) is
   re-encoded at a quality that looks the same, fitted to HyperSpin's screen.

@@ -248,7 +248,7 @@ def test_interpret_schtasks_already_exists_points_at_remove():
         "or out of range. The task with name X already exists.",
     )
     assert "already" in msg.lower()
-    assert "remove" in msg.lower()
+    assert "turn it off first" in msg.lower()
 
 
 def test_interpret_schtasks_does_not_exist_suggests_schedule():

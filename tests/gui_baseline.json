@@ -73,6 +73,196 @@
     "validation": "Select a backup in the list first."
    }
   },
+  "Cabinet Tools / Beside HyperSpin / Add to startup": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Check at least one tool in the list above the button first."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Check at least one tool in the list above the button first."
+   }
+  },
+  "Cabinet Tools / Beside HyperSpin / Add to startup [filled]": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor install-tools --tool idle-tour --output-dir \"<CAB>/Staging\" --apply"
+     }
+    ],
+    "filled": [
+     "checked idle-tour"
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor install-tools --tool idle-tour --output-dir \"<CAB>/Staging\""
+     }
+    ],
+    "filled": [
+     "checked idle-tour"
+    ],
+    "outcome": "command"
+   }
+  },
+  "Cabinet Tools / Beside HyperSpin / Remove": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Check at least one tool in the list above the button first."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Check at least one tool in the list above the button first."
+   }
+  },
+  "Cabinet Tools / Beside HyperSpin / Remove [filled]": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor uninstall-tools --tool idle-tour --output-dir \"<CAB>/Staging\" --apply"
+     }
+    ],
+    "filled": [
+     "checked idle-tour"
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor uninstall-tools --tool idle-tour --output-dir \"<CAB>/Staging\""
+     }
+    ],
+    "filled": [
+     "checked idle-tour"
+    ],
+    "outcome": "command"
+   }
+  },
+  "Cabinet Tools / HyperSpin's memory / Let it use 4 GB": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Cabinet Tools / Idle Tour settings / Save settings": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Install Idle Tour first: check it in Beside HyperSpin, and click Add to startup. That writes its settings file."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Install Idle Tour first: check it in Beside HyperSpin, and click Add to startup. That writes its settings file."
+   }
+  },
+  "Cabinet Tools / Idle Tour settings / Save settings [filled]": {
+   "apply": {
+    "filled": [
+     "checked MAME"
+    ],
+    "outcome": "validation",
+    "validation": "Install Idle Tour first: check it in Beside HyperSpin, and click Add to startup. That writes its settings file."
+   },
+   "dry": {
+    "filled": [
+     "checked MAME"
+    ],
+    "outcome": "validation",
+    "validation": "Install Idle Tour first: check it in Beside HyperSpin, and click Add to startup. That writes its settings file."
+   }
+  },
+  "Cabinet Tools / Tools on a wheel / Browse": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Cabinet Tools / Tools on a wheel / Install checked": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Check at least one tool in the list above the button first."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Check at least one tool in the list above the button first."
+   }
+  },
+  "Cabinet Tools / Tools on a wheel / Install checked [filled]": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor install-tools --tool refresh-favorites --add-to-system MAME --apply"
+     }
+    ],
+    "filled": [
+     "choice=MAME",
+     "checked refresh-favorites"
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor install-tools --tool refresh-favorites --add-to-system MAME"
+     }
+    ],
+    "filled": [
+     "choice=MAME",
+     "checked refresh-favorites"
+    ],
+    "outcome": "command"
+   }
+  },
+  "Cabinet Tools / Tools on a wheel / Uninstall checked": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Check at least one tool in the list above the button first."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Check at least one tool in the list above the button first."
+   }
+  },
+  "Cabinet Tools / Tools on a wheel / Uninstall checked [filled]": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor uninstall-tools --tool refresh-favorites --add-to-system MAME --apply"
+     }
+    ],
+    "filled": [
+     "choice=MAME",
+     "checked refresh-favorites"
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor uninstall-tools --tool refresh-favorites --add-to-system MAME"
+     }
+    ],
+    "filled": [
+     "choice=MAME",
+     "checked refresh-favorites"
+    ],
+    "outcome": "command"
+   }
+  },
   "Console / Hide options": {
    "apply": {
     "outcome": "ui"
@@ -101,7 +291,7 @@
     "outcome": "ui"
    }
   },
-  "Custom Wheels / Add to the HyperSpin main menu / Add wheels to Main Menu": {
+  "Custom Wheels / Add checked to main menu": {
    "apply": {
     "commands": [
      {
@@ -137,77 +327,7 @@
     "outcome": "command"
    }
   },
-  "Custom Wheels / Auto-refresh on cabinet startup / Disable auto-run": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Custom Wheels / Auto-refresh on cabinet startup / Enable auto-run": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Custom Wheels / Idle Tour settings / Load current settings": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Custom Wheels / Idle Tour settings / Save settings": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Install Idle Tour first (check it, then Add to HyperSpin's startup): that writes its settings file."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Install Idle Tour first (check it, then Add to HyperSpin's startup): that writes its settings file."
-   }
-  },
-  "Custom Wheels / Idle Tour settings / Save settings [filled]": {
-   "apply": {
-    "filled": [
-     "checked MAME"
-    ],
-    "outcome": "validation",
-    "validation": "Install Idle Tour first (check it, then Add to HyperSpin's startup): that writes its settings file."
-   },
-   "dry": {
-    "filled": [
-     "checked MAME"
-    ],
-    "outcome": "validation",
-    "validation": "Install Idle Tour first (check it, then Add to HyperSpin's startup): that writes its settings file."
-   }
-  },
-  "Custom Wheels / Import HyperSpin favorites (optional) / Sync favorites from HyperSpin": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor fav sync --apply"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor fav sync"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Custom Wheels / Manage favorites / Add": {
+  "Custom Wheels / Favorites / Add": {
    "apply": {
     "commands": [
      {
@@ -227,55 +347,17 @@
     "outcome": "command"
    }
   },
-  "Custom Wheels / Manage favorites / List": {
+  "Custom Wheels / Favorites / Remove selected": {
    "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor fav list"
-     }
-    ],
-    "outcome": "command"
+    "outcome": "validation",
+    "validation": "Pick one or more favorites in the list first."
    },
    "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor fav list"
-     }
-    ],
-    "outcome": "command"
+    "outcome": "validation",
+    "validation": "Pick one or more favorites in the list first."
    }
   },
-  "Custom Wheels / Manage favorites / Remove": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor fav remove \"Nintendo Entertainment System\" \"Orbit Runner (USA)\" --wheel both --apply"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor fav remove \"Nintendo Entertainment System\" \"Orbit Runner (USA)\" --wheel both"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Custom Wheels / Manage favorites / ↻": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Custom Wheels / Or for HyperHQ's Tools menu / Browse": {
+  "Custom Wheels / Put back what a reset deleted / Browse": {
    "apply": {
     "outcome": "dialog"
    },
@@ -283,43 +365,27 @@
     "outcome": "dialog"
    }
   },
-  "Custom Wheels / Or for HyperHQ's Tools menu / Install for the Tools menu": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Check at least one tool before clicking Install for the Tools menu."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Check at least one tool before clicking Install for the Tools menu."
-   }
-  },
-  "Custom Wheels / Or for HyperHQ's Tools menu / Install for the Tools menu [filled]": {
+  "Custom Wheels / Put back what a reset deleted / Restore": {
    "apply": {
     "commands": [
      {
-      "exit": 0,
-      "run": "spindoctor install-tools --tool refresh-favorites --output-dir \"<CAB>/Staging\" --apply"
+      "exit": 1,
+      "run": "spindoctor scrub-restore \"<CAB>/Backups\" --apply"
      }
-    ],
-    "filled": [
-     "checked refresh-favorites"
     ],
     "outcome": "command"
    },
    "dry": {
     "commands": [
      {
-      "exit": 0,
-      "run": "spindoctor install-tools --tool refresh-favorites --output-dir \"<CAB>/Staging\""
+      "exit": 1,
+      "run": "spindoctor scrub-restore \"<CAB>/Backups\""
      }
-    ],
-    "filled": [
-     "checked refresh-favorites"
     ],
     "outcome": "command"
    }
   },
-  "Custom Wheels / Refresh custom wheels / Refresh selected": {
+  "Custom Wheels / Refresh checked": {
    "apply": {
     "commands": [
      {
@@ -355,7 +421,7 @@
     "outcome": "command"
    }
   },
-  "Custom Wheels / Reset wheel data (scrub) / Browse": {
+  "Custom Wheels / Reset favorites or play statistics / Browse": {
    "apply": {
     "outcome": "dialog"
    },
@@ -363,7 +429,7 @@
     "outcome": "dialog"
    }
   },
-  "Custom Wheels / Reset wheel data (scrub) / Scrub": {
+  "Custom Wheels / Reset favorites or play statistics / Reset checked": {
    "apply": {
     "commands": [
      {
@@ -383,20 +449,12 @@
     "outcome": "command"
    }
   },
-  "Custom Wheels / Restore from scrub backup / Browse": {
-   "apply": {
-    "outcome": "dialog"
-   },
-   "dry": {
-    "outcome": "dialog"
-   }
-  },
-  "Custom Wheels / Restore from scrub backup / Restore": {
+  "Custom Wheels / Turn off": {
    "apply": {
     "commands": [
      {
       "exit": 1,
-      "run": "spindoctor scrub-restore \"<CAB>/Backups\" --apply"
+      "run": "spindoctor autorefresh remove --apply"
      }
     ],
     "outcome": "command"
@@ -405,32 +463,19 @@
     "commands": [
      {
       "exit": 1,
-      "run": "spindoctor scrub-restore \"<CAB>/Backups\""
+      "run": "spindoctor autorefresh remove"
      }
     ],
     "outcome": "command"
    }
   },
-  "Custom Wheels / Start with HyperSpin / Add to HyperSpin's startup": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Check at least one tool before clicking Add to HyperSpin's startup."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Check at least one tool before clicking Add to HyperSpin's startup."
-   }
-  },
-  "Custom Wheels / Start with HyperSpin / Add to HyperSpin's startup [filled]": {
+  "Custom Wheels / Turn on": {
    "apply": {
     "commands": [
      {
       "exit": 1,
-      "run": "spindoctor install-tools --tool idle-tour --output-dir \"<CAB>/Staging\" --apply"
+      "run": "spindoctor autorefresh schedule --delay-minutes 2 --apply"
      }
-    ],
-    "filled": [
-     "checked Idle Tour"
     ],
     "outcome": "command"
    },
@@ -438,119 +483,10 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor install-tools --tool idle-tour --output-dir \"<CAB>/Staging\""
+      "run": "spindoctor autorefresh schedule --delay-minutes 2"
      }
     ],
-    "filled": [
-     "checked Idle Tour"
-    ],
     "outcome": "command"
-   }
-  },
-  "Custom Wheels / Start with HyperSpin / Check status": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Custom Wheels / Start with HyperSpin / Remove from HyperSpin's startup": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Check at least one tool before clicking Remove from HyperSpin's startup."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Check at least one tool before clicking Remove from HyperSpin's startup."
-   }
-  },
-  "Custom Wheels / Start with HyperSpin / Remove from HyperSpin's startup [filled]": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor uninstall-tools --tool idle-tour --output-dir \"<CAB>/Staging\" --apply"
-     }
-    ],
-    "filled": [
-     "checked Idle Tour"
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor uninstall-tools --tool idle-tour --output-dir \"<CAB>/Staging\""
-     }
-    ],
-    "filled": [
-     "checked Idle Tour"
-    ],
-    "outcome": "command"
-   }
-  },
-  "Custom Wheels / Wheel entries / Check status": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Custom Wheels / Wheel entries / Install into MAME wheel [filled]": {
-   "apply": {
-    "filled": [
-     "Wheel=MAME"
-    ],
-    "outcome": "validation",
-    "validation": "Check at least one tool before clicking Install into MAME wheel."
-   },
-   "dry": {
-    "filled": [
-     "Wheel=MAME",
-     "Folder=<CAB>/Staging"
-    ],
-    "outcome": "validation",
-    "validation": "Check at least one tool before clicking Install into MAME wheel."
-   }
-  },
-  "Custom Wheels / Wheel entries / Install into wheel": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Pick the wheel to install into (e.g. 'Toolkit') first."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Pick the wheel to install into (e.g. 'Toolkit') first."
-   }
-  },
-  "Custom Wheels / Wheel entries / Uninstall from MAME wheel [filled]": {
-   "apply": {
-    "filled": [
-     "Wheel=MAME"
-    ],
-    "outcome": "validation",
-    "validation": "Check at least one tool before clicking Uninstall from MAME wheel."
-   },
-   "dry": {
-    "filled": [
-     "Wheel=MAME",
-     "Folder=<CAB>/Staging"
-    ],
-    "outcome": "validation",
-    "validation": "Check at least one tool before clicking Uninstall from MAME wheel."
-   }
-  },
-  "Custom Wheels / Wheel entries / Uninstall from wheel": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Pick the wheel to uninstall from (e.g. 'Toolkit') first."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Pick the wheel to uninstall from (e.g. 'Toolkit') first."
    }
   },
   "Diagnostics / Audit a system / Audit all systems": {
@@ -1672,32 +1608,12 @@
     "outcome": "dialog"
    }
   },
-  "Intro Video / Auto-run on Windows login / Disable auto-run": {
+  "Intro Video / Add videos": {
    "apply": {
     "commands": [
      {
-      "exit": 1,
-      "run": "spindoctor introvideo uninstall-autorun --apply"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 1,
-      "run": "spindoctor introvideo uninstall-autorun"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Intro Video / Auto-run on Windows login / Enable auto-run": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 1,
-      "run": "spindoctor introvideo install-autorun --delay-minutes 2 --apply"
+      "exit": 0,
+      "run": "spindoctor introvideo add \"<CAB>/Intros/Intro One.mp4\" --apply"
      }
     ],
     "outcome": "command"
@@ -1706,7 +1622,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor introvideo install-autorun --delay-minutes 2"
+      "run": "spindoctor introvideo add \"<CAB>/Intros/Intro One.mp4\""
      }
     ],
     "outcome": "command"
@@ -1760,27 +1676,7 @@
     "outcome": "ui"
    }
   },
-  "Intro Video / Videos / Add video(s)": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor introvideo add \"<CAB>/Intros/Intro One.mp4\" --apply"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor introvideo add \"<CAB>/Intros/Intro One.mp4\""
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Intro Video / Videos / Convert unplayable": {
+  "Intro Video / Convert 1 video": {
    "apply": {
     "commands": [
      {
@@ -1800,7 +1696,7 @@
     "outcome": "command"
    }
   },
-  "Intro Video / Videos / Remove selected": {
+  "Intro Video / Disable": {
    "apply": {
     "commands": [
      {
@@ -1820,7 +1716,7 @@
     "outcome": "command"
    }
   },
-  "Intro Video / Videos / Restore selected": {
+  "Intro Video / Enable": {
    "apply": {
     "commands": [
      {
@@ -1840,7 +1736,47 @@
     "outcome": "command"
    }
   },
-  "Intro Video / Videos / Swap now": {
+  "Intro Video / New intro after each login / Turn off": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor introvideo uninstall-autorun --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor introvideo uninstall-autorun"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Intro Video / New intro after each login / Turn on": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor introvideo install-autorun --delay-minutes 2 --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor introvideo install-autorun --delay-minutes 2"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Intro Video / Play a random one next": {
    "apply": {
     "commands": [
      {
@@ -1860,7 +1796,7 @@
     "outcome": "command"
    }
   },
-  "Intro Video / Videos / Use selected": {
+  "Intro Video / Play this next": {
    "apply": {
     "commands": [
      {
@@ -1880,7 +1816,7 @@
     "outcome": "command"
    }
   },
-  "Intro Video / Videos / ↻ Refresh": {
+  "Intro Video / ↻": {
    "apply": {
     "outcome": "ui"
    },

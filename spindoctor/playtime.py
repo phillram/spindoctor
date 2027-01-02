@@ -34,7 +34,7 @@ from .favorites import FavoriteEntry
 from .medialink import LinkMode
 from .recent import _STATS_EXCLUDE, _build_synthetic_wheel, _parse_time, drop_unlisted
 from ._testrun import ActiveRunError, refuse_during_test_run
-from ._wheels import print_ledblinky_refresh
+from ._wheels import print_ledblinky_refresh, was_built
 
 
 DEFAULT_PLAYED_SYSTEM = "Most Played"
@@ -679,20 +679,22 @@ def build_most_played_wheel(
     media hardlinks and PCLauncher INIs that route launches back to the
     original system.
 
-    When *register_in_main_menu* is true, the synthetic system is added
-    to the HyperSpin Main Menu (idempotent — no-op if already present).
+    When *register_in_main_menu* is true, the wheel is added to the
+    HyperSpin Main Menu the first time it is built. Later builds leave the
+    menu alone, so a wheel that was taken off it stays off.
 
     *output_dir* stages the wheel there, laid out like the HyperSpin folder,
     and writes nothing in the live folders: the games, their databases and
     media are still read from ``config.hyperspin_dir``, no launcher is
-    written, and a Main Menu that lacks the wheel is staged as the live
-    menu with it added.
+    written, and for a wheel that is new to the cabinet, the live Main Menu
+    is staged with it added.
     """
     if not config.hyperspin_dir:
         from .recent import RecentSummary
         return RecentSummary(target_system=target_system)
     refuse_during_test_run(f"build the {target_system} wheel")
 
+    is_new = not was_built(config, target_system)
     read_warnings: list[str] = []
     read_notes: list[str] = []
     top = _wheel_games(config, target_system, limit, read_warnings, read_notes)
@@ -706,7 +708,7 @@ def build_most_played_wheel(
     summary.read_warnings = read_warnings
     summary.read_notes = read_notes
 
-    if register_in_main_menu and summary.entries > 0:
+    if register_in_main_menu and is_new and summary.entries > 0:
         try:
             from . import mainmenu as mm
             menu = mm.load_main_menu(config)

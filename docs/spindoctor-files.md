@@ -10,7 +10,7 @@ GUI access. The EXE's folder is not the configuration directory.
 |---|---|
 | `config.json` | Paths, scraper credentials, overrides and GUI preferences; keep private |
 | `config.corrupt-*.json` | Rescue copies of invalid configuration; can contain old secrets |
-| `favorites.json` | Cross-system favorites; deleting loses the saved list. One that can't be read is never saved over, and no wheel is built without it |
+| `favorites.json` | Cross-system favorites, and which of them HyperSpin marked; deleting loses the saved list. One that can't be read is never saved over, and no wheel is built without it |
 | `favorites.corrupt-*.json` | Rescue copies of a `favorites.json` that couldn't be read |
 | `scraper.log[.1/.2]` | Provider diagnostics, 512 KB rotation with two backups |
 | `toolkit.log[.1]` | Cabinet actions, idle tour and HyperSpin watchdog, 256 KB rotation with one backup |

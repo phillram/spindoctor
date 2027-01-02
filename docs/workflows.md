@@ -32,9 +32,15 @@ spindoctor recent rebuild --apply
 spindoctor stats-report build-wheel --apply
 ```
 
-Or use **Custom Wheels → Refresh selected**, install a Refresh All helper,
-or enable startup refresh. Rebuilds are not automatically scheduled by
-installing SpinDoctor. [Helper setup](standalone-tools.md).
+Or use **Custom Wheels → Refresh checked**, install a Refresh All helper, or
+turn on the refresh at login (`autorefresh schedule --apply`). Installing
+SpinDoctor doesn't turn it on. [Helper setup](standalone-tools.md).
+
+Most Played adds itself to the main menu the first time it is built, and a
+refresh never puts a wheel back that you took off. `mainmenu add "Most Played"`
+or **Add checked to main menu** does.
+
+### Favorites
 
 `fav add SYSTEM GAME --apply` puts the game on its own wheel's HyperSpin
 favorites list: `Databases/<System>/favorites.txt`, what the Favorites button
@@ -44,12 +50,32 @@ the cross-system Favorites wheel only, `--wheel both` on both. `fav remove`
 takes it off both unless `--wheel own` or `--wheel favorites` says which. Off
 its own wheel means every place HyperSpin marks it: `favorites.txt`, the
 `_Favorites.ini` list, and `favorite="1"` in the database (backed up first).
-`fav sync` adds every wheel's own favorites to the cross-system ones. All three
-preview without `--apply`; in the GUI they follow Apply changes. Rebuild to
-publish the Favorites wheel to HyperSpin; every
-rebuild also imports each wheel's own favorites, so a game on its wheel's list
-reaches the Favorites wheel then too. Recent/Most Played read RocketLauncher
-statistics, not an independent SpinDoctor play tracker.
+Both preview without `--apply`; in the GUI they follow Apply changes.
+
+`fav sync` makes the cross-system list follow HyperSpin's favorites, and every
+`fav rebuild` does the same before it writes the Favorites wheel, also the one at
+login:
+
+- A game you marked in HyperSpin joins the list.
+- A game that joined that way leaves once HyperSpin no longer marks it. One you
+  added only to the Favorites wheel stays. For a list from before this version,
+  SpinDoctor learns at the first sync which games HyperSpin marks, and only
+  those can leave later.
+- A game that is no longer in its system's database is left off the wheel but
+  stays in the list, so it is back when the game returns.
+- Nothing leaves when SpinDoctor can't tell: a drive that isn't connected, or a
+  database or favorites list that is missing, empty, or unreadable. It says so
+  instead. So when you take the last favorite of a wheel off in HyperSpin, that
+  one stays until you remove it here.
+
+Each run says what left and why, and a preview says what would. Before games leave,
+the list is copied to `favorites.<date>.bak`, in `HyperSpin` in `backup_dir`, or beside
+`favorites.json` when that isn't set.
+
+Recent/Most Played read RocketLauncher statistics, not an independent
+SpinDoctor play tracker.
+
+### Clear test launches from the statistics
 
 When test launches have skewed those statistics, clear them and keep the
 games you played: `scrub --stats --keep-game "UFO 50" --keep-game "Metroid
@@ -63,10 +89,10 @@ the `scrub-<timestamp>` folder, or the folder that is in for the newest one.
 Files that changed since the scrub, such as newer play statistics, are first
 copied to a `before-restore-<timestamp>` folder beside it, which
 `scrub-restore` takes too. HyperSpin's own favorites are marked again in the
-databases you have now, so later edits stay. In the GUI it's **Custom Wheels → Reset wheel data (scrub)**:
-Play statistics of "Every game except these", with the games' names.
+databases you have now, so later edits stay. In the GUI it's **Custom Wheels →
+Reset favorites or play statistics**: Play statistics of "Every game except these", with the games' names.
 
-![Reset wheel data (scrub): what to clear, which games, the backup folder, and Restore](screenshots/07-custom-wheels-reset.png)
+![Reset favorites or play statistics: what to clear, which games, the backup folder, and Restore](screenshots/07-custom-wheels-reset.png)
 
 ## Weekly maintenance
 
@@ -235,7 +261,7 @@ Keep the backup outside the source tree. A backup inside a folder it restores to
 can't be restored from there: the preview says to move it first. `backup list` marks
 a backup incomplete when a part was deleted from it.
 
-![The Backup & Restore page](screenshots/13-backup-restore.png)
+![The Backup & Restore page](screenshots/14-backup-restore.png)
 
 ## Migration
 
@@ -298,7 +324,7 @@ did move. Undo puts the old paths back.
 A move also names the links (symbolic links and junctions) in the moved folders that
 still lead to the old one: delete those and make them again.
 
-![The Migration page](screenshots/14-migration.png)
+![The Migration page](screenshots/15-migration.png)
 
 **New PC:** create a backup, configure destination paths there, then preview
 `backup restore --use-current-paths`. Include settings deliberately, since they
@@ -503,7 +529,7 @@ the recovery is in the run folder, in `stats-before-recovery`. New files are onl
 listed, also after a `remove` run. When it can't do its work (the run folder's
 drive is unplugged), it says why, ends with an error, and can be run again.
 
-![The Test games page](screenshots/11-test-games.png)
+![The Test games page](screenshots/12-test-games.png)
 
 ## Managing intro videos
 
@@ -531,17 +557,17 @@ copied to `Disabled\`; `restore` puts it in rotation. While HyperSpin is playing
 the intro the file is in use, so swap says that it waits, and for how long at most.
 
 Swap picks at random. To use one video, name it: `spindoctor introvideo swap
-"Capcom Intro.mp4"`, or select it on the GUI's Intro Video page and click
-**Use selected**. It has to be enabled and one HyperSpin can play. It stays
+"Capcom Intro.mp4"`, or pick it on the GUI's Intro Video page and click
+**Play this next**. It has to be enabled and one HyperSpin can play. It stays
 until the next swap: auto-run picks at random at every login, so turn it off
-(`introvideo uninstall-autorun`, or **Disable auto-run**) to keep your choice.
-Swap says so when auto-run is on.
+(`introvideo uninstall-autorun`, or **Turn off** under **New intro after each
+login**) to keep your choice. Swap says so when auto-run is on.
 Auto-run waits for the intro HyperSpin is playing to end, then `--delay-minutes`
 more (2 at first; enabling it again keeps the wait it has), before it loads.
 
 `spindoctor introvideo convert` shows how each video HyperSpin can't play would
 become `<name>.mp4`, and `--apply` converts them with ffmpeg (the GUI's
-**Convert unplayable** button does the same):
+**Convert** button does the same; `introvideo convert NAME` takes only that one):
 
 - An H.264 picture (8-bit 4:2:0) is copied as it is, so nothing is lost.
 - Any other picture (AV1, VP9, HEVC, 10-bit) is re-encoded to H.264 at a
@@ -565,8 +591,8 @@ can fetch H.264 with AAC sound instead, which needs no conversion:
 `yt-dlp -f "bv*[vcodec^=avc1][height<=1080]+ba[acodec^=mp4a]" --merge-output-format mp4 <url>`.
 Logon autorun and wheel refresh are separate scheduled tasks. After you move or
 upgrade the EXE, open SpinDoctor once: a task whose EXE is gone then runs this
-one, with the wait it had. Enable auto-run again when its status says
-"Outdated", as for a task from 5.0.0 or earlier, which doesn't wait for the intro
+one, with the wait it had. Click **Update** when its line says it was set up by
+an older SpinDoctor, as for a task from 5.0.0 or earlier, which doesn't wait for the intro
 to end.
 
 The consoles' own start-up logos, which emulators play before a game, are a

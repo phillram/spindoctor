@@ -6,7 +6,7 @@ The binary embeds its workers; no separate CLI EXE is needed.
 
 ## Layout and safety
 
-The sidebar groups **16 pages** and shares a **System** selector. Lists and tables
+The sidebar groups **17 pages** and shares a **System** selector. Lists and tables
 are read again after Setup is saved and after every command that isn't a preview,
 and keep an order you haven't saved. Use the refresh button (↻) after changing
 systems or games outside SpinDoctor. The bottom Output panel shows
@@ -153,38 +153,62 @@ Cleanup asks before it deletes backups, undo records, or choices you made by han
 
 ### Custom Wheels
 
-Import/manage favorites, refresh selected smart wheels, register them on the main
-menu, install cabinet tools and schedule startup refreshes.
-**Cabinet tools for HyperSpin** lists each tool with what it does and where it
-is installed: **Wheel entries** go on the wheel picked there (Toolkit, if you
-have one; the Install and Uninstall buttons name it) or in HyperHQ's Tools
-menu, and **Start with HyperSpin** holds Idle Tour and HyperSpin Watchdog,
-which HyperSpin's Startup Script starts. With **Apply changes** off the wheel
-and startup buttons only preview ([details](standalone-tools.md#wiring-into-hyperspin-tools-menu)).
-**Manage favorites → Add to** picks where Add puts a game: its own wheel's
-HyperSpin favorites (the default), the Favorites wheel, or both. Remove takes
-it off both.
-The Idle Tour settings section controls limits, repeated videos, the step back
-on the main menu, the safety net and skipped wheels.
+The table shows Favorites, Recently Played, and Most Played: how many games each
+has, when it was last refreshed, and whether it is on HyperSpin's main menu.
+**Refresh checked** builds the checked ones again, and **Add checked to main menu**
+puts them there. A wheel you take off the main menu stays off.
+**At Windows login** refreshes all three by itself
+([details](standalone-tools.md#wiring-into-windows-startup)).
+
+**Favorites** lists the games on the Favorites wheel, and what the next refresh adds
+or takes off: a game you no longer mark in HyperSpin leaves, and one whose game is
+gone is kept in the list but left off the wheel
+([how that works](workflows.md#favorites)). **Add** puts the picked game of the
+sidebar's system on its own wheel's HyperSpin favorites (the default), on the
+Favorites wheel, or on both. **Remove selected** takes the picked rows off both,
+and asks first.
+
+**Recently played games** lists what you played last. **Reset favorites or play
+statistics** deletes them, or puts back what an earlier reset deleted
+([details](workflows.md#daily-wheel-refresh)).
 
 ![Custom Wheels](screenshots/07-custom-wheels.png)
 
-![Cabinet tools for HyperSpin: wheel entries, the Tools menu folder and the tools that start with HyperSpin](screenshots/07-custom-wheels-cabinet-tools.png)
+### Cabinet Tools
 
-Further down: [Idle Tour settings](idle-tour.md#settings),
-[Auto-refresh on cabinet startup](standalone-tools.md#wiring-into-windows-startup)
-and [Reset wheel data](workflows.md#daily-wheel-refresh).
+**Tools on a wheel** lists what you can start from HyperSpin itself, with what each
+does and where it is installed. Pick a wheel (Toolkit, if you have one) or a folder
+for HyperHQ's Tools menu, check the tools, and click **Install checked** or
+**Uninstall checked**. **Beside HyperSpin** has Idle Tour and HyperSpin Watchdog,
+which HyperSpin's Startup Script starts
+([both](standalone-tools.md#wiring-into-hyperspin-tools-menu)).
+**HyperSpin's memory** lets HyperSpin.exe use 4 GB instead of 2
+([why](hyperspin-watchdog.md)). **Idle Tour settings** holds the limits, repeated
+videos, the step back on the main menu, the safety net, and skipped wheels
+([settings](idle-tour.md#settings)). **Save settings** writes at once; the other
+buttons only preview with **Apply changes** off.
+
+![Cabinet Tools](screenshots/08-cabinet-tools.png)
 
 ### Intro Video
 
-Manage the enabled pool, see how long each video is, add videos, retire/restore
-selections, convert videos HyperSpin can't play, swap the current intro and register/remove its Windows-logon task. **Console start-up logos** lists
+The line at the top names the video HyperSpin plays next. The list shows how long
+each video is and whether it is in rotation, disabled, or one HyperSpin can't play.
+**Play this next** puts the picked video in place. With none picked the button says
+**Play a random one next**: to pick none again, click the picked video a second time,
+click below the list, or press Esc. **Disable** takes the picked videos out of
+rotation and **Enable** brings them back; no file is deleted. **Convert** makes the
+ones HyperSpin can't play into MP4s it can, all of them or only those picked.
+**New intro after each login** puts a random video in place at every login
+([managing intro videos](workflows.md#managing-intro-videos)).
+
+**Console start-up logos** lists
 the emulators whose console start-up logo can be turned on or off now, with each
 logo's current state, and switches the selected rows or all of them
 ([start-up logos](start-up-logos.md)). One that can't turn it on yet is named below
 the list, with the reason.
 
-![Intro Video](screenshots/08-intro-video.png)
+![Intro Video](screenshots/09-intro-video.png)
 
 ### LEDBlinky
 
@@ -206,7 +230,7 @@ an entry plain colors, and setup then skips them. LEDBlinky reads those colors
 only for wheels with MAME in the name; for every other wheel,
 `ledblinky profiles` sets up the lights.
 
-![LEDBlinky](screenshots/09-ledblinky.png)
+![LEDBlinky](screenshots/10-ledblinky.png)
 
 ### Lightgun
 
@@ -215,7 +239,7 @@ add launch hooks that start DemulShooter. Target and Extra args clear when the s
 changes. **Configure system** asks before it replaces a command RocketLauncher
 already runs for that system. See [light-gun limitations](lightgun.md).
 
-![Lightgun](screenshots/10-lightgun.png)
+![Lightgun](screenshots/11-lightgun.png)
 
 ### Test games
 
@@ -226,7 +250,7 @@ Options include opening HyperSpin first and reporting/removing newly created
 files. View failures, screenshots and the HTML report; resume, re-test or recover
 an interrupted run. Leave the cabinet alone while tests run.
 
-![Test games](screenshots/11-test-games.png)
+![Test games](screenshots/12-test-games.png)
 
 ### Generate Media
 
@@ -238,7 +262,7 @@ Game names, from any put-in). With Apply on, **Record games** asks first and
 takes over the screen. Works without internet.
 [Guide](generate-media.md).
 
-![Generate Media](screenshots/12-generate-media.png)
+![Generate Media](screenshots/13-generate-media.png)
 
 ### Backup & Restore
 
@@ -263,7 +287,7 @@ a reset of favorites or play statistics deleted, and backups of LEDBlinky alone.
 **Put this copy back** first saves what is there now.
 [Guide](workflows.md#backup--restore).
 
-![Backup and Restore](screenshots/13-backup-restore.png)
+![Backup and Restore](screenshots/14-backup-restore.png)
 
 ### Migration
 
@@ -289,7 +313,7 @@ First choose the job:
 starts. The emulators' own settings still need checking by hand.
 [Guide](workflows.md#migration).
 
-![Migration](screenshots/14-migration.png)
+![Migration](screenshots/15-migration.png)
 
 ### History
 
@@ -300,7 +324,7 @@ only the start and the end are shown, and a saved log has all of it. For durable
 records use **File → View logs & manifests**, not session History. A folder restructure
 isn't in that list: undo it with `organize --system NAME --undo`.
 
-![History](screenshots/15-history.png)
+![History](screenshots/16-history.png)
 
 ### Console
 
@@ -332,7 +356,7 @@ such as `fetch-media --overwrite --apply`, asks first. **Stop** ends
 `test --apply` and `generate-media record --apply` as on their own pages: the
 game is closed and its play statistics are put back.
 
-![Console](screenshots/16-console.png)
+![Console](screenshots/17-console.png)
 
 ## Menus, shortcuts and stopping
 
