@@ -76,8 +76,8 @@ command's `--output`/`--output-dir` behavior before treating it as staging.
 ### `backup_dir`
 
 Default snapshot root and supported automatic backup mirror. Some writers leave
-timestamped `.bak` files beside originals instead. Inspect `backup sidecar` to
-locate/restore individual versions. A sidecar is not a full snapshot.
+timestamped `.bak` files beside originals instead. `backup sidecar list` finds
+them in both places, and `backup sidecar restore` puts one back. A sidecar is not a full snapshot.
 A copy named `MAME.<date>.bak` can be of `MAME.xml` or `MAME.ini`; `backup sidecar`
 looks inside to tell which. A snapshot's `Settings` folder holds your scraper
 passwords and keys; its `manifest.json` doesn't, unless an older version made it.

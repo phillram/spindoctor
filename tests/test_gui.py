@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import shutil
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -275,52 +277,48 @@ def test_backup_components_match_cli_components():
     `--include`."""
     from spindoctor import backup as backup_mod
     gui_keys = tuple(key for key, _desc in gui._BACKUP_COMPONENTS)
-    # HyperSpin itself has no checkbox: it goes with "everything", which the
-    # GUI asks for by leaving --include out.
-    assert gui_keys == tuple(c for c in backup_mod.ALL_COMPONENTS if c != "hyperspin-app")
+    assert gui_keys == tuple(backup_mod.ALL_COMPONENTS)
 
 
-def _backup_gui(monkeypatch, tmp_path, **options):
-    """The Backup & Restore page, with the real CLI behind its lookups."""
-    import json
-    from click.testing import CliRunner
-    from spindoctor.cli import cli
+@pytest.fixture
+def backup_gui(monkeypatch, tmp_path, config_home):
+    """Opens the Backup & Restore page, with the real CLI behind its lookups and a stand-in for its runs."""
+    opened = []
 
-    app = _process_gui(monkeypatch)
-    app._backup_target_var = _Value(str(tmp_path / "out"))
-    app._backup_restore_path_var = _Value("")
-    app._backup_restore_combo = {}
-    app._backup_component_vars = {key: _Value(True) for key, _desc in gui._BACKUP_COMPONENTS}
-    app._backup_use_current_var = _Value(False)
-    app._backup_overwrite_var = _Value(options.get("overwrite", True))
-    app._global_apply_var = _Value(options.get("apply", True))
-    app._global_verbose_var = _Value(False)
-    app._flash_validation = Mock()
-    app._set_status = Mock()
-    app._run_cli = Mock()
-    app.messagebox.askyesno = Mock(return_value=options.get("answer", True))
+    def open_page(**options):
+        from click.testing import CliRunner
+        from spindoctor.cli import cli
 
-    def cli_json(args, timeout=30):
-        result = CliRunner().invoke(cli, args)
-        if result.exit_code:
-            raise RuntimeError(result.output)
-        return json.loads(result.output)
+        app, _tk = _build_gui_for_test(monkeypatch)
+        opened.append(app)
 
-    def now(work, done, failed):
-        try:
-            value = work()
-        except RuntimeError as exc:
-            failed(exc)
-        else:
-            done(value)
+        def cli_json(args, timeout=30):
+            result = CliRunner().invoke(cli, args)
+            if result.exit_code:
+                raise RuntimeError(result.output)
+            return json.loads(result.output)
 
-    app._cli_json = cli_json
-    app._run_background = now
-    return app
+        monkeypatch.setattr(app, "_cli_json", cli_json)
+        monkeypatch.setattr(app, "_run_background", _run_now)
+        app._run_cli = Mock()
+        app._flash_validation = Mock()
+        app.messagebox = SimpleNamespace(askyesno=Mock(return_value=options.get("answer", True)),
+                                         showerror=Mock(), showinfo=Mock())
+        app._ensure_page_built("Backup & Restore")
+        app._backup_target_var.set(str(tmp_path / "out"))
+        app._global_apply_var.set(options.get("apply", True))
+        app.root.update()       # the work put off until the window is up
+        app._refresh_backup_page()
+        app._run_cli.reset_mock()
+        return app
+
+    yield open_page
+    for app in opened:
+        app.root.destroy()
 
 
-def _backed_up(config_home, monkeypatch, tmp_path):
-    """A backup to restore. Make it before `_backup_gui`, which takes threads away."""
+def _backed_up(config_home, monkeypatch, tmp_path, parts=("roms", "emulators")):
+    """A backup to restore."""
     from spindoctor import backup, config
 
     monkeypatch.setattr(backup, "CONFIG_DIR", config_home)
@@ -329,133 +327,344 @@ def _backed_up(config_home, monkeypatch, tmp_path):
         (tmp_path / path).write_text("saved")
     cfg = config.Config(emulators_dir=str(tmp_path / "Emulators"), roms_dir=str(tmp_path / "ROMs"))
     config.save_config(cfg)
-    return backup.apply_backup(backup.plan_backup(cfg, tmp_path / "out", ["roms", "emulators"]), cfg)
+    return backup.apply_backup(backup.plan_backup(cfg, tmp_path / "out", list(parts)), cfg)
 
 
-def test_scan_never_keeps_a_backup_from_another_folder(monkeypatch, tmp_path, config_home):
+def _rows(table):
+    return [tuple(str(value) for value in table.tree.item(iid, "values")) for iid in table.tree.get_children()]
+
+
+def _restore_window(app):
+    app._open_restore()
+    app.root.update()
+    return app._restore_window
+
+
+def test_the_backups_list_fills_itself_and_keeps_your_pick(monkeypatch, tmp_path, config_home, backup_gui):
     root = _backed_up(config_home, monkeypatch, tmp_path)
-    cut_off = root.with_name("spindoctor-backup-99990101_000000")
+    cut_off = root.with_name("spindoctor-backup-20300101_081500")
     cut_off.mkdir()
-    old = root.with_name("spindoctor-backup-99980101_000000")
+    old = root.with_name("spindoctor-backup-20200101_000000-weekly")
     old.mkdir()
     (old / "manifest.json").write_text('{"items": []}')
-    app = _backup_gui(monkeypatch, tmp_path)
-    app._backup_restore_path_var.set("E:/Old/spindoctor-backup-20200101_000000")
+    app = backup_gui()
 
-    app._scan_backup_folders()
-    assert app._backup_restore_combo["values"] == [f"{cut_off}  (unfinished)", f"{old}  (unchecked)", str(root)]
-    assert app._picked_backup() == str(root)
-    assert "1 of them not complete" in app._set_status.call_args.args[0]
+    assert list(app._backup_entries) == [str(cut_off), str(root), str(old)]
+    made, note, contains, _size, status = zip(*_rows(app._backup_table))
+    assert made[0] == "2030-01-01 08:15" and made[1].startswith("Today ")
+    assert note == ("", "", "weekly")
+    assert contains[1] == "Games (ROMs) and Emulators"
+    assert status == ("Not finished", "Complete", "Not checked")
+    assert app._picked_backup()["path"] == str(root)        # the newest whole one
 
-    app._backup_restore_path_var.set(f"{cut_off}  (unfinished)")
-    app._scan_backup_folders()
-    assert app._picked_backup() == str(cut_off)   # the user's own pick stays
+    app._pick_backup(str(cut_off))
+    app.root.update()
+    assert "cut off" in app._backup_note_label.cget("text")
+    app._list_backups()
+    assert app._picked_backup()["path"] == str(cut_off)     # your own pick stays
+    app._open_restore()
+    assert "can't be restored" in app.messagebox.showerror.call_args.args[1]
 
-    (tmp_path / "empty").mkdir()
     app._backup_target_var.set(str(tmp_path / "empty"))
-    app._scan_backup_folders()
-    assert app._picked_backup() == ""
+    app._list_backups()
+    assert app._picked_backup() is None
+    assert "No backups in" in app._backup_table._empty.cget("text")
 
 
-def test_the_new_backup_is_picked_after_making_it(monkeypatch, tmp_path, config_home):
+def test_back_up_now_backs_up_what_is_chosen(monkeypatch, tmp_path, config_home, backup_gui):
     root = _backed_up(config_home, monkeypatch, tmp_path)
-    app = _backup_gui(monkeypatch, tmp_path)
-    app._backup_label_var = _Value("")
+    app = backup_gui(apply=False)
     app._backup_target_var.set(f'"{tmp_path / "out"}"')     # as Windows' "Copy as path" gives it
+    start = ["backup", "create", "--target", str(tmp_path / "out")]
+
+    def ran(what):
+        app._backup_what_var.set(what)
+        app._show_backup_parts()
+        app._run_backup_create()
+        return app._run_cli.call_args.args[1]
+    assert ran("small") == start + ["--include", "databases,settings"]      # a preview: no --apply
+    assert ran("all") == start
+    for key in ("roms", "media"):
+        app._backup_component_vars[key].set(False)
+    assert ran("some") == start + [
+        "--include", "databases,hyperspin-app,emulators,rocketlauncher,ledblinky,settings"]
+    for var in app._backup_component_vars.values():
+        var.set(False)
+    runs = app._run_cli.call_count
     app._run_backup_create()
-    args = app._run_cli.call_args.args[1]
-    assert args[args.index("--target") + 1] == str(tmp_path / "out")
+    assert app._run_cli.call_count == runs and app._flash_validation.called
 
-    app._run_cli.call_args.kwargs["on_complete"](0)
-    assert app._picked_backup() == str(root)
-
-
-def test_the_backup_presets_keep_a_label_you_typed(monkeypatch, tmp_path):
-    app = _backup_gui(monkeypatch, tmp_path)
-    app._backup_label_var = _Value("")
-    app._preset_config_snapshot()
-    assert app._backup_label_var.get() == "config"
-    app._preset_full_backup()
-    assert app._backup_label_var.get() == ""
+    app._global_apply_var.set(True)
     app._backup_label_var.set("before the move")
-    app._preset_config_snapshot()
-    app._preset_full_backup()
-    assert app._backup_label_var.get() == "before the move"
+    assert ran("all") == start + ["--label", "before the move", "--apply"]
+    newer = root.with_name("spindoctor-backup-20300101_081500")
+    shutil.copytree(root, newer)
+    (newer / "manifest.json").write_text(
+        (root / "manifest.json").read_text().replace('"timestamp": "2', '"timestamp": "3', 1))
+    app._run_cli.call_args.kwargs["on_complete"](0)
+    assert app._picked_backup()["path"] == str(newer)       # the one just made
+    assert app._backup_label_var.get() == ""
 
 
-def test_restore_over_the_backups_own_folder_says_to_move_it(monkeypatch, tmp_path, config_home):
+def test_the_sizes_are_counted_once_with_the_small_choice_first(monkeypatch, tmp_path, config_home, backup_gui):
+    _backed_up(config_home, monkeypatch, tmp_path)
+    app = backup_gui()
+    asked, real = [], app._cli_json
+    monkeypatch.setattr(app, "_cli_json", lambda args, timeout=30: asked.append(args) or real(args))
+    app._backup_measured.clear()
+    app._refresh_backup_page()
+    app._refresh_backup_page()
+    counted = [args[args.index("--include") + 1] for args in asked if args[:2] == ["backup", "create"]]
+    assert counted == ["databases,settings", ",".join(key for key, _name in gui._BACKUP_COMPONENTS)]
+    assert app._backup_part_boxes["roms"].cget("text") == "Games (ROMs)  (5 B)"
+    assert app._backup_part_boxes["media"].cget("text") == "Artwork and videos  (0 B)"
+    assert "counting" not in str([button.cget("text") for button in app._backup_what_buttons.values()])
+
+
+def test_a_backup_from_elsewhere_joins_the_list(monkeypatch, tmp_path, config_home, backup_gui):
     root = _backed_up(config_home, monkeypatch, tmp_path)
-    inside = tmp_path / "Emulators" / root.name
-    root.rename(inside)
-    app = _backup_gui(monkeypatch, tmp_path)
-    app._backup_restore_path_var.set(str(inside))
-    app._run_backup_restore()
+    usb = tmp_path / "USB" / "spindoctor-backup-20240101_000000"
+    shutil.copytree(root, usb)
+    app = backup_gui()
+    picked = [str(tmp_path / "ROMs"), str(usb)]
+    app.filedialog = SimpleNamespace(askdirectory=lambda **_k: picked.pop(0))
+    app._open_backup_elsewhere()
+    assert "no SpinDoctor backup" in app._flash_validation.call_args.args[0]
+    app._open_backup_elsewhere()
+    assert app._picked_backup()["path"] == str(usb)
+    app._refresh_backup_page()
+    assert set(app._backup_entries) == {str(root), str(usb)}
+
+
+def test_restore_over_the_backups_own_folder_says_to_move_it(monkeypatch, tmp_path, config_home, backup_gui):
+    root = _backed_up(config_home, monkeypatch, tmp_path)
+    root.rename(tmp_path / "Emulators" / root.name)
+    app = backup_gui()
+    app._backup_target_var.set(str(tmp_path / "Emulators"))
+    app._list_backups()
+    window = _restore_window(app)
+    window._restore()
     message = app.messagebox.showerror.call_args.args[1]
     assert "emulators" in message and "Move the backup" in message
     app._run_cli.assert_not_called()
 
 
-@pytest.mark.parametrize("answer", [True, False])
-def test_restore_question_names_what_will_be_restored(monkeypatch, tmp_path, config_home, answer):
-    root = _backed_up(config_home, monkeypatch, tmp_path)
+def test_the_restore_window_says_what_each_part_replaces(monkeypatch, tmp_path, config_home, backup_gui):
+    _backed_up(config_home, monkeypatch, tmp_path)
     (tmp_path / "Emulators" / "mame.exe").write_text("changed since")
     (tmp_path / "Emulators" / "hiscore.dat").write_text("only here")
-    app = _backup_gui(monkeypatch, tmp_path, answer=answer)
-    app._backup_restore_path_var.set(str(root))
-    app._backup_component_vars["roms"].set(False)
-    app._backup_component_vars["settings"].set(False)
+    app = backup_gui(apply=False)
+    window = _restore_window(app)
+    assert [row[1:] for row in _rows(window.table)] == [
+        ("Games (ROMs)", "5 B", "1 file, 0 changed", str(tmp_path / "ROMs")),
+        ("Emulators", "5 B", "1 file, 1 changed", str(tmp_path / "Emulators"))]
+    window.table.tree.selection_set("emulators")
+    app.root.update()
+    assert "Keeps 1 file the backup doesn't have" in window._detail.cget("text")
+    assert not window._keep_box.winfo_manager()     # SpinDoctor's settings aren't in this one
+    app._picked_backup()["left_out"] = ["D:/More: Saturn's games are there"]
+    texts = [w.cget("text") for w in _descendants(_restore_window(app).win) if w.winfo_class() == "TLabel"]
+    assert "Never in it:\nD:/More: Saturn's games are there" in texts
+    window = app._restore_window
 
-    app._run_backup_restore()
+    window._restore()
+    args = app._run_cli.call_args.args[1]
+    assert "--apply" not in args and "--include" not in args
+    app.messagebox.askyesno.assert_not_called()
+    assert window.win.winfo_exists()        # to restore the same once Apply changes is on
+    window.table.set_checked("roms", False)
+    window.table.set_checked("emulators", False)
+    window._checked()
+    assert "disabled" in window.button.state()
+
+
+@pytest.mark.parametrize("answer", [True, False])
+def test_restore_question_names_what_will_be_restored(monkeypatch, tmp_path, config_home, backup_gui, answer):
+    _backed_up(config_home, monkeypatch, tmp_path)
+    (tmp_path / "Emulators" / "mame.exe").write_text("changed since")
+    (tmp_path / "Emulators" / "hiscore.dat").write_text("only here")
+    app = backup_gui(answer=answer)
+    window = _restore_window(app)
+    window.table.set_checked("roms", False)
+
+    window._restore()
 
     question = app.messagebox.askyesno.call_args.args[1]
     parts = [line for line in question.splitlines() if line.startswith("•")]
-    assert parts == [f"• emulators, to {tmp_path / 'Emulators'}: replaces 1 file (not the same as the "
+    assert parts == [f"• Emulators, to {tmp_path / 'Emulators'}: replaces 1 file (not the same as the "
                      "backup's: 1), keeps 1 file the backup doesn't have"]
-    assert "is checked: roms" in question
-    missing = next(line for line in question.splitlines() if "this backup doesn't have them: " in line)
-    assert "media" in missing and "roms" not in missing
+    assert "because you left them out: Games (ROMs)" in question
+    assert "can't be brought back" in question
     assert app._run_cli.called is answer
+    assert bool(window.win.winfo_exists()) is not answer
     if answer:
         args = app._run_cli.call_args.args[1]
-        assert args[-1] == "--apply" and "emulators" in args[args.index("--include") + 1].split(",")
+        assert args[-1] == "--apply" and args[args.index("--include") + 1] == "emulators"
 
 
-def test_restore_is_asked_about_once(monkeypatch, tmp_path, config_home):
+def test_the_restore_question_says_ledblinkys_files_are_saved_first():
+    plan = {"backup": "E:/Backups/one", "status": "complete", "status_note": "", "skipped": [], "not_chosen": [],
+            "notes": [], "saved_first": ["ledblinky"],
+            "parts": [{"component": "ledblinky", "to": "C:/LEDBlinky", "replaced": 3, "changed": 1, "newer": 0,
+                       "kept": 0}]}
+    question = gui._SpinDoctorGUI._restore_question(plan)
+    assert "The files of LEDBlinky are saved first, as a new backup beside this one." in question
+    assert "Replaced files can't" in gui._SpinDoctorGUI._restore_question({**plan, "saved_first": []})
+
+
+def test_a_restore_goes_to_the_folders_in_use_now_unless_you_say_otherwise(monkeypatch, tmp_path, config_home,
+                                                                           backup_gui):
+    from spindoctor.config import load_config, save_config
+
+    _backed_up(config_home, monkeypatch, tmp_path)
+    (tmp_path / "New").mkdir()
+    moved = load_config()
+    moved.roms_dir = str(tmp_path / "New")
+    save_config(moved)
+    app = backup_gui(apply=False)
+    window = _restore_window(app)
+
+    def goes_to():
+        return [row[-1] for row in _rows(window.table)]
+    assert goes_to() == [str(tmp_path / "New"), str(tmp_path / "Emulators")]
+    window._restore()
+    assert "--use-current-paths" in app._run_cli.call_args.args[1]
+    window._where.set("then")
+    window._look_up()
+    assert goes_to() == [str(tmp_path / "ROMs"), str(tmp_path / "Emulators")]
+    window._restore()
+    assert "--use-current-paths" not in app._run_cli.call_args.args[1]
+
+
+def test_a_restore_keeps_favorites_added_since_unless_you_say_otherwise(monkeypatch, tmp_path, config_home,
+                                                                        backup_gui):
+    config_home.mkdir(parents=True, exist_ok=True)
+    (config_home / "favorites.json").write_text("{}")
+    _backed_up(config_home, monkeypatch, tmp_path, parts=("roms", "settings"))
+    (config_home / "favorites.json").write_text('{"added": "since"}')
+    os.utime(config_home / "favorites.json", (4e9, 4e9))
+    app = backup_gui()
+    window = _restore_window(app)
+    assert "favorites.json" in window._keep_box.cget("text")
+    window._restore()
+    assert "--keep-newer" in app._run_cli.call_args.args[1]
+    assert "keeps 1 file newer than the backup's" in app.messagebox.askyesno.call_args.args[1]
+
+    window = _restore_window(app)
+    window._keep_newer.set(False)
+    window._look_up()
+    window._restore()
+    assert "--keep-newer" not in app._run_cli.call_args.args[1]
+    assert "newer" not in app.messagebox.askyesno.call_args.args[1]
+
+
+def test_restore_is_asked_about_once(monkeypatch, tmp_path, config_home, backup_gui):
     """Comparing the files can take minutes, time enough to click again or start something else."""
-    root = _backed_up(config_home, monkeypatch, tmp_path)
-    app = _backup_gui(monkeypatch, tmp_path)
-    app._backup_restore_path_var.set(str(root))
+    _backed_up(config_home, monkeypatch, tmp_path)
+    app = backup_gui()
+    window = _restore_window(app)
     app._run_background = Mock()
     app._refused_as_busy = Mock(return_value=True)
-    app._run_backup_restore()
+    window._restore()
     app._run_background.assert_not_called()
 
     app._refused_as_busy.return_value = False
-    app._run_backup_restore()
-    app._run_backup_restore()
+    window._restore()
+    window._restore()
     app._run_background.assert_called_once()
     _work, done, _failed = app._run_background.call_args.args
     done(None)
-    app._run_backup_restore()
+    window._restore()
     assert app._run_background.call_count == 2
 
 
-def test_restore_over_folders_in_use_says_to_turn_on_overwrite(monkeypatch, tmp_path, config_home):
+def test_enter_in_the_backup_folder_reads_it_once(monkeypatch, tmp_path, backup_gui):
+    app = backup_gui()
+    waiting = {}
+    monkeypatch.setattr(app.root, "after", lambda _ms, run: waiting.update(typed=run) or "typed")
+    monkeypatch.setattr(app.root, "after_cancel", waiting.pop)
+    app._backup_target_var.set(str(tmp_path / "other"))
+    assert list(waiting) == ["typed"]
+    app._backup_folder_changed()        # what Enter does, before the typing has settled
+    assert waiting == {}
+
+
+def test_the_restore_window_looks_one_thing_up_at_a_time(monkeypatch, tmp_path, config_home, backup_gui):
+    _backed_up(config_home, monkeypatch, tmp_path, parts=("roms", "settings"))
+    app = backup_gui()
+    later = _Later(monkeypatch, app)
+    window = _restore_window(app)
+    assert "counting" in str(_rows(window.table))
+    window._keep_newer.set(False)
+    window._look_up()
+    assert len(later.jobs) == 1
+    later.finish()                      # the answer for the old choice isn't shown
+    assert "counting" in str(_rows(window.table)) and len(later.jobs) == 1
+    window.close()
+    later.finish()                      # and an answer after the window closed does no harm
+    assert later.jobs == []
+
+
+def test_restore_that_cant_be_looked_up_shows_why_and_changes_nothing(monkeypatch, tmp_path, config_home, backup_gui):
     root = _backed_up(config_home, monkeypatch, tmp_path)
-    app = _backup_gui(monkeypatch, tmp_path, overwrite=False)
-    app._backup_restore_path_var.set(str(root))
-    app._run_backup_restore()
-    assert "Overwrite existing folders" in app.messagebox.showerror.call_args.args[1]
+    app = backup_gui()
+    shutil.rmtree(root)     # the drive was unplugged, say
+    window = _restore_window(app)
+    assert "couldn't be looked up" in window._notes.cget("text")
+    window._restore()
     app.messagebox.askyesno.assert_not_called()
-    app._run_cli.assert_not_called()
+    assert app._run_cli.call_args.args[1] == ["backup", "restore", "--backup", str(root), "--overwrite"]
 
 
-def test_restore_that_cant_be_looked_up_shows_why_and_changes_nothing(monkeypatch, tmp_path, config_home):
-    app = _backup_gui(monkeypatch, tmp_path)
-    app._backup_restore_path_var.set(str(tmp_path))   # not a backup
-    app._run_backup_restore()
-    app.messagebox.askyesno.assert_not_called()
-    assert app._run_cli.call_args.args[1] == ["backup", "restore", "--backup", str(tmp_path), "--overwrite"]
+def test_undo_lists_copies_and_puts_each_kind_back(monkeypatch, tmp_path, config_home, backup_gui):
+    from spindoctor.config import Config, save_config
+
+    menu = tmp_path / "HyperSpin" / "Databases" / "Main Menu" / "Main Menu.xml"
+    menu.parent.mkdir(parents=True)
+    menu.write_text("<menu/>")
+    bak = menu.with_name("Main Menu.20260105_201000.bak")
+    bak.write_text("<menu/>")
+    lost = tmp_path / "out" / "HyperSpin" / "Gone.20260104_201000.bak"      # there is no Gone.xml
+    lost.parent.mkdir(parents=True)
+    lost.write_text("<menu/>")
+    reset = tmp_path / "out" / "scrub-20260103_201000"
+    reset.mkdir()
+    led = {"kind": "ledblinky", "path": str(tmp_path / "led"), "file": "", "what": "LEDBlinky's files",
+           "when": "2026-01-02T20:10:00", "size": 1}
+    save_config(Config(hyperspin_dir=str(tmp_path / "HyperSpin"), backup_dir=str(tmp_path / "out")))
+    app = backup_gui(apply=False)
+    assert _rows(app._undo_table) == [("2026-01-05 20:10", "Main Menu"), ("2026-01-04 20:10", "Gone")]
+    app._undo_copies.update({str(reset): {**led, "kind": "reset", "path": str(reset), "what": "Your favorites"},
+                             led["path"]: led})
+    app._undo_table.fill([(path, ("", copy["what"])) for path, copy in app._undo_copies.items()])
+
+    def put_back(path):
+        app._run_cli.reset_mock()
+        app._undo_table.tree.selection_set(str(path))
+        app._put_copy_back()
+        return app._run_cli.call_args.args[1] if app._run_cli.called else None
+    expected = {
+        bak: ["backup", "sidecar", "restore", str(menu), "--from", str(bak)],
+        reset: ["scrub-restore", str(reset)],
+        led["path"]: ["backup", "restore", "--backup", led["path"], "--include", "ledblinky", "--overwrite"],
+    }
+    for path, args in expected.items():
+        assert put_back(path) == args
+    app.messagebox.askyesno.assert_not_called()         # these were previews
+    assert put_back(lost) is None
+    assert str(lost) in app.messagebox.showinfo.call_args.args[1]
+
+    app._global_apply_var.set(True)
+    for path, args in expected.items():
+        assert put_back(path) == args + ["--apply"]
+    app._mm_dirty, app._mm_refresh = True, Mock()
+    put_back(bak)
+    assert "aren't saved yet" in app.messagebox.askyesno.call_args.args[1]
+    app._ensure_page_built("Systems")
+    app._run_cli.call_args.kwargs["on_complete"](0)
+    app._mm_refresh.assert_called_with(discard=True)    # its table shows the old order until then
+    app.messagebox.askyesno.return_value = False
+    assert put_back(bak) is None
 
 
 # ─── Migrate tab presets ──────────────────────────────────────────────────────
@@ -1547,16 +1756,15 @@ def test_messages_name_pages_that_exist():
     assert wrong == []
 
 
-def test_the_message_after_setup_names_a_page_and_button_that_exist(monkeypatch):
-    """It said "Try Audit → Run doctor next": there is no Audit page or Run doctor button."""
+def test_the_message_after_setup_names_a_button_that_is_there(monkeypatch):
+    """It once said "Try Audit → Run doctor next": there was no such page or button."""
     import re
 
     source = Path(gui.__file__).read_text(encoding="utf-8")
-    page, button = re.search(r'"Setup saved\. Try (.+?) → (.+?) next\."', source).groups()
+    button, = re.search(r'were found\. Try (.+?) next\.', source).groups()
     app, _tk = _build_gui_for_test(monkeypatch)
     try:
-        assert page in app._tab_base_names
-        app._select_page(page)
+        app._select_page("Setup")
 
         def labels(widget):
             for child in widget.winfo_children():
@@ -2145,16 +2353,14 @@ def test_gui_constructs_against_real_tk(monkeypatch):
         assert app._output_visible is True
         assert app._output_toggle_btn.winfo_manager() == ""
 
-        # Eyeball toggle: flipping must clear and restore show="*".
-        # The setup tab builds the credential entries lazily, but the
-        # construction above triggers _build_setup_tab so they exist.
-        pw_entry = app._cred_entries.get("screenscraper_pass")
-        assert pw_entry is not None
-        assert str(pw_entry.cget("show")) == "*"
-        app._toggle_password_visibility("screenscraper_pass")
-        assert str(pw_entry.cget("show")) == ""
-        app._toggle_password_visibility("screenscraper_pass")
-        assert str(pw_entry.cget("show")) == "*"
+        # "Show passwords" shows all three, and hides them again.
+        pw_entry = app._cred_entries["screenscraper_pass"]
+        hidden = [key for key, entry in app._cred_entries.items() if str(entry.cget("show")) == "*"]
+        assert hidden == ["screenscraper_pass", "screenscraper_devpassword", "thegamesdb_key"]
+        for shown in (True, False):
+            app._show_passwords_var.set(shown)
+            app._show_passwords()
+            assert {str(app._cred_entries[key].cget("show")) for key in hidden} == {"" if shown else "*"}
 
         # Right-click context menu must be attached to credential
         # entries (covered by the walker, not a per-call-site attach).
@@ -2503,8 +2709,8 @@ def test_ui_scale_presets_includes_1x():
 
 # ─── 2.0-era surfaces with no smoke coverage before now ──────────────────────
 #
-# All four of the GUI features added during the 2.0 cycle — the Output
-# find bar, the first-run wizard dialog, the preflight chain button,
+# The GUI features added during the 2.0 cycle — the Output
+# find bar, the preflight chain button,
 # and the drag-and-drop folder hook — multi-widget surfaces that are
 # *exactly* the shape of bug the project memory flags as having shipped
 # twice already (the v1.7.0 `_output` AttributeError, the v1.7.2
@@ -2804,6 +3010,25 @@ def test_right_click_pastes_in_the_console_box(monkeypatch):
         app.root.destroy()
 
 
+def test_right_click_on_a_setup_folder_opens_it(monkeypatch, tmp_path):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._select_page("Setup")
+        box, = (w for w in _descendants(app.root) if w.winfo_class() == "TEntry"
+                and str(w.cget("textvariable")) == str(app._setup_vars["roms_dir"]))
+        app._setup_vars["roms_dir"].set(str(tmp_path))
+        app._open_path = Mock()
+        menus = []
+        monkeypatch.setattr(app.tk.Menu, "tk_popup", lambda menu, *_a: menus.append(menu))
+        gui._attach_context_menu(box, app.tk)
+        box.event_generate("<Button-3>", x=1, y=1)
+        assert menus[0].entrycget(0, "label") == "Open folder"
+        menus[0].invoke(0)
+        assert app._open_path.call_args.args[0] == tmp_path
+    finally:
+        app.root.destroy()
+
+
 def test_find_bar_handles_no_matches_gracefully(monkeypatch):
     """A query that matches nothing should report '0 matches' and not
     crash subsequent Next/Prev calls (they're guarded against empty match lists).
@@ -2824,7 +3049,7 @@ def test_find_bar_handles_no_matches_gracefully(monkeypatch):
 
 
 def test_help_dialogs_construct(monkeypatch):
-    """Help-menu Toplevels (first-run wizard, keyboard shortcuts) build cleanly.
+    """Help-menu Toplevels build cleanly.
 
     Construction-time bugs in these dialogs are the precise shape of the
     AttributeError-on-missing-widget class the project memory warns about.
@@ -2836,11 +3061,7 @@ def test_help_dialogs_construct(monkeypatch):
     try:
         # Each opener builds a modal Toplevel; snapshot the root's children
         # before/after to capture it, assert on its title, then destroy it.
-        # The wizard's Browse buttons can lazily build a hidden filedialog
-        # Toplevel as a side effect on some Tk builds, so don't pin an
-        # exact count — just that a window with the expected title exists.
         for opener, title_fragment in (
-            (app._show_first_run_wizard, "Welcome"),
             (app._show_keyboard_shortcuts, "Keyboard shortcuts"),
         ):
             before = set(app.root.winfo_children())
@@ -3027,7 +3248,7 @@ def test_register_path_drop_target_no_op_without_tkdnd(monkeypatch):
 
     dummy_var = _Value()
     # Should return without raising and without touching the widget.
-    app._register_path_drop_target(_DummyWidget(), dummy_var, "roms_dir", "ROMs directory")
+    app._register_path_drop_target(_DummyWidget(), dummy_var, "roms_dir", "ROMs folder")
 
 
 def test_register_path_drop_target_wires_callback_when_tkdnd_present(monkeypatch):
@@ -3054,7 +3275,7 @@ def test_register_path_drop_target_wires_callback_when_tkdnd_present(monkeypatch
         app._tkdnd = _FakeTkDnd()
         var = app.tk.StringVar()
         widget = _FakeWidget()
-        app._register_path_drop_target(widget, var, "roms_dir", "ROMs directory")
+        app._register_path_drop_target(widget, var, "roms_dir", "ROMs folder")
 
         assert registered == [("DND_Files",)]
         assert "<<Drop>>" in bindings
@@ -4511,7 +4732,7 @@ def test_maybe_save_run_log_notes_missing_output_dir(monkeypatch):
     app._global_savelog_var.set(True)
     app._maybe_save_run_log(rec)
 
-    assert "output_dir is not set" in app._append_output.call_args[0][0]
+    assert "No log was saved" in app._append_output.call_args[0][0]
 
 
 # ─── Post-audit fixes ────────────────────────────────────────────────────────
@@ -4556,6 +4777,7 @@ def test_startup_health_focuses_setup_tab_on_fresh_install(monkeypatch, tmp_path
     # Now run startup health checks — should snap back to Setup.
     app._startup_health_checks()
     app._nb.select.assert_called_once_with(app._tab_base_names.index("Setup"))
+    assert "choose your four folders on this page" in app._set_status.call_args.args[0]
 
 
 def test_startup_health_does_not_force_focus_when_config_exists(monkeypatch, tmp_path):
@@ -4583,6 +4805,7 @@ def test_startup_health_does_not_force_focus_when_config_exists(monkeypatch, tmp
     existing_config.write_text('{"gui_window_geometry": "800x600+1+1"}', encoding="utf-8")
     app._startup_health_checks()
     app._nb.select.assert_called_once_with(app._tab_base_names.index("Setup"))
+    assert "choose your four folders on this page" in app._set_status.call_args.args[0]
 
 
 def test_tab_labels_carry_no_status_glyphs(monkeypatch):
@@ -4990,7 +5213,7 @@ def test_repeated_controls_appear_once(monkeypatch):
             name for name in app._tab_base_names
             if "Run health check" in page_buttons(name)
         ]
-        assert health == ["Diagnostics"]
+        assert health == ["Setup", "Diagnostics"]
         assert page_buttons("Metadata & Media").count("Restore DB backup") == 1
         led = page_buttons("LEDBlinky")
         assert led.count("Normalize Colors.ini") == 1
@@ -6078,15 +6301,128 @@ def test_restoring_a_backup_names_its_system_when_all_systems_is_on(monkeypatch,
     assert ("All systems is on, but this is only for Sega Genesis" in question) is all_systems
 
 
-def test_wizard_save_updates_the_setup_form(monkeypatch):
+def test_saved_folders_show_on_the_setup_page(monkeypatch):
     app, _tk = _build_gui_for_test(monkeypatch)
     try:
+        assert app._setup_start_label.winfo_manager()       # nothing is set: it says where to start
         app._sync_setup_form({"roms_dir": r"X:\ROMs", "hyperspin_dir": r"X:\HyperSpin"})
         assert app._setup_vars["roms_dir"].get() == r"X:\ROMs"
         assert app._setup_vars["hyperspin_dir"].get() == r"X:\HyperSpin"
         assert app._setup_dirty is False
+        assert not app._setup_start_label.winfo_manager()
     finally:
         app.root.destroy()
+
+
+def test_setup_says_which_folders_are_there_and_opens_what_needs_a_look(monkeypatch, tmp_path):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        monkeypatch.setattr(app, "_run_background", _run_now)
+        for name in ("Games", "HyperSpin/Databases", "Empty"):
+            (tmp_path / name).mkdir(parents=True)
+        typed = {"hyperspin_dir": tmp_path / "HyperSpin", "roms_dir": tmp_path / "Games",
+                 "emulators_dir": tmp_path / "Emulatrs", "rocketlauncher_dir": "RocketLauncher",
+                 "output_dir": tmp_path / "New"}
+        for key, value in typed.items():
+            app._setup_vars[key].set(str(value))
+        app._check_setup_folders()
+
+        def shown(key):
+            return app._setup_status[key].cget("text")
+        assert [shown(key) for key in typed] == ["✓", "✓", "not found", "check this", "not made yet"]
+        assert "isn't a full path" in app._setup_hint_labels["rocketlauncher_dir"].cget("text")
+        assert app._setup_found_label.cget("text") == "2 of 4 folders found"
+        assert not app._setup_more.is_open
+
+        app._setup_vars["hyperspin_dir"].set(str(tmp_path / "Empty"))
+        app._setup_vars["mame_executable"].set(str(tmp_path / "mame.exe"))
+        app._check_setup_folders()
+        assert "has no Databases folder" in app._setup_hint_labels["hyperspin_dir"].cget("text")
+        assert app._setup_more.is_open and app._setup_more._hint.cget("text") == "MAME program not found"
+
+        app._setup_more.close()         # closed by hand, it stays closed while nothing else goes wrong
+        app._check_setup_folders()
+        assert not app._setup_more.is_open
+    finally:
+        app.root.destroy()
+
+
+def test_typing_in_a_folder_box_looks_for_the_folder(monkeypatch, tmp_path):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        monkeypatch.setattr(app, "_run_background", _run_now)
+        app._setup_vars["roms_dir"].set(str(tmp_path))
+        waited = time.time() + 5
+        while app._setup_status["roms_dir"].cget("text") != "✓" and time.time() < waited:
+            app.root.update()
+            time.sleep(0.01)
+        assert app._setup_status["roms_dir"].cget("text") == "✓"
+    finally:
+        app.root.destroy()
+
+
+def test_setup_says_which_download_accounts_are_filled_in(monkeypatch):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        def hint():
+            return app._setup_accounts._hint.cget("text")
+        assert hint() == "TheGamesDB not set, ScreenScraper not set"
+        assert app._setup_vars["screenscraper_devid"].get() == ""   # the stand-in that never worked
+        assert app._setup_dirty is False
+        app._setup_vars["thegamesdb_key"].set("made-up")
+        assert not app._setup_accounts.is_open
+        app._setup_vars["screenscraper_user"].set("player1")
+        app._setup_vars["screenscraper_pass"].set("made-up")
+        assert hint() == "TheGamesDB set, ScreenScraper still needs the developer ID and developer password"
+        assert app._setup_accounts.is_open
+    finally:
+        app.root.destroy()
+
+
+def test_other_settings_are_listed_and_saved_through_the_cli(monkeypatch):
+    from spindoctor.config import Config
+    from spindoctor.setting_info import report
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        monkeypatch.setattr(app, "_run_background", _run_now)
+        now = Config(thegamesdb_key="hunter2", test_helper_processes=["-a.exe", "b.exe"])
+        monkeypatch.setattr(app, "_cli_json", lambda args, timeout=30: report(now))
+        app._read_other_settings()
+        tree = app._other_table.tree
+        listed = set(tree.get_children())
+        # Folders and accounts have a place on the page, and the window keeps its own.
+        on_page = {field[0] for field in gui._SETUP_FIELDS + gui._CRED_FIELDS}
+        assert listed == {e["key"] for e in report(now) if not e["own"]} - on_page
+        assert "hunter2" not in str([tree.item(key, "values") for key in listed])
+
+        ran = []
+        monkeypatch.setattr(app, "_run_cli", lambda _program, args, on_complete=None: ran.append(args) or True)
+        app._flash_validation = Mock()
+        for key, typed in (("backup_before_modify", "Off"), ("test_game_seconds", "45"),
+                           ("test_helper_processes", "-a.exe")):
+            tree.selection_set(key)
+            app.root.update()
+            app._other_var.set(typed)
+            app._save_other_setting()
+        assert ran == [["config", "set", "backup_before_modify", "Off"],
+                       ["config", "set", "test_game_seconds", "45"],
+                       ["config", "set", "--", "test_helper_processes", "-a.exe"]]
+        app._save_other_setting(default=True)
+        assert ran[3:] == [["config", "set", "test_helper_processes", ""]]
+        app._other_var.set("-a.exe, b.exe")     # as it is
+        app._save_other_setting()
+        assert len(ran) == 4
+        app._flash_validation.assert_called_once()
+    finally:
+        app.root.destroy()
+
+
+def test_the_settings_on_the_page_have_the_names_the_list_has():
+    from spindoctor.setting_info import BY_KEY
+
+    for key, label, *_rest in gui._SETUP_FIELDS + gui._CRED_FIELDS:
+        assert BY_KEY[key].name == label
 
 
 def _fake_systems(monkeypatch, systems, wheel=None):
@@ -8671,7 +9007,6 @@ def _setup_gui(monkeypatch, config_home, **settings):
     app._setup_loaded = {key: getattr(saved, key) for key in fields}
     app._setup_vars = {key: _Value(value) for key, value in app._setup_loaded.items()}
     app._setup_dirty = False
-    app._cred_hint_vars = {f[0]: _Value() for f in gui._CRED_FIELDS}
     app._flash_status = Mock()
     app._refresh_systems = Mock()
     app._run_background = _run_now
@@ -8709,7 +9044,7 @@ def test_setup_saves_paths_without_quotes_and_refuses_part_of_one(monkeypatch, c
     app._setup_vars["roms_dir"].set("Games")
     app._save_setup()
     assert load_config().roms_dir == "D:\\My Games"
-    assert "ROMs directory: Games isn't a full path" in app.messagebox.showerror.call_args[0][1]
+    assert "ROMs folder: Games isn't a full path" in app.messagebox.showerror.call_args[0][1]
 
 
 @pytest.mark.parametrize("step", ["load_config", "save_config"])
@@ -8738,7 +9073,7 @@ def test_setup_says_it_saved_a_folder_that_needs_a_login(monkeypatch, config_hom
     monkeypatch.setattr(config.Path, "exists", exists)
     app._save_setup()
     assert config.load_config().roms_dir == "//nas/Share/Games"
-    assert "ROMs directory can't be opened" in app._flash_status.call_args[0][0]
+    assert "ROMs folder can't be opened" in app._flash_status.call_args[0][0]
     app._refresh_systems.assert_called_once()
 
 
@@ -8756,11 +9091,11 @@ def test_setup_saves_wrong_folders_and_names_each(monkeypatch, config_home, tmp_
     app._save_setup()
     app.messagebox.showwarning.assert_not_called()
 
-    wrong = {"roms_dir": (tmp_path / "file", "ROMs directory is a file"),
-             "hyperspin_dir": (folders["Games"], "HyperSpin directory has no Databases folder"),
-             "emulators_dir": (tmp_path / "Gone", "Emulators directory does not exist"),
-             "rocketlauncher_dir": ("", "RocketLauncher directory is not set"),
-             "mame_executable": (tmp_path, "MAME executable is a folder")}
+    wrong = {"roms_dir": (tmp_path / "file", "ROMs folder is a file"),
+             "hyperspin_dir": (folders["Games"], "HyperSpin folder has no Databases folder"),
+             "emulators_dir": (tmp_path / "Gone", "Emulators folder does not exist"),
+             "rocketlauncher_dir": ("", "RocketLauncher folder is not set"),
+             "mame_executable": (tmp_path, "MAME program is a folder")}
     for key, (value, _problem) in wrong.items():
         app._setup_vars[key].set(str(value))
     app._save_setup()
@@ -8790,11 +9125,11 @@ def test_saving_setup_does_not_wait_for_the_drive(monkeypatch, config_home):
 
 def test_the_unsaved_mark_goes_when_the_edit_is_undone(monkeypatch, config_home):
     app = _setup_gui(monkeypatch, config_home, roms_dir="C:/Games")
-    app._setup_save_btn = Mock()
-    for typed, label in (("C:/Game", "Save configuration *"), ("C:/Games", "Save configuration")):
+    app._setup_unsaved_label = label = Mock()
+    for typed, shown in (("C:/Game", label.pack), ("C:/Games", label.pack_forget)):
         app._setup_vars["roms_dir"].set(typed)
         app._setup_mark_dirty()
-        assert app._setup_save_btn.configure.call_args[1]["text"] == label
+        assert label.method_calls[-1][0] == shown._mock_name
 
 
 @pytest.mark.parametrize("key,dropped,taken", [
@@ -8838,68 +9173,6 @@ def test_test_credentials_tests_a_cleared_field_as_blank(monkeypatch, config_hom
     app._test_credentials()
     app._run_cli.call_args[1]["on_complete"](0)
     assert "nothing was tested" in app._set_status.call_args[0][0]
-
-
-def test_leaving_the_wizard_saves_nothing_and_asks_about_typed_folders(monkeypatch, config_home):
-    from spindoctor import config
-
-    app, tk = _build_gui_for_test(monkeypatch)
-    try:
-        app._initial_scan = Mock()
-        app.messagebox = SimpleNamespace(askyesno=Mock(return_value=False))
-
-        def open_wizard():
-            before = set(app.root.winfo_children())
-            app._show_first_run_wizard()
-            win, = (w for w in set(app.root.winfo_children()) - before if w.winfo_class() == "Toplevel"
-                    and w.title().startswith("Welcome"))
-            return win
-
-        def find(widget, cls):
-            found = [widget] if widget.winfo_class() == cls else []
-            return found + [w for child in widget.winfo_children() for w in find(child, cls)]
-
-        win = open_wizard()
-        entry = find(win, "TEntry")[0]
-        entry.insert(0, "D:/Typed")
-        skip = next(b for b in find(win, "TButton") if b.cget("text") == "Skip")
-        skip.invoke()
-        app.messagebox.askyesno.assert_called_once()
-        assert win.winfo_exists()
-        entry.delete(0, "end")
-        skip.invoke()
-        app.messagebox.askyesno.assert_called_once()
-        assert not win.winfo_exists() and not config.CONFIG_FILE.exists()
-    finally:
-        app.root.destroy()
-
-
-def test_the_wizard_never_saves_a_blank_or_missing_folder_over_a_good_one(monkeypatch, config_home, tmp_path):
-    from spindoctor.config import load_config
-
-    roms, new = tmp_path / "Games", tmp_path / "New"
-    roms.mkdir()
-    new.mkdir()
-    saved = {"roms_dir": str(roms), "hyperspin_dir": "E:/HyperSpin"}     # E: isn't plugged in now
-    app = _setup_gui(monkeypatch, config_home, **saved)
-    app.messagebox = Mock()
-    for bad in ("", "  ", str(tmp_path / "Gone"), "Games"):
-        assert app._save_wizard_paths(saved, {**saved, "roms_dir": bad}) is None
-        assert load_config().roms_dir == str(roms)
-    assert app.messagebox.showerror.call_count == 4
-
-    assert app._save_wizard_paths(saved, {**saved, "roms_dir": f'"{new}"'}) == {"roms_dir": str(new)}
-    assert (load_config().roms_dir, load_config().hyperspin_dir) == (str(new), "E:/HyperSpin")
-    assert app._setup_vars["roms_dir"].get() == str(new)
-
-
-def test_the_wizard_does_not_open_with_blank_folders_when_the_settings_cannot_be_read(monkeypatch):
-    app = _process_gui(monkeypatch)
-    app.messagebox, app.tk = Mock(), Mock()
-    monkeypatch.setattr(gui, "load_config", Mock(side_effect=PermissionError(13, "Permission denied")))
-    app._show_first_run_wizard()
-    app.messagebox.showerror.assert_called_once()
-    app.tk.Toplevel.assert_not_called()
 
 
 def test_opening_setup_shows_what_was_saved_elsewhere(monkeypatch, config_home):

@@ -37,6 +37,7 @@ from .config import (
 from .database import GameEntry, HyperspinDatabase, load_database
 from ._utils import _WIN_FILENAME_FORBIDDEN, atomic_write_bytes, unique_path, win_safe_folder, win_safe_stem
 from ._text import read_editable_text, write_windows_text
+from .setting_info import BY_KEY, key_help, kind_of
 from .backup import find_sidecars as _find_sidecars, is_sidecar_of as _is_sidecar_of
 from .wheel_start import MODES as WHEEL_START_MODES
 
@@ -465,11 +466,20 @@ def _shown_setting(key: str, value):
 
 
 @config_group.command("show")
-def config_show():
-    """Display current configuration."""
+@click.option("--json", "as_json", is_flag=True,
+              help="Print what `config set` can change as JSON: each setting's value, default, and what it does.")
+def config_show(as_json):
+    """Display current configuration.
+
+    Passwords and keys are never printed, only whether you have set one.
+    """
     config = _cfg()
     if config.load_error:
         _check_config(config)
+    if as_json:
+        from .setting_info import report
+        click.echo(json.dumps(report(config), indent=2))
+        return
     tbl = Table(title="SpinDoctor Configuration", box=box.ROUNDED)
     tbl.add_column("Key", style="cyan")
     tbl.add_column("Value")
@@ -516,127 +526,27 @@ def _parse_on_off(value: str) -> bool:
         raise ValueError(f"not a yes or a no: {value!r}") from None
 
 
-@config_group.command("set")
+@config_group.command("set", help=f"""Set a configuration value.
+
+Type a folder or file as a full path. Quotes around it are left out.
+For a true or false setting, on, off, yes, no, 1, and 0 work too.
+
+\b
+Keys:
+{key_help()}
+
+The GUI keeps its window and form settings (gui_*) itself.
+""")
 @click.argument("key")
 @click.argument("value")
 def config_set(key: str, value: str):
-    """Set a configuration value.
-
-    Type a folder or file as a full path. Quotes around it are left out.
-    For a true or false setting, on, off, yes, no, 1, and 0 work too.
-
-    \b
-    Keys:
-      roms_dir                  Directory containing one sub-folder per system
-      hyperspin_dir             Root HyperSpin folder (has Databases/ and Media/)
-      emulators_dir             Emulator root directory
-      rocketlauncher_dir        RocketLauncher root directory
-      ledblinky_dir             LEDBlinky install directory (contains LEDBlinky.exe and LEDBlinkyControls.xml)
-      output_dir                Default output directory (blank = write in-place)
-      auto_audit_export_dir     Auto-export audit CSV here after write operations
-      backup_dir                Root folder for all automatic backups. Auto-backups
-                                written before in-place saves go to a named subfolder
-                                here (e.g. backup_dir/Main Menu/). Also the default
-                                target for `backup create` and `backup list`.
-      atomic_tmp_dir            Scratch folder for *.tmp files written during atomic
-                                XML/JSON saves. Blank = temp lands next to the real
-                                file (default). Set to a dedicated folder to keep
-                                temp files out of the HyperSpin tree. Must be on the
-                                same drive as hyperspin_dir; cross-drive paths fall
-                                back silently to the default behavior.
-      intro_randomizer_dir      Folder holding the pool of intro videos
-                                `spindoctor introvideo swap` picks from.
-      intro_video_target        Full path to the file HyperSpin plays on boot
-                                (e.g. <hyperspin_dir>/Media/Frontend/Video/Intro.mp4).
-                                Overwritten by `spindoctor introvideo swap`.
-      screenscraper_user        ScreenScraper username
-      screenscraper_pass        ScreenScraper password
-      screenscraper_devid       ScreenScraper developer ID. ScreenScraper gives one on
-                                request; the bundled SpinDoctor value doesn't work
-      screenscraper_devpassword Password of that developer ID
-      thegamesdb_key            TheGamesDB API key
-      default_metadata_source   auto | screenscraper | thegamesdb | launchbox | libretro |
-                                arcadedb | both,
-                                or a comma list asked in that order
-                                (e.g. launchbox,thegamesdb). Default auto: both
-                                when both are configured, else whichever is
-      region_preferences        Regions in the order `curate` keeps them, such as
-                                USA,World,Europe,Japan (the default)
-      backup_before_modify      true | false (default true)
-      match_threshold           0.0–1.0 fuzzy match confidence (default 0.80)
-      interactive_matching      true | false (default true)
-      max_concurrent_downloads  Integer
-      strip_variant_tags_in_display_name
-                                true | false (default false; when true,
-                                strips '(Japan)' / '(Rev A)' tags from
-                                stub display names)
-      mame_executable           Path to MAME binary (used for -listxml)
-      ffmpeg_path               Path to ffmpeg (blank = looked for on PATH)
-      demulshooter_path         Path to DemulShooter.exe (blank = looked for)
-      demulshooter_extra_args   Arguments added to every DemulShooter command
-      tools_menu_dir            Folder `install-tools --output-dir` last put Tools-menu
-                                helpers in; SpinDoctor sets it itself
-      metadata_cache_ttl_days   Days to keep cached API responses (default 30)
-      metadata_cache_enabled    true | false (default true)
-      test_skip_systems         Wheels `spindoctor test` never launches unless named
-      test_skip_pclauncher      true | false (default true): skip PCLauncher games
-      test_skip_custom_wheels   true | false (default true): skip SpinDoctor's
-                                Favorites / Recently Played / Most Played
-      test_helper_processes     Programs RocketLauncher starts that aren't the game,
-                                added to the built-in list; !name removes one
-      test_ignore_log_errors    Harmless RocketLauncher log errors (substrings)
-      test_error_window_words   Regex for pop-up titles that mean trouble
-      test_popup_grace          Seconds a dialog box without such a word may stay
-                                before it counts as a pop-up (default 5; 0 = at once)
-      test_black_rechecks       More looks at a screen that looked black before it
-                                counts (default 3; 0 = judge the first look)
-      test_black_recheck_gap    Seconds between those looks (default 2)
-      test_game_seconds         Seconds a game runs before it is judged (default 20)
-      test_launch_timeout       Seconds to wait for a game window (default 90)
-      test_close_timeout        Seconds to wait after the exit key (default 25)
-      test_cooldown             Seconds between games (default 3)
-      test_per_system           Games per wheel when no count is given (default 3)
-      test_screenshot_width     Screenshot width in pixels (default 480)
-      test_results_dir          Where test runs go (blank = ~/.spindoctor/tests)
-      test_hyperspin_timeout    Seconds to wait for HyperSpin's Main Menu (default 180)
-      test_ignore_hyperspin_log Harmless HyperSpin log.txt lines (substrings)
-      test_skip_intro_video     true | false (default true): skip HyperSpin's intro
-      test_cleanup              report | remove | off (default report): files the
-                                test's games create
-      test_cleanup_skip         Folders the cleanup leaves alone (relative to hyperspin_dir);
-                                HyperSpin's Media and Databases always are
-      ui_scale                  Size of the GUI's text, 0.6-2.0 (default 1.0)
-      output_visible            true | false (default true): the GUI's Output panel
-
-    The GUI keeps its window and form settings (gui_*) itself.
-    """
     config = _cfg()
     if key not in config.to_dict() or key in ("ignore_lists", "ledblinky_default_colors"):
         err_console.print(f"[red]Unknown config key:[/red] {key}")
         sys.exit(1)
-    # Per-key validation: catch out-of-range values at set time so the
-    # user gets a clear error here, not a confusing failure deep inside
-    # a download/match loop later. Bounds match the docstring above.
-    _CONFIG_BOUNDS: dict[str, tuple[float, float]] = {
-        "match_threshold": (0.0, 1.0),
-        "max_concurrent_downloads": (1, 64),
-        "metadata_cache_ttl_days": (0, 3650),
-        "ui_scale": (0.6, 2.0),
-        "test_game_seconds": (1, 3600),
-        "test_launch_timeout": (5, 3600),
-        "test_close_timeout": (1, 600),
-        "test_cooldown": (0, 600),
-        "test_per_system": (1, 100000),
-        "test_screenshot_width": (64, 3840),
-        "test_hyperspin_timeout": (10, 3600),
-        "test_popup_grace": (0, 120),
-        "test_black_rechecks": (0, 30),
-        "test_black_recheck_gap": (1, 60),
-    }
     current = getattr(config, key)
     if key == "default_metadata_source":
         from .scraper import SINGLE_SOURCES, SOURCE_ALIASES, parse_source_list
-        _metadata_sources = ("auto",) + SINGLE_SOURCES + ("both",)
         value = value.strip().lower()
         try:
             parts = parse_source_list(value)
@@ -645,17 +555,16 @@ def config_set(key: str, value: str):
         if not parts or (len(parts) == 1 and parts[0] not in SOURCE_ALIASES + SINGLE_SOURCES):
             err_console.print(
                 f"[red]Invalid value for[/red] {key}: {value!r} "
-                f"(expected one of: {', '.join(_metadata_sources)}, "
+                f"(expected one of: {', '.join(BY_KEY[key].choices)}, "
                 f"or a comma list such as launchbox,thegamesdb)"
             )
             sys.exit(1)
         value = ",".join(parts)
-    if key == "test_cleanup":
-        from .gametest_cleanup import MODES
+    if kind_of(key) == "choice":
         value = value.strip().lower()
-        if value not in MODES:
+        if value not in BY_KEY[key].choices:
             err_console.print(
-                f"[red]Invalid value for[/red] {key}: {value!r} (expected one of: {', '.join(MODES)})"
+                f"[red]Invalid value for[/red] {key}: {value!r} (expected one of: {', '.join(BY_KEY[key].choices)})"
             )
             sys.exit(1)
     if key in PATH_SETTINGS:
@@ -692,8 +601,8 @@ def config_set(key: str, value: str):
         )
         err_console.print(f"[red]Not saved.[/red] Invalid value for {key}: {escape(repr(value))} (expected {expected})")
         sys.exit(1)
-    if key in _CONFIG_BOUNDS and isinstance(new_val, (int, float)) and not isinstance(new_val, bool):
-        lo, hi = _CONFIG_BOUNDS[key]
+    lo, hi = (BY_KEY[key].low, BY_KEY[key].high) if key in BY_KEY else (None, None)
+    if lo is not None:
         if not (lo <= float(new_val) <= hi):
             err_console.print(
                 f"[red]Out of range for[/red] {key}: {new_val} "
@@ -808,7 +717,7 @@ def config_init():
               help="TheGamesDB API key override (defaults to "
                    "``thegamesdb_key`` in config.json).")
 @click.option("--json", "as_json", is_flag=True,
-              help="Emit JSON for the GUI's Test credentials button to "
+              help="Emit JSON for the GUI's Test accounts button to "
                    "consume.")
 def config_verify_credentials(ss_user, ss_pass, ss_devid, ss_devpassword, tgdb_key, as_json):
     """Probe ScreenScraper and TheGamesDB to check the configured credentials.
@@ -827,7 +736,7 @@ def config_verify_credentials(ss_user, ss_pass, ss_devid, ss_devpassword, tgdb_k
       # Test a candidate ScreenScraper login without saving it first
       spindoctor config verify-credentials --ss-user alice --ss-pass secret
 
-      # JSON output — the GUI Setup tab's Test credentials button uses this
+      # JSON output — the GUI's Test accounts button uses this
       spindoctor config verify-credentials --json
     """
     from . import scraper as scraper_mod
@@ -18463,9 +18372,12 @@ def _print_some(title: str, lines: list, *, style: str = "yellow", most: int = 1
                    "have become '_'.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Execute the backup. Without this flag, prints a dry-run plan.")
+@click.option("--json", "as_json", is_flag=True,
+              help="Emit the plan as JSON and change nothing: the size of each component, and the "
+                   "free space at the target.")
 @click.option("--verbose", is_flag=True,
               help="Print each file/folder being copied.")
-def backup_create(target, include, label, apply_changes, verbose):
+def backup_create(target, include, label, apply_changes, as_json, verbose):
     """Create a new backup of selected library components.
 
     A file that can't be read doesn't stop the rest: the backup is marked
@@ -18516,6 +18428,15 @@ def backup_create(target, include, label, apply_changes, verbose):
     if not components:
         err_console.print("[red]--include resolved to no components.[/red]")
         sys.exit(1)
+
+    if as_json:
+        plan = plan_backup(config, target_root, components, label=label)
+        click.echo(json.dumps({
+            "target": str(target_root), "free_bytes": free_bytes(target_root), "total_bytes": plan.total_bytes,
+            "parts": [{"component": i.component, "from": i.src, "size_bytes": i.size_bytes} for i in plan.items],
+            "skipped": plan.skipped, "problems": plan.problems, "left_out": plan.left_out,
+        }, indent=2))
+        return
 
     console.print(Panel(f" backup create → {target_root} ", style="bold blue"))
     console.print(f"Components: [cyan]{', '.join(components)}[/cyan]")
@@ -18601,7 +18522,7 @@ def backup_create(target, include, label, apply_changes, verbose):
 @backup_group.command("list")
 @click.option("--target", type=click.Path(file_okay=False), default=None,
               help="Folder where backups live (the same path passed to "
-                   "`backup create --target`). Defaults to backup_dir from config.")
+                   "`backup create --target`), or one backup. Defaults to backup_dir from config.")
 @click.option("--json", "as_json", is_flag=True,
               help="Emit JSON instead of a human-readable table — used by "
                    "the GUI's Backup & Restore tab.")
@@ -18617,7 +18538,9 @@ def backup_list(target, as_json):
                   whether everything was copied
       damaged     its manifest.json can't be read
     """
-    from .backup import configured_folders, cut_off_restores, describe_backup, format_bytes, list_backups
+    from .backup import (
+        MANIFEST_FILENAME, configured_folders, cut_off_restores, describe_backup, format_bytes, list_backups,
+    )
 
     config = _cfg()
     resolved_target = target or getattr(config, "backup_dir", "") or ""
@@ -18628,11 +18551,10 @@ def backup_list(target, as_json):
         )
         sys.exit(1)
     target_root = Path(resolved_target).expanduser()
-    backups = [describe_backup(b) for b in list_backups(target_root)]
+    itself = (target_root / MANIFEST_FILENAME).is_file()
+    backups = [describe_backup(b, config) for b in ([target_root] if itself else list_backups(target_root))]
     if as_json:
-        # The GUI's _scan_backup_folders consumes this shape: a list of
-        # dicts with at least ``name`` + ``path`` so the restore combobox
-        # can populate without re-implementing directory traversal.
+        # The GUI's "Your backups" table shows these entries as they are.
         for entry in backups:
             if entry["status"] == "damaged":
                 entry["malformed"] = True
@@ -18714,20 +18636,25 @@ def backup_info(backup_path):
               help="Replace the files in existing destination folders. Files that "
                    "aren't in the backup stay. Without this flag, restore aborts if "
                    "any destination is non-empty, except SpinDoctor's own settings.")
+@click.option("--keep-newer", is_flag=True,
+              help="With --overwrite: SpinDoctor's own files that are newer than the "
+                   "backup's stay, as they do without it.")
 @click.option("--json", "as_json", is_flag=True,
               help="Emit the plan as JSON and change nothing — used by the GUI's "
-                   "restore question.")
+                   "restore window.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Execute the restore. Without this flag, prints a dry-run plan.")
 @click.option("--verbose", is_flag=True,
               help="Print each file/folder being restored.")
-def backup_restore(backup_path, include, use_current_paths, overwrite, as_json, apply_changes, verbose):
+def backup_restore(backup_path, include, use_current_paths, overwrite, keep_newer, as_json, apply_changes,
+                   verbose):
     """Restore from a backup back to the library paths.
 
     Files that aren't in the backup stay where they are. SpinDoctor's own
-    settings are merged into the current ones: without --overwrite, files newer
-    than the backup's stay. Folder settings that differ from the backup's are
-    kept with --use-current-paths, and wherever the backup's folder doesn't exist.
+    settings are merged into the current ones: without --overwrite, or with
+    --keep-newer, files newer than the backup's stay. Folder settings that differ
+    from the backup's are kept with --use-current-paths, and wherever the
+    backup's folder doesn't exist.
 
     A component that can't be restored doesn't stop the others; the command
     then exits with code 1.
@@ -18774,22 +18701,24 @@ def backup_restore(backup_path, include, use_current_paths, overwrite, as_json, 
         err_console.print(f"[red]{escape(str(e))}[/red]")
         sys.exit(1)
 
-    effects = {i.component: restore_effect(i, overwrite=overwrite) for i in plan.items}
+    effects = {i.component: restore_effect(i, overwrite=overwrite and not keep_newer) for i in plan.items}
     in_the_way = [i.dest for i in plan.items if is_in_the_way(i)]
     overlaps = [overlap(i) for i in plan.items if overlap(i)]
-    notes = [f"SpinDoctor's settings: {line}." for line in settings_kept(plan, overwrite=overwrite)]
+    notes = [f"SpinDoctor's settings: {line}." for line in settings_kept(plan, overwrite=overwrite and not keep_newer)]
     notes += cut_off_restores(i.dest for i in plan.items)
     if not use_current_paths:
         moved = moved_folders(plan, config)
         if moved:
-            notes.append("The backup's folders aren't the ones SpinDoctor uses now. Without \"Use current "
-                         "config paths\" (--use-current-paths), files go to: " + "; ".join(moved) + ".")
+            notes.append("The backup's folders aren't the ones SpinDoctor uses now. Without "
+                         "--use-current-paths, files go to: " + "; ".join(moved) + ".")
+    saved_first = overwrite and bool(saved_before_restore(plan))
     if as_json:
+        mine = next((i for i in plan.items if i.component == "settings"), None)
         click.echo(json.dumps({
             "backup": str(backup_root),
             "status": plan.status,
             "status_note": STATUS_NOTES[plan.status],
-            "parts": [{"component": i.component, "to": i.dest, "size_bytes": i.size_bytes,
+            "parts": [{"component": i.component, "from": i.original, "to": i.dest, "size_bytes": i.size_bytes,
                        "replaced": effects[i.component].replaced,
                        "changed": len(effects[i.component].changed),
                        "kept": effects[i.component].kept,
@@ -18800,6 +18729,8 @@ def backup_restore(backup_path, include, use_current_paths, overwrite, as_json, 
             "overlaps": overlaps,
             "notes": notes,
             "shortage": restore_shortage(plan),
+            "newer_settings": restore_effect(mine, overwrite=False).newer if mine else [],
+            "saved_first": ["ledblinky"] if saved_first else [],
         }, indent=2))
         return
 
@@ -18846,12 +18777,11 @@ def backup_restore(backup_path, include, use_current_paths, overwrite, as_json, 
             console.print(f"  · {escape(dest)}")
         if apply_changes:
             err_console.print(
-                "[red]Aborted:[/red] nothing was changed. Re-run with --overwrite "
-                "(in the GUI: \"Overwrite existing folders at the destination\")."
+                "[red]Aborted:[/red] nothing was changed. Re-run with --overwrite."
             )
             sys.exit(1)
 
-    if overwrite and saved_before_restore(plan):
+    if saved_first:
         console.print("\nThe current LEDBlinky files are saved first, as a new backup in "
                       f"[cyan]{escape(str(backup_root.parent))}[/cyan], or in your backup folder or beside "
                       "LEDBlinky when that isn't possible.")
@@ -18887,7 +18817,7 @@ def backup_restore(backup_path, include, use_current_paths, overwrite, as_json, 
                 progress.update(task, advance=1)
 
         try:
-            apply_restore(plan, overwrite=overwrite, progress_cb=_cb)
+            apply_restore(plan, overwrite=overwrite, keep_newer=keep_newer, progress_cb=_cb)
         except (OSError, ValueError) as e:
             if not plan.failed:
                 err_console.print(f"[red]Aborted:[/red] {escape(_why(e))}")
@@ -18934,18 +18864,28 @@ def backup_sidecar_group():
 
 
 @backup_sidecar_group.command("list")
-@click.argument("file", type=click.Path(dir_okay=False, path_type=Path))
+@click.argument("file", required=False, type=click.Path(dir_okay=False, path_type=Path))
 @click.option("--json", "as_json", is_flag=True,
-              help="Emit JSON instead of a human-readable table — used by "
-                   "the GUI's Restore-from-backup picker.")
+              help="Emit JSON instead of a human-readable table — used by the GUI.")
 def backup_sidecar_list(file, as_json):
     """List ``.YYYYMMDD_HHMMSS.bak`` siblings of FILE, newest first.
 
+    Without FILE, list every copy that can undo one change, newest first: those
+    of single files, what a reset of the favorites or play statistics deleted
+    (put back with `scrub-restore`), and backups of LEDBlinky alone (put back
+    with `backup restore --include ledblinky`).
+
     \b
     Examples:
+      # See every change that can be undone
+      spindoctor backup sidecar list
+
       # See every Main Menu.xml backup currently on disk
       spindoctor backup sidecar list "D:/HyperSpin/Databases/Main Menu/Main Menu.xml"
     """
+    if file is None:
+        _list_saved_copies(as_json)
+        return
     file = file.expanduser()
     matches = _find_sidecars(file, _cfg())
     if as_json:
@@ -18971,6 +18911,34 @@ def backup_sidecar_list(file, as_json):
         st = p.stat()
         mtime = datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S")
         tbl.add_row(p.name, f"{st.st_size:,} B", mtime)
+    console.print(tbl)
+
+
+def _list_saved_copies(as_json: bool) -> None:
+    from .backup import format_bytes
+    from .saved_copies import saved_copies
+
+    config = _cfg()
+    if config.load_error:
+        _check_config(config)
+    copies = saved_copies(config)
+    if as_json:
+        click.echo(json.dumps([
+            {"kind": c.kind, "path": str(c.path), "file": str(c.file) if c.file else "", "what": c.what,
+             "when": c.when.isoformat() if c.when else "", "size": c.size_bytes} for c in copies
+        ], indent=2))
+        return
+    if not copies:
+        console.print("[yellow]No copies found. SpinDoctor makes one before it changes a file, while "
+                      "backup_before_modify is on.[/yellow]")
+        return
+    tbl = Table(title="Changes that can be undone", box=box.SIMPLE)
+    for name in ("When", "What", "Copy"):
+        tbl.add_column(name, style="cyan" if name == "What" else None)
+    tbl.add_column("Size", justify="right")
+    for c in copies:
+        tbl.add_row(f"{c.when:%Y-%m-%d %H:%M:%S}" if c.when else "?", escape(c.what), escape(str(c.path)),
+                    format_bytes(c.size_bytes))
     console.print(tbl)
 
 

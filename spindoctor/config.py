@@ -179,7 +179,7 @@ FILE_SETTINGS = _ON_PATH | {"intro_video_target", "demulshooter_path"}
 _MADE_WHEN_NEEDED = frozenset({
     "output_dir", "auto_audit_export_dir", "backup_dir", "atomic_tmp_dir", "test_results_dir",
 })
-#: The folders a cabinet needs, for the Setup page, both wizards, and `doctor`.
+#: The folders a cabinet needs, for the Setup page, `config init`, and `doctor`.
 #: :meth:`Config.is_valid` asks for the first two only: most commands run
 #: without the others, and a drive that isn't connected shouldn't stop those.
 REQUIRED_FOLDERS = ("roms_dir", "hyperspin_dir", "emulators_dir", "rocketlauncher_dir")
@@ -502,21 +502,6 @@ class Config:
             return value
         if value and not (Path(value).is_absolute() or PureWindowsPath(value).is_absolute()):
             raise ValueError(f"{value} isn't a full path. Type all of it, such as D:\\Games.")
-        return value
-
-    @classmethod
-    def clean_folder(cls, key: str, typed: str) -> str:
-        """:meth:`clean_value` for a folder that has to be there: raises
-        ``ValueError`` as well when it is blank or can't be found."""
-        value = cls.clean_value(key, typed)
-        if not value:
-            raise ValueError("this can't be blank.")
-        try:
-            found = Path(value).is_dir()
-        except OSError as exc:
-            raise ValueError(f"{value} can't be opened ({exc.strerror or exc}).") from exc
-        if not found:
-            raise ValueError(f"there is no folder {value}.")
         return value
 
     # ── ignore list helpers ────────────────────────────────────────────────────

@@ -1,6 +1,6 @@
 {
  "buttons": {
-  "Backup & Restore / Backup folder and components / Browse": {
+  "Backup & Restore / Browse": {
    "apply": {
     "outcome": "dialog"
    },
@@ -8,49 +8,12 @@
     "outcome": "dialog"
    }
   },
-  "Backup & Restore / Backup folder and components / Config snapshot": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Backup & Restore / Backup folder and components / Everything": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Backup & Restore / Create a backup / Create backup": {
+  "Backup & Restore / Make a backup / Back up now": {
    "apply": {
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor backup create --target \"<CAB>/Backups\" --apply"
-     }
-    ],
-    "outcome": "command",
-    "validation": "No SpinDoctor backups in <CAB>/Backups."
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor backup create --target \"<CAB>/Backups\""
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Backup & Restore / Create a backup / List backups under target": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor backup list --target \"<CAB>/Backups\""
+      "run": "spindoctor backup create --target \"<CAB>/Backups\" --include databases,settings --apply"
      }
     ],
     "outcome": "command"
@@ -59,88 +22,55 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor backup list --target \"<CAB>/Backups\""
+      "run": "spindoctor backup create --target \"<CAB>/Backups\" --include databases,settings"
      }
     ],
     "outcome": "command"
    }
   },
-  "Backup & Restore / Restore from a backup / Browse": {
-   "apply": {
-    "outcome": "dialog"
-   },
-   "dry": {
-    "outcome": "dialog"
-   }
-  },
-  "Backup & Restore / Restore from a backup / Compare to live": {
+  "Backup & Restore / Undo one change / Put this copy back": {
    "apply": {
     "commands": [
      {
-      "exit": 1,
-      "run": "spindoctor diff \"<CAB>/Staging\""
+      "exit": 2,
+      "run": "spindoctor backup sidecar restore \"<CAB>/HyperSpin/Databases/Main Menu/Main Menu.xml\" --from \"<CAB>/Backups/HyperSpin/Main Menu.<WHEN>.bak\" --apply"
      }
     ],
     "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 1,
-      "run": "spindoctor diff \"<CAB>/Staging\""
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Backup & Restore / Restore from a backup / Restore backup": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 1,
-      "run": "spindoctor backup restore --backup \"<CAB>/Staging\""
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 1,
-      "run": "spindoctor backup restore --backup \"<CAB>/Staging\""
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Backup & Restore / Restore from a backup / Scan": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "No SpinDoctor backups in <CAB>/Backups."
    },
    "dry": {
     "outcome": "validation",
-    "validation": "No SpinDoctor backups in <CAB>/Backups."
+    "validation": "Select a change in the list first."
    }
   },
-  "Backup & Restore / Restore from a backup / Show backup info": {
+  "Backup & Restore / Your backups / Open a backup elsewhere…": {
    "apply": {
-    "commands": [
-     {
-      "exit": 1,
-      "run": "spindoctor backup info --backup \"<CAB>/Staging\""
-     }
-    ],
-    "outcome": "command"
+    "outcome": "validation",
+    "validation": "There is no SpinDoctor backup in <CAB>/Backups."
    },
    "dry": {
-    "commands": [
-     {
-      "exit": 1,
-      "run": "spindoctor backup info --backup \"<CAB>/Staging\""
-     }
-    ],
-    "outcome": "command"
+    "outcome": "validation",
+    "validation": "There is no SpinDoctor backup in <CAB>/Backups."
+   }
+  },
+  "Backup & Restore / Your backups / Restore…": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Select a backup in the list first."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Select a backup in the list first."
+   }
+  },
+  "Backup & Restore / Your backups / See what changed": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Select a backup in the list first."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Select a backup in the list first."
    }
   },
   "Console / Hide options": {
@@ -3624,31 +3554,43 @@
     "outcome": "ui"
    }
   },
+  "Setup / All other settings / Browse": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Setup / All other settings / Save this setting": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor config set default_metadata_source \"<CAB>/Staging\""
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor config set default_metadata_source \"<CAB>/Staging\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Setup / All other settings / Use the default": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
   "Setup / Browse": {
-   "apply": {
-    "outcome": "dialog"
-   },
-   "dry": {
-    "outcome": "dialog"
-   }
-  },
-  "Setup / Browse #10": {
-   "apply": {
-    "outcome": "dialog"
-   },
-   "dry": {
-    "outcome": "dialog"
-   }
-  },
-  "Setup / Browse #11": {
-   "apply": {
-    "outcome": "dialog"
-   },
-   "dry": {
-    "outcome": "dialog"
-   }
-  },
-  "Setup / Browse #12": {
    "apply": {
     "outcome": "dialog"
    },
@@ -3680,253 +3622,7 @@
     "outcome": "dialog"
    }
   },
-  "Setup / Browse #5": {
-   "apply": {
-    "outcome": "dialog"
-   },
-   "dry": {
-    "outcome": "dialog"
-   }
-  },
-  "Setup / Browse #6": {
-   "apply": {
-    "outcome": "dialog"
-   },
-   "dry": {
-    "outcome": "dialog"
-   }
-  },
-  "Setup / Browse #7": {
-   "apply": {
-    "outcome": "dialog"
-   },
-   "dry": {
-    "outcome": "dialog"
-   }
-  },
-  "Setup / Browse #8": {
-   "apply": {
-    "outcome": "dialog"
-   },
-   "dry": {
-    "outcome": "dialog"
-   }
-  },
-  "Setup / Browse #9": {
-   "apply": {
-    "outcome": "dialog"
-   },
-   "dry": {
-    "outcome": "dialog"
-   }
-  },
-  "Setup / Clear": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Setup / Clear #2": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Setup / Clear #3": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Setup / Clear #4": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Setup / Clear #5": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Setup / Hide": {
-   "apply": {
-    "outcome": "ui"
-   }
-  },
-  "Setup / Hide #2": {
-   "apply": {
-    "outcome": "ui"
-   }
-  },
-  "Setup / Hide #3": {
-   "apply": {
-    "outcome": "ui"
-   }
-  },
-  "Setup / Open": {
-   "apply": {
-    "outcome": "opened"
-   },
-   "dry": {
-    "outcome": "opened"
-   }
-  },
-  "Setup / Open #10": {
-   "apply": {
-    "outcome": "opened"
-   },
-   "dry": {
-    "outcome": "opened"
-   }
-  },
-  "Setup / Open #11": {
-   "apply": {
-    "outcome": "opened"
-   },
-   "dry": {
-    "outcome": "opened"
-   }
-  },
-  "Setup / Open #12": {
-   "apply": {
-    "outcome": "opened"
-   },
-   "dry": {
-    "outcome": "opened"
-   }
-  },
-  "Setup / Open #2": {
-   "apply": {
-    "outcome": "opened"
-   },
-   "dry": {
-    "outcome": "opened"
-   }
-  },
-  "Setup / Open #3": {
-   "apply": {
-    "outcome": "opened"
-   },
-   "dry": {
-    "outcome": "opened"
-   }
-  },
-  "Setup / Open #4": {
-   "apply": {
-    "outcome": "opened"
-   },
-   "dry": {
-    "outcome": "opened"
-   }
-  },
-  "Setup / Open #5": {
-   "apply": {
-    "outcome": "opened"
-   },
-   "dry": {
-    "outcome": "opened"
-   }
-  },
-  "Setup / Open #6": {
-   "apply": {
-    "outcome": "opened"
-   },
-   "dry": {
-    "outcome": "opened"
-   }
-  },
-  "Setup / Open #7": {
-   "apply": {
-    "outcome": "opened"
-   },
-   "dry": {
-    "outcome": "opened"
-   }
-  },
-  "Setup / Open #8": {
-   "apply": {
-    "outcome": "opened"
-   },
-   "dry": {
-    "outcome": "opened"
-   }
-  },
-  "Setup / Open #9": {
-   "apply": {
-    "outcome": "opened"
-   },
-   "dry": {
-    "outcome": "opened"
-   }
-  },
-  "Setup / Open config.json": {
-   "apply": {
-    "outcome": "opened"
-   },
-   "dry": {
-    "outcome": "opened"
-   }
-  },
-  "Setup / Open ~/.spindoctor": {
-   "apply": {
-    "outcome": "opened"
-   },
-   "dry": {
-    "outcome": "opened"
-   }
-  },
-  "Setup / Run first-run wizard": {
-   "apply": {
-    "outcome": "window",
-    "windows": [
-     "Welcome to SpinDoctor"
-    ]
-   },
-   "dry": {
-    "outcome": "window",
-    "windows": [
-     "Welcome to SpinDoctor"
-    ]
-   }
-  },
-  "Setup / Save configuration": {
-   "apply": {
-    "outcome": "ui"
-   }
-  },
-  "Setup / Save configuration *": {
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Setup / Show": {
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Setup / Show #2": {
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Setup / Show #3": {
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Setup / Test credentials": {
+  "Setup / Download accounts / Test accounts": {
    "apply": {
     "commands": [
      {
@@ -3944,6 +3640,98 @@
      }
     ],
     "outcome": "command"
+   }
+  },
+  "Setup / More folders (8) / Browse": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Setup / More folders (8) / Browse #2": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Setup / More folders (8) / Browse #3": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Setup / More folders (8) / Browse #4": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Setup / More folders (8) / Browse #5": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Setup / More folders (8) / Browse #6": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Setup / More folders (8) / Browse #7": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Setup / More folders (8) / Browse #8": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Setup / Run health check": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 2,
+      "run": "spindoctor doctor"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 2,
+      "run": "spindoctor doctor"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Setup / Save": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
    }
   },
   "Systems / Add a new system / Add PC system": {

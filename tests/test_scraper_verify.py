@@ -1,4 +1,4 @@
-"""Credential verifiers for the GUI "Test credentials" button.
+"""Credential verifiers for the GUI "Test accounts" button.
 
 Network is mocked end-to-end. The tests pin the happy-path return shape
 plus the common failure modes so a regression in either endpoint's
@@ -224,7 +224,7 @@ def test_thegamesdb_rejects_suspicious_200_without_allowance():
 
     TheGamesDB returns OK + public data for some invalid keys; the
     verifier conservatively treats those as failures so the Setup
-    tab's Test credentials button can't lie about a missing key.
+    page's Test accounts button can't lie about a missing key.
     """
     payload = {"code": 200, "data": {"games": []}}
     with patch.object(scraper, "request_get", return_value=_FakeResponse(200, payload)):

@@ -50,7 +50,8 @@ GUI_GAPS = {
 
 # Commands that have no button on purpose, and what to use instead. Console runs them all.
 NO_BUTTON = {
-    "config show": "Setup lists the settings, and Migration the folders",
+    "backup info": "the restore window shows what is in a backup",
+
     "repath-system": "Fix paths on Migration does it for the whole library",
 }
 
@@ -79,6 +80,8 @@ ALLOWED_IMPORTS = {
     "pc_setup:PcSetup", "edit:plan_rename", "database:game_sort_key",
     # Reading a check's closing lines back from its output, a free name for a saved log, and the folder to open.
     "_findings:read_back", "_utils:unique_path", "audit:system_rom_folders",
+    # The parts pages are built from, and the free space shown beside the backup folder.
+    "gui_parts:Fold", "gui_parts:Table", "_utils:free_bytes",
     # Constants and argument formatting for command lines the GUI builds.
     "gamecapture:split_keys", "lightgun:demulshooter_default_targets", "scraper:extract_steam_app_id",
     "scraper:_fmt_duration", "scraper:MetadataError", "introvideo:IntroVideoError", "toolkit_helpers:HELPERS",
@@ -88,7 +91,7 @@ ALLOWED_IMPORTS = {
 
 # Backend imports through which the GUI still does work beside the CLI.
 IMPORT_GAPS = {
-    ":_testrun", ":autostart", ":curate", ":gametest", ":genmedia", ":health", ":idle_tour", ":introvideo",
+    ":_testrun", ":autostart", ":curate", ":gametest", ":genmedia", ":idle_tour", ":introvideo",
     ":ledblinky", ":mainmenu", ":themes", ":titleart", ":wheel_start", "boot_intros:survey",
     "config:get_game_override", "config:get_system_overrides", "config:get_systems", "database:find_database",
     "database:load_database", "idle_tour:settings_location", "introvideo:autorun_status", "introvideo:list_videos",

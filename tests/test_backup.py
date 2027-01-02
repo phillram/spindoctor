@@ -921,6 +921,34 @@ def test_one_damaged_backup_doesnt_break_the_list(tmp_path, content):
     assert "unchecked" in shown.output and "An older version of SpinDoctor made it" in " ".join(shown.output.split())
 
 
+def test_the_list_has_the_note_and_the_folders_that_moved(isolated_config, tmp_path):
+    cfg = _seed_library(tmp_path)
+    root = apply_backup(plan_backup(cfg, tmp_path / "out", ["roms", "settings"], label="before: the move"), cfg)
+    older = tmp_path / "out" / "spindoctor-backup-20200101_000000-weekly"
+    _touch(older / "manifest.json", '{"items": []}')
+    was = cfg.roms_dir
+    cfg.roms_dir = str(tmp_path / "new" / "ROMs")
+    save_config(cfg)
+
+    def listed(target):
+        result = CliRunner().invoke(cli, ["backup", "list", "--target", str(target), "--json"])
+        return [(e["label"], e["moved"], [p["component"] for p in e["parts"]]) for e in json.loads(result.output)]
+
+    mine = ("before: the move", [{"was": was, "now": cfg.roms_dir}], ["roms", "settings"])
+    assert listed(tmp_path / "out") == [("weekly", [], []), mine]
+    assert listed(root) == [mine]       # the folder of one backup lists that one
+
+
+def test_a_backup_says_how_large_it_would_be_without_making_it(isolated_config, tmp_path):
+    cfg = _seed_library(tmp_path)
+    args = ["backup", "create", "--target", str(tmp_path / "out"), "--include", "roms,rocketlauncher", "--json"]
+    result = CliRunner().invoke(cli, args + ["--apply"])
+    plan = json.loads(result.output)
+    assert plan["parts"] == [{"component": "roms", "from": cfg.roms_dir, "size_bytes": 20}]
+    assert plan["total_bytes"] == 20 and plan["free_bytes"] > 0
+    assert plan["skipped"] and not (tmp_path / "out").exists()
+
+
 def test_manifest_holds_no_passwords(isolated_config, tmp_path):
     cfg = _seed_library(tmp_path)
     cfg.screenscraper_pass = cfg.screenscraper_devpassword = cfg.thegamesdb_key = "made-up-secret"
@@ -1220,6 +1248,7 @@ def test_restore_preview_counts_what_it_replaces_and_keeps(isolated_config, tmp_
     plan = json.loads(CliRunner().invoke(cli, args + ["--json"]).output)
     assert [(p["component"], p["replaced"], p["changed"], p["kept"]) for p in plan["parts"]] == [("roms", 2, 1, 1)]
     assert plan["not_chosen"] == ["emulators"]
+    assert plan["parts"][0]["from"] == str(roms)
     assert (roms / "MAME" / "pacman.zip").read_text() == "patched by hand"
 
 
@@ -1306,6 +1335,30 @@ def test_full_restore_isnt_stopped_by_spindoctors_own_settings(isolated_config, 
     assert (isolated_config / "favorites.json").read_text() == "added since the backup"
     assert (isolated_config / "tags.json").read_text() == "saved"
     assert any("favorites.json" in note and "newer" in note for note in plan.notes)
+
+
+def test_a_restore_that_replaces_folders_can_keep_newer_settings(isolated_config, tmp_path):
+    """Favorites added since the backup would be gone, and a restore keeps no copy of them."""
+    cfg = _seed_library(tmp_path)
+    _touch(isolated_config / "favorites.json", "old")
+    root, _plan = _back_up(cfg, "databases", "settings", target=tmp_path / "out")
+    database = Path(cfg.hyperspin_dir) / "Databases" / "MAME" / "MAME.xml"
+    for path in (database, isolated_config / "favorites.json"):
+        path.write_text("changed since the backup")
+        os.utime(path, (4e9, 4e9))
+    args = ["backup", "restore", "--backup", str(root), "--overwrite"]
+
+    plan = json.loads(CliRunner().invoke(cli, args + ["--keep-newer", "--json"]).output)
+    assert plan["newer_settings"] == ["favorites.json"]
+    assert {p["component"]: (p["changed"], p["newer"]) for p in plan["parts"]} == {"databases": (1, 0), "settings": (0, 1)}
+    replacing = json.loads(CliRunner().invoke(cli, args + ["--json"]).output)
+    assert replacing["newer_settings"] == ["favorites.json"]    # they can be named before you choose
+    assert replacing["parts"][-1]["changed"] == 1
+
+    result = CliRunner().invoke(cli, args + ["--keep-newer", "--apply"])
+    assert result.exit_code == 0, result.output
+    assert database.read_text() == "<menu/>"
+    assert (isolated_config / "favorites.json").read_text() == "changed since the backup"
 
 
 def test_damaged_settings_in_a_backup_dont_replace_yours(isolated_config, tmp_path):

@@ -13,15 +13,15 @@ if Python is available. Python is **not** required for the binaries.
 ## Configure paths
 
 Open `spindoctor.exe` (binary) or `spindoctor-gui` (source).
-In **Setup**, enter your existing folders and save. **Run first-run wizard**
-offers a shorter guided setup; it is opt-in.
+On a first start the **Setup** page opens. Choose your four existing folders, and
+click **Save**. The page says beside each folder whether it was found.
 
 ![The Setup page, filled in for a sample cabinet](screenshots/01-setup.png)
 
 - `roms_dir`: library root, normally containing one folder per system.
 - `hyperspin_dir`: folder containing `Databases`, `Media` and `Settings`.
 - `rocketlauncher_dir` and `emulators_dir`: also required, for starting games.
-- Optional: LEDBlinky, MAME executable, output, backup and intro-video paths.
+- Optional, under **More folders**: LEDBlinky, MAME, output, backup and intro-video paths.
 
 CLI equivalent: `spindoctor config init`. There are no assumed cabinet paths.
 Use [system overrides](configuration.md#per-system-overrides) for shared ROM
@@ -46,8 +46,8 @@ not the emulator or the games.
 
 ## Optional services and hardware
 
-Save ScreenScraper credentials and/or a TheGamesDB key in Setup; test them
-before scraping. `auto` uses configured sources, combining them when both are
+Save ScreenScraper credentials and/or a TheGamesDB key under **Setup → Download
+accounts**; **Test accounts** tries them before scraping. `auto` uses configured sources, combining them when both are
 available. LaunchBox's database needs no account, and sources can be asked in
 turn: see [media sources](media-sources.md). Steam media is a separate per-game
 workflow.

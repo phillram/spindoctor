@@ -162,7 +162,7 @@ spindoctor backup create --target E:\Backups --include settings,databases
 spindoctor backup list --target E:\Backups
 spindoctor backup info --backup E:\Backups\<backup-folder>
 spindoctor backup restore --backup E:\Backups\<backup-folder>
-spindoctor backup sidecar --help
+spindoctor backup sidecar list
 spindoctor diff E:\Backups\<backup-folder>
 spindoctor migrate --target E:\Cabinet --keep-source --verify
 spindoctor fix-paths --from D:\Arcade --to E:\Cabinet
