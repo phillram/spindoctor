@@ -6,9 +6,12 @@ The binary embeds its workers; no separate CLI EXE is needed.
 
 ## Layout and safety
 
-The sidebar groups **16 pages** and shares a **System** selector. Use its refresh
-button after changing paths or adding systems. The bottom Output panel shows
+The sidebar groups **16 pages** and shares a **System** selector. Lists and tables
+are read again after Setup is saved and after every command that isn't a preview,
+and keep an order you haven't saved. Use the refresh button (↻) after changing
+systems or games outside SpinDoctor. The bottom Output panel shows
 commands, progress and errors; History retains this session's runs.
+The mouse wheel scrolls the page, also over a dropdown or a number box.
 The sidebar navigation scrolls independently, keeping Apply and System visible.
 Keyboard focus brings off-screen controls into view. Wide pages expose a
 horizontal scrollbar when needed so controls remain reachable on small screens.
@@ -31,6 +34,8 @@ match-cache operations. Game names in the ignore form can also be typed.
 **View** controls verbose output, saved logs, help text, dark mode, Output
 visibility and UI scale (0.6–2.0). Logs save to `output_dir` when enabled.
 Window size, scale and last page are remembered; a new installation opens Setup.
+Closing the window asks first when Setup fields or an order aren't saved, or when
+something is still running. Closing stops a running command.
 One GUI instance per user is allowed by default.
 
 ## First-run wizard
@@ -192,7 +197,9 @@ Emulator-internal paths still need manual checking.
 
 ### History
 
-Review session commands, output and exit status. For durable recovery records use
+Review session commands, output and exit status: a preview (`DRY-RUN`), finished
+(`OK`), a check that found something (`PROBLEMS`), stopped by you (`STOPPED`), or
+an error (`FAIL`). Errors in the window itself are listed too. For durable recovery records use
 **File → View logs & manifests**, not session History.
 
 ![History](screenshots/15-history.png)

@@ -40,7 +40,7 @@ from typing import Callable, Deque, Iterable, Optional, Sequence
 
 from . import __app_name__, __version__
 from .config import (
-    CONFIG_DIR, CONFIG_FILE, get_systems, load_config, save_config,
+    CONFIG_DIR, CONFIG_FILE, Config, get_systems, load_config, save_config,
 )
 from .database import load_database
 from .rocketlauncher import list_exe_candidates
@@ -220,6 +220,17 @@ _SYSTEM_FOLLOWERS: tuple[tuple[str, str], ...] = (
     ("_lg_system_var", ""),
     ("_test_system_var", "_refresh_test_genres"),
     ("_gm_system_var", ""),
+)
+# Each game dropdown with its system: (system var, dropdown, game var, whether
+# an empty box is safe). On the last two no game means every game.
+_GAME_PICKERS: tuple[tuple[str, str, str, bool], ...] = (
+    ("_rename_system_var", "_rename_game_combo", "_rename_game_var", True),
+    ("_fav_system_var", "_fav_rom_combo", "_fav_rom_var", True),
+    ("_inspect_system_var", "_inspect_rom_combo", "_inspect_rom_var", True),
+    ("_madd_system_var", "_madd_game_combo", "_madd_game_var", True),
+    ("_ignore_system_var", "_ignore_game_combo", "_ignore_game_var", True),
+    ("_meta_system_var", "_meta_game_combo", "_meta_game_var", False),
+    ("_uc_system_var", "_uc_game_combo", "_uc_game_var", False),
 )
 # One-line description shown under each page's title.
 _PAGE_SUMMARIES = {
@@ -857,6 +868,9 @@ _READ_ONLY_COMMANDS: frozenset[str] = frozenset({
     "config game-override set", "config game-override clear",
 })
 
+# Commands that end with 2 when they ran fine and found something wrong.
+_CHECK_COMMANDS: frozenset[str] = frozenset({"doctor", "self-doctor", "test"})
+
 # Two-token subcommand pairs that ARE dry-run-capable (they support --apply)
 # even though their parent verb is in _READ_ONLY_COMMANDS.  Checked before
 # the single-token lookup so the more-specific rule wins.
@@ -1409,6 +1423,7 @@ class _SpinDoctorGUI:
         # tk scaling and the initial geometry both have to honor the
         # saved ui_scale, and tk scaling MUST be applied before widget
         # construction to take effect on geometry metrics.
+        _bootstrap_cfg = Config()
         try:
             _bootstrap_cfg = load_config()
             self._ui_scale = _clamp_ui_scale(getattr(_bootstrap_cfg, "ui_scale", 1.0))
@@ -1535,6 +1550,13 @@ class _SpinDoctorGUI:
         # Pages defer their widget construction until first selected —
         # {label: (inner_frame, builder)}. See _ensure_page_built.
         self._lazy_pages: dict = {}
+        # {label: the message shown on a page that couldn't be built}
+        self._page_errors: dict = {}
+        # [var, folder it was last given] for each box made by _backup_dir_var.
+        self._backup_dir_boxes: list = []
+        # The settings the intro and color lists were read with, once they were.
+        self._introvideo_shown_for: Optional[tuple] = None
+        self._color_list_folder: Optional[str] = None
 
         # Setup-tab field vars; populated in _build_setup_tab().
         self._setup_vars: dict[str, "tk_mod.StringVar"] = {}
@@ -1551,6 +1573,7 @@ class _SpinDoctorGUI:
         self._global_verbose_var = None  # type: ignore[assignment]
 
         self._build_layout()
+        self.root.report_callback_exception = self._show_unexpected_error
         # Defer the system scan and health checks until after the first
         # paint. They touch disk (HyperSpin databases dir) and spawn a
         # subprocess (resolve_cli_command), which on a slow NAS or
@@ -2400,6 +2423,7 @@ class _SpinDoctorGUI:
                 pass
             # Refresh tabs that depend on config (system pickers, etc.)
             self._refresh_systems()
+            self._reload_changed_views()
             self._startup_health_checks()
             if not skip:
                 self._set_status(
@@ -2659,6 +2683,7 @@ class _SpinDoctorGUI:
         # application-wide bindings or stealing a nested list's wheel.
         for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
             self.root.bind(sequence, self._scroll_page_wheel, add="+")
+        self._stop_wheel_changing_values()
         self.root.bind("<FocusIn>", self._reveal_page_focus, add="+")
 
         # Shared run settings. Created before the menubar, whose View menu
@@ -3090,12 +3115,12 @@ class _SpinDoctorGUI:
         self._current_system_combo.pack(side="left", fill="x", expand=True)
         refresh_btn = self.ttk.Button(
             system_row, text="↻", width=3,
-            command=lambda: self._refresh_systems(notify=True),
+            command=self._reload_library,
         )
         refresh_btn.pack(side="left", padx=(4, 0))
         _attach_tooltip(
             refresh_btn,
-            "Reload the system list, e.g. after changing paths in Setup.",
+            "Reload the systems and games, e.g. after changing them outside SpinDoctor.",
             self.tk,
         )
         self._current_system_combo.bind(
@@ -3259,19 +3284,51 @@ class _SpinDoctorGUI:
         """
         try:
             page = self._tab_base_names[int(self._nb.index("current"))]
-            self._ensure_page_built(page)
+            # _select_page has tried a page that failed already; once more
+            # would show its error twice.
+            if page not in getattr(self, "_page_errors", {}):
+                self._ensure_page_built(page)
             if page == "Setup":
                 self._refresh_setup_form()
         except Exception:  # noqa: BLE001 - widget race during teardown
             pass
 
     def _ensure_page_built(self, name: str) -> None:
-        """Construct a deferred page's widgets the first time it is shown."""
-        pending = getattr(self, "_lazy_pages", None)
-        if not pending or name not in pending:
+        """Construct a deferred page's widgets the first time it is shown.
+
+        A page that can't be built says why, and is tried again on the next visit.
+        """
+        if name not in (getattr(self, "_lazy_pages", None) or {}):
             return
-        inner, builder = pending.pop(name)
-        builder(inner).pack(fill="both", expand=True)
+        try:
+            self._build_page(name)
+        except Exception as exc:  # noqa: BLE001 - shown on the page, in Output, and in History
+            self._show_page_error(name, exc)
+
+    def _show_page_error(self, name: str, exc: Exception) -> None:
+        inner, _builder = self._lazy_pages[name]
+        box = self.ttk.Frame(inner, padding=12)
+        self._responsive_label(
+            box, text=f"This page couldn't be opened.\n{type(exc).__name__}: {exc}",
+        ).pack(fill="x", pady=(0, 8))
+        self.ttk.Button(
+            box, text="Try again", command=lambda: self._ensure_page_built(name),
+        ).pack(anchor="w")
+        box.pack(fill="both", expand=True)
+        self._page_errors[name] = box
+        self._show_unexpected_error(type(exc), exc, exc.__traceback__)
+
+    def _build_page(self, name: str) -> None:
+        inner, builder = self._lazy_pages.pop(name)
+        failed = getattr(self, "_page_errors", {}).pop(name, None)
+        if failed is not None:
+            failed.destroy()
+        try:
+            builder(inner).pack(fill="both", expand=True)
+        except Exception:
+            # What was built so far stays, unseen: other pages may refer to it.
+            self._lazy_pages[name] = (inner, builder)
+            raise
         # Eagerly built pages get context menus and type-ahead from the
         # window-wide walks at the end of _build_layout; a lazily built
         # page missed those, so scope the same walks to it now.
@@ -3292,7 +3349,7 @@ class _SpinDoctorGUI:
     def _build_all_pages(self) -> None:
         """Build every deferred page now (tests, whole-window walks)."""
         for name in list(getattr(self, "_lazy_pages", {})):
-            self._ensure_page_built(name)
+            self._build_page(name)
 
     def _copy_output(self) -> None:
         """Copy the current Output panel contents to the clipboard."""
@@ -3308,13 +3365,23 @@ class _SpinDoctorGUI:
         self.root.update()
         self._set_status(f"Copied {len(text)} char(s) from output.")
 
+    def _stop_wheel_changing_values(self) -> None:
+        """Let the page scroll when the pointer passes a closed dropdown or number box.
+
+        Tk's own bindings step the value instead, so scrolling a page edited
+        it, or picked another system. They go for every window; an opened
+        dropdown's list is a Listbox and still scrolls.
+        """
+        for widget_class in ("TCombobox", "TSpinbox"):
+            for sequence in self.root.bind_class(widget_class):
+                if any(part in sequence for part in ("Wheel", "Touchpad", "Button-4", "Button-5")):
+                    self.root.unbind_class(widget_class, sequence)
+
     def _scroll_page_wheel(self, event):
         """Route wheels over page children, leaving native scroll controls alone."""
         widget = event.widget
         while hasattr(widget, "winfo_class"):
-            if widget.winfo_class() in (
-                "Text", "Listbox", "Treeview", "TCombobox", "Spinbox", "TSpinbox",
-            ):
+            if widget.winfo_class() in ("Text", "Listbox", "Treeview"):
                 return
             if getattr(widget, "_spindoctor_scroll_canvas", False):
                 delta = getattr(event, "delta", 0)
@@ -3449,8 +3516,9 @@ class _SpinDoctorGUI:
         intro = self._responsive_label(
             frame,
             text=("Click a row to see its output. DRY-RUN = preview, "
-                  "OK = written, FAIL = error. Cleared when you close "
-                  "SpinDoctor."),
+                  "OK = finished, PROBLEMS = a check found something, "
+                  "STOPPED = you stopped it, FAIL = error. Cleared when "
+                  "you close SpinDoctor."),
         )
         intro.pack(fill="x", padx=6, pady=(4, 0))
 
@@ -5092,6 +5160,8 @@ class _SpinDoctorGUI:
                     "there are no matches to apply.",
                 )
                 return
+            if self._refused_as_busy():
+                return
             # Guard against double-click: the messagebox spins the event loop,
             # so a second click could register before the first run's worker
             # thread starts. Two concurrent threads doing file copies
@@ -5119,6 +5189,7 @@ class _SpinDoctorGUI:
                 f"Applying {len(plans_holder)} theme swap(s)"
             )
             _apply_started = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            self._file_job = "Applying a theme pack"
 
             def _worker(plans=list(plans_holder)):
                 try:
@@ -5127,6 +5198,7 @@ class _SpinDoctorGUI:
                     return None, exc
 
             def _on_done(result, exc):
+                self._file_job = ""
                 record = _RunRecord(
                     started_at=_apply_started,
                     argv_str="theme-apply apply",
@@ -5835,6 +5907,7 @@ class _SpinDoctorGUI:
         self._refresh_logs_tab()
         # System dropdown depends on roms_dir/hyperspin_dir; refresh it.
         self._refresh_systems(cfg=cfg)
+        self._reload_changed_views()
 
     # ── Favorites controls (Custom Wheels page) ──────────────────────────────────
 
@@ -6385,6 +6458,150 @@ class _SpinDoctorGUI:
         self._fill_migrate_systems()
         self._apply_system_filter(notify=notify, initialize=True)
 
+    def _reload_library(self) -> None:
+        self._refresh_systems(notify=True)
+        self._reload_changed_views()
+
+    def _reload_changed_views(self) -> None:
+        """Bring the pickers, tables, and folder boxes up to date after a command or a Setup save.
+
+        Reads off the Tk thread and redraws only what differs, so a selection
+        or an order you haven't saved stays.
+        """
+        if getattr(self, "_current_system_combo", None) is None:
+            return  # no window yet
+        self._view_reloads = reload = getattr(self, "_view_reloads", 0) + 1
+        scans = getattr(self, "_system_scans", 0)
+        systems = {getattr(self, system_var).get().strip() for system_var, combo, *_rest in _GAME_PICKERS
+                   if getattr(self, combo, None) is not None}
+        loaded = getattr(self, "_gwm_loaded_system", "")
+        starts_shown = getattr(self, "_ws_tree", None) is not None
+        pc_system = ""
+        if getattr(self, "_fixexe_game_combo", None) is not None:
+            pc_system = self._fixexe_system_var.get().strip()
+
+        def read():
+            from . import mainmenu as _mm_mod
+
+            cfg = load_config()
+            if cfg.load_error:
+                # These are the defaults: they would empty every list and box.
+                raise ValueError(cfg.load_error)
+            try:
+                menu = [{"system": e.system, "enabled": e.enabled or "Yes"}
+                        for e in _mm_mod.load_main_menu(cfg).entries]
+            except Exception:  # noqa: BLE001 - keep the table; the page's own reload says what is wrong
+                menu = None
+            if not cfg.hyperspin_dir:
+                menu = []
+            games = {}
+            for system in (systems | {loaded}) - {""}:
+                try:
+                    names, _genres, rows = self._database_summary(system, cfg.databases_dir)
+                except Exception:  # noqa: BLE001 - no database, or a damaged one
+                    continue
+                games[system] = (list(names), [{"name": n, "description": d} for n, d in rows])
+            pc_games = self._scan_fixexe_games(pc_system) if pc_system else None
+            return (cfg, self._scan_systems(cfg), menu, self._ws_read(cfg) if starts_shown else None,
+                    games, pc_games)
+
+        def show(found) -> None:
+            if self._view_reloads != reload:
+                return  # a later one is on its way
+            if self._dropdown_open():
+                self.root.after(200, show, found)
+                return
+            cfg, scan, menu, starts, games, pc_games = found
+            if (getattr(self, "_system_scans", 0) == scans
+                    and (tuple(scan[0]), frozenset(scan[1])) != getattr(self, "_system_scan", None)):
+                self._refresh_systems(scan=scan)
+            if "Systems" not in self._lazy_pages:
+                self._show_main_menu_rows(menu)
+                if starts is not None and starts != (self._ws_rows, self._ws_problem):
+                    self._ws_refresh(starts)
+            if loaded in games and "Games" not in self._lazy_pages:
+                self._show_game_rows(loaded, games[loaded][1])
+            self._show_game_names({system: names for system, (names, _rows) in games.items()})
+            if pc_games is not None and self._fixexe_system_var.get().strip() == pc_system:
+                self._show_pc_games(*pc_games)
+            self._show_new_folders(cfg)
+
+        self._run_background(read, show, lambda _exc: None)
+
+    def _dropdown_open(self) -> bool:
+        """Whether a dropdown's list is open. Tk picks from it by position, so
+        with the values changed underneath, a click would take a neighbour."""
+        try:
+            return ".popdown" in str(self.root.tk.call("grab", "current"))
+        except Exception:  # noqa: BLE001 - the window is closing
+            return False
+
+    def _show_main_menu_rows(self, rows) -> None:
+        if (rows is None or getattr(self, "_mm_tree", None) is None or self._mm_dirty
+                or getattr(self, "_mm_save_running", False) or rows == self._mm_data):
+            return
+        index = self._mm_selected_index()
+        picked = self._mm_data[index]["system"] if index >= 0 else None
+        self._mm_data = rows
+        self._mm_repopulate_tree()
+        self._select_wheel_row("mm", "system", picked)
+
+    def _show_game_rows(self, system: str, rows) -> None:
+        if self._gwm_dirty or self._gwm_loaded_system != system or rows == self._gwm_data:
+            return
+        index = self._gwm_selected_index()
+        picked = self._gwm_data[index]["name"] if index >= 0 else None
+        self._gwm_data = rows
+        self._gwm_repopulate_tree()
+        self._gwm_count_label.configure(text=f"{len(rows)} game{'s' if len(rows) != 1 else ''}")
+        self._select_wheel_row("gwm", "name", picked)
+
+    def _select_wheel_row(self, prefix: str, key: str, name) -> None:
+        for i, row in enumerate(getattr(self, f"_{prefix}_data"), start=1):
+            if row[key] == name:
+                tree = getattr(self, f"_{prefix}_tree")
+                tree.selection_set(str(i))
+                tree.see(str(i))
+                return
+
+    def _show_game_names(self, games: "dict[str, list[str]]") -> None:
+        """Fill the game pickers again. A picked game that is gone leaves the box
+        empty: the next one in the list could be renamed or removed by mistake.
+        Where an empty box means every game, its name stays, and the command
+        says that there is no such game."""
+        for system_var, combo_attr, game_var, can_be_empty in _GAME_PICKERS:
+            combo = getattr(self, combo_attr, None)
+            if combo is None:
+                continue
+            names = games.get(getattr(self, system_var).get().strip())
+            shown = [str(name) for name in combo["values"]]
+            if names is None:
+                continue
+            if shown[:1] == [_UC_EVERY_GAME]:
+                values = [_UC_EVERY_GAME] + sorted(names, key=str.lower)
+            else:
+                values = ([""] if shown[:1] == [""] else []) + names
+            if shown == values:
+                continue
+            combo["values"] = values
+            var = getattr(self, game_var)
+            if can_be_empty and var.get() in shown and var.get() not in names:
+                var.set("")
+
+    def _show_new_folders(self, cfg) -> None:
+        for box in self._backup_dir_boxes:
+            var, given = box
+            if (cfg.backup_dir or "") != given and var.get() == given:
+                box[1] = cfg.backup_dir or ""
+                var.set(box[1])
+        if ("Intro Video" not in self._lazy_pages
+                and self._introvideo_shown_for != (cfg.intro_randomizer_dir, cfg.intro_video_target)):
+            self._show_introvideo_setup_note(cfg)
+            self._refresh_introvideo_list()
+        if ("LEDBlinky" not in self._lazy_pages
+                and self._color_list_folder != (cfg.ledblinky_dir or "")):
+            self._refresh_color_list()
+
     def _fill_migrate_systems(self) -> None:
         """Fill Migration's systems list from the latest scan, keeping the selection."""
         lb = getattr(self, "_migrate_systems_lb", None)
@@ -6593,9 +6810,7 @@ class _SpinDoctorGUI:
         self.ttk.Label(cfg_frame, text="Target folder").grid(
             row=0, column=0, sticky="w", padx=6, pady=2,
         )
-        _backup_cfg = load_config()
-        _backup_dir_default = getattr(_backup_cfg, "backup_dir", "") or ""
-        self._backup_target_var = self.tk.StringVar(value=_backup_dir_default)
+        self._backup_target_var = self._backup_dir_var()
         self.ttk.Entry(cfg_frame, textvariable=self._backup_target_var, width=60).grid(
             row=0, column=1, columnspan=2, sticky="ew", padx=6, pady=2,
         )
@@ -6889,6 +7104,13 @@ class _SpinDoctorGUI:
                 return
             args.append("--apply")
         self._run_cli("spindoctor", args)
+
+    def _backup_dir_var(self):
+        """A box that shows Setup's backup folder, and follows it until you pick another."""
+        folder = load_config().backup_dir or ""
+        var = self.tk.StringVar(value=folder)
+        self._backup_dir_boxes.append([var, folder])
+        return var
 
     def _browse_backup_dir(self, var, title: str) -> None:
         path = self.filedialog.askdirectory(
@@ -7979,17 +8201,7 @@ class _SpinDoctorGUI:
             return
         # Two writers would each read, change and rewrite Main Menu.xml, and
         # the last one to finish would silently undo the other's changes.
-        if getattr(self, "_mm_save_running", False):
-            self.messagebox.showinfo(
-                "Busy", "Main Menu.xml is still being saved. Try again when it finishes.",
-            )
-            return
-        if self._proc is not None:
-            self.messagebox.showinfo(
-                "Busy",
-                "Another command is still running. Wait for it to finish or "
-                "click Stop in the bottom bar.",
-            )
+        if self._refused_as_busy():
             return
         if not self.messagebox.askyesno(
             "Save Main Menu order",
@@ -8067,6 +8279,8 @@ class _SpinDoctorGUI:
         self._append_output(f"Main Menu order saved to {xml_path}\n")
         self._flash_status(f"Saved {xml_path.name}.")
         self._refresh_logs_tab()
+        # Also drops a reload that read the menu before this save.
+        self._reload_changed_views()
 
     def _mm_save_failed(self, record: "_RunRecord", msg: str) -> None:
         self._mm_save_running = False
@@ -10222,7 +10436,7 @@ class _SpinDoctorGUI:
 
         def show(found) -> None:
             games, listed = found
-            combo["values"] = [g if g.lower() in listed else g + _NOT_IN_WHEEL_SUFFIX for g in games]
+            combo["values"] = self._pc_game_labels(games, listed)
             # Keep the var clean so all three _fixexe_game_var.get() call sites
             # receive the raw game name without the badge.
             self._fixexe_game_var.set(games[0] if games else "")
@@ -10230,6 +10444,21 @@ class _SpinDoctorGUI:
                 self._fixexe_load_candidates()
 
         self._fixexe_look(lambda: self._scan_fixexe_games(system), show)
+
+    @staticmethod
+    def _pc_game_labels(games, listed) -> "list[str]":
+        return [g if g.lower() in listed else g + _NOT_IN_WHEEL_SUFFIX for g in games]
+
+    def _show_pc_games(self, games, listed) -> None:
+        """Fill the PC game picker again, keeping the picked game while it exists."""
+        combo = self._fixexe_game_combo
+        labels = self._pc_game_labels(games, listed)
+        if [str(label) for label in combo["values"]] == labels:
+            return
+        combo["values"] = labels
+        if self._fixexe_game_var.get() not in games:
+            self._fixexe_game_var.set("")
+            self._fixexe_clear_candidates()
 
     def _fixexe_look(self, work, show) -> None:
         """Run *work* off the Tk thread and *show* its result, unless another
@@ -10676,6 +10905,9 @@ class _SpinDoctorGUI:
             )
             return
 
+        if self._refused_as_busy():
+            return
+
         filtered = []
         for g_idx, kept_retires in retain.items():
             g = groups_by_idx[g_idx]
@@ -10723,7 +10955,11 @@ class _SpinDoctorGUI:
             except Exception as exc:  # noqa: BLE001 — surface in UI
                 return None, exc
 
+        self._file_job = "Removing duplicate games"
+
         def _on_done(payload, exc):
+            self._file_job = ""
+            self._reload_changed_views()
             if exc is not None:
                 self._set_status("Curate failed.")
                 self._report_action_error(
@@ -11388,28 +11624,38 @@ class _SpinDoctorGUI:
             lf, textvariable=self._ws_summary_var, foreground=_FG_DIMMER,
         ).grid(row=3, column=0, sticky="w", padx=6, pady=(0, 6))
         self._ws_rows: list = []
+        self._ws_problem = ""
         # Read after first paint, like the main menu table above.
         self.root.after_idle(self._ws_refresh)
 
-    def _ws_refresh(self) -> None:
-        """Re-read where each main-menu wheel starts, keeping the selection."""
+    @staticmethod
+    def _ws_read(cfg) -> "tuple[list, str]":
+        """Where each main-menu wheel starts, or why that can't be read. Safe off the Tk thread."""
         from . import wheel_start as _ws
 
+        if not cfg.hyperspin_dir:
+            return [], "Set the HyperSpin folder in Setup first."
+        try:
+            return _ws.overview(cfg), ""
+        except Exception as exc:  # noqa: BLE001 — shown under the table
+            return [], f"Can't read the main menu: {exc}"
+
+    def _ws_refresh(self, found=None) -> None:
+        """Show where each main-menu wheel starts, keeping the selection.
+
+        *found* is what :meth:`_ws_read` returned; without it, it is read now.
+        """
+        from . import wheel_start as _ws
+
+        rows, problem = self._ws_read(load_config()) if found is None else found
         tree = self._ws_tree
         keep = {self._ws_rows[int(i)].name.lower() for i in tree.selection()
                 if int(i) < len(self._ws_rows)}
         tree.delete(*tree.get_children())
-        self._ws_rows = []
-        cfg = load_config()
-        if not cfg.hyperspin_dir:
-            self._ws_summary_var.set("Set the HyperSpin folder in Setup first.")
+        self._ws_rows, self._ws_problem = rows, problem
+        if problem:
+            self._ws_summary_var.set(problem)
             return
-        try:
-            rows = _ws.overview(cfg)
-        except Exception as exc:  # noqa: BLE001 — shown under the table
-            self._ws_summary_var.set(f"Can't read the main menu: {exc}")
-            return
-        self._ws_rows = rows
         for i, row in enumerate(rows):
             if row.path is None:
                 text, tags = "no settings file", ("unset",)
@@ -11432,8 +11678,13 @@ class _SpinDoctorGUI:
         picked = self._ws_selected()
         labels = dict(self._WHEEL_START_CHOICES)
         modes = {r.mode for r in picked if r.mode is not None}
-        if len(modes) == 1 and next(iter(modes)) in labels:
-            self._ws_mode_var.set(labels[next(iter(modes))])
+        names = {r.name for r in picked}
+        # The table is also redrawn with the same wheels selected: a choice
+        # made for them and not applied yet stays.
+        if names != getattr(self, "_ws_mode_for", None):
+            self._ws_mode_for = names
+            if len(modes) == 1 and next(iter(modes)) in labels:
+                self._ws_mode_var.set(labels[next(iter(modes))])
         counts: dict = {}
         for row in self._ws_rows:
             key = row.mode or "none"
@@ -11641,7 +11892,7 @@ class _SpinDoctorGUI:
         summary = (names, genres, entries)
         if signature is not None:
             if len(cache) >= 16:
-                cache.pop(next(iter(cache)))
+                cache.pop(next(iter(cache)), None)
             cache[path] = (signature, load_database, summary)
         return summary
 
@@ -11863,9 +12114,15 @@ class _SpinDoctorGUI:
                 Path(tmp_path).unlink(missing_ok=True)
             except OSError:
                 pass
-            if (rc == 0 and self._gwm_loaded_system == system
+            if rc != 0:
+                return
+            if (self._gwm_loaded_system == system
                     and [entry["name"] for entry in self._gwm_data] == names):
                 self._gwm_dirty = False
+            # Another system was picked while it was being saved.
+            draft = self._gwm_drafts.get(system)
+            if draft is not None and [entry["name"] for entry in draft] == names:
+                del self._gwm_drafts[system]
 
         args = ["game", "save-order", "--system", system,
                 "--order-file", tmp_path, "--apply"]
@@ -12392,8 +12649,6 @@ class _SpinDoctorGUI:
         ).grid(row=2, column=0, columnspan=2, sticky="w", padx=6, pady=(4, 8))
 
         # ── Step 6 — Settings.ini Patch ───────────────────────────────────────
-        _led_cfg = load_config()
-
         sp_frame = self.ttk.LabelFrame(frame, text="Settings.ini (one-time setup)")
         sp_frame.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(12, 0))
         sp_frame.columnconfigure(1, weight=1)
@@ -12570,8 +12825,6 @@ class _SpinDoctorGUI:
         self._refresh_color_list()
 
         # ── Backup / Restore ─────────────────────────────────────────────────
-        _led_backup_default = getattr(_led_cfg, "backup_dir", "") or ""
-
         br_frame = self.ttk.LabelFrame(frame, text="Back up and restore LEDBlinky files")
         br_frame.grid(row=10, column=0, columnspan=4, sticky="ew", pady=(12, 0))
         br_frame.columnconfigure(1, weight=1)
@@ -12579,7 +12832,7 @@ class _SpinDoctorGUI:
         self.ttk.Label(br_frame, text="Backup folder").grid(
             row=0, column=0, sticky="w", padx=6, pady=2,
         )
-        self._led_backup_dir_var = self.tk.StringVar(value=_led_backup_default)
+        self._led_backup_dir_var = self._backup_dir_var()
         self.ttk.Entry(
             br_frame, textvariable=self._led_backup_dir_var, width=48,
         ).grid(row=0, column=1, sticky="ew", padx=6, pady=2)
@@ -12602,7 +12855,7 @@ class _SpinDoctorGUI:
         self.ttk.Label(br_frame, text="Restore from").grid(
             row=3, column=0, sticky="w", padx=6, pady=2,
         )
-        self._led_restore_path_var = self.tk.StringVar(value=_led_backup_default)
+        self._led_restore_path_var = self._backup_dir_var()
         self.ttk.Entry(
             br_frame, textvariable=self._led_restore_path_var, width=48,
         ).grid(row=3, column=1, sticky="ew", padx=6, pady=2)
@@ -13158,15 +13411,16 @@ class _SpinDoctorGUI:
             from . import ledblinky as lb
             from pathlib import Path as _Path
             cfg = load_config()
-            if not getattr(cfg, "ledblinky_dir", ""):
+            self._color_list_folder = cfg.ledblinky_dir or ""
+            self._color_tree.delete(*self._color_tree.get_children())
+            if not self._color_list_folder:
                 return
-            path = _Path(cfg.ledblinky_dir) / lb.COLOR_RGB_NAME
+            path = _Path(self._color_list_folder) / lb.COLOR_RGB_NAME
             if not path.exists():
                 return
             _, entries = lb.parse_color_rgb_ini(path)
         except Exception:
             return
-        self._color_tree.delete(*self._color_tree.get_children())
         color_names: list[str] = []
         for e in entries:
             self._color_tree.insert(
@@ -15048,10 +15302,7 @@ class _SpinDoctorGUI:
         scrub_bk_row = self.ttk.Frame(scrub_lf)
         scrub_bk_row.pack(fill="x", padx=6, pady=(4, 2))
         self.ttk.Label(scrub_bk_row, text="Backup to:").pack(side="left")
-        _scrub_cfg = load_config()
-        self._scrub_backup_var = self.tk.StringVar(
-            value=getattr(_scrub_cfg, "backup_dir", "") or ""
-        )
+        self._scrub_backup_var = self._backup_dir_var()
         self.ttk.Entry(scrub_bk_row, textvariable=self._scrub_backup_var, width=50).pack(
             side="left", padx=6, fill="x", expand=True,
         )
@@ -15082,9 +15333,7 @@ class _SpinDoctorGUI:
         scrub_restore_path_row = self.ttk.Frame(scrub_restore_lf)
         scrub_restore_path_row.pack(fill="x", padx=6, pady=(4, 2))
         self.ttk.Label(scrub_restore_path_row, text="Backup folder:").pack(side="left")
-        self._scrub_restore_path_var = self.tk.StringVar(
-            value=getattr(_scrub_cfg, "backup_dir", "") or ""
-        )
+        self._scrub_restore_path_var = self._backup_dir_var()
         self.ttk.Entry(
             scrub_restore_path_row, textvariable=self._scrub_restore_path_var, width=50,
         ).pack(side="left", padx=6, fill="x", expand=True)
@@ -15904,20 +16153,11 @@ class _SpinDoctorGUI:
             text="The pool folder on Setup contains enabled intro videos. Add copies videos in; Remove moves them to Disabled; Restore enables them again. Use Ctrl/Shift to select several. Use selected makes the video selected in the list the intro; Swap now picks a random enabled one. Auto-run picks a random one too, so disable it to keep the video you chose.",
         ).pack(fill="x", pady=(0, 10))
 
-        cfg = load_config()
-        missing = []
-        if not (cfg.intro_randomizer_dir or "").strip():
-            missing.append("'Intro video pool directory'")
-        if not (cfg.intro_video_target or "").strip():
-            missing.append("'Intro video target file'")
-        if missing:
-            self.ttk.Label(
-                frame,
-                text=f"Set {' and '.join(missing)} on the Setup tab first.",
-                foreground=_FG_DIM, wraplength=self._px(860), justify="left",
-            ).pack(anchor="w", pady=(0, 10))
+        self._introvideo_setup_note = self.ttk.Label(
+            frame, text="", foreground=_FG_DIM, wraplength=self._px(860), justify="left",
+        )
 
-        list_lf = self.ttk.LabelFrame(frame, text="Videos")
+        list_lf = self._introvideo_list_frame = self.ttk.LabelFrame(frame, text="Videos")
         list_lf.pack(fill="both", expand=True, pady=(0, 8))
 
         tree_frame = self.ttk.Frame(list_lf)
@@ -16056,6 +16296,7 @@ class _SpinDoctorGUI:
             command=lambda: self._boot_intros_set(False, selected=False),
         ).pack(side="left", padx=(6, 0))
 
+        self._show_introvideo_setup_note(load_config())
         self._refresh_introvideo_list()
         self._refresh_introvideo_autorun_status()
         self._refresh_boot_intros_list()
@@ -16109,6 +16350,20 @@ class _SpinDoctorGUI:
             "spindoctor", args,
             on_complete=lambda _rc: self._refresh_boot_intros_list(),
         )
+
+    def _show_introvideo_setup_note(self, cfg) -> None:
+        """Name the intro settings still to be filled in on Setup, if any."""
+        self._introvideo_shown_for = (cfg.intro_randomizer_dir, cfg.intro_video_target)
+        missing = [label for label, value in (
+            ("'Intro video pool directory'", cfg.intro_randomizer_dir),
+            ("'Intro video target file'", cfg.intro_video_target),
+        ) if not (value or "").strip()]
+        note = self._introvideo_setup_note
+        if missing:
+            note.configure(text=f"Set {' and '.join(missing)} on the Setup tab first.")
+            note.pack(anchor="w", pady=(0, 10), before=self._introvideo_list_frame)
+        else:
+            note.pack_forget()
 
     def _refresh_introvideo_list(self) -> None:
         tree = getattr(self, "_introvideo_tree", None)
@@ -16411,6 +16666,23 @@ class _SpinDoctorGUI:
 
     # ── Subprocess execution ──────────────────────────────────────────────────
 
+    def _refused_as_busy(self) -> bool:
+        """Say so, and return True, while something else is changing files.
+
+        Two at once could each write over what the other changed.
+        """
+        if getattr(self, "_mm_save_running", False):
+            message = "Main Menu.xml is still being saved. Try again when it finishes."
+        elif getattr(self, "_file_job", ""):
+            message = f"{self._file_job} is still running. Try again when it finishes."
+        elif getattr(self, "_proc", None) is not None:
+            message = ("Another command is still running. Wait for it to finish or "
+                       "click Stop in the bottom bar.")
+        else:
+            return False
+        self.messagebox.showinfo("Busy", message)
+        return True
+
     def _run_cli(
         self,
         binary: str,
@@ -16433,17 +16705,7 @@ class _SpinDoctorGUI:
         # also covers a process that has exited while its output and done
         # marker are still queued; starting another run then would let
         # the old marker finalize the new one.
-        if getattr(self, "_mm_save_running", False):
-            self.messagebox.showinfo(
-                "Busy", "Main Menu.xml is still being saved. Try again when it finishes.",
-            )
-            return False
-        if self._proc is not None:
-            self.messagebox.showinfo(
-                "Busy",
-                "Another command is still running. Wait for it to finish or "
-                "click Stop in the bottom bar.",
-            )
+        if self._refused_as_busy():
             return False
         try:
             argv = resolve_cli_command(binary) + list(args)
@@ -16479,18 +16741,19 @@ class _SpinDoctorGUI:
         # The --apply check runs first so commands that are read-only
         # *without* the flag but write *with* it (doctor --apply,
         # lightgun detect --apply) are still recorded as actual writes.
-        # --undo restores files immediately in every CLI command that has
-        # it (curate, media-scan, theme-apply, migrate, batch-edit,
-        # rename, organize); none of them wait for --apply.
+        # --undo (and theme-apply's --revert-system) restores files
+        # immediately in every CLI command that has it, except check-videos;
+        # the others don't wait for --apply.
         # `test --recover` puts a stopped test run's files back right away too.
         if (
             "--apply" in args
-            or "--undo" in args
+            or (args and args[0] != "check-videos"
+                and any(a.partition("=")[0] in ("--undo", "--revert-system") for a in args))
             or (args and args[0] == "self-doctor" and "--fix" in args)
             or (args and args[0] == "test" and "--recover" in args)
         ):
             is_dry_run: Optional[bool] = False
-        elif _is_read_only_invocation(tuple(args)):
+        elif "--help" in args or _is_read_only_invocation(tuple(args)):
             is_dry_run = None
         else:
             is_dry_run = True
@@ -16501,6 +16764,7 @@ class _SpinDoctorGUI:
             argv_str=argv_str,
             dry_run=is_dry_run,
         )
+        record.is_check = bool(args) and args[0] in _CHECK_COMMANDS
         # Build a human-readable slug from the binary tag + positional args
         # so auto-saved log files get a meaningful name (e.g. "recent_rebuild"
         # rather than "--apply" or "--verbose").
@@ -16523,10 +16787,11 @@ class _SpinDoctorGUI:
         # adjustments during a long migration.
         self._run_started_monotonic = time.monotonic()
         self._run_label = f"{binary} {args[0] if args else ''}".strip()
-        self._set_status(
+        self._running_status = (
             f"{'[DRY RUN] ' if is_dry_run else ''}Running: "
             f"{binary} {' '.join(shown_args)}"
         )
+        self._set_status(self._running_status)
         self._stop_btn.configure(state="normal")
         self._set_busy(True)
         # Logs tab refreshes itself from _run_history when it's open;
@@ -16539,6 +16804,10 @@ class _SpinDoctorGUI:
         env = os.environ.copy()
         env.setdefault("PYTHONUNBUFFERED", "1")
         env.setdefault("PYTHONIOENCODING", "utf-8")
+        # Without a terminal, tables are drawn 80 columns wide and progress
+        # bars not at all.
+        env["COLUMNS"] = str(self._output_columns())
+        env["SPINDOCTOR_PROGRESS"] = "lines"
 
         try:
             self._proc = subprocess.Popen(
@@ -16591,6 +16860,18 @@ class _SpinDoctorGUI:
         )
         self._reader_thread.start()
         return True
+
+    def _output_columns(self) -> int:
+        """How many characters fit across the Output panel, from 80 to 120.
+
+        No more than that: History shows the same text in a narrower box.
+        """
+        try:
+            font = self._named_font("TkFixedFont")
+            columns = (self._output.winfo_width() - 2 * self._px(8)) // font.measure("0")
+        except Exception:  # noqa: BLE001 - not drawn yet
+            return 80
+        return max(80, min(120, columns))
 
     def _pump_output(
         self,
@@ -16757,9 +17038,46 @@ class _SpinDoctorGUI:
         except Exception:  # noqa: BLE001
             pass
 
+    def _unsaved_changes(self) -> list[str]:
+        """What closing would lose, one line for each page that has some."""
+        found = []
+        fields = sum(self._setup_field_edited(key) for key in getattr(self, "_setup_vars", {}))
+        if fields:
+            found.append(f"Setup: {fields} field{'s' if fields != 1 else ''}")
+        if getattr(self, "_mm_dirty", False):
+            found.append("Systems: the order or visibility of the main menu")
+        orders = set(getattr(self, "_gwm_drafts", {}))
+        if getattr(self, "_gwm_dirty", False):
+            orders.add(self._gwm_loaded_system)
+        if orders:
+            found.append(f"Games: the game order of {', '.join(sorted(orders))}")
+        return found
+
+    def _running_job(self) -> str:
+        """What closing would cut short, or ""."""
+        proc = getattr(self, "_proc", None)
+        if proc is not None and proc.poll() is None:
+            return getattr(self, "_run_label", "") or "A command"
+        if getattr(self, "_mm_save_running", False):
+            return "Saving Main Menu.xml"
+        return getattr(self, "_file_job", "")
+
+    def _close_confirmed(self) -> bool:
+        """Ask before closing loses something; True when it's fine to close."""
+        parts = []
+        unsaved, job = self._unsaved_changes(), self._running_job()
+        if unsaved:
+            parts.append("These changes are not saved:\n" + "\n".join(f"• {line}" for line in unsaved))
+        if job:
+            parts.append(f"Still running: {job}\nClosing stops it, and its work can be left half done.")
+        return not parts or bool(self.messagebox.askyesno(
+            "Close SpinDoctor?", "\n\n".join(parts + ["Close anyway?"]), icon="warning", default="no",
+        ))
+
     def _on_close(self) -> None:
-        """Persist GUI state, cancel the pending _drain_queue, terminate
-        any running child, then let the window destroy.
+        """Ask first if closing loses something. Then persist GUI state,
+        cancel the pending _drain_queue, terminate any running child, and
+        let the window destroy.
 
         Without the after-cancel guard, the next ``after`` callback fires
         on a destroyed root and raises ``TclError`` on stderr, which
@@ -16775,6 +17093,11 @@ class _SpinDoctorGUI:
         every Configure / TabChanged event) so we don't thrash
         config.json during a window-edge drag.
         """
+        try:
+            if not self._close_confirmed():
+                return
+        except Exception:  # noqa: BLE001 - a failed check must not keep the window open
+            pass
         # Best-effort save — never block close on an I/O error.
         try:
             self._save_gui_state()
@@ -16866,20 +17189,23 @@ class _SpinDoctorGUI:
             return  # stale: that run was already finalized
         old_proc = self._proc
         stopped = bool(getattr(self, "_stop_requested", False))
+        was_dry_run = False
         try:
-            # Stamp the exit code on the run record + emit a closing
-            # banner for dry-runs so the user always sees "preview done,
-            # nothing changed on disk". Real applies don't get a banner —
-            # the output panel already shows command-specific success
-            # messages and we don't want to drown those out.
-            was_dry_run = False
+            # Stamp the result on the run record + emit a closing banner for
+            # a finished preview. It says how to go ahead, not that nothing
+            # was written: some previews do save a list or a report. Real
+            # applies don't get a banner — the output panel already shows
+            # command-specific success messages.
+            outcome = "STOPPED" if stopped else ""
             if self._current_run is not None:
-                self._current_run.exit_code = marker.rc
+                self._current_run.finish(marker.rc, stopped=stopped)
+                outcome = self._current_run.outcome
                 was_dry_run = self._current_run.dry_run
-                if was_dry_run:
+                if was_dry_run and marker.rc == 0 and not stopped:
                     footer = (
-                        f"\n=== DRY RUN COMPLETE (exit {marker.rc}) — "
-                        "nothing was written. Re-run with --apply to commit. ===\n"
+                        "\n=== DRY RUN COMPLETE ===\n"
+                        "This was a preview. To make the changes, turn on Apply changes and "
+                        "run it again. In Console, add --apply to the command.\n"
                     )
                     self._append_output(footer)
                     self._current_run.append(footer)
@@ -16899,7 +17225,11 @@ class _SpinDoctorGUI:
                     elapsed_str = f" in {mins}m{secs:02d}s"
             label = getattr(self, "_run_label", "") or "Last command"
 
-            if marker.rc == 0:
+            if outcome == "STOPPED":
+                self._set_status(f"{label} — stopped{elapsed_str}.")
+            elif outcome == "PROBLEMS":
+                self._set_status(f"{label} — found problems{elapsed_str}. See Output or the History tab.")
+            elif marker.rc == 0:
                 if was_dry_run:
                     self._set_status(
                         f"{label} — dry run OK{elapsed_str}. "
@@ -16964,6 +17294,13 @@ class _SpinDoctorGUI:
                     self._set_busy(False)
                 except Exception:  # noqa: BLE001
                     pass
+                # After the last step of a chain, and also after a stop or an
+                # error: part of the work may be done.
+                if not was_dry_run:
+                    try:
+                        self._reload_changed_views()
+                    except Exception:  # noqa: BLE001
+                        pass
 
     def _maybe_save_run_log(self, record: "_RunRecord") -> None:
         """Back up a finished run's exact output to output_dir as a .txt file.
@@ -17012,7 +17349,8 @@ class _SpinDoctorGUI:
         # refreshes) start their next step from the done callback; this
         # makes that start end the chain instead.
         self._stop_requested = True
-        self._set_status("Stopping")
+        self._running_status = "Stopping"
+        self._set_status(self._running_status)
         # Disable Stop immediately so a frantic double-click doesn't
         # land on the next process before it's even spawned. The
         # eventual _on_proc_done sets state back to disabled too, but
@@ -17092,12 +17430,7 @@ class _SpinDoctorGUI:
         otherwise the first step's _run_cli was refused as Busy and the
         progress state stayed set for every later command.
         """
-        if self._proc is not None:
-            self.messagebox.showinfo(
-                "Busy",
-                "Another command is still running. Wait for it to finish or "
-                "click Stop in the bottom bar.",
-            )
+        if self._refused_as_busy():
             return False
         self._stop_requested = False
         self._chain_progress = (0, max(1, total))
@@ -17375,6 +17708,8 @@ class _SpinDoctorGUI:
                     text = text[:lo].rstrip()
         except Exception:  # noqa: BLE001 — widget not ready yet or font query failed
             pass
+        # An older flash's "Ready." must not replace this.
+        self._flash_token = None
         self._status_var.set(text)
 
     def _flash_validation(self, text: str) -> None:
@@ -17389,8 +17724,11 @@ class _SpinDoctorGUI:
             pass
         self._flash_status(text)
 
-    def _flash_status(self, text: str, *, revert_after_ms: int = 6000) -> None:
+    def _flash_status(self, text: str, *, revert_after_ms: Optional[int] = 6000) -> None:
         """Show a transient status-bar message that reverts to "Ready." after a few seconds.
+
+        While a command runs it reverts to what is running. With
+        ``revert_after_ms=None``, for errors, it stays until the next message.
 
         Used in place of `messagebox.showinfo` for routine outcomes
         ("Saved", "Removed", "Up to date") so the user isn't forced to
@@ -17399,6 +17737,8 @@ class _SpinDoctorGUI:
         bar doesn't get stuck on the last operation's name.
         """
         self._set_status(text)
+        if revert_after_ms is None:
+            return
         token = object()
         self._flash_token = token
 
@@ -17411,14 +17751,39 @@ class _SpinDoctorGUI:
             # short-circuits if a newer flash superseded this one.
             if getattr(self, "_flash_token", None) is not token:
                 return
+            running = getattr(self, "_proc", None) is not None and getattr(self, "_running_status", "")
             try:
-                self._set_status("Ready.")
+                self._set_status(running or "Ready.")
             except Exception:  # noqa: BLE001 — widget gone, nothing to do
                 pass
 
         try:
             self.root.after(revert_after_ms, revert)
         except Exception:  # noqa: BLE001 — Tk teardown or no main loop
+            pass
+
+    def _show_unexpected_error(self, exc_type, exc, tb) -> None:
+        """Tk's handler for an error in a click or another event.
+
+        Tk only prints it, and the EXE has nowhere to print to, so a button
+        that failed looked like one that did nothing.
+        """
+        import traceback
+
+        details = "".join(traceback.format_exception(exc_type, exc, tb)).rstrip()
+        try:
+            print(details, file=sys.stderr)
+        except (OSError, ValueError):
+            pass
+        # An event that keeps firing, such as a resize, would fill the panel.
+        last, self._last_unexpected_error = getattr(self, "_last_unexpected_error", None), (details, time.monotonic())
+        if last is not None and last[0] == details and time.monotonic() - last[1] < 2:
+            return
+        try:
+            self._report_action_error(
+                "unexpected error", "That didn't work: SpinDoctor ran into an error.", details,
+            )
+        except Exception:  # noqa: BLE001 - the window is closing
             pass
 
     def _report_action_error(
@@ -17450,7 +17815,7 @@ class _SpinDoctorGUI:
             self.root.bell()
         except Exception:  # noqa: BLE001 — silent terminals are fine
             pass
-        self._flash_status(summary)
+        self._flash_status(summary, revert_after_ms=None)
 
     def _fit_geometry(self, win, ideal_w: int, ideal_h: int) -> None:
         """Set dialog geometry capped to the current screen size minus margins.
@@ -17514,7 +17879,7 @@ class _RunRecord:
     """
 
     __slots__ = ("started_at", "argv_str", "command_slug", "output", "exit_code", "dry_run",
-                 "_output_chars", "_truncated")
+                 "is_check", "outcome", "_output_chars", "_truncated")
 
     def __init__(self, started_at: str, argv_str: str, dry_run: Optional[bool]) -> None:
         self.started_at = started_at
@@ -17525,6 +17890,16 @@ class _RunRecord:
         self._truncated = False
         self.exit_code: Optional[int] = None
         self.dry_run = dry_run
+        self.is_check = False  # one of _CHECK_COMMANDS
+        self.outcome = ""      # "STOPPED" or "PROBLEMS", where the exit code alone would mislead
+
+    def finish(self, exit_code: int, *, stopped: bool = False) -> None:
+        self.exit_code = exit_code
+        if stopped:
+            self.outcome = "STOPPED"
+        # A mistyped option ends with 2 as well, and prints the usage line.
+        elif self.is_check and exit_code == 2 and "\nUsage: " not in self.joined_output():
+            self.outcome = "PROBLEMS"
 
     def append(self, text: str) -> None:
         if not text:
@@ -17551,6 +17926,8 @@ class _RunRecord:
         """Short label for the Logs tree's leftmost column."""
         if self.exit_code is None:
             return "running"
+        if self.outcome:
+            return self.outcome
         if self.exit_code == 0:
             return "DRY-RUN" if self.dry_run is True else "OK"
         return f"FAIL {self.exit_code}"
