@@ -796,8 +796,9 @@ def slugify(text: str) -> str:
     return "".join(out).strip("_")
 
 
-# Names the files the batch wrote in a folder, each with a hash of what it
-# wrote, so that the next one can tell its own files from everything else.
+# Names the files the batch wrote in a folder ("files"), and the animations made
+# there one at a time ("singles"), each with a hash of what was written, so that
+# the next run can tell SpinDoctor's own files from everything else.
 BATCH_RECORD = "spindoctor-batch.json"
 _README = "README.md"
 _README_TITLE = "# SpinDoctor LEDBlinky pattern library"
@@ -822,10 +823,11 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _read_record(out_dir: Path) -> "dict[str, str]":
-    """File name -> hash of the last batch in *out_dir*; empty when there is none."""
+def _read_record(out_dir: Path, made_by: str = "files") -> "dict[str, str]":
+    """File name -> hash of the last batch in *out_dir*, or of the "singles"
+    there; empty when there is none."""
     try:
-        files = json.loads((out_dir / BATCH_RECORD).read_text(encoding="utf-8"))["files"]
+        files = json.loads((out_dir / BATCH_RECORD).read_text(encoding="utf-8"))[made_by]
         # Plain names only: nothing in the record may reach outside the folder.
         return {name: digest for name, digest in files.items() if Path(name).name == name}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -868,8 +870,36 @@ def write_output(batch: Batch, plan: OutputPlan, out_dir) -> None:
         atomic_write_bytes(out_dir / name, batch.files[name])
     for name in plan.remove:
         (out_dir / name).unlink()
-    atomic_write_bytes(out_dir / BATCH_RECORD, json.dumps(
-        {"files": {name: _sha256(batch.files[name]) for name in plan.write}}, indent=1).encode("utf-8"))
+    _write_record(out_dir, {name: _sha256(batch.files[name]) for name in plan.write},
+                  _read_record(out_dir, "singles"))
+
+
+def _write_record(out_dir: Path, files: "dict[str, str]", singles: "dict[str, str]") -> None:
+    data = json.dumps({"files": files, "singles": singles}, indent=1)
+    atomic_write_bytes(out_dir / BATCH_RECORD, data.encode("utf-8"))
+
+
+def free_to_write(path: Path, data: bytes) -> Path:
+    """*path*, or the first ``<name>_2``, ``<name>_3``, ... beside it where
+    writing *data* loses nothing: no file is there, or one that is exactly what
+    SpinDoctor wrote (see :func:`plan_output`)."""
+    made = {**_read_record(path.parent), **_read_record(path.parent, "singles")}
+    candidate, n = path, 1
+    while candidate.exists():
+        current = candidate.read_bytes() if candidate.is_file() else None
+        if current is not None and (current == data or _sha256(current) == made.get(candidate.name)):
+            break
+        n += 1
+        candidate = path.with_name(f"{path.stem}_{n}{path.suffix}")
+    return candidate
+
+
+def write_animation(path: Path, data: bytes) -> None:
+    """Write one animation, and record that it is SpinDoctor's."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_bytes(path, data)
+    singles = {**_read_record(path.parent, "singles"), path.name: _sha256(data)}
+    _write_record(path.parent, _read_record(path.parent), singles)
 
 
 def generate_batch(controllers, out_dir):

@@ -6642,6 +6642,7 @@ class _SpinDoctorGUI:
         if ("LEDBlinky" not in self._lazy_pages
                 and self._color_list_folder != (cfg.ledblinky_dir or "")):
             self._refresh_color_list()
+            self._refresh_led_lwa_list()
 
     def _fill_migrate_systems(self) -> None:
         """Fill Migration's systems list from the latest scan, keeping the selection."""
@@ -7656,7 +7657,7 @@ class _SpinDoctorGUI:
         ).grid(row=0, column=0, columnspan=2, sticky="ew", padx=6, pady=(4, 4))
         self.ttk.Button(
             post_frame, text="Update RocketLauncher INIs",
-            command=self._run_generate_config,
+            command=self._run_migrate_rom_paths,
         ).grid(row=1, column=0, sticky="w", padx=6, pady=(0, 6))
         self.ttk.Label(
             post_frame,
@@ -7730,7 +7731,8 @@ class _SpinDoctorGUI:
         if include is not None:
             args += ["--include", include]
         selected_indices = self._migrate_systems_lb.curselection()
-        if selected_indices:
+        # Every system selected is the same as none: the whole games folder.
+        if selected_indices and len(selected_indices) < self._migrate_systems_lb.size():
             # No str.removesuffix: it needs Python 3.9 and the floor is 3.8.
             names = [self._migrate_systems_lb.get(i) for i in selected_indices]
             systems = ",".join(
@@ -7782,21 +7784,39 @@ class _SpinDoctorGUI:
                 "Select a manifest or type 'latest' before running Undo."
             )
             return
-        if not self.messagebox.askyesno(
-            "Undo migration?",
-            "Move the folders of this migration back and restore the settings "
-            f"from before it?\n\nMigration: {manifest}\n\n"
-            "If it copied them instead of moving them, the copies are deleted, "
-            "except any whose originals are gone or different now.\n\n"
-            "This happens right away, even with Apply changes off: undo has "
-            "no preview.",
-        ):
-            return
-        args = ["migrate", "--undo", manifest]
-        if self._global_verbose_var.get():
-            args.append("--verbose")
-        self._run_cli("spindoctor", args)
+        if getattr(self, "_reading_migrations", False):
+            return  # clicked again before the question came up
+        self._reading_migrations = True
 
+        def ask(runs) -> None:
+            self._reading_migrations = False
+            run = next((r for r in reversed(runs) if manifest in ("latest", r["name"])), None)
+            which = f"{run['name']}\n{run['run']}" if run else manifest
+            if not self.messagebox.askyesno(
+                "Undo migration?",
+                "Move the folders of this migration back and restore the settings "
+                f"from before it?\n\nMigration: {which}\n\n"
+                "If it copied them instead of moving them, the copies are deleted, "
+                "except any whose originals are gone or different now.\n\n"
+                "This happens right away, even with Apply changes off: undo has "
+                "no preview.",
+            ):
+                return
+            # By name: "latest" can be another run by the time this one starts.
+            args = ["migrate", "--undo", run["name"] if run else manifest]
+            if self._global_verbose_var.get():
+                args.append("--verbose")
+            self._run_cli("spindoctor", args)
+
+        self._run_background(
+            lambda: self._cli_json(["migrate", "--list-manifests", "--json"]), ask, lambda _exc: ask([]))
+
+    def _run_migrate_rom_paths(self) -> None:
+        """ROM paths only: no Main Menu wheels, and no options from other pages."""
+        args = ["generate-config", "--no-main-menu", "--no-global-emulators"]
+        if self._global_apply_var.get():
+            args.append("--apply")
+        self._run_cli("spindoctor", args)
 
     def _run_repath_system(self, apply: bool = False) -> None:
         system = self._repath_system_var.get().strip()
@@ -12634,7 +12654,7 @@ class _SpinDoctorGUI:
 
         self._help_text(
             rz_frame,
-            text="Randomize existing button/joystick colors per game, with separate coin/start colors. Unmapped buttons stay dark. If entries are skipped, run Normalize Colors.ini in the MAME section. Leave Seed blank for a new shuffle, or use an integer to repeat it.",
+            text="Randomize existing button/joystick colors per game, with separate coin/start colors. Games with several colors keep several, and dark buttons stay dark. If entries are skipped, run Normalize Colors.ini in the MAME section. Leave Seed blank for a new shuffle, or use an integer to repeat it.",
         ).grid(row=0, column=0, columnspan=3, sticky="ew", padx=6, pady=(6, 4))
 
         self.ttk.Label(rz_frame, text="Seed (optional)").grid(
@@ -12803,7 +12823,7 @@ class _SpinDoctorGUI:
 
         self._help_text(
             br2_frame,
-            text="Set palette brightness uniformly: 100% boosts each color to maximum, 50% halves it, 10% dims it, and 0% turns it off.",
+            text="Dim every color by the same share: 100% is your own colors, 50% is half as bright, 10% is dim, and 0% turns the lights off.",
         ).grid(row=0, column=0, columnspan=4, sticky="ew", padx=6, pady=(6, 4))
 
         self.ttk.Label(br2_frame, text="Brightness %").grid(
@@ -12872,7 +12892,7 @@ class _SpinDoctorGUI:
         self.ttk.Label(sp_frame, text="In-game unused buttons").grid(
             row=5, column=0, sticky="w", padx=6, pady=2,
         )
-        self._led_game_lwa_var = self.tk.StringVar(value="")
+        self._led_game_lwa_var = self.tk.StringVar(value=_LWA_LEAVE_UNCHANGED)
         self._led_game_lwa_combo = self.ttk.Combobox(
             sp_frame, textvariable=self._led_game_lwa_var, width=36,
         )
@@ -13502,8 +13522,8 @@ class _SpinDoctorGUI:
                 "Restore LEDBlinky backup?",
                 f"This will restore LEDBlinky files from:\n{backup_path}\n\n"
                 "The current LEDBlinky folder is replaced, including anything "
-                "changed since that backup. "
-                "This cannot be undone.\n\nContinue?",
+                "changed since that backup. Its files are saved first, as a new "
+                "backup next to that one.\n\nContinue?",
             ):
                 return
         # LEDBlinky's folder always exists here, and without --overwrite the
@@ -13538,10 +13558,9 @@ class _SpinDoctorGUI:
         # screen saver, Audio Animation for FE active — so each combo only
         # pre-populates the one(s) that key actually supports; either can
         # still be typed into any combo by hand since they're editable.
-        # FE/SS additionally offer the "leave unchanged" sentinel, since
-        # those two keys support omitting the flag entirely; GamePlayLWAFile
-        # has no such omit path.
-        base_values = ["", "<Random>"] + lwa_files
+        # Each also offers the "leave unchanged" sentinel, which is where a
+        # box starts when its key can't be read from Settings.ini.
+        base_values = [_LWA_LEAVE_UNCHANGED, "", "<Random>"] + lwa_files
         fe_values = [_LWA_LEAVE_UNCHANGED, "", "<Random>", "<Audio Animation>"] + lwa_files
         ss_values = [_LWA_LEAVE_UNCHANGED, "", "<Random>", "<Random Montage>"] + lwa_files
         self._led_fe_lwa_combo["values"] = fe_values
@@ -13549,36 +13568,38 @@ class _SpinDoctorGUI:
             self._led_ss_lwa_combo["values"] = ss_values
         if hasattr(self, "_led_game_lwa_combo"):
             self._led_game_lwa_combo["values"] = base_values
-        # Pre-select current values from Settings.ini; fall back to defaults if
-        # the key is missing (ledblinky_dir not set, file absent, etc.).
-        if "FELWAFile" in current:
-            self._led_fe_lwa_var.set(current["FELWAFile"])
-        if "FEScreenSaverLWAFile" in current and hasattr(self, "_led_ss_lwa_var"):
-            self._led_ss_lwa_var.set(current["FEScreenSaverLWAFile"])
-        if "GamePlayLWAFile" in current and hasattr(self, "_led_game_lwa_var"):
-            self._led_game_lwa_var.set(current["GamePlayLWAFile"])
+        # Pre-select current values from Settings.ini.
+        boxes = {"--fe-lwa": (self._led_fe_lwa_var, "FELWAFile"),
+                 "--ss-lwa": (self._led_ss_lwa_var, "FEScreenSaverLWAFile"),
+                 "--game-lwa": (self._led_game_lwa_var, "GamePlayLWAFile")}
+        self._led_lwa_loaded = {}
+        for option, (var, key) in boxes.items():
+            self._led_lwa_loaded[option] = (var, current.get(key, _LWA_LEAVE_UNCHANGED))
+            var.set(self._led_lwa_loaded[option][1])
 
     def _run_led_patch_settings(self) -> None:
-        fe_lwa = self._led_fe_lwa_var.get().strip()
-        ss_lwa = self._led_ss_lwa_var.get().strip()
-        # Only the dedicated "(leave unchanged)" sentinel skips the flag —
-        # "<Random>" is a real, selectable value that gets written to
-        # Settings.ini literally, matching LedBlinky's own random-animation
-        # feature (see docs/cabinet-architecture-reference.md).
-        fe_lwa_arg = None if fe_lwa == _LWA_LEAVE_UNCHANGED else fe_lwa
-        ss_lwa_arg = None if ss_lwa == _LWA_LEAVE_UNCHANGED else ss_lwa
-
-        game_lwa = self._led_game_lwa_var.get().strip()
-        args = ["ledblinky", "patch-settings", "--game-lwa", game_lwa]
-        if fe_lwa_arg is not None:
-            args += ["--fe-lwa", fe_lwa_arg]
-        if ss_lwa_arg is not None:
-            args += ["--ss-lwa", ss_lwa_arg]
-        if self._global_apply_var.get():
+        """Run ``ledblinky patch-settings`` for the boxes changed since they
+        were filled in: LEDBlinky's own program may have changed the others."""
+        args = ["ledblinky", "patch-settings"]
+        for option, (var, loaded) in self._led_lwa_loaded.items():
+            value = var.get().strip()
+            # "<Random>" is a real value that goes into Settings.ini as it is
+            # (see docs/cabinet-architecture-reference.md); only the
+            # "(leave unchanged)" text isn't.
+            if value not in (loaded.strip(), _LWA_LEAVE_UNCHANGED):
+                args += [option, value]
+        if len(args) == 2:
+            self._flash_validation("Nothing to patch. Pick another animation first.")
+            return
+        apply = self._global_apply_var.get()
+        if apply:
             args.append("--apply")
         if self._global_verbose_var.get():
             args.append("--verbose")
-        self._run_cli("spindoctor", args)
+        self._run_cli(
+            "spindoctor", args,
+            on_complete=lambda rc: self._refresh_led_lwa_list() if apply and rc == 0 else None,
+        )
 
     # ── Color Definitions helpers ─────────────────────────────────────────────
 
@@ -13807,7 +13828,22 @@ class _SpinDoctorGUI:
             args.append("--apply")
         if self._global_verbose_var.get():
             args.append("--verbose")
-        self._run_cli("spindoctor", args)
+        if not (self._global_apply_var.get() and self._fd_override_uniform_var.get()):
+            self._run_cli("spindoctor", args)
+            return
+
+        def count():
+            from . import ledblinky as lb
+            return lb.fill_default_colors(
+                load_config(), default_color=color or "White", override_uniform=True, system=system or None)
+
+        def question(result):
+            n = sum(result.overridden_colors.values())
+            return n and (
+                f"{self._games(n)} whose buttons all have one other color will become {color or 'White'}, "
+                f"including any you colored yourself: {result.colors_lost}.")
+
+        self._ask_then_run("Replace these colors?", count, question, args)
 
     def _run_led_brightness(self) -> None:
         """Run ``ledblinky colors brightness`` to scale Color-RGB.ini values."""
@@ -13821,6 +13857,26 @@ class _SpinDoctorGUI:
         if self._global_verbose_var.get():
             args.append("--verbose")
         self._run_cli("spindoctor", args)
+
+    @staticmethod
+    def _games(n: int) -> str:
+        return f"{n:,} game" + ("" if n == 1 else "s")
+
+    def _ask_then_run(self, title: str, count, question, args) -> None:
+        """Run *args* once the user agreed to lose the colors *count* finds.
+
+        *count* is the command's own dry run; *question* words its result, or
+        returns nothing when no color is lost."""
+        def ask(result) -> None:
+            text = question(result)
+            if not text or self.messagebox.askyesno(
+                    title, f"{text}\n\nSpinDoctor saves a copy of each file it changes first.\n\nContinue?"):
+                self._run_cli("spindoctor", args)
+
+        # What stopped the count stops the command too. A preview says what it
+        # is, and can't change anything unasked if the trouble has passed.
+        preview = [a for a in args if a != "--apply"]
+        self._run_background(count, ask, lambda _exc: self._run_cli("spindoctor", preview))
 
     def _run_randomize_entry_colors(self) -> None:
         """Run ``ledblinky colors randomize`` to assign random colors per game."""
@@ -13839,7 +13895,19 @@ class _SpinDoctorGUI:
             args.append("--apply")
         if self._global_verbose_var.get():
             args.append("--verbose")
-        self._run_cli("spindoctor", args)
+        if not self._global_apply_var.get():
+            self._run_cli("spindoctor", args)
+            return
+
+        def count():
+            from . import ledblinky as lb
+            return lb.randomize_entry_colors(load_config()).sections_updated
+
+        self._ask_then_run(
+            "Randomize colors?", count,
+            lambda n: n and f"{self._games(n)} in Colors.ini will get new random colors, including any you "
+                            "colored yourself.",
+            args)
 
     def _run_admin_leds(self) -> None:
         """Run ``ledblinky admin-leds set`` for the in-game admin LEDs."""
@@ -13871,7 +13939,7 @@ class _SpinDoctorGUI:
         if emu and emu != "(all consoles)":
             args += ["--emulator", emu]
         if game:
-            args += ["--games", game]
+            args += ["--game", game]
         add_missing = getattr(self, "_led_ingame_add_missing_var", None)
         if add_missing is not None and add_missing.get():
             args.append("--add-missing")
@@ -13914,13 +13982,29 @@ class _SpinDoctorGUI:
             args += ["--system", system]
         if game:
             args += ["--game", game]
-        if self._uc_keep_admin_var.get():
+        keep_admin = self._uc_keep_admin_var.get()
+        if keep_admin:
             args.append("--keep-admin")
         if self._global_apply_var.get():
             args.append("--apply")
         if self._global_verbose_var.get():
             args.append("--verbose")
-        self._run_cli("spindoctor", args)
+        if game or not self._global_apply_var.get():
+            self._run_cli("spindoctor", args)
+            return
+
+        def count():
+            from . import ledblinky as lb
+            return lb.unify_colors(load_config(), color, system=system or None, keep_admin=keep_admin)
+
+        def question(result):
+            n = result.own_color_games
+            return result.changes and (
+                f"Every lit button{' except Exit, Pause, and Select' if keep_admin else ''} will be {color} "
+                f"for every game on {'the ' + system + ' wheel' if system else 'every wheel'}."
+                + (f" {self._games(n)} with colors of {'its' if n == 1 else 'their'} own will lose them." if n else ""))
+
+        self._ask_then_run("Make them one color?", count, question, args)
 
     # ── Lightgun tab ──────────────────────────────────────────────────────────
 

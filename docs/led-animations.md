@@ -27,7 +27,10 @@ Some patterns place things at random; a different **Seed** moves them around.
 
 New animations go to the output folder's `LEDBlinky\lwax` folder, named after
 the theme (`<theme>_custom` once you change a color, or the file name you
-type). The pattern library goes to `Downloads\spindoctor-lwax-patterns`. Making
+type). Making one again under the same name replaces it, unless you've signed or
+changed it since: then yours stays, and the new one is saved as `<name>_2`.
+
+The pattern library goes to `Downloads\spindoctor-lwax-patterns`. Making
 it again updates the files it made there before, and leaves alone any you've
 signed or changed and any it didn't make; the preview lists those.
 
@@ -67,7 +70,8 @@ LEDBlinky only loads signed animations, and SpinDoctor's files aren't signed:
    file and matches it to the editor's own input map.
 3. Copy the saved file into LEDBlinky's `lwa` folder.
 4. Pick it on the LEDBlinky page's **Settings.ini** section, or with
-   `ledblinky patch-settings --fe-lwa "<file name>" --apply`.
+   `ledblinky patch-settings --fe-lwa "<file name>" --apply`. Only the settings
+   you change are written, and the file has to be in the `lwa` folder.
 
 Editing a signed file by hand breaks its signature; make a new one instead.
 

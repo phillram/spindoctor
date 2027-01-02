@@ -483,8 +483,11 @@ def test_failed_restore_puts_the_current_folder_back(isolated_config, tmp_path, 
     live, plan = _restore_over_live(tmp_path)
     if was_cut_off:
         live.rename(live.with_name("LEDBlinky.before-restore"))
+    copy_tree = backup.copy_tree
 
-    def broken_copy(_src, dest, **_kwargs):
+    def broken_copy(src, dest, **kwargs):
+        if Path(src) == live:       # the current files, saved first
+            return copy_tree(src, dest, **kwargs)
         _write_bytes(Path(dest) / "Settings.ini", b"half")
         raise OSError("the backup drive was unplugged")
     monkeypatch.setattr(backup, "copy_tree", broken_copy)
@@ -514,16 +517,81 @@ def test_overwriting_restore_keeps_files_the_backup_lacks_and_leaves_nothing_beh
     monkeypatch.setattr(backup, "copy_replace",
                         lambda src, dest: (replaced.append(Path(dest).name), real_replace(src, dest)))
     if not room:
-        monkeypatch.setattr(backup, "copy_tree", lambda *_args, **_kwargs: pytest.fail("there is no room for it"))
+        copy_tree = backup.copy_tree
+
+        def only_the_save(src, *args, **kwargs):    # LEDBlinky's current files go to a backup first
+            assert Path(src) == live, "there is no room for it"
+            return copy_tree(src, *args, **kwargs)
+        monkeypatch.setattr(backup, "copy_tree", only_the_save)
     monkeypatch.setattr(backup, "free_bytes", lambda _p: 10**9 if room else 20)
     assert backup.apply_restore(plan, overwrite=True) == 1
     assert _held(live) == {Path("Settings.ini"): b"saved", Path("mine.lwax"): b"not in the backup",
                            Path("New Theme/mine.png"): b"added later", Path("same.mp4"): b"x" * 100,
                            Path("LED.exe"): b"a program"}
     assert [p.name for p in live.parent.iterdir()] == ["LEDBlinky"]
-    assert plan.notes == []
+    assert len(plan.notes) == 1 and "before this restore" in plan.notes[0]
     assert sorted(replaced) == ([] if room else ["LED.exe", "Settings.ini"])
     assert bool((live / "Settings.ini").stat().st_mode & stat.S_IWRITE) is room
+
+
+def test_a_ledblinky_restore_saves_the_current_files_first(isolated_config, tmp_path, monkeypatch):
+    """They were replaced, with everything set up since that backup."""
+    live, plan = _restore_over_live(tmp_path)
+    apply_restore(plan, overwrite=True)
+    saved, = list_backups(tmp_path)
+    assert _held(saved / "LEDBlinky") == {Path("Settings.ini"): b"current", Path("mine.lwax"): b"not in the backup"}
+    assert str(saved) in plan.notes[0]
+
+    # It is a backup like any other: restoring it brings them back.
+    apply_restore(plan_restore(saved), overwrite=True)
+    assert (live / "Settings.ini").read_bytes() == b"current"
+
+
+@pytest.mark.parametrize("room_in", ["mine", "live", None])
+def test_a_ledblinky_restore_finds_another_place_for_the_current_files(
+        isolated_config, tmp_path, monkeypatch, room_in):
+    """A backup on a full or read-only drive couldn't be restored at all."""
+    live, plan = _restore_over_live(tmp_path)
+    save_config(Config(backup_dir=str(tmp_path / "mine")))
+    copy_tree = backup.copy_tree
+
+    def full(src, dest, **kwargs):
+        if Path(src) != live or (room_in and tmp_path / room_in in Path(dest).parents):
+            return copy_tree(src, dest, **kwargs)
+        _write_bytes(Path(dest) / "Settings.ini", b"half")
+        raise OSError("no room")
+    monkeypatch.setattr(backup, "copy_tree", full)
+    if room_in:
+        apply_restore(plan, overwrite=True)
+        saved, = tmp_path.rglob("spindoctor-backup-*")
+        assert saved.parent == tmp_path / room_in and str(saved) in plan.notes[0]
+        assert (saved / "LEDBlinky" / "mine.lwax").read_bytes() == b"not in the backup"
+        assert (live / "Settings.ini").read_bytes() == b"saved"
+    else:
+        with pytest.raises(ValueError, match="couldn't be saved.*Nothing was changed"):
+            apply_restore(plan, overwrite=True)
+        assert _held(live) == {Path("Settings.ini"): b"current", Path("mine.lwax"): b"not in the backup"}
+        assert not list(tmp_path.rglob("spindoctor-backup-*"))
+
+
+def test_a_link_to_nothing_does_not_stop_a_ledblinky_restore(isolated_config, tmp_path):
+    """There is nothing in it to save."""
+    live, plan = _restore_over_live(tmp_path)
+    try:
+        os.symlink(str(tmp_path / "gone"), str(live / "Old themes"), target_is_directory=True)
+    except OSError:
+        pytest.skip("links can't be made here")
+    assert apply_restore(plan, overwrite=True) == 1
+    assert (live / "Settings.ini").read_bytes() == b"saved" and (live / "Old themes").is_symlink()
+    assert _held(list_backups(tmp_path)[0] / "LEDBlinky")[Path("Settings.ini")] == b"current"
+
+
+def test_restore_preview_says_where_the_current_ledblinky_files_go(tmp_path, monkeypatch):
+    _live, plan = _restore_over_live(tmp_path)
+    monkeypatch.setattr(backup, "plan_restore", lambda *args, **kwargs: plan)
+    result = CliRunner().invoke(cli, ["backup", "restore", "--backup", str(tmp_path / "backup"), "--overwrite"])
+    flat = " ".join(result.output.split())
+    assert "current LEDBlinky files are saved first, as a new backup in" in flat
 
 
 def _held(folder):
@@ -613,7 +681,7 @@ def test_restore_says_when_the_previous_folder_stays_behind(isolated_config, tmp
     assert backup.apply_restore(plan, overwrite=True) == 1
     assert (live / "Settings.ini").read_bytes() == b"saved"
     # Under the name of what nobody needs: the user's own files were moved out.
-    assert "LEDBlinky.restoring" in plan.notes[0]
+    assert "LEDBlinky.restoring" in plan.notes[-1]
     assert (live / "mine.lwax").exists()
 
 
@@ -889,7 +957,7 @@ def test_next_restore_finishes_one_that_was_cut_off(isolated_config, tmp_path, d
     backup.apply_restore(plan, overwrite=True)
     assert _held(live) == {Path("Settings.ini"): b"saved", Path("mine.lwax"): b"not in the backup"}
     assert [p.name for p in live.parent.iterdir()] == ["LEDBlinky"]
-    assert "cut off" in plan.notes[0]
+    assert "cut off" in plan.notes[-1]
 
 
 def test_list_says_when_a_restore_was_cut_off(isolated_config, tmp_path):
@@ -967,9 +1035,10 @@ def test_restore_waits_for_a_folder_in_use_before_it_copies_anything(
             raise exc
         return real_rename(src, dest)
 
-    def copy(*args, **kwargs):
-        copied.append(args)
-        return real_copy(*args, **kwargs)
+    def copy(src, *args, **kwargs):
+        if Path(src) != live:       # those are LEDBlinky's current files, saved first
+            copied.append(src)
+        return real_copy(src, *args, **kwargs)
 
     monkeypatch.setattr(backup, "time", SimpleNamespace(
         monotonic=lambda: clock[0], sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds)))

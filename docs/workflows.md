@@ -209,6 +209,11 @@ restoring that part again with `--overwrite` puts them back. Until then, a new
 backup of that part is marked incomplete. A folder ending in `.restoring` holds
 only copies from the backup.
 
+The current LEDBlinky files are saved first, as a new backup
+(`...-before-restore`) in the same folder as the one you restore. When that folder
+is full or read-only, they go to your backup folder, or else beside the LEDBlinky
+folder. The end says where they are.
+
 SpinDoctor's own settings are merged into the current ones. Without `--overwrite`,
 files newer than the backup's stay. `--use-current-paths` restores to the folders
 configured on this PC and keeps those folder settings. A folder from the backup
@@ -236,14 +241,33 @@ migration moves files. Components include ROMs, HyperSpin, emulators,
 RocketLauncher and LEDBlinky. A folder inside another one being moved, such as
 Emulators, RocketLauncher or LEDBlinky inside the HyperSpin folder, moves with
 it and keeps its place there. Settings that point into a moved folder, such as
-the MAME program and the startup video, follow too; the plan lists each one. Do not remove originals
+the MAME program, the startup video, and a system's own ROM folder, follow too;
+the plan lists each one. Do not remove originals
 until launch checks pass. Undoing a copy deletes it, so `migrate --undo` refuses
-once an original is gone or the copy holds files the original doesn't.
+once an original is gone, the copy holds files the original doesn't, or
+SpinDoctor's settings use the copy.
+
+A target folder that already holds files stops the whole run before anything
+moves. If a stopped run left them, the message names that run, and undoing it
+clears them. `--systems` only works for a copy: SpinDoctor looks for every system in one
+games folder, so a move takes the whole folder. A move within one drive needs no
+free space, unless a program has a file in the folder open. The folder is then
+copied, and the move stops if there is no room for that.
 
 A move to another drive copies each folder, checks the copy, and only then
 deletes the old one. If the copying fails, the old folder is untouched. Files that
 can't be deleted, usually because a program has them open, don't stop the move:
 it ends by naming them, and you can delete that old folder yourself.
+
+A move doesn't rewrite RocketLauncher's own settings. It ends with a list of the
+files that still name the old folder (emulator programs, ROM folders, and PC
+games), and what fixes each: a SpinDoctor command, the matching step in the GUI,
+or RocketLauncherUI. Undo lists the files that name the new folder in the same way.
+For the ROM folders, run step 5 on the Migration page, or:
+
+```text
+spindoctor generate-config --no-main-menu --no-global-emulators --apply
+```
 
 ![The Migration page, with its numbered steps](screenshots/14-migration.png)
 
@@ -493,7 +517,7 @@ command-specific, not universal guarantees.
 | Operation | Recovery |
 |---|---|
 | XML/INI edits with a `.bak` | Inspect `backup sidecar --help`, or restore a reviewed backup |
-| Migration | `migrate --undo latest` or a manifest path |
+| Migration | `migrate --undo latest`, or a manifest's path or file name from `migrate --list-manifests` |
 | Curation archive | `curate --undo` (the last archive run, every system it covered; with `--system`, only that system's last one; with `--manifest FILE`, that one) |
 | Black, unplayable or silent video fix | `check-videos --undo --apply` (the originals of the last fix) |
 | Media import | `media-scan --undo` |
@@ -516,7 +540,10 @@ An undo that can't put everything back lists what is left and ends with an
 error. After a migration, the settings then follow only the folders that did
 go back; settings you changed since the migration keep their new values. A move
 that stopped halfway can be undone too, unless a file differs between the old and
-the new folder: then both are kept, and the error names one.
+the new folder: then both are kept, and the error names one. When the drive or the
+target folder can't be found, undo changes nothing and keeps its record, so you can
+try again. When only one of the moved folders is gone, undo puts the others back and
+names that one.
 
 Handled Ctrl+C can preserve partial progress; GUI termination, crashes and
 power loss may bypass cleanup. Atomic replacement protects individual files,

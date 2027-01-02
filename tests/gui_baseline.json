@@ -2428,7 +2428,7 @@
     "commands": [
      {
       "exit": 1,
-      "run": "spindoctor ledblinky colors unify --color White --apply"
+      "run": "spindoctor ledblinky colors unify --color White"
      }
     ],
     "outcome": "command"
@@ -2488,7 +2488,7 @@
     "commands": [
      {
       "exit": 1,
-      "run": "spindoctor ledblinky colors randomize --apply"
+      "run": "spindoctor ledblinky colors randomize"
      }
     ],
     "outcome": "command"
@@ -2505,20 +2505,40 @@
   },
   "LEDBlinky / Settings.ini (one-time setup) / Patch Settings.ini": {
    "apply": {
+    "outcome": "validation",
+    "validation": "Nothing to patch. Pick another animation first."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Nothing to patch. Pick another animation first."
+   }
+  },
+  "LEDBlinky / Settings.ini (one-time setup) / Patch Settings.ini [filled]": {
+   "apply": {
     "commands": [
      {
-      "exit": 0,
-      "run": "spindoctor ledblinky patch-settings --game-lwa \"\" --apply"
+      "exit": 1,
+      "run": "spindoctor ledblinky patch-settings --fe-lwa <Random> --ss-lwa <Random> --game-lwa <Random> --apply"
      }
+    ],
+    "filled": [
+     "FE active animation=<Random>",
+     "Screen saver animation=<Random>",
+     "In-game unused buttons=<Random>"
     ],
     "outcome": "command"
    },
    "dry": {
     "commands": [
      {
-      "exit": 0,
-      "run": "spindoctor ledblinky patch-settings --game-lwa \"\""
+      "exit": 1,
+      "run": "spindoctor ledblinky patch-settings --fe-lwa <Random> --ss-lwa <Random> --game-lwa <Random>"
      }
+    ],
+    "filled": [
+     "FE active animation=<Random>",
+     "Screen saver animation=<Random>",
+     "In-game unused buttons=<Random>"
     ],
     "outcome": "command"
    }
@@ -3540,7 +3560,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor generate-config --apply"
+      "run": "spindoctor generate-config --no-main-menu --no-global-emulators --apply"
      }
     ],
     "outcome": "command"
@@ -3549,7 +3569,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor generate-config"
+      "run": "spindoctor generate-config --no-main-menu --no-global-emulators"
      }
     ],
     "outcome": "command"
@@ -5323,27 +5343,27 @@
    "run": "spindoctor ledblinky lwax flash-check \"<CAB>/Staging\""
   },
   "ledblinky patch-settings": {
-   "exit": 0,
+   "exit": 1,
    "run": "spindoctor ledblinky patch-settings"
   },
   "ledblinky patch-settings --apply": {
-   "exit": 0,
+   "exit": 1,
    "run": "spindoctor ledblinky patch-settings --apply"
   },
   "ledblinky patch-settings --fe-lwa \"\" --apply": {
-   "exit": 0,
+   "exit": 1,
    "run": "spindoctor ledblinky patch-settings --fe-lwa \"\" --apply"
   },
   "ledblinky patch-settings --fe-lwa \"<FILE>\" --apply": {
-   "exit": 0,
+   "exit": 1,
    "run": "spindoctor ledblinky patch-settings --fe-lwa \"<CAB>/HyperSpin/Media/MAME/Images/Wheel/pacman.png\" --apply"
   },
   "ledblinky patch-settings --game-lwa \"<FILE>\" --apply": {
-   "exit": 0,
+   "exit": 1,
    "run": "spindoctor ledblinky patch-settings --game-lwa \"<CAB>/HyperSpin/Media/MAME/Images/Wheel/pacman.png\" --apply"
   },
   "ledblinky patch-settings --ss-lwa \"<FILE>\" --apply": {
-   "exit": 0,
+   "exit": 1,
    "run": "spindoctor ledblinky patch-settings --ss-lwa \"<CAB>/HyperSpin/Media/MAME/Images/Wheel/pacman.png\" --apply"
   },
   "ledblinky profiles": {

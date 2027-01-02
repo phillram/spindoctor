@@ -35,7 +35,7 @@ from .config import (
     get_systems, load_config, save_config,
 )
 from .database import GameEntry, HyperspinDatabase, load_database
-from ._utils import _WIN_FILENAME_FORBIDDEN, atomic_write_bytes, unique_path, win_safe_folder
+from ._utils import _WIN_FILENAME_FORBIDDEN, atomic_write_bytes, unique_path, win_safe_folder, win_safe_stem
 from ._text import read_editable_text, write_windows_text
 from .backup import find_sidecars as _find_sidecars, is_sidecar_of as _is_sidecar_of
 from .wheel_start import MODES as WHEEL_START_MODES
@@ -13557,10 +13557,12 @@ def ledblinky_fix(apply_changes, output_dir, no_backup, menus):
          "the screen saver animation.  Omit to leave unchanged.",
 )
 @click.option(
-    "--game-lwa", default="",
+    "--game-lwa", default=None,
     help="LWA animation filename for in-game unassigned buttons "
-         "(GamePlayLWAFile in [GameOptions]).  Default: '' (empty) which "
-         "turns off random flashing on unused buttons during gameplay.",
+         "(GamePlayLWAFile in [GameOptions]).  Pass empty string to turn off "
+         "random flashing on unused buttons during gameplay, which is also "
+         "what the command does with none of these three options.  Omit to "
+         "leave unchanged.",
 )
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Commit the patch (default: dry-run preview).")
@@ -13574,8 +13576,8 @@ def ledblinky_patch_settings(fe_lwa, ss_lwa, game_lwa, apply_changes, no_backup,
     Patches keys in Settings.ini:
 
       GamePlayLWAFile (in [GameOptions])
-        Animation on unassigned buttons DURING gameplay.
-        Default: "" (empty) — unused buttons go dark instead of flashing.
+        Animation on unassigned buttons DURING gameplay. Pass "" to make unused
+        buttons go dark instead of flashing (done for you when no option is given).
 
       FELWAFile (in [FEOptions])
         Animation while actively browsing HyperSpin (omit to leave unchanged).
@@ -13584,6 +13586,9 @@ def ledblinky_patch_settings(fe_lwa, ss_lwa, game_lwa, apply_changes, no_backup,
       FEScreenSaverLWAFile (in [FEOptions])
         Animation played during the HyperSpin screen saver (omit to leave unchanged).
         Pass a .lwa filename or "" to silence.
+
+    Only the settings you name are written. A file has to be in LEDBlinky's lwa
+    folder; <Random> and LEDBlinky's other <...> values work too.
 
     \b
     Examples:
@@ -13597,6 +13602,8 @@ def ledblinky_patch_settings(fe_lwa, ss_lwa, game_lwa, apply_changes, no_backup,
     from . import ledblinky as lb
 
     config = _checked_cfg()
+    if fe_lwa is None and ss_lwa is None and game_lwa is None:
+        game_lwa = ""
 
     _print_dry_run(apply_changes)
 
@@ -13610,16 +13617,16 @@ def ledblinky_patch_settings(fe_lwa, ss_lwa, game_lwa, apply_changes, no_backup,
             backup=not no_backup,
         )
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1) from exc
 
     console.print(f"\n[blue bold]Settings.ini[/blue bold]  {result.settings_path}")
 
-    if not result.changes:
+    if not result.changes and not result.missing:
         console.print(
             "  [green]✓ No changes needed — already at the requested values.[/green]"
         )
-    else:
+    if result.changes:
         verb = (
             "[yellow]would change[/yellow]"
             if result.dry_run
@@ -13636,6 +13643,9 @@ def ledblinky_patch_settings(fe_lwa, ss_lwa, game_lwa, apply_changes, no_backup,
 
         if not result.dry_run and result.backup_path:
             console.print(f"\n[dim]Backup saved: {result.backup_path}[/dim]")
+    for key in result.missing:
+        console.print(f"  [red]Not changed: {key} isn't in this file.[/red] Set it once in "
+                      "LEDBlinky's own settings program, then try again.")
 
     # Hint: list available .lwa files
     lwa_files = lb.list_lwa_files(config)
@@ -13651,6 +13661,8 @@ def ledblinky_patch_settings(fe_lwa, ss_lwa, game_lwa, apply_changes, no_backup,
             "[dim]No .lwa files found in ledblinky_dir — "
             "check that the directory is correct.[/dim]"
         )
+    if result.missing:
+        raise SystemExit(1)
 
 
 @ledblinky_group.group("colors")
@@ -13813,16 +13825,16 @@ def ledblinky_colors_edit(color_name, new_name, hex_color, rgb_values, apply_cha
             backup=not no_backup,
         )
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1) from exc
 
     # ── Report ────────────────────────────────────────────────────────────────
     verb = "would update" if result.dry_run else "updated"
     console.print(f"\n[blue bold]Color-RGB.ini[/blue bold]  {result.color_rgb_path}")
 
-    if resolved_name != color_name:
+    if result.new_name != color_name:
         console.print(
-            f"  Name: [yellow]{color_name}[/yellow] → [green]{resolved_name}[/green]"
+            f"  Name: [yellow]{color_name}[/yellow] → [green]{result.new_name}[/green]"
         )
     if new_r is not None:
         preview = lb.ColorEntry("_", new_r, new_g, new_b).to_hex()
@@ -14010,21 +14022,22 @@ def ledblinky_colors_normalize(apply_changes, no_backup, verbose):
 @click.option("--scale", "scale_pct", required=True, type=float,
               metavar="PCT",
               help="Target brightness level (0–100).  "
-                   "100 = maximum brightness (all colors normalized to full intensity). "
+                   "100 = your own colors, as they were before SpinDoctor dimmed them. "
                    "50 = half brightness.  10 = near-dark night mode.  0 = all off.")
 @_apply_backup_options(_LB_APPLY_HELP, _LB_BACKUP_HELP)
 @click.option("--verbose", is_flag=True, help="Print the Color-RGB.ini path and color count scaled.")
 def ledblinky_colors_brightness(scale_pct, apply_changes, no_backup, verbose):
-    """Set all Color-RGB.ini colors to a uniform brightness level.
+    """Set the brightness of every Color-RGB.ini color.
 
-    Each color is first normalized to its maximum possible intensity (dominant
-    channel → 48), then scaled by SCALE_PCT/100.  This guarantees every button
-    — P1, P2, admin, Start — is at the same brightness regardless of how it
-    was previously stored.
+    Each color is set to PCT percent of its original, so shades such as Gray
+    and DarkRed stay shades.  SpinDoctor keeps the originals in
+    spindoctor-brightness.json beside Color-RGB.ini: any level can follow any
+    other, and 100 gives back exactly the colors you had.  A color you edit
+    while the palette is dimmed keeps its new value as its original.
 
     \b
     Examples:
-      spindoctor ledblinky colors brightness --scale 100 --apply   :: maximum brightness
+      spindoctor ledblinky colors brightness --scale 100 --apply   :: your own colors
       spindoctor ledblinky colors brightness --scale 50  --apply   :: half brightness
       spindoctor ledblinky colors brightness --scale 10  --apply   :: night mode
       spindoctor ledblinky colors brightness --scale 75           :: preview 75%
@@ -14055,6 +14068,11 @@ def ledblinky_colors_brightness(scale_pct, apply_changes, no_backup, verbose):
         f"  {verb}: [green]{result.colors_scaled}[/green] color(s) "
         f"at [cyan]{scale_pct:.0f}%[/cyan] brightness"
     )
+    if result.first_time:
+        console.print(
+            "  [dim]The colors in the file now count as 100%. If an older SpinDoctor dimmed them, first put "
+            "back a copy of Color-RGB.ini from before that.[/dim]"
+        )
     if result.dry_run:
         console.print(
             "\n[yellow]Dry-run — pass [bold]--apply[/bold] to commit.[/yellow]"
@@ -14085,17 +14103,18 @@ def ledblinky_colors_brightness(scale_pct, apply_changes, no_backup, verbose):
 def ledblinky_colors_randomize(seed, apply_changes, no_backup, verbose):
     """Give each game its own random button colors.
 
-    For every section in Colors.ini that has player-button keys:
+    For every section in Colors.ini that has lit player buttons:
 
     \b
-      - All P*_BUTTON* and P*_JOYSTICK keys → one random color (same for all
-        players, so every button on a game glows the same shade).
-      - All P*_COIN and P*_START keys → a second independently-drawn random
-        color (the accent color for the meta-buttons).
+      - P*_BUTTON* and P*_JOYSTICK keys: each color the game uses now becomes
+        one random color, a different one for each.  Buttons that match keep
+        matching (for all players), and a layout with several colors keeps
+        several.
+      - P*_COIN and P*_START keys get random colors of their own.
       - Each game gets its own independent draw — the cabinet looks varied.
-      - Only EXISTING keys are updated.  New button lines are never added,
-        so buttons intentionally left dark (absent from the section) stay dark.
-      - Black / off colors (all-zero channels) are excluded from the pool.
+      - Only EXISTING keys are updated.  New button lines are never added, and
+        a button that is dark on purpose (Black, 0,0,0) stays dark.
+      - Black / off colors are excluded from the pool.
 
     \b
     Examples:
@@ -14142,8 +14161,10 @@ def ledblinky_colors_randomize(seed, apply_changes, no_backup, verbose):
     if result.sections_skipped:
         console.print(
             f"  Sections skipped (empty)  : [dim]{result.sections_skipped}[/dim] "
-            f"(no player keys or ledcolor keys — left unchanged)"
+            f"(no lit buttons or ledcolor keys — left unchanged)"
         )
+    if result.kept_dark:
+        console.print(f"  Left dark on purpose      : [dim]{result.kept_dark}[/dim] button(s)")
     if result.seed is not None:
         console.print(f"  Seed             : [dim]{result.seed}[/dim]")
     if result.dry_run and result.sections_updated:
@@ -14262,6 +14283,9 @@ def ledblinky_colors_unify(color, system, games, keep_admin, apply_changes, no_b
     elif result.system and result.wheel_games is None:
         console.print(f"\n[dim]Colors.ini: no readable database for {result.system}, "
                       "so no ROM sections to change.[/dim]")
+    if result.own_color_games and not result.games:
+        console.print(f"\nGames with colors of their own: [yellow]{result.own_color_games}[/yellow] "
+                      f"({'would be replaced' if result.dry_run else 'replaced'})")
     if result.kept_dark:
         console.print(f"\n[dim]Left dark on purpose: {result.kept_dark} button(s).[/dim]")
     if verbose and result.replaced:
@@ -14458,7 +14482,9 @@ def _sync_ledblinky_collection(config, target_system: str, apply_changes: bool) 
               help="Named color for the admin button block.")
 @click.option("--override-uniform", is_flag=True,
               help="Also update existing sections where ALL button colors are "
-                   "the same value.  Mixed-color sections are never touched.")
+                   "the same value, including games you made one color yourself: "
+                   "the preview says how many have another color now.  "
+                   "Mixed-color sections are never touched.")
 @click.option("--no-add-keys", is_flag=True,
               help="When overriding, only replace values of keys already "
                    "present — do not insert new P*_BUTTON/JOYSTICK/START/COIN "
@@ -14572,6 +14598,11 @@ def ledblinky_fill_defaults(
             f"uniform entr{'y' if result.roms_overridden == 1 else 'ies'} "
             f"→ [cyan]{default_color}[/cyan]{no_keys_note}"
         )
+        if result.colors_lost:
+            console.print(
+                f"  colors lost    : [yellow]{sum(result.overridden_colors.values())}[/yellow] "
+                f"of them had another color: {result.colors_lost}"
+            )
     if result.roms_skipped_mixed:
         console.print(
             f"  skipped mixed  : [yellow]{result.roms_skipped_mixed}[/yellow] "
@@ -14888,7 +14919,11 @@ def ledblinky_admin_leds_show(emulator, by_console):
 @click.option("--games", default=None, metavar="GAME1,GAME2,...",
               help="Only these games (as the wheel lists them). A game with no "
                    "control group of its own gets a copy of the emulator's DEFAULT "
-                   "first, so the rest of the wheel is unchanged. Requires --emulator.")
+                   "first, so the rest of the wheel is unchanged. A name that isn't "
+                   "on the wheel is refused. Requires --emulator.")
+@click.option("--game", "one_game", multiple=True, metavar="GAME",
+              help="Same as --games for one game whose name may have a comma. "
+                   "Repeat for more games.")
 @click.option("--add-missing", is_flag=True,
               help="Also light Exit / Pause / Select in groups that have no such "
                    "control (adds it, with its own key). Without it those groups "
@@ -14896,7 +14931,7 @@ def ledblinky_admin_leds_show(emulator, by_console):
 @_apply_backup_options("Commit writes (default: dry-run).", "Skip the automatic .bak backup.")
 def ledblinky_admin_leds_set(exit_, pause_, select_, search_off, lmouse_off,
                              rmouse_off, search_on, lmouse_on, rmouse_on,
-                             emulator, games, add_missing, apply_changes, no_backup):
+                             emulator, games, one_game, add_missing, apply_changes, no_backup):
     """Set uniform in-game admin colors/state across all games (default mode).
 
     Exit / Pause / Select take a color (light) or 'off' (dark). Search and the
@@ -14940,7 +14975,7 @@ def ledblinky_admin_leds_set(exit_, pause_, select_, search_off, lmouse_off,
     if on_buttons and not emulator:
         console.print("[yellow]Note:[/yellow] turning a button on with no --emulator lights it "
                       "on [bold]every[/bold] console. Add --emulator to target one.")
-    game_list = [g.strip() for g in games.split(",") if g.strip()] if games else None
+    game_list = [g.strip() for g in [*(games or "").split(","), *one_game] if g.strip()]
     if not apply_changes:
         console.print("[yellow bold][DRY RUN][/yellow bold] No files will be written.")
     try:
@@ -14950,7 +14985,7 @@ def ledblinky_admin_leds_set(exit_, pause_, select_, search_off, lmouse_off,
             games=game_list, add_missing=add_missing,
         )
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
     for friendly, keys in result.no_port.items():
         console.print(
@@ -14989,7 +15024,8 @@ def ledblinky_admin_leds_set(exit_, pause_, select_, search_off, lmouse_off,
 @click.option("--games", default=None, metavar="ROM1,ROM2,...",
               help="Force true per-game variety for these ROMs: each gets its "
                    "own control group (cloned from the emulator's DEFAULT) so it "
-                   "draws its own random colors. Requires --emulator.")
+                   "draws its own random colors. A name that isn't on the wheel is "
+                   "refused. Requires --emulator.")
 @_apply_backup_options("Commit writes (default: dry-run).", "Skip the automatic .bak backup.")
 def ledblinky_admin_leds_randomize(buttons, seed, emulator, games, apply_changes, no_backup):
     """Assign a random admin color per control group (per-game variety).
@@ -15017,7 +15053,7 @@ def ledblinky_admin_leds_randomize(buttons, seed, emulator, games, apply_changes
             dry_run=not apply_changes, backup=not no_backup,
         )
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
     if result.groups_added:
         console.print(f"  [green]{result.groups_added}[/green] new per-game group(s) created")
@@ -15107,6 +15143,10 @@ def ledblinky_lwax_group():
     saves and rewrites the board IDs/attribute format to match its own
     LEDBlinkyInputMap.xml. See docs/cabinet-architecture-reference.md ->
     "LEDBlinky Animation Files (.lwax)" for the full story.
+
+    Making an animation again replaces the file only if it is exactly what
+    SpinDoctor wrote. One that was signed or changed since stays, and the new
+    one is saved as <name>_2.
     """
 
 
@@ -15180,7 +15220,7 @@ def ledblinky_lwax_fade(hex_colors, labels, steps_per_leg, duration_ms, name, ou
     console.print(f"Frames       : [cyan]{len(animation.frames)}[/cyan] @ {duration_ms}ms")
     console.print(f"Flash check  : {score.tier_title}")
 
-    if not _write_or_preview_lwax(animation, out_path, apply_changes):
+    if not _write_or_preview_lwax(config, animation, out_path, apply_changes):
         return
     console.print(
         "\n[yellow]This file is not signed yet.[/yellow] Open it in "
@@ -15271,6 +15311,12 @@ def ledblinky_lwax_batch(output_dir, apply_changes):
 def _lwax_output_path(config, output_path, name) -> Path:
     if output_path:
         return Path(output_path)
+    if not name or win_safe_stem(name) != name:
+        err_console.print(
+            f"[red]{escape(repr(name))} can't be used as a file name.[/red] "
+            "Give --name a plain name with no folder in it."
+        )
+        sys.exit(1)
     if config.output_dir:
         return Path(config.output_dir) / "LEDBlinky" / "lwax" / f"{name}.lwax"
     err_console.print(
@@ -15280,16 +15326,26 @@ def _lwax_output_path(config, output_path, name) -> Path:
     sys.exit(1)
 
 
-def _write_or_preview_lwax(animation, path, apply_changes):
+def _write_or_preview_lwax(config, animation, path, apply_changes):
+    from . import lwax_patterns
+    from .ledblinky import read_ledblinky_settings_keys
+
+    data = animation.render().encode("utf-8")
+    wanted, path = path, lwax_patterns.free_to_write(path, data)
+    if path != wanted:
+        console.print(f"\n[yellow]{escape(wanted.name)} was signed or changed, or wasn't made by SpinDoctor, "
+                      f"so it stays as it is.[/yellow] This one gets the name {escape(path.name)}.")
+        played = (Path(value.replace("\\", "/")).name for value in read_ledblinky_settings_keys(config).values())
+        if wanted.name.lower() in (name.lower() for name in played):
+            console.print(f"LEDBlinky's Settings.ini still plays {escape(wanted.name)}. To play the new one, sign it, "
+                          "copy it to the lwa folder, and pick it under Settings.ini on the LEDBlinky page, or with "
+                          "ledblinky patch-settings.")
     if not apply_changes:
         console.print(f"\n[yellow]Would write:[/yellow] {path}")
         console.print("[dim]Dry-run — pass --apply to write the file.[/dim]")
         return False
 
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # Disable newline translation without requiring Python 3.10's write_text.
-    with path.open("w", encoding="utf-8", newline="") as fh:
-        fh.write(animation.render())
+    lwax_patterns.write_animation(path, data)
     console.print(f"\n[green]Wrote:[/green] {path}")
     return True
 
@@ -15481,7 +15537,7 @@ def ledblinky_lwax_cute(list_only, as_json, theme_name, pattern_key, colors1, co
                   f"({len(animation.frames) * frame_ms / 1000:.1f} s loop)")
     console.print(f"Flash check  : {score.tier_title}")
 
-    if not _write_or_preview_lwax(animation, out_path, apply_changes):
+    if not _write_or_preview_lwax(config, animation, out_path, apply_changes):
         return
     console.print(
         "\n[yellow]This file is not signed yet.[/yellow] Open it in "
@@ -15622,7 +15678,7 @@ def ledblinky_lwax_calibrate(labels, name, output_path, apply_changes):
     for label, color_name in legend:
         console.print(f"  [cyan]{label:<10}[/cyan] = {color_name}")
 
-    if not _write_or_preview_lwax(animation, out_path, apply_changes):
+    if not _write_or_preview_lwax(config, animation, out_path, apply_changes):
         return
     console.print(
         "\n[yellow]Not signed yet.[/yellow] Open in [cyan]LEDBlinkyAnimationEditor.exe[/cyan] -> "
@@ -17916,12 +17972,13 @@ def backup_restore(backup_path, include, use_current_paths, overwrite, as_json, 
       # paths now in config.json
       spindoctor backup restore --backup E:\\... --use-current-paths --apply
 
-      # Replace existing folders on disk
+      # Replace existing folders on disk (LEDBlinky's current files are saved
+      # first, as a new backup next to this one)
       spindoctor backup restore --backup E:\\... --overwrite --apply
     """
     from .backup import (
         STATUS_NOTES, MoveByHand, PartlyRestored, apply_restore, cut_off_restores, format_bytes, is_in_the_way,
-        moved_folders, plan_restore, restore_effect, restore_shortage, settings_kept,
+        moved_folders, plan_restore, restore_effect, restore_shortage, saved_before_restore, settings_kept,
     )
 
     backup_root = Path(backup_path).expanduser()
@@ -18013,6 +18070,11 @@ def backup_restore(backup_path, include, use_current_paths, overwrite, as_json, 
                 "(in the GUI: \"Overwrite existing folders at the destination\")."
             )
             sys.exit(1)
+
+    if overwrite and saved_before_restore(plan):
+        console.print("\nThe current LEDBlinky files are saved first, as a new backup in "
+                      f"[cyan]{escape(str(backup_root.parent))}[/cyan], or in your backup folder or beside "
+                      "LEDBlinky when that isn't possible.")
 
     if not apply_changes:
         shortage = restore_shortage(plan)
@@ -18373,16 +18435,17 @@ def diff(backup_folder, component):
 @cli.command("migrate")
 @click.option("--target", type=click.Path(file_okay=False), default=None,
               help="Destination root folder on the new drive. New per-component "
-                   "subfolders (ROMs/, HyperSpin/, ...) are created underneath.")
+                   "subfolders (Games/, HyperSpin/, ...) are created underneath. "
+                   "One that already holds files stops the whole run.")
 @click.option("--include", default="all",
               help="Comma-separated components to migrate. Choices: "
                    "roms, hyperspin, emulators, rocketlauncher, ledblinky, all. "
                    "Aliases: games→roms, media/data/databases→hyperspin. "
                    "Default: all.")
 @click.option("--systems", default=None,
-              help="Comma-separated systems to migrate (only applies to --include roms). "
-                   "When set, only those system subfolders are moved and "
-                   "roms_dir config is left unchanged.")
+              help="Comma-separated systems to copy (only applies to --include roms, "
+                   "and needs --keep-source). A move takes the whole games folder: "
+                   "SpinDoctor looks for every system in one place.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Execute the migration. Without this flag, prints a dry-run plan.")
 @click.option("--keep-source", is_flag=True,
@@ -18398,14 +18461,18 @@ def diff(backup_folder, component):
                    "Default: standardized names — Games, HyperSpin, Emulators, "
                    "RocketLauncher, LEDBlinky.")
 @click.option("--undo", "undo_path", default=None,
-              help="Path to a manifest under ~/.spindoctor/migrations/ to reverse. "
-                   "Use 'latest' to undo the most recent migration. Deletes a "
-                   "--keep-source copy only while the originals are still there.")
+              help="Manifest to reverse: its path, or its file name from "
+                   "--list-manifests. Use 'latest' to undo the most recent migration. "
+                   "Stops without changing anything when the moved files can't be "
+                   "found. Deletes a --keep-source copy only while the originals are "
+                   "still there and the settings don't use the copy.")
 @click.option("--list-manifests", is_flag=True,
               help="List all migration manifests on disk and exit.")
+@click.option("--json", "as_json", is_flag=True,
+              help="With --list-manifests, print each one's name and what it did as JSON.")
 @click.option("--verbose", is_flag=True, help="Print each file/folder path as it is moved or copied.")
 def migrate(target, include, systems, apply_changes, keep_source, verify,
-            no_update_config, preserve_names, undo_path, list_manifests, verbose):
+            no_update_config, preserve_names, undo_path, list_manifests, as_json, verbose):
     """Migrate the library to a new drive.
 
     \b
@@ -18428,8 +18495,8 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
       # Aliases — these are equivalent to --include roms,hyperspin
       spindoctor migrate --target E:\\NewCab --include games,media --apply
 
-      # Move only specific systems' ROMs (config unchanged)
-      spindoctor migrate --target E:\\NewCab --include roms \\
+      # Copy only specific systems' ROMs (the originals and settings stay)
+      spindoctor migrate --target E:\\NewCab --include roms --keep-source \\
           --systems "MAME,Sony Playstation 3" --apply
 
       # Safe copy + verify (keeps the original intact)
@@ -18440,14 +18507,31 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
       spindoctor migrate --list-manifests
     """
     from .migrate import (
-        MIGRATIONS_DIR, apply_migration, find_latest_manifest,
-        format_bytes, free_bytes, list_manifests as list_migrate_manifests,
-        normalize_components, plan_migration, undo_migration,
+        MIGRATIONS_DIR, apply_migration, describe_manifest, find_manifest,
+        find_old_paths, format_bytes, free_bytes, list_manifests as list_migrate_manifests,
+        normalize_components, plan_migration, space_needed, target_folder, undo_migration,
     )
+
+    def _print_old_paths(rl_dir, moved, which) -> None:
+        groups = find_old_paths(rl_dir, moved)
+        if not groups:
+            return
+        console.print(f"\n[yellow]These RocketLauncher settings still name the {which} folder, "
+                      "so their games may not start:[/yellow]")
+        for fix, files in groups.items():
+            console.print(f"  [cyan]{escape(fix)}[/cyan]")
+            for line in files[:10]:
+                console.print(f"    {escape(line)}")
+            if len(files) > 10:
+                console.print(f"    and {len(files) - 10} more")
 
     # ── --list-manifests ──────────────────────────────────────────────────────
     if list_manifests:
         manifests = list_migrate_manifests()
+        if as_json:
+            import json as _json
+            click.echo(_json.dumps([{"name": m.name, "run": describe_manifest(m)} for m in manifests]))
+            return
         if not manifests:
             console.print(f"[yellow]No migration manifests under {MIGRATIONS_DIR}.[/yellow]")
             return
@@ -18468,28 +18552,32 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
 
     # ── --undo ────────────────────────────────────────────────────────────────
     if undo_path:
-        if undo_path == "latest":
-            manifest = find_latest_manifest()
-            if not manifest:
+        manifest = find_manifest(undo_path)
+        if not manifest:
+            if undo_path == "latest":
                 err_console.print("[red]No migration manifests to undo.[/red]")
-                sys.exit(1)
-        else:
-            manifest = Path(undo_path)
-            if not manifest.exists():
-                err_console.print(f"[red]Manifest not found:[/red] {manifest}")
-                sys.exit(1)
+            else:
+                err_console.print(f"[red]Manifest not found:[/red] {undo_path}")
+            sys.exit(1)
         console.print(f"[blue bold]Undo migration[/blue bold]: {manifest.name}")
+        console.print(f"  {escape(describe_manifest(manifest))}")
+        rl_dir = _cfg().rocketlauncher_dir
         summary = undo_migration(manifest)
-        console.print(
-            f"  [green]+[/green] reverted {summary['moves_reverted']} move(s), "
-            f"removed {summary['destinations_removed']} copied destination(s)"
-        )
+        if summary.get("moved_nothing") and not summary["errors"]:
+            console.print("  That run moved nothing, so there was nothing to undo. Older migrations stay as they are.")
+            return
+        if not summary["errors"] or summary["moves_reverted"] or summary["destinations_removed"]:
+            console.print(
+                f"  [green]+[/green] reverted {summary['moves_reverted']} move(s), "
+                f"removed {summary['destinations_removed']} copied destination(s)"
+            )
         if summary["config_restored"]:
             console.print("  [green]+[/green] config points at the old folders again")
         for leftover in summary.get("leftovers", []):
             console.print(f"  [yellow]![/yellow] {escape(leftover)}")
         for err in summary["errors"]:
             console.print(f"  [red]✗[/red] {escape(err)}")
+        _print_old_paths(rl_dir, summary.get("reverted", []), "new")
         if summary["errors"]:
             sys.exit(1)
         return
@@ -18502,7 +18590,7 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
         sys.exit(1)
 
     config = _cfg()
-    target_root = Path(target).expanduser()
+    target_root = target_folder(target)
 
     try:
         components = normalize_components(include.split(","))
@@ -18530,7 +18618,7 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
 
     plan = plan_migration(
         config, target_root, components, systems_filter,
-        preserve_names=preserve_names,
+        preserve_names=preserve_names, keep_source=keep_source,
     )
 
     for note in plan.notes:
@@ -18554,11 +18642,15 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
 
     total = plan.total_bytes
     console.print(f"Total to transfer: [bold]{format_bytes(total)}[/bold]")
+    needed = space_needed(plan, keep_source)
+    if needed < total:
+        console.print(f"Space needed: {format_bytes(needed)}. Folders already on that drive are only renamed.")
     free = free_bytes(target_root)
     if free:
-        marker = "[green]✓[/green]" if free > total else "[red]✗[/red]"
+        enough = free > needed or not needed
+        marker = "[green]✓[/green]" if enough else "[red]✗[/red]"
         console.print(f"Free at target: {format_bytes(free)} {marker}")
-        if free <= total and apply_changes:
+        if not enough and apply_changes:
             err_console.print(
                 "[red]Aborted:[/red] target drive does not have enough free space."
             )
@@ -18568,6 +18660,8 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
         console.print("\nConfig updates that will be applied:")
         for k, v in plan.config_updates.items():
             console.print(f"  [cyan]{k}[/cyan] → {v}")
+        for system, folder in plan.rom_path_updates.items():
+            console.print(f"  [cyan]ROM folder of {escape(system)}[/cyan] → {escape(folder)}")
     elif keep_source:
         console.print("\n[dim]--keep-source: config will NOT be updated.[/dim]")
 
@@ -18602,6 +18696,15 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
             from ._errors import humanize_oserror
             msg = humanize_oserror(e, action="migrate the library") if isinstance(e, OSError) else str(e)
             err_console.print(f"[red]Aborted:[/red] {msg}")
+            if plan.record is None:
+                err_console.print("Nothing was moved, so there is nothing to undo.")
+            elif keep_source:
+                err_console.print("Some folders were copied before that. Delete those copies before you try again: "
+                                  f"spindoctor migrate --undo {plan.record.name}")
+            else:
+                err_console.print("Some folders were moved before that. Put them back with "
+                                  f"spindoctor migrate --undo {plan.record.name}, or run the same migration "
+                                  "again to move the rest.")
             sys.exit(1)
 
     console.print(f"\n[green]✓[/green] Migration complete. Manifest: {manifest}")
@@ -18610,13 +18713,8 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
     )
     for leftover in plan.leftovers:
         console.print(f"[yellow]{escape(leftover)}[/yellow]")
-    if "roms" in components and not keep_source and not no_update_config:
-        console.print(
-            "\n[yellow]Next step:[/yellow] RocketLauncher's per-system INIs still "
-            "contain the old Rom_Path. Regenerate them now:\n"
-            "  [cyan]spindoctor generate-config --apply[/cyan]\n"
-            "GUI: Metadata & Media tab → Update RocketLauncher INIs (with Apply changes on)."
-        )
+    if not keep_source:
+        _print_old_paths(config.rocketlauncher_dir, [(m.src, m.dest) for m in plan.moves], "old")
 
 
 # ─── batch-edit / rename / clone ─────────────────────────────────────────────

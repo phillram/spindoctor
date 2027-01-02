@@ -278,6 +278,45 @@ def test_cli_writes_a_builtin_theme(cli_config, controllers):
         assert fh.read() == build_cute(controllers, find_theme("cute_koi_moonlight")).render()
 
 
+def _make_fade(*colors):
+    args = [part for color in colors for part in ("--color", color)]
+    def run(*more):
+        result = CliRunner().invoke(cli, ["ledblinky", "lwax", "fade", *args, "--name", "mine", *more])
+        assert result.exit_code == 0, result.output
+        return " ".join(unstyle(result.output).split())
+    return run
+
+
+def test_cli_making_an_animation_again_keeps_the_signed_one(cli_config):
+    """The signed copy was overwritten by the next one under its name."""
+    folder = cli_config / "LEDBlinky" / "lwax"
+    red, blue = _make_fade("FF0000", "00FF00"), _make_fade("0000FF", "00FF00")
+    red("--apply")
+    made = (folder / "mine.lwax").read_bytes()
+    blue("--apply")                                    # untouched since, so it is replaced
+    assert (folder / "mine.lwax").read_bytes() != made
+    (folder / "mine.lwax").write_bytes(b"signed")
+    for again in (red, red, blue):
+        for more in ([], ["--apply"]):
+            output = again(*more)
+            assert "mine.lwax was signed or changed" in output and "mine_2.lwax" in output
+        assert (folder / "mine.lwax").read_bytes() == b"signed"
+    assert sorted(f.name for f in folder.glob("*.lwax")) == ["mine.lwax", "mine_2.lwax"]
+
+    save_config(Config(output_dir=str(cli_config), ledblinky_dir=str(cli_config)))
+    for played, told in (("other.lwax", False), ("lwa\\MINE.lwax", True)):
+        (cli_config / "Settings.ini").write_text(f"[FEOptions]\nFELWAFile={played}\n", encoding="utf-8")
+        assert ("Settings.ini still plays mine.lwax" in red()) is told
+
+
+@pytest.mark.parametrize("command", [["fade", "--color", "FF0000", "--color", "0000FF"], ["calibrate"]])
+@pytest.mark.parametrize("name", ["../../mine", "sub/mine", "sub\\mine", "C:mine", ""])
+def test_cli_animation_name_stays_in_the_folder(cli_config, command, name):
+    result = CliRunner().invoke(cli, ["ledblinky", "lwax", *command, "--name", name, "--apply"])
+    assert result.exit_code == 1 and "can't be used as a file name" in unstyle(result.output)
+    assert not list(cli_config.parent.rglob("*.lwax"))
+
+
 def test_cli_custom_colorway(cli_config, tmp_path):
     target = tmp_path / "mine.lwax"
     result = CliRunner().invoke(cli, [

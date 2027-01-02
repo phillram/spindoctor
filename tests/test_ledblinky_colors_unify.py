@@ -7,6 +7,7 @@ Colors.ini, a Color-RGB.ini palette, an input map and HyperSpin databases.
 """
 import re
 import xml.etree.ElementTree as ET
+from pathlib import Path
 from xml.sax.saxutils import escape
 
 import pytest
@@ -504,6 +505,68 @@ def test_cli_admin_set_games_and_no_port(monkeypatch, config, cab):
     assert "MOUSECODE_1_BUTTON1" in res.flat
 
 
+def test_cli_unify_preview_counts_the_games_with_their_own_colors(monkeypatch, config):
+    res = _cli(monkeypatch, config, ["ledblinky", "colors", "unify", "--color", "White"])
+    assert "Games with colors of their own: 4" in res.flat
+
+
+ONE_COLOR_GAMES = "[pacman]\nP1_BUTTON1=Red\nP1_START=Red\n\n[galaga]\nP1_BUTTON1=White\n"
+
+
+def test_cli_fill_override_says_which_colors_it_replaces(monkeypatch, config, cab):
+    """A game someone had made all Red was counted with the untouched ones."""
+    (cab / "LEDBlinky" / "Colors.ini").write_text(ONE_COLOR_GAMES, encoding="utf-8")
+    res = _cli(monkeypatch, config, ["ledblinky", "fill-defaults", "--override-uniform", "--system", "MAME"])
+    assert res.exit_code == 0, res.output
+    assert "colors lost : 1 of them had another color: Red (1)" in res.flat
+
+
+@pytest.mark.parametrize("override, asks", [(True, True), (False, False)])
+def test_gui_fill_override_asks_before_it_replaces_a_color(monkeypatch, config, cab, override, asks):
+    (cab / "LEDBlinky" / "Colors.ini").write_text(ONE_COLOR_GAMES, encoding="utf-8")
+    app = _fill_app(monkeypatch, _fd_system_var="MAME", _fd_override_uniform_var=override)
+    asked = _ask_with(monkeypatch, app, config, False)
+    app._global_apply_var.set(True)
+    app._run_fill_defaults()
+    assert bool(app.ran) is not asks
+    assert ["Red (1)" in text for text in asked] == [True] * asks
+
+
+@pytest.mark.parametrize("game", ["Legend, The (USA)", "legend,_the_(usa)"])
+def test_cli_admin_set_takes_a_game_name_with_a_comma(monkeypatch, config, cab, game):
+    """It added a game named "Legend" and one named "The (USA)"."""
+    _write_db(cab, SNES, ["Legend, The (USA)", "Other Game (USA)"])
+    res = _cli(monkeypatch, config, ["ledblinky", "admin-leds", "set", "--exit", "off", "--emulator",
+                                      "Super_Nintendo_Entertainment_System", "--game", game, "--apply", "--no-backup"])
+    assert res.exit_code == 0, res.output
+    groups = re.findall(r'groupName="([^"]+)"', _xml(cab))
+    assert [g.lower() for g in groups if "egend" in g] == ["legend,_the_(usa)"] and len(groups) == 5
+
+
+@pytest.mark.parametrize("args", [
+    ["set", "--exit", "off", "--game", "Lengend"], ["set", "--exit", "off", "--games", "Other Game (USA),Lengend"],
+    ["randomize", "--games", "Lengend"],
+])
+def test_cli_admin_leds_refuse_a_game_that_isnt_on_the_wheel(monkeypatch, config, cab, args):
+    res = _cli(monkeypatch, config, ["ledblinky", "admin-leds", *args, "--emulator",
+                                      "Super_Nintendo_Entertainment_System", "--apply"])
+    assert res.exit_code == 1 and "Lengend" in res.flat and "isn't on" in res.flat
+    assert _xml(cab) == CONTROLS_XML
+
+
+@pytest.mark.parametrize("database", [None, "<menu><game name="])
+def test_cli_admin_leds_take_any_game_without_the_wheels_database(monkeypatch, config, cab, database):
+    """There is no list to check the name against, and the games on it were refused."""
+    path = Path(config.databases_dir) / SNES / f"{SNES}.xml"
+    path.unlink()
+    if database:
+        path.write_text(database, encoding="utf-8")
+    res = _cli(monkeypatch, config, ["ledblinky", "admin-leds", "set", "--exit", "off", "--emulator",
+                                      "Super_Nintendo_Entertainment_System", "--game", "New Game (USA)", "--apply"])
+    assert res.exit_code == 0, res.output
+    assert 'groupName="New_Game_(USA)"' in _xml(cab)
+
+
 # ── GUI: the LEDBlinky page's one-color box and admin game field ──────────────
 
 class _Value:
@@ -556,6 +619,43 @@ def test_gui_unify_game_without_wheel_is_refused(monkeypatch):
     assert app.ran == [] and app.flashed
 
 
+@pytest.mark.parametrize("answer", [True, False])
+@pytest.mark.parametrize("action, games, sent", [
+    ("_run_unify_colors", "4 games", ["unify", "--color", "White"]),
+    ("_run_randomize_entry_colors", "3 games", ["randomize"]),
+])
+def test_gui_asks_before_it_recolors_every_game(monkeypatch, config, action, games, sent, answer):
+    """One click recolored every game, hand-made colors and all."""
+    from spindoctor import gui
+    app = _gui_app(monkeypatch, _uc_color_var="White", _uc_system_var=gui._UC_EVERY_WHEEL,
+                   _uc_game_var=gui._UC_EVERY_GAME, _uc_keep_admin_var=False, _rz_seed_var="")
+    asked = _ask_with(monkeypatch, app, config, answer)
+    app._global_apply_var.set(True)
+    getattr(app, action)()
+    assert len(asked) == 1 and games in asked[0]
+    assert app.ran == ([["ledblinky", "colors", *sent, "--apply"]] if answer else [])
+
+
+def test_gui_only_previews_when_it_cant_count_the_games(monkeypatch):
+    app = _gui_app(monkeypatch, _rz_seed_var="")
+    app._run_background = lambda work, done, failed: failed(OSError("locked"))
+    app._global_apply_var.set(True)
+    app._run_randomize_entry_colors()
+    assert app.ran == [["ledblinky", "colors", "randomize"]]
+
+
+def _ask_with(monkeypatch, app, config, answer):
+    """Count in the same thread, and answer the question; returns the questions."""
+    from types import SimpleNamespace
+
+    from spindoctor import gui
+    asked = []
+    monkeypatch.setattr(gui, "load_config", lambda: config)
+    app._run_background = lambda work, done, failed: done(work())
+    app.messagebox = SimpleNamespace(askyesno=lambda title, text: asked.append(text) or answer)
+    return asked
+
+
 def test_gui_admin_buttons_one_game(monkeypatch):
     app = _gui_app(monkeypatch, _led_ingame_emu_var="Super_Nintendo_Entertainment_System",
                    _led_ingame_game_var="Some Game (USA)", _led_ingame_add_missing_var=True)
@@ -565,7 +665,7 @@ def test_gui_admin_buttons_one_game(monkeypatch):
     app._run_admin_leds()
     assert app.ran == [["ledblinky", "admin-leds", "set", "--exit", "off", "--pause", "Red",
                         "--lmouse-on", "--emulator", "Super_Nintendo_Entertainment_System",
-                        "--games", "Some Game (USA)", "--add-missing"]]
+                        "--game", "Some Game (USA)", "--add-missing"]]
 
 
 def test_gui_admin_buttons_game_needs_console(monkeypatch):
