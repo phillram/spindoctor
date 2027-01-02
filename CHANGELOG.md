@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Upgrade notes
 
-- **Install the Idle Tour and HyperSpin Watchdog again, and click Enable auto-run again for the intro swap and the wheel refresh,** so they wait for the intro video. Your settings files are kept.
+- **Install the Idle Tour and HyperSpin Watchdog again on Cabinet Tools, and click Update next to the login settings on Custom Wheels and Intro Video,** so they wait for the intro video. Your settings files are kept.
 
 ### Added
 
@@ -44,6 +44,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **Every command says what it does in plain words.** About 100 descriptions in Console, `--help`, and the command list were written for programmers, such as "Bootstrap a top-level console end-to-end". That one now says "Add a console, such as PS3 or Dreamcast, or the new games of one".
 - **Console lists every command with what it does, and finds one by your own words.** Before, you picked from one long list of 321 ready-made lines, or had to know the command. Now `favorites` finds `fav add`. The ready-made lines are still there, under **Ready-made lines** of the command they belong to.
 - **Picking a command in Console fills in the system from the sidebar and selects what is still missing.** Before, you replaced each `<SYSTEM>` by hand. A line you typed isn't lost when you pick another command: **Put my line back** returns it.
 - **Console says what Run will do before you click it.** It says whether the line only reports, previews, changes files, or deletes something for good. When it isn't sure, it says that the command may change files.
@@ -165,7 +166,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **The folder import preview names the files.** It gave only counts, and always said "copy". It now lists each file, the game it would go to, and what it would replace, for the action you chose.
 - **A misspelled system is an error.** `fetch-meta` and `fetch-media` said "All metadata complete" for it. They now suggest the closest name and exit with code 1. A system that has no games in its database yet is told to run `update-db` first.
 - **`fav sync` previews until `--apply`.** It was the only favorites command that saved at once, and the Sync favorites from HyperSpin button did so even with Apply changes off. It now lists the games it would add. Add `--apply` to your own scripts that run it; the wheel refresh at login needs no change.
-- **The auto-run buttons for the wheel refresh follow Apply changes.** Enable and Disable auto-run on Custom Wheels changed Windows' scheduled task with it off. They now preview then, like the ones on Intro Video.
+- **Turning the wheel refresh at login on or off follows Apply changes.** It changed Windows' scheduled task with Apply changes off. It now previews then, like the one on Intro Video.
 - **Everything SpinDoctor starts with the cabinet now waits until HyperSpin's intro video has ended, and for how long after it is a setting.** The Idle Tour and HyperSpin Watchdog loaded while the intro played, and the intro swap and wheel refresh ran a fixed time after login, which can be in the middle of a long intro; loading SpinDoctor then competes with the video. Their `.bat` files now watch HyperSpin's `log.txt` for the end of the intro (or a skipped one) and wait 2 more minutes before SpinDoctor loads. Set the minutes with `install-tools --after-intro-minutes` or `StartAfterIntroMinutes` in the Idle Tour and Watchdog settings files, with `introvideo install-autorun --delay-minutes` (it used to count from the login), or in the GUI on the Custom Wheels and Intro Video pages.
 - **The Intro Video page shows how long each video is, not its file size.** The Length column shows minutes and seconds, or "-" when the length can't be read (only MP4, M4V and MOV files give one). `introvideo list` still shows the size.
 - **The Windows downloads are built from pinned packages.** Each release took whatever versions were newest that day, with permission to publish at the same time. Every package is now pinned with its hash, and only the last step, which installs nothing, can publish and sign. If signing the build's origin fails twice, the release notes leave out the instructions to check it instead of sending you to a check that fails.
@@ -197,7 +198,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Small fixes on the Diagnostics page.** Opening a system's ROMs folder opens the one set in RocketLauncher. Restore RocketLauncher settings says there is nothing to restore when the file is in order, also without a saved copy. The check with a DAT file takes a path pasted with quotes, and a folder picked as the DAT file gets a message, not a crash.
 - **"Stop after this game" waits for the game.** It closed the game at once. A test now gets its result first, and a recording in progress is saved.
 - **Stop works while HyperSpin starts and while folders are listed.** It wasn't noticed then, so the window ended the run by force. When a stop cuts the last look for new files short, the report says so.
-- **Re-test failed uses the page's settings.** It ignored seconds, HyperSpin, and cleanup, so a slow game failed again at 20 seconds.
+- **Testing the failed games again uses the page's settings.** It ignored seconds, HyperSpin, and cleanup, so a slow game failed again at 20 seconds.
 - **The "interrupted" banner on Test games is right.** It now appears and clears when you open the page, tells a recording from a test, and stays away while a run is going elsewhere.
 - **A missing target folder fails at once.** `introvideo swap` tried for three minutes without a word. When the intro is in use, it now says that it waits.
 - **The intro pool takes videos only, and `.webm` counts as one.** A `.webm` was added and then ignored, and any other file was accepted.
@@ -242,9 +243,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Yes/no settings take on, off, yes, no, 1, and 0, and refuse anything else.** `config set backup_before_modify on` turned backups off, because only `true`, `yes`, and `1` counted as on, and every other word as off. Check yours with `spindoctor config show`. `config set --help` also lists the settings it left out, such as `ffmpeg_path` and `region_preferences`.
 - **Setup names every path that looks wrong.** Save said "Config validates" for a file as the ROMs folder, a folder as the MAME program, or a HyperSpin folder without `Databases`. It still saves, as a drive may be unplugged, but a message lists each problem. `config init` and `config set` do the same. Setup, both wizards, and `doctor` now agree that the Emulators and RocketLauncher folders are required too, so `doctor` fails when one is missing.
 - **Saving Setup no longer freezes the window on a slow network drive.** The folders are checked in the background.
-- **Test credentials tests what is on the page.** A field you had cleared was tested with the saved value. With no account filled in, it now says that nothing was tested.
+- **Testing your download accounts tests what is on the page.** A field you had cleared was tested with the saved value. With no account filled in, it now says that nothing was tested.
 - **Smaller Setup fixes.** The `*` on Save goes away when you undo an edit. A file dropped on a folder box, or a folder on a file box, is refused. Open works for an intro video that isn't there yet.
-- **`repath-system` (Migration, step 6) no longer writes wrong paths.** It went wrong when the system's name was in the path twice, added the folder again on a second run, accepted a folder that doesn't exist, and replaced several ROM folders with one. It now refuses a missing folder, changes only what moved, and lists the rest. It also fixes games that have their own INI, and each game's `WorkingFolder`.
+- **`repath-system` no longer writes wrong paths.** It went wrong when the system's name was in the path twice, added the folder again on a second run, accepted a folder that doesn't exist, and replaced several ROM folders with one. It now refuses a missing folder, changes only what moved, and lists the rest. It also fixes games that have their own INI, and each game's `WorkingFolder`.
 - **After a copy, `migrate` says how to switch to it.** It prints the settings to change. After a move, it names the links that still lead to the old folder and the HyperSpin settings that still hold it, and gives `repath-system` as the fix for PC games with their own INI. Before a move, it says that verify only checks copies, and the GUI's question no longer promises new settings when "Don't update config.json" is checked.
 - **`migrate --systems` takes names with a comma.** Repeat the option for each system. Names separated with commas still work.
 - **A failed copy of many files gives a short message.** It listed every file, up to 247,000 characters. It now gives the number and the first three.
@@ -320,7 +321,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Restoring a scrub puts back everything it deleted.** That now includes the wheels, their media, and their themes. Newer play statistics are copied first, and HyperSpin's databases get only their favorite marks back. The Restore page's prefilled folder now works.
 - **A full scrub that includes play statistics is refused while a game or launch test runs.**
 - **Scrub and Favorites refresh previews no longer change anything.** They used to create a backup folder and save `favorites.json`.
-- **Enable auto-run keeps the wait you set.** It used to go back to 2 minutes, for the wheel refresh and the intro swap.
+- **Updating what runs at login keeps the wait you set.** It used to go back to 2 minutes, for the wheel refresh and the intro swap.
 - **The first intro swap keeps the intro you had.** It used to overwrite one that wasn't in the pool. Now that one is copied to `Disabled\` first.
 - **Intro videos with the same name no longer block each other.** The second one is added, removed, or restored as `<name>_2`. A video that is already in `Disabled\` isn't added again: the message says how to restore it.
 - **Stop ends an intro conversion completely.** ffmpeg used to keep running and leave a partial file.
@@ -332,7 +333,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **A migration stops before it moves anything when a target folder already has files.** It skipped that folder and moved the rest. The preview now names the folder, and the earlier run if a stopped one left the files there.
 - **A migration keeps each system's own ROM folder setting right, and undo puts it back.** The setting kept naming the old folder.
 - **A migration lists the RocketLauncher settings that still name the old folder, and what fixes each.** Before, games just didn't start. Undo lists them too.
-- **Step 5 on the Migration page updates ROM paths only.** It could also change Main Menu wheels and replace emulator settings with options from another page.
+- **Update RocketLauncher INIs on the Migration page updates ROM paths only.** It could also change Main Menu wheels and replace emulator settings with options from another page.
 - **Migration accepts a bare drive, and can move folders within a nearly full one.** `E:` was saved as `E:Games`, and a move that only renames folders was refused for lack of space.
 - **LED brightness 100% gives back your own colors.** It pushed every color to full, so gray became white, and dimming couldn't be undone. SpinDoctor now keeps the originals beside `Color-RGB.ini`.
 - **Randomize colors keeps dark buttons dark and layouts with several colors.** It lit buttons you had turned off and gave all of a game's buttons one color.
@@ -353,7 +354,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **`theme-apply` names misspelled systems and files it couldn't replace.** It skipped them and reported success. It now ends with an error.
 - **Select all in the systems list no longer stops the run at Favorites.** SpinDoctor's own wheels and the Main Menu are left out.
 - **`update-db --all --remove-orphans` no longer empties merged wheels and the Toolkit.** They have no ROM folder, so every game was removed. `fetch-meta --all` and `fetch-media --all` leave these wheels out too, and no longer look up their games a second time.
-- **With All systems on, Restore DB backup and Save override name the one system they act on.**
+- **With All systems on, restoring a game list names the one system it acts on.**
 - **Mistyped passwords and keys stay hidden.** `config set screenscraper_pass=…`, other capitals, shortened options, and values with spaces showed the password in Output, History, and saved logs.
 - **Putting media in counts only the files that really went in.** A batch counted as put in even when some of its files were left out, so those were forgotten. They now keep waiting, with the reason. One left out because the game already had media replaces it only when you put in its own batch with Replace media on.
 - **Videos added to a batch that was already put in wait to be put in.** Carry on last recording added them to a batch marked as done, so they never reached the wheel.

@@ -453,7 +453,8 @@ game is closed and its play statistics are put back.
 
 ## Menus, shortcuts and stopping
 
-**File** opens configuration/library folders, and logs/manifests.
+**File** opens the settings file and the main folders. **Undo a change…** shows what
+History can undo.
 **Help** offers setup, release checks and About. The GUI checks GitHub for new
 releases; disable with `SPINDOCTOR_NO_UPDATE_CHECK=1`.
 

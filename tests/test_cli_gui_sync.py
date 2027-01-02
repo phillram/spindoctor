@@ -53,7 +53,6 @@ NO_BUTTON = {
     "fav sync": "a refresh of the Favorites wheel does it first",
     "backup info": "the restore window shows what is in a backup",
     "ignore list": "Maintenance lists the ignored games",
-
     "repath-system": "Fix paths on Migration does it for the whole library",
 }
 
@@ -78,27 +77,25 @@ ALLOWED_IMPORTS = {
     "config:FILE_SETTINGS", "config:REQUIRED_FOLDERS",
     # What History lists: the runs it keeps on disk, and the undo records (read only; `spindoctor undo` undoes them).
     ":run_history", ":undo_records",
-    # The wheels a list of systems leaves out, and the parts a page is built from.
-    "_wheels:systems_with_games", "gui_parts:Table", "gui_parts:menu_button",
+    # The wheels a list of systems leaves out.
+    "_wheels:systems_with_games",
     # What Games says a PC game starts and a scan finds (read only), what the rename question asks about (the command's
     # own plan, before it runs), and the row order a sort shows before it is saved.
     "pc_setup:PcSetup", "pc_setup:scan_wheel", ":pc_setup", "edit:plan_rename", "database:game_sort_key",
-    # The widgets pages are built from, and the window titles a system's settings start from.
-    "gui_parts:Fold", "gui_parts:Table", "gui_parts:menu_button", "rocketlauncher:EMULATOR_WINDOW_TITLES",
+    # The window titles a system's settings start from.
+    "rocketlauncher:EMULATOR_WINDOW_TITLES",
     # Reading what a check found back from its output, a free name for a saved file, and the folder to open.
     "_findings:COMMAND_PAGE", "_findings:Finding", "_findings:attention_lines", "_findings:read_attention",
     "_utils:unique_path", "audit:system_rom_folders",
-    # The parts pages are built from, and the free space shown beside the backup folder.
+    # The free space shown beside the backup folder.
     "_utils:free_bytes",
-    # Constants and argument formatting for command lines the GUI builds.
     # Whether a stopped recording can go on (read only), to offer Continue.
     ":gamecapture",
+    # Constants and argument formatting for command lines the GUI builds.
     "gamecapture:split_keys", "lightgun:demulshooter_default_targets", "scraper:extract_steam_app_id",
     "scraper:_fmt_duration", "scraper:MetadataError", "introvideo:IntroVideoError", "toolkit_helpers:HELPERS",
     "_wheels:DEFAULT_SYNTHETIC_NAMES", "startup_wait:MAX_MINUTES",
     "introvideo:VIDEO_EXTENSIONS", "playtime:format_duration",
-    # Widgets, not work.
-    "gui_parts:Fold", "gui_parts:Table",
 }
 
 # Backend imports through which the GUI still does work beside the CLI.

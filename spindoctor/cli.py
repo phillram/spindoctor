@@ -499,7 +499,7 @@ def _shown_setting(key: str, value):
 @click.option("--json", "as_json", is_flag=True,
               help="Print what `config set` can change as JSON: each setting's value, default, and what it does.")
 def config_show(as_json):
-    """Display current configuration.
+    """Show SpinDoctor's settings.
 
     Passwords and keys are never printed, only whether you have set one.
     """
@@ -556,7 +556,7 @@ def _parse_on_off(value: str) -> bool:
         raise ValueError(f"not a yes or a no: {value!r}") from None
 
 
-@config_group.command("set", help=f"""Set a configuration value.
+@config_group.command("set", help=f"""Change one of SpinDoctor's settings.
 
 Type a folder or file as a full path. Quotes around it are left out.
 For a true or false setting, on, off, yes, no, 1, and 0 work too.
@@ -666,7 +666,7 @@ _INIT_FIELDS: tuple[tuple[str, str, bool], ...] = (
 
 @config_group.command("init")
 def config_init():
-    """First-run setup wizard — prompt for every path-based config key in order.
+    """Set up SpinDoctor step by step: asks for each folder.
 
     Required paths have no default the first time; type them. For optional
     keys, press Enter (or type '-') to leave the value blank. Existing values
@@ -750,7 +750,7 @@ def config_init():
               help="Emit JSON for the GUI's Test accounts button to "
                    "consume.")
 def config_verify_credentials(ss_user, ss_pass, ss_devid, ss_devpassword, tgdb_key, as_json):
-    """Probe ScreenScraper and TheGamesDB to check the configured credentials.
+    """Test the logins for ScreenScraper and TheGamesDB.
 
     Each provider is contacted once. Values from ``--ss-user`` /
     ``--ss-pass`` / ``--tgdb-key`` override the saved config (so a GUI
@@ -882,7 +882,7 @@ def config_system_group():
 def config_system_set(system_name, screenscraper_id, thegamesdb_id,
                       rom_extensions, layout, emulator, rom_path, launchbox_platforms,
                       libretro_systems):
-    """Add or update overrides for SYSTEM_NAME.
+    """Give a system settings of its own, such as its emulator.
 
     Options left out keep what is saved. A blank value ("") removes that
     override, so the built-in default applies again.
@@ -959,7 +959,7 @@ def config_system_set(system_name, screenscraper_id, thegamesdb_id,
 @config_system_group.command("clear")
 @click.argument("system_name")
 def config_system_clear(system_name):
-    """Remove all overrides for SYSTEM_NAME (falls back to built-in defaults)."""
+    """Put a system's own settings back to the standard."""
     config = _cfg()
     if system_name not in config.system_overrides:
         console.print(f"[yellow]No overrides set for {system_name}.[/yellow]")
@@ -973,7 +973,7 @@ def config_system_clear(system_name):
 
 @config_system_group.command("list")
 def config_system_list():
-    """Show all per-system overrides."""
+    """List the systems with settings of their own."""
     config = _cfg()
     if not config.system_overrides:
         console.print("[dim]No system overrides configured.[/dim]")
@@ -1027,7 +1027,7 @@ def _save_game_ids(config: Config, system_name: str, game_name: str, ids: dict) 
                    "Stored for reference; use fetch-steam-media to download Steam media.")
 def config_game_override_set(system_name, game_name,
                              screenscraper_id_raw, thegamesdb_id_raw, steam_app_id_raw):
-    """Force specific scraper IDs or a Steam App ID for SYSTEM_NAME / GAME_NAME.
+    """Set a game's IDs at ScreenScraper, TheGamesDB, or Steam.
 
     All ID options accept either a bare integer/numeric string or a full URL
     copied from the scraper or Steam store page — the ID is extracted
@@ -1109,7 +1109,7 @@ def config_game_override_set(system_name, game_name,
 @click.argument("system_name")
 @click.argument("game_name")
 def config_game_override_clear(system_name, game_name):
-    """Remove the override for SYSTEM_NAME / GAME_NAME (falls back to normal matching)."""
+    """Forget the online IDs set for a game."""
     config = _cfg()
     if game_name not in config.game_overrides.get(system_name, {}):
         console.print(
@@ -1127,7 +1127,7 @@ def config_game_override_clear(system_name, game_name):
 @_single_system_option("--system", default=None, help="Limit to one system.")
 @click.option("--json", "as_json", is_flag=True, help="Print them as JSON: system, then game, then its IDs.")
 def config_game_override_list(system, as_json):
-    """Show all per-game scraper-ID overrides."""
+    """List the games with online IDs set by hand."""
     config = _cfg()
     overrides = config.game_overrides
     if system:
@@ -1180,7 +1180,7 @@ def emulator_title_group():
 @click.argument("emulator_name")
 @click.argument("window_title")
 def emulator_title_set(emulator_name, window_title):
-    """Map EMULATOR_NAME to WINDOW_TITLE for FadeTitle detection.
+    """Say what an emulator's window is called, so RocketLauncher finds it.
 
     \b
     Example:
@@ -1203,7 +1203,7 @@ def emulator_title_set(emulator_name, window_title):
 @emulator_title_group.command("remove")
 @click.argument("emulator_name")
 def emulator_title_remove(emulator_name):
-    """Remove a custom window-title mapping (falls back to built-in default)."""
+    """Put an emulator's window title back to the standard."""
     from .config import save_config
     config = _cfg()
     if emulator_name not in config.emulator_window_titles:
@@ -1216,7 +1216,7 @@ def emulator_title_remove(emulator_name):
 
 @emulator_title_group.command("list")
 def emulator_title_list():
-    """List all emulator window-title mappings (built-in + custom overrides)."""
+    """List the window titles SpinDoctor knows for each emulator."""
     from .rocketlauncher import EMULATOR_WINDOW_TITLES
     config = _cfg()
     merged = {**EMULATOR_WINDOW_TITLES, **config.emulator_window_titles}
@@ -1268,7 +1268,7 @@ def list_commands(as_json):
 @click.option("--pc-only", is_flag=True, help="Only systems configured to use PCLauncher in RocketLauncher.")
 @click.option("--json", "as_json", is_flag=True, help="Print system names as JSON.")
 def list_systems(pc_only, as_json):
-    """List all detected systems."""
+    """List your systems."""
     config = _checked_cfg()
     systems = get_systems(config)
     if pc_only:
@@ -1320,7 +1320,7 @@ def list_systems(pc_only, as_json):
               help="Print per system, as JSON: the number of games, the ROMs that aren't in the database, "
                    "the games without a ROM, and the ones that lack info or media.")
 def audit(system, all_systems, no_media, no_fuzzy, detailed, report, show_matched, as_json):
-    """Audit ROM files against the Hyperspin database and media assets.
+    """Find games with no ROM, info, or art, and ROMs on no wheel.
 
     Reports ROMs missing from the database, orphan DB entries, incomplete
     metadata, missing media, fuzzy-matched variants, and ignored games.
@@ -1798,7 +1798,7 @@ def _print_detailed_section(
 @click.option("--no-path", is_flag=True,
               help="Show only filenames rather than full paths (less wide).")
 def inspect(system, game, all_games, fmt, output, no_path):
-    """Show detailed per-file information for one game or a whole system.
+    """Show every file of a game: its ROM, art, and videos.
 
     \b
     For every game, shows:
@@ -1993,7 +1993,7 @@ def _write_inspect_csv(reports, path) -> None:
                    "SNES copier, iNES and fwNES headers are left out.")
 @_REPORT_OPTION
 def find_dupes(system, all_systems, cross_systems, by_content, report):
-    """Scan for duplicated games within a system (and optionally across systems).
+    """Find extra copies of the same game.
 
     \b
     Two ROMs are considered duplicates by default when their stems
@@ -2078,7 +2078,7 @@ def find_dupes(system, all_systems, cross_systems, by_content, report):
               help="Print full source → destination path for each file moved.")
 @_REPORT_OPTION
 def find_misplaced(system, all_systems, apply_moves_flag, undo, manifest_name, verbose, report):
-    """Scan for ROMs whose extension doesn't match the folder's system.
+    """Find files that are in the wrong system's folder.
 
     \b
     Surfaces files that probably belong to a different platform — e.g. a
@@ -2234,7 +2234,7 @@ def find_misplaced(system, all_systems, apply_moves_flag, undo, manifest_name, v
 def curate(system, all_systems, regions, include_proto, prefer_revision,
            apply_changes, action, yes, files_from, undo, manifest_file,
            list_manifests_flag, verbose):
-    """Curate region/version variants — keep the best, retire the rest.
+    """Keep the best copy of each game, and put the extra copies away.
 
     \b
     Groups every ROM in a system by its normalized title, then picks one
@@ -2504,7 +2504,7 @@ def curate(system, all_systems, regions, include_proto, prefer_revision,
               help="Print the full path of each file as it is deleted.")
 @_REPORT_OPTION
 def find_orphan_media(system, all_systems, apply_changes, files_from, yes, as_json, verbose, report):
-    """Find media files whose game no longer exists in DB or ROMs.
+    """Find art and videos of games you no longer have.
 
     \b
     Walks Media/<system>/{Wheel,Backgrounds,Artwork1..3,Video,Sound,Themes}
@@ -3116,7 +3116,7 @@ def mame_inputs_cmd(games, wheels, mame_exe, rompaths, panel_keys, players, show
                    "inner first then wrapper; pass `inner` or `wrapper` to "
                    "force one.")
 def verify_cmd(system, dat_path, show_good, match_mode):
-    """Verify ROM file integrity against a No-Intro / Redump / TOSEC DAT.
+    """Check ROMs against a No-Intro, Redump, or TOSEC DAT file.
 
     \b
     Each ROM is matched by SHA1, then CRC32, then size+name. Statuses:
@@ -3186,7 +3186,7 @@ def verify_cmd(system, dat_path, show_good, match_mode):
 @click.option("--all", "all_systems", is_flag=True, default=True,
               help="Aggregate across all systems (default).")
 def stats_cmd(system, all_systems):
-    """Coverage dashboard: % of games with metadata + media per system.
+    """Show how complete each system's info and art are.
 
     \b
     Reuses the audit pipeline so figures match what `spindoctor audit`
@@ -3350,7 +3350,7 @@ def fav_remove(system_name, rom_name, wheel, apply_changes):
               help="Print JSON: each favorite with whether HyperSpin marks it, and whether it is on "
                    "the Favorites wheel, after a look through every wheel's own list.")
 def fav_list(as_json):
-    """List every entry in the favorites store."""
+    """List your favorites."""
     from .favorites import favorite_rows, gone_favorites, load_store
     config = _cfg()
     store = load_store()
@@ -3477,7 +3477,7 @@ def fav_sync(verbose, apply_changes):
 @click.option("--verbose", "-v", is_flag=True,
               help="Show each console scanned during sync and each media file mirrored.")
 def fav_rebuild(media_mode, apply_changes, verbose):
-    """Regenerate the Favorites HyperSpin system + media + launchers.
+    """Make or update the Favorites wheel, with its media.
 
     \b
     Idempotent — safe to run on every boot. Steps:
@@ -3517,7 +3517,7 @@ def fav_rebuild(media_mode, apply_changes, verbose):
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Actually clear (default: dry-run preview).")
 def fav_clear(apply_changes):
-    """Empty the favorites store and remove the synthetic Favorites wheel.
+    """Empty the favorites list, and remove the Favorites wheel.
 
     \b
     Dry-run by default — prints what would be removed without touching disk.
@@ -3569,7 +3569,7 @@ def recent_group():
 @click.option("--verbose", "-v", is_flag=True,
               help="Show each media file mirrored.")
 def recent_rebuild(limit, target_system, media_mode, apply_changes, verbose):
-    """Rebuild the Recently Played system from RocketLauncher Statistics.ini files.
+    """Make or update the Recently Played wheel.
 
     \b
     Reads RocketLauncher's launch stats (no extra hooks required), keeps
@@ -3608,7 +3608,7 @@ def recent_rebuild(limit, target_system, media_mode, apply_changes, verbose):
 @click.option("--limit", type=int, default=20)
 @click.option("--json", "as_json", is_flag=True, help="Print JSON.")
 def recent_list(limit, as_json):
-    """Print the top-N games by last-played timestamp.
+    """List the games you played last.
 
     The × column is real plays, as in stats-report: RocketLauncher saves
     its play count two low, so 2 is added to counts from Data/Statistics.
@@ -3666,7 +3666,7 @@ def recent_list(limit, as_json):
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Actually delete files (default: dry-run preview).")
 def recent_clear(target_system, apply_changes):
-    """Remove the synthetic Recently Played wheel from disk.
+    """Remove the Recently Played wheel.
 
     \b
     Dry-run by default — prints what would be removed without touching disk.
@@ -4019,7 +4019,7 @@ def introvideo_restore(filenames, apply_changes):
               help="Copy the picked video over intro_video_target. Without "
                    "this flag, only a preview pick is printed.")
 def introvideo_swap(filename, apply_changes):
-    """Copy a random enabled video HyperSpin can play, or the one you name, over intro_video_target.
+    """Put in a random intro video, or the one you name.
 
     \b
     An intro that is there now and isn't in the pool, such as the one
@@ -4242,7 +4242,7 @@ def introvideo_convert(filenames, max_size, apply_changes):
                    "Task Scheduler task. Without this flag, only a "
                    "preview is printed.")
 def introvideo_install_autorun(delay_minutes, apply_changes):
-    """Register a Windows logon task that runs 'swap --apply' automatically.
+    """Put in a new intro video after each Windows login.
 
     \b
     No dependency on HyperSpin, RocketLauncher, or HyperHQ — this is a
@@ -4292,7 +4292,7 @@ def introvideo_install_autorun(delay_minutes, apply_changes):
               help="Remove the Windows Task Scheduler task. Without this "
                    "flag, only the current status is printed.")
 def introvideo_uninstall_autorun(apply_changes):
-    """Remove the Windows logon task registered by 'install-autorun'.
+    """Stop changing the intro video after each login.
 
     \b
     Without --apply, also doubles as a status check: reports whether the
@@ -4673,7 +4673,7 @@ def _stats_report_show(system, top_n, by_system, recent_only,
               help="Show each media file mirrored.")
 def stats_report_build_wheel(limit, target_system, media_mode,
                              output_dir, apply_changes, verbose):
-    """Build a synthetic 'Most Played' HyperSpin wheel from playtime stats.
+    """Make or update the Most Played wheel.
 
     \b
     Mirrors `recent rebuild` — top-N games by total playtime, written
@@ -4757,7 +4757,7 @@ def stats_report_build_wheel(limit, target_system, media_mode,
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Actually delete files (default: dry-run preview).")
 def stats_report_clear_wheel(target_system, apply_changes):
-    """Remove the synthetic Most Played wheel from disk.
+    """Remove the Most Played wheel.
 
     \b
     Dry-run by default — prints what would be removed without touching disk.
@@ -5113,7 +5113,7 @@ def autorefresh_status(as_json):
               help="Commit changes — DESTRUCTIVE.  Default is dry-run preview.")
 def scrub_cmd(scrub_favorites, scrub_stats, scrub_hs_favorites, backup_dir,
               systems, stats_games, stats_keep, apply_changes):
-    """Destructively reset cabinet data.  Requires --apply.
+    """Delete data from the cabinet, such as favorites and play statistics.
 
     \b
     Without any flag, --favorites and --stats are both cleared (full scrub).
@@ -5336,7 +5336,7 @@ def scrub_cmd(scrub_favorites, scrub_stats, scrub_hs_favorites, backup_dir,
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Commit the restore.  Default is dry-run preview.")
 def scrub_restore_cmd(backup_path: Path, apply_changes: bool):
-    """Restore files from a backup created by scrub --backup-dir.
+    """Put back what scrub deleted, from its backup.
 
     BACKUP_PATH is the timestamped folder produced by
     ``spindoctor scrub --backup-dir <dir>``,  e.g.
@@ -5696,7 +5696,7 @@ def _uninstall_startup_helpers(config, helpers, apply_changes: bool) -> None:
               help="Write the asset list as CSV. Without this, prints a "
                    "rich table to stdout.")
 def theme_scan(system, keyword, output):
-    """Inventory HyperSpin frontend overlay art (Special A/B + Frontend).
+    """List HyperSpin's own art.
 
     \b
     Walks <hyperspin>/Media/Frontend/Images/ and every per-system
@@ -5819,7 +5819,7 @@ def theme_scan(system, keyword, output):
               help="Print source → destination path for each file swapped.")
 def theme_apply(source_dir, target, systems, apply_changes, undo_path,
                 revert_system, list_manifests_flag, verbose):
-    """Replace HyperSpin frontend overlay art from a community pack.
+    """Replace HyperSpin's own art with a theme pack.
 
     \b
     Walks SOURCE_DIR for every PNG/JPG/etc., looks up each filename in
@@ -6002,7 +6002,7 @@ def theme_apply(source_dir, target, systems, apply_changes, undo_path,
                    "'frontend' (only Media/Frontend/Images), or a "
                    "system name (only that system's Special A/B).")
 def theme_pack_create(output_dir, target):
-    """Snapshot the cabinet's current frontend art into a community-pack tree.
+    """Save HyperSpin's own art as a theme pack.
 
     \b
     Copies every file from Media/Frontend/Images/ and per-system
@@ -6792,7 +6792,7 @@ def _remember_tools_menu_dir(config, folder: str) -> None:
                    "Without this flag the command shows a dry-run preview "
                    "of what would be removed.")
 def uninstall_tools(tools, add_to_system, output_dir, apply_changes):
-    """Remove SpinDoctor tool helpers installed by install-tools.
+    """Remove the helper programs install-tools put in.
 
     \b
     Reverses `spindoctor install-tools [--add-to-system <NAME>]`.
@@ -7679,7 +7679,7 @@ def ignore_list(system: Optional[str]):
 @_single_system_option("--system", "-s", default=None, help="Clear only this system's list.")
 @click.confirmation_option(prompt="Clear all ignore entries?")
 def ignore_clear(system: Optional[str]):
-    """Clear ignore list entries."""
+    """Empty the ignore list."""
     config = _cfg()
     if system:
         config.ignore_lists.pop(system, None)
@@ -7777,7 +7777,7 @@ def _cleanup_resolve_keys(
 
 @cleanup_group.command("categories")
 def cleanup_categories():
-    """List every cleanup category and its purpose."""
+    """List what can be cleaned up, and what each part is for."""
     from .cleanup import scan
     reports = scan(Config())    # with no folders set, so the cabinet isn't searched
     tbl = Table(title="Cleanup categories", box=box.ROUNDED)
@@ -7812,7 +7812,7 @@ def cleanup_categories():
 @click.option("--json", "as_json", is_flag=True, help="Print the categories as JSON, with sizes in bytes.")
 def cleanup_audit(detail: bool, categories: tuple[str, ...], report_csv: Optional[str],
                   older_than: Optional[int], keep_recent: Optional[int], as_json: bool):
-    """Show disk usage for each SpinDoctor cache and manifest category.
+    """Show how much space downloads, backups, and undo records take.
 
     \b
     Examples:
@@ -7943,7 +7943,7 @@ def cleanup_run(
     skip_confirm: bool,
     verbose: bool,
 ):
-    """Remove cached files. Defaults to dry-run; pass --apply to actually delete.
+    """Delete old downloads, backups, and undo records.
 
     \b
     Examples:
@@ -8125,7 +8125,7 @@ def match_group():
 @_single_system_option("--system", "-s", default=None)
 @click.option("--json", "as_json", is_flag=True, help="Print them as JSON: system, then game, then the choice.")
 def match_list(system: Optional[str], as_json: bool):
-    """Show cached match selections."""
+    """List the saved match choices."""
     from .matcher import list_cache, SKIP_SENTINEL
     cached = list_cache(system)
     if as_json:
@@ -8257,7 +8257,7 @@ def match_set(system: str, game: str, choice: str):
 @click.option("--game", "-g", default=None, help="Clear only this game's choice. Requires --system.")
 @click.confirmation_option(prompt="Clear cached match decisions?")
 def match_clear(system: Optional[str], game: Optional[str]):
-    """Delete cached match selections so games are re-evaluated."""
+    """Forget saved match choices, so the games are looked up again."""
     from .matcher import clear_cache, load_cache, save_cache
     if game:
         if not system:
@@ -8524,7 +8524,7 @@ _FETCHED_FIELDS = ("manufacturer", "year", "genre", "rating", "players")
 def fetch_meta(system, all_systems, game, source, fetch_all,
                interactive, skip_ambiguous, threshold, no_cache, clear_cache,
                apply_changes, output_dir):
-    """Fetch and update game metadata in the Hyperspin XML databases.
+    """Download missing game info, such as year, maker, and genre.
 
     For each game with missing fields, SpinDoctor queries the metadata source.
     When a ROM name contains variant tags (region, version, revision) those are
@@ -8817,7 +8817,7 @@ def _is_network_error(msg: str) -> bool:
 def fetch_media(system, all_systems, game, types, source, overwrite, pick_media,
                 interactive, skip_ambiguous, threshold, no_cache, apply_changes, verbose,
                 output_dir, report_csv, no_fit):
-    """Download media assets for games in the database.
+    """Download missing art and videos.
 
     Only downloads media that is missing unless --overwrite is passed.
     Media types: wheel, background, artwork, title, snap, fade, video,
@@ -9369,7 +9369,7 @@ def launchbox_db_status(offline, as_json):
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Download and index (default: say what would be downloaded).")
 def launchbox_db_update(force, apply_changes):
-    """Download LaunchBox's Metadata.zip and index it for --source launchbox.
+    """Download LaunchBox's game database, for info and art without a login.
 
     Downloads only when LaunchBox has published a newer file (or --force),
     then rebuilds the index, which takes a minute or two.
@@ -9474,7 +9474,7 @@ _STEAM_MEDIA_TYPES = ("video", "snap", "background", "artwork", "wheel")
 def fetch_steam_media(system, game, steam_id_raw, types,
                       video_index, snap_index, background_index, artwork_index, wheel_index,
                       overwrite, output_dir, hls_quality, apply_changes):
-    """Download media for a specific game from the Steam Store.
+    """Download one game's art and video from Steam.
 
     Fetches trailer video(s), in-game screenshots, per-game background,
     header artwork, and/or wheel image for a single game using its Steam
@@ -9687,7 +9687,7 @@ def fetch_steam_media(system, game, steam_id_raw, types,
                    "command prints what it would do and exits.")
 def media_add(system, game, media_type, source_file, move, overwrite,
               output_dir, apply_changes):
-    """Manually add a local media file for a specific game.
+    """Add a picture, video, or sound from this PC to a game.
 
     Copies (or moves) the file into the correct HyperSpin Media directory.
     Dry-run by default — re-run with --apply to commit.
@@ -9795,7 +9795,7 @@ def media_scan_cmd(
     report_csv, apply_import, action, overwrite, output_dir, as_json,
     undo, manifest_name, list_manifests_flag, verbose,
 ):
-    """Audit a folder of local media files against HyperSpin databases.
+    """Add a folder of art or videos to the games they belong to.
 
     \b
     Walks SOURCE_DIR, recognizing files by folder name (Wheels, Snaps,
@@ -11731,7 +11731,7 @@ def _commented_out_in(config, system: str, names) -> list[str]:
 )
 def update_db(system, all_systems, games, add_missing, remove_orphans, apply_changes,
               output_dir, strip_variants_cli):
-    """Sync Hyperspin XML databases to match ROM directories.
+    """Bring the wheels in line with your ROM folders.
 
     Adds stub entries for ROMs not in the database; optionally removes entries
     with no matching ROM.  Variant ROM names (region, version, revision) are
@@ -11995,7 +11995,7 @@ def _generate_config_backup(target: Path, config) -> Path:
               help="Write all output here instead of in-place.")
 def generate_config(all_systems, system, gen_rl, gen_menu, gen_stubs,
                     gen_global, overwrite_global, apply_changes, output_dir):
-    """Generate RocketLauncher INI files and the HyperSpin Main Menu database.
+    """Write RocketLauncher's settings for each system, and HyperSpin's main menu.
 
     \b
     What gets generated:
@@ -12302,7 +12302,7 @@ def _resolve_target(menu, system_or_index: str) -> str:
               help="With SYSTEM: write changes (default: dry-run).")
 @click.option("--output-dir", type=click.Path(), default=None)
 def mainmenu_show(system, apply, output_dir):
-    """Render the menu, or unhide SYSTEM if one is given.
+    """List the main menu, or show SYSTEM again after Hide.
 
     \b
     With no argument: render a numbered table of systems and visibility.
@@ -12383,7 +12383,7 @@ def _run_menu_mutation(mutation, system, label, apply, output_dir, *args,
 @click.option("--apply", is_flag=True, help="Write changes (default: dry-run).")
 @click.option("--output-dir", type=click.Path(), default=None)
 def mainmenu_reorder(system, position, apply, output_dir):
-    """Move SYSTEM to POSITION (1-indexed)."""
+    """Move SYSTEM to a place on the main menu: 1 is the first."""
     from .mainmenu import reorder
     _run_menu_mutation(reorder, system, f"reorder {system} → {position}", apply, output_dir, position, detailed_error=True)
 
@@ -12393,7 +12393,7 @@ def mainmenu_reorder(system, position, apply, output_dir):
 @click.option("--apply", is_flag=True)
 @click.option("--output-dir", type=click.Path(), default=None)
 def mainmenu_up(system, apply, output_dir):
-    """Move SYSTEM up by one slot."""
+    """Move SYSTEM up one place."""
     from .mainmenu import move_up
     _run_menu_mutation(move_up, system, f"move up: {system}", apply, output_dir)
 
@@ -12403,7 +12403,7 @@ def mainmenu_up(system, apply, output_dir):
 @click.option("--apply", is_flag=True)
 @click.option("--output-dir", type=click.Path(), default=None)
 def mainmenu_down(system, apply, output_dir):
-    """Move SYSTEM down by one slot."""
+    """Move SYSTEM down one place."""
     from .mainmenu import move_down
     _run_menu_mutation(move_down, system, f"move down: {system}", apply, output_dir)
 
@@ -12413,7 +12413,7 @@ def mainmenu_down(system, apply, output_dir):
 @click.option("--apply", is_flag=True)
 @click.option("--output-dir", type=click.Path(), default=None)
 def mainmenu_hide(system, apply, output_dir):
-    """Hide SYSTEM (sets enabled=\"No\")."""
+    """Hide SYSTEM on the main menu."""
     from .mainmenu import hide
     _run_menu_mutation(hide, system, f"hide: {system}", apply, output_dir)
 
@@ -12423,7 +12423,7 @@ def mainmenu_hide(system, apply, output_dir):
 @click.option("--apply", is_flag=True)
 @click.option("--output-dir", type=click.Path(), default=None)
 def mainmenu_add(system, apply, output_dir):
-    """Append SYSTEM to the Main Menu (idempotent).
+    """Put SYSTEM on the main menu.
 
     For the four synthetic wheels (Favorites, Most Played, Recently Played,
     Recompiled) this also installs all bundled media assets (wheel logo,
@@ -12536,7 +12536,7 @@ def mainmenu_add(system, apply, output_dir):
 @click.option("--apply", is_flag=True)
 @click.option("--output-dir", type=click.Path(), default=None)
 def mainmenu_remove(system, apply, output_dir):
-    """Remove SYSTEM from the Main Menu."""
+    """Take SYSTEM off the main menu."""
     from .mainmenu import remove_system
     config = _checked_cfg()
     menu = _load_menu_or_exit(config)
@@ -12675,7 +12675,7 @@ def _recode_piped(line, code_page):
 @mainmenu_group.command("edit")
 @click.option("--output-dir", type=click.Path(), default=None)
 def mainmenu_edit(output_dir):
-    """Interactive editor — accept commands at a prompt and confirm on quit.
+    """Change the main menu step by step in a terminal.
 
     \b
     Commands available at the prompt:
@@ -13275,7 +13275,7 @@ def _undo_calls(record, system: Optional[str]):
               help="Only the checks with a safe repair, and only what it would repair (with --apply: "
                    "repaired). Much faster than the whole check.")
 def doctor(apply_changes, repairs_only):
-    """Self-diagnose: paths, binaries, DB integrity, cache hygiene, integrations.
+    """Check the whole cabinet: folders, emulators, wheels, videos, and lights.
 
     Pass --apply to perform safe, idempotent repairs.
     """
@@ -13370,7 +13370,7 @@ def _doctor_repairs(config: Config, apply_changes: bool) -> None:
          "config.json, current backups, manifests, or the metadata cache.",
 )
 def self_doctor(fix):
-    """Diagnose SpinDoctor's own state (not the cabinet library).
+    """Check SpinDoctor itself, not the cabinet.
 
     `spindoctor doctor` checks the library. This command checks the
     state SpinDoctor accumulates inside `~/.spindoctor/` — orphan
@@ -14241,7 +14241,7 @@ def ledblinky_undo(copy_id, as_json, apply_changes):
 @ledblinky_group.command("inspect-rom")
 @click.argument("rom_name")
 def ledblinky_inspect_rom(rom_name):
-    """Diagnose why a ROM's LED colors may not be applying.
+    """Find out why a game's buttons don't light as set.
 
     Reads Colors.ini, controls.ini, LEDBlinkyControls.xml, and MAME listxml
     for the given ROM and reports what LEDBlinky would see — including
@@ -14497,7 +14497,7 @@ def ledblinky_audit(system, all_roms, report_csv):
 @click.option("--json", "as_json", is_flag=True,
               help="Print the names that would be removed from each file as JSON. Changes nothing.")
 def ledblinky_prune(apply_changes, no_backup, verbose, as_json):
-    """Remove controls.ini / Colors.ini entries for games in no wheel.
+    """Remove the light settings of games on no wheel.
 
     LEDBlinky loads both files in full when it starts (LoadMameFilesAtStartup=1)
     and answers HyperSpin only after that, so an entry for every MAME ROM on
@@ -14583,7 +14583,7 @@ def ledblinky_prune(apply_changes, no_backup, verbose, as_json):
               help="Skip media checks (faster on large libraries).")
 @click.option("--no-fuzzy", is_flag=True, help="Skip fuzzy ROM/DB matching.")
 def report(system, all_systems, fmt, output, no_media, no_fuzzy):
-    """Generate a read-only audit report without making any changes."""
+    """Write a report on the whole library."""
     config = _checked_cfg()
     systems = _resolve_systems(config, system, all_systems)
 
@@ -14674,7 +14674,7 @@ def report(system, all_systems, fmt, output, no_media, no_fuzzy):
                    "fetch-media --output-dir folder, to look at a batch before it goes in.")
 def preview_cmd(system, all_systems, output_dir, fmt, columns,
                 include_missing, single_game, open_in_browser, media_dir):
-    """Generate visual previews of a system's wheels / themes / media.
+    """Make a picture sheet of a wheel's art.
 
     \b
     Two output modes:
@@ -15005,7 +15005,7 @@ def ledblinky_fix(apply_changes, output_dir, no_backup, menus):
               help="Skip the .bak backup when writing in-place.")
 @click.option("--verbose", is_flag=True, help="Print the settings file path being patched.")
 def ledblinky_patch_settings(fe_lwa, ss_lwa, game_lwa, apply_changes, no_backup, verbose):
-    """Patch Settings.ini to fix animations and silence unused buttons.
+    """Choose the light animations, and turn unused buttons off.
 
     \b
     Patches keys in Settings.ini:
@@ -15119,7 +15119,7 @@ def ledblinky_colors_group():
 
 @ledblinky_colors_group.command("list")
 def ledblinky_colors_list():
-    """List all named color definitions from Color-RGB.ini.
+    """List the color names, and what each one is.
 
     Shows the name, native R/G/B intensity values (0-48 range as stored in
     the file), and the equivalent #RRGGBB hex code for reference.
@@ -15169,7 +15169,7 @@ def ledblinky_colors_list():
 @click.option("--no-backup", is_flag=True,
               help="Skip .bak backups when writing in-place.")
 def ledblinky_colors_edit(color_name, new_name, hex_color, rgb_values, apply_changes, no_backup):
-    """Edit a color definition and propagate the rename to all LEDBlinky files.
+    """Change or rename a color, everywhere it is used.
 
     \b
     COLOR_NAME  current name in Color-RGB.ini (e.g. 'Blue').
@@ -15311,7 +15311,7 @@ def ledblinky_colors_edit(color_name, new_name, hex_color, rgb_values, apply_cha
 @click.option("--no-backup", is_flag=True,
               help="Skip the .bak backup before writing.")
 def ledblinky_colors_add(name, hex_color, rgb_values, apply_changes, no_backup):
-    """Add a brand-new named color to Color-RGB.ini.
+    """Add a color name.
 
     \b
     NAME  the new color's name (must be unique, e.g. 'Turquoise').
@@ -15378,7 +15378,7 @@ def ledblinky_colors_add(name, hex_color, rgb_values, apply_changes, no_backup):
 @click.option("--verbose", is_flag=True,
               help="Print each section converted and the key mapping applied.")
 def ledblinky_colors_normalize(apply_changes, no_backup, verbose):
-    """Convert hex-format Colors.ini entries to named P1_BUTTON format.
+    """Change old color codes into color names.
 
     SpinDoctor-generated Colors.ini entries use bare hex values::
 
@@ -15462,7 +15462,7 @@ def ledblinky_colors_normalize(apply_changes, no_backup, verbose):
 @_apply_backup_options(_LB_APPLY_HELP, _LB_BACKUP_HELP)
 @click.option("--verbose", is_flag=True, help="Print the Color-RGB.ini path and color count scaled.")
 def ledblinky_colors_brightness(scale_pct, apply_changes, no_backup, verbose):
-    """Set the brightness of every Color-RGB.ini color.
+    """Make every color brighter or darker.
 
     Each color is set to PCT percent of its original, so shades such as Gray
     and DarkRed stay shades.  SpinDoctor keeps the originals in
@@ -15798,7 +15798,7 @@ def ledblinky_colors_unify(color, system, games, keep_admin, apply_changes, no_b
 @click.option("--verbose", is_flag=True,
               help="Print every key added (or replaced) per ROM.")
 def ledblinky_colors_sync_players(apply_changes, no_backup, override, verbose):
-    """Mirror P1 colors to all additional players based on controls.ini.
+    """Give the other players the colors of player 1.
 
     ``ledblinky generate`` writes Colors.ini sections with P1 keys only.
     When a game has multiple players (P2, P3, P4, …), those buttons have no
@@ -15982,7 +15982,7 @@ def ledblinky_fill_defaults(
     default_color, n_buttons, n_players, admin_buttons, admin_color,
     override_uniform, no_add_keys, system, apply_changes, no_backup, verbose,
 ):
-    """Add default Colors.ini entries for ROMs with no LED mapping.
+    """Give games with no colors a standard set.
 
     When a MAME ROM has no entry in Colors.ini, LedBlinky treats all of its
     buttons as inactive and turns them off (black).  Use this command to append
@@ -16188,7 +16188,7 @@ def ledblinky_admin_buttons_group():
 def ledblinky_admin_buttons_set(
     admin_player, colors_csv, uniform_color, button_count, apply_changes, no_backup, verbose,
 ):
-    """Set individual admin/cabinet button colors across ALL Colors.ini sections.
+    """Set the color of the Exit, Pause, and Select buttons for every game.
 
     This command walks every ROM section in ``Colors.ini`` and writes
     (or overwrites) the ``P{player}_BUTTON*`` keys for the admin/cabinet
@@ -16550,7 +16550,7 @@ def ledblinky_admin_leds_set(exit_, pause_, select_, search_off, lmouse_off,
                    "Repeat for more games.")
 @_apply_backup_options("Commit writes (default: dry-run).", "Skip the automatic .bak backup.")
 def ledblinky_admin_leds_randomize(buttons, seed, emulator, games, one_game, apply_changes, no_backup):
-    """Assign a random admin color per control group (per-game variety).
+    """Give the Exit, Pause, and Select buttons random colors.
 
     Each control group gets its own random colors from Color-RGB.ini. Games
     that share their emulator's DEFAULT group all get that group's colors, so
@@ -16702,7 +16702,7 @@ def _parse_lwax_hex_color(value: str) -> "tuple[int, int, int]":
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Write the file (default: dry-run preview).")
 def ledblinky_lwax_fade(hex_colors, labels, steps_per_leg, duration_ms, name, output_path, apply_changes):
-    """Generate a raw .lwax color-cycle fade animation.
+    """Make an animation that fades from color to color.
 
     Prints the flash check tier too (see `lwax flash-check`).
 
@@ -16757,7 +16757,7 @@ def ledblinky_lwax_fade(hex_colors, labels, steps_per_leg, duration_ms, name, ou
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Generate the files (default: dry-run preview).")
 def ledblinky_lwax_batch(output_dir, apply_changes):
-    """Generate the whole color-diverse pattern library (~280 raw .lwax files).
+    """Make the whole set of about 280 light animations.
 
     \b
     22 effect families x 5 variants (fade, sweep, rain, radial pulse, cyclone,
@@ -17070,7 +17070,7 @@ def ledblinky_lwax_cute(list_only, as_json, theme_name, pattern_key, colors1, co
 @ledblinky_lwax_group.command("flash-check")
 @click.argument("paths", nargs=-1, required=True, type=click.Path(exists=True, path_type=Path))
 def ledblinky_lwax_flash_check(paths):
-    """Score .lwax animations for flashing. Read-only.
+    """Check how much light animations flash.
 
     Pass files or folders (each folder's own *.lwax files, not its
     subfolders). Each file is replayed against LEDBlinkyInputMap.xml and
@@ -17248,7 +17248,7 @@ def _check_system_name(name: str) -> None:
                    "folder instead of the live HyperSpin folder.")
 def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
                pick_media, source, apply_changes, output_dir):
-    """Bootstrap a top-level console end-to-end (e.g. PS3, Dreamcast).
+    """Add a console, such as PS3 or Dreamcast, or the new games of one.
 
     Scaffolds the ROM/database folders, adds the Main Menu entry, downloads
     wheel/background/video for the system tile, builds the games database
@@ -17675,7 +17675,7 @@ def _print_program_changes(titles: dict, sections: dict, folders) -> None:
 def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
                   no_db, no_game_media, no_pclauncher, overwrite_pclauncher,
                   remove_missing, pick_media, source, apply_changes, output_dir, verbose):
-    """Bootstrap a PC/Windows/Steam games system end-to-end.
+    """Add a wheel of PC or Steam games, or the new games of one.
 
     \b
     Equivalent to ``add-system`` with PC-friendly defaults baked in:
@@ -18123,7 +18123,7 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
                    "PCLauncher INI is new or already exists.")
 def pc_rename(system_name, no_pclauncher, overwrite_pclauncher, no_interactive,
               apply_changes, verbose):
-    """Scan for new/changed games in an existing PC system and refresh PCLauncher INIs.
+    """Look for new and changed games of a PC wheel.
 
     \b
     Use this after dropping new .exe/.lnk files into <roms_dir>/<SYSTEM>/.
@@ -18306,7 +18306,7 @@ def pc_rename(system_name, no_pclauncher, overwrite_pclauncher, no_interactive,
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Write the updated INI (default: preview only).")
 def pc_fix_exe(system_name, game, exe_path, list_candidates, apply_changes):
-    """Fix the Application= path in a per-game PCLauncher INI.
+    """Correct the program a PC game starts.
 
     Use this when a game launches the wrong executable — e.g. an uninstaller,
     setup helper, or cache file was picked up instead of the real .exe.
@@ -18642,7 +18642,7 @@ def _read_pc_set_csv(path: Path, problems: list) -> list:
               help="Write the changed INIs under this folder (Modules\\PCLauncher\\...), "
                    "starting from the copy already there, else the live INI.")
 def pc_set(system_name, game, settings, csv_file, apply_changes, output_dir):
-    """Set PCLauncher keys (Parameters, ExitMethod, …) in games' launch INIs.
+    """Change how PC games start and close.
 
     \b
     PCLauncher reads each game's Application, Parameters, WorkingFolder,
@@ -18856,7 +18856,7 @@ def pc_set(system_name, game, settings, csv_file, apply_changes, output_dir):
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Write updated INIs (default: preview only).")
 def repath_system(system_name, new_rom_path, apply_changes):
-    """Re-prefix game paths in a PCLauncher system INI after moving games to a new drive.
+    """Change the folder of a PC wheel's games after you moved them.
 
     Updates the RocketLauncher files that name the system's game folder:
 
@@ -19060,7 +19060,7 @@ def repath_system(system_name, new_rom_path, apply_changes):
 @click.option("--manifest", "manifest_name", default=None, metavar="FILE", help=_NAMED_RECORD_HELP)
 def organize(system_name, no_sort, axes, overwrite_sort, restructure,
              apply_changes, undo, manifest_name):
-    """Populate sort wheels and (optionally) restructure ROMs into folders.
+    """Make wheels by genre, year, letter, and maker, or give each game a folder.
 
     \b
     What this does:
@@ -19301,7 +19301,7 @@ def _print_some(title: str, lines: list, *, style: str = "yellow", most: int = 1
 @click.option("--verbose", is_flag=True,
               help="Print each file/folder being copied.")
 def backup_create(target, include, label, apply_changes, as_json, verbose):
-    """Create a new backup of selected library components.
+    """Back up your setup, or the parts of it you pick.
 
     A file that can't be read doesn't stop the rest: the backup is marked
     incomplete, with the reasons, and the command exits with code 1. The same
@@ -19450,7 +19450,7 @@ def backup_create(target, include, label, apply_changes, as_json, verbose):
               help="Emit JSON instead of a human-readable table — used by "
                    "the GUI's Backup & Restore tab.")
 def backup_list(target, as_json):
-    """List backups under a target folder.
+    """List the backups in a folder.
 
     \b
     The status says whether a backup can be trusted:
@@ -19571,7 +19571,7 @@ def backup_info(backup_path):
               help="Print each file/folder being restored.")
 def backup_restore(backup_path, include, use_current_paths, overwrite, keep_newer, as_json, apply_changes,
                    verbose):
-    """Restore from a backup back to the library paths.
+    """Put a backup back.
 
     Files that aren't in the backup stay where they are. SpinDoctor's own
     settings are merged into the current ones: without --overwrite, or with
@@ -19791,7 +19791,7 @@ def backup_sidecar_group():
 @click.option("--json", "as_json", is_flag=True,
               help="Emit JSON instead of a human-readable table — used by the GUI.")
 def backup_sidecar_list(file, as_json):
-    """List ``.YYYYMMDD_HHMMSS.bak`` siblings of FILE, newest first.
+    """List the automatic copies of FILE, newest first.
 
     Without FILE, list every copy that can undo one change, newest first: those
     of single files, what a reset of the favorites or play statistics deleted
@@ -19876,7 +19876,7 @@ def _list_saved_copies(as_json: bool) -> None:
               help="Execute the restore. Without this flag, prints the "
                    "intended copy as a dry-run.")
 def backup_sidecar_restore(file, source, apply_changes):
-    """Restore FILE from a ``.YYYYMMDD_HHMMSS.bak`` sidecar.
+    """Put back FILE from one of its automatic copies.
 
     Backs up the current FILE first (when it exists) so the restore
     itself can be rolled back via another ``backup sidecar restore``
@@ -19998,7 +19998,7 @@ def _diff_order(key: str) -> list:
               help="Limit the diff to one component. Same names as "
                    "`backup create --include` (roms, databases, media, etc.).")
 def diff(backup_folder, component):
-    """Compare a spindoctor-backup-… folder against the live cabinet tree.
+    """Show what changed since a backup.
 
     \b
     Lists which files have been added, deleted, or modified in each
@@ -20173,7 +20173,7 @@ def diff(backup_folder, component):
                    "settings file.")
 def migrate(target, include, systems, apply_changes, keep_source, verify,
             no_update_config, preserve_names, undo_path, list_manifests, as_json, verbose):
-    """Migrate the library to a new drive.
+    """Move or copy the library to another drive.
 
     \b
     Move (or copy) ROMs, HyperSpin, Emulators, RocketLauncher, and LEDBlinky
@@ -20668,7 +20668,7 @@ def _print_edit_table(plan: dict, title: str) -> None:
 def batch_edit(system, all_systems, filters, game, set_clauses, clear_fields, append_clauses,
                prepend_clauses, csv_file, apply_changes, report_path, undo_manifest,
                list_manifests_flag, output_dir):
-    """Edit metadata fields across many games in one shot.
+    """Change the info of many games at once.
 
     \b
     --from-csv gives each game its own values instead: the CSV's first line
@@ -21138,7 +21138,7 @@ def _do_rename_or_clone(*, clone: bool, system, game, to, display_name,
               help="Print each file path moved / updated after the rename completes.")
 def rename_cmd(system, game, to_name, display_name, apply_changes, undo_manifest,
                list_manifests_flag, output_dir, verbose):
-    """Rename a game's ROM, DB entry, and every media file in one shot.
+    """Rename a game, with its ROM, info, and media.
 
     \b
     A .cue, .gdi or .m3u in the ROM folder that names a renamed file names
@@ -21184,7 +21184,7 @@ def rename_cmd(system, game, to_name, display_name, apply_changes, undo_manifest
               help="Print each file path copied / updated after the clone completes.")
 def clone_cmd(system, game, to_name, display_name, apply_changes, undo_manifest,
               list_manifests_flag, output_dir, verbose):
-    """Duplicate a game (ROM, DB entry, all media) under a new name.
+    """Copy a game, with its ROM, info, and media, under a new name.
 
     \b
     A copied .cue, .gdi or .m3u names the copied files.
@@ -21230,7 +21230,7 @@ def _wheel_to_edit(system: str, config: Config):
 @click.option("--verbose", "-v", is_flag=True,
               help="Show full metadata (year, manufacturer, genre, enabled).")
 def game_list_cmd(system, verbose):
-    """List all games in a system's wheel database with their position.
+    """List a wheel's games, with their places.
 
     \b
     Examples:
@@ -21278,7 +21278,7 @@ def game_list_cmd(system, verbose):
               help="Write the edited DB into <output-dir>/Databases/<system>/ "
                    "instead of the live HyperSpin tree.")
 def game_remove_cmd(system, game_names, apply_changes, verbose, remove_pclauncher, output_dir):
-    """Remove one or more games from a system's wheel database.
+    """Take games off a wheel. Their files stay.
 
     Removes the <game> entries from the system XML, in one save.  The ROM
     and media files are NOT deleted — use this when you want the games gone
@@ -21463,7 +21463,7 @@ def _game_move_impl(system, game_name, direction_or_pos, apply_changes, verbose,
 @click.argument("position", type=int)
 @_game_move_options
 def game_move_cmd(system, game_name, position, apply_changes, verbose, output_dir):
-    """Move a game to a specific position in the wheel order.
+    """Move a game to a place on its wheel.
 
     Position is 1-based (1 = first on the wheel).
 
@@ -21480,7 +21480,7 @@ def game_move_cmd(system, game_name, position, apply_changes, verbose, output_di
 @click.argument("game_name")
 @_game_move_options
 def game_move_up_cmd(system, game_name, apply_changes, verbose, output_dir):
-    """Move a game up one position in the wheel order.
+    """Move a game up one place on its wheel.
 
     \b
     Examples:
@@ -21495,7 +21495,7 @@ def game_move_up_cmd(system, game_name, apply_changes, verbose, output_dir):
 @click.argument("game_name")
 @_game_move_options
 def game_move_down_cmd(system, game_name, apply_changes, verbose, output_dir):
-    """Move a game down one position in the wheel order.
+    """Move a game down one place on its wheel.
 
     \b
     Examples:
@@ -21519,7 +21519,7 @@ def game_move_down_cmd(system, game_name, apply_changes, verbose, output_dir):
               help="Write the edited DB into <output-dir>/Databases/<system>/ "
                    "instead of the live HyperSpin tree.")
 def game_sort_cmd(system, sort_by, apply_changes, verbose, output_dir):
-    """Sort all games in a system's wheel database alphabetically.
+    """Sort a wheel by name.
 
     Leading articles (The, A, An) are ignored so "The Legend of Zelda"
     sorts under L, matching HyperSpin's own wheel sort convention.
@@ -21574,7 +21574,7 @@ def game_sort_cmd(system, sort_by, apply_changes, verbose, output_dir):
               help="Write the edited DB into <output-dir>/Databases/<system>/ "
                    "instead of the live HyperSpin tree.")
 def game_save_order_cmd(system, order_file, apply_changes, output_dir):
-    """Save a custom game order to a system's wheel database.
+    """Save a wheel's games in an order of your own.
 
     Reads an ordered list of ROM names from --order-file (one name per line)
     and writes that order to the system's XML database.  Games not listed in
@@ -21629,7 +21629,7 @@ def game_save_order_cmd(system, order_file, apply_changes, output_dir):
 @click.option("--report", "report_csv", type=click.Path(dir_okay=False), default=None,
               help="Write a CSV report to this path.")
 def tools_audit_cmd(extra_paths, max_depth, show_unknown, report_csv):
-    """Audit third-party arcade tools installed on this PC.
+    """List the other arcade programs on this PC.
 
     \b
     Read-only.  Scans HyperSpin\\Tools, RocketLauncher\\Modules, the
@@ -21886,7 +21886,7 @@ def lightgun_audit():
               help="Write the INI changes. Without this flag, dry-run only.")
 @click.option("--verbose", is_flag=True, help="Print the INI path and Pre/Post launch commands written.")
 def lightgun_configure(system, target, extra_args, apply_changes, verbose):
-    """Wire DemulShooter pre/post-launch hooks into a system's RL INI."""
+    """Start DemulShooter with a system's games."""
     from rich.text import Text
 
     from . import lightgun as lg
@@ -21957,7 +21957,7 @@ def lightgun_configure(system, target, extra_args, apply_changes, verbose):
 @click.option("--exact", is_flag=True,
               help="Match only when the query equals the title (case-insensitive).")
 def find_global(query: str, limit: int, exact: bool):
-    """Search every configured system's HyperSpin database for *query*.
+    """Find a game on any wheel by part of its name.
 
     Replaces Hypersearch — type a title, get every system that has it.
     """

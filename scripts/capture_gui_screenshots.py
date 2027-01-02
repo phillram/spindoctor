@@ -185,10 +185,6 @@ def _find_box(parent, title: str):
             return child
         if child.winfo_class() == "TLabelframe" and str(child.cget("text")) == title:
             return child
-        fold = getattr(child, "_spindoctor_fold", None)
-        if fold is not None and fold.title == title:
-            fold.open()
-            return child
         found = _find_box(child, title)
         if found is not None:
             return found
