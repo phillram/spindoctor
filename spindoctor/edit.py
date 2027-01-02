@@ -9,6 +9,7 @@ Two related features that share infrastructure:
   that updates the ROM file, the database ``<game>`` entry, every media
   slot (wheel/snap/video/theme/...) and any RocketLauncher per-game files.
   Disc sheets (``.cue``, ``.gdi``, ``.m3u``) then name the renamed files.
+  A rename also edits what else names the game: :mod:`spindoctor.rename_refs`.
   ``clone`` is the same plan but copies instead of renaming, so users can
   stand up a hack/translation alongside the original.
 
@@ -18,7 +19,6 @@ Both produce a JSON manifest under ``~/.spindoctor/`` (``edits/`` or
 """
 from __future__ import annotations
 
-import base64
 import fnmatch
 import json
 import os
@@ -29,12 +29,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Optional
 
-from .config import CONFIG_DIR, Config
+from .config import CONFIG_DIR, Config, get_rom_extensions
 from .database import GameEntry, load_database
 from .discs import rename_in_sheet, sheet_target
 from .media import MEDIA_DIR_MAP, MEDIA_EXTENSIONS
-from .rocketlauncher import _win_safe_stem
-from .rocketlauncher import _read_windows_text_with_encoding
+from .rocketlauncher import (
+    _read_system_default_emulator,
+    _read_windows_text_with_encoding,
+    _win_safe_stem,
+    guess_emulator,
+)
 from ._text import decode_windows_text
 from ._utils import (
     _WIN_FILENAME_FORBIDDEN,
@@ -44,7 +48,9 @@ from ._utils import (
     unique_path,
     win_safe_folder,
 )
-from ._undo import begin_step, checkpoint, complete_step, finish_undo, undo_entries
+from ._undo import (
+    begin_step, checkpoint, complete_step, finish_undo, pack_bytes, undo_entries, unpack_bytes,
+)
 
 
 EDIT_DIR = CONFIG_DIR / "edits"
@@ -678,16 +684,20 @@ class RenameOperation:
 @dataclass
 class FileChange:
     """One concrete file move/copy or DB edit produced by a rename plan."""
-    kind: str  # rom | sheet | media | db | rl-pclauncher
+    kind: str  # rom | sheet | media | db | rl-pclauncher | rl-module | names
     src: Optional[Path]
     dest: Optional[Path]
     media_type: str = ""
     note: str = ""
-    ini_old_section: str = ""  # rl-pclauncher: section header to replace
-    ini_new_section: str = ""  # rl-pclauncher: replacement section header
-    # rom, sheet: the ROM folder's old entry names -> new ones, when *dest* is a
-    # disc sheet that names them.
+    ini_old_section: str = ""  # rl-pclauncher, rl-module: section header to replace
+    ini_new_section: str = ""  # rl-pclauncher, rl-module: replacement section header
+    # rom, sheet: what was renamed in the ROM folder *sheet_root* (old path in it
+    # -> new name), when *dest* is a disc sheet that names it. Its lines are
+    # relative to *sheet_at*, where it was before.
     sheet_names: dict[str, str] = field(default_factory=dict)
+    sheet_root: Optional[Path] = None
+    sheet_at: Optional[Path] = None
+    name_edit: str = ""  # names: how the file names the game (rename_refs)
 
 
 @dataclass
@@ -695,6 +705,10 @@ class RenamePlan:
     """The full set of changes a rename or clone would make."""
     op: RenameOperation
     file_changes: list[FileChange] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)     # what keeps its name, and why
+    warnings: list[str] = field(default_factory=list)  # what the new name may break
+    problems: list[str] = field(default_factory=list)  # what couldn't be renamed
+    manifest: Optional[Path] = None                    # the undo record, once files may have moved
 
     @property
     def is_clone(self) -> bool:
@@ -765,8 +779,8 @@ def _rewrite_pclauncher_section(ini_path: Path, old_section: str, new_section: s
 
 
 def _sheet_after_rename(data: bytes, sheet: Path, root: Path, names: dict[str, str]) -> bytes:
-    """*data* of the disc sheet *sheet*, naming *root*'s entries by their new
-    *names*.  Raises ``UnicodeEncodeError`` when its encoding can't hold one."""
+    """*data* of the disc sheet at *sheet*, naming what *names* renamed in *root*
+    by its new name.  Raises ``UnicodeEncodeError`` when its encoding can't hold one."""
     new_names = {old.casefold(): new for old, new in names.items()}
 
     def new_name(reference: str) -> Optional[str]:
@@ -777,11 +791,15 @@ def _sheet_after_rename(data: bytes, sheet: Path, root: Path, names: dict[str, s
             return None
         # Names and the separators between them, by turns.
         pieces = re.split(r"([\\/]+)", reference)
-        at = len(pieces) + 1 - 2 * len(inside)
-        if not inside or at < 0 or pieces[at].casefold() != inside[0].casefold():
-            return None
-        pieces[at] = new_names.get(inside[0].casefold(), pieces[at])
-        return "".join(pieces)
+        changed = False
+        for depth in range(len(inside), 0, -1):
+            at = len(pieces) - 1 - 2 * (len(inside) - depth)
+            if at < 0 or pieces[at].casefold() != inside[depth - 1].casefold():
+                break
+            new = new_names.get("/".join(inside[:depth]).casefold())
+            if new is not None:
+                pieces[at], changed = new, True
+        return "".join(pieces) if changed else None
 
     text, encoding = decode_windows_text(data)
     return rename_in_sheet(text, sheet.suffix, new_name).encode(encoding, errors="surrogateescape")
@@ -793,12 +811,12 @@ def _plan_sheets(root: Path, changes: list[FileChange], *, clone: bool) -> None:
     That is the game's own sheet, and for a rename also a playlist or sheet
     beside it: a clone leaves the original files where those look for them.
     """
-    names = {ch.src.name: ch.dest.name for ch in changes if ch.src and ch.dest}
+    names = {ch.src.relative_to(root).as_posix(): ch.dest.name for ch in changes if ch.src and ch.dest}
     moving = {ch.src: ch for ch in changes}
     paths = [(ch.src, ch.dest) for ch in changes if ch.src and ch.dest]
     for folder, new_folder in list(paths):
         if folder.is_dir():
-            paths += [(p, new_folder / p.name) for p in sorted(folder.iterdir())]
+            paths += [(p, new_folder / p.name) for p in sorted(folder.iterdir()) if p not in moving]
     if names and not clone:
         paths += [(p, p) for p in sorted(root.iterdir()) if p not in moving]
     for src, dest in paths:
@@ -806,7 +824,7 @@ def _plan_sheets(root: Path, changes: list[FileChange], *, clone: bool) -> None:
             continue
         try:
             before = src.read_bytes()
-            after = _sheet_after_rename(before, dest, root, names)
+            after = _sheet_after_rename(before, src, root, names)
         except UnicodeEncodeError as exc:
             raise ValueError(
                 f"{src.name} names files this renames, but it is saved as {exc.encoding}, which "
@@ -820,7 +838,172 @@ def _plan_sheets(root: Path, changes: list[FileChange], *, clone: bool) -> None:
             change = FileChange(kind="sheet", src=dest, dest=dest, note="edit")
             changes.append(change)
         change.note += "; updates the file names in it"
-        change.sheet_names = names
+        change.sheet_names, change.sheet_root, change.sheet_at = names, root, src
+
+
+def _other_game_named(db, name: str, renamed: str = "") -> Optional[str]:
+    """A game called *name* in any capitals, other than *renamed*: HyperSpin and
+    Windows take both for the same name."""
+    return next((g for g in db.games() if g.casefold() == name.casefold() and g != renamed), None)
+
+
+def _same_file(src: Path, dest: Path) -> bool:
+    """Whether *dest* is *src* in other capitals, which Windows finds as the same file."""
+    if str(src) == str(dest) or src.parent != dest.parent or src.name.casefold() != dest.name.casefold():
+        return False
+    try:
+        return os.path.samefile(src, dest)
+    except OSError:
+        return False
+
+
+def _rom_changes(folder: Path, old: str, new: str, *, clone: bool, setup) -> tuple[list[FileChange], list[str]]:
+    """The game's files and folder directly in *folder*, and a note for each that
+    keeps its name because *setup* (the wheel's PCLauncher settings) starts it there."""
+    changes: list[FileChange] = []
+    notes: list[str] = []
+
+    def stays(path: Path) -> bool:
+        if clone or not setup.names_path(old, path.name):
+            return False
+        needed = setup.found_by_name(old)
+        if needed is not None and (needed == path or path in needed.parents):
+            raise ValueError(
+                f"the game's PCLauncher settings start it from {path}, and RocketLauncher also looks for "
+                f"{needed.name} by the game's name, so it would not start under a new one. Set Skipchecks to "
+                f"Rom Only for {setup.system} in RocketLauncherUI, then rename it")
+        notes.append(f"{path} keeps its name: the game's PCLauncher settings start it from there.")
+        return True
+
+    def named(where: Path) -> list[Path]:
+        return [p for p in sorted(where.iterdir())
+                if os.path.normcase(p.stem) == os.path.normcase(old) and p.is_file()]
+
+    for path in named(folder) if folder.exists() else []:
+        if not stays(path):
+            changes.append(FileChange(kind="rom", src=path, dest=folder / f"{new}{path.suffix}",
+                                      note="copy" if clone else "move"))
+    own = folder / old
+    if own.is_dir() and not stays(own):
+        # RocketLauncher looks for <folder>\<game>\<game>.<type>, so the file in
+        # it takes the new name too. A program's files, and a game's data files,
+        # know each other by name.
+        inside = sorted(own.iterdir())
+        types = _rom_types(setup)
+        ours = named(own) if not clone and not any(p.suffix.lower() == ".exe" for p in inside) else []
+        renamed, left = False, []
+        for path in sorted(ours, key=lambda p: p.suffix.lower() not in types):
+            if path.suffix.lower() not in types:
+                if not renamed:
+                    break       # what goes with the ROM is called what the ROM is
+                if not _SAVE_TYPES.fullmatch(path.suffix):
+                    left.append(path.name)
+                    continue
+            by = _named_by(path, inside)
+            if by is None:
+                changes.append(FileChange(kind="rom", src=path, dest=own / f"{new}{path.suffix}", note="move"))
+                renamed = True
+            else:
+                notes.append(f"{path} keeps its name, because {by.name} beside it names it. "
+                             "If the game doesn't start after this, undo the rename.")
+        if left:
+            notes.append(f"These keep their names in {folder / new}: {', '.join(left)}. "
+                         "Rename any that the game needs under its new name.")
+        changes.append(FileChange(kind="rom", src=own, dest=folder / new,
+                                  note="copytree" if clone else "move"))
+    return changes, notes
+
+
+# Disc images, and the files an emulator finds by the image's name.
+_DISC_FILES = (".cue", ".bin", ".iso", ".img", ".gdi", ".chd", ".m3u", ".cdi",
+               ".ccd", ".sub", ".sbi", ".mds", ".mdf")
+
+
+# What an emulator keeps for a game under its ROM's name: saves, memory cards,
+# save states, and the cheats and patches it loads.
+_SAVE_TYPES = re.compile(r"\.(?:srm|sav|sra|eep|fla|mpk|mcr|mcd|mc|ps2|brm|bkr|bcr|rtc|dsv|nv|nvr|state\d*|cht|ips|bps|ups)",
+                         re.IGNORECASE)
+
+
+def _rom_types(setup) -> set[str]:
+    """The types a file with the game's name in the game's own folder can have as its ROM."""
+    source = setup.look.source(setup.system) if setup.look else None
+    return {*get_rom_extensions(setup.system), *_DISC_FILES,
+            *(f".{ext.lower().lstrip('.')}" for ext in (source.exts if source else ()))}
+
+
+def _named_by(path: Path, files: Iterable[Path]) -> Optional[Path]:
+    """The one of *files* that names *path*. A disc sheet doesn't count, as it gets
+    the new name, and neither does a checksum list, as no game reads it."""
+    name = path.name.casefold()
+    for other in files:
+        if other == path or other.suffix.lower() in (".cue", ".gdi", ".m3u", ".sfv", ".md5", ".sha1"):
+            continue
+        try:
+            if not other.is_file() or other.stat().st_size > 1_000_000:
+                continue
+            data = other.read_bytes().replace(b"\0", b"")   # UTF-16 too
+        except OSError:
+            continue
+        if any(name in data.decode(encoding, "replace").casefold() for encoding in ("utf-8", "cp1252")):
+            return other
+    return None
+
+
+def _other_wheels(config: Config, system: str, folder: Path, game: str) -> list[str]:
+    """The other wheels that list *game* and have RocketLauncher look for it in *folder*."""
+    from .audit import RomPathIndex
+    from .curate import _listed_names
+
+    out = []
+    for other in RomPathIndex(config).users(folder):
+        try:
+            if other.casefold() != system.casefold() and game.casefold() in _listed_names(other, config):
+                out.append(other)
+        except (OSError, ValueError):   # a database that can't be read names no games
+            continue
+    return out
+
+
+def _rom_folders_elsewhere(config: Config, system: str, game: str, new_name: str) -> tuple[list[Path], str]:
+    """The folders that hold *game*'s ROM when the wheel's own doesn't have it at
+    its top, or why the ROM can't be renamed."""
+    from .audit import RomPathIndex, find_system_roms
+
+    roms_root = Path(config.roms_dir) / system
+    index = RomPathIndex(config)
+    found = find_system_roms(system, config, [game], index).roms.get(game)
+    if found is not None and index.look is not None and index.look.modules_dir() in found.path.parents:
+        return [], ""   # its launcher INI, which takes the new name below
+    if found is not None and found.path.stem.casefold() == game.casefold():
+        files = [found.path]
+    else:
+        types = {*get_rom_extensions(system), *_DISC_FILES}
+        files = [p for p in sorted(roms_root.rglob("*")) if p.stem.casefold() == game.casefold()
+                 and p.suffix.lower() in types and p.is_file()] if roms_root.is_dir() else []
+    folders: list[Path] = []
+    for path in files:
+        folder = path.parent
+        if folder.name.casefold() == game.casefold() and folder != roms_root:
+            folder = folder.parent
+        others = [s for s in index.users(folder) if s.casefold() != system.casefold()]
+        if others and folder != roms_root:
+            return [], f"{path} is in a folder that {', '.join(others)} also uses"
+        if folder not in folders:
+            folders.append(folder)
+    if not folders and find_system_roms(system, config, [new_name], index).roms.get(new_name) is not None:
+        return [], ""   # renamed already, for another wheel with the same ROM folder
+    return folders, "" if folders else f"no file named '{game}' was found for {system}"
+
+
+def _mame_warning(config: Config, system: str, new_name: str) -> str:
+    emulator = (_read_system_default_emulator(system, Path(config.rocketlauncher_dir))
+                if config.rocketlauncher_dir else "") or guess_emulator(system)
+    if "mame" not in emulator.lower():
+        return ""
+    return (f"MAME knows a game by the name of its zip file, so it won't start one called '{new_name}' "
+            "unless that is a MAME name too. To change only the title HyperSpin shows, keep the name and "
+            "edit the description.")
 
 
 def plan_rename(
@@ -843,11 +1026,14 @@ def plan_rename(
         raise ValueError("old_name and new_name are identical")
 
     db = load_database(system, config.databases_dir)
+    db.ensure_writable()
     existing = db.get(old_name)
     if existing is None:
         raise ValueError(f"{old_name!r} not in {system} database")
-    if db.get(new_name) is not None:
-        raise ValueError(f"target name already exists in DB: {new_name!r}")
+    taken = _other_game_named(db, new_name, "" if clone else old_name)
+    if taken is not None:
+        raise ValueError(f"{system} already has a game called {taken!r}"
+                         + ("" if taken == new_name else " (capitals don't count)"))
 
     op = RenameOperation(
         system=system,
@@ -857,33 +1043,33 @@ def plan_rename(
         new_display_name=new_display_name or "",
         keep_original=clone,
     )
-    changes: list[FileChange] = []
+    plan = RenamePlan(op=op)
+    mame = _mame_warning(config, system, new_name)
+    if mame:
+        plan.warnings.append(mame)
 
     # 1) ROM file (or per-game folder).
+    from .pc_setup import NOT_SET_UP, PcSetup
+    setup = PcSetup(system, config)
     roms_root = Path(config.roms_dir) / system
-    rom_candidates = [
-        p for p in roms_root.iterdir()
-        if os.path.normcase(p.stem) == os.path.normcase(old_name)
-    ] if roms_root.exists() else []
-    rom_folder = roms_root / old_name if (roms_root / old_name).is_dir() else None
+    changes, plan.notes = _rom_changes(roms_root, old_name, new_name, clone=clone, setup=setup)
+    _plan_sheets(roms_root, changes, clone=clone)
+    # A game PCLauncher starts has its program in its settings: no ROM to rename.
+    if not changes and not clone and (setup.state(old_name) == NOT_SET_UP or setup.found_by_name(old_name)):
+        folders, why_not = _rom_folders_elsewhere(config, system, old_name, new_name)
+        for folder in folders:
+            here, notes = _rom_changes(folder, old_name, new_name, clone=clone, setup=setup)
+            _plan_sheets(folder, here, clone=clone)
+            changes += here
+            plan.notes += notes
+        if why_not:
+            plan.problems.append(f"The ROM was not renamed: {why_not}. The game can't start "
+                                 f"until its ROM is named '{new_name}' too.")
 
-    for rom_path in rom_candidates:
-        if rom_path.is_file():
-            target = roms_root / f"{new_name}{rom_path.suffix}"
-            changes.append(FileChange(
-                kind="rom",
-                src=rom_path,
-                dest=target,
-                note="copy" if clone else "move",
-            ))
-    if rom_folder is not None:
-        target = roms_root / new_name
-        changes.append(FileChange(
-            kind="rom",
-            src=rom_folder,
-            dest=target,
-            note="copytree" if clone else "move",
-        ))
+    others = _other_wheels(config, system, roms_root, old_name) if changes and not clone else []
+    if others:
+        plan.warnings.append(f"'{old_name}' is also on {', '.join(others)}, with the same ROM. "
+                             "It won't start from there until you rename it there too.")
 
     # RocketLauncher finds a ROM by the database name, so the file can't take a
     # cleaned-up name the way media does. Windows would read "/" as a folder and
@@ -895,8 +1081,6 @@ def plan_rename(
             f"{new_name!r} can't be used as a file name on Windows; "
             f"remove {' '.join(bad)}"
         )
-
-    _plan_sheets(roms_root, changes, clone=clone)
 
     # 2) DB entry.
     changes.append(FileChange(
@@ -940,7 +1124,41 @@ def plan_rename(
     if clone and any(ch.src is not None and ch.src == ch.dest and ch.kind != "sheet"
                      for ch in changes):
         raise ValueError("clone names resolve to the same file after Windows filename sanitization")
-    return RenamePlan(op=op, file_changes=changes)
+
+    # 5) Everything else that names the game. A clone is another game: it starts
+    # without favorites, play statistics and the rest.
+    if not clone:
+        from . import rename_refs
+
+        if rl_dir is not None and rl_dir.is_dir():
+            from .launchscreen import media_dir
+
+            follow: list[FileChange] = []
+            for kind in ("Fade", "Bezels"):
+                folder = media_dir(rl_dir) / kind / system
+                if (folder / win_safe_folder(old_name)).is_dir():
+                    follow.append(FileChange(
+                        kind="media", src=folder / win_safe_folder(old_name),
+                        dest=folder / win_safe_folder(new_name), media_type=f"RocketLauncher {kind.lower()}",
+                        note="move"))
+            for module in rename_refs.module_folders(rl_dir):
+                ini = module / system / f"{_win_safe_stem(old_name)}.ini"
+                if ini.is_file() and not any(ch.src == ini for ch in changes):
+                    follow.append(FileChange(
+                        kind="rl-module", src=ini, dest=ini.with_name(f"{_win_safe_stem(new_name)}.ini"),
+                        note="move", ini_old_section=old_name, ini_new_section=new_name))
+            for ch in follow:
+                if ch.dest != ch.src and ch.dest.exists() and not _same_file(ch.src, ch.dest):
+                    plan.notes.append(f"{ch.src} keeps its name: there is a '{ch.dest.name}' already, which stays.")
+                else:
+                    changes.append(ch)
+        edits, both, cant = rename_refs.find_name_edits(config, system, old_name, new_name)
+        changes += [FileChange(kind="names", src=edit.path, dest=edit.path, note=edit.what, name_edit=edit.how)
+                    for edit in edits]
+        plan.notes += both
+        plan.problems += cant
+    plan.file_changes = changes
+    return plan
 
 
 def _move_or_copy(src: Path, dest: Path, *, clone: bool) -> None:
@@ -954,13 +1172,35 @@ def _move_or_copy(src: Path, dest: Path, *, clone: bool) -> None:
         shutil.move(str(src), str(dest))
 
 
+def _why_statistics_wait(edits: Iterable[str]) -> str:
+    """Why the play statistics can't get another name for a game now, or ""."""
+    from ._testrun import ActiveRunError, refuse_during_test_run
+    from .statsclear import rocketlauncher_running
+
+    if "statistics" not in edits:
+        return ""
+    if rocketlauncher_running():
+        return ("RocketLauncher is running, and would write this game's play statistics back under the "
+                "name it has now. Close it, then try again.")
+    try:
+        # Its recovery compares the statistics with those from before the test.
+        refuse_during_test_run("rename a game that has play statistics")
+    except ActiveRunError as exc:
+        return str(exc)
+    return ""
+
+
 def apply_rename(
     plan: RenamePlan,
     config: Config,
     output_dir: Optional[Path] = None,
     manifest_dir: Optional[Path] = None,
 ) -> tuple[list[FileChange], Optional[Path]]:
-    """Execute *plan*: file moves/copies then DB edit, then write manifest."""
+    """Execute *plan*: file moves/copies then DB edit, then write manifest.
+
+    A file that only names the game and can't be edited is left, and added to
+    ``plan.problems``.
+    """
     op = plan.op
     clone = op.keep_original
     applied: list[FileChange] = []
@@ -972,10 +1212,14 @@ def apply_rename(
         if clone and ch.src is not None and ch.src == ch.dest and ch.kind != "sheet":
             raise ValueError("refusing to clone a file onto itself")
         if (ch.dest is not None and ch.dest != ch.src
-                and (ch.dest.exists() or ch.dest.is_symlink())):
+                and (ch.dest.exists() or ch.dest.is_symlink())
+                and not _same_file(ch.src, ch.dest)):
             raise FileExistsError(
                 f"refusing to overwrite existing target: {ch.dest}"
             )
+    wait = _why_statistics_wait(ch.name_edit for ch in plan.file_changes)
+    if wait:
+        raise RuntimeError(wait)
 
     # Validate the DB before moving files, but save it last.
     db = load_database(op.system, config.databases_dir)
@@ -985,7 +1229,7 @@ def apply_rename(
         raise RuntimeError(
             f"database changed under us: {op.old_rom_name!r} no longer present"
         )
-    if db.get(op.new_rom_name) is not None:
+    if _other_game_named(db, op.new_rom_name, "" if clone else op.old_rom_name) is not None:
         raise RuntimeError(f"database changed under us: {op.new_rom_name!r} now exists")
 
     out_dir = manifest_dir or RENAME_DIR
@@ -1004,6 +1248,7 @@ def apply_rename(
         "db_state": "untouched",
     }
     checkpoint(manifest_path, data)
+    plan.manifest = manifest_path
 
     # 2) Files first, DB last. Persist intent before even a partial copy.
     db_change: Optional[FileChange] = None
@@ -1013,7 +1258,7 @@ def apply_rename(
             db_change = ch
             continue
         assert ch.src is not None and ch.dest is not None
-        if ch.src == ch.dest and ch.kind not in ("rl-pclauncher", "sheet"):
+        if str(ch.src) == str(ch.dest) and ch.kind not in ("rl-pclauncher", "rl-module", "sheet", "names"):
             # Shared sanitized media names need no copy or undo entry.
             continue
         entry = {
@@ -1023,18 +1268,28 @@ def apply_rename(
             "media_type": ch.media_type,
             "clone": clone,
         }
+        if ch.kind == "names":
+            problem = _edit_name(ch, entry, op, manifest_path, data)
+            if problem:
+                plan.problems.append(problem)
+            else:
+                applied.append(ch)
+            continue
         if ch.sheet_names:
             sheet_before = ch.src.read_bytes()
-            entry["sheet_before"] = base64.b64encode(sheet_before).decode("ascii")
+            sheet_root = ch.sheet_root or roms_root
+            sheet_at = ch.sheet_at or ch.dest
+            entry["sheet_before"] = pack_bytes(sheet_before)
             entry["sheet_names"] = ch.sheet_names
-            entry["sheet_root"] = str(roms_root)
+            entry["sheet_root"] = str(sheet_root)
+            entry["sheet_at"] = str(sheet_at)
         begin_step(manifest_path, data, "moves", entry)
-        if ch.src != ch.dest:
+        if str(ch.src) != str(ch.dest):
             _move_or_copy(ch.src, ch.dest, clone=clone)
         if ch.sheet_names:
             atomic_write_bytes(ch.dest, _sheet_after_rename(
-                sheet_before, ch.dest, roms_root, ch.sheet_names))
-        if ch.kind == "rl-pclauncher" and ch.ini_old_section and ch.ini_new_section:
+                sheet_before, sheet_at, sheet_root, ch.sheet_names))
+        if ch.kind in ("rl-pclauncher", "rl-module") and ch.ini_old_section and ch.ini_new_section:
             _rewrite_pclauncher_section(ch.dest, ch.ini_old_section, ch.ini_new_section)
         complete_step(manifest_path, data, entry)
         applied.append(ch)
@@ -1047,11 +1302,11 @@ def apply_rename(
         enabled=existing.enabled or "Yes",
         extra_attrs=dict(existing.extra_attrs),
     )
-    if not clone:
-        db.remove_game(op.old_rom_name)
-    # A letter-jump marker stays with the list (remove_game passes it on),
-    # so the renamed or cloned entry doesn't add a second stop.
-    db.upsert_copy(renamed, was=existing)
+    if clone:
+        # The letter-jump marker stays with the original: no second stop.
+        db.upsert_copy(renamed, was=existing)
+    else:
+        db.rename_game(op.old_rom_name, renamed)
 
     # Use explicit output_dir only — do NOT fall back to config.output_dir.
     out_root = output_dir
@@ -1079,17 +1334,96 @@ def apply_rename(
     return applied, manifest_path
 
 
+def _edit_name(ch: FileChange, entry: dict, op: RenameOperation, manifest_path: Path, data: dict) -> str:
+    """Put the new name in *ch*'s file, or say why it kept the old one."""
+    from .rename_refs import edited
+
+    begun = False
+    try:
+        before = ch.src.read_bytes()
+        after = edited(before, ch.name_edit, op.old_rom_name, op.new_rom_name, op.system)
+        entry["name_edit"] = ch.name_edit
+        entry["name_before"] = pack_bytes(before)
+        begin_step(manifest_path, data, "moves", entry)
+        begun = True
+        atomic_write_bytes(ch.dest, after)
+    except (OSError, ValueError, LookupError) as exc:
+        if begun:
+            data["moves"].remove(entry)
+            complete_step(manifest_path, data, entry)
+        return f"{ch.src} still has the old name ({exc})."
+    complete_step(manifest_path, data, entry)
+    return ""
+
+
+def _restore_name(entry: dict, old: str, new: str, system: str) -> str:
+    """Put the old name back in a file :func:`_edit_name` changed: its exact bytes,
+    or only the name when it was written again since. Returns what happened."""
+    from .rename_refs import NameTaken, edited, why_copy_stays
+
+    path, how = Path(entry["dest"]), entry["name_edit"]
+    wait = _why_statistics_wait([how])
+    if wait:
+        raise OSError(wait)
+    before = unpack_bytes(entry["name_before"])
+    try:
+        current = path.read_bytes()
+    except FileNotFoundError:
+        return "gone since: nothing to put back"
+    try:
+        renamed = edited(before, how, old, new, system)
+        if current != renamed:
+            stays = why_copy_stays(current, renamed, old, new) if how == "module-section" else ""
+            if stays:
+                return f"left as is: {stays}"
+            before = edited(current, how, new, old, system, undo=True)
+    except NameTaken:
+        return f"left as is: it has settings for both '{old}' and '{new}' now"
+    except (ValueError, LookupError) as exc:
+        raise OSError(f"{path}: {exc}") from exc
+    if current != before:
+        atomic_write_bytes(path, before)
+    return "restored"
+
+
 def _restore_sheet(entry: dict) -> None:
     """Put back the disc sheet a rename edited: its exact bytes, or only the
     old file names when it was edited again since."""
     sheet, root, names = Path(entry["dest"]), Path(entry["sheet_root"]), entry["sheet_names"]
-    before = base64.b64decode(entry["sheet_before"])
+    # An older manifest doesn't say where the sheet was: it read from there too.
+    sheet_at = Path(entry.get("sheet_at") or sheet)
+    before = unpack_bytes(entry["sheet_before"])
     current = sheet.read_bytes()
     if current == before:
         return
-    if current != _sheet_after_rename(before, sheet, root, names):
-        before = _sheet_after_rename(current, sheet, root, {new: old for old, new in names.items()})
+    if current != _sheet_after_rename(before, sheet_at, root, names):
+        def moved(path: str) -> str:
+            parts = path.split("/")
+            return "/".join(names.get("/".join(parts[:i + 1]), part) for i, part in enumerate(parts))
+
+        back = {moved(old): old.rsplit("/", 1)[-1] for old in names}
+        before = _sheet_after_rename(current, root / moved(sheet_at.relative_to(root).as_posix()), root, back)
     atomic_write_bytes(sheet, before)
+
+
+def _renamed_on(manifest_path: Path, config: Config, system: str, name: str) -> str:
+    """What *name* is called now, when a rename that can still be undone changed it since."""
+    try:
+        db = load_database(system, config.databases_dir)
+        if db.get(name) is not None:
+            return ""
+        for path in manifest_path.parent.glob(f"{RENAME_MANIFEST_PREFIX}*.json"):
+            try:
+                later = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if (path != manifest_path and isinstance(later, dict) and not later.get("clone")
+                    and (later.get("system"), later.get("old_name")) == (system, name)
+                    and db.get(later.get("new_name", "")) is not None):
+                return later["new_name"]
+    except (OSError, ValueError):
+        pass    # the undo itself says what is wrong
+    return ""
 
 
 def undo_rename(
@@ -1102,6 +1436,11 @@ def undo_rename(
     old_name = data.get("old_name", "")
     new_name = data.get("new_name", "")
     is_clone = bool(data.get("clone"))
+    later = _renamed_on(manifest_path, config, system, new_name)
+    if later:
+        return [FileChange(kind="db", src=None, dest=None, note=(
+            f"restore failed: {new_name!r} was renamed to {later!r} since. Undo that rename first. "
+            "Nothing was changed"))]
 
     reversed_changes: list[FileChange] = []
     completed = set()
@@ -1109,20 +1448,30 @@ def undo_rename(
 
     # Reverse file moves last-first so we mirror the apply order.
     entries = list(undo_entries(data, "moves", completed, errors))
-    for entry in reversed(entries):
+    # The names in other files go back last, and like the database only with the files.
+    files_left = bool(errors)
+    for entry in sorted(reversed(entries), key=lambda e: e.get("kind") == "names"):
         src = Path(entry["src"])
         dest = Path(entry["dest"])
         kind = entry.get("kind", "")
         try:
-            if src == dest and (kind not in ("rl-pclauncher", "sheet")
-                                or (kind == "sheet" and not dest.exists())):
+            if kind == "names":
+                if files_left:
+                    continue
+                note = _restore_name(entry, old_name, new_name, system)
+                completed.add(entry["dest"])
+                reversed_changes.append(FileChange(kind=kind, src=dest, dest=src, note=note))
+                continue
+            in_place = str(src) == str(dest)
+            if in_place and (kind not in ("rl-pclauncher", "rl-module", "sheet")
+                             or (kind == "sheet" and not dest.exists())):
                 # Older manifests recorded unchanged, shared media as copies.
                 # A playlist deleted since has no names to put back.
                 completed.add(entry["dest"])
                 continue
             if not dest.exists():
                 raise FileNotFoundError(f"missing during undo: {dest}")
-            if is_clone and src != dest:
+            if is_clone and not in_place:
                 # The clone copied — undo by deleting the copies.
                 if dest.is_dir():
                     shutil.rmtree(dest)
@@ -1130,15 +1479,18 @@ def undo_rename(
                     dest.unlink()
                 note = "deleted clone copy"
             else:
-                if src != dest and (src.exists() or src.is_symlink()):
+                recased = _same_file(dest, src)
+                if not in_place and not recased and (src.exists() or src.is_symlink()):
                     raise FileExistsError(f"Destination already exists: {src}")
-                if kind == "rl-pclauncher":
+                if kind in ("rl-pclauncher", "rl-module"):
                     # Rewrite before moving, so a failed edit remains retryable
                     # at the manifest's destination path.
                     _rewrite_pclauncher_section(dest, new_name, old_name)
                 if entry.get("sheet_before"):
                     _restore_sheet(entry)
-                if src != dest:
+                if recased:
+                    os.rename(dest, src)
+                elif not in_place:
                     move_no_replace(dest, src)
                 note = "restored"
             completed.add(entry["dest"])
@@ -1146,6 +1498,7 @@ def undo_rename(
         except (OSError, UnicodeError) as exc:
             note = f"restore failed: {exc}"
             errors.append(note)
+            files_left = files_left or kind != "names"
             reversed_changes.append(FileChange(kind=kind, src=dest, dest=src, note=note))
 
     # DB undo runs only once every file move succeeded, so a retry finishes
@@ -1158,14 +1511,14 @@ def undo_rename(
                 db.load()
             else:
                 db = load_database(system, config.databases_dir)
-            db.remove_game(new_name)
-            if not is_clone:
-                before = data.get("db_before") or {}
-                if before:
-                    db.upsert_copy(GameEntry(**{
-                        k: v for k, v in before.items()
-                        if k in GameEntry.__dataclass_fields__
-                    }))
+            before = {k: v for k, v in (data.get("db_before") or {}).items()
+                      if k in GameEntry.__dataclass_fields__}
+            if is_clone or not before:
+                db.remove_game(new_name)
+            elif db.get(new_name) is not None:
+                db.rename_game(new_name, GameEntry(**before))
+            else:
+                db.upsert_copy(GameEntry(**before))
             db.save(tmp_dir=config.effective_atomic_tmp_dir)
             reversed_changes.append(FileChange(
                 kind="db", src=None, dest=None,

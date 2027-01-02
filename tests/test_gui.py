@@ -803,6 +803,58 @@ def test_build_sort_wheels_follows_apply_changes(monkeypatch, apply_on):
         app.root.destroy()
 
 
+@pytest.mark.parametrize("apply_on, answer, runs", [(True, True, True), (True, False, False), (False, None, True)])
+def test_restructure_asks_before_it_moves_rom_files(monkeypatch, apply_on, answer, runs):
+    app = _process_gui(monkeypatch)
+    app._run_cli = Mock()
+    app.messagebox.askyesno = Mock(return_value=answer)
+    app._organize_system_var = _Value("Sega Saturn")
+    app._organize_no_sort_var = app._organize_overwrite_sort_var = _Value(False)
+    app._organize_restructure_var, app._global_apply_var = _Value(True), _Value(apply_on)
+    app._run_organize()
+    assert app._run_cli.called is runs
+    assert app.messagebox.askyesno.called is apply_on
+    if apply_on:
+        assert "moves the ROM files of 'Sega Saturn'" in app.messagebox.askyesno.call_args.args[1]
+
+
+def test_the_override_form_never_saves_one_systems_values_to_another(monkeypatch, config_home):
+    from spindoctor import config
+
+    config.save_config(config.Config(system_overrides={
+        "Sega Saturn": {"emulator": "SSF", "rom_path": "J:/Saturn"}, "MAME": {"emulator": "MAME"}}))
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._select_page("Systems")
+        calls, notes = [], []
+        monkeypatch.setattr(app, "_run_cli", lambda _bin, args, on_complete=None: (
+            calls.append(list(args)), on_complete(0)))
+        monkeypatch.setattr(app, "_flash_status", lambda text, **_k: notes.append(text))
+        app._current_system_var.set("Sega Saturn")
+        app._push_current_system()
+        assert (app._ovr_emulator_var.get(), app._ovr_rom_path_var.get()) == ("SSF", "J:/Saturn")
+
+        app._ovr_emulator_var.set("Mednafen")
+        app._current_system_var.set("MAME")
+        app._push_current_system()
+        assert (app._ovr_emulator_var.get(), app._ovr_rom_path_var.get()) == ("MAME", "")
+        assert "Your unsaved changes for Sega Saturn were dropped" in notes[-1]
+        app._save_system_override()
+        assert calls == [] and "no field was changed" in notes[-1]
+
+        # A changed field is saved, a blanked one is removed, the others aren't sent.
+        app._ovr_system_var.set("Sega Saturn" + gui._NOT_IN_WHEEL_SUFFIX)
+        app._ovr_system_var.set("Sega Saturn")
+        app._ovr_rom_path_var.set("")
+        app._ovr_layout_var.set("flat")
+        app._save_system_override()
+        assert calls == [["config", "system", "set", "Sega Saturn", "--layout", "flat", "--rom-path", ""]]
+        app._save_system_override()
+        assert len(calls) == 1
+    finally:
+        app.root.destroy()
+
+
 @pytest.mark.parametrize("label, command", [
     ("Restore RocketLauncher settings", ["rl-settings", "--restore"]),
     ("Fix lost play times", ["play-times"]),
@@ -4516,6 +4568,53 @@ def test_gwm_remove_passes_remove_pclauncher_when_checked(monkeypatch):
     assert argv[argv.index("--system") + 1] == "PC Games"
 
 
+def test_the_pclauncher_box_is_for_one_removal(monkeypatch):
+    """It stayed ticked, so the next game lost its INI too."""
+    app = object.__new__(gui._SpinDoctorGUI)
+    app._gwm_tree = SimpleNamespace(selection=lambda: ("1",))
+    app._global_apply_var, app._gwm_remove_pclauncher_var = _Value(True), _Value(True)
+    app.messagebox = SimpleNamespace(askyesno=lambda *_a, **_k: True)
+    app._gwm_data = [{"name": "Peglin", "description": "Peglin"}]
+    app._gwm_loaded_system = "PC Games"
+    app._gwm_repopulate_tree = app._gwm_count_label = Mock()
+    monkeypatch.setattr(app, "_run_cli", lambda _binary, _args, on_complete: on_complete(0))
+    app._gwm_remove()
+    assert app._gwm_data == [] and app._gwm_remove_pclauncher_var.get() is False
+
+
+def test_picking_a_row_picks_the_game_to_rename_and_fix(monkeypatch, tmp_path):
+    """With one game highlighted, Rename and Apply fix acted on another."""
+    app = _fixexe_gui(monkeypatch, [tmp_path / "PC Games" / name for name in ("Celeste", "Hades Two")])
+    monkeypatch.setattr(gui, "load_config",
+                        lambda: SimpleNamespace(roms_dir=str(tmp_path), databases_dir=tmp_path / "none"))
+    later = _Later(monkeypatch, app)
+    app._rename_system_var = app._gwm_system_var = app._fixexe_system_var
+    app._rename_game_var, app._rename_to_var, app._rename_game_combo = _Value(), _Value("New"), {}
+    app._gwm_loaded_system = "PC Games"
+    monkeypatch.setattr(app, "_load_games_for_system", lambda _system: ["Celeste", "Hades: Two", "Elsewhere"])
+    row = ["2"]
+    app._gwm_tree = SimpleNamespace(selection=lambda: row)
+    app._gwm_data = [{"name": name} for name in ("Celeste", "Hades: Two", "Elsewhere")]
+    app._fixexe_system_var.set("PC Games")
+    app._refresh_fixexe_games()
+    app._gwm_pick_game()
+    app._refresh_rename_games()
+    while later.jobs:                           # the folders are read after the row was picked
+        later.finish()
+    app._run_rename_or_clone("rename")
+    app._run_fixexe()
+    row[0] = "3"                                # a game with no folder here
+    app._gwm_pick_game()
+    later.finish()
+    app._run_rename_or_clone("rename")
+    app._run_fixexe()
+    assert [c.args[1] for c in app._run_cli.call_args_list] == [
+        ["rename", "--system", "PC Games", "--game", "Hades: Two", "--to", "New", "--apply"],
+        ["pc-fix-exe", "PC Games", "Hades Two", "--apply", "--exe", str(tmp_path / "PC Games" / "Hades Two" / "game.exe")],
+        ["rename", "--system", "PC Games", "--game", "Elsewhere", "--to", "New", "--apply"],
+        ["pc-fix-exe", "PC Games", "Elsewhere", "--apply"]]
+
+
 def test_gwm_remove_no_pclauncher_flag_when_unchecked(monkeypatch):
     """Remove Game with 'Also remove PCLauncher INI' unchecked must NOT
     send --remove-pclauncher — non-PC systems would receive a spurious flag."""
@@ -6389,6 +6488,37 @@ def test_main_menu_save_never_overlaps_another_write(monkeypatch, tmp_path):
         app.root.destroy()
 
 
+def test_save_order_says_when_the_menus_comments_go(monkeypatch, tmp_path):
+    from spindoctor import config as cfg_mod
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        path = tmp_path / "HyperSpin" / "Databases" / "Main Menu" / "Main Menu.xml"
+        path.parent.mkdir(parents=True)
+        path.write_text('<menu><!-- arcade --><game name="MAME"/><game name="NES"/></menu>', encoding="utf-8")
+        cfg = cfg_mod.Config(hyperspin_dir=str(tmp_path / "HyperSpin"), backup_before_modify=False)
+        monkeypatch.setattr("spindoctor.gui.load_config", lambda: cfg)
+        asked, output = [], []
+        monkeypatch.setattr(app.messagebox, "askyesno", lambda _title, text, **_k: asked.append(text))
+        monkeypatch.setattr(app, "_append_output", output.append)
+        app._mm_refresh()
+
+        # Hiding a wheel moves none.
+        app._mm_tree.selection_set("1")
+        app._mm_toggle_visible()
+        for moved in (False, True):
+            if moved:
+                app._mm_move_down()
+            app._global_apply_var.set(False)
+            app._mm_save_order()
+            app._global_apply_var.set(True)
+            app._mm_save_order()
+            assert ("the comments in the file would be removed" in output[-1]) is moved
+            assert ("the comments in the file will be removed" in asked[-1]) is moved
+    finally:
+        app.root.destroy()
+
+
 def _capture_background_on_real_thread(monkeypatch, app):
     """Run work on a real thread; hold completion until the test delivers it."""
     import threading
@@ -7026,7 +7156,10 @@ def test_lists_and_folders_follow_a_command_or_a_setup_save(monkeypatch, tmp_pat
         app._rename_system_var.set("MAME")
         app._refresh_rename_games()
         app._rename_game_var.set(gone)
+        app._rename_game_combo.event_generate("<<ComboboxSelected>>")
+        assert app._gwm_data[app._gwm_selected_index()]["name"] == gone     # the table shows it too
         app._gwm_tree.selection_set("2")
+        app.root.update()
         menu = [row["system"] for row in app._mm_data]
         typed, followed = app._scrub_backup_var, app._backup_target_var
         assert followed.get() == before
@@ -7046,8 +7179,7 @@ def test_lists_and_folders_follow_a_command_or_a_setup_save(monkeypatch, tmp_pat
         assert [row["name"] for row in app._gwm_data] == ["zz renamed"] + names[1:]
         assert app._gwm_data[app._gwm_selected_index()]["name"] == kept
         assert "zz renamed" in app._rename_game_combo["values"]
-        # Not the next game in the list: that one would be renamed instead.
-        assert app._rename_game_var.get() == ""
+        assert app._rename_game_var.get() == kept
         assert followed.get() == after
         assert typed.get() == "D:/Mine"
 
@@ -7058,8 +7190,14 @@ def test_lists_and_folders_follow_a_command_or_a_setup_save(monkeypatch, tmp_pat
             system_var.set("MAME")
             combo["values"] = [*combo["values"][:1], "zz renamed"]
             game_var.set("zz renamed")
+        app._gwm_tree.selection_set("1")
+        app.root.update()
+        assert app._rename_game_var.get() == "zz renamed"
         _rename_in(database, "zz renamed", "zz again")
         app._reload_changed_views()
+        app.root.update()
+        # Not the next game in the list: that one would be renamed instead.
+        assert app._rename_game_var.get() == "" and app._gwm_selected_index() == -1
         for combo, game_var in [(app._meta_game_combo, app._meta_game_var),
                                 (app._uc_game_combo, app._uc_game_var)]:
             assert "zz again" in combo["values"] and "zz renamed" not in combo["values"]

@@ -1,7 +1,11 @@
 """Persist only unfinished work when an undo operation needs to be retried."""
+import base64
 import json
+import zlib
 
 from ._utils import atomic_write_bytes
+
+_PACKED = "zlib:"
 
 
 def read_record(path, key=None, fields=()):
@@ -28,6 +32,18 @@ def checkpoint(path, data):
     """Replace a recovery record before starting the next filesystem change."""
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_bytes(path, json.dumps(data, indent=2).encode("utf-8"))
+
+
+def pack_bytes(data):
+    """*data*, the whole of a file, as compressed text for an undo record."""
+    return _PACKED + base64.b64encode(zlib.compress(data)).decode("ascii")
+
+
+def unpack_bytes(text):
+    """Undoes :func:`pack_bytes`. Older records hold plain base64."""
+    if text.startswith(_PACKED):
+        return zlib.decompress(base64.b64decode(text[len(_PACKED):]))
+    return base64.b64decode(text)
 
 
 def begin_step(path, data, key, entry):

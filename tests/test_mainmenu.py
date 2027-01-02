@@ -5,7 +5,10 @@ import textwrap
 import xml.etree.ElementTree as ET
 
 import pytest
+from click.testing import CliRunner
 
+from spindoctor import config as config_mod
+from spindoctor.cli import cli
 from spindoctor.config import Config
 from spindoctor.mainmenu import (
     add_system,
@@ -359,36 +362,63 @@ def test_save_to_output_dir_routes_elsewhere(tmp_path):
     assert _names_in(original)[0] == "MAME"
 
 
-def test_interleaved_comments_stripped_on_save(tmp_path):
-    """Comments interspersed between <game> elements must not float to the top
-    of the output after a save — they should be stripped entirely."""
-    xml_with_comments = textwrap.dedent("""\
-        <menu>
-          <!-- ARCADE CABINETS -->
-          <game name="MAME"/>
-          <game name="HBMAME"/>
-          <!-- HOME CONSOLES -->
-          <game name="Nintendo 64"/>
-          <!-- PINBALL -->
-          <game name="Future Pinball"/>
-        </menu>
-        """)
-    p = _seed_menu(tmp_path, xml_with_comments)
+COMMENTED_MENU = textwrap.dedent("""\
+    <menu>
+      <!-- ARCADE CABINETS -->
+      <game name="MAME"/>
+      <game name="HBMAME"/>
+      <!-- HOME CONSOLES -->
+      <game name="Nintendo 64"/>
+      <!-- <game name="Atari 2600"/> broken, fix later -->
+    </menu>
+    """)
+
+
+@pytest.mark.parametrize("args, after", [
+    (["hide", "HBMAME"], COMMENTED_MENU.replace('"HBMAME"', '"HBMAME" enabled="False"')),
+    (["add", "Sega Saturn"], COMMENTED_MENU.replace("</menu>", '  <game name="Sega Saturn"/>\n</menu>')),
+    (["remove", "HBMAME"], COMMENTED_MENU.replace('  <game name="HBMAME"/>\n', "")),
+    # A comment would stand beside another wheel than the one it is about.
+    (["reorder", "Nintendo 64", "1"],
+     '<menu>\n  <game name="Nintendo 64"/>\n  <game name="MAME"/>\n  <game name="HBMAME"/>\n</menu>\n'),
+])
+def test_comments_stay_until_wheels_move(tmp_path, config_home, args, after):
+    pytest.importorskip("lxml")
+    path = _seed_menu(tmp_path, COMMENTED_MENU)
+    cfg = _config(tmp_path)
+    cfg.roms_dir = str(tmp_path)
+    config_mod.save_config(cfg)
+    for extra in ([], ["--apply"]):
+        assert path.read_text(encoding="utf-8") == COMMENTED_MENU
+        result = CliRunner().invoke(cli, ["mainmenu", *args, *extra], catch_exceptions=False)
+        assert result.exit_code == 0, result.output
+        assert ("so the comments in Main Menu.xml are removed" in " ".join(result.output.split())) is (
+            "<!--" not in after)
+    assert path.read_text(encoding="utf-8") == after
+
+
+def test_the_editor_says_that_the_comments_go_before_it_saves(tmp_path, config_home):
+    pytest.importorskip("lxml")
+    path = _seed_menu(tmp_path, COMMENTED_MENU)
+    cfg = _config(tmp_path)
+    cfg.roms_dir = str(tmp_path)
+    config_mod.save_config(cfg)
+    for commands, goes in (("hide HBMAME\nq\nn\n", False), ("up HBMAME\nq\nn\n", True)):
+        result = CliRunner().invoke(cli, ["mainmenu", "edit"], input=commands, catch_exceptions=False)
+        said, _, _rest = result.output.partition("Save changes")
+        assert _rest and ("so the comments in Main Menu.xml are removed" in " ".join(said.split())) is goes
+    assert path.read_text(encoding="utf-8") == COMMENTED_MENU
+
+
+def test_a_wheel_listed_twice_does_not_cost_the_comments(tmp_path):
+    pytest.importorskip("lxml")
+    path = _seed_menu(tmp_path, COMMENTED_MENU.replace("</menu>", '  <game name="MAME"/>\n</menu>'))
     cfg = _config(tmp_path)
     menu = load_main_menu(cfg)
-    # Round-trip without any edits.
+    hide(menu, "MAME")
     save_main_menu(menu, cfg)
-    raw = p.read_text(encoding="utf-8")
-    # Comments must not appear in the output at all.
-    assert "<!--" not in raw
-    # All game elements must be present in the correct order.
-    assert _names_in(p) == ["MAME", "HBMAME", "Nintendo 64", "Future Pinball"]
-    # No game elements should appear before others in a mangled order.
-    mame_pos = raw.index("MAME")
-    hb_pos = raw.index("HBMAME")
-    n64_pos = raw.index("Nintendo 64")
-    fp_pos = raw.index("Future Pinball")
-    assert mame_pos < hb_pos < n64_pos < fp_pos
+    assert path.read_text(encoding="utf-8") == COMMENTED_MENU.replace('"MAME"', '"MAME" enabled="False"')
+
 
 # ─── generate / upsert (rocketlauncher.generate_hs_main_menu) ────────────────
 # Generator + upsert path: the editor above loads/saves an existing menu;

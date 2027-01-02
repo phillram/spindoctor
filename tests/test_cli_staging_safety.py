@@ -47,6 +47,7 @@ def test_live_game_removal_still_removes_requested_launcher(tmp_path, config_hom
 
     assert result.exit_code == 0, result.output
     assert not ini.exists()
+    assert [p.read_bytes() for p in ini.parent.glob("mario*.bak")] == [b"original"]
     assert "mario" not in HyperspinDatabase("nes", cfg.databases_dir / "nes" / "nes.xml").games()
 
 
@@ -91,14 +92,16 @@ def test_verbose_pc_setup_does_not_forward_unknown_option(tmp_path, config_home)
 @pytest.mark.parametrize("command", ["add-system", "add-pc-system"])
 def test_setup_propagates_media_step_failure(tmp_path, config_home, monkeypatch, command):
     cfg = build_nes_library(tmp_path)
+    system = "nes"
     if command == "add-pc-system":
-        write_bytes(Path(cfg.roms_dir) / "nes" / "mario.exe")
+        system = "PC Games"
+        write_bytes(Path(cfg.roms_dir) / system / "mario.exe")
 
     def fail(**_kwargs):
         raise SystemExit(7)
 
     monkeypatch.setattr(cli.commands["fetch-media"], "callback", fail)
-    args = [command, "nes", "--no-menu", "--no-system-media"]
+    args = [command, system, "--no-menu", "--no-system-media"]
     if command == "add-pc-system":
         args += ["--no-pclauncher", "--no-rename"]
 
@@ -114,6 +117,28 @@ def test_pc_setup_stops_when_initial_setup_fails(tmp_path, config_home, monkeypa
         raise SystemExit(7)
 
     monkeypatch.setattr(cli.commands["add-system"], "callback", fail)
-    result = CliRunner().invoke(cli, ["add-pc-system", "nes", "--no-db"])
+    result = CliRunner().invoke(cli, ["add-pc-system", "PC Games", "--no-db"])
 
     assert result.exit_code == 7, result.output
+
+
+def test_mainmenu_add_fills_in_only_the_missing_artwork(tmp_path, config_home):
+    cfg = build_nes_library(tmp_path)
+    save_config(cfg)
+    write_bytes(cfg.databases_dir / "Main Menu" / "Main Menu.xml", b'<menu><game name="nes" /></menu>')
+    media = Path(cfg.hyperspin_dir) / "Media" / "Main Menu"
+    own = [write_bytes(media / name) for name in (
+        "Images/Wheel/Favorites.png", "Sound/Favorites.mp3", "Video/Favorites.flv", "Themes/Favorites.zip")]
+    background = media / "Images" / "Backgrounds" / "Favorites.png"
+
+    preview = CliRunner().invoke(cli, ["mainmenu", "add", "Favorites"], env={"COLUMNS": "400"})
+    assert f"would install → {background}" in preview.output
+    for path in own:
+        assert f"skipped (already exists) → {path}" in preview.output
+    assert not background.exists()
+
+    result = CliRunner().invoke(cli, ["mainmenu", "add", "Favorites", "--apply"])
+    assert result.exit_code == 0, result.output
+    assert background.is_file()
+    assert {path.read_bytes() for path in own} == {b"original"}
+    assert not (media / "Video" / "Favorites.mp4").exists()

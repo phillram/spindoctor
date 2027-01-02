@@ -15,7 +15,8 @@ assets: `<System>.png` in Main Menu `Images/Wheel` and `Images/Backgrounds`,
 `<System>.mp4` in `Video`, `<System>.zip` in `Themes`, `<System>.mp3` in `Sound`,
 and `Wheel Click.mp3` inside the system's `Sound`. Missing HyperSpin
 `Settings/<System>.ini` is also created where supported.
-Existing custom assets are preserved, not replaced.
+Existing custom assets are preserved, not replaced, also in another format: with
+your own `<System>.jpg` background, the bundled `.png` isn't added.
 
 The click also needs `wheel_click=true` under `[sounds]` in that INI. Versions up
 to 3.12.0 left it out. A rebuild (for Recompiled,

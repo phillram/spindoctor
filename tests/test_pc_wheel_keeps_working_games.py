@@ -48,15 +48,19 @@ def wheel(isolated_config, tmp_path):
         database.write_text("<menu>" + "".join(
             f'<game name="{g}"><description>{g}</description></game>' for g in games) + "</menu>", encoding="utf-8")
 
-    def run(command, *extra):
+    def run(command, *extra, code=0):
         args = [command, system, "--no-interactive", *extra]
         if command == "add-pc-system":
             args += ["--no-menu", "--no-system-media", "--no-game-media"]
+        return invoke(args, code)
+
+    def invoke(args, code):
         config_mod.reset_override_cache()
         result = CliRunner().invoke(cli, args, catch_exceptions=False)
-        assert result.exit_code == 0, result.output
+        assert result.exit_code == code, result.output
         return " ".join(result.output.split())
 
+    build.fix = lambda game, *extra, code=0: invoke(["pc-fix-exe", system, game, *extra], code)
     build.run, build.dirs, build.system = run, dirs, system
     build.own = lambda: {p.stem: p.read_text(encoding="utf-8") for p in (inis / system).glob("*.ini")}
     build.games = lambda: sorted(re.findall(r'<game name="([^"]+)"', database.read_text(encoding="utf-8")))
@@ -71,17 +75,107 @@ def test_mods_started_by_one_program_stay_on_the_wheel(wheel):
     own["Uninstalled"] = f"Application={wheel.dirs['roms'] / wheel.system / 'Uninstalled' / 'game.exe'}"
     wheel(["Mods/Sigil/AV.EXE", "New Game/New Game.exe"], [*own, "Steam Game"], {**own, "Steam Game": "SteamID=1234"})
 
-    preview = wheel.run("add-pc-system")
+    preview = wheel.run("add-pc-system", "--remove-missing")
     assert "would add: New Game" in preview and "would add: Mods" not in preview
     assert "would remove (stale): Uninstalled" in preview and preview.count("would remove") == 1
     assert "would delete 1 stale INI(s)" in preview
 
-    wheel.run("add-pc-system", "--apply")
+    wheel.run("add-pc-system", "--remove-missing", "--apply")
     assert wheel.games() == ["Eviternity", "New Game", "Sigil", "Steam Game"]
     assert sorted(wheel.own()) == ["Eviternity", "New Game", "Sigil", "Steam Game"]
     assert "Parameters=-file" in wheel.own()["Sigil"]
     saved, = wheel.dirs["backups"].rglob("Uninstalled.ini*")   # the deleted INI is kept as a backup
     assert "Application=" in saved.read_text(encoding="utf-8")
+
+
+def test_a_scan_removes_no_game_unless_asked(wheel):
+    """"Scan and add new games" also took every game off the wheel whose program was gone."""
+    gone = f"Application={wheel.dirs['roms'] / wheel.system / 'Gone' / 'game.exe'}\nParameters=-full"
+    wheel(["New/New.exe"], ["Gone"], {"Gone": gone, "Leftover": gone})
+    before = wheel.own()
+    for extra in ((), ("--apply",)):
+        said = wheel.run("add-pc-system", *extra)
+        assert "1 game(s) on the wheel have no program any more. They stay" in said and "· Gone" in said
+        assert "remove (stale)" not in said and "delete" not in said
+    assert wheel.games() == ["Gone", "New"]
+    assert {name: wheel.own()[name] for name in before} == before
+
+
+@pytest.mark.parametrize("command", ["add-pc-system", "pc-rename"])
+def test_overwrite_changes_only_the_program_after_a_backup(wheel, command):
+    game = wheel.dirs["roms"] / wheel.system
+    settings = ("; mine\nParameters=-full\nApplication={0}\nWorkingFolder={1}\n"
+                "ExitMethod=Send Alt+F4\nFadeTitle=Moved ahk_class X\n")
+    old = settings.format(game / "Old" / "moved.exe", game / "Old")
+    others = {"Steam Game": "SteamID=1234", "Store Game": "Application=steam://rungameid/220\nFadeTitle=x"}
+    wheel(["Moved/moved.exe", "Steam Game/uninstall helper.exe", "Store Game/helper.exe"], ["Moved", *others],
+          {"Moved": old, **others})
+    before = wheel.own()
+
+    preview = wheel.run(command, "--overwrite-pclauncher")
+    assert "only Application and WorkingFolder change, after a backup" in preview
+    assert "".join(f"Moved: {game / 'Old' / 'moved.exe'} → {game / 'Moved' / 'moved.exe'}".split()) in (
+        "".join(preview.split()))
+    assert wheel.own() == before
+
+    wheel.run(command, "--overwrite-pclauncher", "--apply")
+    assert wheel.own() == {
+        "Moved": "[Moved]\n" + settings.format(game / "Moved" / "moved.exe", game / "Moved") + "\n",
+        **{name: before[name] for name in others}}   # a program set there could start instead of Steam
+    saved, = wheel.dirs["backups"].rglob("Moved.ini*")
+    assert saved.read_text(encoding="utf-8") == before["Moved"]
+
+
+@pytest.mark.parametrize("command", ["add-pc-system", "pc-rename"])
+def test_an_ini_that_cannot_be_written_does_not_stop_the_others(wheel, command, monkeypatch):
+    from spindoctor import rocketlauncher
+
+    game = wheel.dirs["roms"] / wheel.system
+    wheel(["A/a.exe", "B/b.exe"], ["A", "B"],
+          {name: f"Application={game / 'Old' / 'x.exe'}" for name in "AB"})
+    write = rocketlauncher.atomic_write_bytes
+
+    def locked(path, data, *args, **kwargs):
+        if path.name == "A.ini":
+            raise PermissionError(13, "Permission denied")
+        return write(path, data, *args, **kwargs)
+
+    monkeypatch.setattr(rocketlauncher, "atomic_write_bytes", locked)
+    said = wheel.run(command, "--overwrite-pclauncher", "--apply", code=1)
+    assert "could not write" in said and "A.ini: Permission denied" in said
+    assert "b.exe" in wheel.own()["B"]
+
+
+@pytest.mark.parametrize("own, added", [
+    ("Parameters=-full", "Application={exe}\nWorkingFolder={folder}\n"), ("SteamID=", "Application={exe}\nWorkingFolder={folder}\n")])
+def test_apply_fix_adds_a_missing_program_after_a_backup(wheel, own, added):
+    exe = wheel.dirs["roms"] / wheel.system / "Hades" / "Hades.exe"
+    wheel(["Hades/Hades.exe"], ["Hades"], {"Hades": own})
+    before = wheel.own()["Hades"]
+
+    assert "has no program in" in wheel.fix("Hades")
+    assert wheel.own()["Hades"] == before
+    wheel.fix("Hades", "--apply")
+    assert wheel.own()["Hades"] == f"[Hades]\n{own}\n" + added.format(exe=exe, folder=exe.parent)
+    saved, = wheel.dirs["backups"].rglob("Hades.ini*")
+    assert saved.read_text(encoding="utf-8") == before
+
+
+def test_apply_fix_refuses_a_program_that_is_not_there(wheel):
+    wheel(["Hades/Hades.exe"], ["Hades"], {"Hades": "Application=old.exe"})
+    before = wheel.own()
+    missing = str(wheel.dirs["roms"] / wheel.system / "Hades" / "Hade.exe")
+    for extra in ((), ("--apply",)):
+        assert "There is no such program" in wheel.fix("Hades", "--exe", missing, *extra, code=1)
+    assert wheel.own() == before
+
+
+def test_apply_fix_on_the_folder_of_a_renamed_game_fixes_that_game(wheel):
+    folder = wheel.dirs["roms"] / wheel.system / "Space Garden"
+    wheel(["Space Garden/garden.exe", "Space Garden/config.exe"], ["Moon Garden"],
+          {"Moon Garden": f"Application={folder / 'config.exe'}"})
+    wheel.fix("Space Garden", "--exe", str(folder / "garden.exe"), "--apply")
+    assert list(wheel.own()) == ["Moon Garden"] and "garden.exe" in wheel.own()["Moon Garden"]
 
 
 @pytest.mark.parametrize("command", ["add-pc-system", "pc-rename"])
@@ -117,7 +211,7 @@ def test_an_origin_game_stays_on_the_wheel(wheel):
     gone = f"Application={wheel.dirs['roms'] / wheel.system / 'Gone' / 'game.exe'}\n"
     wheel(["New/New.exe"], ["Dead Space", "Gone"],
           {"Dead Space": "OriginGame=true\nFadeTitle=Dead Space", "Gone": gone + "OriginGame=false"})
-    wheel.run("add-pc-system", "--apply")
+    wheel.run("add-pc-system", "--remove-missing", "--apply")
     assert wheel.games() == ["Dead Space", "New"]
     assert sorted(wheel.own()) == ["Dead Space", "New"]
 

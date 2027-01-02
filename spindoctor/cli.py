@@ -778,6 +778,19 @@ def config_verify_credentials(ss_user, ss_pass, ss_devid, ss_devpassword, tgdb_k
 _LAYOUT_CHOICES = ("per-game-folder", "multi-disc-m3u", "flat")
 
 
+class _BlankOr(click.ParamType):
+    """*inner*'s values, or "" for an option whose blank value removes the setting."""
+
+    def __init__(self, inner: click.ParamType):
+        self.inner = inner
+        self.name = inner.name
+
+    def convert(self, value, param, ctx):
+        if isinstance(value, str) and not value.strip():
+            return ""
+        return self.inner.convert(value, param, ctx)
+
+
 @config_group.group("system")
 def config_system_group():
     """Per-system overrides for ROM extensions, scraper IDs, layout, emulator.
@@ -789,13 +802,14 @@ def config_system_group():
 
 @config_system_group.command("set")
 @click.argument("system_name")
-@click.option("--screenscraper-id", type=int, default=None,
+@click.option("--screenscraper-id", type=_BlankOr(click.INT), default=None,
               help="ScreenScraper platform ID (integer).")
-@click.option("--thegamesdb-id", type=int, default=None,
+@click.option("--thegamesdb-id", type=_BlankOr(click.INT), default=None,
               help="TheGamesDB platform ID (integer).")
 @click.option("--rom-extensions", default=None,
               help="Comma-separated ROM extensions (with or without leading dot).")
-@click.option("--layout", default=None, type=click.Choice(_LAYOUT_CHOICES),
+@click.option("--layout", default=None, type=_BlankOr(click.Choice(_LAYOUT_CHOICES)),
+              metavar=f"[{'|'.join(_LAYOUT_CHOICES)}]",
               help="ROM folder layout. 'flat' disables a built-in rule.")
 @click.option("--emulator", default=None,
               help="RocketLauncher emulator name (e.g. RetroArch, MAME, Daphne).")
@@ -816,6 +830,9 @@ def config_system_set(system_name, screenscraper_id, thegamesdb_id,
                       libretro_systems):
     """Add or update overrides for SYSTEM_NAME.
 
+    Options left out keep what is saved. A blank value ("") removes that
+    override, so the built-in default applies again.
+
     \b
     Example — make SpinDoctor aware of a hypothetical PS7 install:
       spindoctor config system set "Sony Playstation 7" \\
@@ -829,36 +846,36 @@ def config_system_set(system_name, screenscraper_id, thegamesdb_id,
       spindoctor config system set "Panasonic 3DO" \\
           --emulator RetroArch \\
           --rom-path "J:\\Games\\3DO"
+
+    \b
+    Example — go back to the built-in emulator:
+      spindoctor config system set "Panasonic 3DO" --emulator ""
     """
     config = _cfg()
     overrides = dict(config.system_overrides)
     entry = dict(overrides.get(system_name, {}))
 
-    if screenscraper_id is not None:
-        entry["screenscraper_id"] = screenscraper_id
-    if thegamesdb_id is not None:
-        entry["thegamesdb_id"] = thegamesdb_id
-    if rom_extensions is not None:
-        exts = [
+    given = {
+        "screenscraper_id": screenscraper_id,
+        "thegamesdb_id": thegamesdb_id,
+        "rom_extensions": None if rom_extensions is None else [
             e.strip() if e.strip().startswith(".") else f".{e.strip()}"
             for e in rom_extensions.split(",")
             if e.strip()
-        ]
-        entry["rom_extensions"] = exts
-    if layout is not None:
-        entry["layout"] = layout
-    if emulator is not None:
-        entry["emulator"] = emulator
-    if rom_path is not None:
-        entry["rom_path"] = rom_path
-    if launchbox_platforms:
-        names = [p.strip() for p in launchbox_platforms if p.strip()]
-        entry["launchbox_platform"] = names[0] if len(names) == 1 else names
-    if libretro_systems:
-        names = [p.strip() for p in libretro_systems if p.strip()]
-        entry["libretro_system"] = names[0] if len(names) == 1 else names
+        ],
+        "layout": layout,
+        "emulator": None if emulator is None else emulator.strip(),
+        "rom_path": None if rom_path is None else rom_path.strip(),
+    }
+    for key, values in (("launchbox_platform", launchbox_platforms), ("libretro_system", libretro_systems)):
+        if values:
+            names = [p.strip() for p in values if p.strip()]
+            given[key] = names[0] if len(names) == 1 else names
+    given = {key: value for key, value in given.items() if value is not None}
+    removed = {key: entry.pop(key) for key, value in given.items() if value in ("", []) and key in entry}
+    entry.update((key, value) for key, value in given.items() if value not in ("", []))
 
-    if not entry:
+    if not given and not entry:
         err_console.print(
             "[red]Nothing to set.[/red] Pass at least one of "
             "--screenscraper-id / --thegamesdb-id / --rom-extensions / --layout / "
@@ -866,12 +883,20 @@ def config_system_set(system_name, screenscraper_id, thegamesdb_id,
         )
         sys.exit(1)
 
+    if not entry and not removed:
+        console.print(f"[yellow]No overrides set for {system_name}.[/yellow]")
+        return
     overrides[system_name] = entry
+    if not entry:
+        del overrides[system_name]
     config.system_overrides = overrides
     save_config(config)
-    console.print(f"[green]✓[/green] Override saved for [cyan]{system_name}[/cyan]:")
-    for k, v in entry.items():
-        console.print(f"    [dim]{k}:[/dim] {v}")
+    if entry:
+        console.print(f"[green]✓[/green] Override saved for [cyan]{system_name}[/cyan]:")
+        for k, v in entry.items():
+            console.print(f"    [dim]{k}:[/dim] {v}")
+    for k, v in removed.items():
+        console.print(f"[green]✓[/green] Removed the {k} override for [cyan]{system_name}[/cyan] (it was {v}).")
 
 
 @config_system_group.command("clear")
@@ -3451,13 +3476,12 @@ def _add_bundled_asset_rows(
         if status == "no_asset" and skip_no_asset:
             continue
         asset_label = _ASSET_LABELS[asset_key]
-        if status in ("installed", "overwritten"):
-            verb = "installed" if status == "installed" else "overwritten"
-            val = f"[green]{verb}[/green] → {path}"
+        if status == "installed":
+            val = f"[green]installed[/green] → {path}"
         elif status == "dry_run":
             val = f"[yellow]would install[/yellow] → {path}"
         elif status == "skipped":
-            val = "[dim]skipped (already exists)[/dim]"
+            val = f"[dim]skipped (already exists)[/dim] → {path}"
         else:
             val = "[dim]no bundled asset[/dim]"
         grid.add_row(f"[cyan]{asset_label}:[/cyan]", val)
@@ -11052,9 +11076,12 @@ def generate_config(all_systems, system, gen_rl, gen_menu, gen_stubs,
         db_base = out_base / "Databases" if out_base else config.databases_dir
         menu_target = db_base / "Main Menu" / "Main Menu.xml"
         wheels, dropped, listed = plan_hs_main_menu(systems, config, out_base)
+        listed_names = {s.lower() for s in listed}
+        on_menu = {s.lower() for s in wheels}
+        left_out = [] if system else [s for s in systems if s.lower() not in on_menu]
         if system:
             # One system: the other wheels aren't this run's business.
-            wheels, dropped = [*listed, *(s for s in systems if s not in listed)], []
+            wheels, dropped = [*listed, *(s for s in systems if s.lower() not in listed_names)], []
         if system and len(wheels) == len(listed):
             console.print("  [dim]No change: the wheel is on the Main Menu already.[/dim]" if systems
                           else "  [dim]No change.[/dim]")
@@ -11064,9 +11091,9 @@ def generate_config(all_systems, system, gen_rl, gen_menu, gen_stubs,
             else:
                 bak = _backup_if_exists(menu_target)
                 if system:
-                    p, _added = upsert_main_menu_system(systems[0], config, out_base)
+                    p, _added = upsert_main_menu_system(systems[0], config, out_base, backup=False)
                 else:
-                    p = generate_hs_main_menu(systems, config, out_base)
+                    p = generate_hs_main_menu(systems, config, out_base, backup=False)
                 console.print(f"  [green]✓[/green] Written: {p}")
                 if bak:
                     console.print(f"  [dim]↳ Backed up previous: {bak}[/dim]")
@@ -11074,12 +11101,15 @@ def generate_config(all_systems, system, gen_rl, gen_menu, gen_stubs,
                     console.print("  [dim]↳ New file (no previous version to back up)[/dim]")
             console.print(f"  [dim]↳ Lists {len(wheels)} wheel(s): " + escape(", ".join(wheels[:8]))
                           + (f" …+{len(wheels)-8}" if len(wheels) > 8 else "") + "[/dim]")
-            new = [s for s in wheels if s not in listed]
+            new = [s for s in wheels if s.lower() not in listed_names]
             if listed and new:
                 console.print("  [green]↳ New on the menu:[/green] " + escape(", ".join(new)))
             if dropped:
                 console.print("  [yellow]↳ No longer on the menu (no database or game folder):[/yellow] "
                               + escape(", ".join(dropped)))
+            if left_out:
+                console.print("  [dim]↳ Left off, because they are commented out in the file: "
+                              + escape(", ".join(left_out)) + "[/dim]")
 
     if gen_global:
         console.print("\n[blue bold]Global Emulators.ini[/blue bold]")
@@ -11252,15 +11282,24 @@ def mainmenu_show(system, apply, output_dir):
         )
 
 
+def _note_dropped_comments(menu) -> None:
+    from .mainmenu import drops_comments
+
+    if drops_comments(menu):
+        console.print("[yellow]![/yellow] Wheels move, so the comments in Main Menu.xml are removed.")
+
+
 def _apply_or_preview(label: str, menu, config, output_dir, apply: bool):
     if not apply:
         console.print(f"[yellow][DRY RUN][/yellow] {label}")
         console.print(_render_menu_table(menu, config))
+        _note_dropped_comments(menu)
         console.print(
             "[dim]Pass[/dim] [cyan]--apply[/cyan] [dim]to write changes.[/dim]"
         )
         return
     console.print(f"[green]applying:[/green] {label}")
+    _note_dropped_comments(menu)
     _save_with_message(menu, config, output_dir)
 
 
@@ -11334,10 +11373,9 @@ def mainmenu_add(system, apply, output_dir):
     attract-mode music and video) to ``Media\\Main Menu\\`` and regenerates the
     RocketLauncher system settings files (``Settings/<system>.ini`` and
     ``Settings/<system>/Emulators.ini``) with ``Rom_Extension=ini`` so that
-    RocketLauncher can find the PCLauncher placeholder ``.ini`` files.  Unlike
-    ``rebuild --apply`` which skips files that already exist, ``mainmenu add``
-    always writes the bundled assets so the wheel gets a fresh copy of every
-    media file — use this when you want to reset or first-install the media.
+    RocketLauncher can find the PCLauncher placeholder ``.ini`` files.  Only
+    missing media is installed: a picture, music, video, or theme that is there
+    stays. To get SpinDoctor's own back, delete or move that file first.
     """
     from .mainmenu import add_system
     from .rocketlauncher import (
@@ -11354,8 +11392,8 @@ def mainmenu_add(system, apply, output_dir):
     added = add_system(menu, system)
     if not added:
         console.print(f"[yellow]already on the menu:[/yellow] {system}")
-        # Still install/refresh media and settings even if already on the menu,
-        # since the user may be calling this to reset settings or media files.
+        # Still install missing media and settings: the user may be calling
+        # this to repair them.
 
     _apply_or_preview(f"add: {system}", menu, config, output_dir, apply)
     if output_dir:
@@ -11425,7 +11463,6 @@ def mainmenu_add(system, apply, output_dir):
         Path(hs_dir),
         system,
         dry_run=not apply,
-        overwrite=True,   # explicit add → always write; rebuild uses overwrite=False
     )
     # Only print rows when at least one asset is registered (i.e. synthetic wheel)
     if any(status != "no_asset" for _, status in bundled.values()):
@@ -11716,6 +11753,7 @@ def mainmenu_edit(output_dir):
     if not dirty:
         console.print("[dim]No changes.[/dim]")
         return
+    _note_dropped_comments(menu)
     if not click.confirm("Save changes to Main Menu.xml?", default=True):
         console.print("[yellow]Discarded.[/yellow]")
         return
@@ -15649,8 +15687,11 @@ def add_system(system_name, no_menu, no_system_media, no_db, no_game_media,
             menu_path = db_base / "Main Menu" / "Main Menu.xml"
             copied = bool(out_base) and not menu_path.exists()
             listed_in = config.databases_dir / "Main Menu" / "Main Menu.xml" if copied else menu_path
-            if any(name == system_name for name, _attrs in _read_main_menu_entries(listed_in)):
-                console.print(f"  [dim]already present in {listed_in}[/dim]")
+            listed = [name for name, _attrs in _read_main_menu_entries(listed_in)
+                      if name.lower() == system_name.strip().lower()]
+            if listed:
+                spelled = f" as '{listed[0]}'" if listed[0] != system_name else ""
+                console.print(f"  [dim]already present in {listed_in}{spelled}[/dim]")
             else:
                 copy_note = " [dim](a copy of the live Main Menu)[/dim]" if copied else ""
                 console.print(f"  [yellow]would add[/yellow] '{system_name}' to {menu_path}{copy_note}")
@@ -15858,6 +15899,56 @@ def _ensure_pc_overrides(config: Config, system_name: str) -> dict:
     return entry
 
 
+def _why_not_a_pc_system(system_name: str, config: Config) -> str:
+    """What makes *system_name* a ROM system, or "" when the PC settings are safe for it."""
+    from .config import get_rom_extensions
+    from .rocketlauncher import EMULATOR_MAP, _read_system_default_emulator
+
+    pc_types = {*PC_DEFAULT_OVERRIDES["rom_extensions"], ".ini"}
+    emulator = (_read_system_default_emulator(system_name, Path(config.rocketlauncher_dir))
+                if config.rocketlauncher_dir else "")
+    if emulator:
+        return "" if emulator.lower() == "pclauncher" else f"RocketLauncher starts its games with {emulator}."
+    override = config.system_overrides.get(system_name) or {}
+    emulator = str(override.get("emulator") or "")
+    if emulator:
+        return "" if emulator.lower() == "pclauncher" else f"its emulator is set to {emulator}."
+    own_types = {f".{str(e).lower().lstrip('.')}" for e in override.get("rom_extensions") or ()}
+    if own_types:
+        return "" if own_types & pc_types else f"its games are set to be {', '.join(sorted(own_types))} files."
+    known = EMULATOR_MAP.get(system_name.lower(), "")
+    folder = Path(config.roms_dir) / system_name
+    if known == "PCLauncher" or not folder.is_dir():
+        return ""
+    if config.rocketlauncher_dir:
+        module = Path(config.rocketlauncher_dir) / "Modules" / "PCLauncher"
+        if (module / f"{system_name}.ini").is_file() or any((module / system_name).glob("*.ini")):
+            return ""   # PCLauncher starts its games already
+    # Where RocketLauncher looks: <name>.<type>, or that in a folder <name>.
+    types = [e for e in get_rom_extensions(system_name) if e not in pc_types]
+    roms = {}
+    for entry in folder.iterdir():
+        found = [entry] if entry.is_file() and entry.suffix.lower() in types else [
+            entry / f"{entry.name}{ext}" for ext in types if (entry / f"{entry.name}{ext}").is_file()]
+        roms.update((path.stem.lower(), path.name) for path in found)
+    # Archives beside installed games don't make a ROM system: its wheel does,
+    # with games that have an archive and no program.
+    if roms and not known and any(path.suffix.lower() in pc_types for path in folder.rglob("*")):
+        try:
+            wheel = {name.lower() for name in load_database(system_name, config.databases_dir).games()}
+        except Exception:  # noqa: BLE001 — no database yet
+            wheel = set()
+        programs = pc_types - {".ini"}
+
+        def has_program(file: str) -> bool:
+            own = folder / Path(file).stem
+            return any((folder / f"{own.name}{ext}").is_file() for ext in programs) or any(
+                path.suffix.lower() in programs for path in own.rglob("*"))
+
+        roms = {name: file for name, file in roms.items() if name in wheel and not has_program(file)}
+    return f"its folder holds ROM files, such as {min(roms.values())}." if roms else ""
+
+
 def _propose_pc_titles(
     system_name: str,
     config: Config,
@@ -15889,6 +15980,41 @@ def _note_live_stale_inis(live_dir: Path, expected_stems: set, setup) -> None:
             console.print(f"    [dim]· {name}[/dim]")
 
 
+def _dbname_sections(system_name: str, config: Config, titles) -> dict[str, str]:
+    """``{title: database name}`` for the *titles* whose database name has characters
+    Windows doesn't allow in a folder name ("Submachine Legacy" → "Submachine: Legacy").
+    PCLauncher looks a game's section up by the exact database name."""
+    from .rocketlauncher import _win_safe_stem
+
+    try:
+        names = load_database(system_name, config.databases_dir).games()
+    except Exception:  # noqa: BLE001 — no database yet: the section takes the folder's name
+        return {}
+    return {_win_safe_stem(name): name for name in names
+            if _win_safe_stem(name) != name and _win_safe_stem(name) in titles}
+
+
+def _print_program_changes(titles: dict, sections: dict, folders) -> None:
+    """Preview what --overwrite-pclauncher changes in the INIs that *titles* have."""
+    from .rocketlauncher import _win_safe_stem, pclauncher_program_change
+
+    for title in sorted(titles):
+        ini = next((path for path in (folder / f"{_win_safe_stem(title)}.ini" for folder in folders if folder)
+                    if path.exists()), None)
+        if ini is None:
+            continue
+        try:
+            change = pclauncher_program_change(ini, sections.get(title, title), titles[title], title)
+        except OSError as exc:
+            err_console.print(f"    [red]{escape(str(ini))} can't be read: {escape(str(exc))}[/red]")
+            continue
+        if change is None:
+            console.print(f"    [dim]· {escape(title)}: stays as it is[/dim]")
+        else:
+            console.print(f"    [yellow]→[/yellow] {escape(title)}: {escape(change[0] or 'no program')} → "
+                          f"{escape(change[1])}")
+
+
 @cli.command("add-pc-system")
 @click.argument("system_name", required=False, default="PC Games")
 @click.option("--rename/--no-rename", "rename", default=True,
@@ -15906,7 +16032,11 @@ def _note_live_stale_inis(live_dir: Path, expected_stems: set, setup) -> None:
 @click.option("--no-pclauncher", is_flag=True,
               help="Skip generating per-game PCLauncher INIs.")
 @click.option("--overwrite-pclauncher", is_flag=True,
-              help="Overwrite existing PCLauncher INIs (default: keep user edits).")
+              help="Set the program and its folder again in existing PCLauncher INIs, "
+                   "after a backup. Their other settings stay (default: leave them alone).")
+@click.option("--remove-missing", is_flag=True,
+              help="Also remove the games whose program is gone from the wheel, and "
+                   "delete their PCLauncher INIs, after a backup (default: list them).")
 @click.option("--pick-media", "pick_media", is_flag=True,
               help="Interactively preview & pick when a media slot has multiple candidates.")
 @click.option("--source", default=None,
@@ -15924,7 +16054,7 @@ def _note_live_stale_inis(live_dir: Path, expected_stems: set, setup) -> None:
                    "skipped). Full paths, no truncation.")
 def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
                   no_db, no_game_media, no_pclauncher, overwrite_pclauncher,
-                  pick_media, source, apply_changes, output_dir, verbose):
+                  remove_missing, pick_media, source, apply_changes, output_dir, verbose):
     """Bootstrap a PC/Windows/Steam games system end-to-end.
 
     \b
@@ -15934,8 +16064,8 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
       • PCLauncher emulator wired through RocketLauncher
       • per-game PCLauncher INIs generated mapping each title → executable
 
-    Run it again to add new games. A game already on the wheel is removed only
-    when its program is gone; one RocketLauncher can start stays as it is.
+    Run it again to add new games. Games already on the wheel stay. With
+    --remove-missing, those whose program is gone are removed.
 
     \b
     Examples:
@@ -15954,19 +16084,15 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
     # a Settings\<system>.ini, so sharing the top would mix them up.
     rl_out = out_base / "RocketLauncher" if out_base else None
 
-    from .rocketlauncher import _read_system_default_emulator
-
     # The PC settings saved below replace the system's own: a ROM system would
     # from then on look for .exe files and launch through PCLauncher.
-    emulator = (
-        _read_system_default_emulator(system_name, Path(config.rocketlauncher_dir))
-        if config.rocketlauncher_dir else None
-    )
-    if emulator and emulator.lower() != "pclauncher":
+    not_pc = _why_not_a_pc_system(system_name, config)
+    if not_pc:
         err_console.print(
-            f"[red]{escape(system_name)} isn't a PC system:[/red] RocketLauncher starts its "
-            f"games with {escape(emulator)}. To add new ROMs to its wheel, use "
-            f"[cyan]update-db[/cyan] (GUI: Metadata & Media > Sync DB to ROMs)."
+            f"[red]{escape(system_name)} isn't a PC system:[/red] {escape(not_pc)} "
+            f"To add new ROMs to its wheel, use "
+            f"[cyan]update-db[/cyan] (GUI: Metadata & Media > Sync DB to ROMs). "
+            f"For PC games, use a system name of their own."
         )
         sys.exit(1)
 
@@ -16096,12 +16222,18 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
         console.print(f"  [dim]· {escape(title)}: not a new game, {escape(game)} uses its folder[/dim]")
         del by_title[title]
     kept_games = {g for g in wheel_games - set(by_title) if setup.keeps(g)}
-    stale_titles = sorted(wheel_games - set(by_title) - kept_games)
+    gone_titles = sorted(wheel_games - set(by_title) - kept_games)
+    stale_titles = gone_titles if remove_missing else []
 
     console.print(f"  [green]+[/green] {len(by_title)} title(s) accepted")
     if kept_games:
         console.print(f"  [dim]· kept {len(kept_games)} game(s) with no folder of their own: "
                       f"RocketLauncher can start them[/dim]")
+    if gone_titles and not remove_missing:
+        console.print(f"  [yellow]![/yellow] {len(gone_titles)} game(s) on the wheel have no program any more. "
+                      "They stay; --remove-missing removes them:")
+        for title in gone_titles:
+            console.print(f"    [dim]· {escape(title)}[/dim]")
     _warn_zero_names(system_name, by_title)
     # A title whose <game> entry is commented out stays hidden, as in update-db.
     hidden_titles = set(_commented_out_in(config, system_name, by_title))
@@ -16201,7 +16333,7 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
                 _would_delete_ini = sorted(
                     _p for _p in _ini_dir.glob("*.ini")
                     if _p.stem not in _expected_stems and not setup.keeps_ini(_p)
-                ) if _ini_dir.exists() else []
+                ) if remove_missing and _ini_dir.exists() else []
                 # The same counts as --apply's "wrote N" / "kept N existing";
                 # --verbose adds the games.
                 if _would_write:
@@ -16213,10 +16345,16 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
                         for _t, _ini in _would_write:
                             console.print(f"    [green]→[/green] [bold]{_t}[/bold]")
                             console.print(f"      {_ini}")
+                    if overwrite_pclauncher:
+                        console.print("  [dim]In an INI that is there, only Application and WorkingFolder "
+                                      "change, after a backup:[/dim]")
+                        _print_program_changes(
+                            {_t: by_title[_t] for _t, _ini in _would_write},
+                            _dbname_sections(system_name, config, by_title), (_ini_dir, _live_ini_dir))
                 if _would_skip:
                     console.print(
                         f"  [dim]· would keep {len(_would_skip)} existing INI(s) "
-                        f"(pass --overwrite-pclauncher to replace)[/dim]"
+                        f"(pass --overwrite-pclauncher to set their program again)[/dim]"
                     )
                     if verbose:
                         for _t, _ini in _would_skip:
@@ -16235,17 +16373,8 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
                 )
         else:
             from .rocketlauncher import _win_safe_stem, generate_pclauncher_inis
-            # Map folder-derived titles to HyperSpin dbNames that may have
-            # Windows-invalid chars (e.g. colons) stripped in the folder name.
-            _add_title_to_section: dict[str, str] = {}
-            try:
-                _add_db = load_database(system_name, config.databases_dir)
-                for _dbname in _add_db.games().keys():
-                    _safe = _win_safe_stem(_dbname)
-                    if _safe in by_title and _safe != _dbname:
-                        _add_title_to_section[_safe] = _dbname
-            except Exception:  # noqa: BLE001
-                pass
+            _add_title_to_section = _dbname_sections(system_name, config, by_title)
+            _ini_problems: list[str] = []
             try:
                 _live_module_dir = (
                     Path(config.rocketlauncher_dir) / "Modules" / "PCLauncher" / system_name
@@ -16257,6 +16386,8 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
                     overwrite=overwrite_pclauncher,
                     title_to_section=_add_title_to_section or None,
                     keep_dir=_live_module_dir,
+                    backup=lambda ini: _generate_config_backup(ini, config),
+                    problems=_ini_problems,
                 )
             except ValueError as e:
                 err_console.print(f"  [red]{e}[/red]")
@@ -16268,17 +16399,21 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
                 if skipped:
                     console.print(
                         f"  [dim]· kept {len(skipped)} existing INI(s) "
-                        f"(pass --overwrite-pclauncher to replace)[/dim]"
+                        + ("as they are[/dim]" if overwrite_pclauncher
+                           else "(pass --overwrite-pclauncher to set their program again)[/dim]")
                     )
                     if verbose:
                         for _p in sorted(skipped):
                             console.print(f"    [dim]· {_p}[/dim]")
+                for _line in _ini_problems:
+                    err_console.print(f"  [red]could not write {escape(_line)}[/red]")
+                    _mark_failed()
                 # Delete INIs for games that are no longer in the ROM scan.
                 _expected_ini_stems = {_win_safe_stem(t) for t in by_title}
                 _stale_inis = sorted(
                     p for p in module_dir.glob("*.ini")
                     if p.stem not in _expected_ini_stems and not setup.keeps_ini(p)
-                )
+                ) if remove_missing else []
                 for _stale_ini in _stale_inis:
                     try:
                         if rl_out is None:
@@ -16287,6 +16422,7 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
                         console.print(f"  [red]-[/red] deleted stale INI: {_stale_ini.name}")
                     except OSError as _e:
                         err_console.print(f"  [red]could not delete {_stale_ini}: {_e}[/red]")
+                        _mark_failed()
                 if _live_module_dir is not None:
                     _note_live_stale_inis(_live_module_dir, _expected_ini_stems, setup)
 
@@ -16354,7 +16490,8 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
 @click.option("--no-pclauncher", is_flag=True,
               help="Skip regenerating PCLauncher INIs after rename.")
 @click.option("--overwrite-pclauncher", is_flag=True,
-              help="Also rewrite the PCLauncher INIs whose program is gone.")
+              help="Also set the program again in the PCLauncher INIs whose program is "
+                   "gone, after a backup. Their other settings stay.")
 @click.option("--no-interactive", is_flag=True,
               help=("Auto-accept the proposed title for every game without "
                     "prompting. Use from non-TTY contexts (GUI, cron, CI)."))
@@ -16397,24 +16534,12 @@ def pc_rename(system_name, no_pclauncher, overwrite_pclauncher, no_interactive,
         if config.rocketlauncher_dir else None
     )
 
-    # Build a mapping from folder-derived title → HyperSpin dbName for titles
-    # that differ only in Windows-invalid characters (e.g. "Submachine Legacy"
-    # → "Submachine: Legacy").  PCLauncher looks up the section by the exact
-    # dbName, so the INI section header must use the original name with colon.
     from .rocketlauncher import (
         _resolve_pclauncher_exe,
         _win_safe_stem,
         read_pclauncher_ini_application_path,
     )
-    title_to_section: dict[str, str] = {}
-    try:
-        _xml_db = load_database(system_name, config.databases_dir)
-        for _dbname in _xml_db.games().keys():
-            _safe = _win_safe_stem(_dbname)
-            if _safe in by_title and _safe != _dbname:
-                title_to_section[_safe] = _dbname
-    except Exception:  # noqa: BLE001
-        pass  # XML not yet written — section falls back to folder-derived title
+    title_to_section = _dbname_sections(system_name, config, by_title)
 
     # Resolve the expected Application= for each title.  When the "rom" RL
     # found by extension-matching is not an .exe (e.g. webcache.zip from a
@@ -16503,6 +16628,10 @@ def pc_rename(system_name, no_pclauncher, overwrite_pclauncher, no_interactive,
                     f"[yellow]Would write {len(would_write)} PCLauncher INI(s) "
                     f"({', '.join(parts)}) under {module_dir}[/yellow]"
                 )
+                if overwrite_pclauncher and stale_titles:
+                    console.print("  [dim]In an INI that is there, only Application and WorkingFolder "
+                                  "change, after a backup:[/dim]")
+                    _print_program_changes({t: by_title[t] for t in stale_titles}, title_to_section, (module_dir,))
             else:
                 console.print(
                     f"[dim]All INI(s) are {'current' if not stale_titles else 'current or stale'} "
@@ -16511,29 +16640,34 @@ def pc_rename(system_name, no_pclauncher, overwrite_pclauncher, no_interactive,
             if would_skip:
                 console.print(
                     f"[red]![/red] {len(would_skip)} stale INI(s) will be kept as-is. "
-                    f"Check 'Overwrite existing INIs' (or pass --overwrite-pclauncher) "
-                    f"to fix stale paths."
+                    f"Pass --overwrite-pclauncher to fix stale paths."
                 )
             console.print("[dim]Dry-run — re-run with --apply to commit.[/dim]")
             return
         from .rocketlauncher import generate_pclauncher_inis
+        problems: list[str] = []
         try:
             module_dir, written, _skipped = generate_pclauncher_inis(
                 system_name, {t: by_title[t] for t in would_write}, config,
                 overwrite=overwrite_pclauncher,
                 title_to_section=title_to_section or None,
+                backup=lambda ini: _generate_config_backup(ini, config),
+                problems=problems,
             )
         except ValueError as e:
             err_console.print(f"[red]{e}[/red]")
             _mark_failed()
         else:
             console.print(f"[green]+[/green] wrote {len(written)} INI(s) → {module_dir}")
+            for line in problems:
+                err_console.print(f"[red]could not write {escape(line)}[/red]")
+                _mark_failed()
             if current_titles:
                 console.print(f"[dim]· {len(current_titles)} game(s) already start: kept as they are[/dim]")
             if would_skip:
                 console.print(
                     f"[dim]· kept {len(would_skip)} stale INI(s) "
-                    f"(pass --overwrite-pclauncher to replace)[/dim]"
+                    f"(pass --overwrite-pclauncher to fix their program)[/dim]"
                 )
 
 
@@ -16556,6 +16690,7 @@ def pc_fix_exe(system_name, game, exe_path, list_candidates, apply_changes):
     Use this when a game launches the wrong executable — e.g. an uninstaller,
     setup helper, or cache file was picked up instead of the real .exe.
 
+    Only Application= and WorkingFolder= change, after a backup of the INI.
     Without --apply the command shows a preview of the change.
 
     \b
@@ -16570,8 +16705,9 @@ def pc_fix_exe(system_name, game, exe_path, list_candidates, apply_changes):
         _pick_best_exe,
         _pclauncher_ini_text,
         _win_safe_stem,
+        _read_windows_text_with_encoding,
         list_exe_candidates,
-        read_pclauncher_ini_application_path,
+        read_pclauncher_section,
         rewrite_pclauncher_application,
     )
 
@@ -16609,6 +16745,28 @@ def pc_fix_exe(system_name, game, exe_path, list_candidates, apply_changes):
     if not rl_base:
         console.print("[red]rocketlauncher_dir not configured.[/red]")
         raise SystemExit(1)
+
+    # A relative path is relative to RocketLauncher's folder, as PCLauncher reads it.
+    from .rl_rom_paths import _resolve_rom_path
+    _program = _resolve_rom_path(str(new_exe), rl_base)
+    if _program is None or not _program.is_file():
+        err_console.print(
+            f"[red]There is no such program:[/red] {escape(str(new_exe))}\n"
+            "Nothing was changed. Check the path, and that its drive is connected."
+        )
+        raise SystemExit(1)
+
+    # A game renamed on the wheel keeps its install folder: fix that game, not
+    # one with the folder's name.
+    try:
+        from .pc_setup import PcSetup
+        _wheel = load_database(system_name, config.databases_dir).games()
+        _user = PcSetup(system_name, config).in_use({game: game_dir / "_"}, _wheel).get(game)
+    except Exception:  # noqa: BLE001 — no database yet
+        _user = None
+    if _user:
+        console.print(f"[dim]{escape(game)} is the folder of {escape(_user)}: fixing that game.[/dim]")
+        game = _user
 
     stem = _win_safe_stem(game)
     # Standard PC systems (added via add-pc-system) use per-game INIs under
@@ -16651,10 +16809,8 @@ def pc_fix_exe(system_name, game, exe_path, list_candidates, apply_changes):
 
     current = None
     if ini_path.exists():
-        try:
-            current = read_pclauncher_ini_application_path(ini_path, section_name=section)
-        except Exception:  # noqa: BLE001
-            current = None
+        _keys = read_pclauncher_section(_read_windows_text_with_encoding(ini_path)[0], section)
+        current = (_keys or {}).get("application")
         if current:
             console.print(f"  Current  Application= [dim]{current}[/dim]")
             # Warn when auto-detect picked a .exe but the existing launcher is
@@ -16669,8 +16825,12 @@ def pc_fix_exe(system_name, game, exe_path, list_candidates, apply_changes):
                 )
                 console.print(warn)
                 trailing_warnings.append(warn)
+        elif _keys is not None:
+            console.print(f"  [yellow]{escape(f'[{section}]')} has no program in {escape(str(ini_path))}: "
+                          "Application= will be added[/yellow]")
         else:
-            console.print(f"  [yellow]Section [{section}] not found in {ini_path}[/yellow]")
+            console.print(f"  [yellow]Section {escape(f'[{section}]')} not found in {escape(str(ini_path))}: "
+                          "it will be added[/yellow]")
     else:
         console.print(f"  [yellow]INI not found — will create:[/yellow] {ini_path}")
 
@@ -16695,7 +16855,10 @@ def pc_fix_exe(system_name, game, exe_path, list_candidates, apply_changes):
         ini_path.write_text(_pclauncher_ini_text(section, new_exe), encoding="utf-8")
         console.print(f"  [green]+[/green] created {ini_path}")
     else:
-        changed = rewrite_pclauncher_application(ini_path, section, new_exe)
+        def _backup(ini: Path) -> None:
+            console.print(f"  [dim]↳ Backed up previous: {escape(str(_generate_config_backup(ini, config)))}[/dim]")
+
+        changed = rewrite_pclauncher_application(ini_path, section, new_exe, _backup)
         if changed:
             console.print(f"  [green]✓[/green] updated Application= in {ini_path}")
         else:
@@ -18772,11 +18935,13 @@ def _do_rename_or_clone(*, clone: bool, system, game, to, display_name,
         manifest_path = Path(undo_manifest)
         console.print(f"Reverting {manifest_path.name}")
         reversed_changes = undo_rename(manifest_path, config)
-        ok = sum(1 for c in reversed_changes if "fail" not in c.note and "missing" not in c.note)
+        left = [c for c in reversed_changes
+                if any(word in c.note for word in ("fail", "missing", "left as is"))]
+        ok = len(reversed_changes) - len(left)
         console.print(f"[green]+[/green] reverted {ok} change(s)")
-        for c in reversed_changes:
-            if "fail" in c.note or "missing" in c.note:
-                err_console.print(f"  [yellow]·[/yellow] {c.kind}: {c.note}")
+        for c in left:
+            where = f" {escape(str(c.src))}:" if c.kind == "names" else ""
+            err_console.print(f"  [yellow]·[/yellow] {c.kind}:{where} {escape(c.note)}")
         if ok < len(reversed_changes):
             sys.exit(1)
         return
@@ -18793,7 +18958,7 @@ def _do_rename_or_clone(*, clone: bool, system, game, to, display_name,
             new_display_name=display_name or "",
         )
     except ValueError as e:
-        err_console.print(f"[red]Cannot {verb}:[/red] {e}")
+        err_console.print(f"[red]Cannot {verb}:[/red] {escape(str(e))}")
         sys.exit(1)
 
     console.print(Panel(
@@ -18802,8 +18967,14 @@ def _do_rename_or_clone(*, clone: bool, system, game, to, display_name,
         style="bold blue",
     ))
     _print_rename_table(plan, title=f"Plan ({len(plan.file_changes)} change(s))")
+    for line in plan.notes:
+        console.print(f"[dim]· {escape(line)}[/dim]")
+    for line in plan.warnings:
+        console.print(f"[yellow]![/yellow] {escape(line)}")
 
     if not apply_changes:
+        for line in plan.problems:
+            err_console.print(f"[yellow]![/yellow] {escape(line)}")
         console.print(
             f"\n[yellow]Dry-run only.[/yellow] "
             f"Re-run with [cyan]--apply[/cyan] to {verb}."
@@ -18813,13 +18984,20 @@ def _do_rename_or_clone(*, clone: bool, system, game, to, display_name,
     out_path = Path(output_dir) if output_dir else None
     try:
         applied, manifest = apply_rename(plan, config, output_dir=out_path)
-    except (FileExistsError, RuntimeError, OSError) as e:
+    except (ValueError, RuntimeError, OSError) as e:
         from ._errors import humanize_oserror
         msg = humanize_oserror(e, action="apply the rename") if isinstance(e, OSError) else str(e)
-        err_console.print(f"[red]Aborted:[/red] {msg}")
+        err_console.print(f"[red]Aborted:[/red] {escape(msg)}")
+        if plan.manifest is not None:
+            for line in plan.problems:
+                err_console.print(f"[red]![/red] {escape(line)}")
+            err_console.print("Part of it may be done already. To put everything back, run:\n"
+                              f'  [cyan]spindoctor {verb} --undo "{escape(str(plan.manifest))}"[/cyan]',
+                              soft_wrap=True)
         sys.exit(1)
 
-    console.print(f"\n[green]+[/green] {verb} complete — {len(applied)} change(s)")
+    done = "done, except for what is listed last" if plan.problems else "complete"
+    console.print(f"\n[green]+[/green] {verb} {done} — {len(applied)} change(s)")
     if verbose:
         for ch in applied:
             if ch.src and ch.dest:
@@ -18831,6 +19009,13 @@ def _do_rename_or_clone(*, clone: bool, system, game, to, display_name,
             f"Manifest: {manifest.name}\n"
             f"  Run [cyan]spindoctor {verb} --undo {manifest}[/cyan] to revert."
         )
+    if any(ch.name_edit in ("store", "line", "statistics") for ch in applied):
+        console.print("Rebuild the Favorites, Recently Played, and Most Played wheels you use: "
+                      "until then they start this game by its old name.")
+    if plan.problems:
+        for line in plan.problems:
+            err_console.print(f"[red]![/red] {escape(line)}")
+        sys.exit(1)
 
 
 @cli.command("rename")
@@ -18857,6 +19042,10 @@ def rename_cmd(system, game, to_name, display_name, apply_changes, undo_manifest
     \b
     A .cue, .gdi or .m3u in the ROM folder that names a renamed file names
     the new one afterwards.
+
+    Favorites, play statistics, genre lists, RocketLauncher's Games.ini,
+    module settings, fades, and bezels take the new name too. The install
+    folder of a PC game keeps its name, because its settings start it there.
 
     \b
     Examples:
@@ -18923,6 +19112,18 @@ def game_group():
     """List, remove, or reorder individual games within a system's wheel database."""
 
 
+def _wheel_to_edit(system: str, config: Config):
+    """*system*'s database, for a command that changes it."""
+    from .database import DuplicateGameNameError
+
+    db = load_database(system, config.databases_dir)
+    try:
+        db.ensure_writable()
+    except DuplicateGameNameError as exc:
+        raise click.ClickException(str(exc)) from exc
+    return db
+
+
 @game_group.command("list")
 @_single_system_option("--system", "-s", required=True, help="System whose games to list.")
 @click.option("--verbose", "-v", is_flag=True,
@@ -18970,7 +19171,7 @@ def game_list_cmd(system, verbose):
               help="Show full game metadata and file path before removing.")
 @click.option("--remove-pclauncher", "remove_pclauncher", is_flag=True,
               help="Also delete the PCLauncher per-game INI from "
-                   "Modules/PCLauncher/<system>/<game>.ini. "
+                   "Modules/PCLauncher/<system>/<game>.ini, after a backup. "
                    "No-op if the file does not exist or rocketlauncher_dir is not set.")
 @click.option("--output-dir", type=click.Path(), default=None,
               help="Write the edited DB into <output-dir>/Databases/<system>/ "
@@ -18998,7 +19199,7 @@ def game_remove_cmd(system, game_name, apply_changes, verbose, remove_pclauncher
 
     _print_dry_run(apply_changes)
 
-    db = load_database(system, config.databases_dir)
+    db = _wheel_to_edit(system, config)
     game = db.get(game_name)
     if game is None:
         console.print(f"[red]Game not found:[/red] {escape(game_name)} in {escape(system)}")
@@ -19053,12 +19254,18 @@ def game_remove_cmd(system, game_name, apply_changes, verbose, remove_pclauncher
         saved = _save_system_db(db, config, system, output_dir)
         console.print(f"  [green]Saved:[/green] {saved}")
         if pclauncher_ini is not None:
-            pclauncher_ini.unlink()
+            try:
+                kept = _generate_config_backup(pclauncher_ini, config)
+                console.print(f"  [dim]↳ Backed up first: {escape(str(kept))}[/dim]")
+                pclauncher_ini.unlink()
+            except OSError as exc:
+                err_console.print(f"  [red]Could not delete {escape(str(pclauncher_ini))}:[/red] {escape(str(exc))}")
+                sys.exit(1)
             console.print(f"  [green]Deleted:[/green] {pclauncher_ini}")
     else:
         console.print("  [dim](dry run — pass --apply to write)[/dim]")
         if pclauncher_ini is not None:
-            console.print(f"  [dim]would delete:[/dim] {pclauncher_ini}")
+            console.print(f"  [dim]would delete, after a backup:[/dim] {pclauncher_ini}")
 
 
 def _game_move_impl(system, game_name, direction_or_pos, apply_changes, verbose, output_dir):
@@ -19067,7 +19274,7 @@ def _game_move_impl(system, game_name, direction_or_pos, apply_changes, verbose,
 
     _print_dry_run(apply_changes)
 
-    db = load_database(system, config.databases_dir)
+    db = _wheel_to_edit(system, config)
     games = list(db.iter_xml_order())
     names = [g.name for g in games]
     total = len(names)
@@ -19201,7 +19408,7 @@ def game_sort_cmd(system, sort_by, apply_changes, verbose, output_dir):
 
     _print_dry_run(apply_changes)
 
-    db = load_database(system, config.databases_dir)
+    db = _wheel_to_edit(system, config)
     games = list(db.iter_xml_order())
     if not games:
         console.print(f"[yellow]No games found in {system}.[/yellow]")
@@ -19271,7 +19478,7 @@ def game_save_order_cmd(system, order_file, apply_changes, output_dir):
     names = Path(order_file).read_text(encoding="utf-8").splitlines()
     names = [n for n in names if n.strip()]
 
-    db = load_database(system, config.databases_dir)
+    db = _wheel_to_edit(system, config)
     console.print(f"\n[blue bold]{system}[/blue bold]")
     console.print(f"  [dim]Database:[/dim] {db.xml_path}")
     console.print(f"  [dim]Games in order file:[/dim] {len(names)}")

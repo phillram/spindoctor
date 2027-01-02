@@ -240,14 +240,12 @@ def test_rename_leaves_one_stop_for_the_letter(isolated_config, tmp_path):
 
     manifest = _rename(cfg, tmp_path, "Aliens", "Aliens (USA)")
 
-    assert _stops(path) == {"Arkanoid": "a", "Bomb Jack": "b", "Contra": "c"}
-    renamed = HyperspinDatabase("PC", path).get("Aliens (USA)")
-    assert renamed.extra_attrs == {"index": "", "image": ""}
+    # It is still the first game of its letter, in the place it had.
+    assert _stops(path) == {"Aliens (USA)": "a", "Bomb Jack": "b", "Contra": "c"}
 
     edit.undo_rename(manifest, cfg)
 
-    assert _stops(path) == {"Arkanoid": "a", "Bomb Jack": "b", "Contra": "c"}
-    assert HyperspinDatabase("PC", path).get("Aliens").extra_attrs == {"index": "", "image": ""}
+    assert _stops(path) == {"Aliens": "a", "Bomb Jack": "b", "Contra": "c"}
 
 
 def test_renaming_the_only_game_of_a_letter_keeps_its_stop(isolated_config, tmp_path):

@@ -5,7 +5,7 @@ and lists the systems shown at the top level of the cabinet UI as
 ``<game name="..."/>`` entries.  This module loads it, lets callers
 re-order / hide / add / remove systems, and writes it back via the same
 lxml round-trip used by :mod:`spindoctor.database` (lossless except for
-XML comments, which save deliberately strips — see :func:`save_main_menu`).
+XML comments once wheels move — see :func:`drops_comments`).
 
 A ``MainMenu`` is structurally a HyperSpin database — it has a ``<menu>``
 root with a ``<header>`` and a list of ``<game>`` children.  We keep the
@@ -51,8 +51,7 @@ class MainMenu:
     xml_path: Path
     entries: list[MainMenuEntry] = field(default_factory=list)
     # Keep the loaded HyperspinDatabase so save() can reuse the lxml tree
-    # (which preserves the <header> and unknown attributes; XML comments
-    # are deliberately stripped on save — see save_main_menu).
+    # (which preserves the <header> and unknown attributes).
     _db: Optional[HyperspinDatabase] = None
 
     def index_of(self, system: str) -> int:
@@ -84,9 +83,14 @@ def _main_menu_path(config: Config, output_dir: Optional[Path] = None) -> Path:
     return db_base / MAIN_MENU_FOLDER / MAIN_MENU_FILENAME
 
 
-def load_main_menu(config: Config) -> MainMenu:
-    """Read the current Main Menu.xml and return an ordered :class:`MainMenu`."""
-    path = _main_menu_path(config)
+def load_main_menu(config: Config, output_dir: Optional[Path] = None) -> MainMenu:
+    """Read the current Main Menu.xml and return an ordered :class:`MainMenu`.
+
+    With *output_dir*, the one staged there, or the live one while there is none.
+    """
+    path = _main_menu_path(config, output_dir)
+    if output_dir is not None and not path.exists():
+        path = _main_menu_path(config)
     db = HyperspinDatabase(MAIN_MENU_FOLDER, path, enabled_as_attribute=True)
     db.load()
 
@@ -121,45 +125,65 @@ def _entry_to_game(entry: MainMenuEntry) -> GameEntry:
     )
 
 
+def _wheels_move(menu: MainMenu) -> bool:
+    """Whether *menu* has the wheels of its file in another order. One added at the end moves none."""
+    names = list(dict.fromkeys(entry.system for entry in menu.entries))
+    in_file = [name for name in dict.fromkeys(game.name for game in menu._db.iter_xml_order()) if name in names]
+    return names[:len(in_file)] != in_file
+
+
+def drops_comments(menu: MainMenu) -> bool:
+    """Whether saving *menu* removes the comments between its wheels: once those
+    move, a comment would stand beside another wheel than the one it is about."""
+    root = menu._db._root if menu._db is not None else None
+    return root is not None and any(callable(child.tag) for child in root) and _wheels_move(menu)
+
+
 def save_main_menu(
     menu: MainMenu,
     config: Config,
     output_dir: Optional[Path] = None,
+    *,
+    backup: bool = True,
 ) -> Path:
     """Write *menu* back to disk in its current order.
 
     Saves a ``.YYYYMMDD_HHMMSS.bak`` first when ``config.backup_before_modify``
-    is true and we're writing to the live file (i.e. no ``output_dir``).
+    is true and we're writing to the live file (i.e. no ``output_dir``), unless
+    *backup* is off because the caller made one.  Comments stay where they are
+    unless :func:`drops_comments`.
     """
     target = _main_menu_path(config, output_dir)
     db = menu._db
 
     # If we have a tree (file existed), put its <game> children in the exact
     # order requested.  This preserves the <header> and any unknown
-    # attributes/elements lxml saw during load; comments are stripped (see below).
+    # attributes/elements lxml saw during load.
     if db is not None and db._tree is not None and db._root is not None:
+        in_place = not _wheels_move(menu)
         # Keep each loaded <game> element and only move it, so its child
         # elements (<year>, <manufacturer>, anything unknown) survive; save()
         # updates the kept ones in place.
-        # A name listed twice keeps one element, as load() does.
+        # A name listed twice keeps one element, as load() does, at its first place.
         for el in db._shadowed_elements:
             if el in db._root:
+                kept = db._game_elements.get((el.get("name") or "").strip())
+                if kept is not None and list(db._root).index(kept) > list(db._root).index(el):
+                    db._root.remove(kept)
+                    db._root.insert(list(db._root).index(el), kept)
                 db._root.remove(el)
         db._shadowed_elements.clear()
         db._duplicate_names.clear()
         db._games = {}
         for entry in menu.entries:
-            game = _entry_to_game(entry)
-            db._games[game.name] = game
+            db._games.setdefault(entry.system, _entry_to_game(entry))
         # Materialize additions before reordering, including a new system
         # moved between existing entries rather than left at the end.
         db._merge_into_tree()
-        db.reorder_games(list(db._games))
-        # Strip any XML comment nodes: interleaved comments would end up
-        # beside the wrong entries once those move.  HyperSpin-native Main
-        # Menu files never contain comments.
+        if not in_place:
+            db.reorder_games(list(db._games))
         LET = _lxml_etree()
-        if LET is not None:
+        if LET is not None and not in_place:
             for child in list(db._root):
                 if callable(child.tag):  # lxml comment / PI nodes have callable tags
                     db._root.remove(child)
@@ -172,7 +196,7 @@ def save_main_menu(
             db._games[game.name] = game
         menu._db = db
 
-    use_backup = config.backup_before_modify and output_dir is None
+    use_backup = backup and config.backup_before_modify and output_dir is None
     bak_dir = Path(config.backup_dir) if getattr(config, "backup_dir", "") else None
     if output_dir is None:
         # Writing in-place — let HyperspinDatabase.save() backup the live file.

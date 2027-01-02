@@ -93,27 +93,23 @@ class TestInstallSystemTheme:
         assert 'y="384"'  in xml, "Video element y must be 384 (centered)"
         assert 'forceaspect="both"' in xml, "forceaspect must be 'both'"
 
-    def test_skips_when_exists_and_overwrite_false(self, tmp_path):
+    @pytest.mark.parametrize("install, own", [
+        (install_system_theme, "Themes/Favorites.zip"),
+        (install_system_video, "Video/Favorites.mp4"),
+        (install_system_video, "Video/Favorites.flv"),
+        (install_system_background, "Images/Backgrounds/Favorites.jpg"),
+        (install_system_wheel_art, "Images/Wheel/Favorites.png"),
+        (install_system_music, "Sound/Favorites.wav"),
+    ])
+    def test_the_wheels_own_file_stays(self, tmp_path, install, own):
         hs = _hs_dir(tmp_path)
-        dest = hs / "Media" / "Main Menu" / "Themes" / "Favorites.zip"
+        dest = hs / "Media" / "Main Menu" / own
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(b"user-placed-theme")
+        dest.write_bytes(b"own file")
 
-        _, status = install_system_theme(hs, "Favorites", dry_run=False, overwrite=False)
-        assert status == "skipped"
-        assert dest.read_bytes() == b"user-placed-theme", "Existing file was overwritten unexpectedly"
-
-    def test_overwrites_when_overwrite_true(self, tmp_path):
-        hs = _hs_dir(tmp_path)
-        dest = hs / "Media" / "Main Menu" / "Themes" / "Favorites.zip"
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(b"user-placed-theme")
-
-        _, status = install_system_theme(hs, "Favorites", dry_run=False, overwrite=True)
-        assert status == "overwritten"
-        # Should now be a real zip, not the placeholder bytes
-        with zipfile.ZipFile(dest) as zf:
-            assert "Theme.xml" in zf.namelist()
+        assert install(hs, "Favorites") == (dest, "skipped")
+        assert dest.read_bytes() == b"own file"
+        assert list(dest.parent.iterdir()) == [dest]
 
     def test_dry_run_does_not_write(self, tmp_path):
         hs = _hs_dir(tmp_path)
@@ -152,20 +148,6 @@ class TestInstallBundledSystemAssets:
         for key, expected_status in expected.items():
             _, status = result[key]
             assert status == expected_status, f"Key {key!r}: expected {expected_status!r}, got {status!r}"
-
-    def test_theme_overwritten_when_overwrite_true(self, tmp_path):
-        hs = _hs_dir(tmp_path)
-        # First install
-        install_bundled_system_assets(hs, "Favorites")
-        # Second install with overwrite
-        result = install_bundled_system_assets(hs, "Favorites", overwrite=True)
-        assert result["theme"][1] == "overwritten"
-
-    def test_theme_skipped_when_overwrite_false(self, tmp_path):
-        hs = _hs_dir(tmp_path)
-        install_bundled_system_assets(hs, "Favorites")
-        result = install_bundled_system_assets(hs, "Favorites", overwrite=False)
-        assert result["theme"][1] == "skipped"
 
     def test_non_synthetic_returns_no_asset_for_theme(self, tmp_path):
         hs = _hs_dir(tmp_path)

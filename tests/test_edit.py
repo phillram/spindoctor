@@ -7,6 +7,7 @@ from spindoctor import database
 from spindoctor import edit
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -702,3 +703,566 @@ def test_rename_allows_those_characters_when_there_is_no_rom_file(isolated_confi
     plan = plan_rename(cfg, "nes", "mario", "Mario: 2")
     assert plan.op.new_rom_name == "Mario: 2"
     assert {ch.dest.stem for ch in plan.file_changes if ch.kind == "media"} == {"Mario 2"}
+
+
+# ─── a renamed game keeps its place, its ROM, and everything that names it ────
+
+
+def _rename_cli(*args):
+    return CliRunner().invoke(cli, ["rename", *args], env={"COLUMNS": "400"}, catch_exceptions=False)
+
+
+def _undo_last_rename():
+    return _rename_cli("--undo", str(list_rename_manifests()[0]))
+
+
+def _files(*folders: Path) -> dict:
+    return {p: p.read_bytes() for folder in folders for p in folder.rglob("*")
+            if p.is_file() and p.suffix != ".bak"}
+
+
+@pytest.mark.parametrize("ini", ["PC Games/Space Garden.ini", "PC Games.ini", "PCLauncher.ini"])
+@pytest.mark.parametrize("program", ["{roms}/Space Garden/bin/garden.exe", "..\\roms\\PC Games\\Space Garden\\bin\\garden.exe"])
+def test_a_renamed_pc_game_still_starts(isolated_config, tmp_path, ini, program):
+    from spindoctor.pc_setup import STARTS, PcSetup
+
+    cfg, rl = _build_pc_cfg(tmp_path)
+    roms = Path(cfg.roms_dir) / "PC Games"
+    exe = _write_bytes(roms / "Space Garden" / "bin" / "garden.exe")
+    _write_bytes(cfg.databases_dir / "PC Games" / "PC Games.xml", b'<menu><game name="Space Garden"/></menu>')
+    path = _write_bytes(rl / "Modules" / "PCLauncher" / ini, (
+        "[Space Garden]\r\nApplication=" + program.format(roms=roms) + "\r\nParameters=-full\r\n").encode())
+    before = path.read_bytes()
+
+    result = _rename_cli("-s", "PC Games", "--game", "Space Garden", "--to", "Moon Garden", "--apply")
+
+    assert result.exit_code == 0, result.output
+    assert "keeps its name: the game's PCLauncher settings start it from there" in result.output
+    assert exe.exists() and not (roms / "Moon Garden").exists()
+    setup = PcSetup("PC Games", cfg)
+    assert setup.state("Moon Garden") == STARTS
+    assert setup._setting("Moon Garden", "Parameters") == "-full"
+    # The next scan takes the folder for the renamed game, not for a new one.
+    assert setup.in_use({"Space Garden": exe}, ["Moon Garden"]) == {"Space Garden": "Moon Garden"}
+
+    assert _undo_last_rename().exit_code == 0
+    assert path.read_bytes() == before
+
+
+def _order(cfg, system="nes"):
+    return [g.name for g in database.load_database(system, cfg.databases_dir).iter_xml_order()]
+
+
+def test_a_renamed_game_keeps_its_place_in_the_wheel(isolated_config, tmp_path):
+    cfg = build_nes_library(tmp_path)
+    wheel = _order(cfg)
+    assert _rename_cli("-s", "nes", "--game", wheel[1], "--to", "aaa", "--apply").exit_code == 0
+    assert _order(cfg) == [wheel[0], "aaa", wheel[2]]
+    assert _undo_last_rename().exit_code == 0
+    assert _order(cfg) == wheel
+
+
+def _name_everywhere(cfg, rl: Path) -> None:
+    """Every file besides the ROM, media and database that names *mario* on nes."""
+    wheel = cfg.databases_dir / "nes"
+    _write_bytes(wheel / "favorites.txt", b"zelda\r\nmario\r\n")
+    _write_bytes(wheel / "nes_Favorites.ini", b"[favorites]\r\nmario\r\n")
+    _write_bytes(wheel / "Platformer.xml", b'<menu>\r\n\t<game name="mario" index="true">'
+                                          b"<description>mario</description></game>\r\n</menu>\r\n")
+    _write_bytes(wheel / "GENRE.xml", b'<menu><game name="mario"/></menu>')   # a genre, not the game
+    _write_bytes(rl / "Settings" / "nes" / "Games.ini", b"[zelda]\r\nEmulator=A\r\n[Mario] ; mine\r\nEmulator=B\r\n")
+    _write_bytes(rl / "Modules" / "RetroArch" / "nes.ini", b"[mario]\r\nCore=nestopia\r\n")
+    _write_bytes(rl / "Modules" / "RetroArch" / "nes" / "mario.ini", b"[mario]\r\nShader=crt\r\n")
+    _write_bytes(rl / "Modules" / "RetroArch" / "RetroArch.ini", b"[Settings]\r\nA=1\r\n[mario]\r\nRotate=1\r\n")
+    _write_bytes(rl / "Media" / "Fade" / "nes" / "mario" / "Layer 1.png")
+    _write_bytes(rl / "Media" / "Bezels" / "nes" / "mario" / "Bezel.png")
+    _write_bytes(rl / "Data" / "Statistics" / "nes.ini", (
+        "[General]\r\nSystem_Total_Played_Time=60\r\n[TopTen_Time_Played]\r\n1_Name=mario\r\n"
+        "1_Description=mario\r\n1_Time_Played=60\r\n[mario]\r\nNumber_of_Times_Played=5\r\n"
+        "Total_Time_Played=60\r\n").encode())
+    shutil.copy(rl / "Data" / "Statistics" / "nes.ini", rl / "Data" / "Statistics" / "snes.ini")
+    _write_bytes(rl / "Data" / "Statistics" / "Global Statistics.ini", (
+        "[TopTen_Time_Played]\r\n1_System=nes\r\n1_Name=mario\r\n1_Description=mario\r\n1_Time_Played=60\r\n"
+        "2_System=snes\r\n2_Name=mario\r\n2_Description=mario\r\n2_Time_Played=50\r\n").encode())
+
+
+@pytest.fixture
+def named_everywhere(isolated_config, tmp_path, monkeypatch):
+    from spindoctor import favorites
+
+    cfg = build_nes_library(tmp_path)
+    rl = tmp_path / "rl"
+    _name_everywhere(cfg, rl)
+    cfg.rocketlauncher_dir = str(rl)
+    config.save_config(cfg)
+    monkeypatch.setattr(favorites, "FAVORITES_FILE", tmp_path / "home" / "favorites.json")
+    store = favorites.FavoriteStore()
+    favorites.add(store, "nes", "mario")
+    favorites.add(store, "snes", "mario")
+    favorites.save_store(store, favorites.FAVORITES_FILE)
+    return cfg, rl
+
+
+def test_a_rename_reaches_everything_that_names_the_game(named_everywhere, tmp_path):
+    from spindoctor import favorites
+    from spindoctor.playtime import load_all_playtime
+
+    cfg, rl = named_everywhere
+    folders = (tmp_path / "hs", rl, tmp_path / "home")
+    before = _files(*folders)
+
+    result = _rename_cli("-s", "nes", "--game", "mario", "--to", "mario (USA) [!]", "--apply")
+
+    assert result.exit_code == 0, result.output
+    assert "Rebuild the Favorites" in result.output
+    wheel = cfg.databases_dir / "nes"
+    new = b"mario (USA) [!]"
+    store = favorites.load_store(favorites.FAVORITES_FILE)
+    assert [(e.system, e.rom_name) for e in store.entries] == [("nes", new.decode()), ("snes", "mario")]
+    assert (wheel / "favorites.txt").read_bytes() == b"zelda\r\n" + new + b"\r\n"
+    assert (wheel / "nes_Favorites.ini").read_bytes() == b"[favorites]\r\n" + new + b"\r\n"
+    assert b'<game name="mario (USA) [!]" index="true"><description>mario</description>' in (
+        wheel / "Platformer.xml").read_bytes()
+    assert [(s.game, s.times_played, s.total_seconds) for s in load_all_playtime(cfg)
+            if s.system == "nes"] == [(new.decode(), 7, 60)]
+    # RocketLauncher leaves the last bracket of such a name out of the header.
+    assert b"\r\n[mario (USA) [!]\r\nNumber_of" in (rl / "Data" / "Statistics" / "nes.ini").read_bytes()
+    for other in (wheel / "GENRE.xml", rl / "Data" / "Statistics" / "snes.ini"):
+        assert other.read_bytes() == before[other]
+    assert (rl / "Settings" / "nes" / "Games.ini").read_bytes() == (
+        b"[zelda]\r\nEmulator=A\r\n[" + new + b"] ; mine\r\nEmulator=B\r\n")
+    modules = rl / "Modules" / "RetroArch"
+    assert (modules / "nes.ini").read_bytes() == b"[" + new + b"]\r\nCore=nestopia\r\n"
+    assert (modules / "nes" / "mario (USA) [!].ini").read_bytes() == b"[" + new + b"]\r\nShader=crt\r\n"
+    # Every wheel reads the module's own INI, so another wheel's mario keeps its section.
+    assert (modules / "RetroArch.ini").read_bytes() == before[modules / "RetroArch.ini"] + (
+        b"[" + new + b"]\r\nRotate=1\r\n")
+    for kind in ("Fade", "Bezels"):
+        assert [p.name for p in (rl / "Media" / kind / "nes").iterdir()] == [new.decode()]
+    top = (rl / "Data" / "Statistics" / "Global Statistics.ini").read_bytes()
+    assert b"1_Name=mario\r\n1_Description=mario (USA) [!]\r\n" in top
+    assert b"2_Name=mario\r\n2_Description=mario\r\n" in top
+
+    assert _undo_last_rename().exit_code == 0
+    after = _files(*folders)
+    assert set(after) == set(before)
+    assert [p for p in before if p.name != "nes.xml" and after[p] != before[p]] == []
+
+
+def test_undoing_a_rename_keeps_what_was_added_since(named_everywhere):
+    _cfg, rl = named_everywhere
+    assert _rename_cli("-s", "nes", "--game", "mario", "--to", "mario2", "--apply").exit_code == 0
+    games = rl / "Settings" / "nes" / "Games.ini"
+    module = rl / "Modules" / "RetroArch" / "RetroArch.ini"
+    for path in (games, module):
+        path.write_bytes(path.read_bytes() + b"[contra]\r\nEmulator=C\r\n")
+    assert _undo_last_rename().exit_code == 0
+    assert games.read_bytes().endswith(b"[mario] ; mine\r\nEmulator=B\r\n[contra]\r\nEmulator=C\r\n")
+    assert module.read_bytes() == b"[Settings]\r\nA=1\r\n[mario]\r\nRotate=1\r\n[contra]\r\nEmulator=C\r\n"
+
+
+@pytest.mark.parametrize("sections, why", [
+    (b"[mario]\r\nRotate=1\r\n[mario2]\r\n; tuned\r\nRotate=2\r\n",
+     "its settings for 'mario2' were changed after the rename"),
+    (b"[mario2]\r\nRotate=1\r\n",
+     "its settings for 'mario' are gone, so the ones for 'mario2' are all that is left"),
+])
+def test_undoing_a_rename_keeps_settings_tuned_since(named_everywhere, sections, why):
+    cfg, rl = named_everywhere
+    assert _rename_cli("-s", "nes", "--game", "mario", "--to", "mario2", "--apply").exit_code == 0
+    module = _write_bytes(rl / "Modules" / "RetroArch" / "RetroArch.ini", b"[Settings]\r\nA=1\r\n" + sections)
+    result = _undo_last_rename()
+    assert result.exit_code == 1
+    assert f"{module}: left as is: {why}" in result.output
+    assert module.read_bytes() == b"[Settings]\r\nA=1\r\n" + sections
+    assert "mario" in _order(cfg)
+
+
+@pytest.mark.parametrize("name, text", [
+    ("rl/Settings/nes/Games.ini", b"[mario]\r\nEmulator=A\r\n[Mario2]\r\nEmulator=B\r\n"),
+    ("rl/Modules/RetroArch/RetroArch.ini", b"[mario]\r\nRotate=1\r\n[Mario2]\r\nRotate=2\r\n"),
+    ("hs/Databases/nes/Platformer.xml", b'<menu><game name="mario"/><game name="Mario2"/></menu>'),
+    ("hs/Databases/nes/favorites.txt", b"mario\r\nMario2\r\n"),
+])
+def test_a_file_that_has_the_new_name_already_is_left(named_everywhere, tmp_path, name, text):
+    path = _write_bytes(tmp_path / name, text)
+    result = _rename_cli("-s", "nes", "--game", "mario", "--to", "mario2", "--apply")
+    assert result.exit_code == 0, result.output
+    assert f"{path} already names 'mario2'; what it has for 'mario' stays" in result.output
+    assert path.read_bytes() == text
+
+
+def test_a_list_is_read_in_the_encoding_it_declares():
+    from spindoctor.rename_refs import edited
+
+    text = '<?xml version="1.0" encoding="windows-1251"?>\r\n<menu><game name="{}"/></menu>'
+    old, new = "\u0422\u0430\u043d\u043a", "\u041b\u0443\u043d\u0430"
+    assert edited(text.format(old).encode("cp1251"), "list", old, new, "nes") == text.format(new).encode("cp1251")
+
+
+@pytest.mark.parametrize("name", ["Media/Fade/nes/mario2/Layer 1.png", "Media/Bezels/nes/mario2/Bezel.png",
+                                  "Modules/RetroArch/nes/mario2.ini"])
+def test_artwork_or_settings_the_new_name_has_already_do_not_stop_a_rename(named_everywhere, name):
+    cfg, rl = named_everywhere
+    there = _write_bytes(rl / name, b"theirs")
+    mine = rl / name.replace("mario2", "mario")
+    before = mine.read_bytes()
+    args = ("-s", "nes", "--game", "mario", "--to", "mario2")
+    for extra in ((), ("--apply",)):
+        result = _rename_cli(*args, *extra)
+        assert result.exit_code == 0, result.output
+        assert "keeps its name: there is a 'mario2" in result.output
+    assert (there.read_bytes(), mine.read_bytes()) == (b"theirs", before)
+    assert "mario2" in _order(cfg)
+    assert _undo_last_rename().exit_code == 0
+    assert (there.read_bytes(), mine.read_bytes()) == (b"theirs", before)
+
+
+def test_an_aborted_rename_says_how_to_put_everything_back(named_everywhere, tmp_path, monkeypatch):
+    cfg, rl = named_everywhere
+    (cfg.databases_dir / "nes" / "favorites.txt").write_bytes("Pok\xe9\r\nmario\r\n".encode("cp1252"))
+    folders = (Path(cfg.roms_dir), tmp_path / "hs", rl, tmp_path / "home")
+    before = _files(*folders)
+
+    def locked(*_args, **_kwargs):
+        raise PermissionError(13, "Permission denied")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(HyperspinDatabase, "save", locked)
+        result = _rename_cli("-s", "nes", "--game", "mario", "--to", "mari\u014d", "--apply")
+    assert result.exit_code == 1 and "Aborted:" in result.output
+    assert "which can't hold the new name" in result.output
+    manifest = list_rename_manifests()[0]
+    assert f'spindoctor rename --undo "{manifest}"' in result.output
+    assert not (Path(cfg.roms_dir) / "nes" / "mario.nes").exists()
+
+    assert _rename_cli("--undo", str(manifest)).exit_code == 0
+    after = _files(*folders)
+    assert [p for p in before if p.name != "nes.xml" and after.get(p) != before[p]] == []
+
+
+def test_a_file_that_was_locked_does_not_stop_the_undo(named_everywhere, monkeypatch):
+    cfg, _rl = named_everywhere
+    favorites_txt = cfg.databases_dir / "nes" / "favorites.txt"
+    write = edit.atomic_write_bytes
+
+    def locked(path, data):
+        if path == favorites_txt:
+            raise PermissionError(13, "Permission denied")
+        write(path, data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(edit, "atomic_write_bytes", locked)
+        result = _rename_cli("-s", "nes", "--game", "mario", "--to", "mario2", "--apply")
+    assert result.exit_code == 1 and f"{favorites_txt} still has the old name" in result.output
+    favorites_txt.unlink()
+    result = _undo_last_rename()
+    assert result.exit_code == 0, result.output
+    assert "mario" in _order(cfg)
+
+
+def test_an_undo_record_is_small_and_an_older_one_still_works(named_everywhere):
+    import base64
+
+    from spindoctor._undo import unpack_bytes
+
+    cfg, _rl = named_everywhere
+    wheel = cfg.databases_dir / "nes"
+    big = _write_bytes(wheel / "All.xml", b"<menu>" + b"".join(
+        b'<game name="game %d"/>\r\n' % i for i in range(20000)) + b'<game name="mario"/></menu>')
+    before = {path: path.read_bytes() for path in (big, wheel / "favorites.txt")}
+    assert _rename_cli("-s", "nes", "--game", "mario", "--to", "mario2", "--apply").exit_code == 0
+    record = list_rename_manifests()[0]
+    assert record.stat().st_size < len(before[big]) / 3
+
+    data = json.loads(record.read_text(encoding="utf-8"))
+    for entry in data["moves"]:
+        if "name_before" in entry:
+            entry["name_before"] = base64.b64encode(unpack_bytes(entry["name_before"])).decode("ascii")
+    record.write_text(json.dumps(data), encoding="utf-8")
+    assert _undo_last_rename().exit_code == 0
+    assert {path: path.read_bytes() for path in before} == before
+
+
+def test_a_list_that_cannot_hold_the_new_name_is_reported_and_the_rest_is_renamed(named_everywhere):
+    cfg, _rl = named_everywhere
+    old_list = cfg.databases_dir / "nes" / "favorites.txt"
+    old_list.write_bytes("Pok\xe9\r\nmario\r\n".encode("cp1252"))
+    result = _rename_cli("-s", "nes", "--game", "mario", "--to", "\u30de\u30ea\u30aa", "--apply")
+    assert result.exit_code == 1
+    assert f"{old_list} is saved as" in result.output
+    assert old_list.read_bytes() == "Pok\xe9\r\nmario\r\n".encode("cp1252")
+    assert "\u30de\u30ea\u30aa" in _order(cfg)
+
+
+@pytest.mark.parametrize("what", ["RocketLauncher is running", "test --recover"])
+def test_statistics_are_not_edited_while_something_else_needs_them(named_everywhere, monkeypatch, what):
+    """The game that is open writes them back, and the recovery of a test that
+    was cut off would take the renamed game for a lost one."""
+    from spindoctor import _testrun, statsclear
+
+    cfg, _rl = named_everywhere
+    if what == "test --recover":
+        _testrun.set_active(cfg.databases_dir, {})
+    else:
+        monkeypatch.setattr(statsclear, "rocketlauncher_running", lambda: True)
+    result = _rename_cli("-s", "nes", "--game", "mario", "--to", "mario2", "--apply")
+    assert result.exit_code == 1
+    assert what in " ".join(result.output.split())
+    assert "mario" in _order(cfg)
+
+
+def test_statistics_are_not_put_back_while_rocketlauncher_has_them_open(named_everywhere, monkeypatch):
+    from spindoctor import statsclear
+
+    _cfg, rl = named_everywhere
+    statistics = rl / "Data" / "Statistics" / "nes.ini"
+    before = statistics.read_bytes()
+    assert _rename_cli("-s", "nes", "--game", "mario", "--to", "mario2", "--apply").exit_code == 0
+    renamed = statistics.read_bytes()
+    with monkeypatch.context() as patch:
+        patch.setattr(statsclear, "rocketlauncher_running", lambda: True)
+        result = _undo_last_rename()
+    assert result.exit_code == 1 and "RocketLauncher is running" in result.output
+    assert statistics.read_bytes() == renamed
+    assert _undo_last_rename().exit_code == 0
+    assert statistics.read_bytes() == before
+
+
+@pytest.mark.parametrize("files, renamed", [
+    (["mario/mario.cue", "mario/mario.bin", "mario/track2.bin"], ["mario2/mario2.cue", "mario2/mario2.bin", "mario2/track2.bin"]),
+    (["Europe/mario.nes", "Europe/zelda.nes"], ["Europe/mario2.nes", "Europe/zelda.nes"]),
+    # What goes by the image's name follows it. A checksum list doesn't hold it back.
+    (["mario/mario.ccd", "mario/mario.img", "mario/mario.sub", "mario/mario.md5"],
+     ["mario2/mario2.ccd", "mario2/mario2.img", "mario2/mario2.sub", "mario2/mario.md5"]),
+    # A game's data files, and what one of them names, keep the names it looks for.
+    (["mario/mario.dsk", "mario/mario.dnr"], ["mario2/mario.dsk", "mario2/mario.dnr"]),
+    (["mario/mario.conf", "mario/mario.iso", "mario/mario.sav"],
+     ["mario2/mario.conf", "mario2/mario.iso", "mario2/mario.sav"]),
+])
+def test_a_rename_finds_the_rom_below_the_wheels_folder(isolated_config, tmp_path, files, renamed):
+    cfg = build_nes_library(tmp_path)
+    roms = Path(cfg.roms_dir) / "nes"
+    for path in roms.iterdir():
+        path.unlink()
+    for name in files:
+        _write_bytes(roms / name, {
+            ".cue": b'FILE "mario.bin" BINARY\r\nFILE "track2.bin" BINARY\r\n', ".md5": b"0f *mario.img\r\n",
+            ".conf": b"imgmount d MARIO.ISO -t iso\r\n"}.get(Path(name).suffix, b"rom"))
+    before = _files(roms)
+
+    result = _rename_cli("-s", "nes", "--game", "mario", "--to", "mario2", "--apply")
+
+    assert result.exit_code == 0, result.output
+    assert sorted(p.relative_to(roms).as_posix() for p in _files(roms)) == sorted(renamed)
+    assert ("mario.conf beside it names it" in result.output) is ("mario/mario.conf" in files)
+    for cue in roms.rglob("*.cue"):
+        assert cue.read_bytes() == b'FILE "mario2.bin" BINARY\r\nFILE "track2.bin" BINARY\r\n'
+
+    assert _undo_last_rename().exit_code == 0
+    assert _files(roms) == before
+
+
+def _rom_settings(rl: Path, system: str, folder: Path, emulator="Emu", types="nes") -> None:
+    _write_bytes(rl / "Settings" / system / "Emulators.ini", (
+        f"[ROMS]\nDefault_Emulator={emulator}\nRom_Path={folder}\n[{emulator}]\nRom_Extension={types}\n").encode())
+
+
+def test_only_the_file_rocketlauncher_looks_for_is_renamed_among_data_files(isolated_config, tmp_path):
+    cfg = build_nes_library(tmp_path)
+    cfg.rocketlauncher_dir = str(tmp_path / "rl")
+    config.save_config(cfg)
+    roms = Path(cfg.roms_dir) / "nes"
+    (roms / "mario.nes").unlink()
+    _rom_settings(tmp_path / "rl", "nes", roms, types="txt")
+    _write_bytes(roms / "mario" / "mario.txt", b".\r\n0 mario.m2v\r\n")
+    for name in ("mario.m2v", "mario.ogg"):
+        _write_bytes(roms / "mario" / name)
+    assert _rename_cli("-s", "nes", "--game", "mario", "--to", "mario2", "--apply").exit_code == 0
+    assert sorted(p.name for p in (roms / "mario2").iterdir()) == ["mario.m2v", "mario.ogg", "mario2.txt"]
+
+
+def test_saves_in_a_games_own_folder_follow_its_rom(isolated_config, tmp_path):
+    """An emulator looks for them under the ROM's name, and would start without them."""
+    cfg = build_nes_library(tmp_path)
+    roms = Path(cfg.roms_dir) / "nes"
+    (roms / "mario.nes").unlink()
+    for name in ("mario.nes", "mario.srm", "mario.state1", "mario.txt", "zelda.srm"):
+        _write_bytes(roms / "mario" / name, name.encode())
+    before = _files(roms)
+    result = _rename_cli("-s", "nes", "--game", "mario", "--to", "mario2", "--apply")
+    assert result.exit_code == 0, result.output
+    assert sorted(p.name for p in (roms / "mario2").iterdir()) == [
+        "mario.txt", "mario2.nes", "mario2.srm", "mario2.state1", "zelda.srm"]
+    assert f"These keep their names in {roms / 'mario2'}: mario.txt." in " ".join(result.output.split())
+    assert _undo_last_rename().exit_code == 0
+    assert _files(roms) == before
+
+
+@pytest.mark.parametrize("clone", [False, True])
+def test_an_older_rename_is_undone_only_after_the_newer_one(named_everywhere, tmp_path, clone):
+    """Undone first, its record was used up while favorites and statistics kept the newer name."""
+    cfg, rl = named_everywhere
+    folders = (cfg.hyperspin_dir, cfg.roms_dir, rl, tmp_path / "home" / "favorites.json")
+    files = lambda: {p: p.read_bytes() for f in map(Path, folders) for p in ([f] if f.is_file() else f.rglob("*"))
+                     if p.is_file() and ".bak" not in p.name}
+    before = files()
+    records = []
+    for command, old, new in (("clone" if clone else "rename", "mario", "mario2"), ("rename", "mario2", "mario3")):
+        assert CliRunner().invoke(cli, [command, "-s", "nes", "--game", old, "--to", new, "--apply"]).exit_code == 0
+        records += sorted(set(edit.RENAME_DIR.glob("*.json")) - set(records))
+    between = files()
+
+    result = CliRunner().invoke(cli, ["rename", "--undo", str(records[0])], env={"COLUMNS": "400"})
+    assert result.exit_code == 1 and "'mario2' was renamed to 'mario3' since" in result.output
+    assert files() == between
+    for record in reversed(records):
+        result = CliRunner().invoke(cli, ["rename", "--undo", str(record)])
+        assert result.exit_code == 0, result.output
+    after = files()
+    assert {p for p in set(before) | set(after) if before.get(p) != after.get(p)} <= {
+        cfg.databases_dir / "nes" / "nes.xml"}
+
+
+def test_an_undo_that_cannot_move_the_files_leaves_the_names_too(named_everywhere):
+    cfg, rl = named_everywhere
+    games = rl / "Settings" / "nes" / "Games.ini"
+    before = games.read_bytes()
+    assert _rename_cli("-s", "nes", "--game", "mario", "--to", "mario2", "--apply").exit_code == 0
+    rom = Path(cfg.roms_dir) / "nes" / "mario2.nes"
+    rom.rename(rom.with_suffix(".away"))
+    renamed = games.read_bytes()
+    assert _undo_last_rename().exit_code == 1 and games.read_bytes() == renamed
+    rom.with_suffix(".away").rename(rom)
+    assert _undo_last_rename().exit_code == 0 and games.read_bytes() == before
+
+
+@pytest.mark.parametrize("data", [b'{"entries": null}', b"\xef\xbb\xbf" + (
+    b'{"entries": [{"system": "nes", "rom_name": "mario"}]}')])
+def test_a_rename_reads_the_favorites_the_app_reads(named_everywhere, data):
+    from spindoctor import favorites
+
+    favorites.FAVORITES_FILE.write_bytes(data)
+    result = _rename_cli("-s", "nes", "--game", "mario", "--to", "mario2", "--apply")
+    assert result.exit_code == 0, result.output
+    assert favorites.FAVORITES_FILE.read_bytes().startswith(data[:3])
+    assert (b"mario2" in favorites.FAVORITES_FILE.read_bytes()) is (b"mario" in data)
+
+
+def test_a_rename_names_the_other_wheels_with_the_same_rom(isolated_config, tmp_path):
+    cfg = build_nes_library(tmp_path)
+    cfg.rocketlauncher_dir = str(tmp_path / "rl")
+    config.save_config(cfg)
+    roms = Path(cfg.roms_dir) / "nes"
+    for system, game in (("nes", "mario"), ("Classics", "Mario"), ("Racing", "karts")):
+        _rom_settings(tmp_path / "rl", system, roms)
+        if system != "nes":
+            _write_bytes(cfg.databases_dir / system / f"{system}.xml", f'<menu><game name="{game}"/></menu>'.encode())
+    warning = "'mario' is also on Classics, with the same ROM. It won't start from there until you rename it there too."
+    for extra in ((), ("--apply",)):
+        result = _rename_cli("-s", "nes", "--game", "mario", "--to", "mario2", *extra)
+        assert result.exit_code == 0, result.output
+        assert warning in result.output
+    # Doing that finds the ROM renamed already.
+    result = _rename_cli("-s", "Classics", "--game", "Mario", "--to", "mario2", "--apply")
+    assert result.exit_code == 0, result.output
+    assert (roms / "mario2.nes").exists() and _order(cfg, "Classics") == ["mario2"]
+
+
+def test_a_rom_in_another_wheels_folder_is_not_renamed(isolated_config, tmp_path):
+    cfg = build_nes_library(tmp_path)
+    cfg.rocketlauncher_dir = str(tmp_path / "rl")
+    config.save_config(cfg)
+    shared = tmp_path / "shared"
+    (Path(cfg.roms_dir) / "nes" / "mario.nes").unlink()
+    rom = _write_bytes(shared / "mario.nes")
+    for system in ("nes", "Classics"):
+        _rom_settings(tmp_path / "rl", system, shared)
+    _write_bytes(cfg.databases_dir / "Classics" / "Classics.xml", b"<menu/>")
+    result = _rename_cli("-s", "nes", "--game", "mario", "--to", "mario2", "--apply")
+    assert result.exit_code == 1
+    assert f"The ROM was not renamed: {rom} is in a folder that Classics also uses" in result.output
+    assert rom.exists()
+
+
+def test_a_rename_says_when_it_did_not_rename_the_rom(isolated_config, tmp_path):
+    cfg = build_nes_library(tmp_path)
+    (Path(cfg.roms_dir) / "nes" / "mario.nes").unlink()
+    args = ("-s", "nes", "--game", "mario", "--to", "mario2")
+    for extra, code in [((), 0), (("--apply",), 1)]:
+        result = _rename_cli(*args, *extra)
+        assert result.exit_code == code
+        assert "The ROM was not renamed: no file named 'mario' was found for nes" in result.output
+        assert "rename complete" not in result.output
+    assert "mario2" in _order(cfg)
+
+
+def test_renaming_a_mame_game_warns_that_it_goes_by_its_zip_name(isolated_config, tmp_path):
+    cfg = build_nes_library(tmp_path)
+    shutil.copytree(cfg.databases_dir / "nes", cfg.databases_dir / "MAME")
+    (cfg.databases_dir / "MAME" / "nes.xml").rename(cfg.databases_dir / "MAME" / "MAME.xml")
+    result = _rename_cli("-s", "MAME", "--game", "mario", "--to", "mario2")
+    assert "MAME knows a game by the name of its zip file" in result.output
+    assert "MAME knows" not in _rename_cli("-s", "nes", "--game", "mario", "--to", "mario2").output
+
+
+def test_capitals_do_not_make_another_name(isolated_config, tmp_path):
+    cfg = build_nes_library(tmp_path)
+    result = _rename_cli("-s", "nes", "--game", "mario", "--to", "ZELDA", "--apply")
+    assert result.exit_code == 1
+    assert "nes already has a game called 'zelda' (capitals don't count)" in result.output
+
+    # Only the capitals of a game's own name can change, with its files.
+    assert _rename_cli("-s", "nes", "--game", "mario", "--to", "Mario", "--apply").exit_code == 0
+    assert "Mario.nes" in [p.name for p in (Path(cfg.roms_dir) / "nes").iterdir()]
+    assert "Mario" in _order(cfg)
+    assert _undo_last_rename().exit_code == 0
+    assert "mario.nes" in [p.name for p in (Path(cfg.roms_dir) / "nes").iterdir()]
+
+
+@pytest.mark.parametrize("command", [
+    ["game", "save-order", "--order-file", "{order}"], ["game", "sort"], ["game", "move", "zelda", "1"],
+    ["game", "remove", "mario"], ["rename", "--game", "mario", "--to", "mario2"]])
+def test_a_wheel_that_lists_a_name_twice_gets_a_clear_message(isolated_config, tmp_path, command):
+    cfg = build_nes_library(tmp_path)
+    wheel = cfg.databases_dir / "nes" / "nes.xml"
+    wheel.write_text('<menu><game name="zelda"/><game name="mario"/><game name="mario"/></menu>', encoding="utf-8")
+    before = wheel.read_bytes()
+    order = tmp_path / "order.txt"
+    order.write_text("mario\nzelda\n", encoding="utf-8")
+    args = [arg.format(order=order) for arg in command]
+    result = CliRunner().invoke(cli, [*args, "--system", "nes", "--apply"], env={"COLUMNS": "400"})
+    assert result.exit_code == 1 and isinstance(result.exception, SystemExit)
+    assert "Duplicate game name 'mario'" in result.output and "Delete the extra <game> entry" in result.output
+    assert wheel.read_bytes() == before
+    assert (Path(cfg.roms_dir) / "nes" / "mario.nes").exists()
+
+
+@pytest.mark.parametrize("skip, code", [("", 1), ("Skipchecks=Rom Only", 0)])
+def test_a_pc_game_rocketlauncher_finds_by_name_is_not_renamed_away(isolated_config, tmp_path, skip, code):
+    cfg, rl = _build_pc_cfg(tmp_path)
+    shortcut = _write_bytes(Path(cfg.roms_dir) / "PC Games" / "Hades.lnk")
+    _write_bytes(cfg.databases_dir / "PC Games" / "PC Games.xml", b'<menu><game name="Hades"/></menu>')
+    ini = _write_bytes(rl / "Modules" / "PCLauncher" / "PC Games" / "Hades.ini", f"[Hades]\nApplication={shortcut}\n".encode())
+    settings = rl / "Settings" / "PC Games"
+    _write_bytes(settings / "Emulators.ini", f"[ROMS]\nDefault_Emulator=PCLauncher\nRom_Path={shortcut.parent}\n"
+                                            "[PCLauncher]\nRom_Extension=lnk\n".encode())
+    _write_bytes(settings / "RocketLauncher.ini", f"[Settings]\n{skip}\n".encode())
+    result = _rename_cli("-s", "PC Games", "--game", "Hades", "--to", "Hades II", "--apply")
+    assert result.exit_code == code, result.output
+    assert ("Set Skipchecks to Rom Only" in result.output) is bool(code)
+    assert shortcut.exists() and ini.exists() is bool(code)
+    assert _order(cfg, "PC Games") == ["Hades" if code else "Hades II"]
+
+
+def test_a_launcher_ini_without_a_program_is_renamed_once(isolated_config, tmp_path):
+    cfg, rl = _build_pc_cfg(tmp_path)
+    _write_bytes(cfg.databases_dir / "PC Games" / "PC Games.xml", b'<menu><game name="Hades"/></menu>')
+    inis = rl / "Modules" / "PCLauncher" / "PC Games"
+    _write_bytes(inis / "Hades.ini", b"[Hades]\nFadeTitle=Hades\n")
+    _write_bytes(rl / "Settings" / "PC Games" / "Emulators.ini", (
+        f"[ROMS]\nDefault_Emulator=PCLauncher\nRom_Path={inis}\n[PCLauncher]\nRom_Extension=ini\n").encode())
+    result = _rename_cli("-s", "PC Games", "--game", "Hades", "--to", "Hades II", "--apply")
+    assert result.exit_code == 0, result.output
+    assert (inis / "Hades II.ini").read_bytes() == b"[Hades II]\nFadeTitle=Hades\n"
+    assert not (inis / "Hades.ini").exists()
