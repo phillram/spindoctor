@@ -457,6 +457,22 @@ def test_admin_set_without_input_map_reports_nothing(config, cab):
     assert result.no_port == {}
 
 
+@pytest.mark.parametrize("options, changed", [
+    (["--games", "Some Game (USA)"], {"Some_Game_(USA)"}),
+    (["--game", "Legend, The (USA)"], {"Legend,_The_(USA)"}),
+])
+def test_cli_randomize_changes_only_the_games_named(monkeypatch, config, cab, options, changed):
+    """It gave every group of the wheel new colors."""
+    _write_db(cab, SNES, ["Some Game (USA)", "Legend, The (USA)"])
+    res = _cli(monkeypatch, config, ["ledblinky", "admin-leds", "randomize", *options, "--seed", "1", "--emulator",
+                                      "Super_Nintendo_Entertainment_System", "--apply", "--no-backup"])
+    assert res.exit_code == 0, res.output
+    names = ["DEFAULT", "Some_Game_(USA)", "Legend,_The_(USA)"]
+    old, new = ([_group(t, "Super_Nintendo_Entertainment_System", n) for n in names] for t in (CONTROLS_XML, _xml(cab)))
+    assert {n for n, a, b in zip(names, old, new) if a != b} == changed
+    assert f"Scope: {options[1]} on Super" in res.flat
+
+
 def test_randomize_games_names_group_like_ledblinky(config, cab):
     lb.randomize_admin_led_controls(config, emulator="Super_Nintendo_Entertainment_System",
                                     games=["Other Game (USA)"], dry_run=False, backup=False)
@@ -508,6 +524,132 @@ def test_cli_admin_set_games_and_no_port(monkeypatch, config, cab):
 def test_cli_unify_preview_counts_the_games_with_their_own_colors(monkeypatch, config):
     res = _cli(monkeypatch, config, ["ledblinky", "colors", "unify", "--color", "White"])
     assert "Games with colors of their own: 4" in res.flat
+    assert "Games would change: 7 on 3 wheel(s)" in res.flat
+
+
+# Color names an older SpinDoctor, or a text editor, put in Color-RGB.ini.
+
+@pytest.fixture
+def odd_colors(cab, config):
+    config.roms_dir = str(cab / "ROMs")
+    (cab / "ROMs").mkdir()
+    palette = cab / "LEDBlinky" / "Color-RGB.ini"
+    palette.write_text(COLOR_RGB + "Red & Gold=48,24,0\n[x]=10,10,40\n", encoding="utf-8")
+    return cab
+
+
+def _snes_exit(cab):
+    """Exit's color in each SNES group, as LEDBlinky's XML reader sees it."""
+    root = ET.fromstring(_xml(cab).encode("utf-8"))
+    return [c.get("color") for e in root.iter("emulator") if e.get("emuname").startswith("Super")
+            for c in e.iter("control") if c.get("name") == "UI_CANCEL"]
+
+
+@pytest.mark.parametrize("command", [["set", "--exit", "Red & Gold"],
+                                     ["randomize", "--buttons", "exit"]])
+def test_admin_leds_write_a_color_with_an_ampersand(monkeypatch, config, odd_colors, command):
+    """It was written as it is, and LEDBlinky couldn't read the file any more."""
+    if command[0] == "randomize":
+        (odd_colors / "LEDBlinky" / "Color-RGB.ini").write_text("[Colors]\nRed & Gold=48,24,0\n", encoding="utf-8")
+    args = ["ledblinky", "admin-leds", *command, "--emulator", "Super_Nintendo_Entertainment_System",
+            "--apply", "--no-backup"]
+    assert _cli(monkeypatch, config, args).exit_code == 0
+    assert _snes_exit(odd_colors) == ["Red & Gold"] * 2
+    assert "1 control group(s)" not in _cli(monkeypatch, config, args).flat     # nothing left to change
+    shown = _cli(monkeypatch, config, ["ledblinky", "admin-leds", "show", "--emulator",
+                                       "Super_Nintendo_Entertainment_System"]).flat
+    assert "Red & Gold×2" in shown
+
+
+def test_renaming_a_color_with_an_ampersand_takes_its_buttons_along(monkeypatch, config, odd_colors):
+    lb.unify_colors(config, "Red & Gold", system=SNES, dry_run=False, backup=False)
+    res = _cli(monkeypatch, config, ["ledblinky", "colors", "edit", "Red & Gold", "--name", "Gold",
+                                      "--apply", "--no-backup"])
+    assert res.exit_code == 0 and _snes_exit(odd_colors) == ["Gold"] * 2
+
+
+@pytest.mark.parametrize("args, shown", [
+    (["colors", "list"], "[x]"),
+    (["colors", "unify", "--color", "[x]", "--system", SNES], "[x] for Super"),
+    (["colors", "add", "[y]", "--hex", "FF0000"], "'[y]' contains characters that aren't allowed"),
+    (["admin-leds", "set", "--exit", "[x]"], "exit → [x] (lit)"),
+    (["admin-leds", "add", "--exit", "[y]"], "'[y]'"),
+])
+def test_cli_shows_a_color_name_in_brackets(monkeypatch, config, odd_colors, args, shown):
+    assert shown in _cli(monkeypatch, config, ["ledblinky", *args]).flat
+
+
+# A wheel with "&" in its name, as LEDBlinkyControls.xml stores it.
+
+def test_wheel_names_are_plain_text(monkeypatch, config, cab):
+    xml = cab / "LEDBlinky" / "LEDBlinkyControls.xml"
+    xml.write_text(CONTROLS_XML.replace("Tiger_Game", "Game_&amp;_Watch"), encoding="utf-8")
+    assert "Game_&_Watch" in lb.list_admin_led_emulators(config)
+    for name in ("Game_&_Watch", "Game_&amp;_Watch"):       # as older versions listed it
+        assert lb.add_admin_led_controls(config, emulator=name).groups_changed == 1
+    assert "Game_&_Watch" in _cli(monkeypatch, config, ["ledblinky", "admin-leds", "show", "--by-console"]).flat
+
+
+def test_pause_off_with_a_button_that_lights_through_it_is_refused(monkeypatch, config, cab):
+    """It said that it turned Search on, then skipped it."""
+    res = _cli(monkeypatch, config, ["ledblinky", "admin-leds", "set", "--pause", "off", "--search-on",
+                                      "--emulator", "Super_Nintendo_Entertainment_System", "--apply"])
+    assert res.exit_code == 1 and "needs Pause lit" in res.flat
+    assert _xml(cab) == CONTROLS_XML
+
+
+# ── no lights set up, and wheels that don't use Colors.ini ────────────────────
+
+@pytest.mark.parametrize("args, said", [
+    (["--system", "Atari 2600"], "no lights are set up yet for Atari 2600. Run `spindoctor ledblinky profiles`"),
+    (["--system", "MAME", "--game", "newgame"],
+     "no lights are set up yet for newgame on MAME. Run `spindoctor ledblinky setup`"),
+    (["--system", "MAME", "--game", "redgame"], "already all Red"),
+])
+def test_cli_unify_says_when_no_lights_are_set_up(monkeypatch, config, cab, args, said):
+    _write_db(cab, "Atari 2600", ["Pitfall"])
+    _write_db(cab, "MAME", ["newgame", "redgame"])
+    with (cab / "LEDBlinky" / "Colors.ini").open("a", encoding="utf-8") as fh:
+        fh.write("\n[redgame]\nP1_BUTTON1=Red\n")
+    assert said in _cli(monkeypatch, config, ["ledblinky", "colors", "unify", "--color", "Red", *args]).flat
+
+
+@pytest.mark.parametrize("args, said", [
+    (["--system", SNES], "its entries alone light nothing on " + SNES),
+    (["--system", "MAME"], "1 of the new entries are for MAME games."),
+    ([], "4 of the entries are for games on wheels without MAME in the name."),
+])
+def test_cli_fill_defaults_says_what_its_entries_do(monkeypatch, config, cab, args, said):
+    _write_db(cab, "MAME", ["pacman", "newgame"])
+    res = _cli(monkeypatch, config, ["ledblinky", "fill-defaults", *args])
+    assert res.exit_code == 0 and said in res.flat
+
+
+def test_cli_fill_defaults_refuses_a_wheel_that_isnt_there(monkeypatch, config):
+    """It said that every ROM already has an entry."""
+    res = _cli(monkeypatch, config, ["ledblinky", "fill-defaults", "--system", "MAMEE", "--apply"])
+    assert res.exit_code == 1 and "did you mean MAME?" in res.flat
+
+
+# ── inspect-rom ───────────────────────────────────────────────────────────────
+
+def test_cli_inspect_finds_a_console_games_own_lights(monkeypatch, config, cab):
+    """It looked for the game in Colors.ini and controls.ini, and said that it has no entry."""
+    config.output_dir = str(cab / "out")
+    monkeypatch.setattr(lb, "load_listxml_all", lambda *args, **kwargs: {})
+    res = _cli(monkeypatch, config, ["ledblinky", "inspect-rom", "Some Game (USA)"])
+    assert "ROM entry found" in res.flat and "emulator=Super_Nintendo_Entertainment_System" in res.flat
+    assert "P1_BUTTON1: Red" in res.flat
+    assert "NOT FOUND" not in res.flat and "colors normalize" not in res.flat
+
+
+def test_cli_inspect_shows_a_lowercase_name(monkeypatch, config, cab):
+    config.output_dir = str(cab / "out")
+    monkeypatch.setattr(lb, "load_listxml_all", lambda *args, **kwargs: {})
+    res = _cli(monkeypatch, config, ["ledblinky", "inspect-rom", "pacman"])
+    assert "ROM Inspection — [pacman]" in res.flat and "Found [pacman] —" in res.flat
+    report, = (cab / "out" / "diagnostics").glob("*.txt")
+    assert "Found [pacman] —" in report.read_text(encoding="utf-8")
 
 
 ONE_COLOR_GAMES = "[pacman]\nP1_BUTTON1=Red\nP1_START=Red\n\n[galaga]\nP1_BUTTON1=White\n"
@@ -621,8 +763,8 @@ def test_gui_unify_game_without_wheel_is_refused(monkeypatch):
 
 @pytest.mark.parametrize("answer", [True, False])
 @pytest.mark.parametrize("action, games, sent", [
-    ("_run_unify_colors", "4 games", ["unify", "--color", "White"]),
-    ("_run_randomize_entry_colors", "3 games", ["randomize"]),
+    ("_run_unify_colors", ["every wheel: 7 games on 3 wheels.", "4 games with"], ["unify", "--color", "White"]),
+    ("_run_randomize_entry_colors", ["3 games in Colors.ini, used by 1 wheel,"], ["randomize"]),
 ])
 def test_gui_asks_before_it_recolors_every_game(monkeypatch, config, action, games, sent, answer):
     """One click recolored every game, hand-made colors and all."""
@@ -632,7 +774,7 @@ def test_gui_asks_before_it_recolors_every_game(monkeypatch, config, action, gam
     asked = _ask_with(monkeypatch, app, config, answer)
     app._global_apply_var.set(True)
     getattr(app, action)()
-    assert len(asked) == 1 and games in asked[0]
+    assert len(asked) == 1 and all(text in asked[0] for text in games)
     assert app.ran == ([["ledblinky", "colors", *sent, "--apply"]] if answer else [])
 
 

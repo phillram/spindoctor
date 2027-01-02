@@ -860,12 +860,12 @@ def test_lightguns_ok_when_fully_wired(tmp_path):
     cfg.set_lightgun("Point Blank", True)
     _write_rl_ini(rl, "Point Blank",
                   "[Point Blank]\n"
-                  "Pre_Launch_App=C:\\Tools\\DemulShooter.exe -target demul\n"
+                  "Pre_Launch_App=C:\\Tools\\DemulShooter.exe -target demul07a\n"
                   "Post_Launch_App=taskkill /IM DemulShooter.exe\n")
     result = health.check_lightguns(cfg)
     assert result.status == health.Status.OK
     node = _wheel_node(result, "Point Blank")
-    assert _sub(node, "target").detail.endswith("demul")
+    assert _sub(node, "target").detail.endswith("demul07a")
 
 
 def test_lightguns_warn_when_teardown_missing(tmp_path):

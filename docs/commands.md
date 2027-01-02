@@ -347,7 +347,7 @@ Options: `--help`.
   - `ledblinky admin-buttons set`: Set individual admin/cabinet button colors across ALL Colors.ini sections. Options: `--player`, `--colors`, `--color`, `--count`, `--apply`, `--no-backup`, `--verbose`, `--help`.
 - `ledblinky admin-leds`: Manage the admin LED buttons that stay lit *during gameplay*. Options: `--help`.
   - `ledblinky admin-leds add`: Add the admin LED buttons to games/consoles that don't have them. Options: `--emulator`, `--exit`, `--pause`, `--select`, `--apply`, `--no-backup`, `--help`.
-  - `ledblinky admin-leds randomize`: Assign a random admin color per control group (per-game variety). Options: `--buttons`, `--seed`, `--emulator`, `--games`, `--apply`, `--no-backup`, `--help`.
+  - `ledblinky admin-leds randomize`: Assign a random admin color per control group (per-game variety). Options: `--buttons`, `--seed`, `--emulator`, `--games`, `--game`, `--apply`, `--no-backup`, `--help`.
   - `ledblinky admin-leds remove`: Remove the admin LED buttons (they go dark in-game). Options: `--emulator`, `--apply`, `--no-backup`, `--help`.
   - `ledblinky admin-leds set`: Set uniform in-game admin colors/state across all games (default mode). Options: `--exit`, `--pause`, `--select`, `--search-off`, `--lmouse-off`, `--rmouse-off`, `--search-on`, `--lmouse-on`, `--rmouse-on`, `--emulator`, `--games`, `--game`, `--add-missing`, `--apply`, `--no-backup`, `--help`.
   - `ledblinky admin-leds show`: Print which admin buttons light in-game, and in what colors. Options: `--emulator`, `--by-console`, `--help`.

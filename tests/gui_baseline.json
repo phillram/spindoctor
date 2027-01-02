@@ -2005,7 +2005,7 @@
     "commands": [
      {
       "exit": 1,
-      "run": "spindoctor backup restore --backup \"<CAB>/Backups\" --include ledblinky --overwrite --apply"
+      "run": "spindoctor backup restore --backup \"<CAB>/Staging\" --include ledblinky --overwrite --apply"
      }
     ],
     "outcome": "command"
@@ -2014,7 +2014,7 @@
     "commands": [
      {
       "exit": 1,
-      "run": "spindoctor backup restore --backup \"<CAB>/Backups\" --include ledblinky --overwrite"
+      "run": "spindoctor backup restore --backup \"<CAB>/Staging\" --include ledblinky --overwrite"
      }
     ],
     "outcome": "command"
@@ -2050,10 +2050,30 @@
   },
   "LEDBlinky / Color definitions (Color-RGB.ini) / Refresh list": {
    "apply": {
-    "outcome": "ui"
+    "outcome": "validation",
+    "validation": "No colors: the LEDBlinky folder has no Color-RGB.ini."
    },
    "dry": {
-    "outcome": "ui"
+    "outcome": "validation",
+    "validation": "No colors: the LEDBlinky folder has no Color-RGB.ini."
+   }
+  },
+  "LEDBlinky / Color definitions (Color-RGB.ini) / Refresh list [filled]": {
+   "apply": {
+    "filled": [
+     "New name=Orbit Runner (USA) II",
+     "New name=Orbit Runner (USA) II"
+    ],
+    "outcome": "validation",
+    "validation": "No colors: the LEDBlinky folder has no Color-RGB.ini."
+   },
+   "dry": {
+    "filled": [
+     "New name=Orbit Runner (USA) II",
+     "New name=Orbit Runner (USA) II"
+    ],
+    "outcome": "validation",
+    "validation": "No colors: the LEDBlinky folder has no Color-RGB.ini."
    }
   },
   "LEDBlinky / Color definitions (Color-RGB.ini) / Update and rename": {
@@ -2084,7 +2104,7 @@
     "validation": "Click a color row in the list, then edit its name or value."
    }
   },
-  "LEDBlinky / Fill default colors (any console) / Fill default colors": {
+  "LEDBlinky / Fill default colors (MAME wheels) / Fill default colors": {
    "apply": {
     "commands": [
      {
@@ -2104,27 +2124,48 @@
     "outcome": "command"
    }
   },
-  "LEDBlinky / Fill default colors (any console) / Refresh colors": {
+  "LEDBlinky / Fill default colors (MAME wheels) / Refresh colors": {
    "apply": {
-    "outcome": "ui"
+    "outcome": "validation",
+    "validation": "No colors: the LEDBlinky folder has no Color-RGB.ini."
    },
    "dry": {
-    "outcome": "ui"
+    "outcome": "validation",
+    "validation": "No colors: the LEDBlinky folder has no Color-RGB.ini."
+   }
+  },
+  "LEDBlinky / Fill default colors (MAME wheels) / Refresh colors [filled]": {
+   "apply": {
+    "filled": [
+     "Wheel=MAME"
+    ],
+    "outcome": "validation",
+    "validation": "No colors: the LEDBlinky folder has no Color-RGB.ini."
+   },
+   "dry": {
+    "filled": [
+     "Wheel=MAME"
+    ],
+    "outcome": "validation",
+    "validation": "No colors: the LEDBlinky folder has no Color-RGB.ini."
    }
   },
   "LEDBlinky / In-game admin buttons (Exit / Pause / Select) / Apply in-game admin buttons": {
    "apply": {
     "outcome": "validation",
-    "validation": "Pick a color/off for a button, or check one of the optional 'turn off' boxes."
+    "validation": "Pick a color, off, or on for at least one button."
    },
    "dry": {
     "outcome": "validation",
-    "validation": "Pick a color/off for a button, or check one of the optional 'turn off' boxes."
+    "validation": "Pick a color, off, or on for at least one button."
    }
   },
   "LEDBlinky / In-game admin buttons (Exit / Pause / Select) / Apply in-game admin buttons [filled]": {
    "apply": {
     "filled": [
+     "Exit=off (dark)",
+     "Exit=off (dark)",
+     "Exit=off (dark)",
      "Search=off (dark)",
      "Search=off (dark)",
      "Search=off (dark)",
@@ -2135,6 +2176,9 @@
    },
    "dry": {
     "filled": [
+     "Exit=off (dark)",
+     "Exit=off (dark)",
+     "Exit=off (dark)",
      "Search=off (dark)",
      "Search=off (dark)",
      "Search=off (dark)",
@@ -2146,10 +2190,40 @@
   },
   "LEDBlinky / In-game admin buttons (Exit / Pause / Select) / Refresh consoles / colors": {
    "apply": {
-    "outcome": "ui"
+    "outcome": "validation",
+    "validation": "No colors: the LEDBlinky folder has no Color-RGB.ini."
    },
    "dry": {
-    "outcome": "ui"
+    "outcome": "validation",
+    "validation": "No colors: the LEDBlinky folder has no Color-RGB.ini."
+   }
+  },
+  "LEDBlinky / In-game admin buttons (Exit / Pause / Select) / Refresh consoles / colors [filled]": {
+   "apply": {
+    "filled": [
+     "Exit=off (dark)",
+     "Exit=off (dark)",
+     "Exit=off (dark)",
+     "Search=off (dark)",
+     "Search=off (dark)",
+     "Search=off (dark)",
+     "Game=Orbit Runner (USA)"
+    ],
+    "outcome": "validation",
+    "validation": "No colors: the LEDBlinky folder has no Color-RGB.ini."
+   },
+   "dry": {
+    "filled": [
+     "Exit=off (dark)",
+     "Exit=off (dark)",
+     "Exit=off (dark)",
+     "Search=off (dark)",
+     "Search=off (dark)",
+     "Search=off (dark)",
+     "Game=Orbit Runner (USA)"
+    ],
+    "outcome": "validation",
+    "validation": "No colors: the LEDBlinky folder has no Color-RGB.ini."
    }
   },
   "LEDBlinky / LED animations (.lwax) / Browse": {

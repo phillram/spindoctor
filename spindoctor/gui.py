@@ -244,7 +244,7 @@ _PAGE_SUMMARIES = {
     "Custom Wheels": "Build and refresh the Favorites, Recently Played and Most Played wheels.",
     "Intro Video": "Choose which intro videos HyperSpin plays at startup, and whether consoles show their own start-up logos.",
     "LEDBlinky": "Set up LEDBlinky and manage button colors, brightness and animations.",
-    "Lightgun": "Find your lightgun software and set up systems to use it.",
+    "Lightgun": "Find your light gun software, and set up systems to start DemulShooter.",
     "Test games": "Launch games through RocketLauncher, one after another, and see which ones break.",
     "Generate Media": "Make the wheel pictures, videos and screenshots a wheel is missing. Works without internet.",
     "Backup & Restore": "Back up your setup, or restore it from an earlier backup.",
@@ -269,6 +269,8 @@ _SIDEBAR_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
 # strips this suffix before passing the name to any CLI command so it never
 # appears in file paths or output.
 _NOT_IN_WHEEL_SUFFIX = " (Not in wheel)"
+#: The row that says why the LEDBlinky color list is empty. No color has a "=".
+_NO_COLORS_ROW = "="
 
 # "Whole scope" entries in the LEDBlinky page's one-color Wheel / Game pickers.
 _UC_EVERY_WHEEL = "(every wheel)"
@@ -1698,7 +1700,12 @@ class _SpinDoctorGUI:
         self._source_boxes: list = []
         # The settings the intro and color lists were read with, once they were.
         self._introvideo_shown_for: Optional[tuple] = None
-        self._color_list_folder: Optional[str] = None
+        self._led_files_shown: Optional[tuple] = None
+        # The backup the LEDBlinky page's restore box was last given; None once
+        # it isn't to follow the newest one.
+        self._led_restore_given: Optional[str] = None
+        # ((folder, its date), the newest backup in it with LEDBlinky's files)
+        self._led_newest_backup: tuple = (None, "")
 
         # Setup-tab field vars; populated in _build_setup_tab().
         self._setup_vars: dict[str, "tk_mod.StringVar"] = {}
@@ -6891,10 +6898,57 @@ class _SpinDoctorGUI:
                 and self._introvideo_shown_for != (cfg.intro_randomizer_dir, cfg.intro_video_target)):
             self._show_introvideo_setup_note(cfg)
             self._refresh_introvideo_list()
-        if ("LEDBlinky" not in self._lazy_pages
-                and self._color_list_folder != (cfg.ledblinky_dir or "")):
-            self._refresh_color_list()
-            self._refresh_led_lwa_list()
+        if "LEDBlinky" not in self._lazy_pages:
+            self._reload_led_lists(cfg)
+
+    @staticmethod
+    def _led_files(cfg) -> tuple:
+        """The LEDBlinky folder, and the date and size of the files its page shows."""
+        def stamp(name):
+            try:
+                found = (Path(cfg.ledblinky_dir) / name).stat()
+            except OSError:
+                return None
+            return found.st_mtime_ns, found.st_size
+
+        folder = cfg.ledblinky_dir or ""
+        names = ("Color-RGB.ini", "LEDBlinkyControls.xml", "Settings.ini") if folder else ()
+        return (folder, *(stamp(name) for name in names))
+
+    def _find_newest_led_backup(self, folder: str) -> tuple:
+        """What `_led_newest_backup` holds, for *folder* as it is now."""
+        try:
+            seen = (folder, os.stat(folder).st_mtime_ns)
+        except OSError:
+            return (folder, None), ""
+        if seen == self._led_newest_backup[0]:
+            return self._led_newest_backup
+        try:
+            backups = self._cli_json(["backup", "list", "--target", folder, "--json"])
+        except Exception:  # noqa: BLE001 - the box stays as it is, and is filled another time
+            return self._led_newest_backup
+        newest = {b["status"]: b["path"] for b in backups if "ledblinky" in b["components"]}
+        return seen, newest.get("complete") or newest.get("unchecked") or ""
+
+    def _reload_led_lists(self, cfg) -> None:
+        """Read the LEDBlinky page's lists again when a command changed their
+        files, and put the newest backup in its restore box."""
+        folder = self._led_backup_dir_var.get().strip()
+
+        def show(found) -> None:
+            if self._dropdown_open():
+                self.root.after(200, show, found)
+                return
+            files, self._led_newest_backup = found
+            if files != self._led_files_shown:
+                self._refresh_color_list()
+                self._refresh_led_lwa_list()
+            if self._led_restore_path_var.get() == self._led_restore_given:
+                self._led_restore_given = self._led_newest_backup[1]
+                self._led_restore_path_var.set(self._led_restore_given)
+
+        self._run_background(lambda: (self._led_files(cfg), self._find_newest_led_backup(folder)),
+                             show, lambda _exc: None)
 
     def _fill_migrate_systems(self) -> None:
         """Fill Migration's systems list from the latest scan, keeping the selection."""
@@ -12987,17 +13041,17 @@ class _SpinDoctorGUI:
 
         # ── Fill Defaults ────────────────────────────────────────────────────
         fd_frame = self.ttk.LabelFrame(
-            frame, text="Fill default colors (any console)",
+            frame, text="Fill default colors (MAME wheels)",
         )
         fd_frame.grid(row=4, column=0, columnspan=4, sticky="ew", pady=(12, 0))
         fd_frame.columnconfigure(1, weight=1)
 
         self._help_text(
             fd_frame,
-            text="Add default colors for games without LED mappings so their buttons stay lit. Leave Console blank for all systems, including custom wheels.",
+            text="Add default colors for MAME games without LED mappings so their buttons stay lit. Run full MAME setup first: it gives new games their real buttons and colors, but skips games that are filled already. LEDBlinky uses these colors only for wheels with MAME in the name. For any other wheel, run ledblinky profiles on the Console page.",
         ).grid(row=0, column=0, columnspan=3, sticky="ew", padx=6, pady=(6, 4))
 
-        self.ttk.Label(fd_frame, text="Console").grid(
+        self.ttk.Label(fd_frame, text="Wheel").grid(
             row=1, column=0, sticky="w", padx=6, pady=2,
         )
         self._fd_system_var = self.tk.StringVar(value="")
@@ -13007,7 +13061,7 @@ class _SpinDoctorGUI:
         self._fd_system_combo.grid(row=1, column=1, sticky="w", padx=6, pady=2)
         self.ttk.Label(
             fd_frame,
-            text="(leave blank = all consoles incl. Favorites / Recently Played)",
+            text="(leave blank = all wheels incl. Favorites / Recently Played)",
             foreground=_FG_DIM,
         ).grid(row=1, column=2, sticky="w", padx=(0, 6))
 
@@ -13021,7 +13075,7 @@ class _SpinDoctorGUI:
         self._fd_color_combo.grid(row=2, column=1, sticky="w", padx=6, pady=2)
         self.ttk.Button(
             fd_frame, text="Refresh colors",
-            command=self._refresh_color_list,
+            command=self._reread_colors,
         ).grid(row=2, column=2, sticky="w", padx=(0, 4), pady=2)
 
         self.ttk.Label(fd_frame, text="Buttons (1-8)").grid(
@@ -13251,7 +13305,7 @@ class _SpinDoctorGUI:
                                         padx=(0, 4), pady=2)
         self.ttk.Button(
             ab_frame, text="Refresh consoles / colors",
-            command=self._refresh_color_list,
+            command=self._reread_colors,
         ).grid(row=4, column=3, sticky="w", padx=(4, 4), pady=2)
 
         # Optional one-game scope (needs a console): the game gets its own
@@ -13267,7 +13321,7 @@ class _SpinDoctorGUI:
             ab_frame, text="(optional, as the wheel lists it)", foreground=_FG_DIM,
         ).grid(row=5, column=3, columnspan=3, sticky="w", padx=(4, 4), pady=2)
 
-        self._led_ingame_add_missing_var = self.tk.BooleanVar(value=True)
+        self._led_ingame_add_missing_var = self.tk.BooleanVar(value=False)
         self.ttk.Checkbutton(
             ab_frame, text="Light a button in games that have no control for it yet",
             variable=self._led_ingame_add_missing_var,
@@ -13436,7 +13490,7 @@ class _SpinDoctorGUI:
 
         self.ttk.Button(
             cd_frame, text="Refresh list",
-            command=self._refresh_color_list,
+            command=self._reread_colors,
         ).grid(row=2, column=0, sticky="w", padx=6, pady=(2, 4))
 
         # Edit fields
@@ -13514,7 +13568,9 @@ class _SpinDoctorGUI:
         self.ttk.Label(br_frame, text="Restore from").grid(
             row=3, column=0, sticky="w", padx=6, pady=2,
         )
-        self._led_restore_path_var = self._backup_dir_var()
+        self._led_restore_path_var = self.tk.StringVar(value="")
+        self._led_restore_given = ""
+        self._reload_led_lists(load_config())     # fills it with the newest backup
         self.ttk.Entry(
             br_frame, textvariable=self._led_restore_path_var, width=48,
         ).grid(row=3, column=1, sticky="ew", padx=6, pady=2)
@@ -13649,7 +13705,7 @@ class _SpinDoctorGUI:
         ).pack(side="left")
         self.ttk.Label(
             lib_row,
-            text="  — about 280 animations, including every cute theme. Replaces that folder's contents.",
+            text="  — about 280 animations, including every cute theme. Files you signed or changed are kept.",
             foreground=_FG_DIM,
         ).pack(side="left")
 
@@ -13677,7 +13733,7 @@ class _SpinDoctorGUI:
         ).pack(side="left", padx=(6, 0))
         self._responsive_label(
             anim_frame,
-            text="Rates each .lwax file in a folder (or one file) from worst to calmest: Strobe, Fast blink, Borderline, Fast motion, Smooth. Works on signed and unsigned files. Reads only.",
+            text="Rates each .lwax file in a folder (or one file, if you type its path) from worst to calmest: Strobe, Fast blink, Borderline, Fast motion, Smooth. Works on signed and unsigned files. Reads only.",
         ).grid(row=15, column=0, columnspan=4, sticky="ew", padx=6, pady=(0, 4))
 
         self._responsive_label(
@@ -13970,6 +14026,7 @@ class _SpinDoctorGUI:
         args = ["backup", "create", "--target", target, "--include", "ledblinky"]
         if self._global_apply_var.get():
             args.append("--apply")
+            self._led_restore_given = self._led_restore_path_var.get()     # to follow the new one
         if self._global_verbose_var.get():
             args.append("--verbose")
         self._run_cli("spindoctor", args)
@@ -13993,6 +14050,8 @@ class _SpinDoctorGUI:
         args = ["backup", "restore", "--backup", backup_path, "--include", "ledblinky", "--overwrite"]
         if self._global_apply_var.get():
             args.append("--apply")
+            # The newest backup is then the copy of what this one replaces.
+            self._led_restore_given = None
         if self._global_verbose_var.get():
             args.append("--verbose")
         self._run_cli("spindoctor", args)
@@ -14065,31 +14124,59 @@ class _SpinDoctorGUI:
 
     # ── Color Definitions helpers ─────────────────────────────────────────────
 
-    def _refresh_color_list(self) -> None:
-        """Load Color-RGB.ini entries into the Treeview and Fill Defaults combo."""
-        try:
-            from . import ledblinky as lb
-            from pathlib import Path as _Path
-            cfg = load_config()
-            self._color_list_folder = cfg.ledblinky_dir or ""
-            self._color_tree.delete(*self._color_tree.get_children())
-            if not self._color_list_folder:
-                return
-            path = _Path(self._color_list_folder) / lb.COLOR_RGB_NAME
-            if not path.exists():
-                return
-            _, entries = lb.parse_color_rgb_ini(path)
-        except Exception:
-            return
+    def _reread_colors(self) -> None:
+        """A Refresh button: read the colors again, and say why there are none."""
+        problem = self._refresh_color_list()
+        if problem:
+            self._flash_validation(problem)
+
+    def _refresh_color_list(self, select: str = "") -> str:
+        """Load Color-RGB.ini into the color list and the color pickers.
+
+        The picked row stays picked, with what is typed for it, unless
+        *select* names another. Returns why there are no colors, if so."""
+        from . import ledblinky as lb
+
+        cfg = load_config()
+        self._led_files_shown = self._led_files(cfg)
+        entries, problem = [], ""
+        if not cfg.ledblinky_dir:
+            problem = "No colors: the LEDBlinky folder isn't set in Setup."
+        else:
+            try:
+                _, entries = lb.parse_color_rgb_ini(Path(cfg.ledblinky_dir) / lb.COLOR_RGB_NAME)
+            except FileNotFoundError:
+                problem = f"No colors: the LEDBlinky folder has no {lb.COLOR_RGB_NAME}."
+            except Exception as exc:  # noqa: BLE001 - locked, or not a text file
+                problem = f"No colors: {lb.COLOR_RGB_NAME} can't be read ({exc})."
+            else:
+                problem = "" if entries else f"No colors: {lb.COLOR_RGB_NAME} lists none."
+        tree = self._color_tree
         color_names: list[str] = []
         for e in entries:
-            self._color_tree.insert(
-                "", "end", iid=e.name,
-                values=(e.name, e.r, e.g, e.b, e.to_hex()),
-            )
+            if not e.name or e.name in color_names:
+                continue        # a hand-edited file can have a name twice
+            row = (e.name, e.r, e.g, e.b, e.to_hex())
+            if tree.exists(e.name):
+                tree.item(e.name, values=row)
+                tree.move(e.name, "", len(color_names))
+            else:
+                tree.insert("", len(color_names), iid=e.name, values=row)
             color_names.append(e.name)
+        tree.delete(*[row for row in tree.get_children() if row not in color_names])
+        if problem:
+            tree.insert("", "end", iid=_NO_COLORS_ROW, values=(problem, "", "", "", ""))
+        if select in color_names:
+            tree.selection_set(select)
+            tree.see(select)
+            self._on_color_tree_select()
+        elif self._picked_color():
+            hex_now = tree.set(self._picked_color(), "hex").lstrip("#")
+            if self._color_hex_var.get().strip().lstrip("#") == self._color_original_hex:
+                self._color_hex_var.set(hex_now)
+            self._color_original_hex = hex_now
         # Also populate the Fill Defaults color dropdowns (default + admin)
-        dark = lb._dark_color_test(cfg)
+        dark = lb._dark_color_test(cfg) if entries else None
         lit_names = [n for n in color_names if not dark(n)]
         uc_combo = getattr(self, "_uc_color_combo", None)
         if uc_combo is not None:
@@ -14119,17 +14206,20 @@ class _SpinDoctorGUI:
             except Exception:
                 emus = []
             emu_combo["values"] = ["(all consoles)"] + emus
+        return problem
+
+    def _picked_color(self) -> str:
+        """The name of the color picked in the list. Its row id, because Tk
+        gives a name such as 007 back as a number."""
+        sel = self._color_tree.selection()
+        return sel[0] if sel and sel[0] != _NO_COLORS_ROW else ""
 
     def _on_color_tree_select(self, _event=None) -> None:
         """Populate the edit fields when the user clicks a color row."""
-        sel = self._color_tree.selection()
-        if not sel:
-            return
-        values = self._color_tree.item(sel[0], "values")
-        if len(values) >= 5:
-            name, _r, _g, _b, hex_val = values
+        name = self._picked_color()
+        if name:
             self._color_new_name_var.set(name)
-            clean = hex_val.lstrip("#")
+            clean = self._color_tree.set(name, "hex").lstrip("#")
             self._color_original_hex = clean
             self._color_hex_var.set(clean)
 
@@ -14163,22 +14253,22 @@ class _SpinDoctorGUI:
             )
             return
         args = ["ledblinky", "colors", "add", name, "--hex", hex_val]
-        if self._global_apply_var.get():
+        apply = self._global_apply_var.get()
+        if apply:
             args.append("--apply")
         self._run_cli(
             "spindoctor", args,
-            on_complete=lambda rc: self._refresh_color_list() if rc == 0 else None,
+            on_complete=lambda rc: self._refresh_color_list(name) if apply and rc == 0 else None,
         )
 
     def _run_color_edit(self) -> None:
         """Run ``ledblinky colors edit`` for the selected color."""
-        sel = self._color_tree.selection()
-        if not sel:
+        old_name = self._picked_color()
+        if not old_name:
             self._flash_validation(
                 "Click a color row in the list, then edit its name or value."
             )
             return
-        old_name = sel[0]   # iid is the old name
         new_name = self._color_new_name_var.get().strip()
         hex_val = self._color_hex_var.get().strip().lstrip("#")
 
@@ -14217,11 +14307,12 @@ class _SpinDoctorGUI:
             args += ["--name", new_name]
         if hex_changed and len(hex_val) == 6:
             args += ["--hex", hex_val]
-        if self._global_apply_var.get():
+        apply = self._global_apply_var.get()
+        if apply:
             args.append("--apply")
         self._run_cli(
             "spindoctor", args,
-            on_complete=lambda rc: self._refresh_color_list() if rc == 0 else None,
+            on_complete=lambda rc: self._refresh_color_list(new_name) if apply and rc == 0 else None,
         )
 
     def _run_color_normalize(self) -> None:
@@ -14324,6 +14415,10 @@ class _SpinDoctorGUI:
     def _games(n: int) -> str:
         return f"{n:,} game" + ("" if n == 1 else "s")
 
+    @staticmethod
+    def _wheels(n: int) -> str:
+        return f"{n:,} wheel" + ("" if n == 1 else "s")
+
     def _ask_then_run(self, title: str, count, question, args) -> None:
         """Run *args* once the user agreed to lose the colors *count* finds.
 
@@ -14363,13 +14458,15 @@ class _SpinDoctorGUI:
 
         def count():
             from . import ledblinky as lb
-            return lb.randomize_entry_colors(load_config()).sections_updated
+            return lb.randomize_entry_colors(load_config())
 
-        self._ask_then_run(
-            "Randomize colors?", count,
-            lambda n: n and f"{self._games(n)} in Colors.ini will get new random colors, including any you "
-                            "colored yourself.",
-            args)
+        def question(result):
+            n, wheels = result.sections_updated, len(result.wheels)
+            where = f", used by {self._wheels(wheels)}," if wheels else ""
+            return n and (f"{self._games(n)} in Colors.ini{where} will get new random colors, including any you "
+                          "colored yourself.")
+
+        self._ask_then_run("Randomize colors?", count, question, args)
 
     def _run_admin_leds(self) -> None:
         """Run ``ledblinky admin-leds set`` for the in-game admin LEDs."""
@@ -14389,7 +14486,7 @@ class _SpinDoctorGUI:
                 args.append(f"--{friendly}-on")
         if len(args) == 3:
             self._flash_validation(
-                "Pick a color/off for a button, or check one of the optional 'turn off' boxes.",
+                "Pick a color, off, or on for at least one button.",
             )
             return
         emu = self._led_ingame_emu_var.get().strip()
@@ -14461,9 +14558,13 @@ class _SpinDoctorGUI:
 
         def question(result):
             n = result.own_color_games
+            count = self._games(result.games_changed)
+            if not system:
+                count += f" on {self._wheels(result.wheels_changed)}"
             return result.changes and (
                 f"Every lit button{' except Exit, Pause, and Select' if keep_admin else ''} will be {color} "
-                f"for every game on {'the ' + system + ' wheel' if system else 'every wheel'}."
+                f"for every game on {'the ' + system + ' wheel' if system else 'every wheel'}"
+                + (f": {count}." if result.games_changed else ".")
                 + (f" {self._games(n)} with colors of {'its' if n == 1 else 'their'} own will lose them." if n else ""))
 
         self._ask_then_run("Make them one color?", count, question, args)
@@ -14519,7 +14620,7 @@ class _SpinDoctorGUI:
         ).grid(row=1, column=1, sticky="w", padx=6, pady=2)
         self._help_text(
             cfg_frame,
-            text="DemulShooter target value. Leave blank to detect it from the system name.",
+            text="Target is DemulShooter's name for the system: leave it blank to pick it from the system name. Extra args are added to the default ones (-noresize).",
         ).grid(row=2, column=0, columnspan=2, sticky="ew", padx=6)
 
         self.ttk.Label(cfg_frame, text="Extra args (optional)").grid(

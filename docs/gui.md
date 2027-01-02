@@ -177,16 +177,22 @@ pattern library) and rates any animation for flashing. New animations need
 signing in LEDBlinky's Animation Editor: see [LED animations](led-animations.md).
 
 With **Apply changes** on, **Make them one color**, **Randomize colors**, and a
-fill that overrides games of one color ask first, and say how many games lose
-their own colors. Brightness 100% is your own colors, as they were before you
-dimmed them.
+fill that overrides games of one color ask first, and say how many games change
+or lose their own colors. Brightness 100% is your own colors, as they were
+before you dimmed them. **Restore from** starts with the newest backup that has
+LEDBlinky's files.
+
+Run full setup before **Fill default colors**: the fill gives MAME games without
+an entry plain colors, and setup then skips them. LEDBlinky reads those colors
+only for wheels with MAME in the name; for every other wheel,
+`ledblinky profiles` sets up the lights.
 
 ![LEDBlinky](screenshots/09-ledblinky.png)
 
 ### Lightgun
 
-Detect Sinden/DemulShooter installations, audit hooks and User Functions, and
-configure system launch hooks. Target and Extra args clear when the system
+Find Sinden's software and DemulShooter, audit hooks and User Functions, and
+add launch hooks that start DemulShooter. Target and Extra args clear when the system
 changes. **Configure system** asks before it replaces a command RocketLauncher
 already runs for that system. See [light-gun limitations](lightgun.md).
 

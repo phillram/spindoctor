@@ -1,7 +1,8 @@
 # Light guns
 
-SpinDoctor detects Sinden/DemulShooter and configures RocketLauncher hooks.
-It does not install drivers, calibrate guns or configure emulator inputs.
+SpinDoctor finds Sinden's software and DemulShooter, and adds commands to
+RocketLauncher's settings that start and stop DemulShooter. It does not install
+drivers, set up Sinden's software, calibrate guns, or configure emulator inputs.
 Use **GUI → Lightgun**, or:
 
 ```text
@@ -13,10 +14,17 @@ spindoctor lightgun configure --system "Sega Naomi"
 
 ![The Lightgun page](screenshots/10-lightgun.png)
 
-Detection with Apply tracks discovered wiring in system overrides.
-Configuration previews until `--apply`. Set `demulshooter_path` if discovery
-misses your copy; detection recognizes a Sinden installation by `Lightgun.exe`
-beside its config, not just a folder name.
+Detection with Apply marks the systems it finds wired as light-gun systems in
+SpinDoctor's own settings. Configuration previews until `--apply`.
+
+DemulShooter is taken from `demulshooter_path`, then from `DemulShooter_Path` in
+RocketLauncher's own settings, then from a search of the HyperSpin,
+RocketLauncher, and emulators folders, Program Files, and your local programs.
+If yours is somewhere else, set it with
+`spindoctor config set demulshooter_path <path to DemulShooter.exe>`. Sinden's
+software is recognized by `Lightgun.exe` beside its config, not by a folder name;
+it is only reported, so nothing is lost when it is in a folder that isn't
+searched.
 
 Setting the guns up is done by hand, outside SpinDoctor. From
 [Sinden on Windows](#sinden-on-windows) on, this page is what a real two-gun
@@ -30,6 +38,12 @@ The system must already have RocketLauncher settings:
 `Settings/<System>.ini` (`[Settings]`). Configuration writes
 `Pre_Launch_App`/`Post_Launch_App`, not module AHK files.
 
+> **Not confirmed:** neither key is in RocketLauncher's published list of
+> settings, and we haven't confirmed that RocketLauncher reads them. Check that
+> DemulShooter starts with a game before you rely on them. Where the module has
+> RocketLauncher's own DemulShooter switch, use that instead:
+> [RocketLauncher wiring](#rocketlauncher-wiring-for-gun-wheels).
+
 Each key holds one command, so a command already there, DemulShooter's or
 another program's, is replaced. The preview names it. `--apply` copies the INI
 to a `.bak` before every change while `backup_before_modify` is on, also when
@@ -41,14 +55,25 @@ to start some other way, such as from a User Functions file.
 |---|---|
 | Naomi / Atomiswave | `demul07a` |
 | Model 2 | `model2` |
-| Flycast | `flycast`, run by `DemulShooterX64.exe` beside `DemulShooter.exe` |
+| Flycast | `flycast` |
 | Chihiro / Lindbergh | `chihiro` / `lindbergh` |
 | Triforce | `dolphin5` |
 | Ringedge / Global VR | `ringedge2` / `globalvr` |
 | MAME / Model 3 / Dreamcast | none: no hook is written |
 
 DemulShooter accepts only its own target list and exits on any other
-`-target`. It has no MAME or Supermodel target: both emulators read every gun
+`-target`:
+
+- `DemulShooter.exe`: `arcadepc`, `chihiro`, `coastal`, `demul057`, `demul058`,
+  `demul07a`, `dolphin5`, `es4`, `gamewax`, `globalvr`, `konami`, `lindbergh`,
+  `model2`, `ppmarket`, `rawthrill`, `ringedge2`, `ringwide`, `ttx`, `windows`
+- `DemulShooterX64.exe`: `alls`, `arcadepc`, `es3`, `flycast`, `rpcs3`,
+  `rawthrill`, `seganu`, `windows`
+
+A release has both programs in one folder, and `configure` picks the one that
+accepts the target. `doctor` warns about a target in neither list.
+
+DemulShooter has no MAME or Supermodel target: both emulators read every gun
 themselves through raw input. For guns that act as mice, MAME needs
 `lightgun 1`, `lightgun_device mouse` and `multimouse 1` in `mame.ini`, and
 `mapdevice` lines in a `ctrlr` file to bind each gun to a player; Supermodel
@@ -59,8 +84,8 @@ Input for two guns). For these systems `configure` says so and changes nothing,
 and `doctor` warns about a hook with `-target=mame`, `supermodel` or `dolphin`
 from older releases.
 
-Override with `--target`; optional `--extra-args` overrides defaults
-(`-noresize` when no other default is set). DemulShooter uses `-target=value`,
+Override with `--target`. `--extra-args` adds to the default arguments:
+`-noresize`, or `demulshooter_extra_args` when you set it. DemulShooter uses `-target=value`,
 not `-target value`; reconfigure hooks from releases that wrote the latter.
 No per-game `-rom=` is generated, and DemulShooter exits at start without one
 for every target except `dolphin5`. For those, use RocketLauncher's own
@@ -75,7 +100,9 @@ Audit recognizes direct `Run`/`RunWait` startup in applicable RocketLauncher
 User Functions: system, game and emulator files, including `Games.ini` emulator
 overrides. Comments, teardown commands and indirect helper scripts do not prove
 startup. `Global.ahk` is not inspected. Partial emulator/game coverage is reported
-as partial, not system-wide success.
+as partial, not system-wide success. Audit and `doctor` also recognize
+RocketLauncher's own DemulShooter switch (`DemulShooterEnabled` in the module's
+INI).
 
 Do not add INI hooks on top of working User Functions: that can start the gun
 software twice. Inspect teardown too if DemulShooter survives game exit.

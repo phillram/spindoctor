@@ -45,7 +45,8 @@ def led_dir(tmp_path):
     with (tmp_path / "LEDBlinkyControls.xml").open("w", encoding="utf-8", newline="") as fh:
         fh.write(CONTROLS_XML)
     (tmp_path / "Color-RGB.ini").write_text(
-        "[Colors]\nRed=48,0,0\nBlue=0,0,48\nYellow=48,48,0\nCyan=0,48,48\nPurple=48,0,48\n",
+        "[Colors]\nRed=48,0,0\nBlue=0,0,48\nYellow=48,48,0\nCyan=0,48,48\nPurple=48,0,48\n"
+        "Black=0,0,0\nUnlit=0,0,0\n",    # never drawn: a random color has to light
         encoding="utf-8",
     )
     return tmp_path

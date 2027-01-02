@@ -143,6 +143,11 @@ class LwaxAnimation:
         """All labels (real, wired controls) found in the input map, sorted."""
         return sorted(self._control_map.keys())
 
+    def as_wired(self, labels: "list[str]") -> "list[str]":
+        """*labels* spelled as the input map has them, whatever their case."""
+        known = {label.lower(): label for label in self._control_map}
+        return [known.get(label.lower(), label) for label in labels]
+
     def add_frame(self, duration_ms: int, colors: "Optional[dict[str, Color]]" = None) -> int:
         """Append a frame. ``colors`` maps label -> (r, g, b), 0-48 each, for
         every label whose color should change starting this frame; omitted
@@ -245,7 +250,7 @@ def build_color_cycle(
     if len(colors) < 2:
         raise ValueError("Need at least 2 colors to cycle between.")
     animation = LwaxAnimation(controllers)
-    target_labels = labels if labels is not None else animation.labels
+    target_labels = animation.as_wired(labels) if labels is not None else animation.labels
     unknown = set(target_labels) - set(animation.labels)
     if unknown:
         raise ValueError(f"Unknown control label(s): {sorted(unknown)}")

@@ -8439,7 +8439,7 @@ def test_lists_and_folders_follow_a_command_or_a_setup_save(monkeypatch, tmp_pat
         cfg.ledblinky_dir = str(tmp_path / "No colors here")
         config.save_config(cfg)
         app._reload_changed_views()
-        assert app._color_tree.get_children() == ()
+        assert app._color_tree.get_children() == (gui._NO_COLORS_ROW,)
         assert app._led_game_lwa_var.get() == gui._LWA_LEAVE_UNCHANGED
 
         # An order that isn't saved yet stays.
@@ -8449,6 +8449,69 @@ def test_lists_and_folders_follow_a_command_or_a_setup_save(monkeypatch, tmp_pat
         _rename_in(database, "zz renamed", gone)
         app._reload_changed_views()
         assert app._gwm_data == unsaved
+    finally:
+        app.root.destroy()
+
+
+def test_the_color_list_keeps_the_picked_row_and_follows_its_file(monkeypatch, config_home, tmp_path):
+    """A preview emptied the selection, so Apply asked for a color again. And a
+    brightness change or a restore showed the old colors until a restart."""
+    from click.testing import CliRunner
+
+    from spindoctor import cli as cli_mod
+    from spindoctor import config
+    from spindoctor.backup import apply_backup, plan_backup
+
+    led, backups = tmp_path / "LEDBlinky", tmp_path / "backups"
+    led.mkdir()
+    palette = led / "Color-RGB.ini"
+    palette.write_text("[Colors]\nRed=48,0,0\n007=0,48,0\nRed=1,1,1\n", encoding="utf-8")
+    cfg = config.Config(ledblinky_dir=str(led), backup_dir=str(backups))
+    config.save_config(cfg)
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._load_led_cute_themes = Mock()
+        app._cli_json = lambda args: json.loads(CliRunner().invoke(cli_mod.cli, args).output)
+        app._run_background = lambda work, on_done, _on_error: on_done(work())
+        app._select_page("LEDBlinky")
+        tree = app._color_tree
+        ran = []
+        app._run_cli = lambda _binary, args, on_complete=None: (ran.append(args), on_complete and on_complete(0))
+        tree.selection_set("007")
+        app.root.update()
+        assert app._color_new_name_var.get() == "007"
+        app._color_new_name_var.set("Lime")
+        app._run_color_edit()                                       # a preview
+        app.root.update()
+        assert tree.selection() == ("007",) and app._color_new_name_var.get() == "Lime"
+        palette.write_text("[Colors]\nRed=48,0,0\nLime=0,48,0\n", encoding="utf-8")
+        app._global_apply_var.set(True)
+        app._run_color_edit()
+        app.root.update()
+        assert ran[1] == ran[0] + ["--apply"]
+        assert tree.selection() == ("Lime",) and tree.get_children() == ("Red", "Lime")
+
+        # Another command changed the file, and made the first backup.
+        assert app._led_restore_path_var.get() == ""
+        plan = plan_backup(cfg, backups, components=["ledblinky"])
+        apply_backup(plan, cfg)
+        palette.write_text("[Colors]\nRed=24,0,0\nLime=0,24,0\n", encoding="utf-8")
+        app._show_new_folders(config.load_config())
+        assert str(tree.set("Lime", "g")) == "24" and tree.selection() == ("Lime",)
+        assert app._led_restore_path_var.get() == str(plan.backup_root)
+        # One the user picked stays.
+        app._led_restore_path_var.set("E:/Mine")
+        app._show_new_folders(config.load_config())
+        assert app._led_restore_path_var.get() == "E:/Mine"
+
+        palette.unlink()
+        app._show_new_folders(config.load_config())
+        row, = tree.get_children()
+        assert tree.set(row, "name") == "No colors: the LEDBlinky folder has no Color-RGB.ini."
+        tree.selection_set(row)
+        app.root.update()
+        app._run_color_edit()
+        assert len(ran) == 2
     finally:
         app.root.destroy()
 

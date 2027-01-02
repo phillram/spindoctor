@@ -51,7 +51,7 @@ lost. It also keeps a copy beside it, `config.corrupt-<date>.json`.
 | `auto_audit_export_dir` | Automatic post-write audit CSV destination where supported |
 | `intro_randomizer_dir`, `intro_video_target` | Intro pool and the actual boot-video file to replace |
 | `ffmpeg_path` | Explicit ffmpeg binary; otherwise auto-detected |
-| `demulshooter_path`, `demulshooter_extra_args` | Gun-tool location and optional default arguments |
+| `demulshooter_path`, `demulshooter_extra_args` | Where DemulShooter is, and its default arguments (`-noresize` when empty) |
 
 Choose a MAME build whose controls database fits your library; this does not
 change which MAME RocketLauncher launches. Newer builds can have different
