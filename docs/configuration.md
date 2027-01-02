@@ -13,13 +13,20 @@ spindoctor config set region_preferences "USA,World,Europe,Japan"
 Settings save immediately, without `--apply`. Both wizards offer the current
 values on re-run. The GUI's never puts a blank or missing folder in place of one
 that is set. `config set` handles scalar/list values; use dedicated commands for
-mappings. `config show` hides passwords and keys but shows your user names and
-folders, so review it before sharing.
+mappings. A yes/no setting takes `on`, `off`, `true`, `false`, `yes`, `no`, `1`, or
+`0`, and refuses anything else. `config show` hides passwords and keys but shows
+your user names and folders, so review it before sharing.
 
 Type a folder or file as a full path, such as `D:\Games`: part of one is refused,
 as it would depend on where SpinDoctor is started. `mame_executable` and
 `ffmpeg_path` can also be just a name, such as `mame.exe`, of a program on PATH.
 Quotes around a path, which Windows' **Copy as path** adds, are left out.
+
+Four folders are required: `roms_dir`, `hyperspin_dir`, `emulators_dir`, and
+`rocketlauncher_dir`. Setup, `config init`, and `config set` save a path that looks
+wrong, as its drive may not be connected, and name what to check: a missing folder,
+a file where a folder belongs (or the other way round), or a HyperSpin folder
+without `Databases`. `spindoctor doctor` fails on the same problems.
 
 A setting SpinDoctor doesn't know, added by hand or by another version, stays in
 `config.json` when it saves.

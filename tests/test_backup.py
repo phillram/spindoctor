@@ -1315,3 +1315,49 @@ def test_damaged_settings_in_a_backup_dont_replace_yours(isolated_config, tmp_pa
     with pytest.raises(OSError, match="damaged"):
         apply_restore(plan_restore(root), overwrite=True)
     assert config.load_config().roms_dir == cfg.roms_dir
+
+
+def test_a_part_deleted_from_a_backup_is_noticed(isolated_config, tmp_path):
+    cfg, _hyperspin = _cabinet(tmp_path)
+    root, _plan = _back_up(cfg, "roms", "emulators", target=tmp_path / "out")
+    assert backup.describe_backup(root)["status"] == "complete"
+    shutil.rmtree(root / "Games")
+    found = backup.describe_backup(root)
+    assert found["status"] == "incomplete"
+    assert found["problems"] == ["roms: Games is no longer in the backup"]
+    output = CliRunner().invoke(cli, ["backup", "info", "--backup", str(root)]).output
+    assert "roms: Games is no longer in the backup" in output
+
+
+def test_restore_preview_names_what_stops_it_and_what_was_not_chosen(isolated_config, tmp_path):
+    cfg, _hyperspin = _cabinet(tmp_path)
+    root, _plan = _back_up(cfg, "roms", "emulators", target=tmp_path / "out")
+    root = root.rename(Path(cfg.emulators_dir) / root.name)
+    output = CliRunner().invoke(cli, ["backup", "restore", "--backup", str(root), "--include", "emulators",
+                                      "--overwrite"]).output
+    assert "In the backup, but not chosen: roms" in output
+    assert "Move the backup to another folder first" in output
+
+
+def test_a_restore_to_other_folders_names_the_files_with_old_paths(isolated_config, tmp_path):
+    """Only the folders moved: HyperSpin and RocketLauncher still look on the old drive."""
+    rl = tmp_path / "old" / "RocketLauncher"
+    cfg, hyperspin = _cabinet(tmp_path, rocketlauncher_dir=rl)
+    _touch(hyperspin / "Settings" / "MAME.ini", f"[exe info]\npath={cfg.emulators_dir}\nrompath={cfg.roms_dir}\n")
+    _touch(hyperspin / "Settings" / "Elsewhere.ini", "[exe info]\npath=Z:\\Other\n")
+    _touch(rl / "Settings" / "MAME" / "Emulators.ini", f"[ROMS]\nRom_Path={Path(cfg.roms_dir) / 'MAME'}\n")
+    root, _plan = _back_up(cfg, "hyperspin-app", "rocketlauncher", "roms", target=tmp_path / "out")
+    args = ["backup", "restore", "--backup", str(root), "--overwrite", "--apply"]
+    assert "old folder" not in CliRunner().invoke(cli, args).output
+
+    old_roms = cfg.roms_dir
+    for key, name in (("hyperspin_dir", "HyperSpin"), ("rocketlauncher_dir", "RocketLauncher"), ("roms_dir", "ROMs")):
+        setattr(cfg, key, str(tmp_path / "new" / name))
+    save_config(cfg)
+    result = CliRunner().invoke(cli, [*args, "--use-current-paths"], env={"COLUMNS": "500"})
+    assert result.exit_code == 0, result.output
+    settings = tmp_path / "new" / "HyperSpin" / "Settings"
+    assert f"{settings / 'MAME.ini'}: 1 path(s), such as {old_roms}" in result.output
+    assert str(Path("Settings", "MAME", "Emulators.ini")) + ": 1 path(s)" in result.output
+    assert "Elsewhere.ini" not in result.output
+    assert old_roms in (settings / "MAME.ini").read_text()

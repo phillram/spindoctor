@@ -20,7 +20,7 @@ offers a shorter guided setup; it is opt-in.
 
 - `roms_dir`: library root, normally containing one folder per system.
 - `hyperspin_dir`: folder containing `Databases`, `Media` and `Settings`.
-- `rocketlauncher_dir` and `emulators_dir`: needed for launcher integration.
+- `rocketlauncher_dir` and `emulators_dir`: also required, for starting games.
 - Optional: LEDBlinky, MAME executable, output, backup and intro-video paths.
 
 CLI equivalent: `spindoctor config init`. There are no assumed cabinet paths.

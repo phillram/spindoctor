@@ -493,6 +493,19 @@ def _parse_list_setting(value: str) -> list[str]:
     return [v.strip() for v in text.split(",") if v.strip()]
 
 
+_ON_OFF = {"true": True, "yes": True, "on": True, "1": True,
+           "false": False, "no": False, "off": False, "0": False}
+
+
+def _parse_on_off(value: str) -> bool:
+    """``config set`` value for a yes/no setting, in any capitals. A word that
+    isn't known raises ``ValueError``: taking it for "off" would turn off backups."""
+    try:
+        return _ON_OFF[value.strip().casefold()]
+    except KeyError:
+        raise ValueError(f"not a yes or a no: {value!r}") from None
+
+
 @config_group.command("set")
 @click.argument("key")
 @click.argument("value")
@@ -500,6 +513,7 @@ def config_set(key: str, value: str):
     """Set a configuration value.
 
     Type a folder or file as a full path. Quotes around it are left out.
+    For a true or false setting, on, off, yes, no, 1, and 0 work too.
 
     \b
     Keys:
@@ -527,21 +541,29 @@ def config_set(key: str, value: str):
                                 Overwritten by `spindoctor introvideo swap`.
       screenscraper_user        ScreenScraper username
       screenscraper_pass        ScreenScraper password
+      screenscraper_devid       ScreenScraper developer ID. ScreenScraper gives one on
+                                request; the bundled SpinDoctor value doesn't work
+      screenscraper_devpassword Password of that developer ID
       thegamesdb_key            TheGamesDB API key
       default_metadata_source   auto | screenscraper | thegamesdb | launchbox | libretro |
                                 arcadedb | both,
                                 or a comma list asked in that order
                                 (e.g. launchbox,thegamesdb). Default auto: both
                                 when both are configured, else whichever is
-      backup_before_modify      true | false
+      region_preferences        Regions in the order `curate` keeps them, such as
+                                USA,World,Europe,Japan (the default)
+      backup_before_modify      true | false (default true)
       match_threshold           0.0–1.0 fuzzy match confidence (default 0.80)
-      interactive_matching      true | false
+      interactive_matching      true | false (default true)
       max_concurrent_downloads  Integer
       strip_variant_tags_in_display_name
                                 true | false (default false; when true,
                                 strips '(Japan)' / '(Rev A)' tags from
                                 stub display names)
       mame_executable           Path to MAME binary (used for -listxml)
+      ffmpeg_path               Path to ffmpeg (blank = looked for on PATH)
+      demulshooter_path         Path to DemulShooter.exe (blank = looked for)
+      demulshooter_extra_args   Arguments added to every DemulShooter command
       metadata_cache_ttl_days   Days to keep cached API responses (default 30)
       metadata_cache_enabled    true | false (default true)
       test_skip_systems         Wheels `spindoctor test` never launches unless named
@@ -571,6 +593,10 @@ def config_set(key: str, value: str):
                                 test's games create
       test_cleanup_skip         Folders the cleanup leaves alone (relative to hyperspin_dir);
                                 HyperSpin's Media and Databases always are
+      ui_scale                  Size of the GUI's text, 0.6-2.0 (default 1.0)
+      output_visible            true | false (default true): the GUI's Output panel
+
+    The GUI keeps its window and form settings (gui_*) itself.
     """
     config = _cfg()
     if key not in config.to_dict() or key in ("ignore_lists", "ledblinky_default_colors"):
@@ -638,7 +664,7 @@ def config_set(key: str, value: str):
         if isinstance(current, list):
             new_val = _parse_list_setting(value)
         elif isinstance(current, bool):
-            new_val: object = value.lower() in ("1", "true", "yes")
+            new_val: object = _parse_on_off(value)
         elif isinstance(current, int):
             new_val = int(value)
         elif isinstance(current, float):
@@ -648,9 +674,11 @@ def config_set(key: str, value: str):
     except ValueError:
         expected = (
             'a comma-separated list, e.g. "USA, Japan", or a JSON array'
-            if isinstance(current, list) else type(current).__name__
+            if isinstance(current, list) else
+            "true or false; on, off, yes, no, 1, and 0 work too" if isinstance(current, bool) else
+            "a whole number" if isinstance(current, int) else "a number"
         )
-        err_console.print(f"[red]Invalid value for[/red] {key}: {value!r} (expected {expected})")
+        err_console.print(f"[red]Not saved.[/red] Invalid value for {key}: {escape(repr(value))} (expected {expected})")
         sys.exit(1)
     if key in _CONFIG_BOUNDS and isinstance(new_val, (int, float)) and not isinstance(new_val, bool):
         lo, hi = _CONFIG_BOUNDS[key]
@@ -663,6 +691,9 @@ def config_set(key: str, value: str):
     setattr(config, key, new_val)
     save_config(config)
     console.print(f"[green]✓[/green] Set [cyan]{key}[/cyan] = {_shown_setting(key, new_val)!r}")
+    problem = config.path_problem(key) if key in PATH_SETTINGS else ""
+    if problem:
+        console.print(f"[yellow]Check it: {key} {escape(problem)}[/yellow]")
 
 
 # Wizard fields: (key, prompt label, hardcoded Windows default, allow_blank).
@@ -735,14 +766,14 @@ def config_init():
         setattr(config, key, val)
     save_config(config)
 
-    ok, errors = config.is_valid()
-    if ok:
+    problems = config.path_problems()
+    if not problems:
         console.print("[green]✓ Setup complete.[/green] Run [cyan]spindoctor doctor[/cyan] for a full health check.")
     else:
-        console.print("[green]✓ Saved.[/green] [yellow]But some required paths still need attention:[/yellow]")
-        for e in errors:
-            err_console.print(f"  [yellow]•[/yellow] {e}")
-        console.print("Run [cyan]spindoctor doctor[/cyan] once paths are reachable.")
+        console.print("[green]✓ Saved.[/green] [yellow]But check these:[/yellow]")
+        for key, problem in problems.items():
+            err_console.print(f"  [yellow]•[/yellow] {key} {escape(problem)}")
+        console.print("Correct them with [cyan]spindoctor config init[/cyan], or connect the drive they are on.")
 
 
 # ─── config: verify scraper credentials ───────────────────────────────────────
@@ -801,8 +832,9 @@ def config_verify_credentials(ss_user, ss_pass, ss_devid, ss_devpassword, tgdb_k
     if ss_user_eff or ss_pass_eff:
         ok, msg = scraper_mod.verify_screenscraper(
             ss_user_eff, ss_pass_eff,
-            devid=ss_devid_eff or None,
-            devpassword=ss_devpw_eff or None,
+            # Blank means the bundled value, as for a download, and not the saved one.
+            devid=ss_devid_eff or Config.screenscraper_devid,
+            devpassword=ss_devpw_eff or Config.screenscraper_devpassword,
         )
         results["screenscraper"] = {
             "ok": ok, "status": "ok" if ok else "fail", "message": msg,
@@ -836,6 +868,8 @@ def config_verify_credentials(ss_user, ss_pass, ss_devid, ss_devpassword, tgdb_k
                 console.print(f"[red]✗[/red] {label}: {r['message']}")
             else:
                 console.print(f"[dim]— {label}: {r['message']}[/dim]")
+        if all(r["status"] == "skipped" for r in results.values()):
+            console.print("[yellow]No account is filled in, so nothing was tested.[/yellow]")
     if any_failed:
         sys.exit(1)
 
@@ -7259,14 +7293,16 @@ def ignore_remove(game_name: str, system: str):
 
 
 @ignore_group.command("list")
-@_single_system_option("--system", "-s", default=None, help="Filter by system.")
+@_single_system_option("--system", "-s", default=None,
+                       help="Only what applies to this system: its own entries and the global ones.")
 def ignore_list(system: Optional[str]):
     """List all ignored games."""
     config = _cfg()
-    lists = config.ignore_lists
+    lists = {name: games for name, games in config.ignore_lists.items()
+             if games and (not system or name == "_global" or name.casefold() == system.casefold())}
 
     if not lists:
-        console.print("[dim]No games are currently ignored.[/dim]")
+        console.print(f"[dim]No games are currently ignored{f' for {escape(system)}' if system else ''}.[/dim]")
         return
 
     tbl = Table(title="Ignored Games", box=box.ROUNDED)
@@ -7274,8 +7310,6 @@ def ignore_list(system: Optional[str]):
     tbl.add_column("Game name", style="yellow")
 
     for sys_name, games in sorted(lists.items()):
-        if system and sys_name != system:
-            continue
         for g in sorted(games):
             label = "[dim]global[/dim]" if sys_name == "_global" else sys_name
             tbl.add_row(label, g)
@@ -7387,8 +7421,7 @@ def _cleanup_resolve_keys(
 def cleanup_categories():
     """List every cleanup category and its purpose."""
     from .cleanup import scan
-    config = _cfg()
-    reports = scan(config)
+    reports = scan(Config())    # with no folders set, so the cabinet isn't searched
     tbl = Table(title="Cleanup categories", box=box.ROUNDED)
     tbl.add_column("Key", style="cyan")
     tbl.add_column("Label")
@@ -17720,38 +17753,37 @@ def pc_set(system_name, game, settings, csv_file, apply_changes, output_dir):
 def repath_system(system_name, new_rom_path, apply_changes):
     """Re-prefix game paths in a PCLauncher system INI after moving games to a new drive.
 
-    Updates two files in one shot:
+    Updates the RocketLauncher files that name the system's game folder:
 
     \b
-    1. Modules\\PCLauncher\\<System>.ini — rewrites Application= for every game
-       whose path contains the system name as a directory component.
-    2. Settings\\<System>\\Emulators.ini — updates Rom_Path= to the new folder.
+    1. Modules\\PCLauncher\\<System>.ini and Modules\\PCLauncher\\<System>\\*.ini:
+       Application= and WorkingFolder= of every game whose path contains the
+       system name as a folder.
+    2. Settings\\<System>\\Emulators.ini: Rom_Path= gets the new folder.
        A Rom_Path of Modules\\PCLauncher\\<System> stays: it is where
-       add-pc-system puts the wheel's INIs, not where the games are.
+       add-pc-system puts the wheel's INIs, not where the games are. With
+       several ROM folders, only the one that moved changes.
 
-    Each file is backed up before it changes.
-
-    Only Application= (and Rom_Path=) are changed — FadeTitle=, AppWaitExe=,
-    ExitMethod=, PostExit=, and all other per-game keys survive verbatim.
+    Each file is backed up before it changes. All other settings stay as they are.
 
     \b
-    Use after manually moving a system's game folder to a different drive.
-    For a full library migration (all systems at once), use `migrate` instead.
+    Use after you moved a system's game folder by hand. `migrate` moves folders
+    itself, so it is not for files you already moved.
 
     \b
     Examples:
       spindoctor repath-system "Taito Type X" ^
-          --rom-path "J:\\\\Games\\\\Taito Type X"
+          --rom-path "J:\\Games\\Taito Type X"
       spindoctor repath-system "Taito Type X" ^
-          --rom-path "J:\\\\Games\\\\Taito Type X" --apply
+          --rom-path "J:\\Games\\Taito Type X" --apply
     """
-    import shutil as _shutil
-    from datetime import datetime as _dt
+    from ._errors import humanize_oserror
     from .rocketlauncher import (
         _rl_ini_value,
         _update_rom_path_in_ini,
         names_pclauncher_folder,
         repath_pclauncher_system_ini,
+        repath_rom_path,
     )
 
     config = _checked_cfg()
@@ -17760,9 +17792,18 @@ def repath_system(system_name, new_rom_path, apply_changes):
     if not rl_base:
         console.print("[red]rocketlauncher_dir not configured.[/red]")
         raise SystemExit(1)
+    try:
+        new_rom_path = Config.clean_value("roms_dir", new_rom_path)
+    except ValueError as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]")
+        raise SystemExit(1)
+    if not new_rom_path or not Path(new_rom_path).is_dir():
+        console.print(f"[red]There is no folder {escape(new_rom_path)}.[/red] "
+                      "Check the spelling, and that its drive is connected. Nothing was changed.")
+        raise SystemExit(1)
 
     console.print(Panel(
-        f" repath-system: [cyan]{system_name}[/cyan] ",
+        f" repath-system: [cyan]{escape(system_name)}[/cyan] ",
         style="bold magenta",
     ))
 
@@ -17774,46 +17815,51 @@ def repath_system(system_name, new_rom_path, apply_changes):
 
     # Accumulate actionable items for the trailing summary.
     trailing: list[str] = []
+    failed = False
 
-    # ── 1. PCLauncher system INI ─────────────────────────────────────────────
-    system_ini = rl_base / "Modules" / "PCLauncher" / f"{system_name}.ini"
-    console.print(f"[blue bold]PCLauncher system INI:[/blue bold] {system_ini}")
+    def cannot(ini: Path, exc: OSError) -> None:
+        nonlocal failed
+        failed = True
+        console.print(f"  [red]Could not update {escape(str(ini))}: {escape(humanize_oserror(exc))}[/red]")
+
+    # ── 1. PCLauncher INIs ───────────────────────────────────────────────────
+    pclauncher = rl_base / "Modules" / "PCLauncher"
+    system_ini = pclauncher / f"{system_name}.ini"
+    game_inis = sorted((pclauncher / system_name).glob("*.ini"))
+    console.print("[blue bold]PCLauncher INIs: Application and WorkingFolder[/blue bold]")
     skipped_games: list = []
-    if not system_ini.exists():
-        console.print(
-            "  [yellow]Not found — skipping PCLauncher INI update.[/yellow]\n"
-            "  (This system may use per-game INIs; use pc-rename --overwrite-pclauncher instead.)"
-        )
-    else:
-        # Dry-run first so we know what will change before touching the file.
-        changes, skipped_games = repath_pclauncher_system_ini(
-            system_ini, system_name, new_rom_path, apply=False,
-        )
-        if not changes and not skipped_games:
-            console.print(
-                "  [dim]No Application= paths match the system name — nothing to repath.[/dim]"
-            )
-        else:
-            for game, old_path, new_path in changes:
-                verb = "updated" if apply_changes else "would update"
-                color = "green" if apply_changes else "yellow"
-                console.print(f"  [{color}]{verb}[/{color}] [{game}]")
-                console.print(f"    [dim]old:[/dim] {old_path}")
-                console.print(f"    [dim]new:[/dim] {new_path}")
-            if skipped_games:
-                console.print(
-                    f"  [yellow]⚠ {len(skipped_games)} game(s) could not be re-pathed "
-                    f"(system name not found in path) — see summary below[/yellow]"
-                )
+    if not system_ini.exists() and not game_inis:
+        console.print(f"  [yellow]Not found: {escape(str(system_ini))}[/yellow]")
+    matched = False
+    for ini in [system_ini] * system_ini.exists() + game_inis:
+        try:
+            # Dry-run first so we know what will change before touching the file.
+            changes, skipped = repath_pclauncher_system_ini(ini, system_name, new_rom_path, apply=False)
+            bak = None
             if apply_changes and changes:
-                # Back up the file before writing so a failed write can be recovered.
-                stamp = _dt.now().strftime("%Y%m%d_%H%M%S")
-                bak = unique_path(system_ini.with_suffix(f".{stamp}.bak"))
-                _shutil.copy2(system_ini, bak)
-                console.print(f"  [dim]↳ Backed up to: {bak}[/dim]")
-                repath_pclauncher_system_ini(
-                    system_ini, system_name, new_rom_path, apply=True,
-                )
+                bak = _generate_config_backup(ini, config)
+                repath_pclauncher_system_ini(ini, system_name, new_rom_path, apply=True)
+        except OSError as exc:
+            cannot(ini, exc)
+            continue
+        skipped_games += skipped
+        matched = matched or bool(changes or skipped)
+        if changes:
+            console.print(f"  {escape(str(ini))}")
+        for game, old_path, new_path in changes:
+            verb, color = ("updated", "green") if apply_changes else ("would update", "yellow")
+            gone = "" if os.path.exists(new_path.strip('"')) else " [yellow](not there)[/yellow]"
+            console.print(f"  [{color}]{verb}[/{color}] {escape(f'[{game}]')}")
+            console.print(f"    [dim]old:[/dim] {escape(old_path)}")
+            console.print(f"    [dim]new:[/dim] {escape(new_path)}{gone}")
+        if bak:
+            console.print(f"  [dim]↳ Backed up to: {escape(str(bak))}[/dim]")
+    if not matched and (system_ini.exists() or game_inis):
+        console.print("  [dim]Nothing to change.[/dim]")
+    if skipped_games:
+        console.print(
+            f"  [yellow]⚠ {len(skipped_games)} game(s) keep their path: see the summary below[/yellow]"
+        )
 
     # ── 2. Emulators.ini(s) ──────────────────────────────────────────────────
     emu_inis = [
@@ -17827,18 +17873,26 @@ def repath_system(system_name, new_rom_path, apply_changes):
             continue
         found_any_emu = True
         current = _rl_ini_value(emu_ini, section, "Rom_Path")
-        # RocketLauncher finds these games through their INIs, which don't move.
-        rom_path = "|".join(dict.fromkeys(
-            element.strip() if names_pclauncher_folder(element, system_name) else new_rom_path
-            for element in current.split("|")
-        ))
-        if current and rom_path == current:
-            why = "already there" if current == new_rom_path else "its games are found through their PCLauncher INIs"
+        rom_path = repath_rom_path(current, system_name, new_rom_path, rl_base) if current else new_rom_path
+        if rom_path is None:
+            console.print(f"  [yellow]kept Rom_Path={escape(current)} in {escape(str(emu_ini))}[/yellow]")
+            trailing.append(
+                f"  [yellow]⚠ Could not update Rom_Path in {escape(str(emu_ini))}[/yellow]\n"
+                "    Reason: it holds several ROM folders, and it isn't clear which one moved.\n"
+                "    Fix: change that folder in RocketLauncherUI."
+            )
+        elif current and rom_path == current:
+            why = ("its games are found through their PCLauncher INIs"
+                   if "|" not in current and names_pclauncher_folder(current, system_name) else "already there")
             console.print(f"  [dim]kept Rom_Path={escape(current)} in {emu_ini}: {why}[/dim]")
         elif apply_changes:
             baks: "list[Path]" = []
-            changed = _update_rom_path_in_ini(
-                emu_ini, rom_path, backup=lambda ini: baks.append(_generate_config_backup(ini, config)))
+            try:
+                changed = _update_rom_path_in_ini(
+                    emu_ini, rom_path, backup=lambda ini: baks.append(_generate_config_backup(ini, config)))
+            except OSError as exc:
+                cannot(emu_ini, exc)
+                continue
             verb_str = "updated" if changed else "no Rom_Path= found in"
             color = "green" if changed else "dim"
             console.print(f"  [{color}]{verb_str}[/{color}] {emu_ini}")
@@ -17847,7 +17901,7 @@ def repath_system(system_name, new_rom_path, apply_changes):
         else:
             console.print(
                 f"  [yellow]would update[/yellow] "
-                f"Rom_Path= → [green]{rom_path}[/green] in {emu_ini}"
+                f"Rom_Path= → [green]{escape(rom_path)}[/green] in {emu_ini}"
             )
     if not found_any_emu:
         console.print(
@@ -17863,11 +17917,11 @@ def repath_system(system_name, new_rom_path, apply_changes):
     # ── Trailing actionable summary ───────────────────────────────────────────
     for game, path in skipped_games:
         trailing.append(
-            f"  [yellow]⚠ Could not repath [{game}][/yellow]\n"
-            f"    Application= [dim]{path}[/dim]\n"
-            f"    Reason: system name [cyan]{system_name!r}[/cyan] not found in path.\n"
+            f"  [yellow]⚠ Could not repath {escape(f'[{game}]')}[/yellow]\n"
+            f"    Application= [dim]{escape(path)}[/dim]\n"
+            f"    Reason: no folder in it is named [cyan]{escape(repr(system_name))}[/cyan], or the game isn't in the new folder.\n"
             f"    Fix: update this entry manually or run\n"
-            f"      [cyan]spindoctor pc-fix-exe \"{system_name}\" \"{game}\" --exe \"<correct path>\" --apply[/cyan]"
+            f"      [cyan]spindoctor pc-fix-exe \"{escape(system_name)}\" \"{escape(game)}\" --exe \"<correct path>\" --apply[/cyan]"
         )
     if trailing:
         console.print(
@@ -17875,6 +17929,8 @@ def repath_system(system_name, new_rom_path, apply_changes):
         )
         for msg in trailing:
             console.print(msg)
+    if failed:
+        raise SystemExit(1)
 
 
 # ─── organize ─────────────────────────────────────────────────────────────────
@@ -18050,6 +18106,31 @@ def backup_group():
     """
 
 
+def _print_old_paths(rl_dir, moved, which) -> None:
+    """Name RocketLauncher's settings files with the path a *moved* folder no longer has."""
+    from .migrate import find_old_paths
+
+    groups = find_old_paths(rl_dir, moved)
+    if not groups:
+        return
+    console.print(f"\n[yellow]These RocketLauncher settings still name the {which} folder, "
+                  "so their games may not start:[/yellow]")
+    for fix, files in groups.items():
+        console.print(f"  [cyan]{escape(fix)}[/cyan]")
+        for line in files[:10]:
+            console.print(f"    {escape(line)}")
+        if len(files) > 10:
+            console.print(f"    and {len(files) - 10} more")
+
+
+def _print_hyperspin_old_paths(hyperspin_dir, moved, which) -> None:
+    """Name HyperSpin's settings files with the path a *moved* folder no longer has."""
+    from .migrate import hyperspin_old_paths
+
+    _print_some(f"These HyperSpin settings still name {which} folder. Change it in HyperHQ, or in the file:",
+                hyperspin_old_paths(hyperspin_dir, moved))
+
+
 def _print_some(title: str, lines: list, *, style: str = "yellow", most: int = 10, where: str = "") -> None:
     """A heading and the first few of *lines*, which can be thousands."""
     if not lines:
@@ -18185,7 +18266,7 @@ def backup_create(target, include, label, apply_changes, verbose):
                 )
                 if verbose:
                     progress.console.print(
-                        f"[dim][verbose] copying {item.src} → {item.dest}[/dim]"
+                        f"[dim]\\[verbose] copying {escape(f'{item.src} → {item.dest}')}[/dim]"
                     )
             elif status == "done":
                 progress.update(task, advance=1)
@@ -18367,8 +18448,9 @@ def backup_restore(backup_path, include, use_current_paths, overwrite, as_json, 
       spindoctor backup restore --backup E:\\... --overwrite --apply
     """
     from .backup import (
-        STATUS_NOTES, MoveByHand, PartlyRestored, apply_restore, cut_off_restores, format_bytes, is_in_the_way,
-        moved_folders, plan_restore, restore_effect, restore_shortage, saved_before_restore, settings_kept,
+        STATUS_NOTES, MoveByHand, PartlyRestored, apply_restore, cut_off_restores, folders_since_backup,
+        format_bytes, is_in_the_way, moved_folders, overlap, plan_restore, restore_effect, restore_shortage,
+        saved_before_restore, settings_kept,
     )
 
     backup_root = Path(backup_path).expanduser()
@@ -18390,6 +18472,7 @@ def backup_restore(backup_path, include, use_current_paths, overwrite, as_json, 
 
     effects = {i.component: restore_effect(i, overwrite=overwrite) for i in plan.items}
     in_the_way = [i.dest for i in plan.items if is_in_the_way(i)]
+    overlaps = [overlap(i) for i in plan.items if overlap(i)]
     notes = [f"SpinDoctor's settings: {line}." for line in settings_kept(plan, overwrite=overwrite)]
     notes += cut_off_restores(i.dest for i in plan.items)
     if not use_current_paths:
@@ -18410,6 +18493,7 @@ def backup_restore(backup_path, include, use_current_paths, overwrite, as_json, 
             "not_chosen": plan.not_chosen,
             "skipped": plan.skipped,
             "in_the_way": [] if overwrite else in_the_way,
+            "overlaps": overlaps,
             "notes": notes,
             "shortage": restore_shortage(plan),
         }, indent=2))
@@ -18425,6 +18509,8 @@ def backup_restore(backup_path, include, use_current_paths, overwrite, as_json, 
         console.print("[yellow]Skipped:[/yellow]")
         for s in plan.skipped:
             console.print(f"  [dim]· {escape(s)}[/dim]")
+    if plan.not_chosen:
+        console.print("[yellow]In the backup, but not chosen:[/yellow] " + ", ".join(plan.not_chosen))
 
     if plan.empty:
         console.print("\n[green]Nothing to restore.[/green]")
@@ -18468,8 +18554,8 @@ def backup_restore(backup_path, include, use_current_paths, overwrite, as_json, 
 
     if not apply_changes:
         shortage = restore_shortage(plan)
-        if shortage:
-            console.print(f"\n[red]{escape(shortage)}[/red]")
+        for problem in filter(None, [*overlaps, shortage]):
+            console.print(f"\n[red]{escape(problem)}[/red]")
         console.print(
             "\n[yellow]Dry-run.[/yellow] Re-run with [cyan]--apply[/cyan] to execute."
         )
@@ -18491,7 +18577,7 @@ def backup_restore(backup_path, include, use_current_paths, overwrite, as_json, 
                 )
                 if verbose:
                     progress.console.print(
-                        f"[dim][verbose] restoring {item.src} → {item.dest}[/dim]"
+                        f"[dim]\\[verbose] restoring {escape(f'{item.src} → {item.dest}')}[/dim]"
                     )
             elif status == "done":
                 progress.update(task, advance=1)
@@ -18516,6 +18602,12 @@ def backup_restore(backup_path, include, use_current_paths, overwrite, as_json, 
     by_hand = {component for component, exc in plan.failed if isinstance(exc, MoveByHand)}
     for note in cut_off_restores(i.dest for i in plan.items if i.component not in by_hand):
         err_console.print(f"[red]{escape(note)}[/red]")
+    places = folders_since_backup(plan, _cfg()) if use_current_paths else []
+    if places and "rocketlauncher" in plan.restored:
+        now = next(i.dest for i in plan.items if i.component == "rocketlauncher")
+        _print_old_paths(next((old for old, new in places if new == now), now), places, "old")
+    if places and "hyperspin-app" in plan.restored:
+        _print_hyperspin_old_paths(next(i.dest for i in plan.items if i.component == "hyperspin-app"), places, "an old")
     if plan.failed:
         sys.exit(1)
 
@@ -18693,6 +18785,11 @@ def _diff_index(root: Path, ignore=None) -> dict:
     return idx
 
 
+def _diff_changed(live: tuple, saved: tuple) -> bool:
+    # FAT drives keep times to two seconds.
+    return live[0] != saved[0] or abs(live[1] - saved[1]) > 2
+
+
 def _diff_order(key: str) -> list:
     """Sort as paths sort: folder by folder, then by name."""
     import os
@@ -18703,13 +18800,15 @@ def _diff_order(key: str) -> list:
 @cli.command("diff")
 @click.argument("backup_folder", type=click.Path(exists=True, file_okay=False))
 @click.option("--component", default=None,
-              help="Limit the diff to one component (roms, databases, media, etc.).")
+              help="Limit the diff to one component. Same names as "
+                   "`backup create --include` (roms, databases, media, etc.).")
 def diff(backup_folder, component):
     """Compare a spindoctor-backup-… folder against the live cabinet tree.
 
     \b
     Lists which files have been added, deleted, or modified in each
-    backed-up component since the snapshot was taken. Comparison is by
+    backed-up component since the snapshot was taken. A component whose old
+    folder is gone is compared with the one in your settings. Comparison is by
     file size and modification time (fast; no full hash). Useful for
     answering "what changed since last week?" without manually diffing
     folders.
@@ -18719,8 +18818,9 @@ def diff(backup_folder, component):
       spindoctor diff E:\\Backups\\spindoctor-backup-20260101_120000
       spindoctor diff E:\\Backups\\spindoctor-backup-20260101_120000 --component databases
     """
-    from .backup import not_copied, read_manifest, resolve_snapshot_path
+    from .backup import COMPONENTS, normalize_components, not_copied, read_manifest, resolve_snapshot_path
 
+    config = _cfg()
     backup_root = Path(backup_folder).expanduser()
     try:
         manifest = read_manifest(backup_root)
@@ -18730,7 +18830,11 @@ def diff(backup_folder, component):
 
     items = manifest.get("items", [])
     if component:
-        items = [i for i in items if i.get("component") == component]
+        try:
+            wanted = normalize_components([component])
+        except ValueError:
+            wanted = [component]
+        items = [i for i in items if i.get("component") in wanted]
         if not items:
             err_console.print(
                 f"[yellow]No component '{component}' in this backup.[/yellow] "
@@ -18760,6 +18864,12 @@ def diff(backup_folder, component):
 
         console.print(f"[bold cyan]{comp}[/bold cyan]")
 
+        if comp in COMPONENTS and not (live_root and live_root.exists()):
+            now = COMPONENTS[comp].source_resolver(config)
+            if now and Path(now).exists():
+                console.print(f"  [dim]{escape(live_str)} is gone, so this is compared with {escape(str(now))}[/dim]")
+                live_root = Path(now)
+
         if not live_root or not live_root.exists():
             incomplete = True
             console.print(f"  [yellow]Live path not found:[/yellow] {live_root}")
@@ -18780,7 +18890,7 @@ def diff(backup_folder, component):
         added = [live_idx[k][0] for k in sorted(live_keys - snap_keys, key=_diff_order)]
         deleted = [snap_idx[k][0] for k in sorted(snap_keys - live_keys, key=_diff_order)]
         modified = [live_idx[k][0] for k in sorted(live_keys & snap_keys, key=_diff_order)
-                    if live_idx[k][1] != snap_idx[k][1]]
+                    if _diff_changed(live_idx[k][1], snap_idx[k][1])]
 
         if not added and not deleted and not modified:
             console.print("  [green]No changes.[/green]")
@@ -18832,9 +18942,11 @@ def diff(backup_folder, component):
                    "roms, hyperspin, emulators, rocketlauncher, ledblinky, all. "
                    "Aliases: games→roms, media/data/databases→hyperspin. "
                    "Default: all.")
-@click.option("--systems", default=None,
-              help="Comma-separated systems to copy (only applies to --include roms, "
-                   "and needs --keep-source). A move takes the whole games folder: "
+@click.option("--systems", multiple=True,
+              help="System to copy (only applies to --include roms, and needs "
+                   "--keep-source). Repeat it for more, or separate them with commas; "
+                   "a system with a comma in its name needs its own --systems. "
+                   "A move takes the whole games folder: "
                    "SpinDoctor looks for every system in one place.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Execute the migration. Without this flag, prints a dry-run plan.")
@@ -18842,7 +18954,8 @@ def diff(backup_folder, component):
               help="Copy instead of move — leaves the source intact. Pair with "
                    "--verify for a safe-then-delete-by-hand workflow.")
 @click.option("--verify", is_flag=True,
-              help="SHA1-verify each file after copy. Only meaningful with --keep-source.")
+              help="SHA1-verify each file after copy. Needs --keep-source: a move "
+                   "compares only names, sizes, and dates before it deletes the originals.")
 @click.option("--no-update-config", is_flag=True,
               help="Don't rewrite ~/.spindoctor/config.json with the new paths.")
 @click.option("--preserve-names", is_flag=True,
@@ -18860,7 +18973,7 @@ def diff(backup_folder, component):
               help="List all migration manifests on disk and exit.")
 @click.option("--json", "as_json", is_flag=True,
               help="With --list-manifests, print each one's name and what it did as JSON.")
-@click.option("--verbose", is_flag=True, help="Print each file/folder path as it is moved or copied.")
+@click.option("--verbose", is_flag=True, help="Print each component's folder as it is moved or copied.")
 def migrate(target, include, systems, apply_changes, keep_source, verify,
             no_update_config, preserve_names, undo_path, list_manifests, as_json, verbose):
     """Migrate the library to a new drive.
@@ -18898,22 +19011,10 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
     """
     from .migrate import (
         MIGRATIONS_DIR, apply_migration, describe_manifest, find_manifest,
-        find_old_paths, format_bytes, free_bytes, list_manifests as list_migrate_manifests,
+        format_bytes, free_bytes, links_to_old_places,
+        list_manifests as list_migrate_manifests,
         normalize_components, plan_migration, space_needed, target_folder, undo_migration,
     )
-
-    def _print_old_paths(rl_dir, moved, which) -> None:
-        groups = find_old_paths(rl_dir, moved)
-        if not groups:
-            return
-        console.print(f"\n[yellow]These RocketLauncher settings still name the {which} folder, "
-                      "so their games may not start:[/yellow]")
-        for fix, files in groups.items():
-            console.print(f"  [cyan]{escape(fix)}[/cyan]")
-            for line in files[:10]:
-                console.print(f"    {escape(line)}")
-            if len(files) > 10:
-                console.print(f"    and {len(files) - 10} more")
 
     # ── --list-manifests ──────────────────────────────────────────────────────
     if list_manifests:
@@ -18951,7 +19052,7 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
             sys.exit(1)
         console.print(f"[blue bold]Undo migration[/blue bold]: {manifest.name}")
         console.print(f"  {escape(describe_manifest(manifest))}")
-        rl_dir = _cfg().rocketlauncher_dir
+        before = _cfg()
         summary = undo_migration(manifest)
         if summary.get("moved_nothing") and not summary["errors"]:
             console.print("  That run moved nothing, so there was nothing to undo. Older migrations stay as they are.")
@@ -18967,7 +19068,8 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
             console.print(f"  [yellow]![/yellow] {escape(leftover)}")
         for err in summary["errors"]:
             console.print(f"  [red]✗[/red] {escape(err)}")
-        _print_old_paths(rl_dir, summary.get("reverted", []), "new")
+        _print_old_paths(before.rocketlauncher_dir, summary.get("reverted", []), "new")
+        _print_hyperspin_old_paths(before.hyperspin_dir, summary.get("reverted", []), "the new")
         if summary["errors"]:
             sys.exit(1)
         return
@@ -18994,7 +19096,12 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
 
     systems_filter = None
     if systems:
-        systems_filter = [s.strip() for s in systems.split(",") if s.strip()]
+        systems_filter = [
+            name.strip() for given in systems
+            # A whole name first: one can have a comma in it.
+            for name in ([given] if (Path(config.roms_dir or ".") / given.strip()).is_dir() else given.split(","))
+            if name.strip()
+        ]
         if "roms" not in components:
             console.print(
                 "[yellow]--systems only filters the 'roms' component; "
@@ -19054,6 +19161,9 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
             console.print(f"  [cyan]ROM folder of {escape(system)}[/cyan] → {escape(folder)}")
     elif keep_source:
         console.print("\n[dim]--keep-source: config will NOT be updated.[/dim]")
+    if verify and not keep_source:
+        console.print("[yellow]--verify only checks copies made with --keep-source, so this move doesn't use it.[/yellow] "
+                      "A move compares names, sizes, and dates before it deletes the originals.")
 
     if not apply_changes:
         console.print(
@@ -19070,7 +19180,7 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
                 progress.update(task, description=f"Migrating {move.component}: {Path(move.src).name}")
                 if verbose:
                     action = "copying" if keep_source else "moving"
-                    progress.console.print(f"[dim][verbose] {action} {move.src} → {move.dest}[/dim]")
+                    progress.console.print(f"[dim]\\[verbose] {action} {escape(f'{move.src} → {move.dest}')}[/dim]")
             elif status == "done":
                 progress.update(task, advance=1)
 
@@ -19103,8 +19213,27 @@ def migrate(target, include, systems, apply_changes, keep_source, verify,
     )
     for leftover in plan.leftovers:
         console.print(f"[yellow]{escape(leftover)}[/yellow]")
+    if (keep_source or no_update_config) and (plan.config_updates or plan.rom_path_updates):
+        what = "the copy" if keep_source else "the moved folders"
+        console.print(f"\nSpinDoctor's settings still name the old folders. To use {what}, change these on the "
+                      "Setup page and save, or run:", highlight=False)
+        for key, folder in plan.config_updates.items():
+            console.print(f'  spindoctor config set {key} "{escape(folder)}"', highlight=False, soft_wrap=True)
+        for system, folder in plan.rom_path_updates.items():
+            console.print(f'  spindoctor config system set "{escape(system)}" --rom-path "{escape(folder)}"',
+                          highlight=False, soft_wrap=True)
+        console.print("Then update the ROM folders in RocketLauncher's settings with step 5 on the Migration page.")
     if not keep_source:
-        _print_old_paths(config.rocketlauncher_dir, [(m.src, m.dest) for m in plan.moves], "old")
+        moved = [(m.src, m.dest) for m in plan.moves]
+        links = links_to_old_places(moved)
+        if links:
+            console.print("\n[yellow]These links still lead to the old folder. Delete each one and make it again:[/yellow]")
+            for link, should_be in links[:20]:
+                console.print(f"  {escape(link)} → {escape(should_be)}")
+            if len(links) > 20:
+                console.print(f"  and {len(links) - 20} more")
+        _print_old_paths(config.rocketlauncher_dir, moved, "old")
+        _print_hyperspin_old_paths(config.hyperspin_dir, moved, "the old")
 
 
 # ─── batch-edit / rename / clone ─────────────────────────────────────────────

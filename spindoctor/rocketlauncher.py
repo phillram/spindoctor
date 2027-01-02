@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import configparser
+import os
 import re
 import shutil
 import xml.etree.ElementTree as ET
@@ -2266,29 +2267,89 @@ def set_pclauncher_keys(
     return "".join(out), changes
 
 
+def _tails_after_system(path: str, system_name: str) -> list[tuple]:
+    """What follows each folder of *path* that is named like the system."""
+    parts = PureWindowsPath(path).parts
+    names = [part.casefold() for part in parts]
+    want = [part.casefold() for part in PureWindowsPath(system_name).parts]
+    return [parts[i + len(want):] for i in range(len(parts)) if names[i:i + len(want)] == want]
+
+
+def _is_in(path: str, folder: str) -> bool:
+    return PureWindowsPath(folder) in (PureWindowsPath(path), *PureWindowsPath(path).parents)
+
+
+def _under(folder: str, tail: tuple) -> str:
+    return folder.rstrip("\\/") + "\\" + "\\".join(tail) if tail else folder
+
+
+def _repathed(old: str, system_name: str, new_folder: str) -> Optional[str]:
+    """*old* as it is now that *new_folder* is the system's game folder.
+
+    None when that can't be told: no folder in *old* is named like the system,
+    several are and none of them fits, or this game is still where it was.
+    """
+    if _is_in(old, new_folder):
+        return old
+    tails = _tails_after_system(old, system_name)
+    there = [tail for tail in tails if os.path.exists(Path(new_folder, *tail))]
+    if not there and (len(tails) != 1 or _is_absolute_path(old) and os.path.exists(old)):
+        return None
+    return _under(new_folder, (there or tails)[0])
+
+
+def repath_rom_path(rom_path: str, system_name: str, new_folder: str, rl_base: Path) -> Optional[str]:
+    """*rom_path* with the system's old game folder replaced by *new_folder*.
+
+    The folder of a wheel's PCLauncher INIs stays, as RocketLauncher finds
+    these games through the INIs, and so does every other ROM folder. None when
+    there are several and it can't be told which one moved.
+    """
+    elements = [element.strip() for element in rom_path.split("|")]
+    others = [element for element in elements if not names_pclauncher_folder(element, system_name)]
+    moved = {}
+    for element in others:
+        if _is_in(element, new_folder):
+            moved[element] = element
+            continue
+        for tail in _tails_after_system(element, system_name):
+            if tail and Path(new_folder, *tail).is_dir():
+                moved[element] = _under(new_folder, tail)
+                break
+    if len(others) == 1:
+        moved.setdefault(others[0], new_folder)
+    elif others and not moved:
+        gone = [element for element in others if _tails_after_system(element, system_name)
+                and not _rom_path_element_is_dir(element, rl_base)]
+        if len(gone) != 1:
+            return None
+        moved[gone[0]] = new_folder
+    return "|".join(dict.fromkeys(moved.get(element, element) for element in elements))
+
+
 def repath_pclauncher_system_ini(
     system_ini: Path,
     system_name: str,
     new_rom_path: str,
     apply: bool = False,
 ) -> tuple:
-    """Re-prefix all ``Application=`` paths in a PCLauncher system-level INI.
+    """Move the game paths of a PCLauncher INI to *new_rom_path*.
 
     When a system's game folder moves to a new drive (e.g. from
     ``D:\\Arcade\\Games\\Taito Type X`` to ``J:\\Games\\Taito Type X``),
-    this rewrites every ``[GameName]`` section's ``Application=`` entry so the
-    path is rooted under *new_rom_path*.
+    this rewrites every ``[GameName]`` section's ``Application=`` and
+    ``WorkingFolder=`` so the path is rooted under *new_rom_path*. PCLauncher
+    starts the program from ``WorkingFolder``, so one left on the old drive
+    would stop the game. *system_ini* is the system's INI or that of one game.
 
     The game-relative suffix (e.g. ``Arcana Heart 3\\CleanLaunch.ahk``) is
-    extracted by locating ``<system_name>\\`` in the current path and taking
-    everything after it.
+    what follows the folder named ``<system_name>`` in the current path.
 
     Returns a 2-tuple ``(changes, skipped)`` where:
       - *changes*: list of ``(game_name, old_path, new_path)`` for every entry
         that would change (or changed when *apply* is ``True``).
-      - *skipped*: list of ``(game_name, old_path)`` for entries whose
-        ``Application=`` path did not contain the system name as a directory
-        component and therefore could not be re-prefixed automatically.
+      - *skipped*: list of ``(game_name, old_path)`` for games whose
+        ``Application=`` can't be moved: see :func:`_repathed`.
 
     Caller is responsible for making a backup of *system_ini* before calling
     with ``apply=True``.
@@ -2298,62 +2359,36 @@ def repath_pclauncher_system_ini(
 
     text, encoding = _read_windows_text_with_encoding(system_ini)
     lines = text.splitlines(keepends=True)
-    delimiter = system_name.replace("/", "\\") + "\\"
-
-    # First pass — collect which Application= values need changing and which
-    # can't be resolved because the system name isn't in the path.
-    section_changes: dict = {}
-    section_skipped: dict = {}
-    current_section = ""
-    for line in lines:
-        stripped = line.rstrip("\r\n")
+    found: dict = {}        # line number: (game, old path, new path)
+    skipped: dict = {}
+    game = ""
+    for number, line in enumerate(lines):
         name = _ini_section_name(line)
         if name is not None:
-            current_section = name
+            game = name
             continue
-        if current_section and re.match(r"(?i)^Application\s*=", stripped):
-            old_path = stripped.split("=", 1)[1]
-            normalized = old_path.replace("/", "\\")
-            idx = normalized.lower().find(delimiter.lower())
-            if idx == -1:
-                section_skipped[current_section] = old_path
-                continue
-            suffix = normalized[idx + len(delimiter):]
-            new_path = new_rom_path.rstrip("\\") + "\\" + suffix
-            if normalized != new_path:
-                section_changes[current_section] = (old_path, new_path)
-
-    changes = [
-        (game, old, new_p)
-        for game, (old, new_p) in sorted(section_changes.items())
-    ]
-    skipped = [
-        (game, path)
-        for game, path in sorted(section_skipped.items())
-    ]
-
-    if not apply or not changes:
-        return changes, skipped
-
-    # Second pass — rewrite in place.
-    current_section = ""
-    new_lines: list = []
-    for line in lines:
-        stripped = line.rstrip("\r\n")
-        eol = line[len(stripped):]
-        name = _ini_section_name(line)
-        if name is not None:
-            current_section = name
-        if current_section in section_changes and re.match(
-            r"(?i)^Application\s*=", stripped
-        ):
-            _, new_path = section_changes[current_section]
-            new_lines.append(f"Application={new_path}" + eol)
+        setting = _INI_KEY_LINE.match(line)
+        if not game or not setting or setting.group(2).lower() not in ("application", "workingfolder"):
             continue
-        new_lines.append(line)
+        old_path = setting.group(3)
+        bare = old_path.strip('"')
+        if not bare:
+            continue
+        new_path = _repathed(bare, system_name, new_rom_path)
+        if new_path is None:
+            if setting.group(2).lower() == "application":
+                skipped[game] = old_path
+        elif new_path != bare:
+            found[number] = (game, old_path, old_path.replace(bare, new_path))
 
-    atomic_write_bytes(system_ini, "".join(new_lines).encode(encoding, errors="surrogateescape"))
-    return changes, skipped
+    # A game that stays keeps its folder too.
+    found = {number: change for number, change in found.items() if change[0] not in skipped}
+    if apply and found:
+        for number, (_game, _old, new_path) in found.items():
+            setting = _INI_KEY_LINE.match(lines[number])
+            lines[number] = setting.group(1) + new_path + lines[number][setting.end(3):]
+        atomic_write_bytes(system_ini, "".join(lines).encode(encoding, errors="surrogateescape"))
+    return sorted(found.values(), key=lambda change: change[0]), sorted(skipped.items())
 
 
 def read_pclauncher_ini_application_path(

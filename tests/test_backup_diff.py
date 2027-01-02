@@ -1,5 +1,6 @@
 """The diff CLI must inspect the selected backup, not its former location."""
 import json
+import os
 
 import pytest
 from click.testing import CliRunner
@@ -122,3 +123,22 @@ def test_diff_shows_only_what_a_backup_is_meant_to_hold(tmp_path, config_home, m
 
     write_bytes(hyperspin / "Settings" / "new.ini", b"x")
     assert "new.ini" in CliRunner().invoke(cli, ["diff", str(root)]).output
+
+
+def test_diff_after_a_drive_change_uses_the_folder_in_the_settings(tmp_path, config_home):
+    from spindoctor.config import Config, save_config
+
+    for folder, times in ((tmp_path / "new", 1_600_000_001), (tmp_path / "saved" / "Games", 1_600_000_000)):
+        for name in ("same.zip", "changed.zip"):
+            write_bytes(folder / name, b"x")
+            os.utime(folder / name, (times, times))     # a FAT drive rounds to two seconds
+    os.utime(tmp_path / "new" / "changed.zip", (1_600_000_010, 1_600_000_010))
+    (tmp_path / "saved" / "manifest.json").write_text(json.dumps({
+        "items": [{"component": "roms", "src": str(tmp_path / "gone"), "dest": "x"},
+                  {"component": "settings", "src": str(tmp_path / "gone"), "dest": "x"}]}), encoding="utf-8")
+    save_config(Config(roms_dir=str(tmp_path / "new")))
+
+    for name in ("roms", "games"):
+        output = " ".join(CliRunner().invoke(cli, ["diff", str(tmp_path / "saved"), "--component", name]).output.split())
+        assert "is gone, so this is compared with" in output
+        assert "~ changed.zip" in output and "same.zip" not in output

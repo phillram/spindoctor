@@ -37,7 +37,7 @@ from typing import Callable, Iterable, Iterator, Optional
 from ._utils import format_bytes, free_bytes  # noqa: F401 — re-export
 from .config import CONFIG_DIR, Config, load_config, refuse_unreadable_config, save_config
 from ._utils import copy_tree, dir_size as _dir_size
-from ._utils import hash_stream, is_within, numbered_path_key, unique_path, win_safe_stem
+from ._utils import hash_stream, is_linked, is_within, numbered_path_key, plain_path, unique_path
 from ._undo import begin_step, checkpoint, complete_step, finish_undo, undo_entries
 
 
@@ -181,7 +181,7 @@ def target_folder(typed: str) -> Path:
 
     Windows takes ``E:Games`` for a folder inside whichever one is current on that drive.
     """
-    return Path(re.sub(r"^([A-Za-z]:)(?![\\/])", r"\1\\", typed.strip())).expanduser()
+    return Path(re.sub(r"^([A-Za-z]:)(?![\\/])", r"\1\\", typed.strip().strip('"').strip())).expanduser()
 
 
 def _on_the_same_drive(src: Path, dest: Path) -> bool:
@@ -1071,6 +1071,55 @@ def _restore_reverted_paths(cfg_before: dict, reverted: list[tuple[Path, Path]])
     return True
 
 
+def hyperspin_old_paths(hyperspin_dir: str, moved: list[tuple[str, str]]) -> list[str]:
+    """HyperSpin's settings files that name a *moved* folder at its old place.
+
+    *moved* holds (old place, new place) pairs, and *hyperspin_dir* is where
+    HyperSpin was before the move, or is now. Only reads.
+    """
+    from .rocketlauncher import _is_in, _read_rl_ini
+
+    if not hyperspin_dir:
+        return []
+    settings = Path(hyperspin_dir, "Settings")
+    for old, new in moved:
+        if _is_written_in(settings, Path(old)):
+            settings = Path(new, settings.relative_to(old))
+            break
+    listed = []
+    for ini in sorted(settings.glob("*.ini")):
+        paths = [value.strip().strip('"') for values in _read_rl_ini(ini).values() for value in values.values()]
+        paths = [path for path in paths if path and any(_is_in(path, old) for old, _new in moved)]
+        if paths:
+            listed.append(f"{ini}: {len(paths)} path(s), such as {paths[0]}")
+    return listed
+
+
+def links_to_old_places(moved: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Links in the *moved* folders, (old place, new place) pairs, that still lead to an old
+    place, and where each should lead now. Only reads."""
+    found = []
+    folders = [new for _old, new in moved]
+    while folders:
+        try:
+            with os.scandir(folders.pop()) as entries:
+                here = list(entries)
+        except OSError:
+            continue
+        for entry in here:
+            with suppress(OSError):
+                if not is_linked(entry):
+                    if entry.is_dir(follow_symlinks=False):
+                        folders.append(entry.path)
+                    continue
+                target = Path(plain_path(os.readlink(entry.path)))
+                for old, new in moved:
+                    if _is_written_in(target, Path(old)):
+                        found.append((entry.path, str(Path(new, target.relative_to(old)))))
+                        break
+    return found
+
+
 # ─── RocketLauncher settings that name a moved folder ─────────────────────────
 
 
@@ -1158,6 +1207,14 @@ def find_old_paths(rl_dir: str, moved: list[tuple[str, str]]) -> dict[str, list[
         if found and system.casefold() not in wheels:
             add(_BY_HAND, ini, found)
 
+    def repath_fix(system: str, ini: Path) -> str:
+        """The command that moves the games of *ini*, when it can."""
+        folder = Path(config.roms_dir, system)
+        if not (config.roms_dir and folder.is_dir() and repath_pclauncher_system_ini(ini, system, str(folder))[0]):
+            return ""
+        return (f'spindoctor repath-system "{system}" --rom-path "{folder}" --apply '
+                "(in the GUI: Migration, step 6; preview it first) fixes:")
+
     def fix_one_by_one(system: str, found: list[tuple[str, str]]) -> str:
         if all(key != "application" for key, _path in found):
             return _BY_HAND
@@ -1167,48 +1224,28 @@ def find_old_paths(rl_dir: str, moved: list[tuple[str, str]]) -> dict[str, list[
     modules = rl / "Modules" / "PCLauncher"
     for ini in sorted(modules.glob("*.ini")):
         found = old_paths(ini)
-        folder = Path(config.roms_dir) / ini.stem
         if not found:
             continue
         if ini.stem.casefold() in wheels:
             fix = _FIX_WHEELS
-        elif config.roms_dir and folder.is_dir() and repath_pclauncher_system_ini(ini, ini.stem, str(folder))[0]:
-            fix = (f'spindoctor repath-system "{ini.stem}" --rom-path "{folder}" --apply '
-                   "(in the GUI: Migration, step 6; preview it first) fixes:")
         else:
-            fix = fix_one_by_one(ini.stem, found)
+            fix = repath_fix(ini.stem, ini) or fix_one_by_one(ini.stem, found)
         add(fix, ini, found)
     for folder in sorted(p for p in modules.glob("*") if p.is_dir()):
         system = folder.name
-        scanned = None
         by_fix: dict[str, list[list[tuple[str, str]]]] = {}
         for ini in sorted(folder.glob("*.ini")):
             found = old_paths(ini)
             if not found:
                 continue
-            if scanned is None:
-                scanned = _titles_pc_rename_finds(system, config)
             if system.casefold() in wheels:
                 fix = _FIX_WHEELS
-            elif ini.stem.casefold() in scanned:
-                fix = (f'spindoctor pc-rename "{system}" --overwrite-pclauncher --apply '
-                       '(in the GUI: Games, "Scan and add new games" with Overwrite on) fixes:')
             else:
-                fix = fix_one_by_one(system, found)
+                fix = repath_fix(system, ini) or fix_one_by_one(system, found)
             by_fix.setdefault(fix, []).append(found)
         for fix, stale in by_fix.items():
             add(fix, folder, stale[0], files=len(stale))
     return groups
-
-
-def _titles_pc_rename_finds(system: str, config: Config) -> set[str]:
-    from .audit import scan_roms
-
-    try:
-        return {win_safe_stem(rom.name).casefold()
-                for rom in scan_roms(system, Path(config.roms_dir)).values()} if config.roms_dir else set()
-    except OSError:
-        return set()
 
 
 def _generate_config_fixes(system: str, config: Config) -> bool:

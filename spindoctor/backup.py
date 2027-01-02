@@ -723,6 +723,13 @@ def read_manifest(backup_root: Path) -> dict:
         data[key] = [str(v) for v in value] if isinstance(value, list) else []
     if data.get("status") not in (COMPLETE, INCOMPLETE, UNFINISHED):
         data["status"] = UNCHECKED   # made before there was one, maybe cut off
+    gone = [f"{name}: {COMPONENTS[name].subfolder} is no longer in the backup"
+            for name in (item["component"] for item in items)
+            if name in COMPONENTS and not (backup_root / COMPONENTS[name].subfolder).exists()]
+    if gone:
+        data["problems"] = gone + data["problems"]
+        if data["status"] != UNFINISHED:
+            data["status"] = INCOMPLETE
     return data
 
 
@@ -996,6 +1003,29 @@ def moved_folders(plan: RestorePlan, config: Config) -> list[str]:
         if current and _key(current) != _key(item.dest):
             moved.append(f"{item.component}: {item.dest} (the settings have {current})")
     return moved
+
+
+def folders_since_backup(plan: RestorePlan, config: Config) -> list[tuple[str, str]]:
+    """(folder when the backup was made, folder now) for each one that changed since,
+    those inside another first."""
+    manifest = read_manifest(Path(plan.backup_root))
+    then = manifest.get("config_snapshot")
+    places = [(str((then if isinstance(then, dict) else {}).get(key) or ""), getattr(config, key) or "")
+              for key in ("roms_dir", "hyperspin_dir", "emulators_dir", "rocketlauncher_dir", "ledblinky_dir")]
+    dests = {item.component: item.dest for item in plan.items if item.component != "settings"}
+    places += [(str(raw.get("src") or ""), dests[raw["component"]])
+               for raw in manifest["items"] if raw["component"] in dests]
+    return sorted({(old, new) for old, new in places if old and new and _key(old) != _key(new)},
+                  key=lambda place: -len(place[0]))
+
+
+def overlap(item: RestoreItem) -> str:
+    """Why *item* can't be restored from where the backup is, or ""."""
+    src, dest = Path(item.src), Path(item.dest)
+    if item.component == HYPERSPIN_APP or not (is_within(src, dest) or is_within(dest, src)):
+        return ""
+    return (f"{item.component}: the backup and the folder it restores to overlap ({src} and {dest}). "
+            "Move the backup to another folder first.")
 
 
 def _real_folder(dest: Path) -> Path:
@@ -1453,8 +1483,8 @@ def apply_restore(
         src, dest = Path(item.src), Path(item.dest)
         if not src.exists():
             raise FileNotFoundError(f"Restore source no longer exists: {src}")
-        if item.component != HYPERSPIN_APP and (is_within(src, dest) or is_within(dest, src)):
-            raise ValueError(f"Restore source and destination overlap: {src} and {dest}")
+        if overlap(item):
+            raise ValueError(overlap(item))
         if not overwrite and is_in_the_way(item):
             raise FileExistsError(
                 f"Destination already exists (pass --overwrite to "

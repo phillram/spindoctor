@@ -1333,11 +1333,37 @@ def test_repath_gives_each_game_its_own_path_when_a_header_ends_in_a_space(tmp_p
     changes, skipped = repath_pclauncher_system_ini(ini, "Taito", "J:\\Taito", apply=apply)
 
     assert [(game, new) for game, _old, new in changes] == [
-        ("Game A", "J:\\Taito\\a\\a.exe"), ("Game B", "J:\\Taito\\b\\b.exe")]
+        ("Game A", "J:\\Taito\\a\\a.exe"), ("Game B", "J:\\Taito\\b\\b.exe"), ("Game B", "J:\\Taito\\b")]
     assert skipped == []
     want = _NEXT_HEADER_SPACED.replace(b"=D:\\Games\\Taito\\a\\", b"=J:\\Taito\\a\\").replace(
-        b"Application=D:\\Games\\Taito\\b\\", b"Application=J:\\Taito\\b\\")
+        b"=D:\\Games\\Taito\\b", b"=J:\\Taito\\b")
     assert ini.read_bytes() == (want if apply else _NEXT_HEADER_SPACED)
+
+
+def test_repath_finds_the_right_folder_when_the_system_name_repeats(tmp_path):
+    new = tmp_path / "Games" / "Taito" / "Taito"
+    for game in ("a", "Taito"):
+        (new / game).mkdir(parents=True)
+        (new / game / "x.exe").write_text("x")
+    here = tmp_path / "old" / "Taito" / "still here.exe"
+    here.parent.mkdir(parents=True)
+    here.write_text("x")
+    ini = tmp_path / "Taito.ini"
+    ini.write_text("".join(f"[{game}]\nApplication={path}\n" for game, path in {
+        "In a folder of that name": r"D:\Taito\My Taito\Taito\a\x.exe",
+        "Named like the system": r"D:\Games\Taito\Taito\x.exe",
+        "Part of a name": r"D:\My Taito\a\x.exe",
+        "Can't tell": r"D:\Taito\Taito\gone.exe",
+        "Not moved": here,
+    }.items()), encoding="utf-8")
+
+    changes, skipped = repath_pclauncher_system_ini(ini, "Taito", str(new), apply=True)
+    assert {game: path for game, _old, path in changes} == {
+        "In a folder of that name": f"{new}\\a\\x.exe", "Named like the system": f"{new}\\Taito\\x.exe"}
+    assert {game for game, _path in skipped} == {"Part of a name", "Can't tell", "Not moved"}
+    again = ini.read_bytes()
+    assert repath_pclauncher_system_ini(ini, "Taito", str(new), apply=True)[0] == []
+    assert ini.read_bytes() == again
 
 
 @pytest.fixture
@@ -1348,7 +1374,7 @@ def taito(tmp_path, isolated_config):
     from spindoctor.cli import cli
     from spindoctor.config import save_config
 
-    for name in ("roms", "hs"):
+    for name in ("roms", "hs", "Taito"):
         (tmp_path / name).mkdir()
     save_config(Config(roms_dir=str(tmp_path / "roms"), hyperspin_dir=str(tmp_path / "hs"),
                        rocketlauncher_dir=str(tmp_path / "rl")))
@@ -1356,14 +1382,15 @@ def taito(tmp_path, isolated_config):
     (settings / "Taito").mkdir(parents=True)
     inis = {settings / "Taito" / "Emulators.ini": "ROMS", settings / "Taito.ini": "Settings"}
 
-    def run(rom_path, *extra):
+    def run(rom_path, *extra, to=str(tmp_path / "Taito"), exit_code=0):
         for ini, section in inis.items():
             ini.write_bytes(f"[{section}]\r\nDefault_Emulator=PCLauncher\r\nRom_Path={rom_path}\r\n".encode())
-        result = CliRunner().invoke(cli, ["repath-system", "Taito", "--rom-path", "J:\\Taito", *extra],
+        result = CliRunner().invoke(cli, ["repath-system", "Taito", "--rom-path", to, *extra],
                                     catch_exceptions=False)
-        assert result.exit_code == 0, result.output
+        assert result.exit_code == exit_code, result.output
         return " ".join(result.output.split())
 
+    run.new = str(tmp_path / "Taito")
     run.values = lambda: [line.split("=", 1)[1] for ini in inis
                           for line in ini.read_text().splitlines() if line.startswith("Rom_Path")]
     run.backups = lambda: [p.read_bytes() for p in settings.rglob("*.bak")]
@@ -1384,10 +1411,50 @@ def test_repath_backs_up_both_settings_files(taito):
     assert "would update" in taito("D:\\Games\\Taito")
     assert taito.values() == ["D:\\Games\\Taito"] * 2 and taito.backups() == []
     assert "Backed up to" in taito("D:\\Games\\Taito", "--apply")
-    assert taito.values() == ["J:\\Taito"] * 2
+    assert taito.values() == [taito.new] * 2
     assert len(taito.backups()) == 2 and all(b"Rom_Path=D:\\Games\\Taito" in b for b in taito.backups())
 
 
 def test_repath_moves_only_the_games_folder_of_a_mixed_rom_path(taito):
     taito("Modules\\PCLauncher\\Taito|D:\\Games\\Taito", "--apply")
-    assert taito.values() == ["Modules\\PCLauncher\\Taito|J:\\Taito"] * 2
+    assert taito.values() == [f"Modules\\PCLauncher\\Taito|{taito.new}"] * 2
+
+
+def test_repath_keeps_the_rom_folders_that_did_not_move(taito, tmp_path):
+    kept = tmp_path / "More" / "Taito"
+    kept.mkdir(parents=True)
+    taito(f"D:\\Games\\Taito|{kept}|E:\\Shared", "--apply")
+    assert taito.values() == [f"{taito.new}|{kept}|E:\\Shared"] * 2
+
+    both = "D:\\Games\\Taito|E:\\Games\\Taito"
+    assert "isn't clear which one moved" in taito(both, "--apply")
+    assert taito.values() == [both] * 2
+
+    (tmp_path / "Taito" / "roms").mkdir()
+    taito("D:\\Games\\Taito\\roms|E:\\Shared", "--apply")
+    assert taito.values() == [f"{taito.new}\\roms|E:\\Shared"] * 2
+
+
+@pytest.mark.parametrize("apply", [[], ["--apply"]])
+@pytest.mark.parametrize("wrong", ["Tiato", "a file", None])
+def test_repath_refuses_a_folder_that_is_not_there(taito, tmp_path, wrong, apply):
+    (tmp_path / "a file").write_text("x")
+    taito("D:\\Games\\Taito", *apply, to=str(tmp_path / wrong) if wrong else "Taito", exit_code=1)
+    assert taito.values() == ["D:\\Games\\Taito"] * 2
+
+
+def test_repath_fixes_games_with_their_own_ini(taito, tmp_path):
+    folder = tmp_path / "rl" / "Modules" / "PCLauncher" / "Taito"
+    folder.mkdir(parents=True)
+    ini = folder / "Game A.ini"
+    ini.write_text('[Game A]\nApplication="D:\\Games\\Taito\\a\\a.exe"\nWorkingFolder=D:\\Games\\Taito\\a\nFadeTitle=A\n')
+    (folder / "Steam.ini").write_text("[Steam]\nApplication=\nSteamID=1\n")
+    before = ini.read_bytes()
+
+    assert "would update [Game A]" in taito("Modules\\PCLauncher\\Taito")
+    assert ini.read_bytes() == before
+    output = taito("Modules\\PCLauncher\\Taito", "--apply", to=f'"{taito.new}"')
+    assert "Could not repath" not in output
+    assert ini.read_text() == (f'[Game A]\nApplication="{taito.new}\\a\\a.exe"\n'
+                               f"WorkingFolder={taito.new}\\a\nFadeTitle=A\n")
+    assert [p.read_bytes() for p in folder.glob("*.bak")] == [before]
