@@ -208,11 +208,11 @@ def _migration_manifests(config: Config) -> CategoryReport:
         key="migration-manifests",
         own_folder=True,
         label="Migration undo manifests",
-        description="Manifests for `migrate --apply`. Required to run `migrate --undo`.",
+        description="Manifests for `migrate --apply` and `fix-paths --apply`. Required to run their `--undo`.",
         location=str(d),
         safe=False,
-        files=_scan_glob(d, "migrate-*.json"),
-        note="Removing these makes past migrations un-undoable.",
+        files=_scan_glob(d, "migrate-*.json") + _scan_glob(d, "fix-paths-*.json"),
+        note="Removing these makes past migrations and path fixes un-undoable.",
     )
 
 

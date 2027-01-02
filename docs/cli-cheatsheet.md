@@ -165,6 +165,7 @@ spindoctor backup restore --backup E:\Backups\<backup-folder>
 spindoctor backup sidecar --help
 spindoctor diff E:\Backups\<backup-folder>
 spindoctor migrate --target E:\Cabinet --keep-source --verify
+spindoctor fix-paths --from D:\Arcade --to E:\Cabinet
 spindoctor cleanup categories
 spindoctor cleanup audit
 spindoctor cleanup run --include metadata-cache

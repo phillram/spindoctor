@@ -18,7 +18,7 @@ Pip console scripts call the same implementations.
 | Generated media | `genmedia` (gaps, staging, putting in), `titleart`, `clips`, `gamecapture`, `_loopback`, `placeholders` |
 | Editing/organization | `edit`, `mainmenu`, `wheel_start`, `organize`, `curate`, `misplaced` |
 | Smart wheels | `favorites`, `recent`, `playtime`, `_play_dates`, `statsclear`, `medialink`, `_wheels` |
-| Backup/move/recovery | `backup`, `migrate`, `cleanup`, `_undo` |
+| Backup/move/recovery | `backup`, `migrate`, `fix_paths`, `cleanup`, `_undo` |
 | Game-launch tests | `gametest`, related `gametest_*` modules, Win32 capture/process helpers |
 | Hardware/frontend | `ledblinky*`, `lightgun`, `rl_user_functions`, `introvideo`, `autostart` |
 | Cabinet helpers | `toolkit_helpers`, `cabinet_power`, `toolkit_screen`, `display_mode`, `button_lights`, `idle_tour`, `hyperspin_watchdog`, `startup_script` |

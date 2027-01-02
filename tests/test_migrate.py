@@ -3,11 +3,12 @@ from __future__ import annotations
 from tests.helpers import write_bytes as _write_bytes
 from tests.helpers import freeze_time as _freeze_time
 
-from spindoctor import migrate
+from spindoctor import fix_paths, migrate
 
 import errno
 import json
 import os
+import shlex
 import shutil
 from contextlib import suppress
 from pathlib import Path
@@ -508,9 +509,35 @@ def test_a_move_names_the_links_it_left_dead(isolated_config, tmp_path):
 
 
 def test_a_copy_says_how_to_switch_to_it(isolated_config, tmp_path):
+    """The one command it gives switches SpinDoctor and the copied settings files, and undo takes that back first."""
+    cab = _cabinet_with_old_paths(tmp_path)
+    before = _ini_files(tmp_path / "old")
+    config = load_config()
+    args = ("--target", str(tmp_path / "new"), "--apply")
+    output = _migrate(*args, "--keep-source").output
+    assert _ini_files(tmp_path / "old") == before and load_config() == config
+    line = next(line.strip() for line in output.splitlines() if "spindoctor fix-paths" in line)
+
+    assert CliRunner().invoke(cli, shlex.split(line)[1:]).exit_code == 0
+
+    assert load_config().roms_dir == str(tmp_path / "new" / "Games")
+    assert _ini_files(tmp_path / "old") == before
+    copied = _ini_files(tmp_path / "new")
+    assert not [path for path, raw in copied.items() if str(cab.roms).encode() in raw]
+    assert str(tmp_path / "new" / "Emulators").encode() in copied[
+        Path("RocketLauncher", "Settings", "Global Emulators.ini")]
+    kept = _migrate("--undo", "latest")
+    fixed = next((tmp_path / "spindoctor_home" / "migrations").glob("fix-paths-*.json"))
+    assert kept.exit_code == 1 and f"fix-paths --undo {fixed.name}" in kept.output
+    assert _migrate("--undo", fixed.name).exit_code == 0
+    assert _migrate("--undo", "latest").exit_code == 0
+    assert load_config() == config and not (tmp_path / "new" / "Games").exists()
+
+
+def test_moved_folders_that_the_settings_dont_follow_say_how_to_set_them(isolated_config, tmp_path):
     _seed_library(tmp_path)
     args = ("--target", str(tmp_path / "new"), "--include", "roms,hyperspin", "--apply")
-    output = _migrate(*args, "--keep-source").output
+    output = _migrate(*args, "--no-update-config").output
     for key, name in (("roms_dir", "Games"), ("hyperspin_dir", "HyperSpin")):
         assert f'spindoctor config set {key} "{tmp_path / "new" / name}"' in output
     _migrate("--undo", "latest")
@@ -1117,72 +1144,204 @@ def _cabinet_with_old_paths(tmp_path):
     _touch(cab.rocketlauncher / "Settings" / "MAME" / "Emulators.ini",
            f"[ROMS]\nRom_Path={cab.roms / 'MAME'}\n[MAME]\nEmu_Path=..\\Emus\\MAME\\mame.exe\n")
     _touch(cab.rocketlauncher / "Settings" / "Elsewhere.ini", f"[Settings]\nRom_Path={tmp_path / 'other'}\n")
-    _touch(cab.hyperspin / "Settings" / "MAME.ini", f"[exe info]\nrompath={cab.roms / 'MAME'}\n")
+    _touch(cab.hyperspin / "Settings" / "MAME.ini", f"[exe info]\nrompath={cab.roms / 'MAME'}\n"
+           # Two moved folders in one value, not in the capitals the folders have.
+           f'parameters="{str(cab.emulators).upper()}" -rompath {str(cab.roms).lower()}\n')
     return cab
 
 
-_OLD_PATHS = {  # file: what its heading names as the fix
-    "Global Emulators.ini": "RocketLauncherUI",
-    os.path.join("Settings", "Sony PlayStation", "Emulators.ini"): "--no-main-menu --no-global-emulators",
-    os.path.join("PCLauncher", "Arcade PC.ini"): 'repath-system "Arcade PC"',
-    os.path.join("PCLauncher", "PC Games"): 'repath-system "PC Games"',
-    os.path.join("PCLauncher", "My PC"): 'pc-fix-exe "My PC"',
-    os.path.join("PCLauncher", "Favorites"): "fav rebuild",
-    os.path.join("HyperSpin", "Settings", "MAME.ini"): "HyperHQ",
-}
+def _ini_files(folder):
+    return {path.relative_to(folder): path.read_bytes() for path in folder.rglob("*.ini")
+            if "Backups" not in path.parts}
 
 
-def _old_paths_listed(output):
-    fixes, heading = {}, ""
-    for line in output[output.index("still name"):].splitlines():
-        if not line.startswith(("    ", "  ·")):
-            heading = line
-        fixes.update({name: heading for name in _OLD_PATHS if name in line and line is not heading})
-    return fixes
-
-
-def test_a_move_lists_the_settings_that_still_name_the_old_folder(isolated_config, tmp_path):
-    """RocketLauncher's own files aren't rewritten, and nothing said so: games just didn't start."""
+@pytest.mark.parametrize("another_drive", [False, True])
+def test_a_move_changes_the_paths_in_settings_files_and_undo_takes_that_back(
+        isolated_config, tmp_path, monkeypatch, another_drive):
+    """RocketLauncher kept the old folders after a move, so no game started."""
     _cabinet_with_old_paths(tmp_path)
+    before = _ini_files(tmp_path / "old")
+    if another_drive:
+        _on_another_drive(monkeypatch)
 
     result = _migrate("--target", str(tmp_path / "new"), "--apply")
 
     assert result.exit_code == 0, result.output
-    fixes = _old_paths_listed(result.output)
-    assert {name: fix for name, fix in _OLD_PATHS.items() if fix not in fixes[name]} == {}
-    assert "Elsewhere.ini" not in result.output
+    assert "still name" not in result.output
+    new = tmp_path / "new"
+    settings, pc = new / "RocketLauncher" / "Settings", new / "RocketLauncher" / "Modules" / "PCLauncher"
+    for ini, folder in {
+        settings / "Global Emulators.ini": new / "Emulators",
+        settings / "MAME" / "Emulators.ini": new / "Games" / "MAME",
+        settings / "Sony PlayStation" / "Emulators.ini": new / "Games" / "Sony PlayStation",
+        pc / "PC Games" / "Space Garden.ini": new / "Games" / "PC Games" / "Space Garden" / "Space Garden.exe",
+        pc / "Arcade PC.ini": new / "Games" / "Arcade PC" / "Alpha" / "a.exe",
+        pc / "My PC" / "Beta.ini": new / "Emulators" / "Beta" / "b.exe",
+        pc / "Favorites" / "pacman.ini": new / "RocketLauncher" / "RocketLauncher.exe",
+        new / "HyperSpin" / "Settings" / "MAME.ini": new / "Games" / "MAME",
+    }.items():
+        assert str(folder) in ini.read_text(encoding="utf-8"), ini
+    after = _ini_files(new)
+    assert not [name for name, raw in after.items() if str(tmp_path / "old" / "ROMs").encode() in raw]
+    assert after[Path("RocketLauncher", "Settings", "Elsewhere.ini")] == before[
+        Path("RocketLauncher", "Settings", "Elsewhere.ini")]
+    backup = next((tmp_path / "old" / "Backups").glob("old-paths-*"))
+    changed = {name for name in before if after[name] != before[name]}
+    assert changed and changed == {path.relative_to(backup) for path in backup.rglob("*.ini")}
+    assert all((backup / name).read_bytes() == before[name] for name in changed)
+
+    undone = _migrate("--undo", "latest")
+
+    assert undone.exit_code == 0, undone.output
+    assert _ini_files(tmp_path / "old") == before
+    assert not (new / "RocketLauncher").exists()
 
 
-def test_undo_lists_the_settings_that_still_name_the_new_folder(isolated_config, tmp_path):
-    _cabinet_with_old_paths(tmp_path)
+def test_the_preview_of_a_move_lists_paths_and_what_stays_behind(isolated_config, tmp_path):
+    cab = _cabinet_with_old_paths(tmp_path)
+    (cab.root / "Old flyers").mkdir()
+    before = _held(tmp_path)
+
+    output = _migrate("--target", str(tmp_path / "new"), "--include", "roms,hyperspin,emulators,ledblinky").output
+
+    assert _held(tmp_path) == before
+    emulators = cab.rocketlauncher / "Settings" / "Global Emulators.ini"
+    assert f"{emulators}: {cab.emulators}" in output and f"→ {tmp_path / 'new' / 'Emulators'}" in output
+    stays = output[output.index("Stays where it is"):]
+    assert f"backups: {cab.root / 'Backups'}" in stays
+    assert f"RocketLauncher: {cab.rocketlauncher}" in stays
+    assert f"ROMs of Elsewhere: {tmp_path / 'other'}" in stays
+    assert "Old flyers" in stays and str(cab.roms) not in stays
+
+
+def test_a_settings_file_in_use_doesnt_stop_the_move(isolated_config, tmp_path, monkeypatch):
+    cab = _cabinet_with_old_paths(tmp_path)
+    write = fix_paths.atomic_write_bytes
+
+    def in_use(path, data):
+        if path.name == "Global Emulators.ini":
+            raise PermissionError(errno.EACCES, "in use", str(path))
+        write(path, data)
+    with monkeypatch.context() as patch:
+        patch.setattr(fix_paths, "atomic_write_bytes", in_use)
+        result = _migrate("--target", str(tmp_path / "new"), "--apply")
+
+    assert result.exit_code == 1
+    assert not cab.roms.exists() and load_config().roms_dir == str(tmp_path / "new" / "Games")
+    ini = tmp_path / "new" / "RocketLauncher" / "Settings" / "Global Emulators.ini"
+    assert str(cab.emulators) in ini.read_text(encoding="utf-8")
+    listed = result.output[result.output.index("still name"):]
+    assert os.path.join("Settings", "Global Emulators.ini") in listed and "Sony PlayStation" not in listed
+    command = next(line.strip() for line in listed.splitlines() if "spindoctor fix-paths" in line).split(" (in")[0]
+    assert CliRunner().invoke(cli, shlex.split(command)[1:]).exit_code == 0
+    assert str(tmp_path / "new" / "Emulators") in ini.read_text(encoding="utf-8")
+
+
+def test_a_move_that_stops_halfway_keeps_every_path_right(isolated_config, tmp_path, monkeypatch):
+    """Emulators moved and the ROMs didn't: RocketLauncher has to find both, before and after undo."""
+    cab = _cabinet_with_old_paths(tmp_path)
+    before = _ini_files(tmp_path / "old")
+    real_put = migrate_mod._put_in_place
+
+    def put(src, dest):
+        if src == cab.roms:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real_put(src, dest)
+    with monkeypatch.context() as patch:
+        patch.setattr(migrate_mod, "_put_in_place", put)
+        result = _migrate("--target", str(tmp_path / "new"), "--include", "emulators,roms", "--apply")
+
+    assert result.exit_code == 1
+    settings = cab.rocketlauncher / "Settings"
+    assert str(tmp_path / "new" / "Emulators") in (settings / "Global Emulators.ini").read_text(encoding="utf-8")
+    assert f"Rom_Path={cab.roms / 'MAME'}" in (settings / "MAME" / "Emulators.ini").read_text(encoding="utf-8")
+    assert _migrate("--undo", "latest").exit_code == 0
+    assert _ini_files(tmp_path / "old") == before
+
+
+def test_an_undo_that_stops_halfway_keeps_every_path_right(isolated_config, tmp_path):
+    """The games can't go back, so RocketLauncher has to keep finding them in the new place."""
+    cab = _cabinet_with_old_paths(tmp_path)
+    before = _ini_files(tmp_path / "old")
     assert _migrate("--target", str(tmp_path / "new"), "--apply").exit_code == 0
-    mame = tmp_path / "new" / "RocketLauncher" / "Settings" / "MAME" / "Emulators.ini"
-    _touch(mame, f"[ROMS]\nRom_Path={tmp_path / 'new' / 'Games' / 'MAME'}\n")
-    _touch(tmp_path / "new" / "HyperSpin" / "Settings" / "MAME.ini",
-           f"[exe info]\nrompath={tmp_path / 'new' / 'Games' / 'MAME'}\n")
+    in_the_way = _write_bytes(cab.roms / "MAME" / "mine.zip", b"somebody's own")
+    settings = cab.rocketlauncher / "Settings"
+
+    assert _migrate("--undo", "latest").exit_code == 1
+
+    games = tmp_path / "new" / "Games"
+    assert games.is_dir() and load_config().roms_dir == str(games)
+    assert f"Rom_Path={games / 'MAME'}" in (settings / "MAME" / "Emulators.ini").read_text(encoding="utf-8")
+    assert str(cab.emulators) in (settings / "Global Emulators.ini").read_text(encoding="utf-8")
+    in_the_way.unlink()
+    assert _migrate("--undo", "latest").exit_code == 0
+    assert _ini_files(tmp_path / "old") == before and load_config().roms_dir == str(cab.roms)
+
+
+def test_tools_inside_the_hyperspin_folder_keep_their_paths_right(isolated_config, tmp_path):
+    """One move takes them all, and only the games folder gets another name."""
+    cab = build_cabinet(tmp_path / "old", integrated=True)
+    write_config(cab)
+    before, config = _ini_files(tmp_path / "old"), load_config()
+
+    assert _migrate("--target", str(tmp_path / "new"), "--apply").exit_code == 0
+
+    after = _ini_files(tmp_path / "new")
+    assert not [name for name, raw in after.items() if str(tmp_path / "old").encode() in raw]
+    assert sum(raw != before.get(name.relative_to("HyperSpin")) for name, raw in after.items()) > 3
+    assert _migrate("--undo", "latest").exit_code == 0
+    assert _ini_files(tmp_path / "old") == before and load_config() == config
+
+
+def test_undo_changes_paths_that_were_set_after_the_move(isolated_config, tmp_path):
+    cab = _cabinet_with_old_paths(tmp_path)
+    assert _migrate("--target", str(tmp_path / "new"), "--apply").exit_code == 0
+    added = Path("Modules", "PCLauncher", "PC Games", "Tiny Racer.ini")
+    _touch(tmp_path / "new" / "RocketLauncher" / added,
+           f"[Tiny Racer]\nApplication={tmp_path / 'new' / 'Games' / 'PC Games' / 't.exe'}\n")
 
     result = _migrate("--undo", "latest")
 
     assert result.exit_code == 0, result.output
+    assert f"Application={cab.roms / 'PC Games' / 't.exe'}" in (
+        cab.rocketlauncher / added).read_text(encoding="utf-8")
+    assert "still name" not in result.output
+
+
+def test_undo_lists_the_settings_it_couldnt_change(isolated_config, tmp_path, monkeypatch):
+    _cabinet_with_old_paths(tmp_path)
+    assert _migrate("--target", str(tmp_path / "new"), "--apply").exit_code == 0
+
+    def in_use(path, data):
+        raise PermissionError(errno.EACCES, "in use", str(path))
+    monkeypatch.setattr(fix_paths, "atomic_write_bytes", in_use)
+    result = _migrate("--undo", "latest")
+
+    assert result.exit_code == 1, result.output
     listed = result.output[result.output.index("still name"):]
     assert os.path.join("Settings", "MAME", "Emulators.ini") in listed
     assert os.path.join("HyperSpin", "Settings", "MAME.ini") in listed
-    assert "Global Emulators.ini" not in listed
 
 
-def test_a_relative_path_is_listed_when_the_move_breaks_it(isolated_config, tmp_path):
-    """The move names the folder Emulators, and RocketLauncher still looks in Emus."""
+def test_a_relative_path_that_the_move_breaks_is_changed(isolated_config, tmp_path):
+    """The move names the folder Emulators, and RocketLauncher still looked in Emus."""
     cab = build_cabinet(tmp_path / "old")
     emus = cab.root / "Emus"
     cab.emulators.rename(emus)
     write_config(cab, emulators_dir=str(emus))
-    ini = cab.rocketlauncher / "Settings" / "Global Emulators.ini"
-    _touch(ini, "[MAME]\nEmu_Path=..\\Emus\\MAME\\mame.exe\n[HyperSpin]\nEmu_Path=..\\HyperSpin\\HyperSpin.exe\n")
+    ini = Path("Settings", "Global Emulators.ini")
+    text = "[MAME]\nEmu_Path=..\\{}\\MAME\\mame.exe\n[HyperSpin]\nEmu_Path=..\\HyperSpin\\HyperSpin.exe\n"
+    _touch(cab.rocketlauncher / ini, text.format("Emus"))
 
+    preview = _migrate("--target", str(tmp_path / "new"))
+    assert "..\\Emus\\MAME\\mame.exe → ..\\Emulators\\MAME\\mame.exe" in preview.output
     result = _migrate("--target", str(tmp_path / "new"), "--apply")
 
-    listed = result.output[result.output.index("still name"):]
-    assert "Global Emulators.ini" in listed and "1 path" in listed
+    assert result.exit_code == 0 and "still name" not in result.output
+    moved = tmp_path / "new" / "RocketLauncher" / ini
+    assert moved.read_text(encoding="utf-8") == text.format("Emulators")
+    assert _migrate("--undo", "latest").exit_code == 0
+    assert (cab.rocketlauncher / ini).read_text(encoding="utf-8") == text.format("Emus")
 
 
 def test_looking_for_old_paths_follows_links_only_where_the_text_differs(isolated_config, tmp_path, monkeypatch):
@@ -1201,8 +1360,10 @@ def test_looking_for_old_paths_follows_links_only_where_the_text_differs(isolate
 
     found = migrate.find_old_paths(str(cab.rocketlauncher), [(str(tmp_path / "gone"), str(tmp_path / "new"))])
 
-    files = 100 + (games / "Linked.ini").exists()
-    assert any(f"{files} file(s)" in line for lines in found.values() for line in lines)
+    headings = {fix.split(" --")[0]: lines for fix, lines in found.items()}
+    assert "100 file(s)" in headings["spindoctor fix-paths"][0]
+    if (games / "Linked.ini").exists():     # its text names another folder, so only a person can change it
+        assert "linked.exe" in headings[migrate_mod._BY_HAND][0]
     assert len(followed) < 100
 
 

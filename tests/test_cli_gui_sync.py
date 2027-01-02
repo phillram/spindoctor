@@ -50,6 +50,8 @@ GUI_GAPS = {
 
 # Commands that have no button on purpose, and what to use instead. Console runs them all.
 NO_BUTTON = {
+    "config show": "Setup lists the settings, and Migration the folders",
+    "repath-system": "Fix paths on Migration does it for the whole library",
 }
 
 # Standalone programs the GUI still runs instead of the matching CLI command.

@@ -38,7 +38,8 @@ RocketLauncher can't close: [old PC games](pc-games.md#old-games-windows-compati
 
 ## Validate
 
-Restore intended drive letters before launching. Run `spindoctor doctor`,
+Restore intended drive letters before launching, or preview
+`spindoctor fix-paths --from D: --to E:` when one has changed. Run `spindoctor doctor`,
 `audit --all` and archive checks; test representative games directly, then
 through RocketLauncher/HyperSpin. Check video/audio, fullscreen/focus, controls,
 gun recoil and LEDs, not only process startup.

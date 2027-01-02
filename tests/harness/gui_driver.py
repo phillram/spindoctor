@@ -125,6 +125,8 @@ class _Filedialog:
 
     def askdirectory(self, **kw):
         self._sink("askdirectory", str(kw.get("title", "")), "")
+        if "old folder" in str(kw.get("title", "")).lower():
+            return str(self._cab.root)
         # Browsing to the folder a field already holds, as a person checking
         # a path does; a fresh pick lands in a scratch folder.
         initial = str(kw.get("initialdir") or "")
@@ -453,8 +455,8 @@ class GuiDriver:
     def _pick_rows(self, container):
         """Select the first row of every table that has rows and no selection,
         and let the selection handlers run (they fill the fields a button reads).
-        Listboxes are left alone: there an empty selection often means "all"
-        (Migration's systems), so ``fill_section`` picks them only when asked."""
+        Listboxes are left alone: there an empty selection often means "all",
+        so ``fill_section`` picks them only when asked."""
         for w in _walk(container):
             if w.winfo_class() == "Treeview":
                 rows = w.get_children()
@@ -543,6 +545,7 @@ class GuiDriver:
                 (("search", "query", "find", "keyword"), game.split()[0]),
                 (("system name", "new system", "wheel name"), "Harness Test System"),
                 (("rom",), game), (("game",), game),
+                (("old folder",), str(self.cab.root)),
                 (("folder", "path", "file", "output", "directory"), str(self.cab.root / "Staging")),
                 (("rgb", "hex", "value"), "FF0000"), (("color", "colour"), "Red"),
                 (("seed", "number", "count", "seconds", "minutes", "%", "percent", "size", "position"), "3"),

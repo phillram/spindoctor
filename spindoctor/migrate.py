@@ -39,6 +39,7 @@ from .config import CONFIG_DIR, Config, load_config, refuse_unreadable_config, s
 from ._utils import copy_tree, dir_size as _dir_size
 from ._utils import hash_stream, is_linked, is_within, numbered_path_key, plain_path, unique_path
 from ._undo import begin_step, checkpoint, complete_step, finish_undo, undo_entries
+from . import fix_paths
 
 
 COMPONENT_TO_CONFIG_KEY: dict[str, str] = {
@@ -121,6 +122,11 @@ class MigrationPlan:
     record: Optional[Path] = None
     # What applying the plan moved but couldn't delete from its old place.
     leftovers: list[str] = field(default_factory=list)
+    # How many paths in settings files it changed, and the files it couldn't change.
+    paths_changed: int = 0
+    paths_failed: list[str] = field(default_factory=list)
+    # The settings files as they were.
+    paths_backup: Optional[Path] = None
 
     @property
     def empty(self) -> bool:
@@ -474,6 +480,34 @@ def _plan_roms_per_system(
         )
 
 
+def stays_behind(plan: MigrationPlan, config: Config) -> list[str]:
+    """What the library uses, or has beside it, that *plan* doesn't take along."""
+    from .backup import BackupItem, _games_elsewhere
+
+    going = [(Path(m.src), Path(m.dest)) for m in plan.moves]
+    found = [f"{COMPONENT_SUBFOLDER[name]}: {folder}" for name, key in COMPONENT_TO_CONFIG_KEY.items()
+             for folder in [getattr(config, key)]
+             if folder and os.path.exists(folder) and not _carried(Path(folder), going)]
+    found += [f"{name}: {value}" for name, key in OTHER_PATH_SETTINGS.items()
+              for value in [getattr(config, key)]
+              if value and os.path.exists(value) and not _carried(Path(value), going)]
+    if config.rocketlauncher_dir:
+        known = [*(m.src for m in plan.moves), config.hyperspin_dir]
+        found += _games_elsewhere(config, [BackupItem("", folder, "") for folder in known if folder])
+    used = [Path(line.split(": ", 1)[1]) for line in found]
+    for parent in dict.fromkeys(src.parent for src, _dest in going):
+        if parent == parent.parent:
+            continue        # a whole drive, with everything else that is on it
+        with suppress(OSError):
+            others = sorted(p.name for p in parent.iterdir()
+                            if not _carried(p, going) and not any(is_within(path, p) for path in used)
+                            and p.name.lower() not in _FOLDER_VIEW_FILES)
+            if others:
+                more = f", and {len(others) - 5} more" if len(others) > 5 else ""
+                found.append(f"Also in {parent}: {', '.join(others[:5])}{more}")
+    return found
+
+
 # ─── apply ────────────────────────────────────────────────────────────────────
 
 
@@ -619,6 +653,96 @@ def _delete_moved(place: Path, now_at: Path) -> Optional[str]:
             f"whatever has it open and delete {place} yourself.")
 
 
+# ─── paths in settings files ──────────────────────────────────────────────────
+
+
+def _spellings(moved: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """*moved* with each old folder as it is written and, where a link leads to it, as it really is.
+
+    A folder that is a link itself moves as one, and what it leads to stays.
+    """
+    pairs = []
+    for old, new in moved:
+        written = Path(os.path.abspath(old))
+        pairs.append((str(written), os.path.abspath(new)))
+        with suppress(OSError, RuntimeError):
+            pairs.append((str(written.parent.resolve() / written.name), os.path.abspath(new)))
+    return list(dict.fromkeys(pairs))
+
+
+def paths_to_change(config: Config, moved: list[tuple[str, str]], *, relative: bool = True) -> fix_paths.PathPlan:
+    """The paths in settings files that *moved*, (old place, new place) pairs, makes wrong.
+
+    *config* holds the folders from before the move, which may be done or not.
+    """
+    return fix_paths.plan_paths(config, _spellings(moved), moving=True, relative=relative)
+
+
+class _PathChanges:
+    """Keeps the settings files right while folders move, and the record able to take that back."""
+
+    def __init__(self, plan: MigrationPlan, config: Config):
+        """Backs up every file the whole move changes. Raises ``OSError`` when that fails."""
+        moves = [(m.src, m.dest) for m in plan.moves]
+        whole = paths_to_change(config, moves)
+        plan.paths_backup = fix_paths.back_up(whole, config)
+        plan.paths_failed = whole.unread
+        self._plan, self._config = plan, config
+        self._ends_up = fix_paths.path_mapper(_spellings(moves))
+        self._kept = {self._ends_up(file) for file in whole.files}
+
+    def follow(self, record: Path, data: dict, *, relative: bool) -> None:
+        """Change what names the old places of the finished moves.
+
+        *relative* paths wait until nothing moves any more: the next move can make one right again.
+        """
+        found = paths_to_change(self._config, _finished(data), relative=relative)
+        changes = [change for change in found.changes if self._ends_up(change.file) in self._kept]
+        if changes:
+            data.setdefault("path_changes", []).extend(change._asdict() for change in changes)
+            checkpoint(record, data)
+        done, failed = fix_paths.change_files(changes)
+        self._plan.paths_changed += done
+        self._plan.paths_failed = found.unread + failed
+
+
+def _finished(data: dict) -> list[tuple[str, str]]:
+    return [(m["src"], m["dest"]) for m in data.get("moves", []) if m["dest"] not in data.get("pending", [])]
+
+
+def _take_back_path_changes(data: dict) -> tuple[int, list[str]]:
+    """Give the settings files the values from before the run, wherever those files are now."""
+    moves = [(m["src"], m["dest"]) for m in data.get("moves", [])]
+    there, back = fix_paths.path_mapper(moves), fix_paths.path_mapper([(new, old) for old, new in moves])
+
+    def places(file: str) -> list[str]:
+        return [place for place in dict.fromkeys((there(file), file, back(file))) if os.path.isfile(place)]
+
+    # A value that names two moved folders changed once for each. Whichever of
+    # those values the file has now, it goes back to the first.
+    entries, first = [], {}
+    for entry in data.get("path_changes", []):
+        value = (there(entry["file"]), entry.get("line"), entry.get("section"), entry["key"])
+        before = first.get(value, {})
+        first[value] = dict(entry, old=before["old"] if before.get("new") == entry["old"] else entry["old"])
+        entries.append(first[value])
+    return fix_paths.change_files(fix_paths.reversed_changes(entries, places))
+
+
+def _follow_undone_moves(config: Config, data: dict, reverted: list[tuple[str, str]]) -> tuple[int, list[str]]:
+    """Make the settings files name where each folder is after an undo, which may not have moved all of them.
+
+    *config* is from before the undo, and *reverted* holds (migrated place, old place) pairs.
+    """
+    stayed = [(old, new) for old, new in _finished(data) if (new, old) not in reverted]
+    found = paths_to_change(config, [*reverted, *stayed])
+    try:
+        fix_paths.back_up(found, config)
+    except OSError as exc:
+        return 0, [f"The settings files couldn't be backed up, so they weren't changed: {exc}"] if found.changes else []
+    return fix_paths.change_files(found.changes)
+
+
 def _point_settings_at(plan: MigrationPlan, dest: Path) -> None:
     """Save the plan's new paths that lie in *dest*, which is in place now."""
     updates = {key: path for key, path in plan.config_updates.items() if _is_written_in(Path(path), dest)}
@@ -646,9 +770,11 @@ def apply_migration(
 ) -> Path:
     """Execute *plan* and write a manifest. Returns the manifest path.
 
-    Each folder is in place, and the settings name its new path, before the old
-    one is deleted. Files that can't be deleted are listed in ``plan.leftovers``
-    and stop nothing.
+    Each folder is in place, and SpinDoctor's settings and the settings files of
+    HyperSpin, RocketLauncher, and LEDBlinky name its new path, before the old
+    one is deleted. Files that can't be deleted are listed in ``plan.leftovers``,
+    and settings files that can't be changed in ``plan.paths_failed``. Neither
+    stops the move.
 
     ``keep_source`` performs a copy (rather than move) and leaves the original
     in place. ``verify`` SHA1-checks every file post-copy (only meaningful with
@@ -664,7 +790,9 @@ def apply_migration(
     if update_config and not keep_source:
         refuse_unreadable_config()
     # Snapshot config so undo can restore exact prior values.
-    cfg_before = load_config().to_dict()
+    config = load_config()
+    cfg_before = config.to_dict()
+    paths = None if keep_source else _PathChanges(plan, config)
 
     manifest_path = _write_manifest(plan, [], cfg_before, keep_source)
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -708,12 +836,16 @@ def apply_migration(
             complete_step(manifest_path, data, entry)
             if update_config and not keep_source:
                 _point_settings_at(plan, dest)
+            if paths:
+                paths.follow(manifest_path, data, relative=False)
             if copied:
                 leftover = _delete_moved(src, dest)
                 if leftover:
                     plan.leftovers.append(leftover)
             if progress_cb:
                 progress_cb(move, "done")
+        if paths:
+            paths.follow(manifest_path, data, relative=True)
     except BaseException as exc:
         # Any failure — Ctrl+C, OSError (disk full, permissions), or a verify
         # RuntimeError. The moves that completed are in the manifest and the
@@ -732,8 +864,13 @@ def apply_migration(
             # A record that undoes nothing would pass for the latest migration.
             with suppress(OSError):
                 manifest_path.unlink()
+            if plan.paths_backup:
+                shutil.rmtree(str(plan.paths_backup), ignore_errors=True)
         else:
             plan.record = manifest_path
+            if paths:
+                with suppress(Exception):       # what went wrong first is what to report
+                    paths.follow(manifest_path, data, relative=True)
         raise
 
     return manifest_path
@@ -746,8 +883,9 @@ def undo_migration(manifest_path: Path) -> dict:
     """Reverse the migration described by *manifest_path*.
 
     For move-mode migrations: moves each dest back to src, and points the
-    settings that name something in it at the old place again. Other settings
-    keep their present values. A move that was cut off, or that left files
+    settings that name something in it at the old place again, in SpinDoctor and
+    in the settings files of the other programs. Other settings keep their
+    present values. A move that was cut off, or that left files
     behind, can be reversed too, as long as no file differs between the two
     places. For keep-source migrations: deletes each destination tree, but only
     while the source still holds everything in it (the originals may have been
@@ -769,6 +907,8 @@ def undo_migration(manifest_path: Path) -> dict:
         "config_restored": False,
         "moved_nothing": _moved_nothing(data),
         "reverted": [],  # (where it was migrated to, where it is again)
+        "paths_changed": 0,
+        "paths_failed": [],
     }
     completed = set()
     unfinished = set(data.get("pending", []))
@@ -810,6 +950,9 @@ def undo_migration(manifest_path: Path) -> dict:
     else:
         reverted: list[tuple[Path, Path]] = []
         to_delete: list[tuple[Path, Path]] = []
+        config = load_config()
+        # First, because a file that is in both places has to be the same in both.
+        summary["paths_changed"], summary["paths_failed"] = _take_back_path_changes(data)
         half_back = data.setdefault("half_back", [])    # what an undo was copying when it was cut off
 
         def note_copying(dest: str, now: bool) -> None:
@@ -844,6 +987,9 @@ def undo_migration(manifest_path: Path) -> dict:
             summary["errors"].append(f"Could not restore config: {e}")
             completed.clear()  # so the next undo does this part again
             to_delete.clear()
+        changed, failed = _follow_undone_moves(config, data, summary["reverted"])
+        summary["paths_changed"] += changed
+        summary["paths_failed"] += failed
         for dest, src in to_delete:
             leftover = _delete_moved(dest, src)
             if leftover:
@@ -913,6 +1059,12 @@ def _settings_in_a_copy(data: dict, cfg_before: dict) -> list[str]:
             todo.append(f'spindoctor config system set "{system}" --rom-path "{back.get("rom_path", "")}"')
     if not todo:
         return []
+    fixed = next((run for run in reversed(fix_paths.list_records())
+                  if any(is_within(Path(new), dest) or is_within(dest, Path(new)) for _src, dest in places
+                         for _old, new in _read_record(run).get("paths", []))), None)
+    if fixed:
+        return ["Nothing was undone, because SpinDoctor is using this copy. Undo this run first, then undo again: "
+                f"{describe_manifest(fixed)} (spindoctor fix-paths --undo {fixed.name})"]
     return ["Nothing was undone, because SpinDoctor is using this copy. Switch these settings back to "
             "the originals, in Setup or with these commands, then undo again:"] + todo
 
@@ -1123,11 +1275,7 @@ def links_to_old_places(moved: list[tuple[str, str]]) -> list[tuple[str, str]]:
 # ─── RocketLauncher settings that name a moved folder ─────────────────────────
 
 
-_BY_HAND = "Change these in RocketLauncherUI. SpinDoctor has no command for them:"
-_FIX_ROM_PATHS = ("spindoctor generate-config --no-main-menu --no-global-emulators --apply "
-                  "(in the GUI: Migration, step 5) fixes:")
-_FIX_WHEELS = ("Rebuild these wheels with spindoctor fav rebuild --apply, spindoctor recent rebuild --apply, "
-               "or spindoctor stats-report build-wheel --apply (in the GUI: Custom Wheels):")
+_BY_HAND = "Change these in RocketLauncherUI:"
 
 
 def find_old_paths(rl_dir: str, moved: list[tuple[str, str]]) -> dict[str, list[str]]:
@@ -1137,8 +1285,7 @@ def find_old_paths(rl_dir: str, moved: list[tuple[str, str]]) -> dict[str, list[
     RocketLauncher was before the move. Returns ``{what fixes them: files}``.
     Only reads.
     """
-    from ._wheels import synthetic_names
-    from .rocketlauncher import _is_absolute_path, _read_rl_ini, repath_pclauncher_system_ini
+    from .rocketlauncher import _is_absolute_path, _read_rl_ini
 
     def written(path) -> str:
         return os.path.join(os.path.abspath(path), "")
@@ -1166,100 +1313,43 @@ def find_old_paths(rl_dir: str, moved: list[tuple[str, str]]) -> dict[str, list[
                         return str(Path(new, named[len(old):]))
         return path
 
-    def old_paths(ini: Path) -> list[tuple[str, str]]:
-        """(key, path) for each path in *ini* that leads to a folder's old place."""
+    def old_paths(ini: Path) -> list[tuple[Path, str]]:
+        """(*ini*, path) for each path in it that leads to a folder's old place."""
         found = []
         for values in _read_rl_ini(ini).values():
-            for key, value in values.items():
+            for value in values.values():
                 for path in (part.strip().strip('"') for part in value.split("|")):
                     if _is_absolute_path(path):
                         if now_at(path) != path:
-                            found.append((key, path))
+                            found.append((ini, path))
                     elif "\\" in path or "/" in path:
                         # From the RocketLauncher folder, which may have moved as well.
                         before, now = (os.path.normpath(os.path.join(folder, path.replace("\\", os.sep)))
                                        for folder in (rl_dir, str(rl)))
                         if now_at(before) != now and not os.path.exists(now) and os.path.exists(now_at(before)):
-                            found.append((key, path))
+                            found.append((ini, path))
         return found
 
     if not rl_dir or not Path(now_at(rl_dir)).is_dir():
         return {}
     rl = Path(now_at(rl_dir))
-    config = load_config()
-    wheels = {name.casefold() for name in synthetic_names(config)}
+    renamed = fix_paths.path_mapper(moved)
+    fix = fix_paths.fix_command(moved) + ' --apply (in the GUI: Migration, "Fix paths") fixes:'
     groups: dict[str, list[str]] = {}
 
-    def add(fix: str, place: Path, paths: list[tuple[str, str]], files: int = 0) -> None:
-        what = f"{files} file(s)" if files else f"{len(paths)} path(s)"
-        groups.setdefault(fix, []).append(f"{place.relative_to(rl)}: {what}, such as {paths[0][1]}")
+    def add(place: Path, found: list[tuple[Path, str]]) -> None:
+        for heading, full in ((fix, True), (_BY_HAND, False)):
+            paths = [item for item in found if (renamed(item[1]) != item[1]) is full]
+            if paths:
+                what = f"{len(paths)} path(s)" if place.is_file() else f"{len({ini for ini, _path in paths})} file(s)"
+                groups.setdefault(heading, []).append(f"{place.relative_to(rl)}: {what}, such as {paths[0][1]}")
 
-    settings = rl / "Settings"
-    for ini in sorted(settings.glob("*.ini")) + sorted(settings.glob("*/*.ini")):
-        system = ini.stem if ini.parent == settings else ini.parent.name
-        found = old_paths(ini)
-        rom_paths = [item for item in found if item[0] == "rom_path"]
-        if found and system.casefold() in wheels:
-            add(_FIX_WHEELS, ini, found)
-        elif rom_paths and _generate_config_fixes(system, config):
-            add(_FIX_ROM_PATHS, ini, rom_paths)
-            found = [item for item in found if item not in rom_paths]
-        if found and system.casefold() not in wheels:
-            add(_BY_HAND, ini, found)
-
-    def repath_fix(system: str, ini: Path) -> str:
-        """The command that moves the games of *ini*, when it can."""
-        folder = Path(config.roms_dir, system)
-        if not (config.roms_dir and folder.is_dir() and repath_pclauncher_system_ini(ini, system, str(folder))[0]):
-            return ""
-        return (f'spindoctor repath-system "{system}" --rom-path "{folder}" --apply '
-                "(in the GUI: Migration, step 6; preview it first) fixes:")
-
-    def fix_one_by_one(system: str, found: list[tuple[str, str]]) -> str:
-        if all(key != "application" for key, _path in found):
-            return _BY_HAND
-        return (f'spindoctor pc-fix-exe "{system}" "<game>" --exe "<program>" --apply '
-                '(in the GUI: Games, "Fix a game that launches the wrong program") fixes one game at a time:')
-
-    modules = rl / "Modules" / "PCLauncher"
-    for ini in sorted(modules.glob("*.ini")):
-        found = old_paths(ini)
-        if not found:
-            continue
-        if ini.stem.casefold() in wheels:
-            fix = _FIX_WHEELS
-        else:
-            fix = repath_fix(ini.stem, ini) or fix_one_by_one(ini.stem, found)
-        add(fix, ini, found)
+    settings, modules = rl / "Settings", rl / "Modules" / "PCLauncher"
+    for ini in [*sorted(settings.glob("*.ini")), *sorted(settings.glob("*/*.ini")), *sorted(modules.glob("*.ini"))]:
+        add(ini, old_paths(ini))
     for folder in sorted(p for p in modules.glob("*") if p.is_dir()):
-        system = folder.name
-        by_fix: dict[str, list[list[tuple[str, str]]]] = {}
-        for ini in sorted(folder.glob("*.ini")):
-            found = old_paths(ini)
-            if not found:
-                continue
-            if system.casefold() in wheels:
-                fix = _FIX_WHEELS
-            else:
-                fix = repath_fix(system, ini) or fix_one_by_one(system, found)
-            by_fix.setdefault(fix, []).append(found)
-        for fix, stale in by_fix.items():
-            add(fix, folder, stale[0], files=len(stale))
+        add(folder, [item for ini in sorted(folder.glob("*.ini")) for item in old_paths(ini)])
     return groups
-
-
-def _generate_config_fixes(system: str, config: Config) -> bool:
-    """Whether generate-config changes *system*'s ROM folder, which it keeps for some wheels."""
-    from .config import get_systems
-    from .rocketlauncher import SKIP_GENERATE_CONFIG, plan_rl_system_ini
-
-    name = next((s for s in get_systems(config) if s.casefold() == system.casefold()), None)
-    if name is None or name in SKIP_GENERATE_CONFIG:
-        return False
-    try:
-        return any(plan.changes for plan in plan_rl_system_ini(name, config))
-    except (OSError, ValueError):
-        return False
 
 
 # ─── manifest helpers ─────────────────────────────────────────────────────────
@@ -1290,6 +1380,12 @@ def list_manifests() -> list[Path]:
     if not MIGRATIONS_DIR.exists():
         return []
     return sorted(MIGRATIONS_DIR.glob(f"{MANIFEST_PREFIX}*.json"), key=numbered_path_key)
+
+
+def list_runs() -> list[Path]:
+    """The records of migrations and of ``fix-paths`` runs, oldest first."""
+    return sorted(list_manifests() + fix_paths.list_records(),
+                  key=lambda path: numbered_path_key(path.with_name(path.name.rsplit("-", 1)[-1])))
 
 
 def find_latest_manifest() -> Optional[Path]:
@@ -1333,6 +1429,9 @@ def describe_manifest(manifest_path: Path) -> str:
         when = datetime.strptime(data.get("timestamp", ""), "%Y%m%d_%H%M%S").strftime("%Y-%m-%d %H:%M, ")
     except (TypeError, ValueError):
         when = ""
+    if data.get("paths"):
+        pairs = [f"{old} to {new}" for old, new in data["paths"]]
+        return f"{when}changed paths from {_listed(pairs) if len(pairs) < 3 else f'{pairs[0]} and {len(pairs) - 1} more'}"
     target = data.get("target_root", "")
     verb = "copied" if data.get("keep_source") else "moved"
     if _moved_nothing(data):

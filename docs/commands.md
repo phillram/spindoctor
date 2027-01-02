@@ -255,6 +255,13 @@ Find media files whose game no longer exists in DB or ROMs.
 Options: `--system/-s`, `--all`, `--apply`, `--verbose`, `--help`.
 
 
+## `fix-paths`
+
+Change an old folder or drive letter in every settings file that names it.
+
+Options: `--from`, `--to`, `--apply`, `--undo`, `--help`.
+
+
 ## `game`
 
 List, remove, or reorder individual games within a system's wheel database.

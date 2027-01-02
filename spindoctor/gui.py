@@ -46,6 +46,7 @@ from .config import (
     CONFIG_DIR, CONFIG_FILE, FILE_SETTINGS, REQUIRED_FOLDERS, Config, get_systems, load_config, save_config,
 )
 from .database import game_sort_key, load_database
+from .gui_parts import Fold, Table
 from .pc_setup import PcSetup
 from .rocketlauncher import list_exe_candidates
 from ._findings import read_back
@@ -226,7 +227,6 @@ _SYSTEM_FOLLOWERS: tuple[tuple[str, str], ...] = (
     ("_ovr_system_var", ""),
     ("_curate_system_var", ""),
     ("_ignore_system_var", "_refresh_ignore_games"),
-    ("_repath_system_var", ""),
     ("_lg_system_var", ""),
     ("_test_system_var", "_refresh_test_genres"),
     ("_gm_system_var", "_gm_preview_soon"),
@@ -246,7 +246,7 @@ _GAME_PICKERS: tuple[tuple[str, str, str, bool, tuple[str, ...]], ...] = (
 )
 # Pages that do nothing with the system picked in the sidebar.
 _PAGES_WITHOUT_SYSTEM = frozenset({
-    "Setup", "Intro Video", "LEDBlinky", "Backup & Restore", "History",
+    "Setup", "Intro Video", "LEDBlinky", "Backup & Restore", "Migration", "History",
 })
 # One-line description shown under each page's title.
 _PAGE_SUMMARIES = {
@@ -263,7 +263,7 @@ _PAGE_SUMMARIES = {
     "Test games": "Launch games through RocketLauncher, one after another, and see which ones break.",
     "Generate Media": "Make the wheel pictures, videos and screenshots a wheel is missing. Works without internet.",
     "Backup & Restore": "Back up your setup, or restore it from an earlier backup.",
-    "Migration": "Move your library to a new drive. Work through the steps in order.",
+    "Migration": "Move your library to another drive, or fix the paths after you moved it yourself.",
     "Console": "Do anything SpinDoctor can do, including what has no button.",
     "History": "Every command run this session, with its full output.",
 }
@@ -786,16 +786,15 @@ _BACKUP_COMPONENTS: tuple[tuple[str, str], ...] = (
 )
 
 
-# Components offered as checkboxes on the Migration tab. Mirrors
-# `migrate.ALL_COMPONENTS` (only 5 entries — `databases`/`media`
-# collapse into `hyperspin` here, unlike the Backup tab which lists
-# them separately).
+# The folders Migration can move, and what the page calls them. Mirrors
+# `migrate.ALL_COMPONENTS`: HyperSpin's menus and media, two parts on Backup &
+# Restore, are one folder here.
 _MIGRATE_COMPONENTS: tuple[tuple[str, str], ...] = (
-    ("roms",            "ROM / game files"),
-    ("hyperspin",       "HyperSpin install (Databases + Media + bin)"),
-    ("emulators",       "Emulator binaries"),
-    ("rocketlauncher",  "RocketLauncher install"),
-    ("ledblinky",       "LEDBlinky install"),
+    ("roms",            "Games"),
+    ("hyperspin",       "HyperSpin (the whole folder)"),
+    ("emulators",       "Emulators"),
+    ("rocketlauncher",  "RocketLauncher"),
+    ("ledblinky",       "LEDBlinky"),
 )
 
 # Reset wheel data: which play statistics the Games field picks
@@ -1009,6 +1008,16 @@ _SINGLE_QUOTES = {"'": "'", "\u2018": "\u2018\u2019", "\u2019": "\u2018\u2019", 
 def _typed_folder(var) -> str:
     """The folder in a box, without the quotes Windows' "Copy as path" puts around it."""
     return var.get().strip().strip('"').strip()
+
+
+def _common_folder(folders: Iterable[str]) -> str:
+    """The folder that all of *folders* are in; "" when there is none."""
+    given = [folder for folder in folders if folder]
+    try:
+        common = os.path.commonpath(given) if len(given) > 1 else ""
+    except ValueError:      # on different drives
+        return ""
+    return "" if common == "/" else common
 
 
 def _split_command(raw: str) -> list[str]:
@@ -1684,6 +1693,9 @@ _CUSTOM_COMMAND_PRESETS: tuple[str, ...] = (
     "diff <BACKUP_FOLDER> --component databases",
     "diff <BACKUP_FOLDER> --component media",
     "diff <BACKUP_FOLDER> --component roms",
+    "fix-paths --from <OLD_FOLDER> --to <NEW_FOLDER>",
+    "fix-paths --from <OLD_FOLDER> --to <NEW_FOLDER> --apply",
+    "fix-paths --undo latest --apply",
     "migrate --list-manifests",
     "migrate --target <PATH>",
     "migrate --target <PATH> --apply",
@@ -7400,27 +7412,15 @@ class _SpinDoctorGUI:
                              show, lambda _exc: None)
 
     def _fill_migrate_systems(self) -> None:
-        """Fill Migration's systems list from the latest scan, keeping the selection."""
-        lb = getattr(self, "_migrate_systems_lb", None)
-        if lb is None:
+        """Fill Migration's list of systems to copy from the latest scan, keeping the ticks."""
+        table = getattr(self, "_migrate_systems", None)
+        if table is None:
             return  # page not built yet; its builder calls this
         systems, wheel = getattr(self, "_system_scan", ((), frozenset()))
-
-        # The badge can come or go between scans, so match on the bare name.
-        def _bare(name):
-            if name.endswith(_NOT_IN_WHEEL_SUFFIX):
-                return name[:-len(_NOT_IN_WHEEL_SUFFIX)]
-            return name
-
-        selected = {_bare(lb.get(i)) for i in lb.curselection()}
-        lb.delete(0, self.tk.END)
-        for i, name in enumerate(systems):
-            display = name
-            if wheel and name.lower() not in wheel and name.lower() != "main menu":
-                display += _NOT_IN_WHEEL_SUFFIX
-            lb.insert(self.tk.END, display)
-            if name in selected:
-                lb.selection_set(i)
+        note = _NOT_IN_WHEEL_SUFFIX.strip(" ()")
+        table.set_empty("" if systems else "No systems were found in the games folder.")
+        table.fill([(name, (name, note if wheel and name.lower() not in wheel and name.lower() != "main menu" else ""))
+                    for name in systems], checked=table.checked())
 
     def _apply_system_filter(self, *, notify: bool = False, initialize: bool = False) -> None:
         systems, _wheel = getattr(self, "_system_scan", ((), frozenset()))
@@ -7466,7 +7466,6 @@ class _SpinDoctorGUI:
             ("_madd_system_combo",     "_madd_system_var",     None),
             ("_ovr_system_combo",      "_ovr_system_var",      None),
             ("_ignore_system_combo",   "_ignore_system_var",   None),
-            ("_repath_system_combo",   "_repath_system_var",   None),
             # _led_system_combo removed — Step 1 is MAME-only, hardcoded in _run_led_generate/_run_led_audit
             ("_lg_system_combo",       "_lg_system_var",       None),
             ("_tools_wheel_combo",     "_tools_wheel_var",     "Toolkit"),
@@ -8254,360 +8253,292 @@ class _SpinDoctorGUI:
 
     def _build_migrate_tab(self, parent):
         frame = self.ttk.Frame(parent, padding=12)
+        self._migrate_job = self.tk.StringVar(master=self.root, value="move")
+        for job, text in (("move", "Move or copy my library"),
+                          ("fix", "Fix paths: I moved it, or a drive letter changed")):
+            self.ttk.Radiobutton(frame, text=text, value=job, variable=self._migrate_job,
+                                 command=self._show_migrate_job).pack(anchor="w", pady=1)
+        jobs = self.ttk.Frame(frame)
+        jobs.pack(fill="x", pady=(8, 0))
+        self._migrate_jobs = {"move": self._build_migrate_move(jobs), "fix": self._build_migrate_fix(jobs)}
 
-        # ── Step 1 — Current configuration ───────────────────────────────────
-        cur_cfg_frame = self.ttk.LabelFrame(frame, text="Step 1 — Current configuration")
-        cur_cfg_frame.grid(row=1, column=0, columnspan=4, sticky="ew", pady=(0, 8))
-        self.ttk.Label(
-            cur_cfg_frame,
-            text="Check what paths are currently configured before migrating.",
-            foreground=_FG_DIM,
-        ).grid(row=0, column=0, columnspan=2, sticky="w", padx=6, pady=(4, 2))
-        cur_cfg_btn_row = self.ttk.Frame(cur_cfg_frame)
-        cur_cfg_btn_row.grid(row=1, column=0, columnspan=2, sticky="w", padx=6, pady=(2, 6))
-        self.ttk.Button(
-            cur_cfg_btn_row, text="Show current paths",
-            command=lambda: self._run_cli("spindoctor", ["config", "show"]),
-        ).pack(side="left")
+        undo = self.ttk.LabelFrame(frame, text="Undo")
+        undo.pack(fill="x", pady=(10, 0))
+        undo.columnconfigure(0, weight=1)
+        self._migrate_runs: list = []
+        self._migrate_undo_combo = self.ttk.Combobox(undo, state="readonly", width=20)
+        self._migrate_undo_combo.grid(row=0, column=0, sticky="ew", padx=6, pady=6)
+        self._migrate_undo_btn = self.ttk.Button(undo, text="Undo", command=self._run_migrate_undo)
+        self._migrate_undo_btn.grid(row=0, column=1, padx=(0, 6), pady=6)
 
-        # ── Step 2 — Backup before migrating ─────────────────────────────────
-        pre_bkp_frame = self.ttk.LabelFrame(frame, text="Step 2 — Backup before migrating")
-        pre_bkp_frame.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(0, 8))
-        pre_bkp_frame.columnconfigure(0, weight=1)
-        self._responsive_label(
-            pre_bkp_frame,
-            text="Back up your setup first so you can restore it if needed.",
-        ).grid(row=0, column=0, sticky="ew", padx=6, pady=(4, 2))
-        self.ttk.Button(
-            pre_bkp_frame, text="Open Backup & Restore",
-            command=lambda: self._select_page("Backup & Restore"),
-        ).grid(row=1, column=0, sticky="w", padx=6, pady=(2, 6))
+        self._global_apply_var.trace_add("write", lambda *_a: self._label_migrate_buttons())
+        self._show_migrate_job()
+        self._show_migrate_mode()
+        self._when_shown("Migration", self._refresh_migration)
+        return frame
 
-        # ── Step 3 — Migration settings (target, components, options) ────────
-        mig_frame = self.ttk.LabelFrame(
-            frame, text="Step 3 — Migration settings",
-        )
-        mig_frame.grid(row=3, column=0, columnspan=4, sticky="ew", pady=(0, 8))
-        mig_frame.columnconfigure(1, weight=1)
+    def _build_migrate_move(self, parent):
+        box = self.ttk.LabelFrame(parent, text="Move or copy")
+        self._migrate_target_var = self.tk.StringVar(master=self.root)
+        self._migrate_folder_rows(box, [("New folder", self._migrate_target_var, "Pick the new folder")],
+                                  self._run_migrate)
+        self._migrate_table = Table(
+            self, box, [("part", "Part", 180), ("now", "Now", 200, True)],
+            height=len(_MIGRATE_COMPONENTS), checks=True, empty="Reading your folders…")
+        self._migrate_table.frame.pack(fill="x", padx=6, pady=(4, 6))
 
-        # Target root
-        self.ttk.Label(mig_frame, text="Target root").grid(
-            row=0, column=0, sticky="w", padx=6, pady=2,
-        )
-        self._migrate_target_var = self.tk.StringVar()
-        self.ttk.Entry(mig_frame, textvariable=self._migrate_target_var, width=60).grid(
-            row=0, column=1, columnspan=2, sticky="ew", padx=6, pady=2,
-        )
-        self.ttk.Button(
-            mig_frame, text="Browse",
-            command=lambda: self._browse_backup_dir(
-                self._migrate_target_var, "Pick migration target root",
-            ),
-        ).grid(row=0, column=3, sticky="w", pady=2)
+        self._migrate_keep_source_var = self.tk.BooleanVar(master=self.root, value=False)
+        modes = self.ttk.Frame(box)
+        modes.pack(fill="x", padx=6)
+        for value, text in ((False, "Move"), (True, "Copy, and keep the old folders")):
+            self.ttk.Radiobutton(modes, text=text, value=value, variable=self._migrate_keep_source_var,
+                                 command=self._show_migrate_mode).pack(side="left", padx=(0, 16))
 
-        # Components
-        self.ttk.Label(mig_frame, text="Components:").grid(
-            row=1, column=0, columnspan=4, sticky="w", padx=6, pady=(6, 0),
-        )
-        self._migrate_component_vars: dict = {}
-        for i, (key, desc) in enumerate(_MIGRATE_COMPONENTS):
-            var = self.tk.BooleanVar(value=True)
-            self._migrate_component_vars[key] = var
-            self.ttk.Checkbutton(
-                mig_frame, text=f"{key}  —  {desc}", variable=var,
-            ).grid(row=i + 2, column=0, columnspan=4, sticky="w", padx=6, pady=1)
-
-        _comp_row_end = 2 + len(_MIGRATE_COMPONENTS)
-
-        # Systems filter
-        self.ttk.Label(
-            mig_frame,
-            text="Systems filter (optional — only applies to roms component):",
-        ).grid(row=_comp_row_end, column=0, columnspan=4, sticky="w", padx=6, pady=(8, 0))
-        migrate_list_frame = self.ttk.Frame(mig_frame)
-        migrate_list_frame.grid(
-            row=_comp_row_end + 1, column=0, columnspan=4,
-            sticky="ew", padx=6, pady=(2, 0),
-        )
-        migrate_list_frame.columnconfigure(0, weight=1)
-        self._migrate_systems_lb = self.tk.Listbox(
-            migrate_list_frame,
-            selectmode=self.tk.MULTIPLE,
-            height=5,
-            exportselection=False,
-        )
-        migrate_lb_vsb = self._vertical_scrollbar(migrate_list_frame, self._migrate_systems_lb)
-        self._migrate_systems_lb.grid(row=0, column=0, sticky="ew")
-        migrate_lb_vsb.grid(row=0, column=1, sticky="ns")
-        # The startup scan ran before this page existed.
-        self._fill_migrate_systems()
-        migrate_lb_btns = self.ttk.Frame(mig_frame)
-        migrate_lb_btns.grid(
-            row=_comp_row_end + 2, column=0, columnspan=4,
-            sticky="w", padx=6, pady=(2, 4),
-        )
-        self.ttk.Button(
-            migrate_lb_btns, text="Select all",
-            command=lambda: self._migrate_systems_lb.selection_set(0, self.tk.END),
-        ).pack(side="left")
-        self.ttk.Button(
-            migrate_lb_btns, text="Clear",
-            command=lambda: self._migrate_systems_lb.selection_clear(0, self.tk.END),
-        ).pack(side="left", padx=6)
-        self.ttk.Label(
-            migrate_lb_btns,
-            text="(nothing selected = migrate all systems)",
-            foreground=_FG_DIM,
-        ).pack(side="left", padx=4)
-
-        # Options
-        self.ttk.Label(mig_frame, text="Options:").grid(
-            row=_comp_row_end + 3, column=0, columnspan=4,
-            sticky="w", padx=6, pady=(8, 0),
-        )
-        self._migrate_keep_source_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(
-            mig_frame, text="Copy instead of move (keep source files)",
-            variable=self._migrate_keep_source_var,
-        ).grid(row=_comp_row_end + 4, column=0, columnspan=4, sticky="w", padx=6, pady=2)
-
-        self._migrate_verify_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(
-            mig_frame,
-            text="SHA1-verify each file after copying (Copy mode only)",
-            variable=self._migrate_verify_var,
-        ).grid(row=_comp_row_end + 5, column=0, columnspan=4, sticky="w", padx=6, pady=2)
-
-        self._migrate_no_update_config_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(
-            mig_frame,
-            text="Don't update config.json with the new paths",
-            variable=self._migrate_no_update_config_var,
-        ).grid(row=_comp_row_end + 6, column=0, columnspan=4, sticky="w", padx=6, pady=2)
-
-        self._migrate_preserve_names_var = self.tk.BooleanVar(value=False)
-        _mig_preserve = self.ttk.Checkbutton(
-            mig_frame,
-            text="Keep original folder names",
-            variable=self._migrate_preserve_names_var,
-        )
-        _mig_preserve.grid(row=_comp_row_end + 7, column=0, columnspan=4,
-                           sticky="w", padx=6, pady=2)
+        self._migrate_more = Fold(self, box, "More options")
+        self._migrate_more.frame.pack(fill="x", padx=6)
+        more = self._migrate_more.body
+        self._migrate_preserve_names_var = self.tk.BooleanVar(master=self.root, value=False)
+        names = self.ttk.Checkbutton(more, text="Keep the names my folders have now",
+                                     variable=self._migrate_preserve_names_var)
+        names.pack(anchor="w", pady=1)
         _attach_tooltip(
-            _mig_preserve,
-            "Default off: the migrated layout uses canonical folder "
-            "names (Games / HyperSpin / Emulators / RocketLauncher / "
-            "LEDBlinky) under the target root regardless of what your "
-            "source folders were called. Check to carry the exact source "
-            "folder names through — useful when scripts elsewhere on "
-            "the cabinet reference those names by path.",
+            names,
+            "Off: the new folders are called Games, HyperSpin, Emulators, RocketLauncher, and LEDBlinky, "
+            "whatever yours are called now. Turn it on when scripts of your own use the old names.",
             self.tk,
         )
+        self._migrate_for_move = self.ttk.Frame(more)
+        self._migrate_no_update_config_var = self.tk.BooleanVar(master=self.root, value=False)
+        self.ttk.Checkbutton(self._migrate_for_move, text="Don't change the folders in SpinDoctor's settings",
+                             variable=self._migrate_no_update_config_var).pack(anchor="w", pady=1)
+        self._migrate_for_copy = self.ttk.Frame(more)
+        self._migrate_verify_var = self.tk.BooleanVar(master=self.root, value=False)
+        self.ttk.Checkbutton(self._migrate_for_copy, text="Read every copied file again to check it (slow)",
+                             variable=self._migrate_verify_var).pack(anchor="w", pady=1)
+        self._responsive_label(
+            self._migrate_for_copy, text="To copy only some systems' games, tick them here. None ticked copies all.",
+        ).pack(fill="x", pady=(6, 2))
+        self._migrate_systems = Table(
+            self, self._migrate_for_copy, [("system", "System", 240, True), ("note", "", 110)],
+            height=6, checks=True)
+        self._migrate_systems.frame.pack(fill="x")
+        buttons = self.ttk.Frame(self._migrate_for_copy)
+        buttons.pack(fill="x", pady=(4, 0))
+        for text, on in (("Tick all", True), ("Untick all", False)):
+            self.ttk.Button(buttons, text=text, command=lambda on=on: self._tick_migrate_systems(on)).pack(
+                side="left", padx=(0, 6))
+        # The startup scan ran before this page existed.
+        self._fill_migrate_systems()
 
-        self.ttk.Button(
-            mig_frame, text="Start migration", command=self._run_migrate,
-        ).grid(row=_comp_row_end + 8, column=0, columnspan=4,
-               sticky="w", padx=6, pady=(4, 6))
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", padx=6, pady=(8, 8))
+        self._migrate_go = self.ttk.Button(row, style="Main.TButton", command=self._run_migrate)
+        self._migrate_go.pack(side="left")
+        self.ttk.Label(row, text="Close HyperSpin first.", style="Dim.TLabel").pack(side="left", padx=8)
+        self.ttk.Button(row, text="Back up…", command=lambda: self._select_page("Backup & Restore")).pack(side="left")
+        return box
 
-        # ── Step 4 — Undo a previous migration ───────────────────────────────
-        undo_frame = self.ttk.LabelFrame(frame, text="Step 4 — Undo a previous migration")
-        undo_frame.grid(row=4, column=0, columnspan=4, sticky="ew", pady=(8, 4))
-        undo_frame.columnconfigure(1, weight=1)
+    def _build_migrate_fix(self, parent):
+        box = self.ttk.LabelFrame(parent, text="Fix paths")
+        self._responsive_label(
+            box, text="Changes the old folder to the new one in the settings of SpinDoctor, HyperSpin, RocketLauncher, "
+                      "and LEDBlinky. It moves no files. For a new drive letter, type only the drives, such as D: and E:.",
+        ).pack(fill="x", padx=6, pady=(4, 2))
+        self._fix_from_var = self.tk.StringVar(master=self.root)
+        self._fix_to_var = self.tk.StringVar(master=self.root)
+        self._migrate_folder_rows(box, [("Old folder", self._fix_from_var, "Pick the old folder"),
+                                        ("New folder", self._fix_to_var, "Pick the folder it is in now")],
+                                  self._run_fix_paths)
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", padx=6, pady=(4, 8))
+        self._fix_go = self.ttk.Button(row, style="Main.TButton", command=self._run_fix_paths)
+        self._fix_go.pack(side="left")
+        self.ttk.Label(row, text="Close HyperSpin first.", style="Dim.TLabel").pack(side="left", padx=8)
+        self.ttk.Separator(box).pack(fill="x", padx=6)
+        self._responsive_label(
+            box, text="If RocketLauncher looks for games in the wrong place, this gives it each system's games folder "
+                      "from SpinDoctor's settings. Its emulators stay as they are.",
+        ).pack(fill="x", padx=6, pady=(6, 2))
+        self.ttk.Button(box, text="Update RocketLauncher INIs", command=self._run_migrate_rom_paths).pack(
+            anchor="w", padx=6, pady=(2, 8))
+        return box
 
-        self.ttk.Label(undo_frame, text="Manifest").grid(
-            row=0, column=0, sticky="w", padx=6, pady=2,
-        )
-        self._migrate_undo_var = self.tk.StringVar(value="latest")
-        self._migrate_undo_combo = self.ttk.Combobox(
-            undo_frame, textvariable=self._migrate_undo_var, width=50,
-        )
-        self._migrate_undo_combo.grid(row=0, column=1, sticky="ew", padx=6, pady=2)
-        self.ttk.Button(
-            undo_frame, text="Refresh",
-            command=self._refresh_migrate_manifests,
-        ).grid(row=0, column=2, sticky="w", padx=(0, 6), pady=2)
-        self._help_text(
-            undo_frame,
-            text="Select a manifest, or use latest. Refresh reloads the list.",
-        ).grid(row=1, column=0, columnspan=3, sticky="ew", padx=6)
+    def _migrate_folder_rows(self, parent, rows, run) -> None:
+        """A label, a box, and Browse for each of *rows*; Enter in a box does *run*."""
+        grid = self.ttk.Frame(parent)
+        grid.pack(fill="x", padx=6, pady=(6, 2))
+        grid.columnconfigure(1, weight=1)
+        for number, (label, var, title) in enumerate(rows):
+            self.ttk.Label(grid, text=label).grid(row=number, column=0, sticky="w", pady=2)
+            entry = self.ttk.Entry(grid, textvariable=var, width=20)
+            entry.grid(row=number, column=1, sticky="ew", padx=6, pady=2)
+            entry.bind("<Return>", lambda _e: run())
+            self.ttk.Button(grid, text="Browse", command=lambda var=var, title=title: self._browse_backup_dir(
+                var, title)).grid(row=number, column=2, pady=2)
 
-        btn_row = self.ttk.Frame(undo_frame)
-        btn_row.grid(row=2, column=0, columnspan=3, sticky="w", padx=6, pady=(4, 6))
-        self.ttk.Button(
-            btn_row, text="List manifests",
-            command=lambda: self._run_cli(
-                "spindoctor", ["migrate", "--list-manifests"],
-            ),
-        ).pack(side="left")
-        self.ttk.Button(
-            btn_row, text="Undo", command=self._run_migrate_undo,
-        ).pack(side="left", padx=6)
+    def _show_migrate_job(self) -> None:
+        for job, box in self._migrate_jobs.items():
+            if job == self._migrate_job.get():
+                box.pack(fill="x")
+            else:
+                box.pack_forget()
 
-        # ── Step 5 — Update RocketLauncher after migration ───────────────────
-        post_frame = self.ttk.LabelFrame(
-            frame, text="Step 5 — Update RocketLauncher after migration",
-        )
-        post_frame.grid(row=5, column=0, columnspan=4, sticky="ew", pady=(8, 4))
-        self._help_text(
-            post_frame,
-            text="Update RocketLauncher Rom_Path values after moving your ROMs. Emulator assignments are preserved.",
-        ).grid(row=0, column=0, columnspan=2, sticky="ew", padx=6, pady=(4, 4))
-        self.ttk.Button(
-            post_frame, text="Update RocketLauncher INIs",
-            command=self._run_migrate_rom_paths,
-        ).grid(row=1, column=0, sticky="w", padx=6, pady=(0, 6))
-        self.ttk.Label(
-            post_frame,
-            text="Tip: turn on Apply changes (top left) to write the updated INIs.",
-            foreground=_FG_DIM,
-        ).grid(row=1, column=1, sticky="w", padx=6, pady=(0, 6))
+    def _show_migrate_mode(self) -> None:
+        """Only the options that do something for a move, or for a copy."""
+        copying = self._migrate_keep_source_var.get()
+        (self._migrate_for_move if copying else self._migrate_for_copy).pack_forget()
+        (self._migrate_for_copy if copying else self._migrate_for_move).pack(fill="x")
+        self._migrate_more.set_hint("folder names, a check of the copy, and single systems" if copying
+                                    else "folder names, and SpinDoctor's settings")
+        self._label_migrate_buttons()
 
-        # ── Step 6 — Repath a PCLauncher system ──────────────────────────────
-        repath_frame = self.ttk.LabelFrame(
-            frame, text="Step 6 — Re-prefix game paths after a drive change",
-        )
-        repath_frame.grid(row=6, column=0, columnspan=4, sticky="ew", pady=(8, 4))
-        repath_frame.columnconfigure(1, weight=1)
-        self._help_text(
-            repath_frame,
-            text="Repair paths after moving a system outside SpinDoctor. Updates PCLauncher Application and WorkingFolder, and RocketLauncher Rom_Path; other settings stay unchanged.",
-        ).grid(row=0, column=0, columnspan=3, sticky="ew", padx=6, pady=(4, 4))
+    def _label_migrate_buttons(self) -> None:
+        now = self._global_apply_var.get()
+        job = "copy" if self._migrate_keep_source_var.get() else "move"
+        self._migrate_go.configure(text=f"{job.capitalize()} now" if now else f"Preview {job}")
+        self._fix_go.configure(text="Fix paths now" if now else "Preview paths")
 
-        self.ttk.Label(repath_frame, text="System").grid(
-            row=1, column=0, sticky="w", padx=6, pady=2,
-        )
-        self._repath_system_var = self.tk.StringVar()
-        self._repath_system_combo = self.ttk.Combobox(
-            repath_frame, textvariable=self._repath_system_var,
-            state="readonly", width=28,
-        )
-        self._repath_system_combo.grid(row=1, column=1, sticky="w", padx=6, pady=2)
+    def _tick_migrate_systems(self, on: bool) -> None:
+        for name in self._migrate_systems.tree.get_children():
+            self._migrate_systems.set_checked(name, on)
 
-        self.ttk.Label(repath_frame, text="New game folder").grid(
-            row=2, column=0, sticky="w", padx=6, pady=2,
-        )
-        self._repath_path_var = self.tk.StringVar()
-        self.ttk.Entry(
-            repath_frame, textvariable=self._repath_path_var, width=60,
-        ).grid(row=2, column=1, sticky="ew", padx=6, pady=2)
-        self.ttk.Button(
-            repath_frame, text="Browse",
-            command=self._browse_repath_path,
-        ).grid(row=2, column=2, sticky="w", pady=2)
+    def _refresh_migration(self) -> None:
+        """Read where the folders are, and which runs can be undone."""
+        self._migrate_reads = read = getattr(self, "_migrate_reads", 0) + 1
 
-        repath_btn_row = self.ttk.Frame(repath_frame)
-        repath_btn_row.grid(row=3, column=0, columnspan=3, sticky="w", padx=6, pady=(4, 6))
-        self.ttk.Button(
-            repath_btn_row, text="Preview",
-            command=lambda: self._run_repath_system(apply=False),
-        ).pack(side="left")
-        self.ttk.Button(
-            repath_btn_row, text="Apply",
-            command=lambda: self._run_repath_system(apply=True),
-        ).pack(side="left", padx=6)
+        def newest(show):
+            """*show*, unless the page was read again since: a slow read would bring old rows back."""
+            return lambda found: show(found) if read == self._migrate_reads else None
 
-        frame.columnconfigure(1, weight=1)
-        return frame
+        def read_folders():
+            cfg = load_config()
+            folders = {key: getattr(cfg, f"{key}_dir") or "" for key, _name in _MIGRATE_COMPONENTS}
+            return folders, {key for key, folder in folders.items() if os.path.isdir(folder)}
+
+        def show_folders(found) -> None:
+            folders, there = found
+            table, rows = self._migrate_table, []
+            for key, name in _MIGRATE_COMPONENTS:
+                now = folders[key] or "Not set on the Setup page"
+                rows.append((key, (name, now if key in there or not folders[key] else f"{now} (not found)")))
+            table.fill(rows, tags={key: "warn" if folders[key] else "dim" for key in folders if key not in there},
+                       checked=table.checked() if table.tree.get_children() else folders)
+            if not self._fix_from_var.get().strip():
+                self._fix_from_var.set(_common_folder(folders.values()))
+
+        self._run_background(
+            read_folders, newest(show_folders),
+            newest(lambda exc: self._migrate_table.set_empty(f"Your folders couldn't be read: {exc}")))
+        if not self._migrate_runs:
+            self._show_migrate_runs([], "Reading…")
+        self._run_background(
+            lambda: self._cli_json(["migrate", "--list-manifests", "--json"]),
+            newest(lambda runs: self._show_migrate_runs(runs[::-1], "Nothing to undo")),
+            newest(lambda exc: self._show_migrate_runs([], f"The list couldn't be read: {exc}")))
+
+    def _show_migrate_runs(self, runs: list, none: str) -> None:
+        picked = self._migrate_undo_combo.current()
+        name = self._migrate_runs[picked]["name"] if picked > 0 else ""     # the first is only the newest
+        self._migrate_runs = runs
+        self._migrate_undo_combo.configure(values=[run["run"] for run in runs], state="readonly" if runs else "disabled")
+        self._migrate_undo_btn.configure(state="normal" if runs else "disabled")
+        if runs:
+            self._migrate_undo_combo.current(next((n for n, run in enumerate(runs) if run["name"] == name), 0))
+        else:
+            self._migrate_undo_combo.set(none)
 
     def _selected_migrate_components(self) -> Optional[str]:
         """Return a comma-separated `--include` value, or None for "all"."""
-        return self._selected_components(self._migrate_component_vars, len(_MIGRATE_COMPONENTS))
+        checked = self._migrate_table.checked()
+        return None if len(checked) == len(_MIGRATE_COMPONENTS) else ",".join(checked)
 
     def _run_migrate(self) -> None:
-        target = self._migrate_target_var.get().strip()
+        target = _typed_folder(self._migrate_target_var)
         if not target:
-            self._flash_validation(
-                "Pick the destination root folder before running migrate."
-            )
+            self._flash_validation("Fill in the new folder first.")
             return
         include = self._selected_migrate_components()
         if include == "":
-            self._flash_validation("Check at least one component to migrate.")
+            self._flash_validation("Tick at least one folder first.")
             return
         args = ["migrate", "--target", target]
         if include is not None:
             args += ["--include", include]
-        selected_indices = self._migrate_systems_lb.curselection()
-        # Every system selected is the same as none: the whole games folder.
-        if selected_indices and len(selected_indices) < self._migrate_systems_lb.size():
-            # No str.removesuffix: it needs Python 3.9 and the floor is 3.8.
-            for n in map(self._migrate_systems_lb.get, selected_indices):
-                args += ["--systems", n[:-len(_NOT_IN_WHEEL_SUFFIX)] if n.endswith(_NOT_IN_WHEEL_SUFFIX) else n]
-        if self._migrate_keep_source_var.get():
+        copying = self._migrate_keep_source_var.get()
+        if copying:
             args.append("--keep-source")
-        if self._migrate_verify_var.get():
-            args.append("--verify")
-        if self._migrate_no_update_config_var.get():
+            systems = self._migrate_systems.checked()
+            # Every system ticked is the same as none: the whole games folder.
+            if len(systems) < len(self._migrate_systems.tree.get_children()):
+                for name in systems:
+                    args += ["--systems", name]
+            if self._migrate_verify_var.get():
+                args.append("--verify")
+        elif self._migrate_no_update_config_var.get():
             args.append("--no-update-config")
         if self._migrate_preserve_names_var.get():
             args.append("--preserve-names")
         if self._global_apply_var.get():
-            keep_source = self._migrate_keep_source_var.get()
-            if keep_source:
-                msg = (
-                    f"Migrate library to:\n{target}\n\n"
-                    "This will copy the selected components to the new "
-                    "drive. The originals stay in place. "
-                    "Reversible by deleting the destination copy.\n\n"
-                    "Continue?"
-                )
-            else:
-                msg = (
-                    f"Migrate library to:\n{target}\n\n"
-                    "This will MOVE the selected components — the "
-                    "originals will be removed from their current "
-                    "location. "
-                    + ("SpinDoctor's settings keep naming the old folders, "
-                       "because \"Don't update config.json\" is checked.\n\n"
-                       if self._migrate_no_update_config_var.get() else
-                       "Config paths will be updated to point at the new drive.\n\n")
-                    + ("SHA1-verify does nothing for a move: it checks "
-                       "only copies.\n\n" if self._migrate_verify_var.get() else "") +
-                    "Reversible only via the matching undo manifest "
-                    "(History tab → Browse manifests / undo → Undo this run, or "
-                    "`spindoctor migrate --undo`).\n\n"
-                    "Continue?"
-                )
-            if not self.messagebox.askyesno("Migrate library?", msg):
+            if not self.messagebox.askyesno(*self._migrate_question(target, args)):
                 return
             args.append("--apply")
         if self._global_verbose_var.get():
             args.append("--verbose")
-        self._run_cli("spindoctor", args)
+        self._run_cli("spindoctor", args, on_complete=lambda _code: self._refresh_migration())
 
-    def _run_migrate_undo(self) -> None:
-        manifest = self._migrate_undo_var.get().strip()
-        if not manifest:
-            self._flash_validation(
-                "Select a manifest or type 'latest' before running Undo."
-            )
+    def _migrate_question(self, target: str, args: Sequence[str]) -> tuple[str, str]:
+        table = self._migrate_table
+        folders = "\n".join("{}: {}".format(*table.tree.item(key, "values")[1:]) for key in table.checked())
+        some = args.count("--systems")
+        if "--keep-source" in args:
+            return ("Copy the library?",
+                    f"Copy these folders to {target}?\n\n{folders}\n\n"
+                    + (f"Of the games, only the {some} system(s) you ticked are copied.\n\n" if some else "")
+                    + "The originals stay, and everything keeps using them. Undo on this page deletes the copy.")
+        return ("Move the library?",
+                f"Move these folders to {target}?\n\n{folders}\n\n"
+                "The old folders are deleted once everything is in the new place. "
+                + ("SpinDoctor's settings keep naming the old folders, because you chose not to change them. "
+                   if "--no-update-config" in args else "SpinDoctor's settings get the new folders. ")
+                + "The paths in HyperSpin's, RocketLauncher's, and LEDBlinky's settings change too, after a backup."
+                "\n\nUndo on this page moves everything back.")
+
+    def _run_fix_paths(self) -> None:
+        old, new = _typed_folder(self._fix_from_var), _typed_folder(self._fix_to_var)
+        if not old or not new:
+            self._flash_validation("Fill in the old and the new folder first.")
             return
-        if getattr(self, "_reading_migrations", False):
-            return  # clicked again before the question came up
-        self._reading_migrations = True
-
-        def ask(runs) -> None:
-            self._reading_migrations = False
-            run = next((r for r in reversed(runs) if manifest in ("latest", r["name"])), None)
-            which = f"{run['name']}\n{run['run']}" if run else manifest
+        args = ["fix-paths", "--from", old, "--to", new]
+        if self._global_apply_var.get():
             if not self.messagebox.askyesno(
-                "Undo migration?",
-                "Move the folders of this migration back and restore the settings "
-                f"from before it?\n\nMigration: {which}\n\n"
-                "If it copied them instead of moving them, the copies are deleted, "
-                "except any whose originals are gone or different now.\n\n"
-                "This happens right away, even with Apply changes off: undo has "
-                "no preview.",
+                "Fix the paths?",
+                f"Change {old} to {new} in the settings of SpinDoctor, HyperSpin, RocketLauncher, and LEDBlinky?\n\n"
+                "No files are moved. Every settings file is backed up first, and Undo on this page takes it back.",
             ):
                 return
-            # By name: "latest" can be another run by the time this one starts.
-            args = ["migrate", "--undo", run["name"] if run else manifest]
-            if self._global_verbose_var.get():
-                args.append("--verbose")
-            self._run_cli("spindoctor", args)
+            args.append("--apply")
+        self._run_cli("spindoctor", args, on_complete=lambda _code: self._refresh_migration())
 
-        self._run_background(
-            lambda: self._cli_json(["migrate", "--list-manifests", "--json"]), ask, lambda _exc: ask([]))
+    def _run_migrate_undo(self) -> None:
+        picked = self._migrate_undo_combo.current()
+        if not 0 <= picked < len(self._migrate_runs):
+            self._flash_validation("There is nothing to undo.")
+            return
+        run = self._migrate_runs[picked]
+        what = ("Change these paths back in every settings file? A path that was changed again since stays as it is."
+                if run["name"].startswith("fix-paths-") else
+                "Move these folders back, and restore the settings and paths from before?\n\n"
+                "If they were copied, the copies are deleted, except any whose originals are gone or different now.")
+        if not self.messagebox.askyesno(
+            "Undo this run?",
+            f"{run['run']}\n\n{what}\n\n"
+            "This happens right away, even with Apply changes off: undo has no preview.",
+        ):
+            return
+        args = ["migrate", "--undo", run["name"]]
+        if self._global_verbose_var.get():
+            args.append("--verbose")
+        self._run_cli("spindoctor", args, on_complete=lambda _code: self._refresh_migration())
 
     def _run_migrate_rom_paths(self) -> None:
         """ROM paths only: no Main Menu wheels, and no options from other pages."""
@@ -8615,45 +8546,6 @@ class _SpinDoctorGUI:
         if self._global_apply_var.get():
             args.append("--apply")
         self._run_cli("spindoctor", args)
-
-    def _run_repath_system(self, apply: bool = False) -> None:
-        system = self._repath_system_var.get().strip()
-        new_path = self._repath_path_var.get().strip()
-        if not system:
-            self._flash_validation("Select a system before re-pathing.")
-            return
-        if not new_path:
-            self._flash_validation(
-                "Enter the new absolute path to the system's game folder."
-            )
-            return
-        args = ["repath-system", system, "--rom-path", new_path]
-        # The Apply button writes only when Apply changes is on, like every
-        # other button; with it off it previews instead of changing the INIs.
-        if apply and not self._global_apply_var.get():
-            self._flash_status(
-                "Apply changes is off, so this only previews the new game paths. "
-                "Turn on Apply changes and click Apply again to write them."
-            )
-            apply = False
-        if apply:
-            args.append("--apply")
-        self._run_cli("spindoctor", args)
-
-    def _browse_repath_path(self) -> None:
-        path = self.filedialog.askdirectory(title="Select new game folder for this system")
-        if path:
-            self._repath_path_var.set(str(Path(path)))
-
-    def _refresh_migrate_manifests(self) -> None:
-        """Populate the undo Combobox with manifests from the migrations dir."""
-        from .config import CONFIG_DIR
-        migrations_dir = CONFIG_DIR / "migrations"
-        manifests = sorted(migrations_dir.glob("migrate-*.json"), key=numbered_path_key, reverse=True)
-        names = ["latest"] + [p.name for p in manifests]
-        self._migrate_undo_combo["values"] = names
-        if not self._migrate_undo_var.get():
-            self._migrate_undo_var.set("latest")
 
     def _on_games_system_change(self) -> None:
         """Shared system picker on the Games tab changed.
