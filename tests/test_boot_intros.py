@@ -527,22 +527,16 @@ def test_list_names_the_files_an_emulator_with_its_own_check_misses(saved, tmp_p
     assert "IPL, JAP" in result.output     # the table may wrap the cell
 
 
-class _Tree:
-    """Just enough of a ttk.Treeview for the GUI's start-up logos list."""
+class _Table:
+    """Just enough of a gui_parts.Table for the GUI's start-up logos list."""
     def __init__(self):
-        self.rows = []
-        self.picked = ()
+        self.rows, self.picked, self.tree, self.empty = [], (), self, ""
 
-    def get_children(self):
-        return [iid for iid, _text, _values in self.rows]
+    def fill(self, rows):
+        self.rows = list(rows)
 
-    def delete(self, *_iids):
-        self.rows = []
-
-    def insert(self, _parent, _index, text, values):
-        iid = f"I{len(self.rows)}"
-        self.rows.append((iid, text, values))
-        return iid
+    def set_empty(self, text):
+        self.empty = text
 
     def selection(self):
         return self.picked
@@ -562,7 +556,9 @@ def _logos_page():
     from spindoctor import gui
 
     app = gui._SpinDoctorGUI.__new__(gui._SpinDoctorGUI)
-    app._boot_intros_tree, app._boot_intros_note = _Tree(), _Note()
+    app._boot_intros_table, app._boot_intros_note = _Table(), _Note()
+    app._boot_intros_tree, app._boot_intros_names = app._boot_intros_table, {}
+    app._boot_intros_games_var = type("Var", (), {"on": False, "get": lambda self: self.on})()
     app._run_background = lambda work, on_done, _on_error: on_done(work())
     app._refresh_boot_intros_list()
     return app
@@ -577,15 +573,16 @@ def test_gui_lists_only_logos_that_can_be_switched_with_their_state(saved, tmp_p
 
     app = _logos_page()
     # DuckStation can be switched (logo on now); Dolphin has no IPL.bin; SSF has no setting.
-    assert [(text, values) for _iid, text, values in app._boot_intros_tree.rows] == [
-        ("DuckStation", ("PlayStation", "On"))]
+    assert [values for _iid, values in app._boot_intros_tree.rows] == [("DuckStation", "PlayStation", "On", "")]
     assert app._boot_intros_note.text.startswith("Can't turn the logo on yet. Dolphin: needs GameCube IPL")
 
     ran = []
     app._global_apply_var = type("Var", (), {"get": lambda self: False})()
     app._run_cli = lambda prog, args, on_complete=None: ran.append(args)
     app._boot_intros_set(False, selected=False)          # "All off": the rows listed only
-    assert ran == [["boot-intros", "off", "DuckStation"]]
+    app._boot_intros_games_var.on = True
+    app._boot_intros_set(True, selected=False)
+    assert ran == [["boot-intros", "off", "DuckStation"], ["boot-intros", "on", "DuckStation", "--game-files"]]
 
 
 def test_gui_lists_a_logo_that_is_on_without_its_file(saved, tmp_path):
@@ -600,7 +597,7 @@ def test_gui_lists_a_logo_that_is_on_without_its_file(saved, tmp_path):
     _register(rl, "Flycast", "Flycast\\flycast.exe")
     app = _logos_page()
     rows = app._boot_intros_tree.rows
-    assert [(text, values[1]) for _iid, text, values in rows] == [
+    assert [(values[0], values[2]) for _iid, values in rows] == [
         ("Dolphin", "On, file missing"), ("DuckStation", "On")]
     assert "Dolphin: needs GameCube IPL" in app._boot_intros_note.text
     assert "Flycast: settings file not found" in app._boot_intros_note.text
@@ -635,7 +632,7 @@ def test_gui_rows_name_only_their_own_emulator(saved, tmp_path):
 
     app = _logos_page()
     rows = app._boot_intros_tree.rows
-    assert [(text, values[1]) for _iid, text, values in rows] == [
+    assert [(values[0], values[2]) for _iid, values in rows] == [
         ("DuckStation", "On"), ("Flycast", "On"), ("Flycast (RetroArch)", "On, file missing")]
     assert app._boot_intros_note.text.startswith("Can't turn the logo on yet. Flycast (RetroArch): needs ")
 

@@ -964,7 +964,65 @@
     "outcome": "ui"
    }
   },
-  "Games / Add new PC games / Scan and add new games": {
+  "Games / Go": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Games / Move down": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Games / Move up": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Games / PC games / Change how it starts…": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor pc-fix-exe \"PC Games\" \"Space Garden\" --apply --exe \"<CAB>/PC/Tiny Racer/TinyRacer.exe\""
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor pc-set \"PC Games\" \"Space Garden\" --set \"Parameters=Orbit Runner (USA)\" --set \"AppWaitExe=Orbit Runner (USA)\" --set \"FadeTitle=Orbit Runner (USA)\" --apply"
+     }
+    ],
+    "outcome": "command",
+    "windows": [
+     "How Space Garden starts"
+    ]
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor pc-fix-exe \"PC Games\" \"Space Garden\" --exe \"<CAB>/PC/Tiny Racer/TinyRacer.exe\""
+     },
+     {
+      "exit": 0,
+      "run": "spindoctor pc-set \"PC Games\" \"Space Garden\" --set \"Parameters=Orbit Runner (USA)\" --set \"AppWaitExe=Orbit Runner (USA)\" --set \"FadeTitle=Orbit Runner (USA)\""
+     }
+    ],
+    "outcome": "command",
+    "windows": [
+     "How Space Garden starts"
+    ]
+   }
+  },
+  "Games / PC games / Scan for new and missing games": {
    "apply": {
     "commands": [
      {
@@ -984,87 +1042,7 @@
     "outcome": "command"
    }
   },
-  "Games / Fix a game that launches the wrong program / Apply fix": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor pc-fix-exe \"PC Games\" \"Space Garden\" --apply --exe \"<CAB>/PC/Space Garden/SpaceGarden.exe\""
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor pc-fix-exe \"PC Games\" \"Space Garden\" --exe \"<CAB>/PC/Space Garden/SpaceGarden.exe\""
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Games / Fix a game that launches the wrong program / Browse": {
-   "apply": {
-    "outcome": "dialog"
-   },
-   "dry": {
-    "outcome": "dialog"
-   }
-  },
-  "Games / Fix a game that launches the wrong program / ↻": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Games / Manage the game wheel / Go": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Games / Manage the game wheel / Move down": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Games / Manage the game wheel / Move up": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Games / Manage the game wheel / Remove game": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor game remove --system \"Nintendo Entertainment System\" \"Orbit Runner (USA)\" --apply --verbose"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor game remove --system \"Nintendo Entertainment System\" \"Orbit Runner (USA)\" --verbose"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Games / Manage the game wheel / Save order": {
+  "Games / Save order": {
    "apply": {
     "commands": [
      {
@@ -1084,50 +1062,13 @@
     "outcome": "command"
    }
   },
-  "Games / Manage the game wheel / Sort A→Z (by ROM name)": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Games / Manage the game wheel / Sort A→Z (by title)": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Games / Manage the game wheel / ↻": {
-   "apply": {
-    "outcome": "dialog"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Games / Rename or clone a game / Clone game": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Pick a system, select a game, and fill in New name."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Pick a system, select a game, and fill in New name."
-   }
-  },
-  "Games / Rename or clone a game / Clone game [filled]": {
+  "Games / Selected: Orbit Runner (USA) / Clone": {
    "apply": {
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor clone --system \"Nintendo Entertainment System\" --game \"Pixel Rally (Europe)\" --to \"Orbit Runner (USA) II\" --apply"
+      "run": "spindoctor clone --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --to \"Orbit Runner (USA) II\" --apply"
      }
-    ],
-    "filled": [
-     "→ New name=Orbit Runner (USA) II"
     ],
     "outcome": "command"
    },
@@ -1138,32 +1079,42 @@
       "run": "spindoctor clone --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --to \"Orbit Runner (USA) II\""
      }
     ],
-    "filled": [
-     "→ New name=Orbit Runner (USA) II"
-    ],
     "outcome": "command"
    }
   },
-  "Games / Rename or clone a game / Rename game": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Pick a system, select a game, and fill in New name."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Pick a system, select a game, and fill in New name."
-   }
-  },
-  "Games / Rename or clone a game / Rename game [filled]": {
+  "Games / Selected: Orbit Runner (USA) / Remove from wheel…": {
    "apply": {
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor rename --system \"Nintendo Entertainment System\" --game \"Pixel Rally (Europe)\" --to \"Orbit Runner (USA) II\" --apply"
+      "run": "spindoctor game remove --system \"Nintendo Entertainment System\" \"Orbit Runner (USA)\" --apply --verbose"
      }
     ],
-    "filled": [
-     "→ New name=Orbit Runner (USA) II"
+    "outcome": "command",
+    "windows": [
+     "Remove from the wheel?"
+    ]
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor game remove --system \"Nintendo Entertainment System\" \"Orbit Runner (USA)\" --verbose"
+     }
+    ],
+    "outcome": "command",
+    "windows": [
+     "Remove from the wheel?"
+    ]
+   }
+  },
+  "Games / Selected: Orbit Runner (USA) / Rename": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor rename --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --to \"Orbit Runner (USA) II\" --apply"
+     }
     ],
     "outcome": "command"
    },
@@ -1174,13 +1125,26 @@
       "run": "spindoctor rename --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --to \"Orbit Runner (USA) II\""
      }
     ],
-    "filled": [
-     "→ New name=Orbit Runner (USA) II"
-    ],
     "outcome": "command"
    }
   },
-  "Games / Rename or clone a game / ↻": {
+  "Games / Sort > By ROM name": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Games / Sort > By title": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Games / ↻": {
    "apply": {
     "outcome": "ui"
    },
@@ -1626,54 +1590,6 @@
      }
     ],
     "outcome": "command"
-   }
-  },
-  "Intro Video / Console start-up logos / All off": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "No emulator here can turn its start-up logo on and off."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "No emulator here can turn its start-up logo on and off."
-   }
-  },
-  "Intro Video / Console start-up logos / All on": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "No emulator here can turn its start-up logo on and off."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "No emulator here can turn its start-up logo on and off."
-   }
-  },
-  "Intro Video / Console start-up logos / Turn off selected": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Pick one or more emulators in the list first."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Pick one or more emulators in the list first."
-   }
-  },
-  "Intro Video / Console start-up logos / Turn on selected": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Pick one or more emulators in the list first."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Pick one or more emulators in the list first."
-   }
-  },
-  "Intro Video / Console start-up logos / ↻ Refresh": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
    }
   },
   "Intro Video / Convert 1 video": {
@@ -2563,13 +2479,8 @@
   },
   "Maintenance / Ignored games / Add": {
    "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor ignore add \"Orbit Runner (USA)\" --system \"Nintendo Entertainment System\""
-     }
-    ],
-    "outcome": "command"
+    "outcome": "validation",
+    "validation": "Pick or type a game first."
    },
    "dry": {
     "commands": [
@@ -2581,12 +2492,35 @@
     "outcome": "command"
    }
   },
+  "Maintenance / Ignored games / Add [filled]": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor ignore add \"Orbit Runner (USA)\" --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "filled": [
+     "Game=Orbit Runner (USA)"
+    ],
+    "outcome": "command"
+   }
+  },
   "Maintenance / Ignored games / Remove selected": {
    "apply": {
     "outcome": "validation",
     "validation": "Click a game in the list first."
    },
    "dry": {
+    "outcome": "validation",
+    "validation": "Click a game in the list first."
+   }
+  },
+  "Maintenance / Ignored games / Remove selected [filled]": {
+   "apply": {
+    "filled": [
+     "Game=Orbit Runner (USA)"
+    ],
     "outcome": "validation",
     "validation": "Click a game in the list first."
    }
@@ -3413,218 +3347,111 @@
     "outcome": "ui"
    }
   },
-  "Systems / Add a new system / Add PC system": {
+  "Systems / Console start-up logos / Turn all off": {
    "apply": {
     "outcome": "validation",
-    "validation": "Type a system name (e.g. 'Nintendo Entertainment System' or 'PC Games') first."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Type a system name (e.g. 'Nintendo Entertainment System' or 'PC Games') first."
-   }
-  },
-  "Systems / Add a new system / Add PC system [filled]": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor add-pc-system \"Harness Test System\" --no-interactive --apply"
-     }
-    ],
-    "filled": [
-     "System name=Harness Test System"
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor add-pc-system \"Harness Test System\" --no-interactive"
-     }
-    ],
-    "filled": [
-     "System name=Harness Test System"
-    ],
-    "outcome": "command"
-   }
-  },
-  "Systems / Add a new system / Add arcade system": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Type a system name (e.g. 'Nintendo Entertainment System' or 'PC Games') first."
+    "validation": "No emulator here can turn its start-up logo on and off."
    },
    "dry": {
     "outcome": "validation",
-    "validation": "Type a system name (e.g. 'Nintendo Entertainment System' or 'PC Games') first."
+    "validation": "No emulator here can turn its start-up logo on and off."
    }
   },
-  "Systems / Add a new system / Add arcade system [filled]": {
+  "Systems / Console start-up logos / Turn all off [filled]": {
    "apply": {
-    "commands": [
-     {
-      "exit": 1,
-      "run": "spindoctor add-system \"Harness Test System\" --apply"
-     }
-    ],
     "filled": [
-     "System name=Harness Test System"
+     "Emulator=MAME"
     ],
-    "outcome": "command"
+    "outcome": "validation",
+    "validation": "No emulator here can turn its start-up logo on and off."
    },
    "dry": {
-    "commands": [
-     {
-      "exit": 1,
-      "run": "spindoctor add-system \"Harness Test System\""
-     }
-    ],
     "filled": [
-     "System name=Harness Test System"
+     "Emulator=MAME"
     ],
-    "outcome": "command"
+    "outcome": "validation",
+    "validation": "No emulator here can turn its start-up logo on and off."
    }
   },
-  "Systems / Add or remove on main menu / Add to main menu": {
+  "Systems / Console start-up logos / Turn all on": {
    "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor mainmenu add MAME --apply"
-     }
+    "outcome": "validation",
+    "validation": "No emulator here can turn its start-up logo on and off."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "No emulator here can turn its start-up logo on and off."
+   }
+  },
+  "Systems / Console start-up logos / Turn all on [filled]": {
+   "apply": {
+    "filled": [
+     "Emulator=MAME"
     ],
-    "outcome": "command"
+    "outcome": "validation",
+    "validation": "No emulator here can turn its start-up logo on and off."
    },
    "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor mainmenu add MAME"
-     }
+    "filled": [
+     "Emulator=MAME"
     ],
-    "outcome": "command"
+    "outcome": "validation",
+    "validation": "No emulator here can turn its start-up logo on and off."
    }
   },
-  "Systems / Add or remove on main menu / Remove from main menu": {
+  "Systems / Console start-up logos / Turn off": {
    "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor mainmenu remove MAME --apply"
-     }
+    "outcome": "validation",
+    "validation": "Pick one or more emulators in the list first."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick one or more emulators in the list first."
+   }
+  },
+  "Systems / Console start-up logos / Turn off [filled]": {
+   "apply": {
+    "filled": [
+     "Emulator=MAME"
     ],
-    "outcome": "command"
+    "outcome": "validation",
+    "validation": "Pick one or more emulators in the list first."
    },
    "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor mainmenu remove MAME"
-     }
+    "filled": [
+     "Emulator=MAME"
     ],
-    "outcome": "command"
+    "outcome": "validation",
+    "validation": "Pick one or more emulators in the list first."
    }
   },
-  "Systems / Inspect / List systems": {
+  "Systems / Console start-up logos / Turn on": {
    "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor systems"
-     }
+    "outcome": "validation",
+    "validation": "Pick one or more emulators in the list first."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick one or more emulators in the list first."
+   }
+  },
+  "Systems / Console start-up logos / Turn on [filled]": {
+   "apply": {
+    "filled": [
+     "Emulator=MAME"
     ],
-    "outcome": "command"
+    "outcome": "validation",
+    "validation": "Pick one or more emulators in the list first."
    },
    "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor systems"
-     }
+    "filled": [
+     "Emulator=MAME"
     ],
-    "outcome": "command"
+    "outcome": "validation",
+    "validation": "Pick one or more emulators in the list first."
    }
   },
-  "Systems / Inspect / Show config — system list": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor config system list"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor config system list"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Systems / Main menu order / Go": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Systems / Main menu order / Move down": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Systems / Main menu order / Move up": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Systems / Main menu order / Refresh": {
-   "apply": {
-    "outcome": "dialog"
-   },
-   "dry": {
-    "outcome": "dialog"
-   }
-  },
-  "Systems / Main menu order / Restore from backup": {
-   "apply": {
-    "outcome": "window",
-    "windows": [
-     "Restore Main Menu.xml from backup"
-    ]
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Systems / Main menu order / Save order": {
-   "apply": {
-    "outcome": "dialog"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Systems / Main menu order / Toggle visible": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Systems / Organize a system / Build sort wheels": {
+  "Systems / Folders and sort wheels / Build sort wheels": {
    "apply": {
     "commands": [
      {
@@ -3644,7 +3471,27 @@
     "outcome": "command"
    }
   },
-  "Systems / Organize a system / Undo latest restructure": {
+  "Systems / Folders and sort wheels / Move each game into its own folder": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor organize \"Nintendo Entertainment System\" --no-sort --restructure --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor organize \"Nintendo Entertainment System\" --no-sort --restructure"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Systems / Folders and sort wheels / Undo the last move": {
    "apply": {
     "commands": [
      {
@@ -3664,7 +3511,7 @@
     "outcome": "command"
    }
   },
-  "Systems / Per-system overrides / Clear form": {
+  "Systems / Go": {
    "apply": {
     "outcome": "ui"
    },
@@ -3672,7 +3519,7 @@
     "outcome": "ui"
    }
   },
-  "Systems / Per-system overrides / Load current values": {
+  "Systems / Hide": {
    "apply": {
     "outcome": "ui"
    },
@@ -3680,53 +3527,181 @@
     "outcome": "ui"
    }
   },
-  "Systems / Per-system overrides / Save override": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Nothing to save: no field was changed."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Nothing to save: no field was changed."
-   }
-  },
-  "Systems / Per-system overrides / Save override [filled]": {
+  "Systems / More > List systems": {
    "apply": {
     "commands": [
      {
-      "exit": 1,
-      "run": "spindoctor config system set \"Nintendo Entertainment System\" --screenscraper-id 3 --thegamesdb-id 3 --rom-extensions \"<CAB>/Staging/report.csv\" --layout per-game-folder --emulator MAME --rom-path \"Orbit Runner (USA)\""
+      "exit": 0,
+      "run": "spindoctor systems"
      }
-    ],
-    "filled": [
-     "ScreenScraper ID (int)=3",
-     "TheGamesDB ID (int)=3",
-     "ROM extensions (csv)=<CAB>/Staging/report.csv",
-     "Emulator=MAME",
-     "ROM folder path=Orbit Runner (USA)",
-     "Layout=per-game-folder"
     ],
     "outcome": "command"
    },
    "dry": {
     "commands": [
      {
-      "exit": 1,
-      "run": "spindoctor config system set \"Nintendo Entertainment System\" --screenscraper-id 3 --thegamesdb-id 3 --rom-extensions \"<CAB>/Staging/report.csv\" --layout per-game-folder --emulator MAME --rom-path \"Orbit Runner (USA)\""
+      "exit": 0,
+      "run": "spindoctor systems"
      }
-    ],
-    "filled": [
-     "ScreenScraper ID (int)=3",
-     "TheGamesDB ID (int)=3",
-     "ROM extensions (csv)=<CAB>/Staging/report.csv",
-     "Emulator=MAME",
-     "ROM folder path=Orbit Runner (USA)",
-     "Layout=per-game-folder"
     ],
     "outcome": "command"
    }
   },
-  "Systems / Sort all systems / Sort": {
+  "Systems / More > Pick every system on the menu": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Systems / More > Restore the menu from a backup…": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Systems / More > Show the settings saved for every system": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor config system list"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor config system list"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Systems / Move down": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Systems / Move up": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Systems / New system…": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor add-system \"Harness Test System\" --apply"
+     }
+    ],
+    "outcome": "command",
+    "windows": [
+     "New system"
+    ]
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor add-system \"Harness Test System\""
+     }
+    ],
+    "outcome": "command",
+    "windows": [
+     "New system"
+    ]
+   }
+  },
+  "Systems / Save changes": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor wheel-start -s \"Nintendo Entertainment System\" --set random --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor wheel-start -s \"Nintendo Entertainment System\" --set random"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Systems / Settings / Browse…": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Systems / Settings / Clear all settings…": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor config system clear \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor config system clear \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Systems / Settings / Save settings": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor config system set \"Nintendo Entertainment System\" --rom-path \"<CAB>/ROMs\""
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor config system set \"Nintendo Entertainment System\" --rom-path \"<CAB>/ROMs\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Systems / Settings / Undo typing": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Systems / Sort > A to Z": {
    "apply": {
     "commands": [
      {
@@ -3746,7 +3721,47 @@
     "outcome": "command"
    }
   },
-  "Systems / Where wheels start / Refresh": {
+  "Systems / Sort > By maker": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor mainmenu sort manufacturer --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor mainmenu sort manufacturer"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Systems / Sort > By year": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor mainmenu sort year --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor mainmenu sort year"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Systems / Start on > First game": {
    "apply": {
     "outcome": "ui"
    },
@@ -3754,12 +3769,28 @@
     "outcome": "ui"
    }
   },
-  "Systems / Where wheels start / Set all wheels": {
+  "Systems / Start on > Last game it was on": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Systems / Start on > Random game": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Systems / Take off menu": {
    "apply": {
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor wheel-start --all --set first --apply"
+      "run": "spindoctor mainmenu remove \"Nintendo Entertainment System\" --apply"
      }
     ],
     "outcome": "command"
@@ -3768,30 +3799,18 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor wheel-start --all --set first"
+      "run": "spindoctor mainmenu remove \"Nintendo Entertainment System\""
      }
     ],
     "outcome": "command"
    }
   },
-  "Systems / Where wheels start / Set selected wheels": {
+  "Systems / Undo changes": {
    "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor wheel-start -s MAME --set first --apply"
-     }
-    ],
-    "outcome": "command"
+    "outcome": "ui"
    },
    "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor wheel-start -s MAME --set first"
-     }
-    ],
-    "outcome": "command"
+    "outcome": "dialog"
    }
   },
   "Test games / Last run / Open report": {

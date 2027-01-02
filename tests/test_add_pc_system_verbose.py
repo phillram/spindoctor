@@ -129,7 +129,7 @@ def _set_default_emulator(cabinet, system, emulator):
 
 @pytest.mark.parametrize("apply", [[], ["--apply"]])
 def test_a_rom_system_is_not_turned_into_a_pc_system(cabinet, apply):
-    """Scan and add new games on Atari 7800 saved .exe and PCLauncher as its settings."""
+    """A scan for new games on Atari 7800 saved .exe and PCLauncher as its settings."""
     _set_default_emulator(cabinet, "Atari 7800", "RetroArch")
     (cabinet["roms"] / "Atari 7800").mkdir()
 

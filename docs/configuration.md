@@ -95,7 +95,7 @@ Optional flags set only supplied values: `--screenscraper-id`, `--thegamesdb-id`
 `--rom-extensions` (`zip,7z`; `*.zip; *.7z` works too), `--layout` (`flat`, `per-game-folder`, `multi-disc-m3u`),
 `--emulator`, `--rom-path`, `--launchbox-platform` and `--libretro-system` (both
 repeatable, searched in order). An empty value (`--emulator ""`) removes that
-override and leaves the others.
+override and leaves the others. In the GUI, these are under **Settings** on Systems.
 Emulator names must match RocketLauncher's registry.
 Existing launcher choices are not universally overwritten by config generation.
 
@@ -117,7 +117,8 @@ if an explicit ID fails, no other game is chosen silently. An empty value
 
 Use `ignore` for exclusions (`curate` leaves ignored games alone too; capitals
 don't matter), `match` for cached match decisions, and
-`emulator-title` for synthetic-launch window-title mappings.
+`emulator-title` for synthetic-launch window-title mappings (in the GUI, **Window title
+of** under **Settings** on Systems).
 
 ## Launch-test settings
 

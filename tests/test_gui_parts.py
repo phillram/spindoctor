@@ -42,6 +42,11 @@ def test_a_fold_shows_its_content_only_while_open(app):
     fold.button.invoke()
     read.assert_called_once_with()          # what it holds is read once
 
+    section = fold.body._spindoctor_section
+    fold.set_title("More folders for MAME")
+    assert "▾ More folders for MAME" in str(fold.button.cget("text"))
+    assert fold.body._spindoctor_section == section     # what it is called doesn't follow the picked system
+
     fold.set_hint("1 folder not found", attention=True)
     assert str(fold._hint.cget("style")) == "Warn.TLabel"
 
@@ -152,9 +157,10 @@ def test_the_game_picked_on_one_page_is_picked_on_the_next(app):
     app._select_page("Games")
     app.root.update()
     system = app._rename_system_var.get()
-    games = [str(name) for name in app._rename_game_combo["values"]]
+    games = [game["name"] for game in app._gwm_data]
     assert len(games) > 1 and app._rename_game_var.get() == games[0]
-    _pick(app, app._rename_game_combo, app._rename_game_var, games[1])
+    app._gwm_tree.selection_set("2")
+    app.root.update()
 
     app._select_page("Custom Wheels")       # built now: it starts with that game
     app.root.update()
@@ -163,19 +169,19 @@ def test_the_game_picked_on_one_page_is_picked_on_the_next(app):
 
     app._select_page("Games")
     app.root.update()
-    assert app._rename_game_var.get() == games[0]
+    assert app._rename_game_var.get() == games[0] and app._gwm_tree.selection() == ("1",)
 
 
 def test_a_game_with_a_name_typed_for_it_stays_picked(app):
     app._select_page("Games")
     app.root.update()
-    games = [str(name) for name in app._rename_game_combo["values"]]
+    games = [game["name"] for game in app._gwm_data]
     app._rename_to_var.set("Orbit Runner II")
     app._remember_game(app._rename_system_var.get(), games[1])
     app._select_page("Setup")
     app._select_page("Games")
     app.root.update()
-    assert app._rename_game_var.get() == games[0]
+    assert app._rename_game_var.get() == games[0] and app._rename_to_var.get() == "Orbit Runner II"
 
 
 def test_where_no_game_means_every_game_the_last_one_is_only_offered(app):

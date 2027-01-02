@@ -24,6 +24,12 @@ from .cabinet import Cabinet
 BUTTON_CLASSES = ("TButton", "Button")
 # Buttons that end the app or the run rather than doing work.
 _SKIP_LABELS = {"Quit", "Exit"}
+# Windows whose button runs a command: a pattern for the title, and the button's labels.
+_WINDOW_ACTIONS = (
+    (r"^New system$", ("Add system",)),
+    (r"^How .+ starts$", ("Save",)),
+    (r"^Remove from the wheel\?$", ("Remove", "Show what would happen")),
+)
 
 
 @dataclass
@@ -461,11 +467,27 @@ class GuiDriver:
             win = win.winfo_toplevel()
             if self.current is not None:
                 self.current.windows.append(window_layout(win))
+            self._press_in_window(win)
             win.destroy()
         except self.tk.TclError:
             pass
 
     # -- state -------------------------------------------------------------
+    def _press_in_window(self, win):
+        """Press the button that runs the command of a window in :data:`_WINDOW_ACTIONS`."""
+        action = next((a for title, a in _WINDOW_ACTIONS if re.search(title, str(win.title()))), None)
+        if action is None or self.current is None:
+            return
+        for w in _walk(win):
+            if w.winfo_class() == "TEntry" and "disabled" not in str(w.cget("state")) and not w.get():
+                w.insert(0, self._value_for(" ".join(_field_hint(w).split())))
+        if str(win.title()).startswith("How "):
+            # Another program than it has, which pc-fix-exe sets.
+            self.app._pc_window.program.set(str(self.cab.root / "PC" / "Tiny Racer" / "TinyRacer.exe"))
+        self.root.update()
+        next(w for w in _walk(win) if w.winfo_class() in BUTTON_CLASSES and _label(w) in action).invoke()
+        self.root.update()
+
     def select_system(self, system: str):
         self.app._current_system_var.set(system)
         self.app._push_current_system()
@@ -526,13 +548,22 @@ class GuiDriver:
             self.app._select_page(page)
         if system:
             self.select_system(system)
-        if page == "Games" and press.label in ("Scan and add new games", "Apply fix"):
+        if page == "Games" and press.label in ("Scan for new and missing games", "Change how it starts…"):
             self.select_system(self._pc_system())
+        if page == "Games" and press.label in ("Rename", "Clone", "Remove from wheel…"):
+            # A press only records its command, so the list can hold names that an
+            # earlier Rename or Clone gave and the database doesn't have.
+            self.app._gwm_dirty = False
+            self.app._gwm_drafts.clear()
+            self.app._gwm_load()
         self._pick_rows(self.root)
         if isinstance(widget, IntroButton):
             widget.pick()
             self.root.update()
             press.label = _label(widget)
+        if page == "Games" and press.label in ("Rename", "Clone"):
+            # The boxes hold the picked game's own names, which leaves nothing to do.
+            self.app._rename_to_var.set(self.app._rename_game_var.get() + " II")
         before = set(map(str, self._toplevels()))
         self.current = press
         try:
@@ -545,6 +576,7 @@ class GuiDriver:
                 if str(win) not in before:
                     try:
                         press.windows.append(window_layout(win))
+                        self._press_in_window(win)
                         win.destroy()
                     except self.tk.TclError:
                         pass

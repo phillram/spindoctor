@@ -246,7 +246,7 @@ def test_all_systems_are_named_before_a_run_that_writes(isolated_config, tmp_pat
 def test_the_source_box_follows_the_default_source(configured, shown, passed):
     values = {"untouched": _Var("Automatic"), "picked": _Var("LaunchBox")}
     app, launched = _gui(new_roms=False)
-    app._backup_dir_boxes, app._lazy_pages = [], {"Intro Video", "LEDBlinky"}
+    app._backup_dir_boxes, app._lazy_pages = [], {"Systems", "Intro Video", "LEDBlinky"}
     app._source_boxes = [[var, "Automatic"] for var in values.values()]
     app._show_new_folders(Config(default_metadata_source=configured))
     assert [var.get() for var in values.values()] == [shown, "LaunchBox"]

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 from ._utils import win_safe_stem, win_safe_folder
-from .config import Config, MEDIA_TYPES, get_rom_extensions, get_system_overrides, get_systems
+from .config import Config, MEDIA_TYPES, get_rom_extensions, get_system_overrides, get_systems, rom_extensions_of
 from .database import GameEntry, load_database
 from .media import MEDIA_DIR_MAP, MEDIA_SEARCH_EXTENSIONS
 from .placeholders import PlaceholderIndex, is_list_name, read as read_placeholders
@@ -240,8 +240,10 @@ def disc_parts_among(paths: Iterable[Path]) -> set[Path]:
     return parts
 
 
-def scan_roms(system_name: str, roms_dir: Path) -> dict[str, RomFileInfo]:
+def scan_roms(system_name: str, roms_dir: Path, overrides: Optional[dict] = None) -> dict[str, RomFileInfo]:
     """ROM files in ``<roms_dir>/<system_name>``, by SpinDoctor's extension map.
+
+    *overrides* stand in for the system's saved settings, file types included.
 
     ``audit`` goes through :func:`find_system_roms`, which looks where
     RocketLauncher looks and falls back to this.
@@ -249,8 +251,11 @@ def scan_roms(system_name: str, roms_dir: Path) -> dict[str, RomFileInfo]:
     system_rom_dir = roms_dir / system_name
     if not system_rom_dir.exists():
         return {}
-    extensions = get_rom_extensions(system_name)
-    ovr = get_system_overrides().get(system_name, {})
+    if overrides is None:
+        extensions = get_rom_extensions(system_name)
+        ovr = get_system_overrides().get(system_name, {})
+    else:
+        extensions, ovr = rom_extensions_of(",".join(map(str, overrides["rom_extensions"]))), overrides
     if ovr.get("recursive_scan"):
         return _scan_recursive(
             system_rom_dir,

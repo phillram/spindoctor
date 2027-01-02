@@ -59,6 +59,12 @@ class Fold:
     def _show(self) -> None:
         self.button.configure(text=("▾ " if self.is_open else "▸ ") + self.title)
 
+    def set_title(self, title: str) -> None:
+        """Show *title* from now on, for a fold that names what is picked elsewhere on the page."""
+        if title != self.title:
+            self.title = title
+            self._show()
+
     def set_hint(self, text: str, *, attention: bool = False) -> None:
         self._hint.configure(text=text, style="Warn.TLabel" if attention else "Dim.TLabel")
 

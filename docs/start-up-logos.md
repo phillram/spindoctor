@@ -40,15 +40,17 @@ spindoctor boot-intros off melonds-ds --game-files --apply
   without the logo.
 - **Close the emulators first.** RetroArch, melonDS, PCSX2 and others write their
   settings back when they close, over a change made while they ran.
-- **In the GUI:** the Intro Video page's **Console start-up logos** list shows
+- **In the GUI:** **Console start-up logos** on the Systems page lists
   the emulators whose logo can be turned on or off now, each with its current
-  state (**Start-up logo now**), and **Turn on / Turn off selected** and **All on /
-  All off** switch them. A logo that is on without its boot ROM or BIOS says "file
+  state (**Logo now**) and how many of its games are set on their own. **Turn on**
+  and **Turn off** switch the picked ones, **Turn all on** and **Turn all off** every
+  one. Tick **Also change the games that have their own setting** to change those games
+  too, as `--game-files` does; they are named below the list. A logo that is on without its boot ROM or BIOS says "file
   missing": turn it off, as Dolphin doesn't start those games. Emulators that can't
   turn theirs on yet are named below the list, with the reason. The Apply switch decides between a preview and writing, as
   everywhere else.
 
-![Console start-up logos: three emulators, two with the logo on and one with it off](screenshots/09-intro-video-start-up-logos.png)
+![Console start-up logos: three emulators, two with the logo on and one with it off](screenshots/03-systems-start-up-logos.png)
 
 Emulators are found from the `Emu_Path` of every section in RocketLauncher's
 `Global Emulators.ini` and the wheels' own `Emulators.ini`, as `doctor` reads them.

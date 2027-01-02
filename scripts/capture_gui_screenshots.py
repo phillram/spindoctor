@@ -110,10 +110,9 @@ WINDOW = (2520, 1590)
 # Boxes below the fold that a guide shows on their own: file name suffix, page,
 # first box and last box (cropped from the top of one to the bottom of the other).
 SECTIONS = (
-    ("wheel-start", "Systems", "Where wheels start", "Where wheels start"),
+    ("start-up-logos", "Systems", "Console start-up logos", "Console start-up logos"),
     ("reset", "Custom Wheels", "Reset favorites or play statistics", "Reset favorites or play statistics"),
     ("idle-tour", "Cabinet Tools", "Idle Tour settings", "Idle Tour settings"),
-    ("start-up-logos", "Intro Video", "Console start-up logos", "Console start-up logos"),
     ("wheel-pictures", "Generate Media", "2. Wheel pictures", "2. Wheel pictures"),
     ("put-in", "Generate Media", "6. Put it in", "6. Put it in"),
 )
@@ -177,7 +176,7 @@ def _grab_window(root):
 
 
 def _find_box(parent, title: str):
-    """The mapped LabelFrame, or opened fold, called *title* under *parent*."""
+    """The LabelFrame or fold called *title* under *parent*; a fold is opened."""
     for child in parent.winfo_children():
         fold = getattr(child, "_spindoctor_fold", None)
         if fold is not None and fold.title == title:
@@ -185,6 +184,10 @@ def _find_box(parent, title: str):
             child.update_idletasks()
             return child
         if child.winfo_class() == "TLabelframe" and str(child.cget("text")) == title:
+            return child
+        fold = getattr(child, "_spindoctor_fold", None)
+        if fold is not None and fold.title == title:
+            fold.open()
             return child
         found = _find_box(child, title)
         if found is not None:
@@ -200,6 +203,7 @@ def _grab_section(app, first: str, last: str):
     boxes = [_find_box(page, title) for title in (first, last)]
     if None in boxes:
         raise RuntimeError("No such box on the page: {} / {}".format(first, last))
+    _pump(app.root, 1)   # a fold that was just opened reads its list in the background
 
     def span():
         return boxes[0].winfo_rooty(), boxes[1].winfo_rooty() + boxes[1].winfo_height()
@@ -285,6 +289,7 @@ def _capture(output: Path, pages: list[str]) -> None:
             app._mm_refresh()
             app._on_games_system_change()
             app._gwm_load()
+            _pump(app.root, 1)   # both lists are read in the background
             app._run_cli("spindoctor", ["systems"])
             deadline = time.monotonic() + 30
             while app._current_run is not None and app._current_run.exit_code is None:

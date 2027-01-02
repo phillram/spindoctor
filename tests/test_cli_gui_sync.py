@@ -35,7 +35,7 @@ GUI_SOURCE = Path(__file__).resolve().parents[1] / "spindoctor" / "gui.py"
 GUI_GAPS = {
     "boot-intros list",
     "boot-intros off", "boot-intros on", "check-videos", "cleanup categories",
-    "config init", "config system clear", "emulator-title list", "emulator-title remove", "emulator-title set", "fav clear",
+    "config init", "emulator-title list", "fav clear",
     "game list", "game move", "game move-down", "game move-up", "game sort",
     "generate-media fonts", "generate-media stages", "generate-media tidy", "ignore clear",
     "introvideo list", "ledblinky admin-buttons set",
@@ -44,7 +44,7 @@ GUI_GAPS = {
     "ledblinky colors list",
     "mainmenu down", "mainmenu edit", "mainmenu hide",
     "mainmenu reorder", "mainmenu set-order", "mainmenu show", "mainmenu up", "mame-inputs",
-    "pc-rename", "pc-set", "recent clear", "self-doctor", "stats-report clear-wheel",
+    "pc-rename", "recent clear", "self-doctor", "stats-report clear-wheel",
     "theme-scan",
 }
 
@@ -77,9 +77,11 @@ ALLOWED_IMPORTS = {
     "config:FILE_SETTINGS", "config:REQUIRED_FOLDERS",
     # What the manifests window lists and asks about, and the wheels a list of systems leaves out.
     "_undo:read_record", "misplaced:list_misplaced_manifests", "_wheels:systems_with_games",
-    # What "Fix a game" lists (read only), what the rename question asks about (the command's own
-    # plan, before it runs), and the row order a sort shows before it is saved.
-    "pc_setup:PcSetup", "edit:plan_rename", "database:game_sort_key",
+    # What Games says a PC game starts and a scan finds (read only), what the rename question asks about (the command's
+    # own plan, before it runs), and the row order a sort shows before it is saved.
+    "pc_setup:PcSetup", "pc_setup:scan_wheel", ":pc_setup", "edit:plan_rename", "database:game_sort_key",
+    # The widgets pages are built from, and the window titles a system's settings start from.
+    "gui_parts:Fold", "gui_parts:Table", "gui_parts:menu_button", "rocketlauncher:EMULATOR_WINDOW_TITLES",
     # Reading a check's closing lines back from its output, a free name for a saved log, and the folder to open.
     "_findings:read_back", "_utils:unique_path", "audit:system_rom_folders",
     # The parts pages are built from, and the free space shown beside the backup folder.

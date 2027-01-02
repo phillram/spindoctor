@@ -21,6 +21,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **`fetch-media --no-cache` asks the sources again.** Before, only `fetch-meta` could.
 - **Leftover art and videos can be deleted from the window.** Before, this needed a terminal, and deleted everything it found. Now "Find leftover art and videos" lists the files, and deletes the ones you leave checked after it asks. `find-orphan-media` has `--files-from`, `--yes`, and `--json`.
 - **Cleanup can keep the newest copies, and remove temporary files left by a crash.** Before, only the CLI could. `cleanup audit` now takes `--older-than`, `--keep-recent`, and `--json`, so it can show what a cleanup would free.
+- **Games with their own start-up logo setting can be changed in the window too.** Before, this needed `boot-intros --game-files`. Now they are counted and named, and a tick box includes them.
+- **You can set the window title of a system's emulators.** Before, this needed `emulator-title` in Console.
+- **You can clear all settings of a system.** Before, this needed `config system clear`. It asks first.
+- **A find box for the game list.** Before, you scrolled.
+- **A game's title can be changed on Games.** Before, Rename changed only its ROM name. Now it changes the name, the title, or both.
+- **Change how it starts sets a PC game's options too.** Before, the window could only change its program. Now it also sets what the game starts with, what to wait for, how to close it, and its window title.
+- **`game remove` and `ignore add` take several games.** Before, each took one. When one of the names isn't on the wheel, `game remove` removes nothing.
 - **The game you pick goes with you to other pages.** Pick one on Games, and Custom Wheels and Maintenance start with it. Where an empty box means every game, a "Use (game)" button offers it instead. A game you typed something for stays as it is.
 - **The sidebar says where its system isn't used.** Pages such as Setup and History do nothing with it.
 - **Launch games asks first.** It launched every picked game at once. It now says how many games there are, on which systems, and about how long they take. Resume last run and Re-test failed ask too.
@@ -92,6 +99,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **SpinDoctor no longer says that you must sign an animation.** Before, the page, the messages, and the docs said that LEDBlinky doesn't play unsigned animations. It does: only LedBlinky Config asks for a signature, and signing is now an optional step.
 - **Removing unused entries, and replacing colors that games have already, now ask first.** Before, one click with "Apply changes" on did either. Now a question says how many entries go, or what gets replaced.
 - **`ledblinky admin-leds set` takes the wheel's own name.** Before, it wanted the name from `LEDBlinkyControls.xml`, such as `Super_Nintendo_Entertainment_System`. Now `--system "<wheel>"` works, and `--emulator` still does.
+- **One list shows a system's place on the menu, whether it is hidden, and the game its wheel starts on.** Before, the menu order and where wheels start were two lists with their own buttons. Now Save changes writes all of it after one question that names the changes, and Undo changes takes back all of it.
+- **Picking a system in the list picks it everywhere.** Before, the boxes below had System menus of their own. Now they follow the picked row, and so does the sidebar.
+- **Settings you typed for a system wait while you look at another.** Before, picking another system dropped them.
+- **Several systems can be moved, hidden, or taken off the menu at once.** Before, each of these took one system at a time.
+- **Adding a system tells you what to do next.** Before, the box on the page said only where to find new PC games later. Now New system opens a window that lists the next steps, for ROMs and for PC games.
+- **Console start-up logos are on Systems.** Before, they were on Intro Video.
+- **The game you pick in the list is the one everything below is about.** Before, Rename and the PC box had game menus of their own, and a new name you had typed stayed when you picked another game. Now it is cleared, and the status bar says so.
+- **Several games can be removed at once, and kept off the wheel in the same step.** Before, you removed one at a time, and keeping it off was a separate step on Maintenance. Now the question names every game, also in a preview, and has an Ignore box.
+- **The PC box shows only for systems that start PC games.** Before, it was on the page for every system.
+- **Scan names the new and missing games before you click it.** Before, you had to run a preview to see them. Now it can also take off the games whose program is gone, when you tick that box.
+- **The option to write every launch file again is in New system and the CLI.** Before, it was beside Scan as Overwrite, where one click changed every game. In a command, use `add-pc-system --overwrite-pclauncher`.
 - **Preflight says what it found, not only that the checks ran.** It said "Cabinet is ready" with an empty library or missing ROMs. It now ends with the number of failed checks, games without a ROM, and wheels it couldn't check, and it is a row in History. `doctor` and `audit` print the same closing lines.
 - **Run health check only checks.** With Apply changes on, it could also repair. It now never writes, and says how to repair: run `doctor --apply` in Console.
 - **History and the status bar use the same five words: done, preview, found problems, stopped, and failed.** A run you stopped or a check that found something no longer looks like an error.

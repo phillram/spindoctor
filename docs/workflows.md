@@ -15,7 +15,7 @@ spindoctor add-system "Nintendo Entertainment System" --apply
 spindoctor doctor
 ```
 
-Use **GUI → Systems** for the same workflow. Unknown extensions/shared folders
+Use **GUI → Systems → New system** for the same workflow. Unknown extensions/shared folders
 need [system overrides](configuration.md#per-system-overrides).
 
 To see the files before they go in, add `--output-dir D:\Staged` to the `--apply` run.
@@ -383,7 +383,8 @@ In an INI that is there already, `--overwrite-pclauncher` (both commands) and
 `pc-fix-exe` change only `Application` and `WorkingFolder`, after a backup.
 `pc-fix-exe` is for games RocketLauncher starts with PCLauncher: it refuses any other.
 Removing a wheel entry does not uninstall/delete the game. `--remove-pclauncher`
-also deletes its launcher INI, after a backup.
+also deletes its launcher INI, after a backup. `game remove` and `ignore add` take
+several names at once; a name that isn't on the wheel stops the removal of all of them.
 `pc-set` changes single PCLauncher keys (`Parameters`, `ExitMethod`,
 `AppWaitExe`, `FadeTitle` …) in a game's section and leaves the rest of its
 INI as it is.
