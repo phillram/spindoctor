@@ -300,6 +300,10 @@ class Config:
     gui_meta_subset: list[str] = field(default_factory=list)
     # Fetch-meta preference (non-destructive — the Apply checkbox is not here).
     gui_meta_auto_best: bool = True
+    # The Generate Media page's title design and recording settings, as texts.
+    # Restored on next launch; one that isn't valid falls back to its default.
+    gui_gm_title_design: dict[str, str] = field(default_factory=dict)
+    gui_gm_recording: dict[str, str] = field(default_factory=dict)
 
     # LEDBlinky default per-button color palette (hex RGB strings)
     ledblinky_default_colors: dict[str, str] = field(

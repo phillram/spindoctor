@@ -791,6 +791,45 @@ def waiting_stages(root: Path) -> list[Stage]:
     return [stage for stage in list_stages(root) if stage.items and not stage.put_in_at]
 
 
+def summarize_stage(stage: Stage) -> dict:
+    """What a batch holds and whether it is in yet, for a list of them:
+    ``name``, ``what``, ``made``, ``systems``, ``files``, how many are
+    ``waiting``, and when it was ``put_in``."""
+    return {
+        "name": stage.name,
+        "what": str(stage.data.get("what") or ""),
+        "made": str(stage.data.get("made") or ""),
+        "systems": list(dict.fromkeys(item.system for item in stage.items)),
+        "files": len(stage.items),
+        "waiting": len(stage.waiting_items),
+        "put_in": stage.put_in_at,
+    }
+
+
+def delete_stage(stage: Stage) -> list[str]:
+    """Delete a batch's folder, with everything in it.  Returns what went
+    wrong.  A batch that couldn't all be deleted (a video open in a player)
+    stays a batch, so it is still listed and can be deleted again."""
+    from .backup import _remove
+
+    last = stage.folder / STAGE_FILE
+    errors: list[str] = []
+    for entry in sorted(stage.folder.iterdir()):
+        if entry == last:
+            continue
+        try:
+            _remove(entry)
+        except OSError as exc:
+            errors.append(str(exc))
+    if not errors:
+        try:
+            _remove(last)
+            stage.folder.rmdir()
+        except OSError as exc:
+            errors.append(str(exc))
+    return errors
+
+
 _REVIEW_CSS = """
 body{background:#1a1c22;color:#ddd;font:15px system-ui,Segoe UI,sans-serif;margin:24px}
 h1{font-size:22px}h2{font-size:18px;margin-top:32px}
@@ -1591,16 +1630,18 @@ def next_put_in(config: Config, root: Path, *, systems: Iterable[str] = (), game
     return newest
 
 
-def replaced_by_put_in(config: Config, root: Path, batch: str = "", overwrite: bool = True) -> dict[str, list[Path]]:
-    """What ``put-in BATCH`` (``--all`` without a *batch*) would replace
-    (:func:`replaced_media`), by batch name, to ask about first.  Without
-    *overwrite* that is at most HyperSpin's own No Video clip."""
+def replaced_by_put_in(config: Config, root: Path, batch: str = "", overwrite: bool = True,
+                       games: Iterable[str] = ()) -> dict[str, list[Path]]:
+    """What ``put-in BATCH`` (``--all`` without a *batch*), with ``--game``
+    for *games*, would replace (:func:`replaced_media`), by batch name, to ask
+    about first.  Without *overwrite* that is at most HyperSpin's own No Video clip."""
+    games = list(games)
     if batch:
         stage = find_stage(root, batch)
-        plans = [(stage, plan_put_in(config, stage, systems=() if overwrite else (FRONTEND,), overwrite=overwrite,
-                                     waiting=bool(stage.waiting_items)))]
+        plans = [(stage, plan_put_in(config, stage, systems=() if overwrite else (FRONTEND,), games=games,
+                                     overwrite=overwrite, waiting=bool(stage.waiting_items) and not games))]
     else:
-        plans = plan_put_in_all(config, waiting_stages(root), overwrite=overwrite)
+        plans = plan_put_in_all(config, waiting_stages(root), games=games, overwrite=overwrite)
     found = {stage.name: replaced_media(plan) for stage, plan in plans}
     return {name: paths for name, paths in found.items() if paths}
 
@@ -1683,6 +1724,23 @@ def last_put_in(manifest_dir: Optional[Path] = None) -> Optional[Path]:
     from .media_scan import can_undo, list_manifests
 
     return next((p for p in reversed(list_manifests(manifest_dir)) if is_put_in(p) and can_undo(p)), None)
+
+
+def describe_last_put_in(manifest_dir: Optional[Path] = None) -> dict:
+    """What :func:`undo_put_in` would take back: ``files``, ``when``
+    (YYYY-MM-DD HH:MM), and the ``batch`` ("" for several at once); ``{}``
+    when there is nothing."""
+    manifest = last_put_in(manifest_dir)
+    if manifest is None:
+        return {}
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        batch = str(data.get("label") or "").partition(": ")[2]
+        source = Path(data.get("source_dir") or "")
+        return {"files": len(data.get("imports") or []), "when": _when(str(data.get("timestamp") or "")),
+                "batch": batch if source.name == batch else ""}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
 
 
 def undo_put_in(manifest_dir: Optional[Path] = None,

@@ -113,8 +113,8 @@ SECTIONS = (
     ("start-up-logos", "Systems", "Console start-up logos", "Console start-up logos"),
     ("reset", "Custom Wheels", "Reset favorites or play statistics", "Reset favorites or play statistics"),
     ("idle-tour", "Cabinet Tools", "Idle Tour settings", "Idle Tour settings"),
-    ("wheel-pictures", "Generate Media", "2. Wheel pictures", "2. Wheel pictures"),
-    ("put-in", "Generate Media", "6. Put it in", "6. Put it in"),
+    ("wheel-pictures", "Generate Media", "2. What to make", "2. What to make"),
+    ("put-in", "Generate Media", "3. Check and put in", "3. Check and put in"),
 )
 
 

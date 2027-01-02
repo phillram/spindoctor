@@ -741,6 +741,59 @@ def test_json_output_is_only_json_when_resuming(tmp_path, home, capsys):
     assert "Resuming test run 20260101-000000 (NES started 2026-01-01 00:00): 2 of 3 games left" in " ".join(err.split())
 
 
+def _saved_run(cfg, name, results, **info):
+    """A run folder *name* with Alpha, Bravo, and Charlie planned, and *results* ``(game, status)``."""
+    run_dir = _testrun.tests_dir(cfg) / name
+    run_dir.mkdir(parents=True)
+    (run_dir / "run.json").write_text(json.dumps(info), encoding="utf-8")
+    gametest._write_csv(run_dir / "plan.csv", gametest.PLAN_FIELDS, [
+        {"System": "NES", "Game": "Alpha"}, {"System": "NES", "Game": "Bravo"}, {"System": "MAME", "Game": "galaga"},
+        {"System": "NES", "Game": "Missing", "Reason": "game file not found"}])
+    gametest._write_csv(run_dir / "results.csv", gametest.RESULT_FIELDS, [
+        {"System": "MAME" if game == "galaga" else "NES", "Game": game, "Status": status} for game, status in results])
+    return run_dir
+
+
+def test_run_option_names_an_older_run(tmp_path, home, capsys):
+    cfg = build_cabinet(tmp_path)
+    save_config(cfg)
+    _saved_run(cfg, "2026-01-01_100000", [("Alpha", "FAIL"), ("Missing", "SKIPPED")])
+    _saved_run(cfg, "2026-01-02_100000", [("Alpha", "PASS"), ("Bravo", "FAIL"), ("Missing", "SKIPPED")])
+
+    def games(*args):
+        cli.main(["test", *args, "--json"], standalone_mode=False)
+        return [g["Game"] for g in json.loads(capsys.readouterr().out)["games"]]
+
+    assert games("--resume") == ["galaga"]
+    assert games("--resume", "--run", "2026-01-01_100000") == ["Bravo", "galaga"]
+    assert games("--only-failed") == ["Bravo"]
+    assert games("--only-failed", "--run", "2026-01-01_100000") == ["Alpha"]
+
+
+@pytest.mark.parametrize("args, note", [
+    (["--resume", "--run", "2020-01-01_000000"], "--list-runs"),
+    (["--system", "NES", "--run", "2026-01-01_100000"], "goes with --resume or --only-failed"),
+])
+def test_run_option_refuses_what_it_cannot_use(tmp_path, home, args, note):
+    cfg = build_cabinet(tmp_path)
+    save_config(cfg)
+    _saved_run(cfg, "2026-01-01_100000", [])
+    result = CliRunner().invoke(cli, ["test", *args])
+    assert result.exit_code == 1 and note in " ".join(result.output.split())
+
+
+def test_a_failed_launch_says_what_to_try(tmp_path, home):
+    cfg, fake, settings = _setup(tmp_path, GameBehavior(), GameBehavior(popup=(4, "Error", "#32770", 300, 200)))
+    plan = gametest.Plan(games=[gametest.PlannedGame("NES", "Alpha"), gametest.PlannedGame("NES", "Bravo")])
+    run_dir = gametest.run_plan(cfg, plan, settings, fake).run_dir
+    passed, failed = gametest.read_csv(run_dir / "results.csv")
+    assert (passed["Status"], passed["Fix"], failed["Status"]) == ("PASS", "", "FAIL")
+    assert "pop-up" in failed["Fix"]
+    assert "What to try" in (run_dir / "report.html").read_text(encoding="utf-8")
+    # A run from before fixes were saved gets the same one.
+    assert gametest.suggested_fix({**failed, "Fix": ""}) == failed["Fix"]
+
+
 def test_launching_needs_windows(tmp_path, home, monkeypatch):
     save_config(build_cabinet(tmp_path))
     monkeypatch.setattr(sys, "platform", "linux")
@@ -784,6 +837,15 @@ def test_list_runs(tmp_path, home):
     result = CliRunner().invoke(cli, ["test", "--list-runs"])
     assert result.exit_code == 0, result.output
     assert "finished" in result.output and "1 pass" in result.output
+
+
+def test_list_runs_json_says_how_far_each_run_got(tmp_path, home):
+    cfg = build_cabinet(tmp_path)
+    save_config(cfg)
+    _saved_run(cfg, "2026-01-01_100000", [("Alpha", "FAIL"), ("Missing", "SKIPPED")], interrupted=True)
+    run = json.loads(CliRunner().invoke(cli, ["test", "--list-runs", "--json"]).output)[0]
+    assert (run["name"], run["systems"], run["state"]) == ("2026-01-01_100000", ["NES", "MAME"], "interrupted")
+    assert (run["tested"], run["planned"], run["counts"]) == (1, 3, {"FAIL": 1, "SKIPPED": 1})
 
 
 def test_config_set_bounds_and_lists(tmp_path, home):

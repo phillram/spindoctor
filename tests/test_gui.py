@@ -6693,6 +6693,8 @@ def _test_page_app(monkeypatch, tmp_path, **cfg_values):
     monkeypatch.setattr(config_mod, "CONFIG_DIR", tmp_path / "home")
     cfg = Config(test_results_dir=str(tmp_path / "runs"), **cfg_values)
     monkeypatch.setattr(gui, "load_config", lambda: cfg)
+    monkeypatch.setattr(gui._SpinDoctorGUI, "_run_background",
+                        lambda self, work, on_done, on_error: on_done(work()))
     app, tk = _build_gui_for_test(monkeypatch)
     return app, cfg
 
@@ -6704,18 +6706,48 @@ def test_test_games_sidebar_group_and_writing_summary():
     assert "Nothing on this page changes files" not in gui._PAGE_SUMMARIES["Test games"]
 
 
-def test_test_games_run_button_follows_the_apply_switch(monkeypatch, tmp_path):
+def test_test_games_starts_with_the_saved_settings(monkeypatch, tmp_path):
     app, _cfg = _test_page_app(monkeypatch, tmp_path, test_per_system=5,
                               test_game_seconds=11, test_cleanup="remove")
     try:
         app._new_test_seed = lambda: "7"
         app._test_system_var.set("Nintendo 64")
-        assert app._test_args() == [
-            "test", "--system", "Nintendo 64", "--per-system", "5", "--seed", "7",
-            "--seconds", "11", "--cleanup", "remove"]
-        assert app._test_run_btn.cget("text") == "Show games"
+        listed = ["test", "--system", "Nintendo 64", "--per-system", "5", "--seed", "7",
+                  "--seconds", "11", "--cleanup", "remove"]
+        assert app._test_args() == listed
+        assert "removes new files" in str(app._test_more._hint.cget("text"))    # said while it is closed
+        # Show games only lists them, with Apply changes on, too.
+        app._run_cli = Mock()
         app._global_apply_var.set(True)
-        assert app._test_run_btn.cget("text") == "Launch games"
+        app._test_show_btn.invoke()
+        app._run_cli.assert_called_once_with("spindoctor", listed, on_complete=app._test_done)
+    finally:
+        app.root.destroy()
+
+
+def test_typing_in_a_choices_box_picks_that_choice(monkeypatch, tmp_path):
+    app, _cfg = _test_page_app(monkeypatch, tmp_path)
+    try:
+        app._test_games_var.set("orbit | pix*")
+        assert app._test_pick_var.get() == "names"
+        app._test_n_var.set("5")
+        assert app._test_pick_var.get() == "random"
+    finally:
+        app.root.destroy()
+
+
+def test_several_systems_are_tested_in_one_run(monkeypatch, tmp_path):
+    """It took All systems, or a run for each."""
+    app, _cfg = _test_page_app(monkeypatch, tmp_path)
+    try:
+        app._test_system_var.set("MAME")
+        app._test_all_var.set(True)
+        app._test_pick_var.set("all")
+        app._test_set_systems(["NES", "SNES"])
+        assert app._test_args()[:5] == ["test", "--system", "NES", "--system", "SNES"]
+        assert app._test_systems_var.get() == "NES and SNES"
+        app._test_set_systems([])
+        assert app._test_args()[:4] == ["test", "--system", "MAME", "--all"]
     finally:
         app.root.destroy()
 
@@ -6747,12 +6779,14 @@ def _test_logic_app(monkeypatch):
     app = _process_gui(monkeypatch)
     cfg = Config()
     values = {
-        "system": "", "genre": "", "games": "", "all": False, "pick": "per",
+        "system": "", "genre": "Any", "games": "", "like": "", "all": False, "pick": "random", "total": False,
         "n": str(cfg.test_per_system), "seconds": str(cfg.test_game_seconds),
-        "hs": False, "skipped": False, "cleanup": cfg.test_cleanup or "report",
+        "hs": False, "intro": False, "leave_hs": False, "skipped": False,
+        "cleanup": gui._TEST_CLEANUPS[cfg.test_cleanup or "report"],
     }
     for name, value in values.items():
         setattr(app, "_test_" + name + "_var", _Value(value))
+    app._test_systems = []
     app._global_apply_var = _Value(False)
     app._global_verbose_var = _Value(False)
     app._flash_validation = Mock()
@@ -6771,18 +6805,26 @@ def test_test_games_args_from_the_page(monkeypatch):
                                 "--seconds", "20", "--cleanup", "report"]
     app._test_all_var.set(True)
     app._test_genre_var.set("Shoot*")
-    app._test_games_var.set("Galaga | Pac*")
-    app._test_pick_var.set("count")
+    app._test_like_var.set("Galaga | Pac*")
+    app._test_total_var.set(True)
     app._test_n_var.set("8")
     app._test_hs_var.set(True)
+    app._test_intro_var.set(True)
     app._test_skipped_var.set(True)
-    app._test_cleanup_var.set("remove")
+    app._test_cleanup_var.set(gui._TEST_CLEANUPS["remove"])
     assert app._test_args() == [
         "test", "--all-systems", "--genre", "Shoot*", "--game", "Galaga", "--game", "Pac*",
         "--count", "8", "--include-skipped", "--seed", "2", "--seconds", "20", "--with-hyperspin",
-        "--cleanup", "remove"]
+        "--play-intro", "--cleanup", "remove"]
+    app._test_hs_var.set(False)                 # the intro is HyperSpin's
     app._test_pick_var.set("all")
-    assert "--all" in app._test_args() and "--seed" not in app._test_args()
+    assert app._test_args() == ["test", "--all-systems", "--genre", "Shoot*", "--all", "--include-skipped",
+                                "--seconds", "20", "--cleanup", "remove"]
+    app._test_pick_var.set("names")
+    assert app._test_args() is None             # none typed
+    app._flash_validation.reset_mock()
+    app._test_games_var.set("orbit | pix*")
+    assert app._test_args()[4:9] == ["--game", "orbit", "--game", "pix*", "--all"]
     for bad in ("0", "²"):
         app._test_seconds_var.set(bad)
         assert app._test_args() is None
@@ -6847,10 +6889,14 @@ def test_retest_failed_uses_the_pages_settings(monkeypatch):
     app._run_cli = Mock(return_value=True)
     app._test_seconds_var.set("60")
     app._test_hs_var.set(True)
-    app._test_cleanup_var.set("remove")
+    app._test_cleanup_var.set(gui._TEST_CLEANUPS["remove"])
+    app._test_shown_run = Path("runs") / "2026-11-06_120000"        # an older one, picked in the list
     app._test_again_failed()
-    assert app._run_cli.call_args.args[1] == [
-        "test", "--only-failed", "--seconds", "60", "--with-hyperspin", "--cleanup", "remove"]
+    options = ["--seconds", "60", "--with-hyperspin", "--cleanup", "remove"]
+    assert app._run_cli.call_args.args[1] == ["test", "--only-failed", "--run", "2026-11-06_120000"] + options
+    app._test_row = lambda: {"System": "NES", "Game": "Bravo [T+Eng]"}
+    app._test_again()
+    assert app._run_cli.call_args.args[1] == ["test", "--system", "NES", "--game", "Bravo [T+Eng]"] + options
 
 
 def test_a_genre_the_new_system_lacks_is_cleared(monkeypatch):
@@ -6859,7 +6905,7 @@ def test_a_genre_the_new_system_lacks_is_cleared(monkeypatch):
     monkeypatch.setattr(gui, "load_config", lambda: SimpleNamespace(databases_dir=Path("db")))
     app._database_summary = lambda _system, _db: ([], ["Shooter", "Puzzle"], [])
     app._test_system_var.set("NES")
-    for genre, left in (("shoot*", "shoot*"), ("Puzzle", "Puzzle"), ("Maze", "")):
+    for genre, left in (("shoot*", "shoot*"), ("Puzzle", "Puzzle"), ("Maze", "Any")):
         app._test_genre_var.set(genre)
         app._refresh_test_genres()
         assert app._test_genre_var.get() == left
@@ -6873,13 +6919,13 @@ def test_an_interrupted_recording_is_called_one_and_a_running_test_is_not_interr
     monkeypatch.setattr(gametest, "active_state", lambda: states[0])
     try:
         app._select_page("Test games")
-        for state, managed in (("", ""), ("A recording was interrupted", "pack"), ("", "")):
+        for state, managed in (("", ""), ("A recording was cut off", "pack"), ("", "")):
             app._select_page("Migration")
             app.root.update()
             app._select_page("Test games")          # coming back to the page looks again
             app.root.update()
-            assert app._test_banner.winfo_manager() == managed
-            assert state in app._test_banner_label.cget("text")
+            assert app._test_notice.notice.winfo_manager() == managed
+            assert state in app._test_notice.label.cget("text")
             del states[0]
             states.append(("", ""))
     finally:
@@ -6969,37 +7015,120 @@ def test_stop_asks_a_test_run_to_stop_before_ending_it(monkeypatch, tmp_path, co
     app._stop_btn.configure.assert_called_once_with(state="disabled")
 
 
-def test_test_games_shows_the_last_run_and_the_recover_banner(monkeypatch, tmp_path):
-    from spindoctor import _testrun, gametest
+def _a_test_run(folder, results, *, planned=(), **info):
+    """A saved ``spindoctor test`` run with *results* ``(system, game, status, reason, more)``."""
+    from spindoctor import gametest
 
-    run_dir = tmp_path / "runs" / "2026-11-06_120000"
-    run_dir.mkdir(parents=True)
-    gametest._save_run(run_dir, {"started": "x", "finished": False})
-    gametest._write_csv(run_dir / "results.csv", gametest.RESULT_FIELDS, [
-        {"System": "NES", "Game": "Alpha", "Status": "PASS", "Reason": "Opened and ran normally"},
-        {"System": "NES", "Game": "Bravo", "Status": "FAIL", "Reason": "Pop-up window appeared: 'Error'",
-         "Screenshot": "screenshots/NES/Bravo.png"},
-    ])
+    folder.mkdir(parents=True)
+    gametest._save_run(folder, {"started": "2026-11-06T12:00:00", "finished": True, **info})
+    rows = [{"System": system, "Game": game, "Status": status, "Reason": reason, **more}
+            for system, game, status, reason, more in results]
+    gametest._write_csv(folder / "results.csv", gametest.RESULT_FIELDS, rows)
+    gametest._write_csv(folder / "plan.csv", gametest.PLAN_FIELDS, [
+        *({"System": r["System"], "Game": r["Game"]} for r in rows), *({"System": "NES", "Game": g} for g in planned)])
+    return folder
+
+
+def test_test_games_shows_a_run_and_the_clean_up_notice(monkeypatch, tmp_path):
+    from spindoctor import _testrun
+
+    reason = "Pop-up window appeared: 'Error'"
+    run_dir = _a_test_run(tmp_path / "runs" / "2026-11-06_120000", [
+        ("NES", "Alpha", "PASS", "Opened and ran normally", {}),
+        ("NES", "Bravo", "FAIL", reason, {"Screenshot": "screenshots/NES/Bravo.png", "Log": "logs/NES/Bravo.log",
+                                         "Details": reason + "\nThe exit key didn't close it"}),
+    ], planned=["Charlie"], finished=False)
     app, _cfg = _test_page_app(monkeypatch, tmp_path)
     monkeypatch.setattr(app, "_flash_validation", Mock())
     try:
         rows = [app._test_tree.item(i, "values") for i in app._test_tree.get_children()]
-        assert [r[:3] for r in rows] == [("FAIL", "NES", "Bravo"), ("PASS", "NES", "Alpha")]
-        assert "not finished" in app._test_run_label.cget("text")
-        app._test_tree.selection_set(app._test_tree.get_children()[0])
+        assert [(r[0], r[2]) for r in rows] == [("Failed", "Bravo"), ("Passed", "Alpha")]
+        assert "1 failed of 2, stopped after 2 of 3" in app._test_runs_combo.get()
+        # The failed game is picked: its whole reason, what to try, and what else was seen.
+        said = str(app._test_why.cget("text")).splitlines()
+        assert said[1] == reason and said[2].startswith("What to try: ") and said[3] == "The exit key didn't close it"
         app._test_open_screenshot()
+        app._test_open_log()
         app._test_open_report()
         said = [call.args[0] for call in app._flash_validation.call_args_list]
-        assert str(run_dir / "screenshots/NES/Bravo.png") in said[0] and str(run_dir / "report.html") in said[1]
-        assert "Setup" not in "".join(said)         # neither is a folder set there
-        assert app._test_banner.winfo_manager() == ""
+        for text, file in zip(said, ("screenshots/NES/Bravo.png", "logs/NES/Bravo.log", "report.html")):
+            assert str(run_dir / file) in text
+        assert "Setup" not in "".join(said)         # no folder set there is at fault
+        assert app._test_notice.notice.winfo_manager() == ""
         with open(run_dir / "results.csv", "ab") as fh:
             fh.write(b"NES,Ch\xff\0\0\0")  # a power cut
         _testrun.set_active(run_dir, {"pid": 1})
         app._refresh_test_results()
-        assert app._test_banner.winfo_manager() == "pack"
+        assert app._test_notice.notice.winfo_manager() == "pack"
+        assert "A test on NES was cut off after 2 of 3 games" in app._test_notice.label.cget("text")
         assert len(app._test_tree.get_children()) == 2
-        assert "1 damaged line left out" in app._test_run_label.cget("text")
+        assert "1 damaged line left out" in app._test_runs_combo.get()
+    finally:
+        app.root.destroy()
+
+
+def test_test_games_lists_every_past_run(monkeypatch, tmp_path):
+    """Only the newest run could be looked at, continued, or tested again."""
+    older = _a_test_run(tmp_path / "runs" / "2026-11-05_120000", [("SNES", "Delta", "PASS", "", {})],
+                        planned=["Echo"], finished=False, started="2026-11-05T09:05:00")
+    _a_test_run(tmp_path / "runs" / "2026-11-06_120000", [("NES", "Alpha", "PASS", "", {})])
+    app, _cfg = _test_page_app(monkeypatch, tmp_path)
+    app._run_cli = Mock()
+    games = lambda: [app._test_tree.set(i, "game") for i in app._test_tree.get_children()]  # noqa: E731
+    try:
+        newest, before = app._test_runs_combo["values"]
+        assert "NES, 1 game passed" in newest and "5 November" in before and "stopped after 1 of 2" in before
+        assert games() == ["Alpha"] and not app._test_continue_btn.winfo_manager()
+        app._test_runs_combo.current(1)
+        app._test_runs_combo.event_generate("<<ComboboxSelected>>")
+        assert games() == ["Delta"] and app._test_continue_btn.winfo_manager() == "pack"
+        app._test_continue_btn.invoke()
+        assert app._run_cli.call_args.args[1] == ["test", "--resume", "--run", older.name]
+        # A look at the page again keeps the picked run, until a new one comes.
+        app._refresh_test_results()
+        assert games() == ["Delta"]
+        _a_test_run(tmp_path / "runs" / "2026-11-07_120000", [("NES", "Foxtrot", "PASS", "", {})])
+        app._refresh_test_results()
+        assert games() == ["Foxtrot"]
+    finally:
+        app.root.destroy()
+
+
+def test_past_runs_that_cannot_be_read_say_so(monkeypatch, tmp_path):
+    from spindoctor import gametest
+
+    app, _cfg = _test_page_app(monkeypatch, tmp_path)
+    monkeypatch.setattr(gametest, "list_runs", Mock(side_effect=OSError("the drive is away")))
+
+    def run(work, on_done, on_error):
+        try:
+            found = work()
+        except OSError as exc:
+            on_error(exc)
+        else:
+            on_done(found)
+
+    app._run_background = run
+    try:
+        app._refresh_test_results()
+        assert "the drive is away" in app._test_table._empty.cget("text")
+    finally:
+        app.root.destroy()
+
+
+def test_stop_after_this_game_shows_only_on_the_page_whose_games_run(monkeypatch, tmp_path):
+    app, _cfg = _test_page_app(monkeypatch, tmp_path)
+    monkeypatch.setattr(gui, "resolve_cli_command", lambda _binary: ["spindoctor"])
+    monkeypatch.setattr(gui.subprocess, "Popen", lambda *_a, **_k: Mock(**{"poll.return_value": None}))
+    monkeypatch.setattr(gui.threading, "Thread", Mock())
+    shown = lambda: (app._test_stop_btn.winfo_manager(), app._gm_stop_btn.winfo_manager())  # noqa: E731
+    try:
+        for command, expected in (("test", ("pack", "")), ("generate-media record", ("", "pack"))):
+            assert shown() == ("", "")
+            app._run_cli("spindoctor", [*command.split(), "--apply"])
+            assert shown() == expected
+            app._on_proc_done(gui._DoneMarker(0, None, app._proc))
+        assert shown() == ("", "")
     finally:
         app.root.destroy()
 
@@ -7022,20 +7151,48 @@ def test_last_page_is_saved_and_restored_by_name(monkeypatch, tmp_path):
 
 # ─── Generate Media page (spindoctor generate-media) ─────────────────────────
 
+class _BatchTable:
+    """The Generate Media page's table and its tree, as the handlers use them."""
+
+    def __init__(self):
+        self.rows, self.tags, self.picked, self.empty = {}, {}, (), ""
+
+    def fill(self, rows, tags=None):
+        self.rows, self.tags = dict(rows), tags or {}
+        self.picked = tuple(name for name in self.picked if name in self.rows)
+
+    def set_empty(self, text):
+        self.empty = text
+
+    def selection(self):
+        return self.picked
+
+    def selection_set(self, name):
+        self.picked = (name,)
+
+    def see(self, _name):
+        pass
+
+
 def _genmedia_logic_app(monkeypatch, apply=False):
     """Generate Media handlers, without Tk traces or background workers."""
     app = _process_gui(monkeypatch)
     values = {"system": "NES", "all": False, "games": "", "details": False, "style": "chrome",
               "copy": True, "hidden": False, "redraw": False, "count": "5", "seconds": "35", "wait": "20", "settle": "40", "minutes": "30",
-              "sound": True, "still": False, "skip_stills": False, "crop": "auto", "kind": "clip", "background": "blue",
-              "stage": "", "press": "", "play": "", "keys_file": "", "target": "games", "font": "(heavy default)",
+              "sound": True, "skip_stills": False, "crop": "Cut off black bars", "record_size": "640x480",
+              "kind": "clip", "background": "blue", "press": "", "play": "", "keys_file": "", "font": "(heavy default)",
               "effect": "shadow", "glow_color": "#00ffe2", "preview_text": "",
-              "background_choice": "Dark and light", "part_copy": True}
+              "background_choice": "Dark and light", "part_copy": True, "make": "wheels", "menu_what": "logo",
+              "menu_from": "8", "menu_wide": False, "launch_picture": "", "launch_art": True, "launch_wheel": True,
+              "again": False, "putin": False, "overwrite": False, "put_only": False}
     for name, value in values.items():
         setattr(app, "_gm_" + name + "_var", _Value(value))
     app._gm_color_vars = [_Value(c) for c in ("#ffffff", "#aacdf0", "#3c6ebe")]     # chrome's
     app._gm_font_paths = {}
-    app._gm_stage_names = []
+    app._gm_table = app._gm_tree = _BatchTable()
+    app._gm_batches, app._gm_last_put_in = {}, {}
+    app._gm_notice = Mock()
+    app._gm_show_resume = Mock()
     app._global_apply_var = _Value(apply)
     app._flash_validation = Mock()
     app._run_cli = Mock(return_value=True)
@@ -7044,6 +7201,14 @@ def _genmedia_logic_app(monkeypatch, apply=False):
     resumed = "Carrying on the recording of NES started 2026-11-20 10:00: 3 game(s) left."
     monkeypatch.setattr(gui.subprocess, "run", Mock(return_value=SimpleNamespace(stdout=resumed)))
     return app
+
+
+def _pick_batch(app, name):
+    from spindoctor import genmedia
+
+    app._gm_root().mkdir(parents=True, exist_ok=True)
+    app._gm_batches = {s.name: genmedia.summarize_stage(s) for s in genmedia.list_stages(app._gm_root())}
+    app._gm_tree.selection_set(name)
 
 
 def _genmedia_args(app):
@@ -7082,7 +7247,7 @@ def test_generate_media_pictures_and_list(monkeypatch):
 
 def test_generate_media_puts_each_batch_in_when_asked(monkeypatch):
     app = _genmedia_logic_app(monkeypatch, apply=True)
-    app._gm_putin_var = _Value(True)
+    app._gm_putin_var.set(True)
     app._gm_wheel_pictures()
     assert _genmedia_args(app)[-2:] == ["--put-in", "--apply"]
     app._gm_placeholders()
@@ -7101,27 +7266,29 @@ def test_generate_media_puts_each_batch_in_when_asked(monkeypatch):
     assert "--put-in" not in _genmedia_args(app)                     # a dry run puts nothing in
 
 
-def test_generate_media_menu_video_16_9(monkeypatch):
+def test_generate_media_menu_video_size_and_start(monkeypatch):
     app = _genmedia_logic_app(monkeypatch, apply=True)
     app._gm_menu_video()
     assert _genmedia_args(app) == ["menu-video", "--system", "NES", "--apply"]          # 640x480, as before
-    app._gm_menu_wide_var = _Value(True)
+    app._gm_menu_wide_var.set(True)
+    app._gm_menu_from_var.set("20")
     app._gm_menu_video()
-    assert _genmedia_args(app) == ["menu-video", "--system", "NES", "--size", "1280x720", "--apply"]
+    assert _genmedia_args(app) == ["menu-video", "--system", "NES", "--from", "20", "--size", "1280x720", "--apply"]
+    app._run_cli.reset_mock()
+    app._gm_menu_from_var.set("soon")
+    app._gm_menu_video()
+    app._run_cli.assert_not_called()
 
 
 def test_generate_media_launch_screens(monkeypatch, tmp_path):
     app = _genmedia_logic_app(monkeypatch, apply=True)
-    app._gm_launch_picture_var = _Value("")
-    app._gm_launch_art_var = _Value(True)
-    app._gm_launch_wheel_var = _Value(True)
     app._gm_launch_screens()
     assert _genmedia_args(app) == ["launch-screens", "--system", "NES", "--apply"]    # each game's own picture
     app._gm_launch_picture_var.set(str(tmp_path))
     app._gm_launch_art_var.set(False)
     app._gm_launch_wheel_var.set(False)
-    app._gm_putin_var = _Value(True)
-    app._gm_overwrite_var = _Value(True)
+    app._gm_putin_var.set(True)
+    app._gm_overwrite_var.set(True)
     app._gm_launch_screens()
     assert _genmedia_args(app) == ["launch-screens", "--system", "NES", "--picture", str(tmp_path), "--art", "none",
                                    "--no-wheel-screen", "--put-in", "--apply"]
@@ -7138,12 +7305,12 @@ def test_generate_media_launch_screens(monkeypatch, tmp_path):
 
 
 def test_generate_media_replace_changes_only_what_put_in_does(monkeypatch):
-    """Replace media drew titles over every real logo and recorded games that
-    have a video, at one click with "Put each new batch in"."""
+    """Replacing drew titles over every real logo and recorded games that have
+    a video, at one click with "Put in as soon as it's made"."""
     app = _genmedia_logic_app(monkeypatch, apply=True)
     app.messagebox.askyesno.return_value = True
-    app._gm_overwrite_var = app._gm_putin_var = _Value(True)
-    app._gm_launch_picture_var, app._gm_launch_art_var, app._gm_launch_wheel_var = _Value(""), _Value(True), _Value(True)
+    app._gm_overwrite_var.set(True)
+    app._gm_putin_var.set(True)
     for make in (app._gm_wheel_pictures, app._gm_record, app._gm_launch_screens, app._gm_placeholders):
         make()
         assert "--overwrite" not in _genmedia_args(app)
@@ -7155,22 +7322,30 @@ def test_generate_media_replace_changes_only_what_put_in_does(monkeypatch):
     assert _genmedia_args(app) == ["put-in", "--all", "--overwrite"]    # the dry run shows what it would replace
 
 
-def test_generate_media_makes_one_wheels_main_menu_media_again_when_asked(monkeypatch):
-    """A new logo or video for the wheel you picked is the point of those
-    buttons, so Replace media still makes one where there is one."""
+@pytest.mark.parametrize("make, option", [
+    ("wheels", "--overwrite"), ("videos", "--overwrite"), ("screenshots", "--overwrite"), ("logo", "--overwrite"),
+    ("menu video", "--overwrite"), ("launch", "--overwrite"), ("placeholders", "--redo")])
+def test_generate_media_makes_again_what_is_there_only_when_asked(monkeypatch, make, option):
     app = _genmedia_logic_app(monkeypatch, apply=True)
-    app._gm_overwrite_var, app._gm_putin_var = _Value(True), _Value(False)
-    app._gm_target_var.set("logo")
-    for make in (app._gm_wheel_pictures, app._gm_menu_video):
-        make()
-        assert _genmedia_args(app)[-2:] == ["--overwrite", "--apply"]
-    app.messagebox.askyesno.assert_not_called()     # it only waits in staging
+    records = make in ("videos", "screenshots")
+    app._gm_make_var.set("menu" if make in ("logo", "menu video") else make)
+    app._gm_menu_what_var.set("video" if make == "menu video" else "logo")
+    app.messagebox.askyesno.return_value = True
+    app._gm_make()
+    assert option not in _genmedia_args(app)
+    app._gm_again_var.set(True)
+    app._gm_make()
+    assert option in _genmedia_args(app)
+    assert app.messagebox.askyesno.call_count == (2 if records else 0)      # it only waits in a batch
+    if make == "placeholders":
+        return      # one never replaces real media
     app._gm_putin_var.set(True)
     app.messagebox.askyesno.return_value = False
     calls = app._run_cli.call_count
-    app._gm_wheel_pictures()
-    app._gm_menu_video()
-    assert app._run_cli.call_count == calls and app.messagebox.askyesno.call_count == 2
+    app._gm_make()
+    assert app._run_cli.call_count == calls
+    asked = app.messagebox.askyesno.call_args.args[1]
+    assert ("replaces what the games have now" if records else "replace the ones there are now") in asked
 
 
 def test_generate_media_put_in_says_how_many_files_it_replaces_and_asks(monkeypatch, tmp_path):
@@ -7193,9 +7368,8 @@ def test_generate_media_put_in_says_how_many_files_it_replaces_and_asks(monkeypa
     stage.save()
 
     app = _genmedia_logic_app(monkeypatch, apply=True)
-    app._gm_overwrite_var = _Value(True)
-    app._gm_stage_names = [stage.name]
-    app._gm_stage_var.set(stage.name)
+    app._gm_overwrite_var.set(True)
+    _pick_batch(app, stage.name)
     app.messagebox.askyesno.return_value = False
     for put_in in (app._gm_put_in, app._gm_put_in_all):
         put_in()
@@ -7216,6 +7390,21 @@ def test_generate_media_put_in_says_how_many_files_it_replaces_and_asks(monkeypa
     app._run_background = lambda work, done, _failed: (app._gm_overwrite_var.set(True), done(work()))
     app._gm_put_in()
     assert _genmedia_args(app) == ["put-in", stage.name, "--apply"]
+    # Only some games: only they are counted, and only they go in.
+    app._run_background = lambda work, done, _failed: done(work())
+    for game in games[:2]:
+        (video / f"{game}.mp4").write_bytes(b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2 real")
+    app._gm_put_only_var.set(True)
+    calls = app._run_cli.call_count
+    app._gm_put_in()                    # no game is named
+    assert app._run_cli.call_count == calls and app._flash_validation.called
+    app._gm_games_var.set("Bravo | Charlie")
+    for put_in, batch in ((app._gm_put_in, stage.name), (app._gm_put_in_all, "--all")):
+        put_in()
+        assert "1 file" in app.messagebox.askyesno.call_args.args[1]
+        assert _genmedia_args(app) == ["put-in", batch, "--game", "Bravo", "--game", "Charlie", "--overwrite",
+                                       "--apply"]
+    app._gm_put_only_var.set(False)
     # Not counted: nothing goes in unasked.
     app._run_background = lambda _work, _done, failed: failed(OSError("The drive isn't there"))
     app._report_action_error = Mock()
@@ -7230,14 +7419,14 @@ def test_generate_media_names_at_most_ten_batches(monkeypatch):
     found = {f"batch {n}": [Path("a.mp4")] for n in range(12)}
     monkeypatch.setattr(genmedia, "replaced_by_put_in", lambda *_args, **_kwargs: found)
     app = _genmedia_logic_app(monkeypatch, apply=True)
-    app._gm_overwrite_var = _Value(True)
+    app._gm_overwrite_var.set(True)
     app._gm_put_in_all()
     asked = app.messagebox.askyesno.call_args.args[1]
     assert "12 files" in asked and "batch 9 (1)\nand 2 more\n" in asked and "batch 10" not in asked
 
 
 def test_generate_media_asks_before_it_replaces_the_no_video_clip(monkeypatch, tmp_path):
-    """HyperSpin's own clip was replaced unasked with Replace media off."""
+    """HyperSpin's own clip was replaced unasked with the Replace box off."""
     from spindoctor import genmedia
     from spindoctor.config import Config
 
@@ -7247,9 +7436,8 @@ def test_generate_media_asks_before_it_replaces_the_no_video_clip(monkeypatch, t
     stage.add(stage.new_item("Frontend", "No Video", "No video found", "video", "clip", "No Video", ".flv"), data=b"new")
     stage.save()
     app = _genmedia_logic_app(monkeypatch, apply=True)
-    app._gm_stage_names = [stage.name]
-    app._gm_stage_var.set(stage.name)
-    app._gm_overwrite_var, app._gm_putin_var = _Value(False), _Value(True)
+    _pick_batch(app, stage.name)
+    app._gm_putin_var.set(True)
     ways = ((app._gm_put_in, ["put-in", stage.name, "--apply"]),
             (app._gm_frontend, ["placeholders", "--no-video-clip", "--background", "blue", "--put-in", "--apply"]))
     for press, args in ways:        # there is none yet
@@ -7301,7 +7489,7 @@ def test_generate_media_title_look_passes_only_what_differs_from_the_style(monke
     app._gm_wheel_pictures()
     assert _genmedia_args(app)[-3:] == ["--effect", "flat", "--apply"] and "--glow-color" not in _genmedia_args(app)
     # The wheel's own Main Menu logo.
-    app._gm_target_var.set("logo")
+    app._gm_make_var.set("menu")
     app._gm_style_var.set("chrome")
     for var, c in zip(app._gm_color_vars, ("#ffffff", "#aacdf0", "#3c6ebe")):
         var.set(c)
@@ -7341,12 +7529,12 @@ def test_look_at_it_makes_the_page_a_cut_off_run_did_not(monkeypatch, tmp_path):
     stage.add(stage.new_item("NES", "Alpha", "Alpha Force", "video", "recorded", "Alpha", ".mp4"), data=b"video")
     stage.save()
     app._gm_root = lambda: tmp_path
-    app._gm_stage_names = [stage.name]
-    app._gm_stage_var.set(stage.name)
+    _pick_batch(app, stage.name)
     opened = []
-    app._open_path = lambda path, missing_label: opened.append(path)
+    app._open_path = lambda path, **_kw: opened.append(path)
     app._gm_review()
-    assert opened == [stage.folder / "review.html"]
+    app._gm_open_folder()
+    assert opened == [stage.folder / "review.html", stage.folder]
     assert "Alpha Force" in opened[0].read_text(encoding="utf-8")
 
 
@@ -7354,7 +7542,7 @@ def test_generate_media_refuses_a_number_that_is_none(monkeypatch):
     app = _genmedia_logic_app(monkeypatch)
     app._gm_seconds_var.set("3²")
     assert app._gm_record_args() is None
-    app._flash_validation.assert_called_once_with("Seconds must be a whole number from 5 to 600.")
+    app._flash_validation.assert_called_once_with("Seconds each must be a whole number from 5 to 600.")
 
 
 def test_generate_media_follows_the_picked_system_and_an_undo_in_history(monkeypatch, tmp_path):
@@ -7369,15 +7557,18 @@ def test_generate_media_follows_the_picked_system_and_an_undo_in_history(monkeyp
         app.root.update()       # start-up's own page change would undo the next one
         app._select_page("Generate Media")
         app.root.update()
-        assert app._gm_stage_var.get() == stage.name + " (put in)"
+        shown = lambda: [app._gm_tree.set(name, "state") for name in app._gm_tree.selection()]  # noqa: E731
+        assert shown() == ["put in"]
         stage.mark_undone("")
         stage.save()
         app._select_page("Migration")
         app.root.update()
         app._select_page("Generate Media")
         app.root.update()
-        assert app._gm_stage_var.get() == stage.name
+        assert shown() == ["waiting"]
         # The logo preview kept the name of the wheel picked before.
+        app._gm_make_var.set("menu")
+        app._gm_kind_picked()
         drawn = []
         app._gm_preview = lambda: drawn.append(app._gm_system_var.get())
         app.root.after = lambda _ms, run: run()
@@ -7511,13 +7702,17 @@ def _buttons(widget):
 @pytest.mark.parametrize("apply", [False, True])
 def test_every_generate_media_button_runs_without_an_error(monkeypatch, tmp_path, apply):
     """Press each button on the page, as a click does, with Apply off and on: none may fail."""
-    from spindoctor import titleart
+    from spindoctor import genmedia, titleart
 
     monkeypatch.setattr(titleart, "installed_fonts", lambda: {})
-    app, _cfg = _test_page_app(monkeypatch, tmp_path, output_dir=str(tmp_path / "out"))
+    app, cfg = _test_page_app(monkeypatch, tmp_path, output_dir=str(tmp_path / "out"))
+    stage = genmedia.Stage.create(genmedia.stage_root(cfg), "recordings")
+    stage.add(stage.new_item("NES", "Alpha", "Alpha", "video", "recorded", "Alpha", ".mp4"), data=b"x")
+    stage.save()
     errors = []
-    app.root.report_callback_exception = lambda *exc: errors.append(exc)
     try:
+        app.root.update()       # start-up's own page change would undo the next one
+        app.root.report_callback_exception = lambda *exc: errors.append(exc)
         app._select_page("Generate Media")
         app._global_apply_var.set(apply)
         app._gm_system_var.set("NES")
@@ -7533,18 +7728,26 @@ def test_every_generate_media_button_runs_without_an_error(monkeypatch, tmp_path
         app.filedialog = Mock()                          # Browse… would open a real file dialog
         app.filedialog.askopenfilename.return_value = str(keys)
         app.filedialog.askdirectory.return_value = str(tmp_path)
+        monkeypatch.setattr(app, "_cli_preview", lambda args: "3 file(s) would be deleted.")
         pressed = 0
-        page = app._gm_preview_label.master.master      # box 2's frame: the page with all five boxes
+        page = app._gm_make_row.master.master           # the page with its three boxes
         for button in _buttons(page):
-            if str(button.cget("state")) == "disabled":
+            if str(button.cget("state")) == "disabled" or button is app._gm_make_btn:
                 continue
             button.invoke()
             app.root.update()
             pressed += 1
+        for kind, what in (*((kind, "logo") for kind, _text in gui._GM_KINDS), ("menu", "video")):
+            app._gm_make_var.set(kind)
+            app._gm_menu_what_var.set(what)
+            app._gm_kind_picked()
+            app._gm_make_btn.invoke()
+        for _label, undo in app._gm_undo_items():
+            undo()
         assert pressed >= 15 and not errors, errors
-        assert any(args[:2] == ["generate-media", "wheel-pictures"] for args in ran)
-        assert any(args[:2] == ["generate-media", "record"] for args in ran)
-        assert any(args[:2] == ["generate-media", "launch-screens"] for args in ran)
+        sent = {args[1] for args in ran if args[0] == "generate-media"}
+        assert sent == {"list", "wheel-pictures", "record", "menu-video", "launch-screens", "placeholders", "remove",
+                        "put-in", "undo", "delete"}
         assert app._gm_keys_file_var.get() == str(keys)
         assert any("--keys-file" in args for args in ran if args[:2] == ["generate-media", "record"])
     finally:
@@ -7576,9 +7779,15 @@ def test_generate_media_recording_asks_first_and_stops_like_a_test_run(monkeypat
     assert app._run_cli.call_count == calls
     app.messagebox.askyesno.return_value = True
     app._gm_sound_var.set(False)
-    app._gm_still_var.set(True)
     app._gm_record()
-    assert _genmedia_args(app)[-6:] == ["--no-sound", "--screenshots", "--crop", "auto", "--yes", "--apply"]
+    assert _genmedia_args(app)[-5:] == ["--no-sound", "--crop", "auto", "--yes", "--apply"]
+    # Screenshots take no seconds, no sound, and no "skip what has a screenshot".
+    app._gm_make_var.set("screenshots")
+    app._gm_skip_stills_var.set(True)
+    app._gm_crop_var.set("Middle 4:3 part")
+    app._gm_record()
+    assert _genmedia_args(app) == ["record", "--system", "NES", "--count", "5", "--wait", "20", "--settle", "40",
+                                   "--minutes", "30", "--screenshots", "--crop", "4:3", "--yes", "--apply"]
     app._gm_refresh_stages = Mock()
     app._gm_done(0)
     app._gm_refresh_stages.assert_called_once()
@@ -7599,9 +7808,6 @@ def test_generate_media_recording_size(monkeypatch):
     app = _genmedia_logic_app(monkeypatch)
     app._gm_record()
     assert "--size" not in _genmedia_args(app)          # 640x480, as before
-    app._gm_record_size_var = _Value("640x480")
-    app._gm_record()
-    assert "--size" not in _genmedia_args(app)
     app._gm_record_size_var.set("1280x720")
     app._gm_record()
     assert _genmedia_args(app)[-4:] == ["--crop", "auto", "--size", "1280x720"]
@@ -7648,15 +7854,36 @@ def test_generate_media_placeholders(monkeypatch):
                                    "--background", "snow", "--apply"]
     app._gm_frontend()
     assert _genmedia_args(app) == ["placeholders", "--no-video-clip", "--background", "snow", "--apply"]
-    app.messagebox.askyesno.return_value = False
-    calls = app._run_cli.call_count
-    app._gm_remove()
-    assert app._run_cli.call_count == calls
-    app.messagebox.askyesno.return_value = True
-    app._gm_remove()
-    assert _genmedia_args(app) == ["remove", "--system", "NES", "--apply"]
     app._gm_undo()
     assert _genmedia_args(app) == ["undo", "--apply"]
+
+
+@pytest.mark.parametrize("kind, what, args", [
+    ("", "clips", ["remove", "--system", "NES"]),
+    ("drawn", "wheel pictures SpinDoctor drew", ["remove", "--system", "NES", "--kind", "drawn"])])
+def test_generate_media_remove_counts_and_asks(monkeypatch, kind, what, args):
+    app = _genmedia_logic_app(monkeypatch)
+    app._gm_remove(kind)
+    assert _genmedia_args(app) == args                  # a preview asks nothing
+    app.messagebox.askyesno.assert_not_called()
+    app._global_apply_var.set(True)
+    app._cli_preview = Mock(return_value="NES: 12 in C:\\x\n[DRY RUN] 12 file(s) would be deleted. Re-run")
+    app.messagebox.askyesno.return_value = False
+    app._run_cli.reset_mock()
+    app._gm_remove(kind)
+    app._run_cli.assert_not_called()
+    app._cli_preview.assert_called_once_with(["generate-media"] + args)
+    asked = app.messagebox.askyesno.call_args.args[1]
+    assert asked.startswith("Delete 12 ") and what in asked and "from NES" in asked
+    app.messagebox.askyesno.return_value = True
+    app._gm_remove(kind)
+    assert _genmedia_args(app) == args + ["--apply"]
+    # Without a count nothing is deleted unasked.
+    app._cli_preview = Mock(return_value="No placeholders to remove.")
+    app.messagebox.askyesno.reset_mock()
+    app._gm_remove(kind)
+    app.messagebox.askyesno.assert_not_called()
+    assert _genmedia_args(app) == args
 
 
 def test_generate_media_undoes_only_the_games_named(monkeypatch):
@@ -7682,9 +7909,8 @@ def test_generate_media_batches_waiting_come_first(monkeypatch, tmp_path):
     cfg = Config(output_dir=str(tmp_path / "out"))
     monkeypatch.setattr(gui, "load_config", lambda: cfg)
     app = _genmedia_logic_app(monkeypatch, apply=True)
-    app._gm_stage_combo = Mock()
     app._gm_refresh_stages()
-    assert app._gm_stage_var.get() == ""
+    assert app._gm_tree.selection() == () and "Nothing is made yet" in app._gm_table.empty
     app._gm_put_in()
     app._flash_validation.assert_called_once()
     root = genmedia.stage_root(cfg)
@@ -7694,16 +7920,64 @@ def test_generate_media_batches_waiting_come_first(monkeypatch, tmp_path):
         stage.data["put_in"] = put_in
         stage.save()
     app._gm_refresh_stages()
-    shown = app._gm_stage_combo.configure.call_args.kwargs["values"]
-    assert shown[0].endswith("wheel pictures") and shown[1].endswith("placeholders (put in)")
+    shown = list(app._gm_table.rows)
+    assert [(row[1], row[2], row[3], row[4]) for row in app._gm_table.rows.values()] == [
+        ("Wheel pictures", "NES", 1, "waiting"), ("Placeholders", "NES", 1, "put in")]
+    assert [app._gm_table.tags[name] for name in shown] == ["", "dim"]
     app._gm_put_in()
     assert _genmedia_args(app) == ["put-in", shown[0], "--apply"]
     app._gm_put_in_all()
     assert _genmedia_args(app) == ["put-in", "--all", "--apply"]
-    app._gm_stage_var.set(shown[1])
+    app._gm_tree.selection_set(shown[1])
     app._open_path = Mock()
     app._gm_review()
-    assert app._open_path.call_args.args[0] == root / shown[1].replace(" (put in)", "") / "review.html"
+    assert app._open_path.call_args.args[0] == root / shown[1] / "review.html"
+    # A folder that can't be read says so instead of looking empty.
+    app._run_background = lambda _work, _done, failed: failed(OSError("The drive isn't there"))
+    app._gm_refresh_stages()
+    assert not app._gm_table.rows and "The drive isn't there" in app._gm_table.empty
+
+
+def test_generate_media_delete_batch_says_what_it_deletes(monkeypatch, tmp_path):
+    from spindoctor import genmedia
+    from spindoctor.config import Config
+
+    cfg = Config(output_dir=str(tmp_path / "out"))
+    monkeypatch.setattr(gui, "load_config", lambda: cfg)
+    stage = genmedia.Stage.create(genmedia.stage_root(cfg), "recordings")
+    for game in ("Alpha", "Bravo", "Charlie"):
+        stage.add(stage.new_item("NES", game, game, "video", "recorded", game, ".mp4"), data=b"x")
+    stage.data["put_in_files"] = {"m": [stage.items[0].file]}
+    stage.save()
+    app = _genmedia_logic_app(monkeypatch)
+    app._gm_delete()
+    assert app._flash_validation.called                 # nothing is picked
+    app._gm_refresh_stages()
+    app._gm_delete()
+    assert _genmedia_args(app) == ["delete", stage.name]        # a preview asks nothing
+    app.messagebox.askyesno.assert_not_called()
+    app._global_apply_var.set(True)
+    app.messagebox.askyesno.return_value = False
+    app._run_cli.reset_mock()
+    app._gm_delete()
+    app._run_cli.assert_not_called()
+    asked = app.messagebox.askyesno.call_args.args[1]
+    assert "3 files" in asked and "Recordings, NES" in asked and "2 of them are not in HyperSpin yet" in asked
+    assert "What was put in from it stays" in asked
+    app.messagebox.askyesno.return_value = True
+    app._gm_delete()
+    assert _genmedia_args(app) == ["delete", stage.name, "--apply"]
+
+
+def test_generate_media_undo_says_what_it_takes_out(monkeypatch):
+    app = _genmedia_logic_app(monkeypatch)
+    assert [text for text, _do in app._gm_undo_items()] == [
+        "Show the last put-in", "Show only the games named in step 1"]
+    app._global_apply_var.set(True)
+    app._gm_last_put_in = {"files": 31, "when": "2020-06-03 14:39", "batch": "x"}
+    app._gm_games_var.set("Alpha | Bravo")
+    assert [text for text, _do in app._gm_undo_items()] == [
+        "Take out the last put-in (31 files, 3 June 2020)", "Take out only Alpha and Bravo"]
 
 
 def test_generate_media_keeps_the_batch_you_look_at(monkeypatch, tmp_path):
@@ -7715,7 +7989,6 @@ def test_generate_media_keeps_the_batch_you_look_at(monkeypatch, tmp_path):
     cfg = Config(output_dir=str(tmp_path / "out"))
     monkeypatch.setattr(gui, "load_config", lambda: cfg)
     app = _genmedia_logic_app(monkeypatch)
-    app._gm_stage_combo = Mock()
 
     def make(name):
         stage = genmedia.Stage(genmedia.stage_root(cfg) / name, {"what": "x", "put_in": ""})
@@ -7725,20 +7998,20 @@ def test_generate_media_keeps_the_batch_you_look_at(monkeypatch, tmp_path):
 
     old, _new = make("2026-11-20 old"), make("2026-11-21 new")
     app._gm_refresh_stages()
-    app._gm_stage_var.set(old.name)
+    app._gm_tree.selection_set(old.name)
     app._gm_put_in()
     app._gm_done(0)                                     # the preview ended
-    assert app._gm_stage_var.get() == old.name
+    assert app._gm_tree.selection() == (old.name,)
     app._global_apply_var.set(True)
     app._gm_put_in()
     assert _genmedia_args(app) == ["put-in", old.name, "--apply"]
     old.data["put_in"] = "2026-11-22T12:00:00"
     old.save()
     app._gm_done(0)                                     # it is in: on to the newest waiting
-    assert app._gm_stage_var.get() == "2026-11-21 new"
+    assert app._gm_tree.selection() == ("2026-11-21 new",)
     make("2026-11-23 just made")
     app._gm_done(0)
-    assert app._gm_stage_var.get() == "2026-11-23 just made"
+    assert app._gm_tree.selection() == ("2026-11-23 just made",)
 
 
 @pytest.mark.parametrize("said, asks, sent", [
@@ -7764,21 +8037,129 @@ def test_generate_media_carry_on_says_which_recording(monkeypatch, said, asks, s
     assert _genmedia_args(app) == sent
 
 
-def test_generate_media_page_buttons_follow_the_apply_switch(monkeypatch, tmp_path):
+def test_generate_media_shows_only_the_picked_kinds_options(monkeypatch, tmp_path):
     app, _cfg = _test_page_app(monkeypatch, tmp_path, output_dir=str(tmp_path / "out"))
+    shown = lambda: {name for name, box in app._gm_kind_boxes.items() if box.winfo_manager()}  # noqa: E731
     try:
         app._select_page("Generate Media")
-        assert app._gm_record_btn.cget("text") == "Show games to record"
+        for kind, what, boxes, show, make in (
+                ("wheels", "logo", {"design", "more wheels"}, "Show wheel pictures", "Make wheel pictures"),
+                ("videos", "logo", {"record", "more record"}, "Show games to record", "Record videos…"),
+                ("screenshots", "logo", {"record", "more record"}, "Show games to open", "Take screenshots…"),
+                ("menu", "logo", {"menu", "design"}, "Show Main Menu logo", "Make Main Menu logo"),
+                ("menu", "video", {"menu", "video"}, "Show Main Menu video clips", "Make Main Menu video"),
+                ("launch", "logo", {"launch"}, "Show launch screens", "Make launch screens"),
+                ("placeholders", "logo", {"placeholders", "more placeholders"}, "Show placeholders",
+                 "Make placeholders")):
+            app._gm_again_var.set(True)
+            app._gm_make_var.set(kind)
+            app._gm_menu_what_var.set(what)
+            app._gm_kind_picked()
+            assert shown() == boxes, kind
+            assert bool(app._gm_more.frame.winfo_manager()) == any(name.startswith("more") for name in boxes)
+            assert bool(app._gm_video_only.winfo_manager()) == (kind == "videos")
+            assert app._gm_make_btn.cget("text") == show
+            app._global_apply_var.set(True)
+            assert app._gm_make_btn.cget("text") == make
+            app._global_apply_var.set(False)
+            # It was about the kind shown before; the logo and the video are one kind.
+            assert app._gm_again_var.get() == (kind == "wheels" or what == "video"), kind
+        assert app._gm_put_btn.cget("text") == "Show what goes in"
+        assert app._gm_put_all_btn.cget("text") == "Show all waiting"
         app._global_apply_var.set(True)
-        assert app._gm_record_btn.cget("text") == "Record games"
         assert app._gm_put_btn.cget("text") == "Put in"
         assert app._gm_put_all_btn.cget("text") == "Put in all waiting"
-        assert app._gm_menu_btn.cget("text") == "Make Main Menu video"
-        assert app._gm_launch_btn.cget("text") == "Make launch screens"
-        app._global_apply_var.set(False)
-        assert app._gm_launch_btn.cget("text") == "Show launch screens"
-        assert app._gm_put_all_btn.cget("text") == "Show all waiting"
-        assert app._gm_stage_var.get() == ""
+    finally:
+        app.root.destroy()
+
+
+def test_generate_media_remembers_the_title_design_and_recording_settings(monkeypatch, tmp_path):
+    font = tmp_path / "some.ttf"
+    font.write_bytes(b"x")
+    saved = []
+    monkeypatch.setattr(gui, "save_config", lambda cfg: saved.append(cfg))
+    app, cfg = _test_page_app(
+        monkeypatch, tmp_path, output_dir=str(tmp_path / "out"),
+        gui_gm_title_design={"style": "neon", "font": "Some Font", "font_file": str(font), "effect": "flat",
+                             "top": "#ff0000", "middle": "nope", "glow": 5},
+        gui_gm_recording={"count": "12", "seconds": "9999", "wait": 30, "sound": "no", "part_copy": "perhaps",
+                          "crop": "4:3", "size": "1x1", "press": "3:Enter"})
+    try:
+        from spindoctor import titleart
+
+        assert (app._gm_style_var.get(), app._gm_font_var.get(), app._gm_effect_var.get()) == (
+            "neon", "Some Font", "flat")
+        # What isn't valid is left at the style's own color, or the default.
+        assert [var.get() for var in app._gm_color_vars] == [
+            "#ff0000", *(titleart.color_text(c) for c in titleart.STYLES["neon"][1:])]
+        app._gm_system_var.set("NES")
+        app._gm_make_var.set("videos")
+        assert app._gm_record_args() == ["record", "--system", "NES", "--count", "12", "--seconds", "35", "--wait", "20",
+                                         "--settle", "40", "--minutes", "30", "--no-sound", "--press", "3:Enter",
+                                         "--crop", "4:3"]
+        assert app._gm_look_args() == ["--style", "neon", "--font", str(font), "--colors",
+                                       ",".join(var.get() for var in app._gm_color_vars), "--effect", "flat"]
+        app._gm_save_settings()
+        assert not saved                                    # nothing changed
+        app._gm_seconds_var.set("60")
+        app._gm_crop_var.set("Everything")
+        app._save_gui_state()                               # closed before the short wait was over
+        assert cfg.gui_gm_recording["seconds"] == "60" and cfg.gui_gm_recording["crop"] == "full"
+        assert cfg.gui_gm_recording["count"] == "12" and cfg.gui_gm_title_design["middle"] == "nope"
+        app._gm_font_var.set("(heavy default)")
+        app._gm_save_settings()
+        assert cfg.gui_gm_title_design["font"] == cfg.gui_gm_title_design["font_file"] == ""
+        assert cfg.gui_gm_title_design["style"] == "neon"
+    finally:
+        app.root.destroy()
+
+
+def test_generate_media_offers_continue_and_clean_up_only_when_there_is_something(monkeypatch, tmp_path):
+    from spindoctor import gamecapture, gametest
+
+    app, _cfg = _test_page_app(monkeypatch, tmp_path, output_dir=str(tmp_path / "out"))
+    run = {"systems": ["NES"], "tested": 2, "planned": 5}
+    found, cut_off = [], [""]
+    monkeypatch.setattr(gamecapture, "unfinished_run", lambda _cfg: found[0] if found else None)
+    monkeypatch.setattr(gametest, "summarize_run", lambda *_a: dict(run))
+    app._cut_off_text = lambda: cut_off[0]
+    seen = lambda: (bool(app._gm_resume_row.winfo_manager()), bool(app._gm_notice.notice.winfo_manager()))  # noqa: E731
+    try:
+        app._gm_make_var.set("videos")
+        app._gm_kind_picked()
+        app._gm_refresh_stages()
+        assert seen() == (False, False)
+        found.append((tmp_path, {}))
+        cut_off[0] = "A recording was cut off."
+        app._gm_refresh_stages()
+        assert seen() == (True, True)
+        assert app._gm_resume_label.cget("text") == "NES: 2 of 5 games done"
+        app._gm_make_var.set("launch")      # it isn't about recording
+        app._gm_kind_picked()
+        assert seen() == (False, True)
+        app._gm_make_var.set("screenshots")
+        app._gm_kind_picked()
+        run["tested"] = 5                   # every game had its turn
+        app._gm_refresh_stages()
+        assert seen() == (False, True)
+    finally:
+        app.root.destroy()
+
+
+def test_generate_media_offers_the_last_game_and_does_not_fill_it_in(monkeypatch, tmp_path):
+    app, _cfg = _test_page_app(monkeypatch, tmp_path, output_dir=str(tmp_path / "out"))
+    try:
+        app._load_games_for_system = lambda system: ["Alpha", "Bravo"] if system == "NES" else []
+        app._last_game = lambda system: "Bravo" if system == "NES" else ""
+        app._gm_system_var.set("NES")
+        app._gm_games_var.set("Al*")
+        app._gm_system_changed()
+        assert app._gm_games_var.get() == "Al*"         # no game means every game, and a pattern stays
+        assert app._gm_games_combo.cget("values") == ("Alpha", "Bravo")
+        button = app._last_game_buttons["_gm_games_combo"][0]
+        assert button.winfo_manager() and button.cget("text") == "Use Bravo"
+        button.invoke()
+        assert app._gm_games_var.get() == "Bravo" and not button.winfo_manager()
     finally:
         app.root.destroy()
 
@@ -7786,7 +8167,7 @@ def test_generate_media_page_buttons_follow_the_apply_switch(monkeypatch, tmp_pa
 def test_generate_media_read_only_forms():
     assert gui._is_read_only_invocation(("generate-media", "list", "--all"))
     assert gui._is_read_only_invocation(("generate-media", "stages"))
-    for command in ("wheel-pictures", "record", "placeholders", "remove", "put-in", "undo"):
+    for command in ("wheel-pictures", "record", "placeholders", "remove", "put-in", "undo", "delete"):
         assert not gui._is_read_only_invocation(("generate-media", command))
 
 

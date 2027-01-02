@@ -110,6 +110,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **The PC box shows only for systems that start PC games.** Before, it was on the page for every system.
 - **Scan names the new and missing games before you click it.** Before, you had to run a preview to see them. Now it can also take off the games whose program is gone, when you tick that box.
 - **The option to write every launch file again is in New system and the CLI.** Before, it was beside Scan as Overwrite, where one click changed every game. In a command, use `add-pc-system --overwrite-pclauncher`.
+- **Test games lists every past run, newest first, and says for each failed game why it failed and what to try.** Before, the page showed only the last run, and a long reason was cut off in the table. Now the whole reason and the suggested fix are below the table, and the HTML report has the fix too.
+- **A test can take several systems at once.** **Pick several…** on Test games checks the ones you want. Before, it was one system or all of them.
+- **Test again launches one game again, and Test all failed the failed games of the run you picked.** Before, only the last run's failures could be tested again. `spindoctor test --run NAME` does the same for `--resume` and `--only-failed`.
+- **Show games and Launch games are two buttons, for the same games.** Before, one button changed its name with Apply changes. The random games are still the ones you were shown.
+- **Continue and Stop after this game show only when there is something to continue or stop.** Before, **Resume last run** and **Stop after this game** were always there. **Recover now** is called **Clean up now**.
+- **Test games can play HyperSpin's intro first, and leave HyperSpin open at the end.** Both are under More options. Before, only the command line could.
+- **`spindoctor test --list-runs --json` says how far each run got.** It now also gives the systems, the games planned and tested, and the results.
+- **Generate Media shows only the options of the kind of media you pick.** Before, six boxes with every option looked like steps to follow in order. Now there are three: which games, what to make, and check and put in. Options you rarely need are under **More options**.
+- **A table says what each batch holds and whether it is in HyperSpin yet.** Before, a dropdown listed folder names with a date. Now each line gives the day, the kind, the systems, the number of files, and how many still wait.
+- **Delete batch… deletes a batch you no longer need, after saying what that deletes.** Before, you deleted its folder by hand. What was put in from it stays in HyperSpin. The new command is `spindoctor generate-media delete BATCH`.
+- **The title design and the recording settings are remembered the next time you start SpinDoctor.** Before, they went back to the defaults.
+- **You can put in only some games of a batch.** Name them in step 1 and check **Put in only the games named in step 1**. Before, only the command line could. The rest of the batch goes on waiting.
+- **"Replace media the games already have" is now two boxes that say what they do.** **Also games that have one** is about making, and **Replace what the games already have** about putting in. Before, one box meant putting in for most kinds and making for the Main Menu logo and video.
+- **Generate Media can take the titles it drew out of HyperSpin again, make placeholders again, and start the Main Menu clips later in each video.** Before, only the command line could.
+- **Removing placeholders or drawn pictures says how many files it deletes, and asks.** Before, the question gave no number.
+- **Undo says what it takes out: how many files, and when they went in.**
+- **Generate Media says when a recording was cut off, with Clean up now.** Before, only Test games did.
+- **`spindoctor generate-media stages --json` lists the batches for scripts**, with their systems, files, and how many wait.
 - **Preflight says what it found, not only that the checks ran.** It said "Cabinet is ready" with an empty library or missing ROMs. It now ends with the number of failed checks, games without a ROM, and wheels it couldn't check, and it is a row in History. `doctor` and `audit` print the same closing lines.
 - **Run health check only checks.** With Apply changes on, it could also repair. It now never writes, and says how to repair: run `doctor --apply` in Console.
 - **History and the status bar use the same five words: done, preview, found problems, stopped, and failed.** A run you stopped or a check that found something no longer looks like an error.

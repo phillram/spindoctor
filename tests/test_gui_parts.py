@@ -1,6 +1,7 @@
 """The folds, tables and menu buttons pages are built from, and the game pages share."""
 from __future__ import annotations
 
+from datetime import date, datetime
 from unittest.mock import Mock
 
 import pytest
@@ -135,6 +136,46 @@ def test_a_login_task_says_what_its_buttons_do(app, found, state, button, can_tu
     assert row.minutes.get() == "30"
     row.show(problem="Windows only")
     assert row.state.cget("text") == "Only in Windows." and not row._controls.winfo_manager()
+
+
+@pytest.mark.parametrize("when, said", [
+    (datetime(2026, 1, 2, 0, 5), "Today 00:05"), (datetime(2026, 1, 1, 23, 59), "Yesterday 23:59"),
+    (datetime(2025, 12, 31, 9, 5), "31 December 2025"), (datetime(2026, 1, 3, 1, 0), "3 January 01:00")])
+def test_a_list_says_the_day_in_words(when, said):
+    assert gui_parts.day_and_time(when, today=date(2026, 1, 2)) == said
+
+
+@pytest.mark.parametrize("names, said", [
+    ([], ""), (["NES"], "NES"), (["NES", "SNES"], "NES and SNES"), (["A", "B", "C"], "A, B, and C"),
+    (["A", "B", "C", "D", "E"], "A, B, C, and 2 more")])
+def test_a_few_names_read_as_a_sentence(names, said):
+    assert gui_parts.name_list(names) == said
+
+
+def test_picking_names_gives_the_checked_ones_in_list_order(app):
+    got = Mock()
+
+    def window(picked):
+        return gui_parts.pick_names(app, "Systems", "Which?", ["NES", "MAME", "SNES"], picked, got)
+
+    def press(win, text):
+        todo = [win]
+        while todo:
+            widget = todo.pop()
+            if widget.winfo_class() == "TButton" and widget.cget("text") == text:
+                return widget.invoke()
+            todo += widget.winfo_children()
+
+    win = window(["SNES", "NES"])
+    press(win, "OK")
+    got.assert_called_once_with(["NES", "SNES"])
+    assert not win.winfo_exists()
+    got.reset_mock()
+    win = window([])
+    press(win, "Check all")
+    press(win, "Cancel")
+    got.assert_not_called()
+    assert not win.winfo_exists()
 
 
 def test_a_menu_button_asks_for_its_actions_each_time_it_opens(app):

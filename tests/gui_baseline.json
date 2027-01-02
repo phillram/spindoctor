@@ -1168,7 +1168,7 @@
     "outcome": "ui"
    }
   },
-  "Generate Media / 1. What is missing / Show what's missing": {
+  "Generate Media / 1. Which games / Show what's missing": {
    "apply": {
     "commands": [
      {
@@ -1188,7 +1188,7 @@
     "outcome": "command"
    }
   },
-  "Generate Media / 2. Wheel pictures / Bottom": {
+  "Generate Media / 2. What to make / Bottom": {
    "apply": {
     "outcome": "dialog"
    },
@@ -1196,61 +1196,7 @@
     "outcome": "dialog"
    }
   },
-  "Generate Media / 2. Wheel pictures / Glow color": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Generate Media / 2. Wheel pictures / Make wheel pictures": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor generate-media wheel-pictures --system \"Nintendo Entertainment System\" --style chrome --colors #ff8800,#ff8800,#ff8800 --apply"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Generate Media / 2. Wheel pictures / Middle": {
-   "apply": {
-    "outcome": "dialog"
-   },
-   "dry": {
-    "outcome": "dialog"
-   }
-  },
-  "Generate Media / 2. Wheel pictures / Show wheel pictures": {
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor generate-media wheel-pictures --system \"Nintendo Entertainment System\" --style chrome --colors #ff8800,#ff8800,#ff8800"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Generate Media / 2. Wheel pictures / Top": {
-   "apply": {
-    "outcome": "dialog"
-   },
-   "dry": {
-    "outcome": "dialog"
-   }
-  },
-  "Generate Media / 3. Videos and screenshots, recorded from the games / Browse…": {
-   "apply": {
-    "outcome": "dialog"
-   },
-   "dry": {
-    "outcome": "dialog"
-   }
-  },
-  "Generate Media / 3. Videos and screenshots, recorded from the games / Carry on last recording": {
+  "Generate Media / 2. What to make / Continue last recording": {
    "apply": {
     "commands": [
      {
@@ -1270,7 +1216,34 @@
     "outcome": "command"
    }
   },
-  "Generate Media / 3. Videos and screenshots, recorded from the games / Make Main Menu video": {
+  "Generate Media / 2. What to make / Folder…": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Generate Media / 2. What to make / Glow color": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Generate Media / 2. What to make / Make Main Menu logo": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media wheel-pictures --system \"Main Menu\" --game \"Nintendo Entertainment System\" --style chrome --colors #ff8800,#ff8800,#ff8800 --redraw --no-copy --apply"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 2. What to make / Make Main Menu video": {
    "apply": {
     "commands": [
      {
@@ -1281,68 +1254,18 @@
     "outcome": "command"
    }
   },
-  "Generate Media / 3. Videos and screenshots, recorded from the games / Record games": {
+  "Generate Media / 2. What to make / Make launch screens": {
    "apply": {
-    "commands": [
-     {
-      "exit": 1,
-      "run": "spindoctor generate-media record --system \"Nintendo Entertainment System\" --count 5 --seconds 35 --wait 20 --settle 40 --minutes 30 --keys-file \"<CAB>/Lists/record keys.txt\" --crop auto --yes --apply"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Generate Media / 3. Videos and screenshots, recorded from the games / Show Main Menu video clips": {
-   "dry": {
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor generate-media menu-video --system \"Nintendo Entertainment System\""
+      "run": "spindoctor generate-media launch-screens --system \"Nintendo Entertainment System\" --picture \"<CAB>/HyperSpin/Media/MAME/Images/Wheel/pacman.png\" --apply"
      }
     ],
     "outcome": "command"
    }
   },
-  "Generate Media / 3. Videos and screenshots, recorded from the games / Show games to record": {
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor generate-media record --system \"Nintendo Entertainment System\" --count 5 --seconds 35 --wait 20 --settle 40 --minutes 30 --keys-file \"<CAB>/Lists/record keys.txt\" --crop auto"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Generate Media / 3. Videos and screenshots, recorded from the games / Stop after this game": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Nothing is launching games: no test run or recording is going."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Nothing is launching games: no test run or recording is going."
-   }
-  },
-  "Generate Media / 3. Videos and screenshots, recorded from the games / Stop after this game [filled]": {
-   "apply": {
-    "filled": [
-     "Keys after it opens=Orbit Runner (USA)",
-     "Play with=Orbit Runner (USA)"
-    ],
-    "outcome": "validation",
-    "validation": "Nothing is launching games: no test run or recording is going."
-   },
-   "dry": {
-    "filled": [
-     "Keys after it opens=Orbit Runner (USA)",
-     "Play with=Orbit Runner (USA)"
-    ],
-    "outcome": "validation",
-    "validation": "Nothing is launching games: no test run or recording is going."
-   }
-  },
-  "Generate Media / 4. Placeholders for games with no video and no picture / Make placeholders": {
+  "Generate Media / 2. What to make / Make placeholders": {
    "apply": {
     "commands": [
      {
@@ -1353,7 +1276,341 @@
     "outcome": "command"
    }
   },
-  "Generate Media / 4. Placeholders for games with no video and no picture / New \"No Video\" clip for every wheel": {
+  "Generate Media / 2. What to make / Make wheel pictures": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media wheel-pictures --system \"Nintendo Entertainment System\" --style chrome --colors #ff8800,#ff8800,#ff8800 --apply"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 2. What to make / Middle": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Generate Media / 2. What to make / Picture…": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Generate Media / 2. What to make / Record videos…": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor generate-media record --system \"Nintendo Entertainment System\" --count 5 --seconds 35 --wait 20 --settle 40 --minutes 30 --keys-file \"<CAB>/Lists/record keys.txt\" --crop auto --yes --apply"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 2. What to make / Show Main Menu logo": {
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media wheel-pictures --system \"Main Menu\" --game \"Nintendo Entertainment System\" --style chrome --colors #ff8800,#ff8800,#ff8800 --redraw --no-copy"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 2. What to make / Show Main Menu video clips": {
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media menu-video --system \"Nintendo Entertainment System\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 2. What to make / Show games to open": {
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media record --system \"Nintendo Entertainment System\" --count 5 --wait 20 --settle 40 --minutes 30 --screenshots --keys-file \"<CAB>/Lists/record keys.txt\" --crop auto"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 2. What to make / Show games to record": {
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media record --system \"Nintendo Entertainment System\" --count 5 --seconds 35 --wait 20 --settle 40 --minutes 30 --keys-file \"<CAB>/Lists/record keys.txt\" --crop auto"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 2. What to make / Show launch screens": {
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media launch-screens --system \"Nintendo Entertainment System\" --picture \"<CAB>/HyperSpin/Media/MAME/Images/Wheel/pacman.png\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 2. What to make / Show placeholders": {
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media placeholders --system \"Nintendo Entertainment System\" --kind clip --background blue"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 2. What to make / Show wheel pictures": {
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media wheel-pictures --system \"Nintendo Entertainment System\" --style chrome --colors #ff8800,#ff8800,#ff8800"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 2. What to make / Stop after this game": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Nothing is launching games: no test run or recording is going."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Nothing is launching games: no test run or recording is going."
+   }
+  },
+  "Generate Media / 2. What to make / Stop after this game [filled]": {
+   "apply": {
+    "filled": [
+     "Preview with=Orbit Runner (USA)",
+     "Press these keys=Orbit Runner (USA)",
+     "Play with=Orbit Runner (USA)"
+    ],
+    "outcome": "validation",
+    "validation": "Nothing is launching games: no test run or recording is going."
+   },
+   "dry": {
+    "filled": [
+     "Preview with=Orbit Runner (USA)",
+     "Press these keys=Orbit Runner (USA)",
+     "Play with=Orbit Runner (USA)"
+    ],
+    "outcome": "validation",
+    "validation": "Nothing is launching games: no test run or recording is going."
+   }
+  },
+  "Generate Media / 2. What to make / Take screenshots…": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor generate-media record --system \"Nintendo Entertainment System\" --count 5 --wait 20 --settle 40 --minutes 30 --screenshots --keys-file \"<CAB>/Lists/record keys.txt\" --crop auto --yes --apply"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 2. What to make / Top": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Generate Media / 3. Check and put in / Delete batch…": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media delete \"2026-01-01_120000 wheel pictures\" --apply"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media delete \"2026-01-01_120000 wheel pictures\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 3. Check and put in / Look at it": {
+   "apply": {
+    "outcome": "opened"
+   },
+   "dry": {
+    "outcome": "opened"
+   }
+  },
+  "Generate Media / 3. Check and put in / Open folder": {
+   "apply": {
+    "outcome": "opened"
+   },
+   "dry": {
+    "outcome": "opened"
+   }
+  },
+  "Generate Media / 3. Check and put in / Put in": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media put-in \"2026-01-01_120000 wheel pictures\" --apply"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 3. Check and put in / Put in all waiting": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media put-in --all --apply"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 3. Check and put in / Show all waiting": {
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media put-in --all"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 3. Check and put in / Show what goes in": {
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media put-in \"2026-01-01_120000 wheel pictures\""
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 3. Check and put in / Undo > Show only the games named in step 1": {
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick one system in the sidebar, and type the games to take out under Only these games."
+   }
+  },
+  "Generate Media / 3. Check and put in / Undo > Show only the games named in step 1 [filled]": {
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media undo --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\""
+     }
+    ],
+    "filled": [
+     "Only these games=Orbit Runner (USA)"
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 3. Check and put in / Undo > Show the last put-in": {
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media undo"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 3. Check and put in / Undo > Take out only the games named in step 1": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Pick one system in the sidebar, and type the games to take out under Only these games."
+   }
+  },
+  "Generate Media / 3. Check and put in / Undo > Take out only the games named in step 1 [filled]": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media undo --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --apply"
+     }
+    ],
+    "filled": [
+     "Only these games=Orbit Runner (USA)"
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / 3. Check and put in / Undo > Take out the last put-in": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor generate-media undo --apply"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / Clean up now": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor test --recover"
+     }
+    ],
+    "outcome": "command"
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor test --recover"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Generate Media / More options / Browse…": {
+   "apply": {
+    "outcome": "dialog"
+   },
+   "dry": {
+    "outcome": "dialog"
+   }
+  },
+  "Generate Media / More options / New \"No Video\" clip for every system": {
    "apply": {
     "commands": [
      {
@@ -1373,12 +1630,12 @@
     "outcome": "command"
    }
   },
-  "Generate Media / 4. Placeholders for games with no video and no picture / Remove placeholders": {
+  "Generate Media / More options / Remove placeholders…": {
    "apply": {
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor generate-media remove --system \"Nintendo Entertainment System\" --apply"
+      "run": "spindoctor generate-media remove --system \"Nintendo Entertainment System\""
      }
     ],
     "outcome": "command"
@@ -1393,113 +1650,12 @@
     "outcome": "command"
    }
   },
-  "Generate Media / 4. Placeholders for games with no video and no picture / Show placeholders": {
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor generate-media placeholders --system \"Nintendo Entertainment System\" --kind clip --background blue"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Generate Media / 5. Launch screens (RocketLauncher) / Folder…": {
-   "apply": {
-    "outcome": "dialog"
-   },
-   "dry": {
-    "outcome": "dialog"
-   }
-  },
-  "Generate Media / 5. Launch screens (RocketLauncher) / Make launch screens": {
+  "Generate Media / More options / Remove the drawn pictures…": {
    "apply": {
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor generate-media launch-screens --system \"Nintendo Entertainment System\" --picture \"<CAB>/Staging\" --apply"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Generate Media / 5. Launch screens (RocketLauncher) / Picture…": {
-   "apply": {
-    "outcome": "dialog"
-   },
-   "dry": {
-    "outcome": "dialog"
-   }
-  },
-  "Generate Media / 5. Launch screens (RocketLauncher) / Show launch screens": {
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor generate-media launch-screens --system \"Nintendo Entertainment System\" --picture \"<CAB>/Staging\""
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Generate Media / 6. Put it in / Look at it": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "No batch is waiting: make something first."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "No batch is waiting: make something first."
-   }
-  },
-  "Generate Media / 6. Put it in / Put in": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "No batch is waiting: make something first."
-   }
-  },
-  "Generate Media / 6. Put it in / Put in all waiting": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor generate-media put-in --all --apply"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Generate Media / 6. Put it in / Refresh": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Generate Media / 6. Put it in / Show all waiting": {
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor generate-media put-in --all"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Generate Media / 6. Put it in / Show what goes in": {
-   "dry": {
-    "outcome": "validation",
-    "validation": "No batch is waiting: make something first."
-   }
-  },
-  "Generate Media / 6. Put it in / Undo last": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor generate-media undo --apply"
+      "run": "spindoctor generate-media remove --system \"Nintendo Entertainment System\" --kind drawn"
      }
     ],
     "outcome": "command"
@@ -1508,44 +1664,8 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor generate-media undo"
+      "run": "spindoctor generate-media remove --system \"Nintendo Entertainment System\" --kind drawn"
      }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Generate Media / 6. Put it in / Undo these games": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "Pick one system in the sidebar and type the games to take out in Game names."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "Pick one system in the sidebar and type the games to take out in Game names."
-   }
-  },
-  "Generate Media / 6. Put it in / Undo these games [filled]": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor generate-media undo --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --apply"
-     }
-    ],
-    "filled": [
-     "Game names=Orbit Runner (USA)"
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor generate-media undo --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\""
-     }
-    ],
-    "filled": [
-     "Game names=Orbit Runner (USA)"
     ],
     "outcome": "command"
    }
@@ -3829,58 +3949,7 @@
     "outcome": "dialog"
    }
   },
-  "Test games / Last run / Open report": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "No test runs yet."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "No test runs yet."
-   }
-  },
-  "Test games / Last run / Open run folder": {
-   "apply": {
-    "outcome": "validation",
-    "validation": "No test runs yet."
-   },
-   "dry": {
-    "outcome": "validation",
-    "validation": "No test runs yet."
-   }
-  },
-  "Test games / Launch games": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 2,
-      "run": "spindoctor test --system \"Nintendo Entertainment System\" --per-system 3 --seed 1 --seconds 20 --cleanup report --apply"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Test games / Re-test failed": {
-   "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor test --only-failed --seconds 20 --cleanup report --apply"
-     }
-    ],
-    "outcome": "command"
-   },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor test --only-failed --seconds 20 --cleanup report"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Test games / Recover now": {
+  "Test games / Clean up now": {
    "apply": {
     "commands": [
      {
@@ -3900,33 +3969,128 @@
     "outcome": "command"
    }
   },
-  "Test games / Resume last run": {
+  "Test games / Launch games…": {
    "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor test --resume --apply"
-     }
-    ],
-    "outcome": "command"
+    "outcome": "validation",
+    "validation": "Type the names of the games to test, or pick another choice."
    },
-   "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor test --resume"
-     }
-    ],
-    "outcome": "command"
-   }
-  },
-  "Test games / Show games": {
    "dry": {
     "commands": [
      {
       "exit": 0,
       "run": "spindoctor test --system \"Nintendo Entertainment System\" --per-system 3 --seed 1 --seconds 20 --cleanup report"
      }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Test games / Launch games… [filled]": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 1,
+      "run": "spindoctor test --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --all --seconds 20 --cleanup report --apply"
+     }
+    ],
+    "filled": [
+     "Games=Orbit Runner (USA)"
+    ],
+    "outcome": "command"
+   }
+  },
+  "Test games / Results / Continue": {
+   "apply": {
+    "outcome": "ui"
+   },
+   "dry": {
+    "outcome": "ui"
+   }
+  },
+  "Test games / Results / Open folder": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "No test runs yet."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "No test runs yet."
+   }
+  },
+  "Test games / Results / Open report": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "No test runs yet."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "No test runs yet."
+   }
+  },
+  "Test games / Results / RocketLauncher log": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Pick a game in the results first."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick a game in the results first."
+   }
+  },
+  "Test games / Results / Screenshot": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Pick a game in the results first."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick a game in the results first."
+   }
+  },
+  "Test games / Results / Test again": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Pick a game in the results first."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick a game in the results first."
+   }
+  },
+  "Test games / Results / Test all failed": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "No test runs yet."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "No test runs yet."
+   }
+  },
+  "Test games / Show games": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Type the names of the games to test, or pick another choice."
+   },
+   "dry": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor test --system \"Nintendo Entertainment System\" --per-system 3 --seed 1 --seconds 20 --cleanup report"
+     }
+    ],
+    "outcome": "command"
+   }
+  },
+  "Test games / Show games [filled]": {
+   "apply": {
+    "commands": [
+     {
+      "exit": 0,
+      "run": "spindoctor test --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --all --seconds 20 --cleanup report"
+     }
+    ],
+    "filled": [
+     "Games=Orbit Runner (USA)"
     ],
     "outcome": "command"
    }
@@ -3939,6 +4103,36 @@
    "dry": {
     "outcome": "validation",
     "validation": "Nothing is launching games: no test run or recording is going."
+   }
+  },
+  "Test games / Stop after this game [filled]": {
+   "apply": {
+    "filled": [
+     "Games=Orbit Runner (USA)"
+    ],
+    "outcome": "validation",
+    "validation": "Nothing is launching games: no test run or recording is going."
+   },
+   "dry": {
+    "filled": [
+     "Games=Orbit Runner (USA)"
+    ],
+    "outcome": "validation",
+    "validation": "Nothing is launching games: no test run or recording is going."
+   }
+  },
+  "Test games / What to test / Pick several…": {
+   "apply": {
+    "outcome": "window",
+    "windows": [
+     "Systems to test"
+    ]
+   },
+   "dry": {
+    "outcome": "window",
+    "windows": [
+     "Systems to test"
+    ]
    }
   },
   "Window / Apply changes: OFF": {
@@ -4491,6 +4685,10 @@
    "exit": 0,
    "run": "spindoctor generate-config --system \"Nintendo Entertainment System\" --apply"
   },
+  "generate-media delete <BATCH>": {
+   "exit": 1,
+   "run": "spindoctor generate-media delete <BATCH>"
+  },
   "generate-media launch-screens --system <SYSTEM> --apply": {
    "exit": 0,
    "run": "spindoctor generate-media launch-screens --system \"Nintendo Entertainment System\" --apply"
@@ -4516,7 +4714,7 @@
    "run": "spindoctor generate-media placeholders --system \"Nintendo Entertainment System\" --apply"
   },
   "generate-media put-in": {
-   "exit": 1,
+   "exit": 0,
    "run": "spindoctor generate-media put-in"
   },
   "generate-media put-in --all --apply": {
@@ -4524,7 +4722,7 @@
    "run": "spindoctor generate-media put-in --all --apply"
   },
   "generate-media put-in --apply": {
-   "exit": 1,
+   "exit": 0,
    "run": "spindoctor generate-media put-in --apply"
   },
   "generate-media record --system <SYSTEM> --count 5": {

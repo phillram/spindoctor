@@ -1537,6 +1537,79 @@ def list_runs(root: Path, kind: str = "test") -> list[tuple[Path, dict]]:
                   key=lambda r: r[0].name, reverse=True)
 
 
+def summarize_run(run_dir: Path, info: dict, rows: Optional[list[dict]] = None) -> dict:
+    """What a run picked, and how far it got: its folder's ``name``, ``systems``
+    in plan order, how many games it had to launch (``planned``), how many of
+    those have a result (``tested``), ``counts`` by status, ``state`` (finished,
+    interrupted, or not finished), and how many ``damaged`` lines were left
+    out.  *rows* are its results when the caller has read them."""
+    damaged: list[str] = []
+    plan = read_csv(run_dir / "plan.csv")
+    if rows is None:
+        rows = read_csv(run_dir / "results.csv", damaged)
+    counts: dict[str, int] = {}
+    for r in rows:
+        counts[r.get("Status", "")] = counts.get(r.get("Status", ""), 0) + 1
+    tested = len(rows) - counts.get(SKIPPED, 0)
+    return {
+        "name": run_dir.name,
+        "systems": list(dict.fromkeys(r["System"] for r in plan or rows if r.get("System"))),
+        # A run from before plan.csv was kept has only its results to go by.
+        "planned": max(tested, sum(1 for r in plan if not r.get("Reason"))),
+        "tested": tested,
+        "counts": counts,
+        "state": ("finished" if info.get("finished") else
+                  "interrupted" if info.get("interrupted") else "not finished"),
+        "damaged": len(damaged),
+    }
+
+
+# What to try first for each way a launch goes wrong, by how its reason starts.
+_FIXES = tuple((re.compile(pattern, re.I), fix) for pattern, fix in (
+    (r"Couldn't start RocketLauncher",
+     "Check the RocketLauncher folder in your settings, and that no virus scanner blocks RocketLauncher.exe."),
+    (r"RocketLauncher showed a pop-up",
+     "Put right what the pop-up says, in RocketLauncherUI. It often names a file or a folder that isn't there."),
+    (r"Pop-up window appeared",
+     "Start the game by hand and answer the pop-up. If it comes back every time, turn it off in the "
+     "emulator's own settings."),
+    (r"The emulator crashed",
+     "Open the game in the emulator itself. If it crashes there too, try another copy of the game, or "
+     "another version of the emulator."),
+    (r"Game didn't start: nothing opened",
+     "Start the game by hand. If it only takes long to load, allow more time with the test_launch_timeout "
+     "setting."),
+    (r"Game didn't start: RocketLauncher closed",
+     "Read the RocketLauncher log of this launch: its last lines say where it gave up."),
+    (r"Game closed by itself",
+     "Open the game in the emulator itself to see its own message. A missing BIOS file or a bad copy of the "
+     "game often does this."),
+    (r"RocketLauncher closed after .* still running",
+     "Tell RocketLauncher which program to wait for, in the game's module settings in RocketLauncherUI."),
+    (r".* stopped responding",
+     "Start the game by hand and wait. If it goes on after a while, run each game for more seconds."),
+    (r"Screen looked black",
+     "Look at the screenshot, then run the game for more seconds: it may still have been loading."),
+    (r"The exit key didn't close it",
+     "Check the exit key of this system in RocketLauncherUI, and that the emulator closes with it."),
+    (r"The game window was not in front",
+     "Close other programs that open windows, then test the game again."),
+    (r"The emulator is running but no game window",
+     "Look at the screenshot. If the game is there, it runs fine and this can be ignored."),
+    (r"RocketLauncher logged an error",
+     "Read the RocketLauncher log of this launch. If the game plays well, this can be ignored."),
+))
+
+
+def suggested_fix(row: dict) -> str:
+    """What to try for a game with the result *row* (``results.csv``): the fix
+    saved with it, or the usual one for its reason ("" for a game that passed)."""
+    if row.get("Fix") or row.get("Status") not in (WARN, FAIL):
+        return row.get("Fix") or ""
+    reason = row.get("Reason") or ""
+    return next((fix for pattern, fix in _FIXES if pattern.match(reason)), "")
+
+
 def plan_rows(plan: Plan) -> list[dict]:
     return [{"System": g.system, "Game": g.game, "Description": g.description, "Genre": g.genre,
              "Emulator": g.emulator, "Reason": g.reason, "Fix": g.fix, "Doctor": g.doctor}
@@ -1770,7 +1843,8 @@ def run_plan(
                 "System": item.system, "Game": item.game, "Status": result.status,
                 "Reason": result.reason, "Details": "\n".join(result.details),
                 "Emulator": item.emulator, "Seconds": result.seconds,
-                "Screenshot": result.screenshot, "Log": result.log, "Fix": "", "Doctor": item.doctor,
+                "Screenshot": result.screenshot, "Log": result.log,
+                "Fix": suggested_fix({"Status": result.status, "Reason": result.reason}), "Doctor": item.doctor,
                 "Cleaned": cleaned, "Tested": datetime.now().isoformat(sep=" ", timespec="seconds"),
             }], append=True)
             if on_result is not None:

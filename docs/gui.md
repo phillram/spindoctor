@@ -294,23 +294,40 @@ already runs for that system. See [light-gun limitations](lightgun.md).
 
 ### Test games
 
-Choose system(s), genre, names or a random count; preview with **Show games**.
-With Apply on, **Launch games** says how many games that is and how long they
-take, then runs those same games through RocketLauncher.
-Options include opening HyperSpin first and reporting/removing newly created
-files. View failures, screenshots and the HTML report; resume, re-test or recover
-an interrupted run. Leave the cabinet alone while tests run.
+Pick the sidebar's system, **All systems**, or **Pick several…**, then a genre
+and a random number of games, every game, or games by name. **Show games** lists
+them. With Apply on, **Launch games** says how many that is and how long they
+take, then runs those same games through RocketLauncher. Leave the cabinet alone
+while tests run; **Stop after this game** shows while they do.
+
+**More options** has opening HyperSpin first (with its intro, and leaving it open
+at the end), skipped systems, what happens to files the games create, and random
+games only from some names.
+
+**Results** lists every run, newest first. Pick one to see its games, and a game
+to see why it failed and what to try. From there: **Test again**, **Test all
+failed**, its screenshot and RocketLauncher log, the report, and the run's
+folder. **Continue** shows beside a run that didn't finish, and **Clean up now**
+at the top of the page after a run that was cut off.
 
 ![Test games](screenshots/12-test-games.png)
 
 ### Generate Media
 
-Show what a wheel is missing; draw wheel pictures, record videos or screenshots
-from the games, make "No video found" placeholders, and make RocketLauncher
-launch screens from each game's own picture (or one you pick); then look at the batch,
-put it in, or undo the last one (**Undo these games**: only the games typed in
-Game names, from any put-in). With Apply on, **Record games** asks first and
-takes over the screen. Works without internet.
+Works without internet, in three steps:
+
+1. **Which games**: the sidebar's system or **All systems**, and games by name if
+   you want only some. **Show what's missing** counts them.
+2. **What to make**: wheel pictures, videos, screenshots, a system's Main Menu
+   logo or video, launch screens, or "No video found" placeholders. Only that
+   kind's options show, with the rare ones under **More options**. With Apply on,
+   recording asks first and takes over the screen. The title design and the
+   recording settings are there again the next time you start SpinDoctor.
+3. **Check and put in**: the list says what each batch holds, and whether it is
+   in HyperSpin yet. **Look at it**, **Put in**, **Open folder**, and **Delete
+   batch…** are for the one you pick, and **Put in all waiting** takes the rest.
+   **Undo** takes out the last put-in, or only the games named in step 1.
+
 [Guide](generate-media.md).
 
 ![Generate Media](screenshots/13-generate-media.png)
@@ -422,7 +439,7 @@ releases; disable with `SPINDOCTOR_NO_UPDATE_CHECK=1`.
 
 **Stop** can terminate an ordinary worker before its cleanup completes.
 For launch tests and recordings it first requests orderly closure and statistics restoration;
-**Stop after this game** lets the open game finish its test or recording first. If interrupted, use **Recover now** or
+**Stop after this game** lets the open game finish its test or recording first. If interrupted, use **Clean up now** or
 `spindoctor test --recover` before rebuilding ranked wheels.
 
 ## Refreshing screenshots
