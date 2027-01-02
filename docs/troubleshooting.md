@@ -419,6 +419,7 @@ not all identifying data.
 | Test launches skew play times, play counts and Most Played | `scrub --stats --keep-game "<game>"` (once per game you really played) clears the rest; `--system` / `--game` clear just some. Add `--backup-dir`, close RocketLauncher, run it with `--apply`, then rebuild Recently Played and Most Played. GUI: Custom Wheels → Reset wheel data. [Workflow](workflows.md#daily-wheel-refresh). |
 | Recently Played is empty or misses games, and Windows isn't set to English | RocketLauncher writes the last-played date in the Windows language. Older builds read only English dates and left every other game out; current builds read the month in most European languages, Chinese, Japanese, and Korean. Many languages have no AM/PM sign, so RocketLauncher's 12-hour time doesn't say which half of the day it was: games played on one day can then be out of order. `recent list` names a date it can't read, such as `05/06/2026`, which could be May or June. |
 | Recently Played or Most Played lost games or art after a wheel was retired | They read the list and media of the system the statistics name: [retire the old wheels](combined-wheels.md#retire-the-old-wheels). |
+| "favorites.json is unreadable", and the Favorites wheel isn't refreshed | The file was cut short, or a hand edit broke it. SpinDoctor leaves it and the wheel as they are, and keeps a copy beside it, `favorites.corrupt-<date>.json`. The message says where the file goes wrong: fix it there, or delete it to start again with no favorites (every rebuild still imports HyperSpin's own lists). |
 | Missing synthetic art after move | Verify source media, redirects and mirror mode, then rebuild. Hardlinks cannot cross filesystems; auto mode falls back to copies. |
 | `stats-report` shows Sessions `-1` for a game played once (35 for one played 37 times), or RocketLauncher's `Data\Statistics\<System>.ini` has `Number_of_Times_Played=-1` and a negative `Average_Time_Played` (0 and a blank average after two plays) | RocketLauncher saves its play count two below the real number: its first read of a new game's count gets RIni's "no such section" code, -2, and adds 1. Its own Pause menu shows the same numbers. Current builds of `stats-report`, its CSV/JSON exports and `recent list` add 2 to counts from `Data\Statistics` (and `Global Statistics.ini`) and work each average out as total time ÷ real plays. Nothing is written to those files. |
 | Custom logo not replaced by installer | Intentional: existing art is preserved. Back it up and remove/replace it deliberately. |
@@ -510,7 +511,9 @@ running and wrote its settings on exit. See [start-up logos](start-up-logos.md).
 ## Launch tests
 
 - **Ranked wheels refuse unfinished test:** run `test --recover`; do not erase
-  the active marker. Recovery closes owned processes and restores statistics.
+  the active marker. Recovery closes owned processes and takes the cut-off
+  launch out of the statistics. If it says the run can't be finished, follow
+  what it says: connect the drive, or delete the marker it names.
 - **Game works manually but test fails:** inspect its screenshot, RL log and
   selected emulator. Raise launch timeout for slow extraction; distinguish
   helper EXEs from the actual game using `test_helper_processes`.

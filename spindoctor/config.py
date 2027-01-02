@@ -7,8 +7,8 @@ import shutil
 import sys
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
-from pathlib import Path
-from typing import Optional
+from pathlib import Path, PureWindowsPath
+from typing import Any, Optional
 
 
 CONFIG_DIR = Path.home() / ".spindoctor"
@@ -162,6 +162,16 @@ DEFAULT_LEDBLINKY_COLORS: dict[str, str] = {
     "start": "FFFFFF",
     "coin": "FF8000",  # orange
 }
+
+
+#: The settings that hold one folder or program or file.
+PATH_SETTINGS = frozenset({
+    "roms_dir", "hyperspin_dir", "emulators_dir", "rocketlauncher_dir", "ledblinky_dir", "output_dir",
+    "auto_audit_export_dir", "intro_randomizer_dir", "intro_video_target", "mame_executable",
+    "demulshooter_path", "ffmpeg_path", "backup_dir", "atomic_tmp_dir", "test_results_dir",
+})
+#: Those of them that may be just a program's name, which is then looked for on PATH.
+_ON_PATH = frozenset({"mame_executable", "ffmpeg_path"})
 
 
 @dataclass
@@ -421,15 +431,55 @@ class Config:
         if self.load_error:
             return False, [self.load_error]
         errors = []
-        if not self.roms_dir:
-            errors.append("roms_dir is not set")
-        elif not Path(self.roms_dir).exists():
-            errors.append(f"roms_dir does not exist: {self.roms_dir}")
-        if not self.hyperspin_dir:
-            errors.append("hyperspin_dir is not set")
-        elif not Path(self.hyperspin_dir).exists():
-            errors.append(f"hyperspin_dir does not exist: {self.hyperspin_dir}")
+        for key in ("roms_dir", "hyperspin_dir"):
+            folder = getattr(self, key)
+            if not folder:
+                errors.append(f"{key} is not set")
+                continue
+            try:
+                if not Path(folder).exists():
+                    errors.append(f"{key} does not exist: {folder}")
+            except OSError as exc:
+                errors.append(f"{key} can't be opened: {folder} ({exc.strerror or exc}). "
+                              "If it needs a login, open it in File Explorer first.")
         return len(errors) == 0, errors
+
+    # ── typed values ───────────────────────────────────────────────────────────
+
+    @staticmethod
+    def clean_value(key: str, typed: str) -> str:
+        """What to save for a *typed* text setting.
+
+        A path loses the quotes Windows' "Copy as path" puts around it. Raises
+        ``ValueError`` for one that isn't a full path: which folder it means
+        would depend on where SpinDoctor is started.
+        """
+        value = typed.strip()
+        if key not in PATH_SETTINGS:
+            return value
+        value = value.strip('"').strip()
+        if len(value) > 1 and value[0] == value[-1] == "'":
+            value = value[1:-1].strip()
+        if key in _ON_PATH and value == PureWindowsPath(value).name:
+            return value
+        if value and not (Path(value).is_absolute() or PureWindowsPath(value).is_absolute()):
+            raise ValueError(f"{value} isn't a full path. Type all of it, such as D:\\Games.")
+        return value
+
+    @classmethod
+    def clean_folder(cls, key: str, typed: str) -> str:
+        """:meth:`clean_value` for a folder that has to be there: raises
+        ``ValueError`` as well when it is blank or can't be found."""
+        value = cls.clean_value(key, typed)
+        if not value:
+            raise ValueError("this can't be blank.")
+        try:
+            found = Path(value).is_dir()
+        except OSError as exc:
+            raise ValueError(f"{value} can't be opened ({exc.strerror or exc}).") from exc
+        if not found:
+            raise ValueError(f"there is no folder {value}.")
+        return value
 
     # ── ignore list helpers ────────────────────────────────────────────────────
 
@@ -525,15 +575,20 @@ class ConfigUnreadableError(OSError):
     """``config.json`` holds settings that can't be read, so it isn't written over."""
 
 
-def _parse_config(raw: bytes) -> Config:
+def parse_json(raw: bytes) -> Any:
     """Raises ``ValueError`` saying where *raw* goes wrong."""
     try:
-        data = json.loads(raw.decode("utf-8-sig"))  # some editors save with a BOM
+        return json.loads(raw.decode("utf-8-sig"))  # some editors save with a BOM
     except UnicodeDecodeError as exc:
         line = raw.count(b"\n", 0, exc.start) + 1
         raise ValueError(f"line {line}: it isn't saved as UTF-8 text") from exc
     except json.JSONDecodeError as exc:
         raise ValueError(f"line {exc.lineno}, column {exc.colno}: {exc.msg}") from exc
+
+
+def _parse_config(raw: bytes) -> Config:
+    """Raises ``ValueError`` saying where *raw* goes wrong."""
+    data = parse_json(raw)
     if not isinstance(data, dict):
         raise ValueError("the settings aren't inside one pair of { }")
     return Config.from_dict(data)
@@ -568,17 +623,17 @@ def refuse_unreadable_config() -> None:
         raise ConfigUnreadableError(_describe_problem(problem))
 
 
-def _keep_copy(raw: bytes) -> str:
+def keep_unreadable_copy(path: Path, raw: bytes) -> str:
     """Copy the unreadable file once per version of it; returns a note saying where."""
     from ._utils import unique_path
 
     try:
-        for copy in CONFIG_FILE.parent.glob("config.corrupt-*.json"):
+        for copy in path.parent.glob(f"{path.stem}.corrupt-*.json"):
             if copy.read_bytes() == raw:
                 return f" A copy is in {copy}."
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        backup = unique_path(CONFIG_FILE.with_suffix(f".corrupt-{stamp}.json"))
-        shutil.copy2(CONFIG_FILE, backup)
+        backup = unique_path(path.with_suffix(f".corrupt-{stamp}.json"))
+        shutil.copy2(path, backup)
         backup.touch()  # self-doctor --fix deletes by age, which starts now
     except OSError:
         return ""
@@ -602,14 +657,21 @@ def load_config() -> Config:
         config = Config()
         config.load_error = _describe_problem(str(exc))
         print(
-            f"spindoctor: warning — using default settings: {config.load_error}{_keep_copy(raw)}",
+            f"spindoctor: warning — using default settings: {config.load_error}{keep_unreadable_copy(CONFIG_FILE, raw)}",
             file=sys.stderr,
         )
         return config
 
 
+def _unknown_settings() -> dict:
+    """What ``config.json`` holds that isn't a setting here: added by hand, or by another version."""
+    if not CONFIG_FILE.exists():
+        return {}
+    return {k: v for k, v in parse_json(CONFIG_FILE.read_bytes()).items() if k not in Config.__dataclass_fields__}
+
+
 def save_config(config: Config) -> None:
-    """Write *config* to ``config.json``.
+    """Write *config* to ``config.json``, and keep what the file holds besides.
 
     Raises :class:`ConfigUnreadableError` when the file holds something that
     can't be read, or when *config* stands in for such a file: its settings
@@ -622,7 +684,8 @@ def save_config(config: Config) -> None:
         raise ConfigUnreadableError(config.load_error)
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     try:
-        atomic_write_bytes(CONFIG_FILE, json.dumps(config.to_dict(), indent=2).encode("utf-8"))
+        settings = {**config.to_dict(), **_unknown_settings()}
+        atomic_write_bytes(CONFIG_FILE, json.dumps(settings, indent=2).encode("utf-8"))
     except OSError as exc:
         raise OSError(humanize_oserror(exc, action="save config.json")) from exc
     reset_override_cache()

@@ -12,8 +12,11 @@ for real where it is installed.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -23,7 +26,7 @@ from rich.console import Console
 import spindoctor.cli as cli_mod
 import spindoctor.config as config_mod
 import spindoctor.media as media_mod
-from spindoctor import introvideo as iv
+from spindoctor import _runtime, introvideo as iv
 from spindoctor.cli import cli
 from spindoctor.config import Config
 from tests.test_videoflags import MAIN, SET5, _box, flv, mp4
@@ -185,7 +188,7 @@ def _fake_ffmpeg(monkeypatch, *outputs: bytes, fail: str = ""):
     """Each ffmpeg run writes the next of *outputs* to its output file."""
     calls = []
 
-    def run(cmd, timeout):
+    def run(cmd, timeout, stopped=None):
         calls.append(cmd)
         if fail:
             return fail
@@ -198,12 +201,13 @@ def _fake_ffmpeg(monkeypatch, *outputs: bytes, fail: str = ""):
 def test_ffmpeg_runs_at_normal_priority_without_a_window(monkeypatch):
     # Below normal, other work on the cabinet left ffmpeg a sixth of the processor.
     seen = {}
+    real = subprocess.Popen
 
-    def run(cmd, **kwargs):
+    def popen(cmd, **kwargs):
         seen.update(kwargs)
-        return subprocess.CompletedProcess(cmd, 0, b"", b"")
-    monkeypatch.setattr(iv.subprocess, "run", run)
-    assert iv._run_ffmpeg(["ffmpeg"], 600) is None
+        return real(cmd, **kwargs)
+    monkeypatch.setattr(iv.subprocess, "Popen", popen)
+    assert iv._run_ffmpeg([sys.executable, "-c", ""], 600) is None
     assert seen["creationflags"] == iv._CREATE_NO_WINDOW
 
 
@@ -222,7 +226,7 @@ def test_convert_puts_the_mp4_in_and_the_original_in_disabled(pool, monkeypatch)
     assert (pool_dir / "Bad Apple.mp4").read_bytes() == playable(7)
     assert (pool_dir / "Disabled" / "Bad Apple.mkv").read_bytes() == MKV
     assert sorted(p.name for p in pool_dir.iterdir()) == ["Bad Apple.mp4", "Disabled"]
-    assert len(calls) == 1 and calls[0][-1].endswith("Bad Apple.mp4.part")
+    assert len(calls) == 1 and calls[0][-1].endswith(".part")
     # The swap now picks it.
     assert iv.swap_video(cfg).picked == "Bad Apple.mp4"
 
@@ -277,6 +281,59 @@ def test_convert_says_where_the_files_are_when_a_move_fails(pool, monkeypatch):
     why = iv.convert_video(cfg, plan, "ffmpeg", "ffprobe")
     assert why.startswith("Bad Apple.mp4 is in the pool, but the original couldn't move to Disabled\\: ")
     assert sorted(p.name for p in pool_dir.iterdir()) == ["Bad Apple.mkv", "Bad Apple.mp4", "Disabled"]
+
+
+#: The CLI converting one video, with a made-up ffmpeg that writes its own
+#: process number to the partial file and never ends.
+_ENDLESS = """
+import sys
+from spindoctor import cli, config, introvideo as iv, media
+cfg = config.Config()
+cfg.intro_randomizer_dir = sys.argv[1]
+cli._cfg = lambda *a, **k: cfg
+media._find_ffmpeg = lambda *a: ("ffmpeg", "ffprobe")
+iv.plan_conversions = lambda *a, **k: [iv.ConvertPlan("Bad Apple.mkv", "x", output="Bad Apple.mp4")]
+writes = "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(60)"
+iv.convert_command = lambda _f, _s, part, _p, **k: [sys.executable, "-c", writes, str(part)]
+cli.cli(["introvideo", "convert", "--apply", "--max-size", "keep"])
+"""
+
+
+def test_stop_ends_ffmpeg_and_removes_its_partial_file(pool):
+    _cfg, pool_dir = pool
+    (pool_dir / "Bad Apple.mkv").write_bytes(MKV)
+    proc = subprocess.Popen([sys.executable, "-c", _ENDLESS, str(pool_dir)],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    ffmpeg = 0
+    try:
+        until = time.monotonic() + 30
+        while not ffmpeg:
+            assert proc.poll() is None and time.monotonic() < until, proc.communicate()[0]
+            time.sleep(0.05)
+            ffmpeg = next((int(p.read_text() or 0) for p in pool_dir.glob("*.part")), 0)
+        _runtime.stop_worker(proc, timeout=20)
+        output = proc.communicate(timeout=20)[0].decode("utf-8", "replace")
+        assert [p.name for p in pool_dir.iterdir()] == ["Bad Apple.mkv"]
+        with pytest.raises(OSError):
+            os.kill(ffmpeg, 9)
+        assert proc.returncode == 1 and "Stopped." in output
+    finally:
+        for end in (proc.kill, lambda: ffmpeg and os.kill(ffmpeg, 9)):
+            try:
+                end()
+            except OSError:
+                pass
+
+
+def test_only_partial_files_of_a_conversion_that_is_gone_are_removed(pool):
+    cfg, pool_dir = pool
+    ended = subprocess.Popen([sys.executable, "-c", ""])
+    ended.wait()
+    left = [f"Bad Apple.mp4.{os.getpid()}.part", "Downloading.mp4.part", "Bad Apple.mkv"]
+    for name in [*left, f"Bad Apple.mp4.{ended.pid}.part"]:
+        (pool_dir / name).write_bytes(b"x")
+    assert iv.remove_leftovers(cfg) == [f"Bad Apple.mp4.{ended.pid}.part"]
+    assert sorted(p.name for p in pool_dir.iterdir()) == sorted(left)
 
 
 def test_a_blocked_plan_is_not_converted(pool):
@@ -505,7 +562,7 @@ def test_convert_never_overwrites_an_mp4_that_came_since_the_plan(pool, monkeypa
     _fake_probe(monkeypatch, {"Song.mkv": (H264, OPUS)})
     (plan,) = iv.plan_conversions(cfg, "ffprobe")
 
-    def run(command, _timeout):
+    def run(command, _timeout, _stopped=None):
         Path(command[-1]).write_bytes(playable())
         (pool_dir / "Song.mp4").write_bytes(b"copied in meanwhile")
 

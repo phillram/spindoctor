@@ -91,6 +91,44 @@ def test_a_file_made_again_after_removal_is_removed_again(tmp_path, home):
     assert [(r["After"], r["Action"]) for r in rows] == [("NES > Alpha", "removed"), ("NES > Bravo", "removed")]
 
 
+def test_every_removed_file_and_folder_keeps_its_own_copy(tmp_path, home):
+    saves = iter(("first", "second"))
+    cfg = build_cabinet(tmp_path)
+    fake = FakeWindows(Path(cfg.rocketlauncher_dir), [GameBehavior(), GameBehavior()])
+
+    def copied_in(f):
+        if f.current and f.t - f.current["t0"] == 2:
+            f.create("emu/mine/Notes.txt", next(saves))
+            (tmp_path / "emu" / "empty").mkdir()
+            f.watchers[2].added.add(str(tmp_path / "emu" / "empty"))
+
+    fake.on_sleep = copied_in
+    plan = gametest.Plan(games=[gametest.PlannedGame("NES", g) for g in ("Alpha", "Bravo")])
+    summary = gametest.run_plan(cfg, plan, gametest.RunSettings(**FAST), fake, cleanup="remove")
+    assert not (tmp_path / "emu" / "mine").exists() and not (tmp_path / "emu" / "empty").exists()
+    copies = [Path(r["Backup"]) for r in _rows(summary)]
+    assert [p.read_text(encoding="utf-8") for p in copies if p.is_file()] == ["first", "second"]
+    assert all(p.exists() for p in copies) and any(p.name == "empty" for p in copies)
+
+
+def test_spindoctors_own_folders_are_never_cleaned(tmp_path, home, monkeypatch):
+    """Inside a watched folder, the run's own screenshots and backups looked new."""
+    import spindoctor.config as config_mod
+
+    own = tmp_path / "hs" / "SpinDoctor"
+    monkeypatch.setattr(config_mod, "CONFIG_DIR", own / "settings")
+    folders = {"test_results_dir": "runs", "backup_dir": "backups", "atomic_tmp_dir": "scratch",
+               "output_dir": "output"}
+    made = ("settings/favorites.json", "backups/scrub-1/manifest.json", "scratch/x.tmp", "output/list.csv")
+    _cfg, _fake, summary = _run(
+        tmp_path, GameBehavior(creates=(SAVE, *(f"hs/SpinDoctor/{m}" for m in made))), mode="remove",
+        **{k: str(own / v) for k, v in folders.items()})
+    assert [Path(r["Path"]).name for r in _rows(summary)] == ["Alpha.srm"]
+    assert all((own / m).is_file() for m in made)
+    assert list(summary.run_dir.glob("screenshots/NES/Alpha.*"))
+    assert (own / "backups" / "test-cleanup" / summary.run_dir.name / "emu" / "saves" / "Alpha.srm").is_file()
+
+
 def test_skip_folders_and_running_programs_are_left_alone(tmp_path, home):
     cfg = build_cabinet(tmp_path)
     cfg.test_cleanup_skip = [str(tmp_path / "emu" / "saves")]
@@ -200,11 +238,13 @@ def test_recovery_sweeps_with_the_saved_baseline(tmp_path, home):
     gametest.Journal(run_dir / "journal.json", {"current": {}, "cleanup": {
         "mode": "remove", "roots": roots, "skip": [], "since": since}}).save()
     _testrun.set_active(run_dir, {"pid": 1})
-    (tmp_path / "emu" / "saves" / "Alpha.srm").write_text("made before the kill", encoding="utf-8")
+    (tmp_path / SAVE).write_text("made since the run began, by anyone", encoding="utf-8")
     report = gametest.recover(cfg, None)
-    assert "Checked for files the games created: 1 removed." in report.messages
-    assert not (tmp_path / SAVE).exists()
-    assert gametest.read_run(run_dir)["cleanup"]["removed"] == 1
+    # Only listed: nobody can tell whose it is any more.
+    assert any("None were removed" in m and "cleanup.csv" in m for m in report.messages)
+    assert (tmp_path / SAVE).exists()
+    clean = gametest.read_run(run_dir)["cleanup"]
+    assert (clean["mode"], clean["removed"], clean["left"]) == ("remove", 0, 1)
     assert json.loads((run_dir / "journal.json").read_text(encoding="utf-8"))["cleanup"] == {}
 
 

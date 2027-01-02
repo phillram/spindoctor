@@ -86,14 +86,18 @@ def test_add_video_apply_copies(layout, tmp_path):
     assert (pool_dir / "new.mp4").read_bytes() == b"new"
 
 
-def test_add_video_never_overwrites_existing(layout, tmp_path):
+@pytest.mark.parametrize("disabled", [False, True])
+def test_a_video_with_a_taken_name_is_added_under_a_free_one(layout, tmp_path, disabled):
     cfg, pool_dir, _target = layout
-    source = tmp_path / "Capcom Intro.mp4"
+    if disabled:
+        remove_videos(cfg, ["Capcom Intro.mp4"], apply=True)
+    source = tmp_path / "capcom intro.mp4"
     source.write_bytes(b"different bytes")
-    result = add_videos(cfg, [source], apply=True)[0]
-    assert result.already_present is True
-    assert result.copied is False
-    assert (pool_dir / "Capcom Intro.mp4").read_bytes() == CAPCOM
+    first, again = (add_videos(cfg, [source], apply=True)[0] for _ in range(2))
+    assert first.copied and first.dest.name == "capcom intro_2.mp4"
+    assert (pool_dir / "capcom intro_2.mp4").read_bytes() == b"different bytes"
+    assert again.already_present and not again.copied       # the same video isn't added twice
+    assert ((pool_dir / "Disabled" if disabled else pool_dir) / "Capcom Intro.mp4").read_bytes() == CAPCOM
 
 
 def test_add_video_missing_source_raises(layout, tmp_path):
@@ -166,17 +170,16 @@ def test_remove_never_deletes_the_file(layout):
     }
 
 
-def test_restore_conflict_when_pool_already_has_same_name(layout):
+@pytest.mark.parametrize("move, folder", [(remove_videos, "Disabled"), (restore_videos, "")])
+def test_two_videos_of_one_name_can_be_removed_and_restored(layout, move, folder):
     cfg, pool_dir, _target = layout
-    remove_videos(cfg, ["Capcom Intro.mp4"], apply=True)[0]
-    # A different file lands back in the pool under the same name.
-    (pool_dir / "Capcom Intro.mp4").write_bytes(b"conflict")
-    result = restore_videos(cfg, ["Capcom Intro.mp4"], apply=True)[0]
-    assert result.moved is False
-    assert result.reason == "conflict"
-    # Neither copy was touched.
-    assert (pool_dir / "Capcom Intro.mp4").read_bytes() == b"conflict"
-    assert (pool_dir / "Disabled" / "Capcom Intro.mp4").read_bytes() == CAPCOM
+    remove_videos(cfg, ["Capcom Intro.mp4"], apply=True)
+    (pool_dir / "Capcom Intro.mp4").write_bytes(b"another video")
+    preview = move(cfg, ["Capcom Intro.mp4"])[0]
+    result = move(cfg, ["Capcom Intro.mp4"], apply=True)[0]
+    assert result.moved and result.new_name == preview.new_name == "Capcom Intro_2.mp4"
+    both = [pool_dir / folder / name for name in ("Capcom Intro.mp4", "Capcom Intro_2.mp4")]
+    assert {p.read_bytes() for p in both} == {b"another video", CAPCOM}
 
 
 # ── swap ──────────────────────────────────────────────────────────────────────
@@ -210,6 +213,34 @@ def test_swap_video_apply_copies_picked_file(layout):
     cfg, pool_dir, target = layout
     result = swap_video(cfg, apply=True, rng=random.Random(1))
     assert target.read_bytes() == (pool_dir / result.picked).read_bytes()
+
+
+def test_the_first_swap_keeps_an_intro_the_pool_does_not_have(layout):
+    cfg, pool_dir, target = layout
+    target.write_bytes(b"the intro HyperSpin came with")
+    kept = pool_dir / "Disabled" / "Intro.mp4"
+    assert swap_video(cfg).kept == kept and not kept.exists()
+    assert swap_video(cfg, apply=True).kept == kept
+    assert kept.read_bytes() == b"the intro HyperSpin came with"
+    # From now on the target is a copy of a pool video.
+    assert swap_video(cfg, apply=True).kept is None
+    # Another intro called the same gets its own copy.
+    target.write_bytes(b"an intro put there by hand")
+    assert swap_video(cfg, apply=True).kept.name == "Intro_2.mp4"
+    assert kept.read_bytes() == b"the intro HyperSpin came with"
+
+
+def test_a_target_inside_the_pool_is_kept_and_never_picked(layout):
+    cfg, pool_dir, _target = layout
+    own = mp4(MAIN) + _box(b"free", bytes(300))
+    target = pool_dir / "Intro.mp4"
+    target.write_bytes(own)
+    cfg.intro_video_target = str(target)
+    assert {swap_video(cfg, rng=random.Random(n)).picked for n in range(20)} == {
+        "Capcom Intro.mp4", "FF16 Victory Theme.mp4"}
+    swap_video(cfg, apply=True)
+    assert target.read_bytes() in (CAPCOM, FF16)
+    assert (pool_dir / "Disabled" / "Intro.mp4").read_bytes() == own
 
 
 def test_swap_video_only_considers_enabled_videos(layout):

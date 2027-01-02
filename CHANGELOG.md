@@ -77,6 +77,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Apply fix adds a missing program line and refuses a program that isn't there.** It said "already correct", or saved a wrong path, with no backup.
 - **Rename and Apply fix act on the game you highlighted.** They could act on another one.
 - **Duplicate names, and names that differ only in capitals, get a clear message.** Save order ended in a Python error, and a rename could take another game's name.
+- **Recovering an interrupted game test no longer erases play counts from games played since.** It used to put the old statistics back over the new ones. Now it copies the current ones first and takes out only the launch that was cut off. If it can't tell that launch apart, it leaves them and says how to go back to the old ones. A statistics file that a power cut damaged is put back from before the test.
+- **Recovering a game test never removes files.** It lists what was created since the test. A normal "remove" run backs up everything it removes, and never touches SpinDoctor's own folders.
+- **A recovery that couldn't do its work says so.** With a missing run folder or damaged record it used to report success and forget the run. Now it exits 1 and can be tried again.
+- **Damaged lines in a test's results no longer break the page, Recover now, or the play-statistics wheels.** They are skipped and counted.
+- **A damaged `favorites.json` no longer empties the Favorites wheel.** SpinDoctor used to treat it as empty and save over it. Now it stops, says what is wrong, and keeps a copy.
+- **Restoring a scrub puts back everything it deleted.** That now includes the wheels, their media, and their themes. Newer play statistics are copied first, and HyperSpin's databases get only their favorite marks back. The Restore page's prefilled folder now works.
+- **A full scrub that includes play statistics is refused while a game or launch test runs.**
+- **Scrub and Favorites refresh previews no longer change anything.** They used to create a backup folder and save `favorites.json`.
+- **Enable auto-run keeps the wait you set.** It used to go back to 2 minutes, for the wheel refresh and the intro swap.
+- **The first intro swap keeps the intro you had.** It used to overwrite one that wasn't in the pool. Now that one is copied to `Disabled\` first.
+- **Intro videos with the same name no longer block each other.** The second one is added, removed, or restored as `<name>_2`. A video that is already in `Disabled\` isn't added again: the message says how to restore it.
+- **Stop ends an intro conversion completely.** ffmpeg used to keep running and leave a partial file.
+- **The setup wizard can't blank your main folders.** It refuses a blank or missing folder, and doesn't open when your settings can't be read.
+- **Setup always says when a save failed.** A folder that needs a login no longer hides the message.
+- **Pasted quotes are removed from folder and file settings, and partial paths are refused.** This covers Setup, the wizard, `config set`, and `config init`. MAME and ffmpeg can still be just a name that is on PATH.
+- **Settings SpinDoctor doesn't know stay in `config.json`.** They used to be deleted at the next save.
 - **`update-db --all --remove-orphans` no longer empties the Main Menu.** It took the Main Menu for a game list, and as wheels have no ROM files it removed every entry. `--all` now leaves the Main Menu out, and `--system "Main Menu"` is refused. If it happened to you, restore the `.bak` file beside `Main Menu.xml`.
 - **`migrate --undo` keeps a copy that may be the only one.** Undoing a `--keep-source` migration deleted the copy without looking at the originals, even after they had been deleted by hand. It now keeps the copy, says why and ends with an error when an original is gone, or when the copy has files that the original lacks or that differ.
 - **`self-doctor --fix` deletes only SpinDoctor's own leftover temp files.** It deleted every `.tmp` file older than five minutes in the folders it checked and, with no scratch folder set, in the folder it was run from. With no HyperSpin folder set, it also took old `.part` files from a `Media` folder there.

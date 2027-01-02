@@ -128,6 +128,7 @@ tr:last-child td { border-bottom:0; }
   meta.push(L.length + ' games launched, ' + esc(run.seconds) + ' seconds each');
   if (!run.finished) meta.push('<b>not finished</b>: <code>spindoctor test --resume --apply</code> carries on');
   if (run.interrupted) meta.push('the run was interrupted and recovered');
+  if (DATA.damaged_lines) meta.push(esc(DATA.damaged_lines) + ' damaged line(s) in results.csv left out');
   $('meta').innerHTML = meta.join(' &middot; ');
 
   const tot = { PASS: 0, WARN: 0, FAIL: 0 };
@@ -146,12 +147,12 @@ tr:last-child td { border-bottom:0; }
   }
   if (cl) {
     $('cleanup').innerHTML = `<h2>Files the games created</h2><div class="box"><div>` +
-      (!cl.found ? 'The games created no new files.'
+      (!cl.found ? ((cl.roots || []).length ? 'The games created no new files.' : 'No new files were looked for: the cabinet is inside a folder the cleanup skips.')
         : (cl.mode === 'remove'
           ? `${cl.removed} new file(s) and folder(s) were removed, each file backed up first to <b>${esc(cl.backup_dir)}</b>.`
           : `${cl.found} new file(s) and folder(s) were left in place (<code>test_cleanup = report</code>; <code>--cleanup remove</code> backs them up and deletes them).`)
           + ' The full list is in cleanup.csv next to this report.') +
-      (cl.left ? `<p class="fail">${cl.left} could not be removed (see cleanup.csv).</p>` : '') +
+      (cl.left ? `<p class="fail">${cl.left} were left in place (see cleanup.csv).</p>` : '') +
       (cl.baseline ? `<p class="muted">${Number(cl.baseline).toLocaleString()} items existed in ${(cl.roots || []).map(esc).join(', ')} when the run started; none of them can be touched.</p>` : '') +
       ((cl.unreadable || []).length ? `<p class="warn">Folders that couldn't be read were protected whole: ${cl.unreadable.map(esc).join(', ')}</p>` : '') +
       ((cl.skipped || []).length ? `<p class="muted">Left alone on purpose: ${cl.skipped.map(esc).join(', ')}.</p>` : '') +

@@ -31,8 +31,8 @@ from rich.table import Table
 from . import __app_name__, __version__
 from .config import (
     ROM_EXTENSIONS,
-    Config, ConfigUnreadableError, MEDIA_TYPES, SECRET_SETTINGS, get_game_override, get_systems,
-    load_config, save_config,
+    Config, ConfigUnreadableError, MEDIA_TYPES, PATH_SETTINGS, SECRET_SETTINGS, get_game_override,
+    get_systems, load_config, save_config,
 )
 from .database import GameEntry, HyperspinDatabase, load_database
 from ._utils import _WIN_FILENAME_FORBIDDEN, atomic_write_bytes, unique_path, win_safe_folder
@@ -450,6 +450,8 @@ def _parse_list_setting(value: str) -> list[str]:
 def config_set(key: str, value: str):
     """Set a configuration value.
 
+    Type a folder or file as a full path. Quotes around it are left out.
+
     \b
     Keys:
       roms_dir                  Directory containing one sub-folder per system
@@ -569,6 +571,12 @@ def config_set(key: str, value: str):
                 f"[red]Invalid value for[/red] {key}: {value!r} (expected one of: {', '.join(MODES)})"
             )
             sys.exit(1)
+    if key in PATH_SETTINGS:
+        try:
+            value = Config.clean_value(key, value)
+        except ValueError as exc:
+            err_console.print(f"[red]Not saved:[/red] {escape(str(exc))}")
+            sys.exit(1)
     if isinstance(current, dict):
         # Mappings (system_overrides, game_overrides, …) have their own
         # commands; a plain string here would replace the whole mapping.
@@ -648,8 +656,20 @@ def config_init():
     for key, label, allow_blank in _INIT_FIELDS:
         existing = getattr(config, key, "") or ""
         default = existing or ("-" if allow_blank else None)
-        answer = click.prompt(label, default=default, show_default=True).strip()
-        pending[key] = "" if (allow_blank and answer == "-") else answer
+        while key not in pending:
+            answer = click.prompt(label, default=default, show_default=True).strip()
+            if allow_blank and answer == "-":
+                pending[key] = ""
+                continue
+            try:
+                value = Config.clean_value(key, answer)
+            except ValueError as exc:
+                if answer != existing:
+                    err_console.print(f"[red]{escape(str(exc))}[/red]")
+                    continue
+                value = existing
+            if value or allow_blank:
+                pending[key] = value
 
     tbl = Table(title="Review", box=box.ROUNDED)
     tbl.add_column("Key", style="cyan")
@@ -3207,21 +3227,17 @@ def fav_rebuild(media_mode, apply_changes, verbose):
     config = _checked_cfg()
     _warn_rocketlauncher_dir(config)
     # Print the dry-run banner up front so it isn't buried under the sync
-    # step's output (sync merges HyperSpin's F-key favorites into the store
-    # and saves favorites.json — that store import is intentional and runs
-    # regardless of --apply; only the wheel rebuild below is gated).
-    if not apply_changes:
-        console.print(
-            "[yellow bold][DRY RUN][/yellow bold] No wheel files will be "
-            "written. Re-run with [cyan]--apply[/cyan] to commit."
-        )
+    # step's output.
+    _print_dry_run(apply_changes)
     store = load_store()
     synced, sync_warns, sync_notes = _run_native_sync(store, config, verbose)
     for w in sync_warns:
         console.print(f"[yellow]WARNING:[/yellow] {w}")
     if synced > 0:
-        save_store(store, tmp_dir=config.effective_atomic_tmp_dir)
-        console.print(f"[green]+[/green] synced {synced} favorite(s) from HyperSpin per-system lists.")
+        if apply_changes:
+            save_store(store, tmp_dir=config.effective_atomic_tmp_dir)
+        console.print(f"[green]+[/green] {'synced' if apply_changes else 'would sync'} {synced} "
+                      "favorite(s) from HyperSpin per-system lists.")
     else:
         console.print(
             "[dim]sync: 0 found in HyperSpin per-system lists — add favorites "
@@ -3607,7 +3623,11 @@ def introvideo_add(sources, apply_changes):
         err_console.print(f"[red]{exc}[/red]")
         sys.exit(1)
 
-    for result in results:
+    for source, result in zip(sources, results):
+        if result.in_disabled:
+            console.print(f"[yellow]already in Disabled\\:[/yellow] {escape(str(result.dest))}. Restore it instead: "
+                          f'spindoctor introvideo restore "{escape(result.dest.name)}" --apply')
+            continue
         if result.already_present:
             console.print(f"[yellow]already in pool:[/yellow] {result.dest}")
             continue
@@ -3615,16 +3635,24 @@ def introvideo_add(sources, apply_changes):
             console.print(f"Would copy to [cyan]{result.dest}[/cyan]")
         else:
             console.print(f"[green]+[/green] {result.dest.name}")
+        if result.dest.name != Path(source).name:
+            console.print(f"  [dim]The pool or Disabled\\ has another video called "
+                          f"{escape(Path(source).name)}.[/dim]")
         if result.problem:
             console.print(f"  [yellow]HyperSpin can't play it ({escape(result.problem)}): "
                           "swap won't pick it.[/yellow]")
 
-    if any(r.problem and not r.already_present for r in results):
+    if any(r.problem and r.copied for r in results):
         from .introvideo import CONVERT_COMMAND, PLAYABLE
 
         console.print(f"[dim]HyperSpin plays {PLAYABLE}. Convert it into one: {CONVERT_COMMAND}[/dim]")
     if not apply_changes:
         console.print("[dim]Re-run with --apply to commit.[/dim]")
+
+
+def _other_name(result) -> str:
+    """The name a moved intro video got when its own was taken there, else ""."""
+    return escape(result.new_name) if result.new_name.lower() != result.filename.lower() else ""
 
 
 @introvideo_group.command("remove")
@@ -3649,16 +3677,11 @@ def introvideo_remove(filenames, apply_changes):
         if result.reason == "not_found":
             console.print(f"[yellow]not found (enabled):[/yellow] {result.filename}")
             continue
-        if result.reason == "conflict":
-            console.print(
-                f"[red]skipped:[/red] {result.filename} — a file with that "
-                "name already exists in Disabled\\"
-            )
-            _mark_failed()
-            continue
         any_moved = True
         verb = "Would move" if not apply_changes else "[green]-[/green] Moved"
-        console.print(f"{verb} [cyan]{result.filename}[/cyan] to Disabled\\")
+        new_name = _other_name(result)
+        console.print(f"{verb} [cyan]{result.filename}[/cyan] to Disabled\\"
+                      + (f" as [cyan]{new_name}[/cyan]: it has another video called that" if new_name else ""))
 
     if not apply_changes and any_moved:
         console.print(
@@ -3688,16 +3711,11 @@ def introvideo_restore(filenames, apply_changes):
         if result.reason == "not_found":
             console.print(f"[yellow]not found (disabled):[/yellow] {result.filename}")
             continue
-        if result.reason == "conflict":
-            console.print(
-                f"[red]skipped:[/red] {result.filename} — a file with that "
-                "name already exists in the pool"
-            )
-            _mark_failed()
-            continue
         any_moved = True
         verb = "Would restore" if not apply_changes else "[green]+[/green] Restored"
-        console.print(f"{verb} [cyan]{result.filename}[/cyan] to the pool")
+        new_name = _other_name(result)
+        console.print(f"{verb} [cyan]{result.filename}[/cyan] to the pool"
+                      + (f" as [cyan]{new_name}[/cyan]: it has another video called that" if new_name else ""))
 
     if not apply_changes and any_moved:
         console.print("[dim]Re-run with --apply to commit.[/dim]")
@@ -3710,6 +3728,11 @@ def introvideo_restore(filenames, apply_changes):
                    "this flag, only a preview pick is printed.")
 def introvideo_swap(filename, apply_changes):
     """Copy a random enabled video HyperSpin can play, or the one you name, over intro_video_target.
+
+    \b
+    An intro that is there now and isn't in the pool, such as the one
+    HyperSpin came with, is first copied to the pool's Disabled\\ folder;
+    'introvideo restore' puts it in rotation.
 
     \b
     A live scan + a fresh random pick every run — the same thing the
@@ -3749,6 +3772,12 @@ def introvideo_swap(filename, apply_changes):
             console.print("[yellow]No videos in the pool — nothing to swap.[/yellow]")
         return
 
+    if result.kept is not None:
+        console.print(
+            f"{'Would first copy' if not apply_changes else 'Copied'} the intro that "
+            f"{'is' if not apply_changes else 'was'} there, which isn't in the pool, to "
+            f"Disabled\\{escape(result.kept.name)}. 'introvideo restore' puts it in rotation."
+        )
     verb = "Would copy" if not apply_changes else "[green]✓[/green] Copied"
     console.print(f"{verb} [cyan]{escape(result.picked)}[/cyan] → {escape(str(result.target))}")
     if not apply_changes:
@@ -3809,8 +3838,10 @@ def introvideo_convert(filenames, max_size, apply_changes):
         IntroVideoError,
         convert_video,
         plan_conversions,
+        remove_leftovers,
         target_problem,
     )
+    from ._runtime import asked_to_stop
     from .media import _find_ffmpeg
 
     config = _cfg()
@@ -3867,18 +3898,26 @@ def introvideo_convert(filenames, max_size, apply_changes):
                       "the processor: convert when nobody is playing.[/dim]")
         return
 
+    for name in remove_leftovers(config):
+        console.print(f"[dim]Removed {escape(name)}, which a conversion that was cut off left behind.[/dim]")
     failed = 0
-    for n, plan in enumerate(todo, 1):
-        console.print(f"({n}/{len(todo)}) Converting {escape(plan.filename)} …")
-        started = time.monotonic()
-        why = convert_video(config, plan, ffmpeg, ffprobe)
-        took = time.monotonic() - started
-        if why:
-            failed += 1
-            console.print(f"  [red]✗[/red] {escape(why)}")
-        else:
-            console.print(f"  [green]✓[/green] {escape(plan.output)} ({int(took // 60)}:{int(took % 60):02d}); "
-                          f"the original is in Disabled\\")
+    with asked_to_stop() as stopped:
+        for n, plan in enumerate(todo, 1):
+            console.print(f"({n}/{len(todo)}) Converting {escape(plan.filename)} …")
+            started = time.monotonic()
+            try:
+                why = convert_video(config, plan, ffmpeg, ffprobe, stopped)
+            except KeyboardInterrupt:
+                console.print(f"[yellow]Stopped.[/yellow] {escape(plan.filename)} is as it was, and "
+                              f"{n - 1 - failed} of {len(todo)} are converted.")
+                sys.exit(1)
+            took = time.monotonic() - started
+            if why:
+                failed += 1
+                console.print(f"  [red]✗[/red] {escape(why)}")
+            else:
+                console.print(f"  [green]✓[/green] {escape(plan.output)} "
+                              f"({int(took // 60)}:{int(took % 60):02d}); the original is in Disabled\\")
     console.print(f"\nConverted {len(todo) - failed} of {len(todo)}. "
                   "'spindoctor introvideo restore <name>' puts an original back.")
     if failed < len(todo) and target_problem(config):
@@ -3889,9 +3928,10 @@ def introvideo_convert(filenames, max_size, apply_changes):
 
 
 @introvideo_group.command("install-autorun")
-@click.option("--delay-minutes", type=click.FloatRange(0, 1440), default=2, show_default=True,
+@click.option("--delay-minutes", type=click.FloatRange(0, 1440), default=None,
               help="Swap this many minutes after HyperSpin's intro video ends "
-                   "or is skipped (0 = as soon as it has).")
+                   "or is skipped (0 = as soon as it has). Default: what the "
+                   "task was set to before, or 2.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Write the launcher files and register the Windows "
                    "Task Scheduler task. Without this flag, only a "
@@ -3929,7 +3969,7 @@ def introvideo_install_autorun(delay_minutes, apply_changes):
     if not apply_changes:
         console.print(f"Would write [cyan]{result.bat_path}[/cyan] and [cyan]{result.vbs_path}[/cyan]")
         console.print(f"Would register Task Scheduler task [cyan]{result.task_name}[/cyan] (ONLOGON)")
-        console.print(f"It would swap {delay_minutes:g} minute(s) after HyperSpin's intro video ends.")
+        console.print(f"It would swap {result.minutes:g} minute(s) after HyperSpin's intro video ends.")
         console.print("[dim]Re-run with --apply to commit.[/dim]")
         return
 
@@ -3938,7 +3978,7 @@ def introvideo_install_autorun(delay_minutes, apply_changes):
     console.print(f"[green]✓[/green] registered Task Scheduler task [cyan]{result.task_name}[/cyan]")
     if result.output:
         console.print(f"[dim]{result.output}[/dim]")
-    console.print(f"[dim]At each login it swaps {delay_minutes:g} minute(s) after HyperSpin's "
+    console.print(f"[dim]At each login it swaps {result.minutes:g} minute(s) after HyperSpin's "
                   "intro video ends.[/dim]")
 
 
@@ -4470,77 +4510,25 @@ def _scrub_backup(
     do_hs_favorites: bool = False,
     stat_paths: "Optional[list[Path]]" = None,
 ) -> tuple[Path, list[dict]]:
-    """Copy scrub-target files into a timestamped subfolder.
+    """Copy everything ``scrub`` deletes or edits into a new ``scrub-<timestamp>``
+    folder; returns it with the entries of its ``manifest.json``.
 
-    Returns ``(backup_folder, manifest)`` where *manifest* is the list of
-    dicts written to ``manifest.json`` inside the backup folder.  Each dict
-    has keys ``"original"`` (absolute source path string) and ``"backup"``
-    (path string relative to *backup_folder*).
-
-    Only files that actually exist are copied.  The backup_folder is always
-    created so the manifest is written even when nothing exists yet.
-    *stat_paths* limits the statistics backup to those files (a scrub of
-    picked games), so ``scrub-restore`` can't roll back other wheels' plays.
+    The folder is made even when there is nothing to copy. *stat_paths* limits
+    the statistics backup to those files (a scrub of picked games), so
+    ``scrub-restore`` can't roll back other wheels' plays.
     """
-    import json as _json
-    import shutil as _shutil
-    from datetime import datetime as _dt
-    from .favorites import FAVORITES_FILE
+    from .scrub import back_up, files_to_back_up, stamp
 
-    stamp = _dt.now().strftime("%Y%m%d_%H%M%S")
-    backup_folder = unique_path(backup_dir / f"scrub-{stamp}")
-    backup_folder.mkdir(parents=True, exist_ok=True)
-
-    manifest: list[dict] = []
-
-    if do_favorites and FAVORITES_FILE.exists():
-        dest = backup_folder / "favorites.json"
-        _shutil.copy2(FAVORITES_FILE, dest)
-        manifest.append({"original": str(FAVORITES_FILE), "backup": "favorites.json"})
-
-    if do_stats and config.rocketlauncher_dir:
-        rl = Path(config.rocketlauncher_dir)
-        for stat_file in (_collect_stat_files(rl) if stat_paths is None else stat_paths):
-            try:
-                rel = stat_file.relative_to(rl)
-            except ValueError:
-                rel = Path(stat_file.name)
-            dest = backup_folder / "stats" / rel
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            _shutil.copy2(stat_file, dest)
-            manifest.append({
-                "original": str(stat_file),
-                "backup": str(Path("stats") / rel),
-            })
-
-    if do_hs_favorites:
-        from .favorites import collect_native_fav_files
-        ini_files, txt_files, xml_files = collect_native_fav_files(config)
-        db_root = config.databases_dir
-        for f in ini_files + txt_files + xml_files:
-            try:
-                rel = f.relative_to(db_root)
-            except ValueError:
-                rel = Path(f.name)
-            dest = backup_folder / "hs_favorites" / rel
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            _shutil.copy2(f, dest)
-            manifest.append({
-                "original": str(f),
-                "backup": str(Path("hs_favorites") / rel),
-            })
-
-    (backup_folder / "manifest.json").write_text(
-        _json.dumps({"created": stamp, "files": manifest}, indent=2),
-        encoding="utf-8",
-    )
-    return backup_folder, manifest
+    files = files_to_back_up(config, favorites=do_favorites, stats=do_stats,
+                             hs_favorites=do_hs_favorites, stat_paths=stat_paths)
+    return back_up(files, backup_dir / f"scrub-{stamp()}")
 
 
-def _plan_picked_stats(config, systems, games, keep, apply_changes):
-    """Plan ``scrub --stats`` for picked wheels / games; exits on a refusal."""
+def _refuse_stats_change_while_playing(apply_changes: bool) -> None:
+    """Exit when a running game or launch test would undo cleared statistics,
+    or its own recovery bring them back; a preview only mentions the game."""
     from ._testrun import ActiveRunError, refuse_during_test_run
-    from .statsclear import StatsSelection, plan_stats_clear, rocketlauncher_running
+    from .statsclear import rocketlauncher_running
 
     if rocketlauncher_running():
         if apply_changes:
@@ -4558,6 +4546,12 @@ def _plan_picked_stats(config, systems, games, keep, apply_changes):
             console.print(f"[red]Not changed:[/red] {escape(str(exc))}")
             raise SystemExit(1)
 
+
+def _plan_picked_stats(config, systems, games, keep, apply_changes):
+    """Plan ``scrub --stats`` for picked wheels / games; exits on a refusal."""
+    from .statsclear import StatsSelection, plan_stats_clear
+
+    _refuse_stats_change_while_playing(apply_changes)
     plan = plan_stats_clear(
         Path(config.rocketlauncher_dir),
         StatsSelection(tuple(systems), tuple(games), tuple(keep)),
@@ -4653,10 +4647,10 @@ def _scrub_picked_stats(config, plan, apply_changes: bool) -> None:
     default=None,
     metavar="DIR",
     help=(
-        "Copy affected files to DIR/scrub-<timestamp>/ before deleting. "
-        "Strongly recommended for --stats (Statistics.ini files are not "
-        "regenerable). Works in both apply and dry-run modes — use it during "
-        "a dry-run to snapshot the current state before deciding to apply."
+        "Copy everything that is deleted or edited to DIR/scrub-<timestamp>/ "
+        "first, the wheels and their themes included. Strongly recommended for "
+        "--stats (Statistics.ini files are not regenerable). A dry run only "
+        "says what it would copy."
     ),
 )
 @click.option("--system", "-s", "systems", multiple=True, metavar="NAME",
@@ -4686,8 +4680,11 @@ def scrub_cmd(scrub_favorites, scrub_stats, scrub_hs_favorites, backup_dir,
                      Each wheel's file loses those games; its total and
                      top-ten lists, and Global Statistics.ini's lists, are
                      rebuilt from what's left.  The Recently Played and Most
-                     Played wheels stay: rebuild them afterward.  Refused
-                     while RocketLauncher or a launch test is running.
+                     Played wheels stay: rebuild them afterward.
+
+    \b
+    Clearing play statistics, all or picked, is refused while RocketLauncher
+    or a launch test is running.
 
     \b
     --favorites      Clear ~/.spindoctor/favorites.json and remove the
@@ -4707,10 +4704,8 @@ def scrub_cmd(scrub_favorites, scrub_stats, scrub_hs_favorites, backup_dir,
                      each backed up first (backup_before_modify).
 
     \b
-    --backup-dir     Copy files to DIR/scrub-<timestamp>/ before deleting.
-                     Works in dry-run mode too — use it to snapshot state
-                     before committing.  Use scrub-restore <folder> --apply
-                     to undo.
+    --backup-dir     Copy everything to DIR/scrub-<timestamp>/ before deleting
+                     it.  Use scrub-restore <folder> --apply to undo.
 
     \b
     WARNING: --stats is irreversible without a --backup-dir copy.
@@ -4747,42 +4742,55 @@ def scrub_cmd(scrub_favorites, scrub_stats, scrub_hs_favorites, backup_dir,
     if not scrub_favorites and not scrub_stats and not scrub_hs_favorites:
         scrub_favorites = scrub_stats = True
 
+    if scrub_stats and stats_plan is None:
+        _refuse_stats_change_while_playing(apply_changes)
+
     _print_dry_run(apply_changes, "No changes will be made.")
 
+    if scrub_favorites:
+        try:
+            store = load_store()
+        except ConfigUnreadableError as exc:
+            console.print(f"[red]Favorites not cleared:[/red] {escape(str(exc))}")
+            _mark_failed()
+            if not (scrub_stats or scrub_hs_favorites):
+                return
+            scrub_favorites = False
+
     # ── Optional backup ───────────────────────────────────────────────────────
-    # --backup-dir works in both apply and dry-run modes.  During a dry-run it
-    # snapshots the current state without touching the data — useful when you
-    # want to inspect first and apply later with confidence.
     if backup_dir and not (stats_plan is not None and not stats_plan.changes):
-        backup_folder, manifest = _scrub_backup(
-            backup_dir, scrub_favorites, scrub_stats, config,
-            do_hs_favorites=scrub_hs_favorites,
-            stat_paths=(
-                [c.path for c in stats_plan.changes] if stats_plan is not None else None
-            ),
-        )
-        n_backed = len(manifest)
+        from .scrub import files_to_back_up
+
+        stat_paths = [c.path for c in stats_plan.changes] if stats_plan is not None else None
         if apply_changes:
+            try:
+                backup_folder, manifest = _scrub_backup(
+                    backup_dir, scrub_favorites, scrub_stats, config,
+                    do_hs_favorites=scrub_hs_favorites, stat_paths=stat_paths,
+                )
+            except OSError as exc:
+                from ._errors import humanize_oserror
+                console.print(
+                    f"[red]Not changed:[/red] {escape(humanize_oserror(exc, action='make the backup'))}"
+                )
+                raise SystemExit(1)
             console.print(
-                f"[green]✓ Backed up {n_backed} file(s) → "
+                f"[green]✓ Backed up {len(manifest)} file(s) → "
                 f"[bold]{backup_folder}[/bold][/green]"
             )
             console.print(
                 f"  Restore with: [cyan]spindoctor scrub-restore \"{backup_folder}\" --apply[/cyan]"
             )
         else:
-            console.print(
-                f"[green]✓ Snapshot created ({n_backed} file(s)) → "
-                f"[bold]{backup_folder}[/bold][/green]"
-            )
-            console.print(
-                "[dim]  (dry-run: no data was deleted — "
-                "re-run with --apply to commit)[/dim]"
-            )
+            n_files = len(files_to_back_up(
+                config, favorites=scrub_favorites, stats=scrub_stats,
+                hs_favorites=scrub_hs_favorites, stat_paths=stat_paths,
+            ))
+            console.print(f"Would back up {n_files} file(s) to a new scrub-<timestamp> "
+                          f"folder in [bold]{backup_dir}[/bold] first.")
 
     # ── Cross-system favorites store ──────────────────────────────────────────
     if scrub_favorites:
-        store = load_store()
         result = clear_favorites(store, config, dry_run=not apply_changes)
         verb = "Would clear" if not apply_changes else "Cleared"
         n = result.entries_cleared
@@ -4884,31 +4892,37 @@ def scrub_restore_cmd(backup_path: Path, apply_changes: bool):
 
     BACKUP_PATH is the timestamped folder produced by
     ``spindoctor scrub --backup-dir <dir>``,  e.g.
-    ``E:\\Backups\\scrub-20260526_143012``.
+    ``E:\\Backups\\scrub-20260526_143012``, or the folder it is in, for the
+    newest one there.
 
-    Reads the manifest.json inside BACKUP_PATH and copies each file
-    back to its original location.  Dry-run by default — pass --apply
-    to commit.
+    Puts each file back where it was.  A file that changed since is copied
+    first, to a before-restore-<timestamp> folder beside BACKUP_PATH.
+    HyperSpin's per-system favorites are marked again in the databases there
+    are now, so later edits stay.  Dry-run by default — pass --apply to commit.
     """
     import json as _json
-    import shutil as _shutil
+    from ._errors import humanize_oserror
+    from .scrub import MANIFEST, find_backup, keep_newer, plan_restore, restore
 
-    manifest_path = backup_path / "manifest.json"
-    if not manifest_path.exists():
+    found = find_backup(backup_path)
+    if found is None:
         console.print(
-            f"[red]Error:[/red] No manifest.json found in {backup_path}. "
-            "Is this a scrub backup folder?"
+            f"[red]Error:[/red] No manifest.json found in {backup_path}, and no "
+            "scrub-<timestamp> backup inside it. Is this a scrub backup folder?"
         )
         raise SystemExit(1)
+    if found != backup_path:
+        console.print(f"Using the newest scrub backup in {backup_path}.")
+        backup_path = found
 
     try:
-        data = _json.loads(manifest_path.read_text(encoding="utf-8"))
+        data = _json.loads((backup_path / MANIFEST).read_text(encoding="utf-8"))
+        files = data.get("files", [])
+        created = data.get("created", "unknown")
+        steps = plan_restore(backup_path, files)
     except Exception as exc:  # noqa: BLE001
         console.print(f"[red]Error reading manifest:[/red] {exc}")
         raise SystemExit(1)
-
-    files = data.get("files", [])
-    created = data.get("created", "unknown")
 
     console.print(
         f"[bold]Scrub backup:[/bold] {backup_path}  "
@@ -4920,20 +4934,46 @@ def scrub_restore_cmd(backup_path: Path, apply_changes: bool):
     if not files:
         console.print("[yellow]No files in manifest — nothing to restore.[/yellow]")
         return
+    config = _cfg()
+
+    newer = [s for s in steps if s.newer]
+    if newer and apply_changes:
+        try:
+            kept = keep_newer(backup_path, steps)
+        except OSError as exc:
+            console.print("[red]Nothing was restored:[/red] " + escape(humanize_oserror(
+                exc, action="copy the files that changed since the backup")))
+            raise SystemExit(1)
+        console.print(
+            f"Copied {len(newer)} file(s) that changed since the backup to [bold]{kept}[/bold]. "
+            "Restoring from that folder puts them back."
+        )
+    elif newer:
+        console.print(f"{len(newer)} file(s) changed since the backup. Would copy them to a "
+                      "before-restore-<timestamp> folder beside it, then replace them:")
+        for step in newer:
+            console.print(f"  [dim]{step.dest}[/dim]")
 
     errors = 0
-    for entry in files:
-        src = backup_path / entry["backup"]
-        dst = Path(entry["original"])
-        verb = "Would restore" if not apply_changes else "Restored"
-        console.print(f"  {verb}: [dim]{dst}[/dim]")
+    groups: dict[str, int] = {}
+    verb = "Would restore" if not apply_changes else "Restored"
+    for step in steps:
+        note = ""
         if apply_changes:
             try:
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                _shutil.copy2(src, dst)
-            except OSError as exc:
-                console.print(f"    [red]Error: {exc}[/red]")
+                note = restore(step, config)
+            except (OSError, ValueError) as exc:
+                console.print(f"  [red]Error restoring {escape(str(step.dest))}: {escape(str(exc))}[/red]")
                 errors += 1
+                continue
+        elif step.edits == "marks":
+            note = "its favorite marks only"
+        if step.group:
+            groups[step.group] = groups.get(step.group, 0) + 1
+            continue
+        console.print(f"  {verb}: [dim]{step.dest}[/dim]" + (f"  ({note})" if note else ""))
+    for group, count in groups.items():
+        console.print(f"  {verb}: {count} file(s) of the wheel folder [dim]{group}[/dim]")
 
     if apply_changes:
         if errors:
@@ -12200,8 +12240,8 @@ def _print_test_recovery(report, out=None) -> None:
 @click.option("--only-failed", is_flag=True,
               help="Launch again the games that failed in the newest run with results.")
 @click.option("--recover", "recover_only", is_flag=True,
-              help="Finish a run that was stopped or killed: close what it left open and put "
-                   "the play statistics back. Runs right away, even without --apply.")
+              help="Finish a run that was stopped or killed: close what it left open and take its "
+                   "launch out of the play statistics. Runs right away, even without --apply.")
 @click.option("--list-runs", is_flag=True, help="List past runs, newest first.")
 @click.option("--json", "as_json", is_flag=True, help="Print the plan or the results as JSON.")
 @click.option("--verbose", "-v", is_flag=True, help="List every picked game.")
@@ -12261,14 +12301,16 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
         for col in ("Run", "Started", "State", "Results"):
             table.add_column(col)
         for d, info in runs:
-            rows = gametest.read_csv(d / "results.csv")
+            damaged = []
+            rows = gametest.read_csv(d / "results.csv", damaged)
             tally = {}
             for r in rows:
                 tally[r.get("Status", "")] = tally.get(r.get("Status", ""), 0) + 1
             state = ("finished" if info.get("finished") else
                      "interrupted" if info.get("interrupted") else "not finished")
             table.add_row(escape(d.name), escape(str(info.get("started", ""))), state,
-                          ", ".join(f"{v} {k.lower()}" for k, v in sorted(tally.items())))
+                          ", ".join([f"{v} {k.lower()}" for k, v in sorted(tally.items())]
+                                    + ([gametest.damaged_lines(len(damaged))] if damaged else [])))
         console.print(table)
         console.print(f"[dim]{escape(str(root))}[/dim]")
         return
@@ -12311,9 +12353,14 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
             nothing_to_do("There's no unfinished test run to resume.")
             return
         run_dir, info = unfinished[0]
-        plan = gametest.plan_from_rows(gametest.read_csv(run_dir / "plan.csv"))
+        damaged = []
+        plan = gametest.plan_from_rows(gametest.read_csv(run_dir / "plan.csv", damaged))
+        gametest.read_csv(run_dir / "results.csv", damaged)
         seconds = seconds or info.get("seconds")
         notes.print(f"Resuming test run {escape(run_dir.name)}.")
+        if damaged:
+            notes.print(f"[yellow]Left out {gametest.damaged_lines(len(damaged))} in its files:[/yellow] "
+                        "a game whose result is missing is tested again.")
     elif only_failed:
         # The newest run that launched anything, as the PowerShell tester did.
         latest = None
@@ -12436,7 +12483,8 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
         clean = gametest.read_run(summary.run_dir).get("cleanup")
         if clean:
             if not clean["found"]:
-                console.print("The games created no new files.")
+                console.print("The games created no new files." if clean["roots"] else
+                              "Didn't look for new files: the cabinet is inside a folder the cleanup skips.")
             elif clean["mode"] == "remove":
                 console.print(f"Removed {clean['removed']} new file(s) and folder(s) the games created "
                               f"(backed up to {escape(clean['backup_dir'])}).")
@@ -12444,7 +12492,7 @@ def game_test_cmd(systems, all_systems, genres, games, all_games, count, per_sys
                 console.print(f"The games created {clean['found']} new file(s) and folder(s), left in place "
                               "(see cleanup.csv; --cleanup remove backs them up and deletes them).")
             if clean["left"]:
-                console.print(f"[yellow]{clean['left']} could not be removed; see cleanup.csv.[/yellow]")
+                console.print(f"[yellow]{clean['left']} were left in place; see cleanup.csv.[/yellow]")
         console.print(f"Report:  {escape(str(summary.run_dir / 'report.html'))}")
     if summary.counts.get("FAIL"):
         sys.exit(2)

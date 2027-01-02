@@ -85,8 +85,21 @@ def _strip_block(text: str) -> str:
     return "".join(out)
 
 
-def _games_ini(rocketlauncher_dir: Path, system: str) -> Path:
+def _add_block(kept: str, lines: Iterable[str], newline: str) -> str:
+    """*kept*, the text outside SpinDoctor's sections, with *lines* set apart at its end."""
+    if kept and not kept.endswith(("\n", "\r")):
+        kept += newline
+    if kept.strip():
+        kept += newline
+    return kept + newline.join(lines) + newline
+
+
+def games_ini(rocketlauncher_dir: Path, system: str) -> Path:
     return rocketlauncher_dir / "Settings" / system / "Games.ini"
+
+
+def _newline(text: str) -> str:
+    return "\n" if "\n" in text and "\r\n" not in text else "\r\n"
 
 
 def _writable_name(name: str) -> bool:
@@ -111,7 +124,7 @@ class _Sources:
         key = system.lower()
         if key not in self._overrides:
             try:
-                text = read_windows_text(_games_ini(self.rl_dir, system))
+                text = read_windows_text(games_ini(self.rl_dir, system))
             except FileNotFoundError:
                 text = ""
             self._overrides[key] = parse_overrides(text)
@@ -144,7 +157,7 @@ def write_one_launch_sections(
     file is left alone when nothing changes, and never created for no games.
     Raises ``OSError`` or ``UnicodeError`` when a file can't be read or written.
     """
-    path = _games_ini(rocketlauncher_dir, target_system)
+    path = games_ini(rocketlauncher_dir, target_system)
     old = read_editable_text(path) if path.exists() else ""
     kept = _strip_block(old)
     users = parse_overrides(kept)
@@ -178,14 +191,10 @@ def write_one_launch_sections(
             lines.append(f"Emulator={found.emulator}")
         sections.append(lines + [f"System={found.system}"])
 
-    newline = "\n" if "\n" in kept and "\r\n" not in kept else "\r\n"
+    newline = _newline(kept)
     new = kept
     if sections:
-        if new and not new.endswith(("\n", "\r")):
-            new += newline
-        if new.strip():
-            new += newline
-        new += newline.join([BEGIN, *(line for s in sections for line in s), END]) + newline
+        new = _add_block(kept, [BEGIN, *(line for s in sections for line in s), END], newline)
     if new != old:
         write_windows_text(path, new)
     return OneLaunchResult(one, two, tuple(warnings))
@@ -194,7 +203,7 @@ def write_one_launch_sections(
 def remove_one_launch_sections(target_system: str, rocketlauncher_dir: Path) -> bool:
     """Take SpinDoctor's sections out of the wheel's ``Games.ini``; True when
     there were any.  The user's own sections and the file itself stay."""
-    path = _games_ini(rocketlauncher_dir, target_system)
+    path = games_ini(rocketlauncher_dir, target_system)
     if not path.exists():
         return False
     old = read_editable_text(path)
@@ -203,6 +212,35 @@ def remove_one_launch_sections(target_system: str, rocketlauncher_dir: Path) -> 
         return False
     write_windows_text(path, new)
     return True
+
+
+def has_one_launch_sections(target_system: str, rocketlauncher_dir: Path) -> bool:
+    """Whether the wheel's ``Games.ini`` has SpinDoctor's sections; True as well
+    when it can't be read, so a backup that needs it says so."""
+    path = games_ini(rocketlauncher_dir, target_system)
+    if not path.exists():
+        return False
+    try:
+        text = read_editable_text(path)
+    except (OSError, UnicodeError):
+        return True
+    return _strip_block(text) != text
+
+
+def restore_one_launch_sections(saved: Path, path: Path) -> None:
+    """Put SpinDoctor's sections in *saved*, an earlier copy of ``Games.ini``,
+    back into *path*. Everything outside them stays as it is now."""
+    lines = read_editable_text(saved).splitlines()
+    marks = [line.strip() for line in lines]
+    if END not in marks or BEGIN not in marks[:marks.index(END)]:
+        return
+    end = marks.index(END)
+    begin = end - 1 - marks[:end][::-1].index(BEGIN)
+    old = read_editable_text(path)
+    kept = _strip_block(old)
+    new = _add_block(kept, lines[begin:end + 1], _newline(kept))
+    if new != old:
+        write_windows_text(path, new)
 
 
 def update_wheel(target_system: str, entries: Iterable[tuple[str, str, str]],

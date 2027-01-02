@@ -18,8 +18,12 @@ creation time inside the run.  Folders the run must not look in
 (``test_cleanup_skip``, by default RocketLauncher's 7-Zip ``cache`` and its
 statistics, which the run restores itself), HyperSpin's own ``Media`` and
 ``Databases`` (no game writes there, but a scraper or a media copy may add
-files while a run goes on), and the folders of programs that were already
-running from a watched folder (DS4Windows, LEDBlinky) are left alone.
+files while a run goes on), SpinDoctor's own folders (:func:`own_folders`),
+and the folders of programs that were already running from a watched folder
+(DS4Windows, LEDBlinky) are left alone.
+
+A recovery only lists files, also of a ``remove`` run: what was made since the
+run stopped can be anyone's.
 
 The watched folders are ``hyperspin_dir``, plus ``rocketlauncher_dir`` and
 ``emulators_dir`` when they aren't inside it.  A watcher
@@ -28,8 +32,8 @@ overflows, and at the end of the run, every watched folder is listed again.
 """
 from __future__ import annotations
 
-import csv
 import hashlib
+import json
 import os
 import shutil
 import time
@@ -38,6 +42,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
+from . import _testrun, config as _config
+from ._utils import unique_path
 from .config import Config
 
 MODES = ("report", "remove", "off")
@@ -72,12 +78,30 @@ def hyperspin_folders(config: Config) -> list[str]:
     """HyperSpin's own ``Media`` and ``Databases``: the cleanup never looks
     in them, whatever ``test_cleanup_skip`` says.  No game writes there, but
     other programs do while a run goes on (a scraper, a copy of a wheel's
-    videos), and ``remove`` would take their new files away.  Each also as
-    resolved, the form :func:`watched_roots` watches, when that differs."""
+    videos), and ``remove`` would take their new files away."""
     if not config.hyperspin_dir:
         return []
+    return _as_watched([Path(config.media_dir), Path(config.databases_dir)])
+
+
+def own_folders(config: Config, run_dir: Path) -> list[str]:
+    """The folders SpinDoctor keeps its settings, runs, backups, temporary
+    files, and output in, wherever they are: the cleanup never looks in them."""
+    folders = [_config.CONFIG_DIR, _testrun.tests_dir(config), run_dir]
+    folders += [Path(value) for value in (config.backup_dir, config.atomic_tmp_dir, config.output_dir,
+                                          config.auto_audit_export_dir) if value]
+    try:  # the batch a recording goes to
+        folders.append(Path(json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["stage"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return _as_watched(folders)
+
+
+def _as_watched(folders: list[Path]) -> list[str]:
+    """*folders* as given, and as resolved (the form :func:`watched_roots`
+    watches) when that differs."""
     out: list[str] = []
-    for folder in (Path(config.media_dir), Path(config.databases_dir)):
+    for folder in folders:
         forms = [folder]
         try:
             forms.append(folder.resolve())
@@ -186,7 +210,7 @@ class Baseline:
                 arr.frombytes(fh.read())
             unreadable_file = folder / "baseline-unreadable.txt"
             text = unreadable_file.read_text(encoding="utf-8") if unreadable_file.exists() else ""
-        except OSError:
+        except (OSError, ValueError):  # ValueError: cut short, or not text
             return None
         return cls(set(arr), [u for u in text.splitlines() if u], len(arr))
 
@@ -196,8 +220,9 @@ class Cleanup:
     :meth:`after_game` after each, :meth:`finish` at the end.  A recovery
     after a kill only calls :meth:`finish` (no watcher: a full listing).
 
-    :func:`hyperspin_folders` are left out even when *skip* doesn't name
-    them: the journal of a run an older version started doesn't."""
+    :func:`hyperspin_folders` and :func:`own_folders` are left out even when
+    *skip* doesn't name them: the journal of a run an older version started
+    doesn't."""
 
     def __init__(self, config: Config, run_dir: Path, mode: str, roots: list[str],
                  skip: list[str], since: float, watcher_factory=None):
@@ -205,7 +230,7 @@ class Cleanup:
         self.run_dir = run_dir
         self.mode = mode
         self.roots = roots
-        self.skip = list(skip) + [f for f in hyperspin_folders(config)
+        self.skip = list(skip) + [f for f in [*hyperspin_folders(config), *own_folders(config, run_dir)]
                                   if not any(os.path.normcase(f) == os.path.normcase(s) for s in skip)]
         self.since = since
         self.watcher_factory = watcher_factory
@@ -243,8 +268,9 @@ class Cleanup:
             candidates.update(self._listing())
         return self._handle(candidates, label)
 
-    def finish(self, label: str = "end of run") -> int:
-        """A full listing of every watched folder; stops the watchers.
+    def finish(self, label: str = "end of run", *, list_only: bool = False) -> int:
+        """A full listing of every watched folder; stops the watchers.  With
+        *list_only* nothing is removed, whatever the mode.
 
         What the watchers saw since the last game is handled too: the
         listing skips any folder ``os.walk`` cannot read, and a watcher may
@@ -267,7 +293,7 @@ class Cleanup:
             if self.baseline is None:
                 return 0  # no baseline: nothing can be told apart from what existed
         candidates.update(self._listing())
-        return self._handle(candidates, label)
+        return self._handle(candidates, label, list_only=list_only)
 
     def summary(self) -> dict:
         """The whole run's figures, from ``cleanup.csv``, so they also count a
@@ -280,7 +306,8 @@ class Cleanup:
             "backup_dir": str(self.backup_root) if self.mode == "remove" else "",
             "baseline": self.baseline.count if self.baseline else 0,
             "unreadable": self.baseline.unreadable if self.baseline else [],
-            "skipped": self.skip, "roots": self.roots, "overflows": self.overflows,
+            "skipped": self.skip, "overflows": self.overflows,
+            "roots": [r for r in self.roots if not any(_under(r, s) for s in self.skip)],
         }
 
     # -- the work
@@ -303,7 +330,7 @@ class Cleanup:
         # A creation time outside the run rules out files with broken future dates too.
         return self.since - 5 <= created <= time.time() + 60
 
-    def _handle(self, candidates: set[str], label: str) -> int:
+    def _handle(self, candidates: set[str], label: str, *, list_only: bool = False) -> int:
         # Everything inside a new folder is new too (the watcher can miss files
         # written the moment a folder appears).
         walked: set[str] = set()
@@ -317,14 +344,18 @@ class Cleanup:
         new = sorted(p for p in candidates
                      if os.path.normcase(p) not in self.done and self._is_new(p))
         rows: list[dict] = []
+        keep = "left in place: it may not be the game's" if self.mode == "remove" else "found"
+        list_only = list_only or self.mode != "remove"
         files = [p for p in new if not os.path.isdir(p)]
         dirs = sorted((p for p in new if os.path.isdir(p)), key=len, reverse=True)
         for path in files:
             size = _size(path)
-            if self.mode != "remove":
-                rows.append(self._row(label, "found", path, size, ""))
+            if list_only:
+                rows.append(self._row(label, keep, path, size, ""))
                 continue
-            backup = self._backup_path(path)
+            # Not over the copy of an earlier one: two games may make the same
+            # file, and two watched folders may have the same name.
+            backup = unique_path(self._backup_path(path))
             try:
                 backup.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(path, backup)
@@ -336,20 +367,23 @@ class Cleanup:
             self.removed += 1
             rows.append(self._row(label, "removed", path, size, str(backup)))
         for path in dirs:
-            if self.mode != "remove":
-                rows.append(self._row(label, "found folder", path, "", ""))
+            if list_only:
+                rows.append(self._row(label, "found folder" if keep == "found" else f"folder {keep}",
+                                      path, "", ""))
                 continue
+            backup = self._backup_path(path)
             try:
                 with os.scandir(path) as it:
                     if any(it):
                         raise OSError("not empty")
+                backup.mkdir(parents=True, exist_ok=True)
                 os.rmdir(path)
             except OSError as exc:
                 self.left += 1
                 rows.append(self._row(label, f"folder left in place: {exc}", path, "", ""))
                 continue
             self.removed += 1
-            rows.append(self._row(label, "removed empty new folder", path, "", ""))
+            rows.append(self._row(label, "removed empty new folder", path, "", str(backup)))
         for row in rows:
             if not row["Action"].startswith("removed"):
                 # Reported once.  A removed path is gone; if a later game makes
@@ -384,19 +418,13 @@ def _size(path: str):
 
 
 def _read_rows(path: Path) -> list[dict]:
-    try:
-        with open(path, newline="", encoding="utf-8-sig") as fh:
-            return list(csv.DictReader(fh))
-    except OSError:
-        return []
+    from .gametest import read_csv
+
+    return read_csv(path)
 
 
 def _append_rows(path: Path, rows: list[dict]) -> None:
-    if not rows:
-        return
-    new = not path.exists()
-    with open(path, "a", newline="", encoding="utf-8-sig" if new else "utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=CLEANUP_FIELDS)
-        if new:
-            writer.writeheader()
-        writer.writerows(rows)
+    from .gametest import _write_csv
+
+    if rows:
+        _write_csv(path, CLEANUP_FIELDS, rows, append=True)

@@ -10,7 +10,8 @@ GUI access. The EXE's folder is not the configuration directory.
 |---|---|
 | `config.json` | Paths, scraper credentials, overrides and GUI preferences; keep private |
 | `config.corrupt-*.json` | Rescue copies of invalid configuration; can contain old secrets |
-| `favorites.json` | Cross-system favorites; deleting loses the saved list |
+| `favorites.json` | Cross-system favorites; deleting loses the saved list. One that can't be read is never saved over, and no wheel is built without it |
+| `favorites.corrupt-*.json` | Rescue copies of a `favorites.json` that couldn't be read |
 | `scraper.log[.1/.2]` | Provider diagnostics, 512 KB rotation with two backups |
 | `toolkit.log[.1]` | Cabinet actions, idle tour and HyperSpin watchdog, 256 KB rotation with one backup |
 | `metadata_cache/` | Provider responses without your ScreenScraper account (taken out of older files at the next fetch), default TTL 30 days; safe to rebuild |
@@ -50,7 +51,10 @@ Keep incomplete manifests until recovery is resolved.
 `tests/<run>/` holds `report.html`, `results.csv/json`, the plan, logs,
 screenshots, statistics backup, cleanup report/baseline and recovery journal.
 `test_results_dir` overrides the root. Do not delete `active.json` to bypass an
-unfinished run: use `spindoctor test --recover`. Remove old runs only after
+unfinished run: use `spindoctor test --recover`. Delete it only when that says
+the run can't be finished. `stats-before-recovery/` holds the play statistics as
+they were before a recovery changed them; `scrub-restore` can put them back.
+`results-damaged.csv` is a results file a power cut damaged, from before a resume. Remove old runs only after
 recovery and retention needs are settled. Screenshots may show the whole monitor.
 
 ### Generated media

@@ -150,6 +150,57 @@ def test_save_then_load_round_trip(isolated_config):
     assert cfg.match_threshold == pytest.approx(0.5)
 
 
+def test_a_save_keeps_settings_spindoctor_does_not_know(isolated_config):
+    isolated_config.parent.mkdir(parents=True)
+    isolated_config.write_text('{"roms_dir": "D:/ROMs", "my_note": {"cabinet": 1}}', encoding="utf-8")
+
+    result = CliRunner().invoke(cli, ["config", "set", "match_threshold", "0.9"])
+
+    assert result.exit_code == 0, result.output
+    saved = json.loads(isolated_config.read_text(encoding="utf-8"))
+    assert (saved["my_note"], saved["roms_dir"], saved["match_threshold"]) == ({"cabinet": 1}, "D:/ROMs", 0.9)
+
+
+@pytest.mark.parametrize("typed, saved", [
+    ('"D:\\My Games"', "D:\\My Games"),        # Windows' "Copy as path"
+    ('D:\\My Games"', "D:\\My Games"),         # what a command prompt makes of "D:\My Games\"
+    ("'\\\\NAS\\Games'", "\\\\NAS\\Games"),
+    ("", ""),
+])
+def test_config_set_saves_a_path_without_its_quotes(isolated_config, typed, saved):
+    config_mod.save_config(Config(roms_dir="C:\\Old"))
+    result = CliRunner().invoke(cli, ["config", "set", "roms_dir", typed])
+    assert result.exit_code == 0, result.output
+    assert config_mod.load_config().roms_dir == saved
+
+
+@pytest.mark.parametrize("key, typed", [
+    *[(key, typed) for key in ("roms_dir", "mame_executable") for typed in (".\\Games", "D:Games")],
+    ("roms_dir", "Games"), ("demulshooter_path", "DemulShooter.exe"),
+])
+def test_config_set_refuses_a_path_that_depends_on_the_current_folder(isolated_config, key, typed):
+    config_mod.save_config(Config(**{key: "C:\\Old"}))
+    result = CliRunner().invoke(cli, ["config", "set", key, typed])
+    assert result.exit_code == 1 and "isn't a full path" in " ".join(result.output.split())
+    assert getattr(config_mod.load_config(), key) == "C:\\Old"
+
+
+@pytest.mark.parametrize("key, typed", [("mame_executable", '"mame.exe"'), ("ffmpeg_path", "ffmpeg")])
+def test_config_set_saves_a_program_looked_for_on_path_by_its_name(isolated_config, key, typed):
+    result = CliRunner().invoke(cli, ["config", "set", key, typed])
+    assert result.exit_code == 0, result.output
+    assert getattr(config_mod.load_config(), key) == typed.strip('"')
+
+
+def test_a_folder_that_needs_a_login_is_reported_not_raised(monkeypatch):
+    def exists(_self):
+        raise PermissionError(13, "The user name or password is incorrect")
+    monkeypatch.setattr(config_mod.Path, "exists", exists)
+    ok, errors = Config(roms_dir="/nas/Games", hyperspin_dir="/nas/HyperSpin").is_valid()
+    assert not ok and len(errors) == 2
+    assert errors[0].startswith("roms_dir can't be opened: /nas/Games (The user name")
+
+
 def test_load_config_handles_corrupt_json(isolated_config, capsys):
     """A garbled file must produce defaults, a stderr warning, and a backup."""
     isolated_config.parent.mkdir(parents=True, exist_ok=True)

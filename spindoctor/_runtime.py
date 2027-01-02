@@ -4,9 +4,11 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import tempfile
 import traceback
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import Callable, Iterator, Optional, Sequence
 
 
 WORKER_FLAG = "--run-tool"
@@ -226,8 +228,53 @@ def _terminate_pid(pid: int) -> None:
             kernel.CloseHandle(handle)
 
 
+def _stop_file(pid: int) -> Path:
+    return Path(tempfile.gettempdir()) / f"spindoctor-stop-{pid}"
+
+
+@contextmanager
+def asked_to_stop() -> "Iterator[Callable[[], bool]]":
+    """Let :func:`stop_worker` ask this process to end instead of ending it:
+    for work that has to end another program or remove a partial file first.
+
+    Gives a function to call every moment or so; once it returns True, tidy up
+    and exit. A file does the asking, as Windows has no signal that reaches a
+    process without a console.
+    """
+    path = _stop_file(os.getpid())
+    try:
+        path.touch()
+        there = True
+    except OSError:
+        there = False       # Stop ends this process at once, as any other
+    try:
+        yield lambda: there and not path.exists()
+    finally:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+def process_running(pid: int) -> bool:
+    """Whether *pid* runs; True as well when that can't be told."""
+    try:
+        if sys.platform == "win32":
+            from . import _win32
+
+            return any(p.pid == pid for p in _win32.list_processes())
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except (OSError, OverflowError):
+        pass
+    return True
+
+
 def stop_worker(proc, timeout: float = 5.0) -> None:
     """Stop *proc*, including the real process behind a one-file launcher.
+
+    One that is :func:`asked_to_stop` gets *timeout* seconds to end by itself.
 
     A PyInstaller one-file EXE is a launcher that runs the program in a child
     process with the same file name. Terminating only the launcher leaves that
@@ -236,23 +283,40 @@ def stop_worker(proc, timeout: float = 5.0) -> None:
     """
     if proc.poll() is not None:
         return
-    if sys.platform == "win32":
-        exe_name = os.path.basename(str(getattr(proc, "args", [""])[0]))
+    exe_name = os.path.basename(str(getattr(proc, "args", [""])[0]))
+
+    def find_children() -> list[int]:
         try:
-            children = _child_pids(proc.pid, exe_name) if exe_name else []
+            return _child_pids(proc.pid, exe_name) if exe_name and sys.platform == "win32" else []
         except OSError:
-            children = []
-        for pid in children:
+            return []
+
+    children = find_children()
+    asked = False
+    for pid in [proc.pid, *children]:
+        try:
+            _stop_file(pid).unlink()
+            asked = True
+        except OSError:
+            pass
+    if asked:
+        try:
+            proc.wait(timeout)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+    if children:
+        # Found again: Windows gives the number of one that ended to another program.
+        for pid in find_children():
             try:
                 _terminate_pid(pid)
             except OSError:
                 pass
-        if children:
-            try:
-                proc.wait(timeout)
-                return
-            except subprocess.TimeoutExpired:
-                pass
+        try:
+            proc.wait(timeout)
+            return
+        except subprocess.TimeoutExpired:
+            pass
     try:
         proc.terminate()
     except OSError:

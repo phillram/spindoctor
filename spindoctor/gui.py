@@ -2286,10 +2286,12 @@ class _SpinDoctorGUI:
         """Three-step modal: welcome → pick paths → run doctor."""
         try:
             cfg = load_config()
-        except Exception:  # noqa: BLE001
-            cfg = None
-        if cfg is not None and cfg.load_error:
-            self.messagebox.showerror("Settings couldn't be read", cfg.load_error)
+            problem = cfg.load_error
+        except Exception as exc:  # noqa: BLE001
+            problem = self._settings_error(exc)
+        if problem:
+            # With blank boxes instead, a save would put the blanks over the good folders.
+            self.messagebox.showerror("Settings couldn't be read", problem)
             return
 
         win = self.tk.Toplevel(self.root)
@@ -2313,6 +2315,7 @@ class _SpinDoctorGUI:
             "step": 0,
             "frames": [],
             "path_vars": {},
+            "saved": {},        # each path as config.json has it
         }
 
         def show_step(idx: int) -> None:
@@ -2361,9 +2364,10 @@ class _SpinDoctorGUI:
         for key, label, hint, _allow_blank in _SETUP_FIELDS:
             if key not in ("roms_dir", "hyperspin_dir"):
                 continue
-            initial = (getattr(cfg, key, "") if cfg else "") or ""
+            initial = getattr(cfg, key, "") or ""
             var = self.tk.StringVar(value=initial)
             state["path_vars"][key] = var
+            state["saved"][key] = initial
             row = self.ttk.Frame(paths)
             row.pack(fill="x", pady=(4, 0))
             self.ttk.Label(row, text=label, width=18).pack(side="left")
@@ -2401,21 +2405,14 @@ class _SpinDoctorGUI:
 
         # ── nav-button factory (rebuilt on each step transition) ─────────────
         def _save_paths(skip: bool = False) -> bool:
-            try:
-                cfg2 = load_config()
-                if not skip:
-                    for key, var in state["path_vars"].items():
-                        setattr(cfg2, key, var.get().strip())
-                save_config(cfg2)
-            except Exception as exc:  # noqa: BLE001
-                self.messagebox.showerror(
-                    "Could not save config", str(exc),
-                )
+            changed = self._save_wizard_paths(
+                state["saved"], {} if skip else {k: v.get() for k, v in state["path_vars"].items()},
+            )
+            if changed is None:
                 return False
-            if not skip:
-                self._sync_setup_form(
-                    {k: v.get().strip() for k, v in state["path_vars"].items()},
-                )
+            state["saved"].update(changed)
+            for key, value in changed.items():
+                state["path_vars"][key].set(value)
             return True
 
         def _save_and_close(skip: bool = False) -> None:
@@ -2529,6 +2526,40 @@ class _SpinDoctorGUI:
 
         show_step(0)
         win.bind("<Escape>", lambda _e: _save_and_close(skip=True))
+
+    @staticmethod
+    def _settings_error(exc: Exception) -> str:
+        from ._errors import humanize_oserror
+
+        # An error that save_config explained already has no number.
+        return humanize_oserror(exc, action="open config.json") if getattr(exc, "errno", None) else str(exc)
+
+    def _save_wizard_paths(self, saved: "dict[str, str]", typed: "dict[str, str]") -> "Optional[dict[str, str]]":
+        """Save the folders in *typed* that differ from *saved*, and return
+        them; None when they weren't, which a message says."""
+        labels = {field[0]: field[1] for field in _SETUP_FIELDS}
+        changed = {}
+        try:
+            cfg = load_config()
+            for key, text in typed.items():
+                if text.strip() == saved[key]:
+                    continue
+                try:
+                    changed[key] = cfg.clean_folder(key, text)
+                except ValueError as exc:
+                    self.messagebox.showerror(
+                        "Could not save config",
+                        f"{labels[key]}: {exc}\n\nPick the folder with Browse, or click Skip to leave "
+                        "your settings as they are.",
+                    )
+                    return None
+                setattr(cfg, key, changed[key])
+            save_config(cfg)
+        except Exception as exc:  # noqa: BLE001
+            self.messagebox.showerror("Could not save config", self._settings_error(exc))
+            return None
+        self._sync_setup_form(changed)
+        return changed
 
     def _vertical_scrollbar(self, parent, widget):
         """Wire a themed scrollbar without changing the caller's layout."""
@@ -5872,16 +5903,23 @@ class _SpinDoctorGUI:
             btn.configure(state="normal", text="Test credentials")
 
     def _save_setup(self) -> None:
-        cfg = load_config()
-        # Only the edited fields: a migration or a command may have changed the
-        # others since the form was filled in.
-        for key, var in self._setup_vars.items():
-            if self._setup_field_edited(key):
-                setattr(cfg, key, var.get().strip())
+        labels = {field[0]: field[1] for field in _SETUP_FIELDS}
         try:
+            cfg = load_config()
+            # Only the edited fields: a migration or a command may have changed the
+            # others since the form was filled in.
+            for key, var in self._setup_vars.items():
+                if not self._setup_field_edited(key):
+                    continue
+                try:
+                    setattr(cfg, key, cfg.clean_value(key, var.get()))
+                except ValueError as exc:
+                    self.messagebox.showerror("Could not save config",
+                                              f"{labels.get(key, key)}: {exc}\n\nNothing was saved.")
+                    return
             save_config(cfg)
-        except OSError as exc:
-            self.messagebox.showerror("Could not save config", str(exc))
+        except Exception as exc:  # noqa: BLE001
+            self.messagebox.showerror("Could not save config", self._settings_error(exc))
             return
         self._sidecar_target_generation = getattr(self, "_sidecar_target_generation", 0) + 1
         self._sync_setup_form({key: getattr(cfg, key, "") or "" for key in self._setup_vars})
@@ -5897,20 +5935,19 @@ class _SpinDoctorGUI:
         if ok:
             record.append("Config validates OK.\n")
             self._append_output("Config validates. Try the Diagnostics tab next.\n")
-            self._flash_status("Configuration saved.")
+            outcome = "Configuration saved."
         else:
             for err in errors:
                 record.append(f"  ! {err}\n")
                 self._append_output(f"  ! {err}\n")
-            self._flash_status(
-                "Configuration saved, but some required paths still need "
-                "attention: " + "; ".join(errors)
-            )
+            outcome = ("Configuration saved, but some required paths still need "
+                       "attention: " + "; ".join(errors))
         record.exit_code = 0 if ok else 1
         self._run_history.append(record)
         self._refresh_logs_tab()
         # System dropdown depends on roms_dir/hyperspin_dir; refresh it.
         self._refresh_systems(cfg=cfg)
+        self._flash_status(outcome)     # after the refresh, which may have a message of its own
         self._reload_changed_views()
 
     # ── Favorites controls (Custom Wheels page) ──────────────────────────────────
@@ -7003,8 +7040,8 @@ class _SpinDoctorGUI:
             if not self.messagebox.askyesno(
                 "Confirm scrub",
                 f"This will permanently delete: {' + '.join(what)}.\n\n"
-                + ("A backup will be created first.\n\n" if backup_dir else "")
-                + "This cannot be undone. Continue?",
+                + ("A backup is made first, and Restore puts everything back. Continue?"
+                   if backup_dir else "This cannot be undone. Continue?"),
             ):
                 return
         args = ["scrub"]
@@ -7095,7 +7132,7 @@ class _SpinDoctorGUI:
         if not path:
             self._flash_validation(
                 "Pick the scrub backup folder to restore from "
-                "(the scrub-<timestamp> folder created by scrub --backup-dir)."
+                "(a scrub-<timestamp> folder, or the folder it is in for the newest one)."
             )
             return
         args = ["scrub-restore", path]
@@ -7103,7 +7140,10 @@ class _SpinDoctorGUI:
             if not self.messagebox.askyesno(
                 "Confirm restore",
                 f"Restore files from:\n{path}\n\n"
-                "Existing files will be overwritten. Continue?",
+                "If this folder holds several scrub backups, the newest is used; run it with "
+                "Apply changes off to see which.\n\n"
+                "Files that changed since are copied to a folder beside the backup first, "
+                "then replaced. Continue?",
             ):
                 return
             args.append("--apply")
@@ -14240,7 +14280,8 @@ class _SpinDoctorGUI:
             return
         run_dir, info = runs[0]
         self._test_last_run = run_dir
-        rows = gametest.read_csv(run_dir / "results.csv")
+        damaged: list[str] = []
+        rows = gametest.read_csv(run_dir / "results.csv", damaged)
         order = {"FAIL": 0, "WARN": 1, "PASS": 2, "SKIPPED": 3}
         rows.sort(key=lambda r: (order.get(r.get("Status", ""), 4), r.get("System", ""), r.get("Game", "")))
         for i, r in enumerate(rows):
@@ -14253,8 +14294,10 @@ class _SpinDoctorGUI:
         for r in rows:
             tally[r.get("Status", "")] = tally.get(r.get("Status", ""), 0) + 1
         state = "finished" if info.get("finished") else "not finished"
-        counts = ", ".join(f"{n} {s.lower()}" for s, n in sorted(tally.items()))
-        self._test_run_label.configure(text=f"{run_dir.name} ({state}): {counts or 'no games'}")
+        counts = ", ".join(f"{n} {s.lower()}" for s, n in sorted(tally.items())) or "no games"
+        if damaged:
+            counts += f" ({gametest.damaged_lines(len(damaged))} left out)"
+        self._test_run_label.configure(text=f"{run_dir.name} ({state}): {counts}")
 
     def _test_open_screenshot(self, _event=None) -> None:
         sel = self._test_tree.selection()
@@ -15303,7 +15346,10 @@ class _SpinDoctorGUI:
             self.ttk.Label(delay_row, text="Minutes after the intro video ends:").pack(
                 side="left",
             )
-            self._tools_delay_var = self.tk.StringVar(value="2")
+            from .startup_wait import bat_minutes
+            self._tools_delay_var = self.tk.StringVar(
+                value=f"{bat_minutes(self._refresh_bat_path()):g}",
+            )
             self.ttk.Spinbox(
                 delay_row, from_=0, to=60, textvariable=self._tools_delay_var,
                 width=6,
@@ -15338,7 +15384,7 @@ class _SpinDoctorGUI:
 
         self._responsive_label(
             scrub_lf,
-            text="Permanently deletes selected favorites or play statistics. Statistics cannot be regenerated. Choose a backup first; backups run even in dry-run mode.",
+            text="Permanently deletes selected favorites or play statistics. Statistics cannot be regenerated. Choose a backup folder first, so Restore can put everything back.",
         ).pack(fill="x", padx=6, pady=(4, 6))
 
         # What to scrub
@@ -16160,33 +16206,33 @@ class _SpinDoctorGUI:
 
         self._run_background(work, done, lambda _exc: None)
 
-    def _parse_delay_minutes(self) -> Optional[int]:
+    def _parse_delay_minutes(self) -> "Optional[float]":
         return self._parse_autorun_delay(self._tools_delay_var)
 
-    def _parse_autorun_delay(self, var) -> Optional[int]:
+    def _parse_autorun_delay(self, var) -> "Optional[float]":
         raw = var.get().strip()
         if not raw:
             return None
-        if not raw.isdigit():
-            self._flash_validation(
-                "Delay must be a non-negative integer (minutes).",
-            )
+        # The CLI takes parts of a minute, so a wait read back may have some.
+        if not re.fullmatch(r"[0-9]+(\.[0-9]+)?", raw):
+            self._flash_validation("The wait must be a number of minutes, 0 or more.")
             return -1  # sentinel: caller should bail
-        return int(raw)
+        return float(raw) if "." in raw else int(raw)
 
     def _schedule_autorefresh(self) -> None:
         from . import autostart
+        from .startup_wait import bat_minutes
         delay = self._parse_delay_minutes()
         if delay == -1:
             return
+        if delay is None:
+            delay = bat_minutes(self._refresh_bat_path())
         # Build a command string that mirrors the Intro Video auto-run row
         # in the Logs tab: a verb + the delay argument, echoed as a `$ …`
         # header before the operational output. Keeps the two auto-run
         # features visually consistent in the history even though this one
         # runs in-process rather than shelling out to the CLI.
-        argv_str = "autorefresh schedule"
-        if delay is not None:
-            argv_str += f" --delay-minutes {delay}"
+        argv_str = f"autorefresh schedule --delay-minutes {delay:g}"
         started_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         record = _RunRecord(
             started_at=started_at,
@@ -16361,7 +16407,10 @@ class _SpinDoctorGUI:
         delay_row = self.ttk.Frame(autorun_lf)
         delay_row.pack(anchor="w", padx=6, pady=(0, 6))
         self.ttk.Label(delay_row, text="Minutes after the intro video ends:").pack(side="left")
-        self._introvideo_autorun_delay_var = self.tk.StringVar(value="2")
+        from . import introvideo
+        self._introvideo_autorun_delay_var = self.tk.StringVar(
+            value=f"{introvideo.autorun_minutes():g}",
+        )
         self.ttk.Spinbox(
             delay_row, from_=0, to=60,
             textvariable=self._introvideo_autorun_delay_var, width=6,
@@ -16680,7 +16729,7 @@ class _SpinDoctorGUI:
             on_complete=lambda _rc: self._refresh_introvideo_list(),
         )
 
-    def _parse_introvideo_delay_minutes(self) -> Optional[int]:
+    def _parse_introvideo_delay_minutes(self) -> "Optional[float]":
         return self._parse_autorun_delay(self._introvideo_autorun_delay_var)
 
     def _introvideo_install_autorun(self) -> None:
