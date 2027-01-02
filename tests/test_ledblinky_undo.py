@@ -33,7 +33,7 @@ def config(request, tmp_path, monkeypatch):
     led.mkdir()
     for name, text in (("LEDBlinkyControls.xml", XML), ("Colors.ini", COLORS), ("Color-RGB.ini", RGB),
                        ("Settings.ini", SETTINGS)):
-        (led / name).write_text(text, encoding="utf-8")
+        (led / name).write_bytes(text.encode())
     config = Config(ledblinky_dir=str(led), hyperspin_dir=str(tmp_path),
                     backup_dir=str(tmp_path / "backups") if request.param == "backup folder" else "")
     monkeypatch.setattr("spindoctor.cli.load_config", lambda: config)
