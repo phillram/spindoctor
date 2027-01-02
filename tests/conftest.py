@@ -38,10 +38,11 @@ from tests.harness import openers  # noqa: E402
 
 # Rich treats even FORCE_COLOR=0 as enabling terminal styles. CLI assertions
 # expect plain captured text, independent of the invoking terminal's settings.
-# With TTY_COMPATIBLE=1 and TERM=dumb, as on GitHub's Linux runners, it also
-# ignores COLUMNS and wraps every table at 80 characters.
-os.environ.pop("FORCE_COLOR", None)
-os.environ.pop("TTY_COMPATIBLE", None)
+# It wraps every table at 80 characters with TTY_COMPATIBLE=1 and TERM=dumb, and
+# a width set before it is imported beats the one a test asks for. GitHub's
+# Linux runners set all of these.
+for _name in ("FORCE_COLOR", "TTY_COMPATIBLE", "COLUMNS", "LINES"):
+    os.environ.pop(_name, None)
 
 if "spindoctor.config" in sys.modules:  # pragma: no cover - import-order guard
     raise RuntimeError(
