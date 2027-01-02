@@ -11,6 +11,9 @@ import inspect
 import os
 from pathlib import Path
 import re
+import string
+import struct
+import subprocess
 import sys
 import tempfile
 import time
@@ -39,16 +42,42 @@ def _prepare_emulators(emulators: Path) -> None:
         path.write_text(text, encoding="utf-8")
 
 
-def _prepare_sample(root: Path) -> None:
+def _spare_drive() -> str:
+    """A drive letter this PC doesn't use. The sample gets one of its own for as
+    long as the pages are captured: they show full paths, and the real one names
+    the person who runs this."""
+    for letter in reversed(string.ascii_uppercase):
+        if not os.path.exists(letter + ":\\"):
+            return letter + ":"
+    raise RuntimeError("No drive letter is free")
+
+
+def _program_header() -> bytes:
+    """The start of a 32-bit Windows program, and nothing that could run."""
+    data = bytearray(512)
+    data[:2] = b"MZ"
+    struct.pack_into("<I", data, 0x3C, 0x80)
+    data[0x80:0x84] = b"PE\0\0"
+    struct.pack_into("<HH", data, 0x84, 0x014C, 0)       # Intel 386, no sections
+    struct.pack_into("<H", data, 0x96, 0x010F)           # an executable, for 2 GB
+    return bytes(data)
+
+
+def _prepare_sample(root: Path, cabinet: Path) -> None:
     """Create original sample titles and empty folders, not real ROMs."""
     from spindoctor.config import Config, save_config
 
-    cabinet = Path("ExampleCabinet")
     systems = ("MAME", "Nintendo Entertainment System", "PC Games")
     titles = ("Orbit Runner", "Pixel Rally", "Sample Quest")
     for folder in ("HyperSpin", "ROMs", "Emulators", "RocketLauncher",
                    "LEDBlinky", "Output", "Backups", "Intros", "AuditExports", "Temp"):
         (cabinet / folder).mkdir(parents=True, exist_ok=True)
+    for program in ("HyperSpin/HyperSpin.exe", "RocketLauncher/RocketLauncher.exe",
+                    "LEDBlinky/LEDBlinky.exe", "Emulators/MAME/mame.exe"):
+        path = cabinet / program
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(_program_header())
+    (cabinet / "HyperSpin" / "Media" / "Frontend").mkdir(parents=True)
     database = cabinet / "HyperSpin" / "Databases"
     (database / "Main Menu").mkdir(parents=True)
     menu = "".join(
@@ -185,10 +214,6 @@ def _find_box(parent, title: str):
             return child
         if child.winfo_class() == "TLabelframe" and str(child.cget("text")) == title:
             return child
-        fold = getattr(child, "_spindoctor_fold", None)
-        if fold is not None and fold.title == title:
-            fold.open()
-            return child
         found = _find_box(child, title)
         if found is not None:
             return found
@@ -313,7 +338,7 @@ def _capture(output: Path, pages: list[str]) -> None:
                 show_output = label in ("Diagnostics", "Console")
                 if app._output_visible != show_output:
                     app._toggle_output(show_output)
-                _pump(app.root, 0.2)
+                _pump(app.root, 1)   # a page reads its lists in the background
                 if show_output:
                     app._main_paned.sashpos(0, app._main_paned.winfo_height() - 230)
                     _pump(app.root, 0.1)
@@ -360,8 +385,13 @@ def main() -> None:
             os.environ["HOMEPATH"] = str(root)[len(root.drive):]
             os.environ["PYTHONPATH"] = str(repo) + os.pathsep + os.environ.get("PYTHONPATH", "")
             os.chdir(root)
-            _prepare_sample(root)
-            _capture(output, args.page)
+            drive = _spare_drive()
+            subprocess.run(["subst", drive, str(root)], check=True)
+            try:
+                _prepare_sample(root, Path(drive + "\\Arcade"))
+                _capture(output, args.page)
+            finally:
+                subprocess.run(["subst", drive, "/D"], check=False)
         finally:
             os.chdir(old_cwd)
             for key, value in previous.items():
