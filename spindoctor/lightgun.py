@@ -528,11 +528,11 @@ def index_user_functions(rocketlauncher_dir: Path) -> UserFunctionsIndex:
     return index
 
 
-def _system_emulators(rocketlauncher_dir: Path, system_name: str, body: str
-                      ) -> list[str]:
-    """Lower-cased names of the emulators RocketLauncher can launch
-    *system_name*'s games with: ``Default_Emulator`` in its settings *body*,
-    then each ``Emulator=`` override in ``Settings/<System>/Games.ini``."""
+def _emulator_names(rocketlauncher_dir: Path, system_name: str, body: str
+                    ) -> list[str]:
+    """Names of the emulators RocketLauncher can launch *system_name*'s games
+    with: ``Default_Emulator`` in its settings *body*, then each ``Emulator=``
+    override in ``Settings/<System>/Games.ini``."""
     # Keep an empty default as an uncovered launch choice: overrides alone
     # do not establish system-wide wiring.
     names = [""]
@@ -545,7 +545,16 @@ def _system_emulators(rocketlauncher_dir: Path, system_name: str, body: str
     except OSError:
         games = ""
     names += [g.group(1) for g in _GAME_EMULATOR_RE.finditer(games) if g.group(1)]
-    return list(dict.fromkeys(n.lower() for n in names))
+    unique: dict[str, str] = {}
+    for name in names:
+        unique.setdefault(name.lower(), name)
+    return list(unique.values())
+
+
+def _system_emulators(rocketlauncher_dir: Path, system_name: str, body: str
+                      ) -> list[str]:
+    """:func:`_emulator_names` in lower case."""
+    return [n.lower() for n in _emulator_names(rocketlauncher_dir, system_name, body)]
 
 
 def emulator_systems(rl_dir: Path, wheels: Iterable[str]) -> dict[str, set[str]]:
@@ -648,7 +657,7 @@ def demulshooter_switch(rocketlauncher_dir: Path, system_name: str) -> Optional[
         return None
     look = _RomLookup(rocketlauncher_dir)
     every_game, where = True, []
-    for emulator in _system_emulators(rocketlauncher_dir, system_name, _read_windows_text(found[0])):
+    for emulator in _emulator_names(rocketlauncher_dir, system_name, _read_windows_text(found[0])):
         source = look.source(system_name, emulator) if emulator else None
         module = look.module_file(source) if source is not None else None
         value, ini = (look.module_setting(module, system_name, "", ["settings"], key)
