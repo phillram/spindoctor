@@ -103,6 +103,9 @@ library names and paths.
 SpinDoctor reads/writes HyperSpin `Databases`, `Media` and selected `Settings`;
 RocketLauncher settings, PCLauncher INIs and helper scripts; LEDBlinky
 controls/colors/settings; ROMs selected for rename, movement or curation.
+It keeps two files of its own beside what they describe:
+`spindoctor-brightness.json` in the LEDBlinky folder (your colors before they
+were dimmed) and `spindoctor-batch.json` in a folder of animations it made.
 
 Intro pool files live in `intro_randomizer_dir` (retired files in `Disabled`);
 swap replaces `intro_video_target`. Generated autorun scripts and Task Scheduler

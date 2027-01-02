@@ -9,6 +9,7 @@ import errno
 import json
 import os
 import shutil
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ from click.testing import CliRunner
 import spindoctor.migrate as migrate_mod
 from spindoctor.cli import cli
 from spindoctor.config import Config, load_config, save_config
+from tests.harness.cabinet import build_cabinet, write_config
 from spindoctor.migrate import (
     apply_migration, find_latest_manifest, list_manifests, normalize_components,
     plan_migration, undo_migration,
@@ -100,25 +102,42 @@ def test_plan_full_components_marks_config_updates(isolated_config, tmp_path):
     assert plan.config_updates["hyperspin_dir"] == str(target / "HyperSpin")
 
 
-def test_plan_per_system_filter_does_not_update_config(isolated_config, tmp_path):
+def test_choosing_every_system_moves_the_whole_folder(isolated_config, tmp_path):
+    """Each system was moved on its own, and the settings kept naming the emptied folder."""
     cfg = _seed_library(tmp_path)
     target = tmp_path / "new"
-    plan = plan_migration(cfg, target, ["roms"], systems_filter=["MAME"])
-    # Single move for the MAME system only.
-    assert len(plan.moves) == 1
-    assert plan.moves[0].src.endswith("MAME")
-    # roms_dir is left alone — user is splitting their library.
-    assert "roms_dir" not in plan.config_updates
+    plan = plan_migration(cfg, target, ["roms"], systems_filter=["mame", "SNES"])
+    apply_migration(plan)
+
+    assert load_config().roms_dir == str(target / "Games")
+    assert (target / "Games" / "SNES" / "Chrono Trigger.sfc").is_file()
 
 
-def test_plan_skips_when_target_exists_and_nonempty(isolated_config, tmp_path):
+@pytest.mark.parametrize("apply", [[], ["--apply"]])
+def test_moving_only_some_systems_is_refused(isolated_config, tmp_path, apply):
+    """SpinDoctor looks in one games folder, so the moved systems disappeared from it."""
+    _seed_library(tmp_path)
+    before = _held(tmp_path)
+    result = _migrate("--target", str(tmp_path / "new"), "--systems", "MAME", *apply)
+
+    assert result.exit_code == 1, result.output
+    assert "one games folder" in result.output
+    assert _held(tmp_path) == before
+
+
+@pytest.mark.parametrize("apply", [[], ["--apply"]])
+def test_a_target_folder_with_files_stops_the_whole_run(isolated_config, tmp_path, apply):
+    """Only that folder was skipped: the rest moved, and the run said it was complete."""
     cfg = _seed_library(tmp_path)
-    target = tmp_path / "new"
-    # Pre-populate target Games/ with a stray file.
-    _touch(target / "Games" / "stray.txt")
-    plan = plan_migration(cfg, target, ["roms"])
-    assert plan.empty
-    assert any("already exists" in s for s in plan.skipped)
+    taken = tmp_path / "new" / "HyperSpin"
+    _touch(taken / "stray.txt")
+    assert plan_migration(cfg, tmp_path / "new", ["roms", "hyperspin"]).empty
+    before = _held(tmp_path)
+    result = _migrate("--target", str(tmp_path / "new"), *apply)
+
+    assert result.exit_code == 1, result.output
+    assert str(taken) in result.output
+    assert _held(tmp_path) == before
 
 
 def test_preserve_names_uses_original_basename(isolated_config, tmp_path):
@@ -247,6 +266,8 @@ def test_undo_keeps_the_path_of_a_folder_it_could_not_put_back(isolated_config, 
 
 def test_apply_then_undo_round_trip(isolated_config, tmp_path):
     cfg = _seed_library(tmp_path)
+    cfg.roms_dir += os.sep
+    save_config(cfg)
     original_roms = cfg.roms_dir
     target = tmp_path / "new"
 
@@ -286,19 +307,16 @@ def test_keep_source_copies_without_deleting(isolated_config, tmp_path):
     assert not (target / "Games").exists()
 
 
-def test_per_system_filter_apply(isolated_config, tmp_path):
+def test_chosen_systems_can_be_copied(isolated_config, tmp_path):
     cfg = _seed_library(tmp_path)
-    target = tmp_path / "new"
-    plan = plan_migration(cfg, target, ["roms"], systems_filter=["MAME"])
-    apply_migration(plan)
+    before = _held(tmp_path / "old")
+    plan = plan_migration(cfg, tmp_path / "new", ["roms"], systems_filter=["MAME"], keep_source=True)
+    manifest = apply_migration(plan, keep_source=True)
+    assert f"copied the games of MAME to {tmp_path / 'new'}" in migrate.describe_manifest(manifest)
 
-    # MAME moved, SNES untouched.
-    assert (target / "Games" / "MAME" / "pacman.zip").exists()
-    assert (Path(cfg.roms_dir) / "SNES" / "Chrono Trigger.sfc").exists()
-    assert not (Path(cfg.roms_dir) / "MAME").exists()
-    # roms_dir config unchanged (split-library mode).
-    refreshed = load_config()
-    assert refreshed.roms_dir == cfg.roms_dir
+    assert list(_held(tmp_path / "new")) == [tmp_path / "new" / "Games" / "MAME" / "pacman.zip"]
+    assert _held(tmp_path / "old") == before
+    assert load_config() == cfg
 
 
 def test_find_latest_manifest_returns_newest(isolated_config, tmp_path):
@@ -397,16 +415,6 @@ def test_nested_component_moves_alone_when_its_parent_stays(isolated_config, tmp
     assert load_config().hyperspin_dir == cfg.hyperspin_dir
 
 
-def test_nested_component_is_planned_when_its_parent_is_skipped(isolated_config, tmp_path):
-    cfg = _seed_nested_library(tmp_path)
-    target = tmp_path / "new"
-    _touch(target / "HyperSpin" / "already-here.txt")
-    plan = plan_migration(cfg, target, normalize_components(["all"]))
-
-    assert any(s.startswith("hyperspin:") for s in plan.skipped)
-    assert {m.component for m in plan.moves} == {"roms", "emulators", "rocketlauncher", "ledblinky"}
-
-
 def test_two_components_sharing_a_folder_move_once(isolated_config, tmp_path):
     cfg = _seed_nested_library(tmp_path)
     cfg.rocketlauncher_dir = cfg.hyperspin_dir
@@ -418,27 +426,15 @@ def test_two_components_sharing_a_folder_move_once(isolated_config, tmp_path):
     assert load_config().rocketlauncher_dir == load_config().hyperspin_dir
 
 
-def test_chosen_systems_leave_before_the_folder_around_the_roms(isolated_config, tmp_path):
-    cfg = _seed_nested_library(tmp_path)
-    roms = Path(cfg.hyperspin_dir) / "Games"
-    _touch(roms / "MAME" / "pacman.zip")
-    _touch(roms / "SNES" / "Chrono Trigger.sfc")
-    cfg.roms_dir = str(roms)
-    save_config(cfg)
-    target = tmp_path / "new"
-    apply_migration(plan_migration(cfg, target, ["hyperspin", "roms"], systems_filter=["MAME"]))
-
-    assert (target / "Games" / "MAME" / "pacman.zip").is_file()
-    assert Path(load_config().roms_dir) == target / "HyperSpin" / "Games"
-    assert (Path(load_config().roms_dir) / "SNES" / "Chrono Trigger.sfc").is_file()
-
-
 def test_interrupted_migration_repoints_folders_that_moved_with_hyperspin(
     isolated_config, tmp_path, monkeypatch,
 ):
     """HyperSpin moved, then the ROMs move failed: the settings must follow HyperSpin
     and everything inside it, and leave roms_dir where the ROMs still are."""
     cfg = _seed_nested_library(tmp_path)
+    roms, hyperspin = Path(cfg.roms_dir), Path(cfg.hyperspin_dir)
+    cfg.system_overrides = {"Both": {"rom_path": f"{roms / 'MAME'}|{hyperspin / 'Emulators' / 'MAME'}"}}
+    save_config(cfg)
     plan = plan_migration(cfg, tmp_path / "new", ["hyperspin", "roms"])
     _on_another_drive(monkeypatch)
     real_copy = migrate_mod.copy_tree
@@ -455,6 +451,42 @@ def test_interrupted_migration_repoints_folders_that_moved_with_hyperspin(
     after = load_config()
     assert Path(after.emulators_dir) == tmp_path / "new" / "HyperSpin" / "Emulators"
     assert after.roms_dir == cfg.roms_dir
+    assert after.system_overrides == {"Both": {"rom_path": f"{roms / 'MAME'}|{Path(after.emulators_dir) / 'MAME'}"}}
+
+
+@pytest.mark.parametrize("another_drive", [False, True])
+def test_a_linked_folder_inside_a_moved_one_goes_along(isolated_config, tmp_path, monkeypatch, another_drive):
+    """It was taken for a folder outside, so the run looked for it at a place that had just gone."""
+    cfg = _seed_nested_library(tmp_path)
+    hyperspin, emulators = Path(cfg.hyperspin_dir), Path(cfg.emulators_dir)
+    roms = hyperspin / "Games"
+    other, shortcut = tmp_path / "other drive", tmp_path / "shortcut"
+    for real in (other / "Games", other / "Emulators", hyperspin / "PC"):
+        _touch(real / "file.bin")
+    shutil.rmtree(emulators)
+    try:
+        for link, real in ((roms, other / "Games"), (emulators, other / "Emulators"), (shortcut, hyperspin)):
+            os.symlink(str(real), str(link), target_is_directory=True)
+    except OSError:
+        pytest.skip("directory symlinks unavailable")
+    cfg.roms_dir = str(roms)
+    cfg.mame_executable = str(emulators / "file.bin")
+    cfg.system_overrides = {"PS2": {"rom_path": str(roms / "PS2")}, "PC": {"rom_path": str(shortcut / "PC")}}
+    save_config(cfg)
+    if another_drive:
+        _on_another_drive(monkeypatch)
+
+    result = _migrate("--target", str(tmp_path / "new"), "--apply")
+
+    assert result.exit_code == 0, result.output
+    moved, arcade = load_config(), tmp_path / "new" / "HyperSpin"
+    assert (Path(moved.roms_dir), Path(moved.emulators_dir)) == (arcade / "Games", arcade / "Emulators")
+    assert Path(moved.mame_executable) == arcade / "Emulators" / "file.bin"
+    assert Path(moved.mame_executable).is_file()
+    assert moved.system_overrides == {
+        "PS2": {"rom_path": str(arcade / "Games" / "PS2")}, "PC": {"rom_path": str(arcade / "PC")}}
+    assert _migrate("--undo", "latest").exit_code == 0
+    assert load_config() == cfg
 
 
 def test_settings_that_point_into_a_moved_folder_follow_it(isolated_config, tmp_path):
@@ -668,7 +700,8 @@ def test_a_failed_copy_to_another_drive_leaves_the_library_where_it_was(
     assert _held(tmp_path / "old") == before
     assert not (tmp_path / "new" / "Games").exists()
     assert load_config() == cfg
-    assert _migrate("--undo", "latest").exit_code == 0
+    assert "Nothing was moved" in result.output
+    assert list_manifests() == []
 
 
 @pytest.mark.parametrize("stopped", ["copying", "deleting"])
@@ -733,3 +766,426 @@ def test_migration_stops_before_moving_when_config_json_cant_be_read(isolated_co
     with pytest.raises(config.ConfigUnreadableError):
         undo_migration(manifest) if undo else apply_migration(plan)
     assert _held(tmp_path / "old", tmp_path / "new") == before
+
+
+# ─── undo that can't be finished ──────────────────────────────────────────────
+
+
+def test_undo_stops_when_the_drive_isnt_there(isolated_config, tmp_path):
+    """With anything left at the old place, undo took that for the library: it pointed
+    the settings there and deleted its record."""
+    cfg = _seed_library(tmp_path)
+    target = tmp_path / "new"
+    apply_migration(plan_migration(cfg, target, ["roms", "emulators"]))
+    _touch(Path(cfg.roms_dir) / "MAME" / "notes.txt", "left behind")
+    target.rename(tmp_path / "unplugged")
+    before = _held(tmp_path)
+
+    result = _migrate("--undo", "latest")
+
+    assert result.exit_code == 1, result.output
+    assert str(target) in result.output and "Nothing was undone" in result.output
+    assert _held(tmp_path) == before  # the settings and the record too
+
+
+@pytest.mark.parametrize("emptied", [False, True])
+def test_undo_goes_on_past_a_folder_that_is_gone(isolated_config, tmp_path, emptied):
+    """One folder deleted since kept all the others on the new drive for good."""
+    cfg = _seed_library(tmp_path)
+    games = tmp_path / "new" / "Games"
+    manifest = apply_migration(plan_migration(cfg, tmp_path / "new", ["roms", "emulators"]))
+    _touch(Path(cfg.roms_dir) / "MAME" / "notes.txt", "left behind")
+    shutil.rmtree(games)
+    if emptied:
+        games.mkdir()
+
+    result = _migrate("--undo", "latest")
+
+    assert result.exit_code == 1, result.output
+    assert f"{games} can't be found" in result.output and str(manifest) in result.output
+    assert (Path(cfg.emulators_dir) / "MAME" / "mame.exe").is_file()
+    assert (load_config().emulators_dir, load_config().roms_dir) == (cfg.emulators_dir, str(games))
+    assert [m["dest"] for m in json.loads(manifest.read_text(encoding="utf-8"))["moves"]] == [str(games)]
+
+
+def test_undo_puts_back_a_folder_it_cant_look_into(isolated_config, tmp_path):
+    """It ended in a traceback, every time."""
+    cfg = _seed_library(tmp_path)
+    manifest = apply_migration(plan_migration(cfg, tmp_path / "new", ["emulators"]))
+    (tmp_path / "new" / "Emulators" / "MAME").chmod(0)
+    try:
+        assert undo_migration(manifest)["errors"] == []
+    finally:
+        for folder in tmp_path.glob("*/Emulators/MAME"):
+            folder.chmod(0o755)
+    assert load_config() == cfg
+
+
+def test_undo_of_a_copy_stops_when_its_drive_is_missing(isolated_config, tmp_path, monkeypatch):
+    _roms, copy, manifest = _copied_library(tmp_path)
+    copy.parent.rename(tmp_path / "unplugged")
+    monkeypatch.setattr(migrate_mod, "_on_a_missing_drive", lambda path: True)
+
+    assert str(copy) in undo_migration(manifest)["errors"][0]
+    assert manifest.is_file()
+
+
+def _settings_locked(*args):
+    raise OSError("config.json is in use")
+
+
+def _killed(*args):
+    raise SystemExit
+
+
+def _killed_while_deleting(place, now_at):
+    for path in _held(place):
+        path.unlink()
+    raise SystemExit
+
+
+@pytest.mark.parametrize("step,stopped", [
+    ("_restore_reverted_paths", _settings_locked), ("_restore_reverted_paths", _killed),
+    ("_delete_moved", _killed_while_deleting),
+])
+def test_undo_cut_off_after_a_folder_went_back_can_be_finished(
+    isolated_config, tmp_path, monkeypatch, step, stopped,
+):
+    cfg = _seed_library(tmp_path)
+    before = _held(tmp_path / "old")
+    _on_another_drive(monkeypatch)
+    manifest = apply_migration(plan_migration(cfg, tmp_path / "new", ["roms", "emulators"]))
+    moved = _held(tmp_path / "new")
+    with monkeypatch.context() as patch:
+        patch.setattr(migrate_mod, step, stopped)
+        try:
+            assert undo_migration(manifest)["errors"]
+        except SystemExit:
+            pass
+    if step == "_restore_reverted_paths":
+        assert _held(tmp_path / "new") == moved  # which the settings still name
+    for folder in (cfg.roms_dir, cfg.emulators_dir):
+        _touch(Path(folder) / "MAME" / "added since.txt")
+
+    assert undo_migration(manifest)["errors"] == []
+    assert load_config() == cfg
+    assert before.items() <= _held(tmp_path / "old").items()
+    assert not _held(tmp_path / "new") and not manifest.exists()
+
+
+def test_undo_cut_off_in_the_middle_of_a_file_can_be_finished(isolated_config, tmp_path, monkeypatch):
+    """The half file counted as one of the user's, to be sorted out by hand."""
+    cfg = _seed_library(tmp_path)
+    rom = Path(cfg.roms_dir) / "MAME" / "pacman.zip"
+    _touch(rom, "all of the game")
+    before = _held(tmp_path / "old")
+    manifest = apply_migration(plan_migration(cfg, tmp_path / "new", ["roms"]))
+    record = []
+
+    def killed(_src, _dest):
+        record.append(manifest.read_bytes())
+        raise OSError("killed")
+    with monkeypatch.context() as patch:
+        patch.setattr(migrate_mod, "_put_in_place", killed)
+        undo_migration(manifest)
+    manifest.write_bytes(record[0])     # as it was at that moment
+    _touch(rom, "all of")
+
+    assert undo_migration(manifest)["errors"] == []
+    assert _held(tmp_path / "old") == before
+    assert load_config() == cfg
+
+
+def test_undo_never_takes_a_file_of_yours_for_half_a_file(isolated_config, tmp_path):
+    """Made at the old place since the move, it was deleted when it was the start of the moved one."""
+    cfg = _seed_library(tmp_path)
+    notes = Path(cfg.roms_dir) / "MAME" / "favorites.txt"
+    _touch(notes, "pacman\ngalaga\n")
+    manifest = apply_migration(plan_migration(cfg, tmp_path / "new", ["roms"]))
+    _touch(notes, "pacman\n")
+    before = _held(tmp_path / "old", tmp_path / "new")
+    for _try in range(2):
+        assert "each hold a file the other doesn't" in undo_migration(manifest)["errors"][0]
+        assert _held(tmp_path / "old", tmp_path / "new") == before
+
+
+def test_undo_keeps_a_copy_the_settings_use(isolated_config, tmp_path):
+    roms, copy, _manifest = _copied_library(tmp_path)
+    now = load_config()
+    now.roms_dir = str(copy)
+    now.system_overrides = {"MAME": {"rom_path": str(copy / "MAME")}}
+    save_config(now)
+    before = _held(tmp_path)
+
+    result = _migrate("--undo", "latest")
+
+    assert result.exit_code == 1, result.output
+    assert f'config set roms_dir "{roms}"' in result.output
+    assert f'config system set "MAME" --rom-path "{roms / "MAME"}"' in result.output
+    assert _held(tmp_path) == before
+
+
+def test_undo_keeps_copied_systems_the_settings_use(isolated_config, tmp_path):
+    """The settings name the folder the copies are in, not the copies, so they were deleted."""
+    cfg = _seed_library(tmp_path)
+    games = tmp_path / "new" / "Games"
+    apply_migration(plan_migration(cfg, tmp_path / "new", ["roms"], ["MAME"], keep_source=True), keep_source=True)
+    now = load_config()
+    now.roms_dir = str(games)
+    now.system_overrides = {"Arcade": {"rom_path": f"{tmp_path / 'other'}|{games}"}}
+    save_config(now)
+    before = _held(tmp_path)
+
+    result = _migrate("--undo", "latest")
+
+    assert result.exit_code == 1, result.output
+    assert f'config set roms_dir "{cfg.roms_dir}"' in result.output
+    assert 'config system set "Arcade" --rom-path ""' in result.output
+    assert _held(tmp_path) == before
+
+    cfg.backup_dir = str(tmp_path / "new")  # holds the copies too, but doesn't use them
+    save_config(cfg)
+    assert _migrate("--undo", "latest").exit_code == 0
+    assert not games.joinpath("MAME").exists()
+
+
+# ─── which run undo reverses ──────────────────────────────────────────────────
+
+
+def test_undo_finds_a_run_by_its_file_name(isolated_config, tmp_path):
+    """The Migration page's list sends bare file names."""
+    cfg = _seed_library(tmp_path)
+    manifest = apply_migration(plan_migration(cfg, tmp_path / "new", ["roms"]))
+
+    listed = json.loads(_migrate("--list-manifests", "--json").output)
+    assert [(run["name"], run["run"].split(", ")[1]) for run in listed] == [
+        (manifest.name, f"moved Games to {tmp_path / 'new'}")]
+
+    result = _migrate("--undo", manifest.name)
+
+    assert result.exit_code == 0, result.output
+    assert f"moved Games to {tmp_path / 'new'}" in result.output
+    assert load_config() == cfg
+
+
+def _stopped_run(tmp_path, cfg):
+    """A move to another drive that was killed while it copied the ROMs."""
+    manifest = apply_migration(plan_migration(cfg, tmp_path / "new", ["roms"]), keep_source=True)
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data.update(keep_source=False, pending=[str(tmp_path / "new" / "Games")])
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    (tmp_path / "new" / "Games" / "MAME" / "pacman.zip").write_bytes(b"")
+    return manifest
+
+
+def test_what_a_stopped_run_left_is_explained(isolated_config, tmp_path):
+    """The next run said "Nothing to migrate" in green."""
+    cfg = _seed_library(tmp_path)
+    manifest = _stopped_run(tmp_path, cfg)
+    again = ["--target", str(tmp_path / "new"), "--include", "roms", "--apply"]
+
+    result = _migrate(*again)
+    assert result.exit_code == 1, result.output
+    assert "stopped" in result.output and f"--undo {manifest.name}" in result.output
+
+    assert _migrate("--undo", manifest.name).exit_code == 0
+    assert _migrate(*again).exit_code == 0
+    assert load_config().roms_dir == str(tmp_path / "new" / "Games")
+
+
+def test_undoing_a_run_that_moved_nothing_says_so(isolated_config, tmp_path):
+    cfg = _seed_library(tmp_path)
+    older = apply_migration(plan_migration(cfg, tmp_path / "new", ["emulators"]))
+    newer = _stopped_run(tmp_path, load_config())
+    shutil.rmtree(tmp_path / "new" / "Games")
+    _touch(Path(cfg.roms_dir) / "SNES" / "added since.sfc")
+
+    result = _migrate("--undo", "latest")
+
+    assert result.exit_code == 0, result.output
+    assert newer.name in result.output and "moved nothing" in result.output
+    assert list_manifests() == [older]
+
+
+def test_a_failed_move_says_how_to_go_on(isolated_config, tmp_path, monkeypatch):
+    """Emulators moved, then the ROMs failed: undo reverses it, and so does a second try finish it."""
+    cfg = _seed_library(tmp_path)
+    real_rename = os.rename
+
+    def rename(src, dest):
+        if src == cfg.roms_dir:
+            raise OSError(errno.EXDEV, "Invalid cross-device link", src)
+        return real_rename(src, dest)
+
+    def no_space(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    args = ["--target", str(tmp_path / "new"), "--include", "emulators,roms", "--apply"]
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "rename", rename)
+        patch.setattr(migrate_mod, "copy_tree", no_space)
+        result = _migrate(*args)
+    assert result.exit_code == 1, result.output
+    assert f"--undo {find_latest_manifest().name}" in result.output
+
+    assert _migrate(*args).exit_code == 0
+    assert (load_config().roms_dir, load_config().emulators_dir) == (
+        str(tmp_path / "new" / "Games"), str(tmp_path / "new" / "Emulators"))
+
+
+# ─── settings that name a moved folder ────────────────────────────────────────
+
+
+def test_a_systems_own_rom_folder_follows_the_move(isolated_config, tmp_path):
+    """generate-config wrote the old folder back into RocketLauncher."""
+    cfg = _seed_library(tmp_path)
+    roms = Path(cfg.roms_dir)
+    cfg.system_overrides = {"MAME": {"rom_path": f"{tmp_path / 'other'}|{roms / 'MAME'}", "layout": "flat"},
+                            "SNES": {"rom_path": "..\\Games\\SNES"}}
+    save_config(cfg)
+    games = tmp_path / "new" / "Games"
+
+    result = _migrate("--target", str(tmp_path / "new"), "--include", "roms", "--apply")
+
+    assert result.exit_code == 0, result.output
+    assert load_config().system_overrides == {
+        "MAME": {"rom_path": f"{tmp_path / 'other'}|{games / 'MAME'}", "layout": "flat"},
+        "SNES": {"rom_path": "..\\Games\\SNES"}}
+    assert str(games / "MAME") in result.output
+    assert _migrate("--undo", "latest").exit_code == 0
+    assert load_config() == cfg
+
+
+def _cabinet_with_old_paths(tmp_path):
+    cab = build_cabinet(tmp_path / "old")
+    write_config(cab, system_overrides={"PC Games": {"rom_extensions": [".exe"], "recursive_scan": True}})
+    pc = cab.rocketlauncher / "Modules" / "PCLauncher"
+    _touch(cab.roms / "PC Games" / "Space Garden" / "Space Garden.exe")
+    _touch(pc / "PC Games" / "Space Garden.ini",
+           f"[Space Garden]\nApplication={cab.roms / 'PC Games' / 'Space Garden' / 'Space Garden.exe'}\n")
+    _touch(pc / "My PC" / "Beta.ini", f"[Beta]\nApplication={cab.emulators / 'Beta' / 'b.exe'}\n")
+    _touch(cab.roms / "Arcade PC" / "Alpha" / "a.exe")
+    _touch(pc / "Arcade PC.ini", f"[Alpha]\nApplication={cab.roms / 'Arcade PC' / 'Alpha' / 'a.exe'}\n")
+    _touch(pc / "Favorites" / "pacman.ini", f"[pacman]\nApplication={cab.rocketlauncher / 'RocketLauncher.exe'}\n")
+    _touch(cab.rocketlauncher / "Settings" / "MAME" / "Emulators.ini",
+           f"[ROMS]\nRom_Path={cab.roms / 'MAME'}\n[MAME]\nEmu_Path=..\\Emus\\MAME\\mame.exe\n")
+    _touch(cab.rocketlauncher / "Settings" / "Elsewhere.ini", f"[Settings]\nRom_Path={tmp_path / 'other'}\n")
+    return cab
+
+
+_OLD_PATHS = {  # file: what its heading names as the fix
+    "Global Emulators.ini": "RocketLauncherUI",
+    os.path.join("Settings", "Sony PlayStation", "Emulators.ini"): "--no-main-menu --no-global-emulators",
+    os.path.join("PCLauncher", "Arcade PC.ini"): 'repath-system "Arcade PC"',
+    os.path.join("PCLauncher", "PC Games"): 'pc-rename "PC Games" --overwrite-pclauncher',
+    os.path.join("PCLauncher", "My PC"): 'pc-fix-exe "My PC"',
+    os.path.join("PCLauncher", "Favorites"): "fav rebuild",
+}
+
+
+def _old_paths_listed(output):
+    fixes, heading = {}, ""
+    for line in output[output.index("still name"):].splitlines():
+        if not line.startswith("    "):
+            heading = line
+        fixes.update({name: heading for name in _OLD_PATHS if name in line and line is not heading})
+    return fixes
+
+
+def test_a_move_lists_the_settings_that_still_name_the_old_folder(isolated_config, tmp_path):
+    """RocketLauncher's own files aren't rewritten, and nothing said so: games just didn't start."""
+    _cabinet_with_old_paths(tmp_path)
+
+    result = _migrate("--target", str(tmp_path / "new"), "--apply")
+
+    assert result.exit_code == 0, result.output
+    fixes = _old_paths_listed(result.output)
+    assert {name: fix for name, fix in _OLD_PATHS.items() if fix not in fixes[name]} == {}
+    assert "Elsewhere.ini" not in result.output
+
+
+def test_undo_lists_the_settings_that_still_name_the_new_folder(isolated_config, tmp_path):
+    _cabinet_with_old_paths(tmp_path)
+    assert _migrate("--target", str(tmp_path / "new"), "--apply").exit_code == 0
+    mame = tmp_path / "new" / "RocketLauncher" / "Settings" / "MAME" / "Emulators.ini"
+    _touch(mame, f"[ROMS]\nRom_Path={tmp_path / 'new' / 'Games' / 'MAME'}\n")
+
+    result = _migrate("--undo", "latest")
+
+    assert result.exit_code == 0, result.output
+    listed = result.output[result.output.index("still name"):]
+    assert os.path.join("Settings", "MAME", "Emulators.ini") in listed
+    assert "Global Emulators.ini" not in listed
+
+
+def test_a_relative_path_is_listed_when_the_move_breaks_it(isolated_config, tmp_path):
+    """The move names the folder Emulators, and RocketLauncher still looks in Emus."""
+    cab = build_cabinet(tmp_path / "old")
+    emus = cab.root / "Emus"
+    cab.emulators.rename(emus)
+    write_config(cab, emulators_dir=str(emus))
+    ini = cab.rocketlauncher / "Settings" / "Global Emulators.ini"
+    _touch(ini, "[MAME]\nEmu_Path=..\\Emus\\MAME\\mame.exe\n[HyperSpin]\nEmu_Path=..\\HyperSpin\\HyperSpin.exe\n")
+
+    result = _migrate("--target", str(tmp_path / "new"), "--apply")
+
+    listed = result.output[result.output.index("still name"):]
+    assert "Global Emulators.ini" in listed and "1 path" in listed
+
+
+def test_looking_for_old_paths_follows_links_only_where_the_text_differs(isolated_config, tmp_path, monkeypatch):
+    """It did so for every path and every moved folder: seconds on a big cabinet,
+    and much longer with a server that is off."""
+    cab = _cabinet_with_old_paths(tmp_path)
+    games = cab.rocketlauncher / "Modules" / "PCLauncher" / "My PC"
+    for number in range(100):
+        _touch(games / f"Game {number}.ini", f"[Game]\nApplication={tmp_path / 'gone' / f'{number}.exe'}\n")
+    with suppress(OSError):  # links unavailable
+        os.symlink(str(tmp_path / "gone"), str(tmp_path / "shortcut"), target_is_directory=True)
+        _touch(games / "Linked.ini", f"[Game]\nApplication={tmp_path / 'shortcut' / 'linked.exe'}\n")
+    followed = []
+    resolve = Path.resolve
+    monkeypatch.setattr(Path, "resolve", lambda path, *args: followed.append(path) or resolve(path, *args))
+
+    found = migrate.find_old_paths(str(cab.rocketlauncher), [(str(tmp_path / "gone"), str(tmp_path / "new"))])
+
+    files = 100 + (games / "Linked.ini").exists()
+    assert any(f"{files} file(s)" in line for lines in found.values() for line in lines)
+    assert len(followed) < 100
+
+
+# ─── the target ───────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("same_drive,code", [(True, 0), (False, 1)])
+def test_only_a_move_to_another_drive_needs_free_space(isolated_config, tmp_path, monkeypatch, same_drive, code):
+    _seed_library(tmp_path)
+    monkeypatch.setattr(migrate_mod, "free_bytes", lambda path: 1)
+    monkeypatch.setattr(migrate_mod, "_on_the_same_drive", lambda src, dest: same_drive)
+
+    result = _migrate("--target", str(tmp_path / "new"), "--include", "roms", "--apply")
+
+    assert result.exit_code == code, result.output
+    assert (tmp_path / "new" / "Games").exists() is same_drive
+
+
+def test_a_folder_that_cant_be_renamed_is_copied_only_when_it_fits(isolated_config, tmp_path, monkeypatch):
+    """A file in it was open, so the move that needed no space copied it all after all."""
+    _seed_library(tmp_path)
+    before = _held(tmp_path)
+    monkeypatch.setattr(migrate_mod, "free_bytes", lambda path: 1)
+    _on_another_drive(monkeypatch)
+    monkeypatch.setattr(migrate_mod, "copy_tree", lambda *args, **kwargs: pytest.fail("copied"))
+
+    result = _migrate("--target", str(tmp_path / "new"), "--include", "roms", "--apply")
+
+    assert result.exit_code == 1, result.output
+    assert "no room to copy it" in result.output and "Close any program" in result.output
+    assert _held(tmp_path) == before
+
+
+@pytest.mark.parametrize("typed,meant", [
+    ("E:", "E:\\"), ("e:NewCab", "e:\\NewCab"), ("E:\\", "E:\\"), ("E:/NewCab", "E:/NewCab"), ("NewCab", "NewCab"),
+])
+def test_a_bare_drive_means_its_root(typed, meant):
+    """Windows reads E:Games as a folder in whatever folder is current on E:."""
+    assert migrate_mod.target_folder(typed) == Path(meant)

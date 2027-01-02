@@ -349,13 +349,13 @@ Options: `--help`.
   - `ledblinky admin-leds add`: Add the admin LED buttons to games/consoles that don't have them. Options: `--emulator`, `--exit`, `--pause`, `--select`, `--apply`, `--no-backup`, `--help`.
   - `ledblinky admin-leds randomize`: Assign a random admin color per control group (per-game variety). Options: `--buttons`, `--seed`, `--emulator`, `--games`, `--apply`, `--no-backup`, `--help`.
   - `ledblinky admin-leds remove`: Remove the admin LED buttons (they go dark in-game). Options: `--emulator`, `--apply`, `--no-backup`, `--help`.
-  - `ledblinky admin-leds set`: Set uniform in-game admin colors/state across all games (default mode). Options: `--exit`, `--pause`, `--select`, `--search-off`, `--lmouse-off`, `--rmouse-off`, `--search-on`, `--lmouse-on`, `--rmouse-on`, `--emulator`, `--games`, `--add-missing`, `--apply`, `--no-backup`, `--help`.
+  - `ledblinky admin-leds set`: Set uniform in-game admin colors/state across all games (default mode). Options: `--exit`, `--pause`, `--select`, `--search-off`, `--lmouse-off`, `--rmouse-off`, `--search-on`, `--lmouse-on`, `--rmouse-on`, `--emulator`, `--games`, `--game`, `--add-missing`, `--apply`, `--no-backup`, `--help`.
   - `ledblinky admin-leds show`: Print which admin buttons light in-game, and in what colors. Options: `--emulator`, `--by-console`, `--help`.
 - `ledblinky audit`: Show LEDBlinky coverage of the wheel games: covered / can be added / no data. Options: `--system/-s`, `--all-roms`, `--report`, `--help`.
 - `ledblinky check`: Find LedBlinky process hooks in HyperSpin's menu settings, and wheel sections it can't reach. Options: `--menus`, `--help`.
 - `ledblinky colors`: Manage named color definitions in Color-RGB.ini. Options: `--help`.
   - `ledblinky colors add NAME`: Add a brand-new named color to Color-RGB.ini. Options: `--hex`, `--rgb`, `--apply`, `--no-backup`, `--help`.
-  - `ledblinky colors brightness`: Set all Color-RGB.ini colors to a uniform brightness level. Options: `--scale`, `--apply`, `--no-backup`, `--verbose`, `--help`.
+  - `ledblinky colors brightness`: Set the brightness of every Color-RGB.ini color. Options: `--scale`, `--apply`, `--no-backup`, `--verbose`, `--help`.
   - `ledblinky colors edit COLOR_NAME`: Edit a color definition and propagate the rename to all LEDBlinky files. Options: `--name`, `--hex`, `--rgb`, `--apply`, `--no-backup`, `--help`.
   - `ledblinky colors list`: List all named color definitions from Color-RGB.ini. Options: `--help`.
   - `ledblinky colors normalize`: Convert hex-format Colors.ini entries to named P1_BUTTON format. Options: `--apply`, `--no-backup`, `--verbose`, `--help`.
@@ -442,7 +442,7 @@ Options: `--system/-s`, `--all`, `--detail`, `--types`, `--no-recursive`, `--rep
 
 Migrate the library to a new drive.
 
-Options: `--target`, `--include`, `--systems`, `--apply`, `--keep-source`, `--verify`, `--no-update-config`, `--preserve-names`, `--undo`, `--list-manifests`, `--verbose`, `--help`.
+Options: `--target`, `--include`, `--systems`, `--apply`, `--keep-source`, `--verify`, `--no-update-config`, `--preserve-names`, `--undo`, `--list-manifests`, `--json`, `--verbose`, `--help`.
 
 
 ## `organize`

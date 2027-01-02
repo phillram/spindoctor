@@ -578,12 +578,15 @@ def _reason(why) -> str:
     return re.sub(r"^\[[^\]]*\] (.*?)(?:: ['\"].*)?$", r"\1", str(why), flags=re.S)
 
 
+_LEADS_NOWHERE = "this link leads to nothing"
+
+
 def _files_not_copied(error: shutil.Error) -> list[tuple[str, str]]:
     """What *error*, from :func:`copy_tree`, couldn't copy, and why."""
     def broken_link(path) -> bool:
         return os.path.islink(path) and not os.path.exists(path)
 
-    return [(source, "this link leads to nothing" if broken_link(source) else _reason(why))
+    return [(source, _LEADS_NOWHERE if broken_link(source) else _reason(why))
             for source, _copy, why in error.args[0]]
 
 
@@ -1394,6 +1397,39 @@ def _swap_in(plan: RestorePlan, item: RestoreItem, dest: Path) -> None:
         plan.notes.append(f"An earlier restore of {dest} was cut off. What it had moved aside is back.")
 
 
+def saved_before_restore(plan: RestorePlan) -> list[RestoreItem]:
+    """The items whose current files a restore saves as a backup of their own
+    first: LEDBlinky's folder holds colors and signed animations made by hand."""
+    return [item for item in plan.items
+            if item.component == "ledblinky" and Path(item.dest).is_dir() and any(Path(item.dest).iterdir())]
+
+
+def _save_current(plan: RestorePlan, item: RestoreItem) -> Path:
+    """Save what *item* is about to replace: next to the backup being restored,
+    or, when that folder is full or read-only, in the backup folder or beside
+    the folder itself."""
+    from .config import load_config
+
+    spec = COMPONENTS[item.component]
+    own = load_config().backup_dir
+    failed = []
+    for folder in dict.fromkeys([Path(plan.backup_root).parent, *([Path(own)] if own else []), Path(item.dest).parent]):
+        root = _new_backup_root(folder, "before-restore")
+        current = BackupPlan(str(root), [BackupItem(
+            item.component, item.dest, str(root / spec.subfolder), _dir_size(Path(item.dest)))])
+        try:
+            apply_backup(current, Config(ledblinky_dir=item.dest))
+            lost = [p for p in current.problems if not p.endswith(_LEADS_NOWHERE)]
+            if lost:
+                raise OSError("; ".join(lost[:5]))
+            return root
+        except (OSError, ValueError) as exc:
+            shutil.rmtree(root, ignore_errors=True)
+            failed.append(f"{folder} ({exc})")
+    raise ValueError(f"The current files in {item.dest} couldn't be saved first, in any of these folders: "
+                     f"{', '.join(failed)}. Nothing was changed.")
+
+
 def apply_restore(
     plan: RestorePlan,
     *,
@@ -1409,7 +1445,9 @@ def apply_restore(
     first failure is raised at the end. A backup that can't fit is refused
     before anything is touched. Settings are always merged, preserving the
     running application's directory and live locks; without *overwrite*, files
-    that are newer than the backup's stay (see ``plan.notes``).
+    that are newer than the backup's stay (see ``plan.notes``). LEDBlinky's
+    current files are saved as a backup first (:func:`saved_before_restore`),
+    named in ``plan.notes``.
     """
     for item in plan.items:
         src, dest = Path(item.src), Path(item.dest)
@@ -1425,6 +1463,11 @@ def apply_restore(
     shortage = restore_shortage(plan)
     if shortage:
         raise ValueError(f"{shortage} Nothing was changed.")
+    if overwrite:
+        for item in saved_before_restore(plan):
+            saved = _save_current(plan, item)
+            plan.notes.append(f"The {COMPONENTS[item.component].subfolder} files from before this restore "
+                              f"are saved in {saved}")
     for item in plan.items:
         for scratch in _leftovers(Path(item.dest), RESTORING):
             with suppress(OSError):

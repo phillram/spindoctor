@@ -93,6 +93,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Setup always says when a save failed.** A folder that needs a login no longer hides the message.
 - **Pasted quotes are removed from folder and file settings, and partial paths are refused.** This covers Setup, the wizard, `config set`, and `config init`. MAME and ffmpeg can still be just a name that is on PATH.
 - **Settings SpinDoctor doesn't know stay in `config.json`.** They used to be deleted at the next save.
+- **Undoing a migration no longer loses files.** It went ahead when the new drive wasn't connected or the moved folders were gone, and could delete a copy SpinDoctor was using. It now changes nothing when the drive is missing, puts the other folders back when one is gone, says what to do, and names the run it reverses.
+- **Migrating some systems no longer makes them disappear from SpinDoctor.** Their folders moved, but the settings didn't. Choosing every system now moves the whole games folder, and choosing some works only for a copy.
+- **A migration stops before it moves anything when a target folder already has files.** It skipped that folder and moved the rest. The preview now names the folder, and the earlier run if a stopped one left the files there.
+- **A migration keeps each system's own ROM folder setting right, and undo puts it back.** The setting kept naming the old folder.
+- **A migration lists the RocketLauncher settings that still name the old folder, and what fixes each.** Before, games just didn't start. Undo lists them too.
+- **Step 5 on the Migration page updates ROM paths only.** It could also change Main Menu wheels and replace emulator settings with options from another page.
+- **Migration accepts a bare drive, and can move folders within a nearly full one.** `E:` was saved as `E:Games`, and a move that only renames folders was refused for lack of space.
+- **LED brightness 100% gives back your own colors.** It pushed every color to full, so gray became white, and dimming couldn't be undone. SpinDoctor now keeps the originals beside `Color-RGB.ini`.
+- **Randomize colors keeps dark buttons dark and layouts with several colors.** It lit buttons you had turned off and gave all of a game's buttons one color.
+- **Recoloring every game asks first, and says how many games it changes.** This covers Make them one color, Randomize colors, and a fill that overrides games of one color.
+- **Patch Settings.ini writes only what you changed.** It cleared the in-game animation when you changed another one, accepted files that don't exist, and said "no changes needed" when a setting was missing.
+- **Making an LED animation again keeps the one you signed.** It was overwritten. The new one is now saved as `<name>_2`. An animation name can no longer put the file in another folder.
+- **Restoring LEDBlinky saves the current files first.** They were replaced with no way back.
+- **Renaming a color refuses names that break LEDBlinky's files or already exist.** Only adding a color checked this.
+- **In-game button colors for one game work when its name has a comma.** The name was split in two. Names that aren't on the wheel are now refused instead of added.
 - **`update-db --all --remove-orphans` no longer empties the Main Menu.** It took the Main Menu for a game list, and as wheels have no ROM files it removed every entry. `--all` now leaves the Main Menu out, and `--system "Main Menu"` is refused. If it happened to you, restore the `.bak` file beside `Main Menu.xml`.
 - **`migrate --undo` keeps a copy that may be the only one.** Undoing a `--keep-source` migration deleted the copy without looking at the originals, even after they had been deleted by hand. It now keeps the copy, says why and ends with an error when an original is gone, or when the copy has files that the original lacks or that differ.
 - **`self-doctor --fix` deletes only SpinDoctor's own leftover temp files.** It deleted every `.tmp` file older than five minutes in the folders it checked and, with no scratch folder set, in the folder it was run from. With no HyperSpin folder set, it also took old `.part` files from a `Media` folder there.

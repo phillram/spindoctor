@@ -158,6 +158,11 @@ manage lighting behavior, and back up or restore the LEDBlinky folder.
 pattern library) and rates any animation for flashing. New animations need
 signing in LEDBlinky's Animation Editor: see [LED animations](led-animations.md).
 
+With **Apply changes** on, **Make them one color**, **Randomize colors**, and a
+fill that overrides games of one color ask first, and say how many games lose
+their own colors. Brightness 100% is your own colors, as they were before you
+dimmed them.
+
 ![LEDBlinky](screenshots/09-ledblinky.png)
 
 ### Lightgun
@@ -205,7 +210,10 @@ Changed drive letters require the current-paths option and careful review.
 ### Migration
 
 Move or copy selected components, optionally verify, update configuration and
-inspect/undo prior runs. Folders inside HyperSpin move with it.
+inspect/undo prior runs. Folders inside HyperSpin move with it. Selecting systems
+is for copies: a move takes the whole games folder. The output ends with the
+RocketLauncher settings that still name the old folder, and what fixes each; step 5
+updates the ROM folders only. Undo names the run it will reverse before it starts.
 Emulator-internal paths still need manual checking.
 
 ![Migration](screenshots/14-migration.png)

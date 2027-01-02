@@ -4,6 +4,7 @@ from tests.helpers import encode_legacy_text as _encode_legacy_text
 
 from spindoctor.config import Config
 
+import re
 import textwrap
 import types
 
@@ -15,8 +16,6 @@ from spindoctor.ledblinky import (
     COLORS_INI_NAME,
     CONTROLS_INI_NAME,
     CONTROLS_XML_NAME,
-    ColorEntry,
-    _normalize_scale_entry,
     _patch_admin_buttons_in_text,
     parse_ini_sections,
     parse_listxml,
@@ -303,40 +302,6 @@ def test_run_mame_listxml_hides_console_window(monkeypatch):
     assert captured.get("creationflags") == 0x08000000
 
 
-# ─── _normalize_scale_entry ───────────────────────────────────────────────────
-
-
-@pytest.mark.parametrize("name, rgb, factor, expected", [
-    # 100 % brings the dominant channel to 48 regardless of the stored value.
-    pytest.param("White", (48, 48, 48), 1.0, (48, 48, 48), id="full-white-unchanged"),
-    pytest.param("DimWhite", (20, 20, 20), 1.0, (48, 48, 48), id="full-dim-white-boosted"),
-    pytest.param("Red", (48, 0, 0), 1.0, (48, 0, 0), id="full-red-unchanged"),
-    pytest.param("DimRed", (24, 0, 0), 1.0, (48, 0, 0), id="full-dim-red-boosted"),
-    # 50 % yields dominant channel = 24, ratios preserved; a dim white at 50 %
-    # produces the same result as bright white at 50 %.
-    pytest.param("White", (48, 48, 48), 0.5, (24, 24, 24), id="half-white"),
-    pytest.param("Red", (48, 0, 0), 0.5, (24, 0, 0), id="half-red"),
-    pytest.param("DimWhite", (20, 20, 20), 0.5, (24, 24, 24), id="half-dim-white-same-as-bright"),
-    # 0 % turns every color off.
-    pytest.param("White", (48, 48, 48), 0.0, (0, 0, 0), id="zero-turns-off"),
-    # Pure-black entries are returned unchanged at any scale.
-    pytest.param("Off", (0, 0, 0), 0.0, (0, 0, 0), id="black-unchanged-at-zero"),
-    pytest.param("Off", (0, 0, 0), 0.5, (0, 0, 0), id="black-unchanged-at-half"),
-    pytest.param("Off", (0, 0, 0), 1.0, (0, 0, 0), id="black-unchanged-at-full"),
-    # Hue ratios between channels are preserved; a dim orange (half intensity
-    # stored) normalizes to the same values as full orange.
-    pytest.param("Orange", (48, 24, 0), 1.0, (48, 24, 0), id="hue-orange-full"),
-    pytest.param("Orange", (48, 24, 0), 0.5, (24, 12, 0), id="hue-orange-half"),
-    pytest.param("DimOrange", (24, 12, 0), 1.0, (48, 24, 0), id="hue-dim-orange-full"),
-])
-def test_normalize_scale_entry(name, rgb, factor, expected):
-    e = ColorEntry(name=name, r=rgb[0], g=rgb[1], b=rgb[2])
-    out = _normalize_scale_entry(e, factor)
-    assert (out.r, out.g, out.b) == expected
-    # The color name is always carried through unchanged.
-    assert out.name == name
-
-
 # ─── _patch_admin_buttons_in_text ─────────────────────────────────────────────
 
 
@@ -438,30 +403,107 @@ def test_patch_admin_buttons_different_player_slots():
 # ─── scale_colors_brightness (integration via Color-RGB.ini temp file) ───────
 
 
-def test_scale_brightness_full_normalizes_dim_colors(tmp_path, monkeypatch):
-    """At 100 %, all dim colors are boosted to full intensity."""
-    import types
-    from spindoctor.ledblinky import scale_colors_brightness, COLOR_RGB_NAME
+_SHADES = "; mine\r\n[Colors]\r\nWhite=48,48,48\r\nGray=24,24,24\r\nDarkRed=21,0,0\r\nOff=0,0,0\r\n"
 
-    # Write a minimal Color-RGB.ini with one dim color
-    color_rgb = tmp_path / COLOR_RGB_NAME
-    color_rgb.write_text(
-        "[Colors]\nDimWhite=20,20,20\nRed=48,0,0\nOff=0,0,0\n",
-        encoding="utf-8",
-    )
 
-    cfg = types.SimpleNamespace(ledblinky_dir=str(tmp_path), backup_dir="",
-                                backup_before_modify=False)
-    result = scale_colors_brightness(cfg, scale_pct=100, dry_run=False, backup=False)
+@pytest.fixture
+def shades(tmp_path):
+    """A palette with shades of its own, and ``scale(pct)`` for it."""
+    path = tmp_path / COLOR_RGB_NAME
+    path.write_bytes(_SHADES.encode())
+    cfg = Config(ledblinky_dir=str(tmp_path))
+    return types.SimpleNamespace(
+        cfg=cfg, path=path,
+        scale=lambda pct: ledblinky.scale_colors_brightness(cfg, pct, dry_run=False, backup=False),
+        colors=lambda: {e.name: (e.r, e.g, e.b) for e in ledblinky.parse_color_rgb_ini(path)[1]})
 
-    assert result.colors_scaled == 3
-    text = color_rgb.read_text(encoding="utf-8")
-    # DimWhite should be boosted to 48,48,48
-    assert "DimWhite=48,48,48" in text
-    # Red stays 48,0,0
-    assert "Red=48,0,0" in text
-    # Off stays 0,0,0
-    assert "Off=0,0,0" in text
+
+@pytest.mark.parametrize("steps", [[100], [50, 100], [50, 10, 100], [0, 30, 0, 100]])
+def test_full_brightness_is_the_colors_as_they_were(shades, steps):
+    """100% turned Gray into White, and nothing came back after 0%."""
+    for pct in steps:
+        shades.scale(pct)
+    assert shades.path.read_bytes() == _SHADES.encode()
+
+
+def test_full_brightness_tells_two_colors_of_one_name_apart(shades):
+    """An earlier rename could leave two Reds."""
+    twice = _SHADES.replace("DarkRed", "white")
+    shades.path.write_bytes(twice.encode())
+    shades.scale(50)
+    shades.scale(100)
+    assert shades.path.read_bytes() == twice.encode()
+
+
+def test_brightness_is_a_share_of_the_original_color(shades):
+    for pct in (100, 10, 50):
+        shades.scale(pct)
+    assert shades.colors() == {"White": (24, 24, 24), "Gray": (12, 12, 12), "DarkRed": (10, 0, 0), "Off": (0, 0, 0)}
+
+
+def test_a_color_edited_while_dimmed_is_its_own_original(shades):
+    shades.scale(50)
+    shades.path.write_bytes(shades.path.read_bytes().replace(b"Gray=12,12,12", b"Gray=7,8,9"))
+    ledblinky.apply_color_rename(shades.cfg, "DarkRed", "Wine", dry_run=False, backup=False)
+    ledblinky.apply_color_rename(shades.cfg, "White", "White", 24, 24, 24, dry_run=False, backup=False)
+    shades.scale(100)
+    assert shades.colors() == {"White": (24, 24, 24), "Gray": (7, 8, 9), "Wine": (21, 0, 0), "Off": (0, 0, 0)}
+
+
+@pytest.mark.parametrize("before", [[], [100], [10, 100]])
+def test_a_palette_put_back_from_an_earlier_level_is_still_dimmed(shades, before):
+    """Only the last two values were kept, so an older backup's colors became the originals."""
+    shades.scale(50)
+    backup = shades.path.read_bytes()
+    for pct in (10, *before, 30):
+        shades.scale(pct)
+    shades.path.write_bytes(_SHADES.encode())
+    shades.scale(20)
+    shades.path.write_bytes(backup)
+    shades.scale(100)
+    assert shades.path.read_bytes() == _SHADES.encode()
+
+
+def test_a_new_color_isnt_taken_for_an_earlier_one_of_its_name(shades):
+    shades.scale(50)
+    for old, new in (("DarkRed", "Wine"), ("Gray", "Fog")):
+        ledblinky.apply_color_rename(shades.cfg, old, new, dry_run=False, backup=False)
+    ledblinky.add_color(shades.cfg, "DarkRed", 10, 0, 0, dry_run=False, backup=False)
+    ledblinky.add_color(shades.cfg, "Silver", 12, 12, 12, dry_run=False, backup=False)
+    ledblinky.apply_color_rename(shades.cfg, "Silver", "Gray", dry_run=False, backup=False)
+    shades.scale(100)
+    assert shades.colors() == {"White": (48, 48, 48), "Fog": (24, 24, 24), "Wine": (21, 0, 0), "Off": (0, 0, 0),
+                               "DarkRed": (10, 0, 0), "Gray": (12, 12, 12)}
+
+
+def test_brightness_changes_nothing_when_the_originals_cant_be_kept(shades, monkeypatch):
+    def full(*args):
+        raise OSError("no room")
+    with monkeypatch.context() as patch:
+        patch.setattr(ledblinky, "_write_brightness_record", full)
+        with pytest.raises(OSError):
+            shades.scale(50)
+    assert shades.path.read_bytes() == _SHADES.encode()
+
+    shades.scale(50)
+    dimmed = shades.path.read_bytes()
+    (shades.path.parent / ledblinky.BRIGHTNESS_RECORD).write_text("{not json", encoding="utf-8")
+    with pytest.raises(ValueError, match=ledblinky.BRIGHTNESS_RECORD):
+        shades.scale(10)
+    assert shades.path.read_bytes() == dimmed
+
+
+def test_brightness_that_couldnt_be_saved_can_be_tried_again(shades, monkeypatch):
+    """The record is ahead of the palette then, which still has the value before."""
+    def locked(*args, **kwargs):
+        raise OSError("in use")
+    shades.scale(50)
+    with monkeypatch.context() as patch:
+        patch.setattr(ledblinky, "write_color_rgb_ini", locked)
+        with pytest.raises(OSError):
+            shades.scale(10)
+    shades.scale(100)
+    assert shades.path.read_bytes() == _SHADES.encode()
 
 
 def test_scale_brightness_50_percent(tmp_path, monkeypatch):
@@ -823,96 +865,6 @@ def test_fill_default_new_entries_still_added_alongside_overrides(tmp_path):
     assert "P1_BUTTON1=White" in text   # both pacman override and newgame entry
 
 
-# ─── _randomize_section_body ─────────────────────────────────────────────────
-
-
-def test_randomize_section_body_rewrites_button_keys():
-    """BUTTON* and JOYSTICK keys are replaced with button_color."""
-    from spindoctor.ledblinky import _randomize_section_body
-    body = [
-        "P1_BUTTON1=Red\n",
-        "P1_BUTTON2=Red\n",
-        "P1_JOYSTICK=Red\n",
-    ]
-    new_body, had_keys = _randomize_section_body(body, "Blue", "Green")
-    assert had_keys is True
-    assert new_body == [
-        "P1_BUTTON1=Blue\n",
-        "P1_BUTTON2=Blue\n",
-        "P1_JOYSTICK=Blue\n",
-    ]
-
-
-def test_randomize_section_body_coin_start_use_second_color():
-    """COIN and START keys get coin_start_color, not button_color."""
-    from spindoctor.ledblinky import _randomize_section_body
-    body = [
-        "P1_BUTTON1=White\n",
-        "P1_COIN=White\n",
-        "P1_START=White\n",
-    ]
-    new_body, had_keys = _randomize_section_body(body, "Yellow", "Cyan")
-    assert had_keys is True
-    texts = "".join(new_body)
-    assert "P1_BUTTON1=Yellow" in texts
-    assert "P1_COIN=Cyan" in texts
-    assert "P1_START=Cyan" in texts
-
-
-def test_randomize_section_body_no_new_keys_added():
-    """_randomize_section_body never inserts lines that were not already there."""
-    from spindoctor.ledblinky import _randomize_section_body
-    body = ["P1_BUTTON1=Red\n"]
-    new_body, had_keys = _randomize_section_body(body, "Blue", "Green")
-    # Exactly one line in, exactly one line out
-    assert len(new_body) == 1
-    assert "P1_BUTTON2" not in "".join(new_body)
-    assert "P1_JOYSTICK" not in "".join(new_body)
-
-
-def test_randomize_section_body_empty_section_returns_no_keys():
-    """An empty (or comment-only) section returns had_keys=False."""
-    from spindoctor.ledblinky import _randomize_section_body
-    body = ["; comment line\n", "\n"]
-    new_body, had_keys = _randomize_section_body(body, "Blue", "Green")
-    assert had_keys is False
-    assert new_body == ["; comment line\n", "\n"]
-
-
-def test_randomize_section_body_preserves_non_player_lines():
-    """Non-player-key lines (comments, blanks, custom keys) pass through unchanged."""
-    from spindoctor.ledblinky import _randomize_section_body
-    body = [
-        "; some comment\n",
-        "P1_BUTTON1=Old\n",
-        "\n",
-        "CustomKey=something\n",
-    ]
-    new_body, had_keys = _randomize_section_body(body, "New", "New")
-    assert had_keys is True
-    assert new_body[0] == "; some comment\n"
-    assert new_body[2] == "\n"
-    assert new_body[3] == "CustomKey=something\n"
-    assert new_body[1] == "P1_BUTTON1=New\n"
-
-
-def test_randomize_section_body_multi_player_all_updated():
-    """P2, P3 button keys are also updated."""
-    from spindoctor.ledblinky import _randomize_section_body
-    body = [
-        "P1_BUTTON1=Red\n",
-        "P2_BUTTON1=Red\n",
-        "P2_JOYSTICK=Red\n",
-        "P1_START=Red\n",
-    ]
-    new_body, had_keys = _randomize_section_body(body, "Blue", "Orange")
-    texts = "".join(new_body)
-    assert "P1_BUTTON1=Blue" in texts
-    assert "P2_BUTTON1=Blue" in texts
-    assert "P2_JOYSTICK=Blue" in texts
-    assert "P1_START=Orange" in texts
-
-
 # ─── randomize_entry_colors (integration) ────────────────────────────────────
 
 
@@ -948,6 +900,28 @@ def test_randomize_entry_colors_updates_all_sections(tmp_path):
     assert "P1_START=" in text
     # Original color "White" must be gone (replaced)
     assert "=White" not in text
+
+
+def test_randomize_keeps_dark_buttons_dark_and_layouts_apart(tmp_path):
+    """Buttons turned off lit up, and a layout with several colors became one."""
+    (tmp_path / COLOR_RGB_NAME).write_text(
+        "[Colors]\nBlack=5,5,5\nOff=0,0,0\nRed=48,0,0\nBlue=0,0,48\nGreen=0,48,0\n", encoding="utf-8")
+    dark = "[allDark]\nP1_BUTTON1=Black\nP1_START=0,0,0\n"
+    sf2 = ("[sf2]\nP1_BUTTON1 = Red\nP1_BUTTON2=Yellow\nP1_BUTTON3=red\nP1_BUTTON4=Black\nP1_BUTTON5=\n"
+           "P2_BUTTON2=Yellow\nP1_START=White\nP1_COIN=Off\nledcolor9=Red\n")
+    (tmp_path / "Colors.ini").write_text(dark + sf2, encoding="utf-8")
+    drawn = set()
+    for seed in range(12):
+        (tmp_path / "Colors.ini").write_text(dark + sf2, encoding="utf-8")
+        result = ledblinky.randomize_entry_colors(Config(ledblinky_dir=str(tmp_path)), dry_run=False,
+                                                  backup=False, seed=seed)
+        text = (tmp_path / "Colors.ini").read_text(encoding="utf-8")
+        new = dict(re.split(r" ?= ?", line) for line in text.split("[sf2]\n")[1].splitlines())
+        drawn.update(new[k] for k in ("P1_BUTTON1", "P1_BUTTON2", "P1_START"))
+        assert text.startswith(dark) and result.sections_updated == 1 and result.kept_dark == 4
+        assert new["P1_BUTTON1"] == new["P1_BUTTON3"] != new["P1_BUTTON2"] == new["P2_BUTTON2"]
+        assert (new["P1_BUTTON4"], new["P1_BUTTON5"], new["P1_COIN"], new["ledcolor9"]) == ("Black", "", "Off", "Red")
+    assert drawn == {"Red", "Blue", "Green"}
 
 
 def test_randomize_entry_colors_dry_run_does_not_write(tmp_path):
@@ -1331,6 +1305,9 @@ FEStartLWAFile=<Random>
 
 def _make_settings_cfg(tmp_path, content=_SETTINGS_INI_SAMPLE):
     (tmp_path / "Settings.ini").write_text(content, encoding="utf-8")
+    (tmp_path / "lwa").mkdir()
+    for name in ("slowfadeupdown.lwax", "Active.lwa", "Saver.lwa", "New.lwa", "My Screen Saver.lwa"):
+        (tmp_path / "lwa" / name).touch()
     return types.SimpleNamespace(ledblinky_dir=str(tmp_path), backup_dir="")
 
 
@@ -1512,6 +1489,53 @@ def test_patch_settings_no_changes_when_values_match(tmp_path):
     assert result.changes == []
 
 
+def test_patch_settings_leaves_the_settings_it_wasnt_given(tmp_path):
+    """Setting one animation cleared the in-game one."""
+    cfg = _make_settings_cfg(tmp_path)
+    ledblinky.patch_ledblinky_settings(cfg, fe_lwa_file="Active.lwa", dry_run=False, backup=False)
+    assert (tmp_path / "Settings.ini").read_text(encoding="utf-8") == _SETTINGS_INI_SAMPLE.replace(
+        "FELWAFile=slowfadeupdown.lwax", "FELWAFile=Active.lwa", 1)
+
+
+@pytest.mark.parametrize("args, game", [
+    (["--fe-lwa", "Active.lwa"], "<Random>"),
+    (["--ss-lwa", "", "--game-lwa", "Active.lwa"], "Active.lwa"),
+    ([], ""),          # on its own the command still stops the in-game flashing
+])
+def test_patch_settings_command_writes_only_what_it_is_given(tmp_path, monkeypatch, args, game):
+    from click.testing import CliRunner
+
+    from spindoctor import cli
+    _make_settings_cfg(tmp_path)
+    monkeypatch.setattr(cli, "_checked_cfg", lambda: Config(ledblinky_dir=str(tmp_path)))
+    result = CliRunner().invoke(cli.cli, ["ledblinky", "patch-settings", *args, "--apply", "--no-backup"])
+    assert result.exit_code == 0, result.output
+    assert f"GamePlayLWAFile={game}\n" in (tmp_path / "Settings.ini").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", ["Gone.lwa", "lwa\\Active.lwa", "../Active.lwa", "Active"])
+def test_patch_settings_refuses_an_animation_that_isnt_there(tmp_path, name):
+    cfg = _make_settings_cfg(tmp_path)
+    with pytest.raises(ValueError, match="no animation"):
+        ledblinky.patch_ledblinky_settings(cfg, ss_lwa_file=name, dry_run=False, backup=False)
+    assert (tmp_path / "Settings.ini").read_text(encoding="utf-8") == _SETTINGS_INI_SAMPLE
+
+
+def test_patch_settings_says_which_setting_is_missing(tmp_path, monkeypatch):
+    """It said "No changes needed" for a setting the file doesn't have."""
+    from click.testing import CliRunner
+
+    from spindoctor import cli
+    _make_settings_cfg(tmp_path, _SETTINGS_INI_SAMPLE.replace("FEScreenSaverLWAFile=slowfadeupdown.lwax\n", ""))
+    monkeypatch.setattr(cli, "_checked_cfg", lambda: Config(ledblinky_dir=str(tmp_path)))
+    result = CliRunner().invoke(cli.cli, [
+        "ledblinky", "patch-settings", "--fe-lwa", "active.lwa", "--ss-lwa", "Saver.lwa", "--apply", "--no-backup"])
+    output = " ".join(result.output.split())
+    assert result.exit_code == 1
+    assert "No changes needed" not in output and "FEScreenSaverLWAFile isn't in this file" in output
+    assert "FELWAFile=Active.lwa\n" in (tmp_path / "Settings.ini").read_text(encoding="utf-8")
+
+
 def test_replace_color_in_colors_ini_handles_backslash_in_new_name(tmp_path):
     """A new color name containing a backslash must be written literally.
 
@@ -1576,7 +1600,8 @@ def test_settings_edit_preserves_encoding_bom_newlines_and_comments(tmp_path, en
     path = tmp_path / "Settings.ini"
     text = "; café\r\n[GameOptions]\r\nGamePlayLWAFile=Random.lwa\r\n\r\n[Other]\r\nx=1"
     path.write_bytes(_encode_legacy_text(text, encoding))
-    ledblinky.patch_ledblinky_settings(Config(ledblinky_dir=str(tmp_path)), dry_run=False, backup=False)
+    ledblinky.patch_ledblinky_settings(Config(ledblinky_dir=str(tmp_path)), game_play_lwa_file="",
+                                       dry_run=False, backup=False)
     assert path.read_bytes() == _encode_legacy_text(text.replace("=Random.lwa", "="), encoding)
 
 
@@ -1593,6 +1618,31 @@ def test_color_rename_preserves_palette_comments_and_unrelated_sections(tmp_path
     assert (tmp_path / ledblinky.COLOR_RGB_NAME).read_bytes() == _encode_legacy_text(palette.replace("Red =", "Ruby ="), encoding)
     assert (tmp_path / ledblinky.COLORS_INI_NAME).read_bytes() == _encode_legacy_text(colors.replace("=Red", "=Ruby"), encoding)
     assert (tmp_path / ledblinky.CONTROLS_XML_NAME).read_bytes() == _encode_legacy_text(xml.replace('"Red"', '"Ruby"'), encoding)
+
+
+@pytest.mark.parametrize("name, why", [
+    ('Pi"nk', "allowed"), ("a&b", "allowed"), ("<b>", "allowed"), ("a=b", "allowed"), ("x;y", "allowed"),
+    ("[x]", "allowed"), ("  ", "empty"), ("blue", "already exists"), ("Blue ", "already exists"),
+])
+def test_color_rename_refuses_what_adding_a_color_refuses(tmp_path, name, why):
+    """The name went into LEDBlinkyControls.xml and Color-RGB.ini as typed."""
+    (tmp_path / ledblinky.COLOR_RGB_NAME).write_text("[Colors]\nRed=48,0,0\nBlue=0,0,48\n", encoding="utf-8")
+    (tmp_path / ledblinky.CONTROLS_XML_NAME).write_text('<root><control color="Red"/></root>', encoding="utf-8")
+    cfg = Config(ledblinky_dir=str(tmp_path))
+    for change in (lambda: ledblinky.apply_color_rename(cfg, "Red", name, dry_run=False, backup=False),
+                   lambda: ledblinky.add_color(cfg, name, 1, 2, 3, dry_run=False, backup=False)):
+        with pytest.raises(ValueError, match=why):
+            change()
+    assert "Red=48,0,0\nBlue=0,0,48\n" in (tmp_path / ledblinky.COLOR_RGB_NAME).read_text(encoding="utf-8")
+    assert 'color="Red"' in (tmp_path / ledblinky.CONTROLS_XML_NAME).read_text(encoding="utf-8")
+
+
+def test_color_rename_may_change_only_the_case(tmp_path):
+    (tmp_path / ledblinky.COLOR_RGB_NAME).write_text("[Colors]\nred=48,0,0\n", encoding="utf-8")
+    result = ledblinky.apply_color_rename(Config(ledblinky_dir=str(tmp_path)), "red", " Red ",
+                                          dry_run=False, backup=False)
+    assert result.new_name == "Red"
+    assert "Red=48,0,0" in (tmp_path / ledblinky.COLOR_RGB_NAME).read_text(encoding="utf-8")
 
 
 def test_recolor_without_rename_leaves_colors_ini_and_controls_xml_alone(tmp_path):
@@ -1614,7 +1664,8 @@ def test_edit_preserves_undefined_ansi_bytes(tmp_path):
     path = tmp_path / "Settings.ini"
     before = b"; caf\xe9 \x81\r\n[GameOptions]\r\nGamePlayLWAFile=Random.lwa\r\n"
     path.write_bytes(before)
-    ledblinky.patch_ledblinky_settings(Config(ledblinky_dir=str(tmp_path)), dry_run=False, backup=False)
+    ledblinky.patch_ledblinky_settings(Config(ledblinky_dir=str(tmp_path)), game_play_lwa_file="",
+                                       dry_run=False, backup=False)
     assert path.read_bytes() == before.replace(b"=Random.lwa", b"=")
 
 

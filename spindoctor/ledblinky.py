@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import hashlib
 import itertools
+import json
 import os
 import random as _random
 import re
@@ -51,6 +52,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Iterable, Optional
 
 from ._text import read_editable_text as _read_editable_text, write_windows_text as _write_windows_text
+from ._utils import atomic_write_bytes
 from .config import CONFIG_DIR, Config
 
 if TYPE_CHECKING:
@@ -1563,19 +1565,21 @@ def list_lwa_files(config: Config) -> list[str]:
 
 def _patch_ini_keys(
     text: str, patches: "dict[str, dict[str, str]]"
-) -> "tuple[str, list[str]]":
+) -> "tuple[str, list[str], list[str]]":
     """Patch ``key=value`` pairs in specific sections of an INI text blob.
 
     ``patches`` maps ``{section_name: {key: new_value}}``.  Only lines whose
     key matches exactly (case-sensitive) are touched; everything else —
     comments, blank lines, ordering, line endings — is preserved verbatim.
 
-    Returns ``(patched_text, list_of_human_readable_change_descriptions)``.
+    Returns ``(patched_text, list_of_human_readable_change_descriptions,
+    keys_the_text_does_not_have)``.
     """
     lines = text.splitlines(keepends=True)
     current_section: Optional[str] = None
     result: list[str] = []
     changes: list[str] = []
+    missing = {key for section in patches.values() for key in section}
 
     for line in lines:
         stripped = line.strip()
@@ -1591,6 +1595,7 @@ def _patch_ini_keys(
             for key, new_value in section_patches.items():
                 # Match "Key=..." or "Key =..." (with optional space before =)
                 if re.match(rf"^{re.escape(key)}\s*=", stripped):
+                    missing.discard(key)
                     old_value = stripped.split("=", 1)[1]
                     if old_value != new_value:
                         ending = (
@@ -1612,7 +1617,23 @@ def _patch_ini_keys(
         else:
             result.append(line)
 
-    return "".join(result), changes
+    return "".join(result), changes, sorted(missing)
+
+
+def _animation_on_disk(config: Config, name: str) -> str:
+    """*name* as Settings.ini has to spell it; ValueError when it isn't there.
+
+    Blank and LEDBlinky's own ``<...>`` values, such as ``<Random>``, name no file.
+    """
+    if not name or (name.startswith("<") and name.endswith(">")):
+        return name
+    for found in list_lwa_files(config):
+        if found.replace("\\", "/").lower() == name.replace("\\", "/").lower():
+            return found
+    raise ValueError(
+        f"There is no animation named '{name}' in {Path(config.ledblinky_dir) / 'lwa'}. "
+        "Use the name of a file in that folder, with its ending."
+    )
 
 
 @dataclass
@@ -1622,7 +1643,7 @@ class SettingsPatchResult:
     settings_path: Optional[Path] = None
     backup_path: Optional[Path] = None
     changes: list[str] = field(default_factory=list)
-    warnings: list[str] = field(default_factory=list)
+    missing: list[str] = field(default_factory=list)   # settings the file doesn't have
     dry_run: bool = False
 
 
@@ -1630,7 +1651,7 @@ def patch_ledblinky_settings(
     config: Config,
     fe_lwa_file: Optional[str] = None,
     ss_lwa_file: Optional[str] = None,
-    game_play_lwa_file: str = "",
+    game_play_lwa_file: Optional[str] = None,
     dry_run: bool = True,
     backup: bool = True,
 ) -> SettingsPatchResult:
@@ -1651,14 +1672,16 @@ def patch_ledblinky_settings(
     game_play_lwa_file:
         Animation file for buttons *not* used by the current game during
         gameplay (``GamePlayLWAFile`` in ``[GameOptions]``).
-        Defaults to ``""`` (empty string), which silences the random-flash on
-        unused buttons and lets them fall back to their ``defaultInactive``
-        color (typically ``0,0,0,0`` = off in the default control group).
+        Pass ``None`` to leave the key unchanged.
+        Pass ``""`` to silence the random-flash on unused buttons and let them
+        fall back to their ``defaultInactive`` color (typically ``0,0,0,0`` =
+        off in the default control group).
 
     Raises
     ------
     ValueError
-        If ``ledblinky_dir`` is not configured or ``Settings.ini`` is absent.
+        If ``ledblinky_dir`` is not configured, ``Settings.ini`` is absent, or
+        an animation file isn't in the ``lwa`` folder.
     """
     result = SettingsPatchResult(dry_run=dry_run)
 
@@ -1676,18 +1699,17 @@ def patch_ledblinky_settings(
 
     text = _read_editable_text(settings_path)
 
-    # Build patch map — only include FE/SS keys if caller explicitly passed a value.
-    patches: dict[str, dict[str, str]] = {
-        "GameOptions": {
-            "GamePlayLWAFile": game_play_lwa_file,
-        },
-    }
-    if fe_lwa_file is not None:
-        patches.setdefault("FEOptions", {})["FELWAFile"] = fe_lwa_file
-    if ss_lwa_file is not None:
-        patches.setdefault("FEOptions", {})["FEScreenSaverLWAFile"] = ss_lwa_file
+    # Build patch map — only the keys the caller explicitly passed a value for.
+    patches: dict[str, dict[str, str]] = {}
+    for section, key, value in (
+        ("GameOptions", "GamePlayLWAFile", game_play_lwa_file),
+        ("FEOptions", "FELWAFile", fe_lwa_file),
+        ("FEOptions", "FEScreenSaverLWAFile", ss_lwa_file),
+    ):
+        if value is not None:
+            patches.setdefault(section, {})[key] = _animation_on_disk(config, value)
 
-    new_text, changes = _patch_ini_keys(text, patches)
+    new_text, changes, result.missing = _patch_ini_keys(text, patches)
     result.changes = changes
 
     if changes and not dry_run:
@@ -1989,7 +2011,8 @@ def apply_color_rename(
     ------
     ValueError
         If ``ledblinky_dir`` is not configured, ``Color-RGB.ini`` is absent,
-        or ``old_name`` is not found in the file.
+        ``old_name`` is not found in the file, or ``new_name`` is one
+        :func:`add_color` would refuse.
     """
     # Validate new RGB values are within the 0-48 intensity range
     for _ch, _val in (("R", new_r), ("G", new_g), ("B", new_b)):
@@ -2024,6 +2047,9 @@ def apply_color_rename(
             f"Color '{old_name}' not found in {COLOR_RGB_NAME}. "
             f"Available: {', '.join(names)}"
         )
+    if new_name != old_name:
+        new_name = _validate_new_color_name(new_name, [n for n in names if n != old_name])
+        result.new_name = new_name
 
     updated_entries = [
         ColorEntry(
@@ -2065,6 +2091,13 @@ def apply_color_rename(
         bp = _backup(color_rgb_path, _bd)
         if bp:
             result.backup_paths.append(bp)
+    originals = _read_brightness_record(color_rgb_path)
+    record = dict(originals)
+    record.pop(new_name.lower(), None)      # of an earlier color of that name
+    if old_name.lower() in originals and (new_r, new_g, new_b) == (None, None, None):
+        record[new_name.lower()] = originals[old_name.lower()]
+    if record != originals:
+        _write_brightness_record(color_rgb_path, record)
     write_color_rgb_ini(header, updated_entries, color_rgb_path)
 
     if colors_ini_count > 0:
@@ -2097,8 +2130,9 @@ class ColorAddResult:
     backup_path: Optional[Path] = None
 
 
-#: Characters that would break the ``Name=R,G,B`` INI line or a color lookup.
-_COLOR_NAME_BAD_CHARS = set("=,;[]\r\n\t")
+#: Characters that would break the ``Name=R,G,B`` INI line, a color lookup, or
+#: a ``color="..."`` attribute in LEDBlinkyControls.xml.
+_COLOR_NAME_BAD_CHARS = set("=,;[]\"&<>\r\n\t")
 
 
 def _validate_new_color_name(name: str, existing: "list[str]") -> str:
@@ -2112,13 +2146,13 @@ def _validate_new_color_name(name: str, existing: "list[str]") -> str:
     if bad:
         raise ValueError(
             f"Color name '{name}' contains characters that aren't allowed "
-            f"in Color-RGB.ini: {' '.join(repr(c) for c in bad)}."
+            f"in LEDBlinky's files: {' '.join(repr(c) for c in bad)}."
         )
     lower = {e.lower() for e in existing}
     if cleaned.lower() in lower:
         raise ValueError(
             f"A color named '{cleaned}' already exists. Pick a different name, "
-            f"or use 'ledblinky colors edit' to change the existing one."
+            f"or change the existing one."
         )
     return cleaned
 
@@ -2165,8 +2199,12 @@ def add_color(
     if dry_run:
         return result
 
+    originals = _read_brightness_record(color_rgb_path)
     if backup:
         result.backup_path = _backup(color_rgb_path, _config_backup_dir(config))
+    if originals.pop(cleaned.lower(), None):
+        # Of an earlier color of that name: it would pass this one off as dimmed.
+        _write_brightness_record(color_rgb_path, originals)
     write_color_rgb_ini(header, entries + [ColorEntry(cleaned, r, g, b)], color_rgb_path)
     return result
 
@@ -2413,6 +2451,14 @@ class FillDefaultsResult:
     dry_run: bool = False
     added_rom_names: "list[str]" = field(default_factory=list)
     overridden_rom_names: "list[str]" = field(default_factory=list)
+    #: Of those, the games that have another color now: {that color: how many}.
+    overridden_colors: "dict[str, int]" = field(default_factory=dict)
+
+    @property
+    def colors_lost(self) -> str:
+        """The colors an override replaces, as "Red (2), Blue (1)"."""
+        most_first = sorted(self.overridden_colors.items(), key=lambda kv: (-kv[1], kv[0]))
+        return ", ".join(f"{color} ({n})" for color, n in most_first)
 
 
 # ── fill-defaults helpers ──────────────────────────────────────────────────────
@@ -2840,8 +2886,11 @@ def fill_default_colors(
                 if override_uniform and rom_name not in _seen_override_check:
                     _seen_override_check.add(rom_name)
                     body = _section_bodies.get(rom_name, [])
-                    if _uniform_section_color(body) is not None:
+                    color_now = _uniform_section_color(body)
+                    if color_now is not None:
                         roms_to_override.add(rom_name)
+                        if color_now.lower() != default_color.lower():
+                            result.overridden_colors[color_now] = result.overridden_colors.get(color_now, 0) + 1
                     else:
                         result.roms_skipped_mixed += 1
                 continue
@@ -2916,31 +2965,37 @@ class BrightnessResult:
     colors_scaled: int = 0
     backup_path: Optional[Path] = None
     scale_pct: float = 100.0
+    first_time: bool = False     # no original colors were kept before this run
     # Per-color detail for --verbose: (name, old_r,g,b, new_r,g,b)
     color_changes: "list[tuple[str, int, int, int, int, int, int]]" = field(default_factory=list)
 
 
-def _normalize_scale_entry(entry: ColorEntry, factor: float) -> ColorEntry:
-    """Return *entry* with channels normalized to max intensity, then scaled.
+#: SpinDoctor's record beside Color-RGB.ini of the colors it dimmed: per color
+#: (lower case) its ``original`` and every value it has had from SpinDoctor
+#: since, as ``written``: a copy of the palette from any of them can be put back.
+#: 50% of a color can't be turned back into it, and 0% leaves nothing at all.
+BRIGHTNESS_RECORD = "spindoctor-brightness.json"
 
-    The dominant channel (``max(R, G, B)``) is always brought to 48 before
-    applying *factor*, so ``factor=1.0`` produces the brightest possible
-    representation of every color regardless of how dimly it was previously
-    stored.  Hue and saturation ratios are preserved exactly.
 
-    Pure-black entries (all-zero) are returned unchanged so true "off"
-    buttons remain off.
-    """
-    mx = max(entry.r, entry.g, entry.b)
-    if mx == 0:
-        return ColorEntry(name=entry.name, r=0, g=0, b=0)
-    scale = (48.0 / mx) * factor
-    return ColorEntry(
-        name=entry.name,
-        r=min(48, round(entry.r * scale)),
-        g=min(48, round(entry.g * scale)),
-        b=min(48, round(entry.b * scale)),
-    )
+def _read_brightness_record(color_rgb_path: Path) -> "dict[str, dict]":
+    path = color_rgb_path.with_name(BRIGHTNESS_RECORD)
+    try:
+        colors = json.loads(path.read_text(encoding="utf-8"))["colors"]
+        return {name: {"original": [int(v) for v in entry["original"]], "written": list(entry["written"])}
+                for name, entry in colors.items()}
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise ValueError(
+            f"SpinDoctor keeps your original colors in {path}, and it can't be read, so nothing was "
+            "changed. Close any program that has it open. If it is damaged, delete it: the colors "
+            "are then used as they are now."
+        ) from exc
+
+
+def _write_brightness_record(color_rgb_path: Path, colors: "dict[str, dict]") -> None:
+    data = json.dumps({"colors": colors}, indent=1).encode("utf-8")
+    atomic_write_bytes(color_rgb_path.with_name(BRIGHTNESS_RECORD), data)
 
 
 def scale_colors_brightness(
@@ -2949,25 +3004,13 @@ def scale_colors_brightness(
     dry_run: bool = True,
     backup: bool = True,
 ) -> BrightnessResult:
-    """Set all ``Color-RGB.ini`` colors to a uniform brightness level.
+    """Set the brightness of all ``Color-RGB.ini`` colors to a share of their own.
 
-    Every color is first **normalized to its maximum possible intensity**
-    (dominant channel → 48), then scaled down by ``scale_pct / 100``.  This
-    means:
-
-    * ``scale_pct=100`` — every color at **full brightness** (dominant channel
-      = 48).  Colors that were previously stored at reduced intensity are
-      brought up to their maximum.
-    * ``scale_pct=50``  — half brightness; all dominant channels = 24.
-    * ``scale_pct=10``  — near-dark night mode; dominant channel ≈ 5.
-    * ``scale_pct=0``   — all buttons off.
-
-    Because the normalization step is applied before scaling, **all buttons
-    across all player slots are guaranteed to be at the same brightness level**
-    at any given percentage — the Start button is never dimmer than P1_BUTTON1,
-    and admin buttons are never dimmer than game buttons.
-
-    Pure-black entries (0,0,0) are left untouched.
+    ``scale_pct=100`` is every color as it was before SpinDoctor dimmed it,
+    ``50`` is half of that, and ``0`` turns all buttons off.  The originals are
+    kept in :data:`BRIGHTNESS_RECORD`, so any level can follow any other.  A
+    color whose value isn't one SpinDoctor wrote was edited since: what it is
+    now becomes its original.
 
     Parameters
     ----------
@@ -2983,7 +3026,8 @@ def scale_colors_brightness(
     Raises
     ------
     ValueError
-        If ``ledblinky_dir`` is not configured or ``Color-RGB.ini`` is absent.
+        If ``ledblinky_dir`` is not configured, ``Color-RGB.ini`` is absent, or
+        the record of the originals can't be read.
     """
     result = BrightnessResult(dry_run=dry_run, scale_pct=scale_pct)
 
@@ -3004,7 +3048,23 @@ def scale_colors_brightness(
     # Clamp scale to 0–100 %
     factor = max(0.0, min(1.0, scale_pct / 100.0))
 
-    scaled_entries = [_normalize_scale_entry(e, factor) for e in entries]
+    record = _read_brightness_record(color_rgb_path)
+    result.first_time = not record
+    scaled_entries = []
+    keys: "set[str]" = set()
+    for e in entries:
+        now = [e.r, e.g, e.b]
+        key = e.name.lower()
+        while key in keys:
+            key += "="      # a second color of this name; no name has a "="
+        keys.add(key)
+        known = record.get(key)
+        if known is None or now not in known["written"]:
+            known = record[key] = {"original": now, "written": [now]}
+        new = [round(v * factor) for v in known["original"]]
+        scaled_entries.append(ColorEntry(e.name, *new))
+        if new not in known["written"]:
+            known["written"].append(new)
     result.colors_scaled = len(scaled_entries)
     result.color_changes = [
         (e.name, old.r, old.g, old.b, e.r, e.g, e.b)
@@ -3014,6 +3074,7 @@ def scale_colors_brightness(
     if not dry_run:
         if backup:
             result.backup_path = _backup(color_rgb_path, _config_backup_dir(config))
+        _write_brightness_record(color_rgb_path, record)
         write_color_rgb_ini(header, scaled_entries, color_rgb_path)
 
     return result
@@ -3566,6 +3627,7 @@ def set_admin_led_controls(
     only_groups = None
     cloned_groups = set()
     if games:
+        _refuse_games_not_on_wheel(config, text, emulator, games)
         pre, region, post = _scoped_region(text, emulator)
         mame = is_mame_section(emulator)
         region, names, cloned = _ensure_game_groups(region, games, clone=not mame)
@@ -3801,6 +3863,28 @@ def _ensure_game_groups(
     return region, names, [g for g, _a in todo]
 
 
+def _refuse_games_not_on_wheel(config: Config, text: str, emulator: str, games: "list[str]") -> None:
+    """Raise ValueError when a game in *games* is neither on a wheel that uses
+    the *emulator* section nor in that section already: LEDBlinky never looks
+    its group up, so it would be junk.  Without the database of every such
+    wheel there is no telling, so any name is taken."""
+    from .config import get_systems
+
+    _pre, region, _post = _scoped_region(text, emulator)
+    known = {_xml_unescape(n).lower() for n in re.findall(r'<controlGroup\b[^>]*?\bgroupName="([^"]*)"', region)}
+    section = f'<emulator emuname="{emulator}"'
+    wheels = [_wheel_game_names(config, s) for s in get_systems(config) if _emulator_in_text(section, s)]
+    if not wheels or None in wheels:
+        return
+    known.update(game_group_name(g).lower() for names in wheels for g in names)
+    missing = [g for g in games if game_group_name(g).lower() not in known]
+    if missing:
+        raise ValueError(
+            f"{' and '.join(missing)} isn't on the {_xml_unescape(emulator)} wheel, so nothing was changed. "
+            "Use the game's name as the wheel's database lists it."
+        )
+
+
 def _clone_default_for_games(region: str, games: "list[str]") -> "tuple[str, list[str]]":
     """Within one emulator's body *region*, give each ROM in *games* its own
     control group by cloning the emulator's ``DEFAULT`` group (renamed), unless a
@@ -3863,6 +3947,7 @@ def randomize_admin_led_controls(
     # Optionally clone DEFAULT into a dedicated group per named game first, so
     # each ends up with its own (independently-randomized) control group.
     if games:
+        _refuse_games_not_on_wheel(config, text, emulator, games)
         pre, region, post = _scoped_region(text, emulator)
         region, cloned = _clone_default_for_games(region, games)
         result.groups_added = len(cloned)
@@ -4070,65 +4155,22 @@ class RandomizeColorsResult:
 
     dry_run: bool
     colors_ini_path: Optional[Path] = None
-    sections_updated: int = 0        # sections that had P*_BUTTON* keys and were recolored
-    sections_skipped: int = 0        # sections with no player keys at all (empty/unknown)
+    sections_updated: int = 0        # sections with lit buttons, which were recolored
+    sections_skipped: int = 0        # sections with no lit button (empty/unknown/all dark)
     sections_skipped_old_format: int = 0  # sections using ledcolor1=/joystick= hex format
     backup_path: Optional[Path] = None
     seed: Optional[int] = None
     palette_size: int = 0        # number of non-black colors available to draw from
-    # Per-section detail for --verbose output: (section_name, button_color, coin_start_color)
+    kept_dark: int = 0           # keys left alone because they are dark on purpose
+    # Per-section detail for --verbose output: (section_name, button_colors, coin_start_colors)
     updated_details: "list[tuple[str, str, str]]" = field(default_factory=list)
 
 
-#: Matches P{n}_BUTTON{i} or P{n}_JOYSTICK keys — the "gameplay" button family.
-_RAND_BUTTON_KEY_RE = re.compile(
-    r"^P(\d+)_(BUTTON\d+|JOYSTICK)\s*=",
-    re.IGNORECASE,
-)
-
 #: Matches P{n}_COIN or P{n}_START keys — the "meta" button family.
 _RAND_COIN_START_KEY_RE = re.compile(
-    r"^P(\d+)_(COIN|START)\s*=",
+    r"^\s*P\d+_(?:COIN|START)\s*=",
     re.IGNORECASE,
 )
-
-
-def _randomize_section_body(
-    body_lines: "list[str]",
-    button_color: str,
-    coin_start_color: str,
-) -> "tuple[list[str], bool]":
-    """Return ``(new_lines, had_any_player_key)`` with existing key values randomized.
-
-    * ``P*_BUTTON*`` / ``P*_JOYSTICK`` keys → *button_color*.
-    * ``P*_COIN`` / ``P*_START`` keys → *coin_start_color*.
-    * All other lines are preserved exactly.
-    * **No new keys are ever inserted.**
-
-    Returns the rewritten body and a flag indicating whether at least one
-    player key was found (used to count sections as updated vs skipped).
-    """
-    result: "list[str]" = []
-    had_keys = False
-
-    for line in body_lines:
-        stripped = line.strip()
-        bm = _RAND_BUTTON_KEY_RE.match(stripped)
-        csm = _RAND_COIN_START_KEY_RE.match(stripped)
-        if bm:
-            key = f"P{bm.group(1)}_{bm.group(2)}"
-            ending = "\r\n" if line.endswith("\r\n") else "\n"
-            result.append(f"{key}={button_color}{ending}")
-            had_keys = True
-        elif csm:
-            key = f"P{csm.group(1)}_{csm.group(2)}"
-            ending = "\r\n" if line.endswith("\r\n") else "\n"
-            result.append(f"{key}={coin_start_color}{ending}")
-            had_keys = True
-        else:
-            result.append(line)
-
-    return result, had_keys
 
 
 def randomize_entry_colors(
@@ -4139,20 +4181,19 @@ def randomize_entry_colors(
 ) -> RandomizeColorsResult:
     """Assign a random color to each game section's existing button keys.
 
-    For **every** section in ``Colors.ini`` that contains at least one
-    player-button key:
+    For **every** section in ``Colors.ini`` that contains at least one lit
+    player button:
 
-    * One random non-black color from ``Color-RGB.ini`` is chosen for all
-      ``P*_BUTTON*`` and ``P*_JOYSTICK`` keys across every player slot —
-      so all buttons in a game glow the same color.
-    * A **second** independent random draw picks a color for all ``P*_COIN``
-      and ``P*_START`` keys — the coin/start buttons get their own accent color
-      (which may happen to match the button color by chance).
-    * Both picks are **per-section** — each game gets its own independent draw,
-      so the cabinet looks varied.
-    * Only **existing** keys are updated.  New button entries are **never** added,
-      so buttons that are intentionally dark (absent from the section) stay dark.
-    * Pure-black / off colors (all R,G,B = 0) are excluded from the draw.
+    * Each color its ``P*_BUTTON*`` and ``P*_JOYSTICK`` keys have now is
+      replaced by one random color from ``Color-RGB.ini``, a different one for
+      each — so buttons that matched still match, for every player slot, and
+      buttons that differed still differ (while the palette has enough colors).
+    * The ``P*_COIN`` and ``P*_START`` keys get draws of their own (which may
+      happen to match a button color by chance).
+    * Each game gets its own independent draws, so the cabinet looks varied.
+    * Only **existing** keys are updated, and a button that is dark on purpose
+      (``Black``, all zeros or blank) stays dark.
+    * Colors that show as off are excluded from the draw.
 
     Pass *seed* to make the run reproducible — the same *seed* on the same
     ``Colors.ini`` always produces the same per-game color assignments.
@@ -4184,7 +4225,8 @@ def randomize_entry_colors(
             "The palette file is required to build the random color pool."
         )
     _, palette = parse_color_rgb_ini(color_rgb_path)
-    non_black = [e.name for e in palette if max(e.r, e.g, e.b) > 0]
+    is_dark = _dark_color_test(config)
+    non_black = [e.name for e in palette if not is_dark(e.name)]
     if not non_black:
         raise ValueError(
             "Color-RGB.ini contains no non-black colors to draw from. "
@@ -4220,19 +4262,27 @@ def randomize_entry_colors(
         assert header_line is not None
         parts.append(header_line)
 
-        # Independent random picks for this game (drawn even if skipped so
-        # the PRNG sequence stays stable regardless of format classification).
-        button_color = rng.choice(non_black)
-        coin_start_color = rng.choice(non_black)
+        # The color each old color becomes, per family of buttons.
+        buttons: "dict[str, str]" = {}
+        coin_start: "dict[str, str]" = {}
+        for line in body_lines:
+            content = line.rstrip("\r\n")
+            m = _PLAYER_KEY_LINE_RE.match(content)
+            if m is None or not m.group(2) or is_dark(m.group(2)):
+                if m is not None and m.group(2):
+                    result.kept_dark += 1
+                parts.append(line)
+                continue
+            family = coin_start if _RAND_COIN_START_KEY_RE.match(content) else buttons
+            old = m.group(2).lower()
+            if old not in family:
+                unused = [c for c in non_black if c not in family.values()]
+                family[old] = rng.choice(unused or non_black)
+            parts.append(m.group(1) + family[old] + m.group(3) + line[len(content):])
 
-        new_body, had_keys = _randomize_section_body(
-            body_lines, button_color, coin_start_color
-        )
-        parts.extend(new_body)
-
-        if had_keys:
+        if buttons or coin_start:
             sections_updated += 1
-            updated_details.append((section_name, button_color, coin_start_color))
+            updated_details.append((section_name, ", ".join(buttons.values()), ", ".join(coin_start.values())))
         else:
             # Classify the skip: old hex-format keys vs genuinely empty section.
             is_old_format = any(
@@ -4433,6 +4483,9 @@ class UnifyColorsResult:
     system: Optional[str] = None
     games: "list[str]" = field(default_factory=list)
     keep_admin: bool = False
+    #: Games whose own colors change: their XML groups and their ROM sections.
+    own_groups: "list[str]" = field(default_factory=list)
+    own_sections: "set[str]" = field(default_factory=set)
     controls_xml_path: Optional[Path] = None
     colors_ini_path: Optional[Path] = None
     #: The LEDBlinkyControls.xml section the wheel maps to (None: none found).
@@ -4456,6 +4509,11 @@ class UnifyColorsResult:
     @property
     def changes(self) -> int:
         return self.xml_controls_changed + self.ini_keys_changed + self.xml_groups_added
+
+    @property
+    def own_color_games(self) -> int:
+        """How many games lose colors of their own, not their wheel's DEFAULT."""
+        return len(self.own_groups) + len(self.own_sections - set(self.own_groups))
 
 
 def _dark_color_test(config: Config):
@@ -4513,7 +4571,11 @@ def _unify_group_block(block: str, color: str, is_dark, keep_admin: bool,
         result.replaced[label] = result.replaced.get(label, 0) + 1
         return ctrl[: cm.start(1)] + _xml_attr(color) + ctrl[cm.end(1):]
 
-    return re.sub(r"<control\b[^>]*/>", _one, block)
+    new = re.sub(r"<control\b[^>]*/>", _one, block)
+    group = _GROUP_NAME_RE.match(block)
+    if new != block and group and group.group(1).upper() != "DEFAULT":
+        result.own_groups.append(_xml_unescape(group.group(1)).lower())
+    return new
 
 
 def _unify_colors_ini_text(text: str, sections: "Optional[set[str]]", color: str,
@@ -4554,6 +4616,7 @@ def _unify_colors_ini_text(text: str, sections: "Optional[set[str]]", color: str
         ):
             result.ini_sections_old_format += 1
         if changed:
+            result.own_sections.add(name.lower())
             result.ini_sections_changed += 1
             result.ini_keys_changed += changed
         parts.extend(new_body)

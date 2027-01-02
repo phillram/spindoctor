@@ -829,8 +829,11 @@ SNESGT (`SNESGT.ini`), Project64's N-Rage (`Config\NRage.ini`) and each Mugen
 game's own `data\mugen.cfg` are read too; Mugen `.7z` reads are cached in
 `ledblinky_mugen_cfg_cache.json`.
 Flycast's keys come from its `mappings\SDL_Keyboard*.cfg` files.
-Color brightness commands normalize/scale named colors, not Windows display
-brightness.
+`ledblinky colors brightness` scales the named colors in `Color-RGB.ini`, not
+Windows display brightness. Each color becomes that percentage of its original,
+which SpinDoctor keeps in `spindoctor-brightness.json` beside the palette, so
+`--scale 100` gives back exactly your own colors. Keep that file with the
+palette: without it, the colors as they are count as the originals.
 
 `GamePlayLWAFile=<Random>` animates unused game buttons;
 `FELWAFile=<Random>` selects frontend animations. `LightFEControls=1` can hold
@@ -866,7 +869,10 @@ The cute set has **20 smooth patterns and 100 built-in themes**, with
 physical coordinates and rejects unknown controls. Batch includes the cute
 themes plus flash-free soft fill/drain alternatives; use its generated index
 rather than a fixed total that changes with the library.
-Batch replaces its previous output; keep signed/custom files elsewhere.
+Making an animation or the batch again replaces only files that are exactly what
+SpinDoctor wrote (`spindoctor-batch.json` in the folder records them). A signed or
+changed batch file is left alone, and a single animation is saved as `<name>_2`
+instead.
 
 `flash-check` replays raw/signed files including the loop seam and classifies
 Smooth, Fast motion, Borderline, Fast blink or Strobe. Scores are not a

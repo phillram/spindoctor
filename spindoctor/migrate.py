@@ -23,19 +23,21 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import stat
 import sys
 from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Callable, Iterable, Iterator, Optional
 
 from ._utils import format_bytes, free_bytes  # noqa: F401 — re-export
 from .config import CONFIG_DIR, Config, load_config, refuse_unreadable_config, save_config
 from ._utils import copy_tree, dir_size as _dir_size
-from ._utils import hash_stream, is_within, numbered_path_key, unique_path
+from ._utils import hash_stream, is_within, numbered_path_key, unique_path, win_safe_stem
 from ._undo import begin_step, checkpoint, complete_step, finish_undo, undo_entries
 
 
@@ -113,6 +115,10 @@ class MigrationPlan:
     # Reasons the whole migration is refused; a refused plan has no moves.
     refused: list[str] = field(default_factory=list)
     config_updates: dict[str, str] = field(default_factory=dict)
+    # Systems with a ROM folder setting of their own that moves too: {system: new value}.
+    rom_path_updates: dict[str, str] = field(default_factory=dict)
+    # The record of a run that failed after it had changed something.
+    record: Optional[Path] = None
     # What applying the plan moved but couldn't delete from its old place.
     leftovers: list[str] = field(default_factory=list)
 
@@ -170,6 +176,29 @@ def _resolve_subfolder(component: str, src: Path, preserve_names: bool) -> str:
     return COMPONENT_SUBFOLDER[component]
 
 
+def target_folder(typed: str) -> Path:
+    """The target root the user typed, with ``E:`` and ``E:NewCab`` read as on the root of E:.
+
+    Windows takes ``E:Games`` for a folder inside whichever one is current on that drive.
+    """
+    return Path(re.sub(r"^([A-Za-z]:)(?![\\/])", r"\1\\", typed.strip())).expanduser()
+
+
+def _on_the_same_drive(src: Path, dest: Path) -> bool:
+    """Whether *src* can be renamed to *dest*, which doesn't exist yet."""
+    while not dest.exists() and dest != dest.parent:
+        dest = dest.parent
+    try:
+        return os.stat(str(src)).st_dev == os.stat(str(dest)).st_dev
+    except OSError:
+        return False
+
+
+def space_needed(plan: "MigrationPlan", keep_source: bool) -> int:
+    """How many bytes *plan* writes: a move within one drive only renames the folder."""
+    return sum(m.size_bytes for m in plan.moves
+               if keep_source or not _on_the_same_drive(Path(m.src), Path(m.dest)))
+
 
 # ─── planning ─────────────────────────────────────────────────────────────────
 
@@ -180,12 +209,16 @@ def plan_migration(
     components: list[str],
     systems_filter: Optional[list[str]] = None,
     preserve_names: bool = False,
+    keep_source: bool = False,
 ) -> MigrationPlan:
     """Build a plan to move *components* from *config* paths to *target_root*.
 
-    ``systems_filter`` only applies to the ``roms`` component: when set, only
-    those system subdirectories are moved (the ``roms_dir`` config is left
-    pointing at the original location since the library is being split).
+    ``systems_filter`` only applies to the ``roms`` component. Naming every
+    system there is the same as naming none. Naming some is only possible for
+    a copy (*keep_source*): SpinDoctor looks for every system in ``roms_dir``,
+    so the ones moved out of it would disappear.
+
+    A target folder that already holds files refuses the whole plan.
 
     ``preserve_names`` keeps each component's original top-level folder name
     (e.g. ``D:\\MyArcade\\HS`` lands at ``<target>/HS``). Default behavior
@@ -222,9 +255,20 @@ def plan_migration(
     if plan.refused:
         return plan
 
+    if systems_filter and "roms" in components:
+        if _names_every_system(config, systems_filter):
+            systems_filter = None
+        elif not keep_source:
+            plan.refused.append(
+                "roms: SpinDoctor looks for every system in one games folder, so the systems you "
+                "chose would disappear from it. Choose no systems to move the whole games folder, "
+                "or copy the chosen ones instead of moving them."
+            )
+            return plan
+
     chosen_subfolders: dict[str, str] = {}  # tracks collisions in preserve mode
 
-    for component in _outer_folders_first(config, components, bool(systems_filter)):
+    for component in _outer_folders_first(config, components):
         config_key = COMPONENT_TO_CONFIG_KEY[component]
         src_str = getattr(config, config_key, "") or ""
         if not src_str:
@@ -254,6 +298,9 @@ def plan_migration(
         chosen_subfolders[component] = sub
 
         component_target = target_root / sub
+        if src.resolve() == component_target.resolve():
+            plan.skipped.append(f"{component}: already at {component_target}")
+            continue
         if is_within(component_target, src):
             plan.skipped.append(f"{component}: destination is inside its source ({src})")
             continue
@@ -262,15 +309,8 @@ def plan_migration(
             _plan_roms_per_system(plan, src, component_target, systems_filter)
             continue
 
-        if component_target.exists() and any(component_target.iterdir()):
-            plan.skipped.append(
-                f"{component}: target {component_target} already exists and is "
-                f"non-empty"
-            )
-            continue
-
-        if src.resolve() == component_target.resolve():
-            plan.skipped.append(f"{component}: already at {component_target}")
+        if _taken(component_target):
+            plan.refused.append(_why_taken(component, component_target))
             continue
 
         plan.moves.append(
@@ -284,18 +324,40 @@ def plan_migration(
         )
         plan.config_updates[config_key] = str(component_target)
 
+    if plan.refused:
+        plan.moves.clear()
+        return plan
     _follow_enclosing_moves(plan, config)
+    _follow_system_rom_paths(plan, config)
     return plan
 
 
-def _outer_folders_first(
-    config: Config, components: list[str], roms_filtered: bool,
-) -> list[str]:
+def _names_every_system(config: Config, systems: list[str]) -> bool:
+    roms = Path(config.roms_dir) if config.roms_dir else None
+    if roms is None or not roms.is_dir():
+        return False
+    there = {p.name.casefold() for p in roms.iterdir() if p.is_dir()}
+    return bool(there) and there <= {s.strip().casefold() for s in systems}
+
+
+def _taken(folder: Path) -> bool:
+    return folder.exists() and (not folder.is_dir() or any(folder.iterdir()))
+
+
+def _why_taken(component: str, folder: Path) -> str:
+    reason = f"{component}: {folder} already holds files. "
+    for record in reversed(list_manifests()):
+        data = _read_record(record)
+        if any(is_within(Path(m.get("dest", "")), folder) for m in data.get("moves", [])):
+            return reason + (f"They are from this run: {describe_manifest(record)}. Undo that run first: "
+                             f"spindoctor migrate --undo {record.name}")
+    return reason + "Move them away, or pick another target."
+
+
+def _outer_folders_first(config: Config, components: list[str]) -> list[str]:
     """Order *components* so a folder is planned before the ones inside it.
 
-    Components that aren't nested keep the order given. A ROMs move limited to
-    some systems goes first: those folders have to leave before a folder that
-    contains ``roms_dir`` moves.
+    Components that aren't nested keep the order given.
     """
     sources = {
         c: Path(getattr(config, COMPONENT_TO_CONFIG_KEY[c], "") or "")
@@ -304,24 +366,41 @@ def _outer_folders_first(
     }
 
     def rank(component: str) -> int:
-        if component == "roms" and roms_filtered:
-            return -1
         src = sources.get(component)
         if src is None:
             return 0
         return sum(
             1 for other, other_src in sources.items()
-            if other != component and other_src != src and is_within(src, other_src)
+            if other != component and other_src != src
+            and (is_within(src, other_src) or _is_written_in(src, other_src))
         )
 
     return sorted(components, key=rank)
 
 
-def _enclosing_move(plan: MigrationPlan, path: Path) -> Optional[MigrateMove]:
-    """The planned whole-component move whose folder is, or contains, *path*."""
-    return next(
-        (m for m in plan.moves if m.config_key and is_within(path, Path(m.src))), None,
-    )
+def _is_written_in(path: Path, folder: Path) -> bool:
+    return folder in (path, *path.parents)
+
+
+def _carried(path: Path, moves: list[tuple[Path, Path]]) -> Optional[tuple[int, Path]]:
+    """Which of *moves*, (old place, new place) pairs, takes *path* along, and where it is then.
+
+    Links are followed first. But a link in a moved folder leads out of it and still
+    moves with it, so after that the paths count as they are written.
+    """
+    for read in (Path.resolve, Path):
+        named = read(Path(os.path.abspath(path)))
+        for number, (old, new) in enumerate(moves):
+            with suppress(ValueError):
+                return number, new / named.relative_to(read(Path(os.path.abspath(old))))
+    return None
+
+
+def _enclosing_move(plan: MigrationPlan, path: Path) -> Optional[tuple[MigrateMove, Path]]:
+    """The planned whole-component move that takes *path* along, and where it is then."""
+    whole = [m for m in plan.moves if m.config_key]
+    found = _carried(path, [(Path(m.src), Path(m.dest)) for m in whole])
+    return (whole[found[0]], found[1]) if found else None
 
 
 def _follow_enclosing_moves(plan: MigrationPlan, config: Config) -> None:
@@ -334,16 +413,35 @@ def _follow_enclosing_moves(plan: MigrationPlan, config: Config) -> None:
         value = getattr(config, config_key, "") or ""
         if not value or config_key in plan.config_updates:
             continue
-        move = _enclosing_move(plan, Path(value))
-        if move is None:
+        found = _enclosing_move(plan, Path(value))
+        if found is None:
             continue
-        relative = Path(value).resolve().relative_to(Path(move.src).resolve())
-        new_path = Path(move.dest) / relative
+        move, new_path = found
         plan.config_updates[config_key] = str(new_path)
         plan.notes.append(
             f"{name}: inside the {move.component} folder, so it moves with "
             f"it to {new_path}"
         )
+
+
+def _map_rom_path(value: str, follow) -> str:
+    """A ``rom_path`` setting with each of its ``|``-separated folders passed through *follow*."""
+    return "|".join(follow(part) for part in value.split("|"))
+
+
+def _follow_system_rom_paths(plan: MigrationPlan, config: Config) -> None:
+    """Repoint each system's own ROM folder setting that lies inside a move."""
+    def follow(part: str) -> str:
+        folder = Path(part.strip())
+        found = _enclosing_move(plan, folder) if folder.is_absolute() else None
+        return str(found[1]) if found else part
+
+    for system, override in config.system_overrides.items():
+        value = override.get("rom_path") if isinstance(override, dict) else None
+        if isinstance(value, str) and value:
+            moved = _map_rom_path(value, follow)
+            if moved != value:
+                plan.rom_path_updates[system] = moved
 
 
 def _plan_roms_per_system(
@@ -362,25 +460,18 @@ def _plan_roms_per_system(
         if is_within(sys_dest, sys_src):
             plan.skipped.append(f"roms: destination is inside its source ({sys_src})")
             continue
-        if sys_dest.exists() and any(sys_dest.iterdir()):
-            plan.skipped.append(
-                f"roms: target {sys_dest} already exists and is non-empty"
-            )
+        if _taken(sys_dest):
+            plan.refused.append(_why_taken("roms", sys_dest))
             continue
         plan.moves.append(
             MigrateMove(
                 component="roms",
                 src=str(sys_src),
                 dest=str(sys_dest),
-                config_key="",  # split mode — don't touch roms_dir
+                config_key="",
                 size_bytes=_dir_size(sys_src),
             )
         )
-    plan.notes.append(
-        "ROMs: moving individual systems — roms_dir config is unchanged. "
-        "Symlink the moved folders back under the original roms_dir if you "
-        "want SpinDoctor to keep finding them in one place."
-    )
 
 
 # ─── apply ────────────────────────────────────────────────────────────────────
@@ -433,12 +524,23 @@ def _files_in(place: Path) -> list[Path]:
             for name in names + [d for d in dirs if os.path.islink(os.path.join(folder, d))]]
 
 
+def _holds_a_file(place: Path) -> bool:
+    """Whether *place* is or holds a file. A folder that can't be read counts as one that does."""
+    if not os.path.isdir(place):
+        return os.path.lexists(place)
+    unreadable: list[OSError] = []
+    for folder, dirs, names in os.walk(place, onerror=unreadable.append):
+        if names or any(os.path.islink(os.path.join(folder, d)) for d in dirs):
+            return True
+    return bool(unreadable)
+
+
 def _put_in_place(src: Path, dest: Path) -> bool:
     """Bring everything at *src* to *dest*; True when it was copied, so *src* is still to be deleted.
 
-    It is renamed where that works, else copied and checked. *dest* may already
-    hold files an earlier move couldn't delete. A copy that fails is taken away
-    again, which leaves *src* as it was.
+    It is renamed where that works, else copied, if there is room, and checked.
+    *dest* may already hold files an earlier move couldn't delete. A copy that
+    fails is taken away again, which leaves *src* as it was.
     """
     if dest.is_dir() and not dest.is_symlink() and not any(dest.iterdir()):
         with suppress(OSError):
@@ -459,6 +561,14 @@ def _put_in_place(src: Path, dest: Path) -> bool:
     def there_already(folder: str, names: list[str]) -> list[str]:
         other = dest / Path(folder).relative_to(src)
         return [name for name in names if other / name in already]
+
+    # A move that only had to rename the folder was planned without this check.
+    needed, free = _dir_size(src, ignore=there_already), free_bytes(dest)
+    if needed and 0 < free <= needed:
+        close = "Close any program that has a file in it open, or free" if _on_the_same_drive(src, dest) else "Free"
+        raise OSError(f"{src} couldn't just be renamed, and there is no room to copy it. That needs "
+                      f"{format_bytes(needed)}, and {dest.parent} has {format_bytes(free)} free. "
+                      f"{close} up some space, then try again.")
 
     try:
         if src.is_dir():
@@ -511,12 +621,19 @@ def _delete_moved(place: Path, now_at: Path) -> Optional[str]:
 
 def _point_settings_at(plan: MigrationPlan, dest: Path) -> None:
     """Save the plan's new paths that lie in *dest*, which is in place now."""
-    updates = {key: path for key, path in plan.config_updates.items() if is_within(Path(path), dest)}
-    if updates:
-        cfg = load_config()
-        for key, path in updates.items():
-            setattr(cfg, key, path)
-        save_config(cfg)
+    updates = {key: path for key, path in plan.config_updates.items() if _is_written_in(Path(path), dest)}
+    if not updates and not plan.rom_path_updates:
+        return
+    cfg = load_config()
+    for key, path in updates.items():
+        setattr(cfg, key, path)
+    for system, moved in plan.rom_path_updates.items():
+        override = cfg.system_overrides.get(system) or {}
+        now, new = str(override.get("rom_path") or "").split("|"), moved.split("|")
+        if len(now) == len(new):
+            override["rom_path"] = "|".join(
+                path if _is_written_in(Path(path), dest) else old for old, path in zip(now, new))
+    save_config(cfg)
 
 
 def apply_migration(
@@ -597,7 +714,7 @@ def apply_migration(
                     plan.leftovers.append(leftover)
             if progress_cb:
                 progress_cb(move, "done")
-    except BaseException:
+    except BaseException as exc:
         # Any failure — Ctrl+C, OSError (disk full, permissions), or a verify
         # RuntimeError. The moves that completed are in the manifest and the
         # settings already, so `migrate --undo` can reverse them, and a move cut
@@ -611,6 +728,12 @@ def apply_migration(
                     current_copy.unlink()
             except OSError:
                 pass
+        if isinstance(exc, (Exception, KeyboardInterrupt)) and _moved_nothing(data):
+            # A record that undoes nothing would pass for the latest migration.
+            with suppress(OSError):
+                manifest_path.unlink()
+        else:
+            plan.record = manifest_path
         raise
 
     return manifest_path
@@ -629,6 +752,10 @@ def undo_migration(manifest_path: Path) -> dict:
     places. For keep-source migrations: deletes each destination tree, but only
     while the source still holds everything in it (the originals may have been
     deleted by hand since, or the copy used).
+
+    Changes nothing and keeps the record when the folder it was all moved to is
+    missing, such as on a drive that isn't connected, and when the settings use a
+    copy. When only some of what was moved is missing, the rest is undone.
     """
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
     keep_source = bool(data.get("keep_source", False))
@@ -640,12 +767,24 @@ def undo_migration(manifest_path: Path) -> dict:
         "errors": [],
         "leftovers": [],
         "config_restored": False,
+        "moved_nothing": _moved_nothing(data),
+        "reverted": [],  # (where it was migrated to, where it is again)
     }
     completed = set()
     unfinished = set(data.get("pending", []))
     if not keep_source:
         refuse_unreadable_config()
-    moves = [MigrateMove(**m) for m in undo_entries(data, "moves", completed, summary["errors"],
+    summary["errors"] += _why_undo_cant_start(data, keep_source)
+    if not summary["errors"] and keep_source:
+        summary["errors"] += _settings_in_a_copy(data, cfg_before)
+    if summary["errors"]:
+        return summary
+    missing = [] if keep_source else _missing(data)
+    summary["errors"] += [
+        f"{dest} can't be found, so it wasn't undone. Put it back there and undo again. If it is gone "
+        f"for good, delete {manifest_path} once the rest is undone." for dest in missing]
+    found = {**data, "moves": [m for m in data.get("moves", []) if m["dest"] not in missing]}
+    moves = [MigrateMove(**m) for m in undo_entries(found, "moves", completed, summary["errors"],
                                                     compares=not keep_source)]
 
     if keep_source:
@@ -665,17 +804,28 @@ def undo_migration(manifest_path: Path) -> dict:
                     dest.unlink()
                     summary["destinations_removed"] += 1
                 completed.add(move.dest)
+                summary["reverted"].append((str(dest), str(src)))
             except OSError as e:
                 summary["errors"].append(f"Could not remove {dest}: {e}")
     else:
         reverted: list[tuple[Path, Path]] = []
         to_delete: list[tuple[Path, Path]] = []
+        half_back = data.setdefault("half_back", [])    # what an undo was copying when it was cut off
+
+        def note_copying(dest: str, now: bool) -> None:
+            half_back[:] = [d for d in half_back if d != dest] + [dest] * now
+            checkpoint(manifest_path, data)
+
         for move in reversed(moves):
             src = Path(move.src)
             dest = Path(move.dest)
             try:
                 if dest.exists():
-                    if _put_back(src, dest, partial=move.dest in unfinished):
+                    if move.dest not in data.setdefault("undoing", []):
+                        data["undoing"].append(move.dest)
+                        checkpoint(manifest_path, data)
+                    if _put_back(src, dest, partial=move.dest in unfinished, cut_off=move.dest in half_back,
+                                 copying=lambda now, dest=move.dest: note_copying(dest, now)):
                         to_delete.append((dest, src))
                 elif not src.exists():
                     summary["errors"].append(f"Missing during undo: {dest}")
@@ -684,6 +834,7 @@ def undo_migration(manifest_path: Path) -> dict:
                 summary["moves_reverted"] += 1
                 completed.add(move.dest)
                 reverted.append((src, dest))
+                summary["reverted"].append((str(dest), str(src)))
             except OSError as e:
                 summary["errors"].append(f"Could not undo move {dest} → {src}: {e}")
 
@@ -701,6 +852,69 @@ def undo_migration(manifest_path: Path) -> dict:
     finish_undo(manifest_path, data, "moves", completed, summary["errors"])
 
     return summary
+
+
+def _on_a_missing_drive(path: Path) -> bool:
+    return bool(path.anchor) and not Path(path.anchor).exists()
+
+
+def _why_undo_cant_start(data: dict, keep_source: bool) -> list[str]:
+    """Why nothing may be undone: the drive or folder everything was migrated to isn't there."""
+    moves = data.get("moves", [])
+    if keep_source:
+        # A copy that was deleted by hand needs no undo.
+        missing = [m["dest"] for m in moves if _on_a_missing_drive(Path(m["dest"]))]
+    else:
+        root = data.get("target_root")
+        missing = [root] if moves and root and not os.path.lexists(root) else []
+    if not missing:
+        return []
+    return [f"Nothing was undone, because this can't be found: {', '.join(missing)}. "
+            "Connect the drive it is on, or put the files back there, then undo again."]
+
+
+def _missing(data: dict) -> list[str]:
+    """The new places of what is neither there nor back at the old one."""
+    started = data.get("pending", []) + data.get("undoing", [])
+
+    def is_missing(src: str, dest: str, size: int) -> bool:
+        if _holds_a_file(Path(dest)) or (not size and os.path.lexists(dest)):
+            return False
+        # Not moved yet, or back already from an undo that was cut off.
+        return not os.path.lexists(src) or (dest not in started and _dir_size(Path(src)) != size)
+
+    return [m["dest"] for m in data.get("moves", []) if is_missing(m["src"], m["dest"], m.get("size_bytes", 0))]
+
+
+def _settings_in_a_copy(data: dict, cfg_before: dict) -> list[str]:
+    """What to do about the settings that name something in a copy undo would delete."""
+    places = [(Path(m["src"]), Path(m["dest"])) for m in data.get("moves", [])
+              if Path(m["src"]).exists() and Path(m["dest"]).exists()]
+    current = load_config().to_dict()
+    switched = _follow_back(current, cfg_before, places)
+
+    # Systems copied one by one are used through the folder they are in. Any other
+    # setting, such as the backup folder, can name that one without using them.
+    def without_a_copy(value: str, before: Optional[str]) -> str:
+        folders = [Path(part.strip()) for part in value.split("|")]
+        holds_one = any(f.is_absolute() and is_within(dest, f) for f in folders for _src, dest in places)
+        return (before or "") if holds_one else value
+
+    switched["roms_dir"] = without_a_copy(switched["roms_dir"], cfg_before.get("roms_dir"))
+    for system, override in switched["system_overrides"].items():
+        if isinstance(override, dict) and isinstance(override.get("rom_path"), str):
+            before = (cfg_before.get("system_overrides") or {}).get(system) or {}
+            override["rom_path"] = without_a_copy(override["rom_path"], before.get("rom_path"))
+    todo = [f'spindoctor config set {key} "{switched[key]}"' for key, value in current.items()
+            if isinstance(value, str) and switched[key] != value]
+    for system, override in current.get("system_overrides", {}).items():
+        back = switched["system_overrides"][system]
+        if back != override:
+            todo.append(f'spindoctor config system set "{system}" --rom-path "{back.get("rom_path", "")}"')
+    if not todo:
+        return []
+    return ["Nothing was undone, because SpinDoctor is using this copy. Switch these settings back to "
+            "the originals, in Setup or with these commands, then undo again:"] + todo
 
 
 # Written by the file manager when a folder is only looked at.
@@ -784,15 +998,20 @@ def _why_keep_copy(src: Path, dest: Path, *, partial: bool) -> Optional[str]:
             f"such as {only_here[0]}. Delete the copy by hand if you don't need them.")
 
 
-def _put_back(src: Path, dest: Path, *, partial: bool) -> bool:
+def _put_back(src: Path, dest: Path, *, partial: bool, cut_off: bool, copying: Callable[[bool], None]) -> bool:
     """Return the files a migration moved from *src* to *dest*; True when *dest* is still to be deleted.
 
     Either place may hold only part of them, when the move was cut off
-    (*partial*) or some couldn't be deleted. What both hold has to be the same.
+    (*partial*), an undo was (*cut_off*), or some couldn't be deleted. What both
+    hold has to be the same. *copying* records whether files are on their way:
+    only then can half a file at *src* be this undo's, and not the user's own.
     """
     if src.exists() and src.samefile(dest):
         raise FileExistsError(f"{src} is a link to {dest}. Delete the link, then undo again.")
     if os.path.lexists(src):
+        for path in _without_a_match(src, dest) if cut_off else ():
+            if _same_or_cut_off(dest / path.relative_to(src), path):
+                path.unlink()  # dest has all of it
         only_at_dest = _without_a_match(dest, src, _same_or_cut_off if partial else _same_content)
         if not only_at_dest:
             return True
@@ -802,15 +1021,19 @@ def _put_back(src: Path, dest: Path, *, partial: bool) -> bool:
                 ("Interrupted operation requires investigation: " if partial else "")
                 + f"{src} and {dest} each hold a file the other doesn't, or a different one, such as "
                 f"{only_at_src[0]} and {only_at_dest[0]}. Sort those out by hand, then undo again.")
-    return _put_in_place(dest, src)
+    copying(True)
+    try:
+        return _put_in_place(dest, src)
+    finally:
+        copying(False)      # a copy that failed is taken away again
 
 
-def _restore_reverted_paths(cfg_before: dict, reverted: list[tuple[Path, Path]]) -> bool:
-    """Point the settings that name something in a *reverted* folder at its old place.
+def _follow_back(current: dict, cfg_before: dict, reverted: list[tuple[Path, Path]]) -> dict:
+    """*current* settings, with the ones that name something in a *reverted* folder at its old place.
 
     *reverted* holds (old place, migrated place) pairs. A setting changed since
     the migration follows its folder as well, and one that names another place is
-    left alone. Returns whether any changed.
+    left alone.
     """
     def follow(value, before):
         if isinstance(value, dict):
@@ -820,22 +1043,186 @@ def _restore_reverted_paths(cfg_before: dict, reverted: list[tuple[Path, Path]])
             return [follow(item, None) for item in value]
         if not isinstance(value, str) or value == before:
             return value
+        if "|" in value:
+            earlier = before.split("|") if isinstance(before, str) else []
+            parts = value.split("|")
+            return "|".join(follow(*pair) for pair in zip(
+                parts, earlier if len(earlier) == len(parts) else [None] * len(parts)))
         named = Path(value)
-        for src, dest in reverted:
-            # A relative path counts only when it is spelled like dest: any other
-            # text would be "in" the folder SpinDoctor happens to run from.
-            if (named.is_absolute() or dest in (named, *named.parents)) and is_within(named, dest):
-                back = src / named.resolve().relative_to(dest.resolve())
-                as_typed = isinstance(before, str) and before and Path(before).resolve() == back.resolve()
-                return before if as_typed else str(back)
-        return value
+        # A relative path counts only when it is spelled like dest: any other
+        # text would be "in" the folder SpinDoctor happens to run from.
+        found = _carried(named, [(dest, src) for src, dest in reverted
+                                 if named.is_absolute() or _is_written_in(named, dest)])
+        if found is None:
+            return value
+        as_typed = isinstance(before, str) and before and Path(before).resolve() == found[1].resolve()
+        return before if as_typed else str(found[1])
 
+    return follow(current, cfg_before)
+
+
+def _restore_reverted_paths(cfg_before: dict, reverted: list[tuple[Path, Path]]) -> bool:
+    """Save the settings :func:`_follow_back` gives. Returns whether any changed."""
     current = load_config().to_dict()
-    restored = follow(current, cfg_before)
+    restored = _follow_back(current, cfg_before, reverted)
     if restored == current:
         return False
     save_config(Config.from_dict(restored))
     return True
+
+
+# ─── RocketLauncher settings that name a moved folder ─────────────────────────
+
+
+_BY_HAND = "Change these in RocketLauncherUI. SpinDoctor has no command for them:"
+_FIX_ROM_PATHS = ("spindoctor generate-config --no-main-menu --no-global-emulators --apply "
+                  "(in the GUI: Migration, step 5) fixes:")
+_FIX_WHEELS = ("Rebuild these wheels with spindoctor fav rebuild --apply, spindoctor recent rebuild --apply, "
+               "or spindoctor stats-report build-wheel --apply (in the GUI: Custom Wheels):")
+
+
+def find_old_paths(rl_dir: str, moved: list[tuple[str, str]]) -> dict[str, list[str]]:
+    """RocketLauncher's settings files that name a *moved* folder at its old place.
+
+    *moved* holds (old place, new place) pairs, and *rl_dir* is where
+    RocketLauncher was before the move. Returns ``{what fixes them: files}``.
+    Only reads.
+    """
+    from ._wheels import synthetic_names
+    from .rocketlauncher import _is_absolute_path, _read_rl_ini, repath_pclauncher_system_ini
+
+    def written(path) -> str:
+        return os.path.join(os.path.abspath(path), "")
+
+    def resolved(path: str) -> str:
+        with suppress(OSError, RuntimeError):
+            path = Path(path).resolve()
+        return written(path)
+
+    places = [(os.path.normcase(folder), new) for old, new in moved
+              for folder in dict.fromkeys((written(old), resolved(old)))]
+    connected = lru_cache(maxsize=None)(os.path.exists)
+
+    def spellings(path: str) -> Iterator[str]:
+        yield written(path)
+        # Following links is slow, and waits for every path on a server that is off.
+        if connected(Path(written(path)).anchor):
+            yield resolved(path)
+
+    def now_at(path: str) -> str:
+        with suppress(OSError, ValueError):  # a value Windows can't read as a path, such as a web address
+            for named in spellings(path):
+                for old, new in places:
+                    if os.path.normcase(named).startswith(old):
+                        return str(Path(new, named[len(old):]))
+        return path
+
+    def old_paths(ini: Path) -> list[tuple[str, str]]:
+        """(key, path) for each path in *ini* that leads to a folder's old place."""
+        found = []
+        for values in _read_rl_ini(ini).values():
+            for key, value in values.items():
+                for path in (part.strip().strip('"') for part in value.split("|")):
+                    if _is_absolute_path(path):
+                        if now_at(path) != path:
+                            found.append((key, path))
+                    elif "\\" in path or "/" in path:
+                        # From the RocketLauncher folder, which may have moved as well.
+                        before, now = (os.path.normpath(os.path.join(folder, path.replace("\\", os.sep)))
+                                       for folder in (rl_dir, str(rl)))
+                        if now_at(before) != now and not os.path.exists(now) and os.path.exists(now_at(before)):
+                            found.append((key, path))
+        return found
+
+    if not rl_dir or not Path(now_at(rl_dir)).is_dir():
+        return {}
+    rl = Path(now_at(rl_dir))
+    config = load_config()
+    wheels = {name.casefold() for name in synthetic_names(config)}
+    groups: dict[str, list[str]] = {}
+
+    def add(fix: str, place: Path, paths: list[tuple[str, str]], files: int = 0) -> None:
+        what = f"{files} file(s)" if files else f"{len(paths)} path(s)"
+        groups.setdefault(fix, []).append(f"{place.relative_to(rl)}: {what}, such as {paths[0][1]}")
+
+    settings = rl / "Settings"
+    for ini in sorted(settings.glob("*.ini")) + sorted(settings.glob("*/*.ini")):
+        system = ini.stem if ini.parent == settings else ini.parent.name
+        found = old_paths(ini)
+        rom_paths = [item for item in found if item[0] == "rom_path"]
+        if found and system.casefold() in wheels:
+            add(_FIX_WHEELS, ini, found)
+        elif rom_paths and _generate_config_fixes(system, config):
+            add(_FIX_ROM_PATHS, ini, rom_paths)
+            found = [item for item in found if item not in rom_paths]
+        if found and system.casefold() not in wheels:
+            add(_BY_HAND, ini, found)
+
+    def fix_one_by_one(system: str, found: list[tuple[str, str]]) -> str:
+        if all(key != "application" for key, _path in found):
+            return _BY_HAND
+        return (f'spindoctor pc-fix-exe "{system}" "<game>" --exe "<program>" --apply '
+                '(in the GUI: Games, "Fix a game that launches the wrong program") fixes one game at a time:')
+
+    modules = rl / "Modules" / "PCLauncher"
+    for ini in sorted(modules.glob("*.ini")):
+        found = old_paths(ini)
+        folder = Path(config.roms_dir) / ini.stem
+        if not found:
+            continue
+        if ini.stem.casefold() in wheels:
+            fix = _FIX_WHEELS
+        elif config.roms_dir and folder.is_dir() and repath_pclauncher_system_ini(ini, ini.stem, str(folder))[0]:
+            fix = (f'spindoctor repath-system "{ini.stem}" --rom-path "{folder}" --apply '
+                   "(in the GUI: Migration, step 6; preview it first) fixes:")
+        else:
+            fix = fix_one_by_one(ini.stem, found)
+        add(fix, ini, found)
+    for folder in sorted(p for p in modules.glob("*") if p.is_dir()):
+        system = folder.name
+        scanned = None
+        by_fix: dict[str, list[list[tuple[str, str]]]] = {}
+        for ini in sorted(folder.glob("*.ini")):
+            found = old_paths(ini)
+            if not found:
+                continue
+            if scanned is None:
+                scanned = _titles_pc_rename_finds(system, config)
+            if system.casefold() in wheels:
+                fix = _FIX_WHEELS
+            elif ini.stem.casefold() in scanned:
+                fix = (f'spindoctor pc-rename "{system}" --overwrite-pclauncher --apply '
+                       '(in the GUI: Games, "Scan and add new games" with Overwrite on) fixes:')
+            else:
+                fix = fix_one_by_one(system, found)
+            by_fix.setdefault(fix, []).append(found)
+        for fix, stale in by_fix.items():
+            add(fix, folder, stale[0], files=len(stale))
+    return groups
+
+
+def _titles_pc_rename_finds(system: str, config: Config) -> set[str]:
+    from .audit import scan_roms
+
+    try:
+        return {win_safe_stem(rom.name).casefold()
+                for rom in scan_roms(system, Path(config.roms_dir)).values()} if config.roms_dir else set()
+    except OSError:
+        return set()
+
+
+def _generate_config_fixes(system: str, config: Config) -> bool:
+    """Whether generate-config changes *system*'s ROM folder, which it keeps for some wheels."""
+    from .config import get_systems
+    from .rocketlauncher import SKIP_GENERATE_CONFIG, plan_rl_system_ini
+
+    name = next((s for s in get_systems(config) if s.casefold() == system.casefold()), None)
+    if name is None or name in SKIP_GENERATE_CONFIG:
+        return False
+    try:
+        return any(plan.changes for plan in plan_rl_system_ini(name, config))
+    except (OSError, ValueError):
+        return False
 
 
 # ─── manifest helpers ─────────────────────────────────────────────────────────
@@ -871,6 +1258,56 @@ def list_manifests() -> list[Path]:
 def find_latest_manifest() -> Optional[Path]:
     manifests = list_manifests()
     return manifests[-1] if manifests else None
+
+
+def find_manifest(typed: str) -> Optional[Path]:
+    """The record meant by ``latest``, a path, or a bare file name from the list."""
+    if typed == "latest":
+        return find_latest_manifest()
+    return next((p for p in (Path(typed), MIGRATIONS_DIR / typed) if p.is_file()), None)
+
+
+def _read_record(manifest_path: Path) -> dict:
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _moved_nothing(data: dict) -> bool:
+    """Whether a run failed or was stopped before it changed anything."""
+    return all(
+        m["dest"] in data.get("pending", []) and os.path.lexists(m["src"])
+        and not os.path.lexists(m["dest"]) and Path(m["dest"]).parent.exists()
+        for m in data.get("moves", []))
+
+
+def _listed(names: list[str]) -> str:
+    if len(names) < 3:
+        return " and ".join(names)
+    return ", ".join(names[:-1]) + ", and " + names[-1]
+
+
+def describe_manifest(manifest_path: Path) -> str:
+    """Which run a record is of: when, what, and where to."""
+    data = _read_record(manifest_path)
+    try:
+        when = datetime.strptime(data.get("timestamp", ""), "%Y%m%d_%H%M%S").strftime("%Y-%m-%d %H:%M, ")
+    except (TypeError, ValueError):
+        when = ""
+    target = data.get("target_root", "")
+    verb = "copied" if data.get("keep_source") else "moved"
+    if _moved_nothing(data):
+        return f"{when}{verb} nothing" + (f" to {target}" if target else "")
+    systems = [Path(m["src"]).name for m in data["moves"] if m.get("component") == "roms" and not m.get("config_key")]
+    names = list(dict.fromkeys(COMPONENT_SUBFOLDER.get(m.get("component", ""), m["src"])
+                               for m in data["moves"] if m.get("config_key") or m.get("component") != "roms"))
+    if systems:
+        names.append(f"the games of {_listed(systems) if len(systems) <= 3 else f'{len(systems)} systems'}")
+    what = _listed(names)
+    stopped = " (stopped before it finished)" if data.get("pending") else ""
+    return f"{when}{verb} {what} to {target}{stopped}"
 
 
 # `format_bytes` is re-exported from `spindoctor._utils` via the import

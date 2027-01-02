@@ -436,6 +436,7 @@ def test_undo_buttons_ask_before_moving_files(method, command, answer):
     """Undo has no dry run, so with Apply changes off these moved files unasked."""
     app = object.__new__(gui._SpinDoctorGUI)
     app._migrate_undo_var = _Value("latest")
+    app._run_background = lambda work, done, failed: failed(OSError("no list"))
     app._global_apply_var = _Value(False)
     app._global_verbose_var = _Value(False)
     app.messagebox = SimpleNamespace(askyesno=Mock(return_value=answer))
@@ -446,6 +447,52 @@ def test_undo_buttons_ask_before_moving_files(method, command, answer):
     app.messagebox.askyesno.assert_called_once()
     ran = [run.args for run in app._run_cli.call_args_list]
     assert ran == ([("spindoctor", command)] if answer else [])
+
+
+@pytest.mark.parametrize("picked,named", [("latest", "moved Games to F:"), ("migrate-1.json", "moved Emulators to E:")])
+def test_migrate_undo_names_the_run_before_it_starts(picked, named):
+    """A failed run was "latest", so a second click undid an older move unasked."""
+    app = object.__new__(gui._SpinDoctorGUI)
+    app._migrate_undo_var = _Value(picked)
+    app._global_verbose_var = _Value(False)
+    app.messagebox = SimpleNamespace(askyesno=Mock(return_value=True))
+    reading = []
+    app._run_background = lambda work, done, failed: reading.append(lambda: done(work()))
+    app._cli_json = lambda args: [{"name": "migrate-1.json", "run": "moved Emulators to E:"},
+                                  {"name": "migrate-2.json", "run": "moved Games to F:"}]
+    app._run_cli = Mock()
+
+    app._run_migrate_undo()
+    app._run_migrate_undo()    # a double-click
+    for finish in reading:
+        finish()
+
+    app.messagebox.askyesno.assert_called_once()
+    question = app.messagebox.askyesno.call_args.args[1]
+    sent = app._run_cli.call_args.args[1][-1]
+    assert named in question and sent in question and sent != "latest"
+
+    app._run_migrate_undo()
+    assert len(reading) == 2
+
+
+@pytest.mark.parametrize("selected,sent", [((0, 1), []), ((1,), ["--systems", "NES"])])
+def test_migrate_with_every_system_selected_moves_the_whole_folder(selected, sent):
+    """Sending every name left the settings on the emptied games folder."""
+    app = object.__new__(gui._SpinDoctorGUI)
+    names = ["MAME", "NES" + gui._NOT_IN_WHEEL_SUFFIX]
+    app._migrate_systems_lb = SimpleNamespace(
+        curselection=lambda: selected, size=lambda: 2, get=names.__getitem__)
+    app._migrate_target_var = _Value("E:\\NewCab")
+    app._migrate_component_vars = {key: _Value(True) for key, _ in gui._MIGRATE_COMPONENTS}
+    for name in ("keep_source", "verify", "no_update_config", "preserve_names"):
+        setattr(app, f"_migrate_{name}_var", _Value(False))
+    app._global_apply_var = app._global_verbose_var = _Value(False)
+    app._run_cli = Mock()
+
+    app._run_migrate()
+
+    app._run_cli.assert_called_once_with("spindoctor", ["migrate", "--target", "E:\\NewCab", *sent])
 
 
 # ─── custom-command presets ───────────────────────────────────────────────────
@@ -5135,6 +5182,25 @@ def test_run_cli_reports_whether_it_started(monkeypatch):
     assert launched == [1]
 
 
+def test_migration_updates_rom_paths_and_nothing_else(monkeypatch):
+    """Its button added and removed Main Menu wheels, and a box ticked on
+    Metadata & Media made it replace every emulator setting."""
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._generate_overwrite_global_var.set(True)
+        app._global_apply_var.set(True)
+        app._run_cli = Mock()
+        widgets = [app._nb.nametowidget(app._nb.tabs()[app._tab_base_names.index("Migration")])]
+        for widget in widgets:
+            widgets.extend(widget.winfo_children())
+        next(w for w in widgets if w.winfo_class() == "TButton"
+             and w.cget("text") == "Update RocketLauncher INIs").invoke()
+        app._run_cli.assert_called_once_with(
+            "spindoctor", ["generate-config", "--no-main-menu", "--no-global-emulators", "--apply"])
+    finally:
+        app.root.destroy()
+
+
 def test_migration_list_ignores_the_system_filter(monkeypatch):
     app, _tk = _build_gui_for_test(monkeypatch)
     try:
@@ -6694,6 +6760,51 @@ def test_repath_apply_button_follows_apply_changes(apply_on, expect_apply):
     assert bool(flashed) is not expect_apply
 
 
+# ─── LEDBlinky: animations, and questions before a big change ─────────────────
+
+
+def _led_settings_gui(monkeypatch, config_home, led_dir, settings):
+    from spindoctor import config
+
+    (led_dir / "lwa").mkdir(parents=True)
+    for name in ("Fade.lwa", "Saver.lwa"):
+        (led_dir / "lwa" / name).touch()
+    (led_dir / "Settings.ini").write_text(settings, encoding="utf-8")
+    app = object.__new__(gui._SpinDoctorGUI)
+    for which in ("fe", "ss", "game"):
+        setattr(app, f"_led_{which}_lwa_var", _Value(gui._LWA_LEAVE_UNCHANGED))
+        setattr(app, f"_led_{which}_lwa_combo", {})
+    app._global_apply_var, app._global_verbose_var = _Value(True), _Value(False)
+    app._run_cli, app._flash_status = Mock(), Mock()
+    config.save_config(config.Config())
+    app._refresh_led_lwa_list()                    # the page was opened before the folder was set
+    config.save_config(config.Config(ledblinky_dir=str(led_dir)))
+    return app
+
+
+def test_patch_settings_sends_only_what_changed_in_the_form(monkeypatch, config_home, tmp_path):
+    """All three values were written back, over a change made in LEDBlinky since."""
+    app = _led_settings_gui(monkeypatch, config_home, tmp_path / "LEDBlinky",
+                            "[GameOptions]\nGamePlayLWAFile=<Random>\n[FEOptions]\nFELWAFile=Fade.lwa\n")
+    app._run_led_patch_settings()
+    app._run_cli.assert_not_called()               # nothing was picked, so nothing is cleared
+    app._flash_status.assert_called_once()
+
+    app._refresh_led_lwa_list()
+    assert (app._led_fe_lwa_var.get(), app._led_game_lwa_var.get()) == ("Fade.lwa", "<Random>")
+    app._led_fe_lwa_var.set("Saver.lwa")
+    app._run_led_patch_settings()
+    assert app._run_cli.call_args.args[1] == ["ledblinky", "patch-settings", "--fe-lwa", "Saver.lwa", "--apply"]
+
+    # What was written is where the next change starts from.
+    settings = tmp_path / "LEDBlinky" / "Settings.ini"
+    settings.write_text(settings.read_text(encoding="utf-8").replace("Fade.lwa", "Saver.lwa"), encoding="utf-8")
+    app._run_cli.call_args.kwargs["on_complete"](0)
+    app._led_game_lwa_var.set("")
+    app._run_led_patch_settings()
+    assert app._run_cli.call_args.args[1] == ["ledblinky", "patch-settings", "--game-lwa", "", "--apply"]
+
+
 # ─── LED animations (.lwax) ───────────────────────────────────────────────────
 
 _CUTE_JSON = {
@@ -7343,6 +7454,7 @@ def test_lists_and_folders_follow_a_command_or_a_setup_save(monkeypatch, tmp_pat
         config.save_config(cfg)
         app._reload_changed_views()
         assert app._color_tree.get_children() == ()
+        assert app._led_game_lwa_var.get() == gui._LWA_LEAVE_UNCHANGED
 
         # An order that isn't saved yet stays.
         app._gwm_data.reverse()

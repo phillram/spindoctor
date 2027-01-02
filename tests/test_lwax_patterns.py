@@ -239,6 +239,21 @@ def test_making_the_library_again_only_touches_its_own_files(tmp_path):
         assert content("mine") == b"made by hand"
 
 
+def test_the_library_and_single_animations_share_a_folder(tmp_path):
+    def library(data):
+        batch = lwax_patterns.Batch({"fade.lwax": data}, [], 0)
+        lwax_patterns.write_output(batch, lwax_patterns.plan_output(batch, tmp_path), tmp_path)
+
+    lwax_patterns.write_animation(tmp_path / "mine.lwax", b"1")
+    library(b"1")
+    lwax_patterns.write_animation(tmp_path / "other.lwax", b"1")
+    library(b"2")
+    assert {f.name for f in tmp_path.glob("*.lwax")} == {"fade.lwax", "mine.lwax", "other.lwax"}
+    assert (tmp_path / "fade.lwax").read_bytes() == b"2"
+    for name in ("mine.lwax", "other.lwax"):  # still known as SpinDoctor's own
+        assert lwax_patterns.free_to_write(tmp_path / name, b"2") == tmp_path / name
+
+
 def test_a_library_from_before_the_record_keeps_its_signed_files(tmp_path):
     (tmp_path / "fade.lwax").write_bytes(b"signed")
     (tmp_path / "same.lwax").write_bytes(b"new")
