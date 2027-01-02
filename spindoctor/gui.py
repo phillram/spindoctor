@@ -48,7 +48,8 @@ from .config import (
 from .database import game_sort_key, load_database
 from .pc_setup import PcSetup
 from .rocketlauncher import list_exe_candidates
-from ._utils import format_bytes as _format_bytes_util, numbered_path_key
+from ._findings import read_back
+from ._utils import format_bytes as _format_bytes_util, numbered_path_key, unique_path
 from ._runtime import (
     TOOL_MODULES, WORKER_FLAG, dispatch_worker, ensure_worker_stdio, remember_exe,
     frozen_tool_command, stop_worker,
@@ -69,7 +70,10 @@ _RUN_OUTPUT_CHARS = 256 * 1024
 _RUN_OUTPUT_FRAGMENTS = 4096
 _WIDGET_OUTPUT_CHARS = 1024 * 1024
 _WIDGET_OUTPUT_LINES = 10000
+# Tk lays out a line as a whole: one of 100,000 characters froze the window for seconds.
+_WIDGET_LINE_CHARS = 2000
 _OUTPUT_TRUNCATED = "[Earlier output truncated]\n"
+_MIDDLE_LEFT_OUT = "\n[... The middle of this long output is left out here. Save selected writes all of it. ...]\n"
 
 # Map "console script name" → "module to run with -m" for dev installs where
 # the frozen exes don't exist. Mirrors [project.scripts] in pyproject.toml.
@@ -415,14 +419,15 @@ def _attach_context_menu(widget, tk_mod) -> None:
         except Exception:  # noqa: BLE001
             cls = ""
 
-        is_entry = cls in ("Entry", "TEntry")
+        # A dropdown you can type in, such as Console's, edits like a text field.
+        is_entry = cls in ("Entry", "TEntry", "Combobox")
         is_text = cls in ("Text", "ScrolledText")
         try:
             state = str(widget.cget("state"))
         except tk_mod.TclError:
             state = "normal"
         editable = state not in ("disabled", "readonly")
-        masked = bool(is_entry and widget.cget("show"))
+        masked = bool(is_entry and cls != "Combobox" and widget.cget("show"))
 
         menu = tk_mod.Menu(widget, tearoff=0)
         if editable and not masked:
@@ -551,7 +556,7 @@ def _attach_tooltip(widget, text: str, tk_mod) -> None:
 
 
 def _walk_attach_context_menus(root_widget, tk_mod) -> None:
-    """Recursively attach the context menu to every Entry/Text descendant.
+    """Recursively attach the context menu to every descendant that takes text.
 
     Called once after the whole window is built; future-proofs new
     fields because nothing has to be wired up at construction time.
@@ -560,7 +565,8 @@ def _walk_attach_context_menus(root_widget, tk_mod) -> None:
         cls = type(root_widget).__name__
     except Exception:  # noqa: BLE001
         cls = ""
-    if cls in ("Entry", "TEntry", "Text", "ScrolledText"):
+    if cls in ("Entry", "TEntry", "Text", "ScrolledText") or (
+            cls == "Combobox" and str(root_widget.cget("state")) != "readonly"):
         _attach_context_menu(root_widget, tk_mod)
     try:
         children = root_widget.winfo_children()
@@ -838,8 +844,8 @@ _HAND_MADE_CATEGORIES = ("match-cache", "media-pick-cache", "pc-titles-cache")
 # Commands intentionally kept even though they technically have --apply:
 #   doctor          — Without --apply it is a health diagnostic, not a
 #                     preview of writes: showing "DRY RUN" for a health check
-#                     actively misleads the user.  With Apply changes on, Run
-#                     health check asks whether to add --apply, so doctor makes
+#                     actively misleads the user.  The health check button
+#                     never adds --apply; typed in Console, doctor --apply makes
 #                     its safe fixes (missing Rom_Extension types, wheel wiring, …).
 #   lightgun detect — Same reasoning: detect scans for hardware, it isn't
 #                     a preview of config writes.
@@ -872,10 +878,6 @@ _READ_ONLY_COMMANDS: frozenset[str] = frozenset({
     "config show", "config init", "config set", "config system",
     "config verify-credentials", "config game-override list",
     "backup list", "backup info", "backup sidecar list",
-    "migrate --list-manifests", "theme-apply --list-manifests",
-    # `curate --list-manifests` is a separate flag-only invocation, not
-    # a subcommand — match it as the verb+token form.
-    "curate --list-manifests",
     # Write-always commands (no --apply concept — mostly single-record
     # mutations of SpinDoctor's own store / config). Listing them here suppresses
     # the DRY RUN banner, which would otherwise lie: these commands write
@@ -916,10 +918,21 @@ def _whole_number(text: str, low: int, high: Optional[int] = None) -> Optional[i
     return int(text)
 
 
+def _only_shows(args: Sequence[str]) -> bool:
+    """Whether an option in *args* makes any command print something and stop,
+    also with ``--apply``."""
+    return "--help" in args or "--list-manifests" in args
+
+
 def _launches_games(args: Sequence[str]) -> bool:
     """Whether the command opens games.  Stop then asks it to close its game
     and put the play statistics back, instead of ending it at once."""
     return "--apply" in args and (list(args[:1]) == ["test"] or list(args[:2]) == ["generate-media", "record"])
+
+
+# Commands that ask before they change something, unless they get --yes.
+_ASKS_WITHOUT_YES: frozenset[str] = frozenset({
+    "curate", "ignore clear", "cleanup run", "match clear", "generate-media record"})
 
 
 # Two-token subcommand pairs that ARE dry-run-capable (they support --apply)
@@ -932,7 +945,7 @@ _WRITE_SUBCOMMAND_PAIRS: frozenset[str] = frozenset({
 
 
 def _is_read_only_invocation(args: tuple) -> bool:
-    if not args:
+    if not args or _only_shows(args):
         return True
     # Two-token write subcommands override a read-only parent verb.
     if len(args) >= 2 and f"{args[0]} {args[1]}" in _WRITE_SUBCOMMAND_PAIRS:
@@ -1009,6 +1022,18 @@ def _with_names(command: Sequence[str], names: Sequence[str], options: Sequence[
     if any(name.startswith("-") for name in names):
         return [*command, *options, "--", *names]
     return [*command, *names, *options]
+
+
+def _without_program(args: list[str]) -> list[str]:
+    """*args* without the program they begin with, as in a command copied from
+    the docs (``spindoctor doctor``) or Output (``$ D:\\SpinDoctor.exe --run-tool spindoctor doctor``)."""
+    if args[:1] == ["$"]:
+        args = args[1:]
+    if args and re.search(r"(?i)(^|[\\/])spindoctor(\.exe)?$", args[0]):
+        args = args[1:]
+        if args[:2] == [WORKER_FLAG, "spindoctor"]:
+            args = args[2:]
+    return args
 
 
 def _option_values(args: Sequence[str], *names: str) -> list[str]:
@@ -2050,6 +2075,10 @@ class _SpinDoctorGUI:
     def _px(self, n: int) -> int:
         """*n* 96-DPI pixels in physical pixels on this display."""
         return int(round(n * getattr(self, "_dpi_scale", 1.0)))
+
+    def _cell_width(self, text: str) -> int:
+        """How wide a table column must be for *text*."""
+        return self._named_font("TkDefaultFont").measure(text) + self._px(16)
 
     def _named_font(self, name: str):
         """Tk's named font *name* in this window's own interpreter."""
@@ -3758,9 +3787,9 @@ class _SpinDoctorGUI:
         # how to read it. Undo history is behind "Browse manifests / undo".
         intro = self._responsive_label(
             frame,
-            text=("Click a row to see its output. DRY-RUN = preview, "
-                  "OK = finished, PROBLEMS = a check found something, "
-                  "STOPPED = you stopped it, FAIL = error. Cleared when "
+            text=("Click a row to see its output. Preview = it only showed what it would do, "
+                  "done = finished, found problems = a check found something, "
+                  "stopped = you stopped it, failed = an error. Cleared when "
                   "you close SpinDoctor."),
         )
         intro.pack(fill="x", padx=6, pady=(4, 0))
@@ -3777,8 +3806,8 @@ class _SpinDoctorGUI:
         tree.heading("status", text="Status")
         tree.heading("time", text="Started")
         tree.heading("command", text="Command")
-        tree.column("status", width=self._px(90), stretch=False)
-        tree.column("time", width=self._px(140), stretch=False)
+        for column, longest in (("status", FOUND_PROBLEMS), ("time", "2000-00-00 00:00:00")):
+            tree.column(column, width=self._cell_width(longest), stretch=False)
         tree.column("command", width=self._px(420), stretch=True)
         tscroll = self._vertical_scrollbar(tree_frame, tree)
         tree.pack(side="left", fill="both", expand=True)
@@ -3797,31 +3826,16 @@ class _SpinDoctorGUI:
         # Stash widgets so _refresh_logs_tab() can update them.
         self._logs_tree = tree
         self._logs_viewer = viewer
-        # iid → record index, so selecting a row knows which record
-        # to render. Indexes are recomputed every refresh.
-        self._logs_iid_to_idx: dict[str, int] = {}
+        # Row → its run. A row stays while its run is in _run_history, so the
+        # picked one stays picked when another command starts or ends.
+        self._logs_records: "dict[str, _RunRecord]" = {}
+        # The run the viewer shows, and its status when it was drawn.
+        self._logs_shown: "tuple[Optional[_RunRecord], str]" = (None, "")
 
         def on_select(_evt) -> None:
-            sel = tree.selection()
-            if not sel:
-                return
-            idx = self._logs_iid_to_idx.get(sel[0])
-            if idx is None or idx >= len(self._run_history):
-                return
-            record = self._run_history[idx]
-            viewer.configure(state="normal")
-            viewer.delete("1.0", "end")
-            _dr = ("N/A" if record.dry_run is None
-                   else ("Yes" if record.dry_run else "No"))
-            header = (
-                f"# Started: {record.started_at}\n"
-                f"# Status:  {record.tag()}\n"
-                f"# Dry-run: {_dr}\n"
-                f"# Command: {record.argv_str}\n\n"
-            )
-            viewer.insert("end", header)
-            viewer.insert("end", record.joined_output())
-            viewer.configure(state="disabled")
+            record = self._logs_records.get("".join(tree.selection()[:1]))
+            if record is not None and record is not self._logs_shown[0]:
+                self._show_record(record)
 
         tree.bind("<<TreeviewSelect>>", on_select)
 
@@ -3859,41 +3873,79 @@ class _SpinDoctorGUI:
         return frame
 
     def _refresh_logs_tab(self) -> None:
-        """Re-render the Logs tab tree from ``self._run_history``.
+        """Bring the Logs tab tree up to date with ``self._run_history``.
 
         Called whenever a run starts or finishes so the tree updates
-        live. Cheap to re-render: even at the 200-entry cap the whole
-        operation is sub-millisecond.
+        live. Rows that are still there are changed in place, or the
+        picked one would be dropped each time.
         """
         tree = getattr(self, "_logs_tree", None)
         if tree is None:
             # Tab hasn't been built yet (first call from _run_cli
             # during construction). Will catch up on next refresh.
             return
-        tree.delete(*tree.get_children())
-        self._logs_iid_to_idx.clear()
         # Newest first — cabinet owners want "what did I just do?"
         # not "what did I do an hour ago?".
-        for offset, record in enumerate(reversed(self._run_history)):
-            real_idx = len(self._run_history) - 1 - offset
-            iid = tree.insert(
-                "", "end",
-                values=(record.tag(), record.started_at, record.argv_str),
-            )
-            self._logs_iid_to_idx[iid] = real_idx
+        records = {f"run{id(record)}": record for record in reversed(self._run_history)}
+        tree.delete(*(iid for iid in tree.get_children() if records.get(iid) is not self._logs_records[iid]))
+        for at, (iid, record) in enumerate(records.items()):
+            values = (record.tag(), record.started_at, record.title or record.argv_str)
+            if tree.exists(iid):
+                tree.item(iid, values=values)
+            else:
+                tree.insert("", at, iid=iid, values=values)
+        self._logs_records = records
+        shown, tag = self._logs_shown
+        if shown is not None and shown.tag() != tag:
+            self._show_record(shown)        # it has ended
 
-    def _copy_selected_log(self) -> None:
+    def _show_record(self, record: "_RunRecord") -> None:
+        """Show *record*'s run in History. One shown again stays where you read."""
+        viewer = self._logs_viewer
+        again = record is self._logs_shown[0]
+        at_end = viewer.yview()[1] >= 1 if again else record.exit_code is None
+        top = viewer.index("@0,0") if again else "1.0"
+        viewer.configure(state="normal")
+        viewer.delete("1.0", "end")
+        viewer.insert("end", _run_log_header(record) + _fold_long_lines(record.joined_output()))
+        viewer.configure(state="disabled")
+        viewer.yview(top)
+        if at_end:
+            viewer.see("end")
+        self._logs_shown = (record, record.tag())
+        self._logs_added = 0        # characters put in the viewer since
+
+    def _add_to_record(self, record: "_RunRecord", text: str) -> None:
+        """Keep *text* as output of *record*'s run, and show it when History shows that run."""
+        record.append(text)
+        if getattr(self, "_logs_shown", (None, ""))[0] is not record:
+            return
+        viewer = self._logs_viewer
+        self._logs_added += len(text)
+        if self._logs_added > _RUN_OUTPUT_CHARS:
+            self._show_record(record)       # draws only what the record keeps
+            return
+        at_end = viewer.yview()[1] >= 1
+        viewer.configure(state="normal")
+        viewer.insert("end", _fold_long_lines(text, int(viewer.index("end-1c").split(".")[1])))
+        viewer.configure(state="disabled")
+        if at_end:
+            viewer.see("end")
+
+    def _selected_record(self, what: str) -> "Optional[_RunRecord]":
         tree = getattr(self, "_logs_tree", None)
         if tree is None:
-            return
+            return None
         sel = tree.selection()
         if not sel:
-            self._flash_validation("Select a row in the tree, then click Copy.")
+            self._flash_validation(f"Select a row in the list, then click {what} selected.")
+            return None
+        return self._logs_records.get(sel[0])
+
+    def _copy_selected_log(self) -> None:
+        record = self._selected_record("Copy")
+        if record is None:
             return
-        idx = self._logs_iid_to_idx.get(sel[0])
-        if idx is None or idx >= len(self._run_history):
-            return
-        record = self._run_history[idx]
         text = (
             f"# {record.started_at}  [{record.tag()}]  "
             f"{record.argv_str}\n\n{record.joined_output()}"
@@ -3906,18 +3958,9 @@ class _SpinDoctorGUI:
 
     def _save_selected_log(self) -> None:
         """Write the selected log entry to a .txt file chosen by the user."""
-        tree = getattr(self, "_logs_tree", None)
-        if tree is None:
+        record = self._selected_record("Save")
+        if record is None:
             return
-        sel = tree.selection()
-        if not sel:
-            self._flash_validation("Select a row in the tree, then click Save.")
-            return
-        idx = self._logs_iid_to_idx.get(sel[0])
-        if idx is None or idx >= len(self._run_history):
-            return
-        record = self._run_history[idx]
-        text = _format_run_log_text(record)
         from tkinter import filedialog
         default_name = _default_run_log_filename(record)
         path = filedialog.asksaveasfilename(
@@ -3929,18 +3972,10 @@ class _SpinDoctorGUI:
         if not path:
             return
         try:
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write(text)
+            _write_run_log(record, Path(path))
             self._set_status(f"Saved log to {path}")
-            export_record = _RunRecord(
-                started_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                argv_str=f"logs export → {Path(path).name}",
-                dry_run=False,
-            )
-            export_record.append(f"$ logs export\n  saved: {path}\n")
-            export_record.exit_code = 0
-            self._run_history.append(export_record)
-            self._refresh_logs_tab()
+            self._record_action(f"logs export → {Path(path).name}", f"$ logs export\n  saved: {path}\n",
+                                show=False)
         except OSError as exc:
             self._report_action_error("logs export", "Save failed", str(exc))
 
@@ -3951,7 +3986,16 @@ class _SpinDoctorGUI:
                 "before clearing the log."
             )
             return
+        runs = len(self._run_history)
+        if not runs or not self.messagebox.askyesno(
+            "Clear the log?",
+            f"This removes the {runs} row{'' if runs == 1 else 's'} in this list, with "
+            f"{'its' if runs == 1 else 'their'} output. It can't be undone.\n\n"
+            "Saved log files and the records that Browse manifests / undo lists stay.",
+        ):
+            return
         self._run_history.clear()
+        self._logs_shown = (None, "")
         self._refresh_logs_tab()
         viewer = getattr(self, "_logs_viewer", None)
         if viewer is not None:
@@ -4489,8 +4533,8 @@ class _SpinDoctorGUI:
         self.ttk.Label(
             win,
             text=("Per-run manifests written by SpinDoctor's apply-mode "
-                  "commands (curate, migrate, batch-edit, rename, "
-                  "media-scan, find-misplaced --apply). Each one is the "
+                  "commands (curate, migrate, batch-edit, rename, clone, "
+                  "media-scan, check-videos, theme-apply, and find-misplaced). Each one is the "
                   "file `--undo` reads to reverse a run. Read-only — "
                   "use the file menu's 'Open ~/.spindoctor' to edit."),
             wraplength=self._px(920), justify="left", padding=(10, 6),
@@ -4554,6 +4598,8 @@ class _SpinDoctorGUI:
                     ),
                 )
                 item_meta[iid] = (f, dirname)
+                if f == picked[0]:
+                    tree.selection_set(iid)
 
         def misplaced_records() -> list[tuple]:
             from .misplaced import list_misplaced_manifests
@@ -4563,8 +4609,15 @@ class _SpinDoctorGUI:
             return sorted(files, key=lambda f: f[1].st_mtime, reverse=True)
 
         asked = [0]     # which populate() the rows are for
+        picked: list = [None]       # the record whose row stays picked
 
-        def populate() -> None:
+        def populate(_rc=None) -> None:
+            if not win.winfo_exists():
+                return      # closed while an undo ran
+            picked[0] = item_meta.get((tree.selection() or [""])[0], (None,))[0]
+            viewer.configure(state="normal")
+            viewer.delete("1.0", "end")
+            viewer.configure(state="disabled")
             tree.delete(*tree.get_children())
             item_meta.clear()
             loaded.clear()
@@ -4645,7 +4698,7 @@ class _SpinDoctorGUI:
         ).pack(side="left")
         self.ttk.Button(
             btn_row, text="Undo this run",
-            command=lambda: self._undo_selected_manifest(tree, item_meta),
+            command=lambda: self._undo_selected_manifest(tree, item_meta, populate),
         ).pack(side="left", padx=6)
         self.ttk.Button(
             btn_row, text="Show diff",
@@ -4653,7 +4706,7 @@ class _SpinDoctorGUI:
         ).pack(side="left", padx=6)
         self.ttk.Button(
             btn_row, text="Revert just <SYSTEM>",
-            command=lambda: self._revert_system_from_manifest(tree, item_meta),
+            command=lambda: self._revert_system_from_manifest(tree, item_meta, populate),
         ).pack(side="left", padx=6)
         self.ttk.Button(
             btn_row, text="Open in file explorer",
@@ -4668,6 +4721,9 @@ class _SpinDoctorGUI:
         self.ttk.Button(btn_row, text="Close", command=win.destroy).pack(
             side="right",
         )
+        needed = sum(b.winfo_reqwidth() + 12 for b in btn_row.winfo_children()) + self._px(20)
+        if needed > self._px(960):      # large text
+            self._fit_geometry(win, needed * 1000 // self._px(1000), 600)
 
         populate()
 
@@ -4691,11 +4747,26 @@ class _SpinDoctorGUI:
         has the same file name, in a folder of its own."""
         return path.parent.name if path.name == "manifest.json" else path.name
 
-    def _undo_selected_manifest(self, tree, item_meta: dict) -> None:
+    def _undo_record(self, path: Path, key: Optional[str], title: str) -> Optional[dict]:
+        """The undo record at *path*, or None after a message that says why not."""
+        from ._undo import read_record
+
+        try:
+            return read_record(path, key)
+        except FileNotFoundError:
+            self.messagebox.showinfo(
+                "Nothing to undo",
+                f"The record of this run is gone: {self._manifest_label(path)}\n\n"
+                "A run that was undone has no record any more. Click Refresh to update the list.",
+            )
+        except (OSError, ValueError) as exc:
+            self.messagebox.showerror(title, str(exc))
+        return None
+
+    def _undo_selected_manifest(self, tree, item_meta: dict, refresh=None) -> None:
         """Run the matching `--undo` command for the selected manifest, from
         the recipe in ``_UNDO_RECIPES`` for its category."""
         from . import themes as themes_mod
-        from ._undo import read_record
 
         meta = self._selected_manifest(
             tree, item_meta, title="Nothing selected",
@@ -4715,17 +4786,8 @@ class _SpinDoctorGUI:
             )
             return
         name = self._manifest_label(path)
-        try:
-            record = read_record(path, "moves" if dirname == "curation" else None)
-        except FileNotFoundError:
-            self.messagebox.showinfo(
-                "Nothing to undo",
-                f"The record of this run is gone: {name}\n\n"
-                "A run that was undone has no record any more. Click Refresh to update the list.",
-            )
-            return
-        except (OSError, ValueError) as exc:
-            self.messagebox.showerror("Can't undo this run", str(exc))
+        record = self._undo_record(path, "moves" if dirname == "curation" else None, "Can't undo this run")
+        if record is None:
             return
         if dirname == "themes" and themes_mod.is_undone(path):
             self.messagebox.showinfo("Nothing to undo", f"This run was undone already: {name}")
@@ -4748,7 +4810,7 @@ class _SpinDoctorGUI:
         argv = recipe(path)
         if self._global_apply_var.get():
             argv = argv + ["--apply"]
-        self._run_cli("spindoctor", argv)
+        self._run_cli("spindoctor", argv, on_complete=refresh)
 
     def _open_selected_manifest_in_explorer(
         self, tree, item_meta: dict,
@@ -4784,16 +4846,9 @@ class _SpinDoctorGUI:
         if meta is None:
             return
         path, dirname = meta
-        try:
-            data = _json.loads(path.read_text(encoding="utf-8", errors="replace"))
-        except (OSError, ValueError) as exc:
-            from ._errors import humanize_oserror
-            self.messagebox.showerror(
-                "Could not read manifest",
-                humanize_oserror(exc, action=f"read {path.name}")
-                if isinstance(exc, OSError) else
-                f"The manifest is not valid JSON:\n  {path}\n\n{exc}",
-            )
+        data = self._undo_record(
+            path, {"themes": "swaps", "migrations": "moves"}.get(dirname), "Could not read manifest")
+        if data is None:
             return
 
         win = self.tk.Toplevel(self.root)
@@ -4885,7 +4940,7 @@ class _SpinDoctorGUI:
             anchor="e", padx=8, pady=(0, 8),
         )
 
-    def _revert_system_from_manifest(self, tree, item_meta: dict) -> None:
+    def _revert_system_from_manifest(self, tree, item_meta: dict, refresh=None) -> None:
         """Open a dialog to pick one system from a theme-apply manifest
         and revert only that system's swaps, leaving all other wheels
         untouched.
@@ -4909,15 +4964,10 @@ class _SpinDoctorGUI:
             )
             return
 
-        try:
-            from . import themes as themes_mod
-            systems = themes_mod.list_systems_in_manifest(path)
-        except Exception as exc:  # noqa: BLE001 — surface in UI, not stderr
-            self.messagebox.showerror(
-                "Could not read manifest",
-                f"{type(exc).__name__}: {exc}",
-            )
+        if self._undo_record(path, "swaps", "Could not read manifest") is None:
             return
+        from . import themes as themes_mod
+        systems = themes_mod.list_systems_in_manifest(path)
         if not systems:
             self.messagebox.showwarning(
                 "No systems found",
@@ -4981,6 +5031,7 @@ class _SpinDoctorGUI:
         self._run_cli(
             "spindoctor",
             ["theme-apply", "--undo", str(path), "--revert-system", system],
+            on_complete=refresh,
         )
 
     @staticmethod
@@ -6143,11 +6194,9 @@ class _SpinDoctorGUI:
                 btn.configure(state="normal", text="Test credentials")
             except Exception:  # noqa: BLE001
                 pass
-            self._set_status(
-                f"Credential test failed (exit {rc})." if rc else
-                "No account is filled in, so nothing was tested." if nothing_to_test else
-                "Credential test complete."
-            )
+            # The run's own line says how it went, except that it had nothing to do.
+            if nothing_to_test and not rc:
+                self._set_status("No account is filled in, so nothing was tested.")
 
         if not self._run_cli("spindoctor", args, on_complete=_on_done):
             btn.configure(state="normal", text="Test credentials")
@@ -6271,10 +6320,7 @@ class _SpinDoctorGUI:
 
         def run_next(remaining, rc: int) -> None:
             if rc != 0:
-                self._chain_end()
-                self._append_output(
-                    f"\nStopped — previous step exited with code {rc}.\n"
-                )
+                self._skip_rest_of_chain(rc)
                 return
             if not remaining:
                 self._chain_end()
@@ -6333,6 +6379,9 @@ class _SpinDoctorGUI:
             name, binary, args = remaining[0]
 
             def on_complete(code: int) -> None:
+                if getattr(self, "_in_stopped_callback", False):
+                    self._skip_rest_of_chain(code)
+                    return
                 if code != 0:
                     failed.append(name)
                 run_next(remaining[1:])
@@ -6390,19 +6439,19 @@ class _SpinDoctorGUI:
                       + (["--apply"] if self._global_apply_var.get() else []))
 
     def _run_health_check(self) -> None:
-        """`doctor`. With Apply changes on it can repair, too, but asks first:
-        the page is for checking."""
-        args = ["doctor"]
-        if self._global_apply_var.get() and self.messagebox.askyesno(
-            "Repair what it can?",
-            "Apply changes is on, so the health check can also repair what it finds. It creates missing "
-            "media folders, writes missing HyperSpin and RocketLauncher settings files and default themes, "
-            "adds missing file types to the emulators' settings, and clears saved match choices of games "
-            "that are gone. It never deletes games, databases, or media.\n\n"
-            "Repair, too? Choose No to only check.",
-        ):
-            args.append("--apply")
-        self._run_cli("spindoctor", args)
+        """`doctor`, never with --apply: this button only checks."""
+        def done(_rc: int) -> None:
+            found = read_back(self._current_run.joined_output()) if self._current_run else None
+            if found and any(found):
+                self._tell(
+                    "\nThis was only a check, also with Apply changes on. SpinDoctor can repair some of it: run "
+                    "doctor --apply in Console. That creates missing media folders, writes missing HyperSpin and "
+                    "RocketLauncher settings files and default themes, adds missing file types to the emulators' "
+                    "settings, and clears saved match choices of games that are gone. It never deletes games, "
+                    "databases, or media.\n"
+                )
+
+        self._run_cli("spindoctor", ["doctor"], on_complete=done)
 
     def _run_play_times(self) -> None:
         """`play-times`: previews with Apply changes off; on, it writes."""
@@ -6415,8 +6464,8 @@ class _SpinDoctorGUI:
         Chains the three high-signal read-only commands — `doctor`,
         `tools-audit`, `audit --all` — through the existing chained-
         workflow infrastructure (so the user sees a determinate "step
-        2 of 3" progress bar). Tallies pass / fail by exit code and
-        pops a verdict messagebox at the end.
+        2 of 3" progress bar). The verdict comes from what each one says
+        it found: their exit codes only say whether they could run.
 
         The chain continues past a non-zero exit code (unlike the wheel
         workflows) because a partial cab state is still informative:
@@ -6434,7 +6483,7 @@ class _SpinDoctorGUI:
         total = len(steps)
         if not self._chain_start(total):
             return
-        results: list[tuple[str, int]] = []
+        results: list[tuple[str, int, Optional[tuple[str, str]]]] = []
 
         self._append_output(
             "\n=== Preflight check — running "
@@ -6455,7 +6504,12 @@ class _SpinDoctorGUI:
             )
 
             def on_complete(code: int, _name=name) -> None:
-                results.append((_name, code))
+                if getattr(self, "_in_stopped_callback", False):
+                    self._chain_end()
+                    self._tell(f"\nYou stopped the Preflight check at step {step_num} of {total}, {_name}.\n")
+                    return
+                run = getattr(self, "_current_run", None)
+                results.append((_name, code, read_back(run.joined_output()) if run is not None else None))
                 # Continue past failures — partial cab health is still
                 # information the user needs to act on.
                 run_next(remaining[1:], code)
@@ -6466,30 +6520,35 @@ class _SpinDoctorGUI:
 
         run_next(steps, 0)
 
-    def _summarize_preflight(self, results: list[tuple[str, int]]) -> None:
-        """Render the final pass/fail verdict for a preflight chain."""
-        failed = [(name, rc) for name, rc in results if rc != 0]
-        if not failed:
-            self._append_output(
-                "\n=== Preflight complete — all 3 checks passed. "
-                "Cabinet is ready. ===\n"
-            )
-            self._set_status("Preflight: all checks passed.")
-            return
-        body = "\n".join(f"  ✗ {name}  (exit {rc})" for name, rc in failed)
-        self._append_output(
-            f"\n=== Preflight complete — {len(failed)} of "
-            f"{len(results)} check(s) failed: ===\n{body}\n"
-            "Read the per-step output above (or open the History tab) for "
-            "details.\n"
+    def _summarize_preflight(self, results: "list[tuple[str, int, Optional[tuple[str, str]]]]") -> None:
+        """Say what the checks found, as the last lines of Output and as a row in History.
+
+        Each of *results* is a check's name, its exit code, and what it found
+        (:func:`read_back`).
+        """
+        lines, broken, problems, minor = [], 0, 0, 0
+        for name, code, found in results:
+            if code and not (found and found[0]):
+                broken += 1
+                lines.append(f"  ✗ {name} couldn't finish (exit code {code}). Its output says why.")
+            for what, mark in zip(found or (), ("✗", "·")):
+                if what:
+                    lines.append(f"  {mark} {name}: {what}")
+            problems += bool(found and found[0])
+            minor += bool(found and found[1])
+        if broken or problems:
+            verdict = "The cabinet needs attention."
+        elif minor:
+            verdict = "Nothing stops your games from starting. Some things could be better."
+        else:
+            verdict = "No problems found. The cabinet is ready."
+        details = "The output of each check is above, and in History.\n" if lines else ""
+        self._record_action(
+            "Preflight check",
+            "\n".join([f"\n=== Preflight complete: {verdict} ===", *lines, details]),
+            exit_code=1 if broken else 0, outcome=FOUND_PROBLEMS if problems and not broken else "",
         )
-        self._set_status(
-            f"Preflight: {len(failed)} of {len(results)} check(s) failed."
-        )
-        self._flash_status(
-            f"Preflight: {len(failed)} of {len(results)} check(s) failed — "
-            "read the Output panel for per-check details."
-        )
+        self._set_status(f"Preflight: {verdict}" + (" See the end of Output." if lines else ""))
 
     # ── Diagnostics tab (combines Audit & Doctor + Diagnose) ─────────────────
 
@@ -6607,12 +6666,6 @@ class _SpinDoctorGUI:
         scans_lf = self.ttk.LabelFrame(frame, text="Library-wide scans")
         scans_lf.pack(fill="x", pady=(0, 8))
 
-        def _scan_done(code: int) -> None:
-            if code == 0:
-                self._set_status("Scan complete — see output for results.")
-            else:
-                self._set_status(f"Scan finished with errors (exit {code}) — see output for details.")
-
         rows_scan: list[tuple[str, object]] = [
             ("Find duplicate ROMs",        ["find-dupes", "--all"]),
             ("Find cross-system dupes",    ["find-dupes", "--all", "--cross-systems"]),
@@ -6621,7 +6674,7 @@ class _SpinDoctorGUI:
             ("Check disc-set consistency", ["check-discs", "--all"]),
             ("Check archive extensions",   ["check-archive-ext", "--all"]),
             ("Generate report",            ["report", "--all"]),
-            ("Preview HyperSpin XML",      lambda: self._run_preview(_scan_done)),
+            ("Preview HyperSpin XML",      lambda: self._run_preview()),
             ("Coverage by system",         ["stats"]),
             ("Playtime overview",          ["stats-report"]),
         ]
@@ -6631,7 +6684,7 @@ class _SpinDoctorGUI:
         for i, (label, args) in enumerate(rows_scan):
             r, c = divmod(i, 2)
             command = args if callable(args) else (
-                lambda a=args: self._run_cli("spindoctor", a, on_complete=_scan_done)
+                lambda a=args: self._run_cli("spindoctor", a)
             )
             self.ttk.Button(
                 scan_grid, text=label, width=32, command=command,
@@ -6741,16 +6794,16 @@ class _SpinDoctorGUI:
         if not system:
             self._flash_validation("Pick a system in the sidebar first.")
             return
-        cfg = load_config()
-        if not cfg.roms_dir:
+        from .audit import system_rom_folders
+
+        folders = system_rom_folders(system, load_config())
+        if not folders:
             self._flash_validation(
                 "roms_dir not set. Fill in the ROMs directory on the Setup tab first."
             )
             return
-        self._open_path(
-            Path(cfg.roms_dir) / system,
-            missing_label=f"roms_dir/{system}",
-        )
+        folder = next((f for f in folders if f.is_dir()), folders[0])
+        self._open_path(folder, missing_label=str(folder))
 
     @staticmethod
     def _scan_systems(cfg=None) -> "tuple[list[str], set[str], str]":
@@ -8751,7 +8804,8 @@ class _SpinDoctorGUI:
                 f"[DRY RUN] Would save the Main Menu order ({len(rows)} systems). "
                 "Turn on Apply changes and click Save order to commit."
             )
-            self._append_output(
+            self._record_action(
+                f"mainmenu save-order → {xml_path.name}",
                 f"[DRY RUN] mainmenu save-order: {xml_path}\n"
                 f"  New order ({len(rows)} systems):\n"
                 + "".join(
@@ -8760,7 +8814,8 @@ class _SpinDoctorGUI:
                 )
                 + notes
                 + ("  Wheels move, so the comments in the file would be removed.\n" if comments_go else "")
-                + "  Nothing written: Apply changes is off.\n"
+                + "  Nothing written: Apply changes is off.\n",
+                dry_run=True,
             )
             return
         # Two writers would each read, change and rewrite Main Menu.xml, and
@@ -9113,7 +9168,7 @@ class _SpinDoctorGUI:
         if path:
             self._verify_dat_var.set(str(Path(path)))
 
-    def _run_preview(self, on_complete=None) -> None:
+    def _run_preview(self) -> None:
         """Ask where the preview pages go, then render every system's wheels there."""
         cfg = load_config()
         path = self.filedialog.askdirectory(
@@ -9125,7 +9180,6 @@ class _SpinDoctorGUI:
         self._run_cli(
             "spindoctor",
             ["preview", "--all", "--output-dir", str(Path(path)), "--open"],
-            on_complete=on_complete,
         )
 
     def _run_find_global(self) -> None:
@@ -9137,7 +9191,7 @@ class _SpinDoctorGUI:
 
     def _run_verify(self) -> None:
         system = self._verify_system_var.get().strip()
-        dat = self._verify_dat_var.get().strip()
+        dat = self._verify_dat_var.get().strip().strip('"')     # "Copy as path" adds quotes
         if not system or not dat:
             self._flash_validation(
                 "Verify needs both a system name and a DAT file path."
@@ -10491,10 +10545,7 @@ class _SpinDoctorGUI:
 
         def run_next(remaining: list[tuple[str, list[str]]], rc: int) -> None:
             if rc != 0:
-                self._append_output(
-                    f"\nStopped — previous step exited with code {rc}.\n"
-                )
-                self._set_status(f"fetch-meta chain stopped at exit {rc}.")
+                self._skip_rest_of_chain(rc)
                 return
             if not remaining:
                 self._append_output(
@@ -10854,10 +10905,7 @@ class _SpinDoctorGUI:
 
         def run_next(remaining: list[tuple[str, list[str]]], rc: int) -> None:
             if rc != 0:
-                self._chain_end()
-                self._append_output(
-                    f"\nFull refresh stopped — previous step exited with code {rc}.\n"
-                )
+                self._skip_rest_of_chain(rc)
                 return
             if not remaining:
                 self._chain_end()
@@ -17891,8 +17939,13 @@ class _SpinDoctorGUI:
         if raw.startswith(_PRESET_SECTION_HEADER_PREFIX):
             self._flash_validation("That's a section header — pick a command below it.")
             return
+        lines = [line for line in raw.splitlines() if line.strip()]
+        if len(lines) > 1:
+            self._flash_validation(f"The text in the box has {len(lines)} lines. Run one command at a time, "
+                                   "and put a long one on one line.")
+            return
         try:
-            args = _split_command(raw)
+            args = _without_program(_split_command(raw))
         except ValueError as exc:
             self._report_action_error(
                 "custom parse",
@@ -17967,6 +18020,8 @@ class _SpinDoctorGUI:
         try:
             argv = resolve_cli_command(binary) + list(args)
         except CliNotFoundError as exc:
+            self._record_action(_format_argv([binary] + _hide_secrets(args)[0]),
+                                f"\n[error] It couldn't start: {exc}\n", exit_code=1)
             # CliNotFoundError already carries an actionable message
             # explaining where the binary was looked for; surface that
             # plus the most common fix (pip install -e .) for dev
@@ -18002,7 +18057,7 @@ class _SpinDoctorGUI:
         # immediately in every CLI command that has it, except check-videos;
         # the others don't wait for --apply.
         # `test --recover` puts a stopped test run's files back right away too.
-        if (
+        if not _only_shows(args) and (
             "--apply" in args
             or (args and args[0] != "check-videos"
                 and any(a.partition("=")[0] in ("--undo", "--revert-system") for a in args))
@@ -18010,7 +18065,7 @@ class _SpinDoctorGUI:
             or (args and args[0] == "test" and "--recover" in args)
         ):
             is_dry_run: Optional[bool] = False
-        elif "--help" in args or _is_read_only_invocation(tuple(args)):
+        elif _is_read_only_invocation(tuple(args)):
             is_dry_run = None
         else:
             is_dry_run = True
@@ -18022,6 +18077,7 @@ class _SpinDoctorGUI:
             dry_run=is_dry_run,
         )
         record.is_check = bool(args) and args[0] in _CHECK_COMMANDS
+        record.args = shown_args
         # Build a human-readable slug from the binary tag + positional args
         # so auto-saved log files get a meaningful name (e.g. "recent_rebuild"
         # rather than "--apply" or "--verbose").
@@ -18029,6 +18085,8 @@ class _SpinDoctorGUI:
         _positional = [a for a in shown_args if not a.startswith("-")]
         _slug_parts = ([_bin_tag] if _bin_tag else []) + _positional
         record.command_slug = "_".join(_slug_parts) if _slug_parts else "run"
+        # With the EXE, argv starts with its whole path, which fills the column.
+        record.title = _format_argv([binary] + shown_args)
         # _run_history is a bounded deque(maxlen=200) — append is O(1)
         # and oldest entries are evicted automatically.
         self._run_history.append(record)
@@ -18087,10 +18145,9 @@ class _SpinDoctorGUI:
             )
         except OSError as exc:
             from ._errors import humanize_oserror
-            self.messagebox.showerror(
-                "Could not launch",
-                humanize_oserror(exc, action=f"launch {argv[0]}"),
-            )
+            why = humanize_oserror(exc, action=f"launch {argv[0]}")
+            self._tell(f"\n[error] It couldn't start: {why}\n")
+            self.messagebox.showerror("Could not launch", why)
             self._stop_btn.configure(state="disabled")
             self._set_busy(False)
             # Clear the per-run timing state before bailing — otherwise
@@ -18194,9 +18251,7 @@ class _SpinDoctorGUI:
             if pending:
                 text = "".join(pending)
                 pending.clear()
-                self._append_output(text)
-                if self._current_run is not None:
-                    self._current_run.append(text)
+                self._tell(text)
 
         self._run_tk_calls()
         try:
@@ -18456,7 +18511,7 @@ class _SpinDoctorGUI:
             # was written: some previews do save a list or a report. Real
             # applies don't get a banner — the output panel already shows
             # command-specific success messages.
-            outcome = "STOPPED" if stopped else ""
+            outcome = STOPPED if stopped else ""
             if self._current_run is not None:
                 self._current_run.finish(marker.rc, stopped=stopped)
                 outcome = self._current_run.outcome
@@ -18467,8 +18522,9 @@ class _SpinDoctorGUI:
                         "This was a preview. To make the changes, turn on Apply changes and "
                         "run it again. In Console, add --apply to the command.\n"
                     ))
-                    self._append_output(footer)
-                    self._current_run.append(footer)
+                    self._tell(footer)
+                elif not stopped and self._current_run.why_nothing_ran():
+                    self._tell(f"\n{self._current_run.why_nothing_ran()}\n")
                 self._maybe_save_run_log(self._current_run)
 
             # Compute elapsed wall-clock for the status bar summary.
@@ -18485,22 +18541,17 @@ class _SpinDoctorGUI:
                     elapsed_str = f" in {mins}m{secs:02d}s"
             label = getattr(self, "_run_label", "") or "Last command"
 
-            if outcome == "STOPPED":
-                self._set_status(f"{label} — stopped{elapsed_str}.")
-            elif outcome == "PROBLEMS":
-                self._set_status(f"{label} — found problems{elapsed_str}. See Output or the History tab.")
+            if outcome == STOPPED:
+                self._set_status(f"{label} — {STOPPED}{elapsed_str}.")
+            elif outcome == FOUND_PROBLEMS:
+                self._set_status(f"{label} — {FOUND_PROBLEMS}{elapsed_str}. See Output or the History page.")
+            elif marker.rc == 0 and was_dry_run:
+                self._set_status(f"{label} — {PREVIEW} {DONE}{elapsed_str}. See Output or the History page.")
             elif marker.rc == 0:
-                if was_dry_run:
-                    self._set_status(
-                        f"{label} — dry run OK{elapsed_str}. "
-                        "View results in Output or the History tab."
-                    )
-                else:
-                    self._set_status(f"{label} — OK{elapsed_str}.")
+                self._set_status(f"{label} — {DONE}{elapsed_str}.")
             else:
-                self._set_status(
-                    f"{label} — FAILED (exit {marker.rc}){elapsed_str}."
-                )
+                self._set_status(f"{label} — {FAILED}{elapsed_str} (exit code {marker.rc}). "
+                                 "See Output or the History page.")
 
             # Re-render the Logs tab so the row's exit-code column updates.
             try:
@@ -18585,9 +18636,9 @@ class _SpinDoctorGUI:
         out_dir = Path(cfg.output_dir)
         try:
             out_dir.mkdir(parents=True, exist_ok=True)
-            path = out_dir / _default_run_log_filename(record)
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write(_format_run_log_text(record))
+            # Two runs of one command can start within a second.
+            path = unique_path(out_dir / _default_run_log_filename(record))
+            _write_run_log(record, path)
             self._append_output(f"\n[Save Log] wrote {path}\n")
         except OSError as exc:
             from ._errors import humanize_oserror
@@ -18743,7 +18794,8 @@ class _SpinDoctorGUI:
         )
         self._output.configure(state="normal")
         truncated = len(text) > _WIDGET_OUTPUT_CHARS
-        self._output.insert("end", text[-_WIDGET_OUTPUT_CHARS:])
+        self._output.insert("end", _fold_long_lines(
+            text[-_WIDGET_OUTPUT_CHARS:], int(self._output.index("end-1c").split(".")[1])))
         lines = int(self._output.index("end-1c").split(".")[0])
         if lines >= _WIDGET_OUTPUT_LINES:
             self._output.delete("1.0", f"{lines - _WIDGET_OUTPUT_LINES + 2}.0")
@@ -18759,13 +18811,10 @@ class _SpinDoctorGUI:
             # Trimming invalidates saved Text indices used by Find.
             self._find_matches = []
             self._find_cursor = -1
-            self._output.tag_remove("find-match", "1.0", "end")
-            self._output.tag_remove("find-current", "1.0", "end")
-            if getattr(self, "_find_match_var", None) is not None:
-                self._find_match_var.set("")
         if follow_tail:
             self._output.see("end")
         self._output.configure(state="disabled")
+        self._recount_find_matches_soon()
 
     def _clear_output(self) -> None:
         self._output.configure(state="normal")
@@ -18782,6 +18831,23 @@ class _SpinDoctorGUI:
 
     _find_matches: list[str] = []  # list of "line.col" start indices
     _find_cursor: int = -1
+    _find_recount_id = None
+    _find_recount_ms = 300
+
+    def _recount_find_matches_soon(self) -> None:
+        """Count new output in Find, too, once for many lines: a count reads all of Output."""
+        bar = getattr(self, "_find_bar", None)
+        if bar is None or self._find_recount_id or not bar.winfo_manager() or not self._find_var.get():
+            return
+
+        def recount() -> None:
+            self._find_recount_id = None
+            if bar.winfo_manager():
+                start = time.monotonic()
+                self._refresh_find_matches(move=False)
+                self._find_recount_ms = max(300, int((time.monotonic() - start) * 10_000))
+
+        self._find_recount_id = self.root.after(self._find_recount_ms, recount)
 
     def _find_open(self) -> None:
         """Show the find bar above the Output panel and focus its Entry.
@@ -18836,14 +18902,18 @@ class _SpinDoctorGUI:
         except Exception:  # noqa: BLE001
             pass
 
-    def _refresh_find_matches(self) -> None:
+    def _refresh_find_matches(self, *, move: bool = True) -> None:
         """Re-scan the Output buffer for the current query string.
 
-        Called on every keystroke in the find Entry (via a trace) and
-        on Next/Prev so adding output mid-search updates the count.
+        Called on every keystroke in the find Entry (via a trace), and with
+        *move* off when output was added: the view and the match you are at
+        then stay.
         """
         query = self._find_var.get()
+        current = None
         try:
+            if not move:
+                current = next(iter(self._output.tag_ranges("find-current")), None)
             self._output.tag_remove("find-match", "1.0", "end")
             self._output.tag_remove("find-current", "1.0", "end")
         except Exception:  # noqa: BLE001
@@ -18884,12 +18954,17 @@ class _SpinDoctorGUI:
             self._find_cursor = -1
             self._find_match_var.set("0 matches")
             return
+        if not move:
+            self._find_cursor = matches.index(str(current)) if str(current) in matches else -1
+            if self._find_cursor < 0:       # the next one is then the first
+                self._find_match_var.set(f"{len(matches)} match" + ("" if len(matches) == 1 else "es"))
+                return
         # Re-center on first match (or preserve cursor if it's still valid).
         if self._find_cursor < 0 or self._find_cursor >= len(matches):
             self._find_cursor = 0
-        self._highlight_current_match()
+        self._highlight_current_match(see=move)
 
-    def _highlight_current_match(self) -> None:
+    def _highlight_current_match(self, *, see: bool = True) -> None:
         if not self._find_matches:
             return
         try:
@@ -18901,7 +18976,8 @@ class _SpinDoctorGUI:
         end_idx = f"{idx}+{len(query)}c"
         try:
             self._output.tag_add("find-current", idx, end_idx)
-            self._output.see(idx)
+            if see:
+                self._output.see(idx)
         except Exception:  # noqa: BLE001
             pass
         self._find_match_var.set(
@@ -18921,7 +18997,7 @@ class _SpinDoctorGUI:
             self._refresh_find_matches()
             if not self._find_matches:
                 return
-        self._find_cursor = (self._find_cursor - 1) % len(self._find_matches)
+        self._find_cursor = (max(self._find_cursor, 0) - 1) % len(self._find_matches)
         self._highlight_current_match()
 
     def _persist_meta_pref(self, key: str, value) -> None:
@@ -19048,6 +19124,35 @@ class _SpinDoctorGUI:
         except Exception:  # noqa: BLE001 - the window is closing
             pass
 
+    def _tell(self, text: str) -> None:
+        """Show *text* in Output and in the History row of the run it is about:
+        the one that is running, or whose done callback this is."""
+        self._append_output(text)
+        if getattr(self, "_current_run", None) is not None:
+            self._add_to_record(self._current_run, text)
+
+    def _record_action(self, name: str, text: str, *, dry_run: Optional[bool] = None,
+                       exit_code: int = 0, outcome: str = "", show: bool = True) -> None:
+        """Give something the window did itself a row in History, and *show* its text in Output."""
+        if show:
+            self._append_output(text)
+        record = _RunRecord(
+            started_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"), argv_str=name, dry_run=dry_run,
+        )
+        record.append(text)
+        record.exit_code = exit_code
+        record.outcome = outcome
+        self._run_history.append(record)
+        self._refresh_logs_tab()
+
+    def _skip_rest_of_chain(self, rc: int) -> None:
+        """End a chain of commands after a step that failed with *rc*, or that the user stopped."""
+        self._chain_end()
+        self._tell(
+            "\nYou stopped this. Any steps left were skipped.\n" if getattr(self, "_in_stopped_callback", False)
+            else f"\nThe step above failed (exit code {rc}). Any steps left were skipped.\n"
+        )
+
     def _report_action_error(
         self, argv_str: str, summary: str, detail: str = "",
     ) -> None:
@@ -19062,17 +19167,7 @@ class _SpinDoctorGUI:
         exception string or raw CLI output).
         """
         body = summary if not detail else f"{summary}\n{detail}"
-        output_text = f"\n[error] {body}\n"
-        self._append_output(output_text)
-        record = _RunRecord(
-            started_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            argv_str=argv_str,
-            dry_run=None,
-        )
-        record.append(output_text)
-        record.exit_code = 1
-        self._run_history.append(record)
-        self._refresh_logs_tab()
+        self._record_action(argv_str, f"\n[error] {body}\n", exit_code=1)
         try:
             self.root.bell()
         except Exception:  # noqa: BLE001 — silent terminals are fine
@@ -19126,6 +19221,10 @@ class _DoneMarker:
         self.proc = proc
 
 
+# The one set of words for how a run ended, in History and the status bar.
+DONE, PREVIEW, FOUND_PROBLEMS, STOPPED, FAILED = "done", "preview", "found problems", "stopped", "failed"
+
+
 class _RunRecord:
     """One historical command run captured for the Logs tab.
 
@@ -19140,49 +19239,116 @@ class _RunRecord:
     - ``None``  — N/A (read-only command; dry-run concept doesn't apply)
     """
 
-    __slots__ = ("started_at", "argv_str", "command_slug", "output", "exit_code", "dry_run",
-                 "is_check", "outcome", "_output_chars", "_truncated")
+    __slots__ = ("started_at", "argv_str", "title", "args", "command_slug", "output", "exit_code", "dry_run",
+                 "is_check", "outcome", "_start", "_output_chars", "_truncated", "_whole")
 
     def __init__(self, started_at: str, argv_str: str, dry_run: Optional[bool]) -> None:
         self.started_at = started_at
         self.argv_str = argv_str
+        self.title: str = ""   # what History's list shows instead, without the program's path
+        self.args: list[str] = []
         self.command_slug: str = ""
         self.output: Deque[str] = deque()
+        self._start = ""       # the first part of a run too long to keep whole
         self._output_chars = 0
         self._truncated = False
+        self._whole = None     # a temporary file with all of it, then
         self.exit_code: Optional[int] = None
         self.dry_run = dry_run
         self.is_check = False  # one of _CHECK_COMMANDS
-        self.outcome = ""      # "STOPPED" or "PROBLEMS", where the exit code alone would mislead
+        self.outcome = ""      # STOPPED or FOUND_PROBLEMS, where the exit code alone would mislead
 
     def finish(self, exit_code: int, *, stopped: bool = False) -> None:
         self.exit_code = exit_code
         if stopped:
-            self.outcome = "STOPPED"
-        # A mistyped option ends with 2 as well, and prints the usage line.
-        elif self.is_check and exit_code == 2 and "\nUsage: " not in self.joined_output():
-            self.outcome = "PROBLEMS"
+            self.outcome = STOPPED
+        elif self._mistyped():
+            self.dry_run = None     # not a preview: nothing ran
+        elif self.is_check and exit_code == 2:
+            self.outcome = FOUND_PROBLEMS
+
+    def _mistyped(self) -> bool:
+        """Whether click refused the command: that ends with 2, as a check
+        that found something does, and prints the usage line."""
+        return self.exit_code == 2 and "\nUsage: " in self.joined_output()
+
+    def why_nothing_ran(self) -> str:
+        """What to do about a command that was mistyped or wanted an answer, or ""."""
+        if self._mistyped():
+            return ("Nothing ran: SpinDoctor doesn't know this command the way it is typed. A name with spaces "
+                    "needs quotes around it. --help lists the commands, and --help after one shows what it takes.")
+        if not self.joined_output().rstrip().endswith(("Aborted!", "Aborted.")):
+            return ""
+        command = " ".join(self.args[:2])
+        if command == "config init":
+            instead = "Fill in the Setup page instead."
+        elif command == "mainmenu edit":
+            instead = "Use the Systems page instead."
+        elif _ASKS_WITHOUT_YES.intersection((command, *self.args[:1])):
+            instead = "If you are sure, add --yes to the command and run it again."
+        else:
+            instead = f"Run it in a terminal instead: {self.title}"
+        return f"This command asks a question, which can't be answered here. {instead}"
 
     def append(self, text: str) -> None:
         if not text:
             return
-        limit = _RUN_OUTPUT_CHARS - len(_OUTPUT_TRUNCATED)
-        if len(text) > limit:
-            text = text[-limit:]
-            self._truncated = True
+        if self._truncated:
+            self._keep_whole(text)
         self.output.append(text)
         self._output_chars += len(text)
-        while self._output_chars > limit or len(self.output) > _RUN_OUTPUT_FRAGMENTS:
-            oldest = self.output.popleft()
-            excess = self._output_chars - limit
-            self._output_chars -= len(oldest)
-            if 0 < excess < len(oldest) and len(self.output) < _RUN_OUTPUT_FRAGMENTS:
-                self.output.appendleft(oldest[excess:])
-                self._output_chars += len(oldest) - excess
+        if self._output_chars <= _RUN_OUTPUT_CHARS and len(self.output) <= _RUN_OUTPUT_FRAGMENTS:
+            return
+        kept = "".join(self.output)
+        self.output.clear()
+        if not self._truncated and len(kept) > _RUN_OUTPUT_CHARS:
+            # What a run began with (its plan, its options) matters as much as how it ended.
             self._truncated = True
+            self._keep_whole(kept)
+            self._start = kept[:_RUN_OUTPUT_CHARS // 4]
+            kept = kept[len(self._start):]
+        if self._truncated:
+            # Half, so that this isn't done again for every line that follows.
+            kept = kept[-(_RUN_OUTPUT_CHARS // 2):]
+        self.output.append(kept)
+        self._output_chars = len(self._start) + len(kept)
+
+    def _keep_whole(self, text: str) -> None:
+        """Write *text* to the file with the whole output, for a saved log."""
+        try:
+            if self._whole is None:
+                if self._start:
+                    return      # it failed before, so the file would have a gap
+                self._whole = tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace", newline="")
+            self._whole.write(text)
+        except OSError:         # a full disk: the log then has the start and the end
+            self.close()
+
+    def close(self) -> None:
+        if self._whole is not None:
+            try:
+                self._whole.close()
+            except OSError:
+                pass
+            self._whole = None
+
+    def __del__(self) -> None:
+        self.close()
 
     def joined_output(self) -> str:
-        return (_OUTPUT_TRUNCATED if self._truncated else "") + "".join(self.output)
+        """The output, without the middle of a very long one."""
+        return self._start + (_MIDDLE_LEFT_OUT if self._truncated else "") + "".join(self.output)
+
+    def whole_output(self) -> "Iterable[str]":
+        """All of the output, in parts."""
+        if self._whole is None:
+            yield self.joined_output()
+            return
+        self._whole.seek(0)
+        try:
+            yield from iter(lambda: self._whole.read(1024 * 1024), "")
+        finally:
+            self._whole.seek(0, os.SEEK_END)
 
     def tag(self) -> str:
         """Short label for the Logs tree's leftmost column."""
@@ -19191,12 +19357,12 @@ class _RunRecord:
         if self.outcome:
             return self.outcome
         if self.exit_code == 0:
-            return "DRY-RUN" if self.dry_run is True else "OK"
-        return f"FAIL {self.exit_code}"
+            return PREVIEW if self.dry_run is True else DONE
+        return FAILED
 
 
-def _format_run_log_text(record: "_RunRecord") -> str:
-    """Render a run record as the header+output text written to a log file."""
+def _run_log_header(record: "_RunRecord") -> str:
+    """The lines above a run's output, in History and in a saved log."""
     _dr = ("N/A" if record.dry_run is None
            else ("Yes" if record.dry_run else "No"))
     return (
@@ -19204,8 +19370,28 @@ def _format_run_log_text(record: "_RunRecord") -> str:
         f"# Status:  {record.tag()}\n"
         f"# Dry-run: {_dr}\n"
         f"# Command: {record.argv_str}\n\n"
-        f"{record.joined_output()}"
     )
+
+
+def _write_run_log(record: "_RunRecord", path: Path) -> None:
+    """Save all of a run's output, with its header, at *path*."""
+    with open(path, "w", encoding="utf-8", errors="replace") as fh:
+        fh.write(_run_log_header(record))
+        fh.writelines(record.whole_output())
+
+
+def _fold_long_lines(text: str, column: int = 0) -> str:
+    """*text* with its very long lines broken, for a Text widget whose last
+    line is *column* characters long so far."""
+    if column + len(text) <= _WIDGET_LINE_CHARS:
+        return text
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        room = max(0, _WIDGET_LINE_CHARS - (0 if i else column))
+        if len(line) > room:
+            lines[i] = "\n".join([line[:room]] + [
+                line[at:at + _WIDGET_LINE_CHARS] for at in range(room, len(line), _WIDGET_LINE_CHARS)])
+    return "\n".join(lines)
 
 
 def _default_run_log_filename(record: "_RunRecord") -> str:

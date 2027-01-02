@@ -87,7 +87,7 @@ Undo takes out only what the import put in. A file you changed or replaced
 since is left alone and named, and a copy of the one the import had replaced goes
 to `media_imports/<record>.kept` in SpinDoctor's folder. It also stays in the
 import's record: take your own file away and undo that import again to get the
-replaced one back. When a newer import put the file there, undo names that import;
+replaced one back. When a newer import replaced the file, undo names that import;
 undo it first. Records made by older
 versions don't say what each file holds: a copy that no longer matches the file
 it was made from then goes to that `.kept` folder too, not deleted, and a moved

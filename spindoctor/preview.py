@@ -36,7 +36,9 @@ import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
+from urllib.parse import quote
 
+from ._findings import count
 from .config import Config
 from .database import GameEntry, load_database
 from ._utils import atomic_write_bytes, export_safe_stem, win_safe_stem, win_safe_folder
@@ -462,6 +464,26 @@ def render_contact_sheet_html(
         "</body></html>"
     )
     atomic_write_bytes(output_path, html_doc.encode("utf-8"))
+    return output_path
+
+
+def render_systems_index_html(pages: list[tuple[str, int, Path]], output_path: Path) -> Path:
+    """Write a page that links to each system's contact sheet.
+
+    *pages* holds ``(system name, number of games, its index.html)``, below
+    *output_path*'s folder.
+    """
+    rows = "".join(
+        f'<a class="cell" href="{quote(page.relative_to(output_path.parent).as_posix())}">'
+        f'<div class="name">{_e(name)}</div><div class="slots">{count(games, "game", "games")}</div></a>'
+        for name, games, page in pages)
+    atomic_write_bytes(output_path, (
+        "<!doctype html>\n"
+        '<html lang="en"><head><meta charset="utf-8"><title>SpinDoctor preview</title>'
+        f"<style>{_CSS_BASE}{_CSS_CONTACT}</style></head><body>"
+        f'<div class="header"><h1>SpinDoctor preview</h1><div class="meta">{len(pages)} systems</div></div>'
+        f'<div class="grid" style="--cols: 4;">{rows}</div></body></html>'
+    ).encode("utf-8"))
     return output_path
 
 

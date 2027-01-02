@@ -523,6 +523,36 @@ def test_undoing_the_older_import_first_uses_nothing_up(isolated_config, tmp_pat
     assert not first.exists() and not second.exists()
 
 
+@pytest.mark.parametrize("newer", ["the same file", "a file of another name", "from an older version"])
+def test_undoing_the_older_import_first_leaves_no_imported_file(isolated_config, tmp_path, monkeypatch, newer):
+    """The older import's undo found nothing of its own to wait for and dropped
+    its record. The newer one's undo then put the older import's file back."""
+    import json
+
+    _src, slots, first = _import_three(tmp_path, monkeypatch)
+    cfg = Config(hyperspin_dir=str(tmp_path / "hs"), roms_dir=str(tmp_path / "roms"))
+    place, folder = slots["Mario"], tmp_path / "newer" / "Wheels"
+    _write_bytes(folder / "Mario.png", b"mario-wheel" if newer == "the same file" else PNG + b"newer")
+    report = match_to_database(scan_local_media(folder.parent), "nes", cfg)
+    for match in report.all() if newer == "a file of another name" else ():
+        match.target_path, match.also_replaces = place.with_suffix(".jpg"), (place,)
+    second = import_media(report, cfg, action="move" if newer == "from an older version" else "copy",
+                          overwrite=True, include_replacements=True).manifest_path
+    if newer == "from an older version":
+        for manifest in (first, second):
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+            for entry in data["imports"]:
+                del entry["content"]
+            manifest.write_text(json.dumps(data), encoding="utf-8")
+
+    out = _undo_cli("--manifest", first.name)
+    assert f"Undo {second.name} first" in out and first.exists()
+    _undo_cli()
+    assert place.read_bytes() == b"mario-wheel" and not second.exists()
+    _undo_cli()
+    assert not first.exists() and not list(place.parent.glob("Mario*"))
+
+
 @pytest.mark.parametrize("action", ["copy", "move"])
 def test_undo_of_an_older_record_deletes_nothing_it_cant_check(isolated_config, tmp_path, monkeypatch, action):
     """Records made before they said what each file holds: a copy is checked

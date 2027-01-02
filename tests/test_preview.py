@@ -305,6 +305,35 @@ def test_preview_does_not_select_directories_as_image_files_or_empty_theme(tmp_p
     assert all(p is None for p in _resolve_paths(tmp_path, "../:*?").values())
 
 
+@pytest.mark.parametrize("systems", [["nes"], ["nes", "Game & Watch #1"]])
+def test_preview_of_every_system_opens_a_page_that_leads_to_all(isolated_config, tmp_path, monkeypatch, systems):
+    """It opened the first system's sheet, and nothing said where the others were."""
+    import re
+    import webbrowser
+    from urllib.parse import unquote
+
+    from click.testing import CliRunner
+
+    from spindoctor.cli import cli
+
+    opened = []
+    monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url) or True)
+    for system in systems:
+        roms_dir, hs = _make_system(tmp_path, system)
+    _cfg(roms_dir, hs)
+    out = tmp_path / "out"
+    result = CliRunner().invoke(cli, ["preview", "--all", "--output-dir", str(out), "--open"])
+    assert result.exit_code == 0, result.output
+    if len(systems) == 1:
+        assert opened == [(out / "nes" / "index.html").as_uri()] and not (out / "all-systems.html").exists()
+        return
+    page = out / "all-systems.html"
+    assert opened == [page.as_uri()]
+    links = re.findall(r'href="([^"]+)"', page.read_text(encoding="utf-8"))
+    assert sorted(unquote(link) for link in links) == sorted(f"{s}/index.html" for s in systems)
+    assert "#" not in "".join(links) and all((out / unquote(link)).is_file() for link in links)
+
+
 @pytest.mark.parametrize("failure", [OSError("blocked"), False])
 def test_preview_open_survives_a_browser_that_cannot_start(isolated_config, tmp_path, monkeypatch, failure):
     """`preview --open` crashed with a traceback when the browser couldn't start."""

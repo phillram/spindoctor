@@ -349,6 +349,8 @@ def test_a_file_that_is_no_dat_gets_a_message_not_a_traceback(tmp_path, monkeypa
     (tmp_path / "roms" / "nes" / "a.nes").write_bytes(b"x")
     dat = tmp_path / "picked.dat"
     dat.write_text(content, encoding="utf-8")
+    folder = CliRunner().invoke(cli_mod.cli, ["verify", "--system", "nes", "--dat", str(tmp_path)])
+    assert folder.exit_code == 2 and isinstance(folder.exception, SystemExit)
     monkeypatch.setattr(cli_mod, "_checked_cfg", lambda: Config(roms_dir=str(tmp_path / "roms")))
 
     result = CliRunner().invoke(cli_mod.cli, ["verify", "--system", "nes", "--dat", str(dat)])

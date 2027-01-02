@@ -67,15 +67,17 @@ when its option or setting is mistyped.
 
 ### Diagnostics
 
-Cabinet inspection: preflight (`doctor`, tools inventory, full audit),
-system audits, duplicates, misplaced/orphan files, disc/archive checks, search,
-DAT verification (XML DATs, not ClrMamePro text files), coverage, playtime and previews.
-Reports and caches may be created. With **Apply changes** on, **Run health check**
-asks whether to repair what it can, too; **Restore RocketLauncher settings** and
-**Fix lost play times** write. The scans only report: move misplaced games with
+Cabinet inspection: preflight (`doctor`, tools inventory, full audit; the end of
+Output says what they found), system audits, duplicates, misplaced/orphan files,
+disc/archive checks, search, DAT verification (XML DATs, not ClrMamePro text files),
+coverage, playtime and previews.
+Reports and caches may be created. **Run health check** only checks, also with
+**Apply changes** on: to repair what it can, run `doctor --apply` in Console.
+**Restore RocketLauncher settings** and **Fix lost play times** do write with it on.
+The scans only report: move misplaced games with
 `find-misplaced --all --apply` in Console, and delete orphan media with
 `find-orphan-media --all --apply` in a terminal, which asks first. A scan that
-couldn't read a wheel's database says how many wheels it didn't check. A
+couldn't read a wheel's database, or a file, says how many it didn't check. A
 **Report CSV** name without a folder is saved in `output_dir`.
 
 ![Diagnostics](screenshots/02-diagnostics.png)
@@ -248,18 +250,20 @@ Emulator-internal paths still need manual checking.
 
 ### History
 
-Review session commands, output and exit status: a preview (`DRY-RUN`), finished
-(`OK`), a check that found something (`PROBLEMS`), stopped by you (`STOPPED`), or
-an error (`FAIL`). Errors in the window itself are listed too. For durable recovery records use
-**File → View logs & manifests**, not session History.
+Review session commands, their output, and how they ended: **done**, **preview**,
+**found problems** (a check that found something), **stopped** (by you), or
+**failed**. Errors and previews of the window itself are listed too. Of a very long run
+only the start and the end are shown, and a saved log has all of it. For durable recovery
+records use **File → View logs & manifests**, not session History. A folder restructure
+isn't in that list: undo it with `organize --system NAME --undo`.
 
 ![History](screenshots/15-history.png)
 
 ### Console
 
-Choose an editable categorized preset or enter CLI arguments, without the
-`spindoctor` prefix. Replace placeholders before running: a command with one
-left in it (`<SYSTEM>`), or half of one (`MAME>`), is refused. Put quotes around
+Choose an editable categorized preset or enter CLI arguments, with or without the
+`spindoctor` in front, one command at a time. Replace placeholders before running:
+a command with one left in it (`<SYSTEM>`), or half of one (`MAME>`), is refused. Put quotes around
 a value with spaces (`--set genre="Beat 'em up"`, `"D:\My Games\"`); they never
 become part of it, and a backslash is always just a backslash. Explicit flags govern
 Console operations; inspect the command before executing. One that deletes for

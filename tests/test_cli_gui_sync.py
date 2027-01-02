@@ -67,6 +67,8 @@ ALLOWED_IMPORTS = {
     # What "Fix a game" lists (read only), what the rename question asks about (the command's own
     # plan, before it runs), and the row order a sort shows before it is saved.
     "pc_setup:PcSetup", "edit:plan_rename", "database:game_sort_key",
+    # Reading a check's closing lines back from its output, a free name for a saved log, and the folder to open.
+    "_findings:read_back", "_utils:unique_path", "audit:system_rom_folders",
     # Constants and argument formatting for command lines the GUI builds.
     "gamecapture:split_keys", "lightgun:demulshooter_default_targets", "scraper:extract_steam_app_id",
     "scraper:_fmt_duration", "scraper:MetadataError", "introvideo:IntroVideoError", "toolkit_helpers:HELPERS",

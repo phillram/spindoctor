@@ -100,12 +100,22 @@ def _wheels_skipped() -> int:
     return ctx.meta.get(_WHEELS_SKIPPED, 0) if ctx is not None else 0
 
 
-def _print_nothing_found(nothing: str, clean: str) -> None:
+def _print_nothing_found(nothing: str, clean: str, unread: int = 0) -> None:
     """The last line of a scan without findings: *clean* only when it checked
-    every wheel, else *nothing* and how many it didn't check."""
-    skipped = _wheels_skipped()
-    console.print(f"\n[yellow]{nothing}, but {skipped} wheel(s) weren't checked (named above).[/yellow]"
+    every wheel and file, else *nothing* and how many it didn't check."""
+    skipped = [f"{n} {what}(s)" for n, what in ((_wheels_skipped(), "wheel"), (unread, "file")) if n]
+    console.print(f"\n[yellow]{nothing}, but {' and '.join(skipped)} weren't checked (named above).[/yellow]"
                   if skipped else f"\n[green]Clean — {clean}[/green]")
+
+
+def _print_closing_lines(problems, minor=()) -> None:
+    """What a check found in all, in lines the GUI's Preflight check reads back."""
+    from ._findings import CLEAN, PROBLEMS, closing_lines
+
+    console.print()
+    for line in closing_lines(problems, minor):
+        style = "green" if line == CLEAN else "red" if line.startswith(PROBLEMS) else "yellow"
+        console.print(f"[{style}]{escape(line)}[/{style}]", highlight=False)
 
 
 def _resolve_systems(config: Config, system: Optional[str], all_systems: bool,
@@ -1354,6 +1364,8 @@ def audit(system, all_systems, no_media, no_fuzzy, detailed, report, show_matche
     Add --detailed to append a per-file breakdown (path, size, dimensions,
     video length) for every game that needs attention.
     """
+    from ._findings import audit_findings
+
     config = _checked_cfg()
     systems = _resolve_systems(config, system, all_systems)
 
@@ -1381,9 +1393,10 @@ def audit(system, all_systems, no_media, no_fuzzy, detailed, report, show_matche
 
     if report:
         _write_audit_csv(all_results, Path(report))
-        console.print(f"\n[green]Report saved:[/green] {report}")
+        console.print(f"\n[green]Report saved:[/green] {escape(str(report))}")
     else:
         _auto_export_audit(config, systems, results=all_results)
+    _print_closing_lines(*audit_findings(all_results, _wheels_skipped()))
 
 
 def _print_audit_result(result: SystemAuditResult, show_matched: bool,
@@ -1810,8 +1823,8 @@ def inspect(system, game, all_games, fmt, output, no_path):
       # Single game deep-dive
       spindoctor inspect --system MAME --game 1942
 
-      # All games missing something in SNES
-      spindoctor inspect --system SNES --needs-attention
+      # The games of SNES that miss something: without --game or --all
+      spindoctor inspect --system SNES
 
       # Export full file manifest to CSV
       spindoctor inspect --system MAME --all --format csv --output D:\\mame_files.csv
@@ -2005,11 +2018,16 @@ def find_dupes(system, all_systems, cross_systems, by_content):
     config = _checked_cfg()
     systems = _resolve_systems(config, system, all_systems)
 
-    total = 0
+    total = unread = 0
     for sys_name in systems:
-        groups = find_duplicates_in_system(sys_name, config, by_content=by_content)
+        unreadable: list[Path] = []
+        groups = find_duplicates_in_system(sys_name, config, by_content=by_content, unreadable=unreadable)
+        unread += len(unreadable)
+        for p in unreadable:
+            console.print(f"[red]![/red] Could not read: [dim]{escape(str(p))}[/dim]")
         if not groups:
-            console.print(f"[green]✓[/green] {sys_name}: no duplicates")
+            if not unreadable:
+                console.print(f"[green]✓[/green] {escape(sys_name)}: no duplicates")
             continue
         console.print(Panel(f" {sys_name} — {len(groups)} duplicate group(s) ",
                             style="bold yellow"))
@@ -2036,9 +2054,10 @@ def find_dupes(system, all_systems, cross_systems, by_content):
             console.print("[green]✓[/green] no cross-system overlap")
 
     if total == 0:
-        _print_nothing_found("No duplicates found", "no duplicates detected.")
+        _print_nothing_found("No duplicates found", "no duplicates detected.", unread)
     else:
-        console.print(f"\n[yellow]{total}[/yellow] duplicate group(s) total.")
+        console.print(f"\n[yellow]{total}[/yellow] duplicate group(s) total."
+                      + (f" {unread} file(s) weren't checked (named above)." if unread else ""))
 
 
 @cli.command("find-misplaced")
@@ -2655,6 +2674,7 @@ def check_archive_ext(system, all_systems):
     total_mismatches = 0
     total_opened = 0
     total_left = 0
+    unread = 0
 
     for sys_name in systems:
         rom_dir = Path(config.roms_dir) / sys_name
@@ -2695,6 +2715,7 @@ def check_archive_ext(system, all_systems):
                 console.print(f"      Rom_Extension has: [cyan]{wanted}[/cyan]")
         total_mismatches += len(result.mismatches)
 
+        unread += len(result.scan_errors)
         for err in result.scan_errors:
             console.print(f"  [red]![/red] Could not read archive: [dim]{escape(err)}[/dim]")
 
@@ -2704,15 +2725,16 @@ def check_archive_ext(system, all_systems):
     if rules is None:
         console.print(f"{total_opened} archive(s) listed.")
     elif total_mismatches == 0:
-        each = f"a game file in each of the {total_opened} archive(s) RocketLauncher unpacks"
-        _print_nothing_found(f"There is {each}", f"{each}.")
+        each = f"a game file in each of the {total_opened - unread} archive(s) RocketLauncher unpacks"
+        _print_nothing_found(f"There is {each}", f"{each}.", unread)
     else:
         console.print(
             f"[yellow]{total_mismatches}[/yellow] of {total_opened} archive(s) RocketLauncher unpacks "
-            f"hold no file it accepts.\n"
-            f"If the emulator can open one of the files inside, add its extension to "
-            f"[cyan]Rom_Extension=[/cyan] in the emulator's section of [cyan]Global Emulators.ini[/cyan] "
-            f"(or the wheel's Emulators.ini). Otherwise convert the ROMs."
+            f"hold no file it accepts."
+            + (f" {unread} archive(s) weren't checked (named above)." if unread else "") + "\n"
+            "If the emulator can open one of the files inside, add its extension to "
+            "[cyan]Rom_Extension=[/cyan] in the emulator's section of [cyan]Global Emulators.ini[/cyan] "
+            "(or the wheel's Emulators.ini). Otherwise convert the ROMs."
         )
 
 
@@ -2984,7 +3006,7 @@ def mame_inputs_cmd(games, wheels, mame_exe, rompaths, panel_keys, players, show
 
 @cli.command("verify")
 @_single_system_option("--system", "-s", required=True, help="System to verify.")
-@click.option("--dat", "dat_path", type=click.Path(exists=True), required=True,
+@click.option("--dat", "dat_path", type=click.Path(exists=True, dir_okay=False), required=True,
               help="No-Intro / Redump / TOSEC DAT XML file.")
 @click.option("--show-good", is_flag=True,
               help="Also list verified-good ROMs (default: only problems).")
@@ -12494,12 +12516,12 @@ def rl_settings_cmd(restore, apply_changes):
         if lines:
             sys.exit(1)
         return
-    if not copy.exists():
-        err_console.print("[red]There is no good copy to restore.[/red]")
-        sys.exit(1)
     if not lines:
         console.print("Nothing to restore.")
         return
+    if not copy.exists():
+        err_console.print("[red]There is no good copy to restore.[/red]")
+        sys.exit(1)
     if not apply_changes:
         console.print("[yellow]Dry run:[/yellow] nothing written. Re-run with --apply.")
         return
@@ -12608,7 +12630,9 @@ def doctor(apply_changes):
 
     Pass --apply to perform safe, idempotent repairs.
     """
+    from rich.segment import Segments
     from rich.tree import Tree
+    from ._findings import count
     from .health import Status, run_health_checks
 
     config = _cfg()
@@ -12641,7 +12665,9 @@ def doctor(apply_changes):
     for c in report.checks:
         render(c, tree)
 
-    console.print(tree)
+    # A tree cuts its lines at the console's width, and with them the end of a
+    # path or of a fix. Drawn wider, the terminal or the window wraps them.
+    console.print(Segments(console.render(tree, console.options.update(width=100_000, no_wrap=True))))
 
     if report.fixes_applied:
         console.print("\n[green bold]Fixes applied:[/green bold]")
@@ -12652,6 +12678,10 @@ def doctor(apply_changes):
     console.print(
         f"\nOverall: {icon_for[overall]} "
         f"[bold]{overall.value.upper()}[/bold]"
+    )
+    _print_closing_lines(
+        [count(report.count(Status.FAIL), "check failed", "checks failed")],
+        [count(report.count(Status.WARN), "warning", "warnings")],
     )
     if overall == Status.FAIL:
         sys.exit(2)
@@ -13822,6 +13852,7 @@ def preview_cmd(system, all_systems, output_dir, fmt, columns,
         collect_previews_including_missing,
         render_game_card_html,
         render_system_overview,
+        render_systems_index_html,
         pillow_available,
         resolve_media_base,
     )
@@ -13852,8 +13883,8 @@ def preview_cmd(system, all_systems, output_dir, fmt, columns,
     else:
         formats = ("html", "png")
 
-    opened = False
     primary_index: Optional[Path] = None
+    pages: list[tuple[str, int, Path]] = []
 
     for sys_name in systems:
         items = (
@@ -13898,10 +13929,14 @@ def preview_cmd(system, all_systems, output_dir, fmt, columns,
             f"index: {result['index_html']}"
             + (f" · png: {result['index_png']}" if result['index_png'] else "")
         )
-        if primary_index is None:
-            primary_index = result["index_html"]
+        pages.append((sys_name, len(items), result["index_html"]))
+        primary_index = result["index_html"]
 
-    if open_in_browser and primary_index is not None and not opened:
+    if len(pages) > 1:
+        primary_index = render_systems_index_html(pages, out_base / "all-systems.html")
+        console.print(f"[green]All systems:[/green] {escape(str(primary_index))}")
+
+    if open_in_browser and primary_index is not None:
         # The preview is written either way; a browser that can't start
         # (none installed, blocked, broken) is a warning, not a crash.
         try:
@@ -20804,12 +20839,14 @@ def find_global(query: str, limit: int, exact: bool):
         sys.exit(1)
 
     q = query.lower()
-    tbl = Table(box=box.ROUNDED, title=f"Matches for '{query}'")
+    limit = max(limit, 1)
+    tbl = Table(box=box.ROUNDED, title=f"Matches for '{escape(query)}'")
     tbl.add_column("System", style="cyan")
     tbl.add_column("Title", style="yellow")
     tbl.add_column("Description", style="dim")
 
     total = 0
+    cut: list[str] = []
     skipped: list[tuple[str, str]] = []
     for sys_name in systems:
         try:
@@ -20822,7 +20859,6 @@ def find_global(query: str, limit: int, exact: bool):
             # surface what was skipped at the bottom.
             skipped.append((sys_name, f"{type(exc).__name__}: {exc}"))
             continue
-        per_system = 0
         if exact:
             matches = [
                 (name, entry) for name, entry in db.games().items()
@@ -20833,24 +20869,26 @@ def find_global(query: str, limit: int, exact: bool):
                 (name, entry) for name, entry in db.games().items()
                 if q in f"{name} {entry.description}".lower()
             ]
-        for name, entry in sorted(matches, key=lambda item: item[0]):
-            tbl.add_row(sys_name, name, entry.description or "")
-            total += 1
-            per_system += 1
-            if per_system >= limit:
-                break
+        for name, entry in sorted(matches, key=lambda item: item[0])[:limit]:
+            tbl.add_row(escape(sys_name), escape(name), escape(entry.description or ""))
+        total += len(matches)
+        if len(matches) > limit:
+            cut.append(f"{escape(sys_name)} ({len(matches)})")
 
     if total == 0:
-        console.print(f"[yellow]No matches for '{query}'.[/yellow]")
+        console.print(f"[yellow]No matches for '{escape(query)}'.[/yellow]")
     else:
         console.print(tbl)
         console.print(f"[dim]{total} match(es) across {len(systems)} system(s).[/dim]")
+    if cut:
+        console.print(f"[yellow]Only the first {limit} are listed for {', '.join(cut)}.[/yellow] "
+                      "Type more of the title, or raise --limit.")
     if skipped:
         console.print(
             f"[red]Skipped {len(skipped)} database(s) due to load errors:[/red]"
         )
         for sys_name, reason in skipped:
-            console.print(f"  [dim]{sys_name}:[/dim] [yellow]{reason}[/yellow]")
+            console.print(f"  [dim]{escape(sys_name)}:[/dim] [yellow]{escape(reason)}[/yellow]")
 
 
 if __name__ == "__main__":

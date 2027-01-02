@@ -108,6 +108,20 @@ def test_find_global_no_matches(cabinet):
     assert "No matches" in res.output
 
 
+def test_find_global_counts_what_it_does_not_list(cabinet):
+    """It stopped at --limit in each system and gave that as the total."""
+    for limit, listed in (("1", 1), ("2", 2)):
+        out = unstyle(CliRunner().invoke(cli, ["find-global", "pac", "--limit", limit]).output)
+        assert "2 match" in out and sum(name in out for name in ("pacman", "pacplus")) == listed
+        assert ("Only the first 1 are listed for MAME (2)." in out) is (listed < 2)
+
+
+def test_find_global_takes_any_text(cabinet):
+    for query in ("[/x]", "pac[bold]"):
+        res = CliRunner().invoke(cli, ["find-global", query])
+        assert res.exit_code == 0 and f"No matches for '{query}'" in unstyle(res.output)
+
+
 def test_find_global_exact_flag(cabinet):
     runner = CliRunner()
     substring = runner.invoke(cli, ["find-global", "Pac-Man"])

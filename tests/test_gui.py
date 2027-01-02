@@ -836,6 +836,8 @@ def test_presets_give_everything_their_command_needs():
     ("backup", "list", "--target", "/x"),
     ("fav", "list"),
     ("curate", "--list-manifests"),
+    ("rename", "--list-manifests"),
+    ("batch-edit", "--system", "NES", "--list-manifests"),
     ("config", "show"),
     # lightgun detect scans for hardware — diagnostic, not a write preview.
     ("lightgun", "detect"),
@@ -1141,6 +1143,27 @@ def test_console_asks_before_it_clears_a_wheel_without_a_backup(monkeypatch, com
     assert says in app.messagebox.askyesno.call_args.args[1]
 
 
+@pytest.mark.parametrize("typed, args", [
+    ("spindoctor doctor", ["doctor"]),
+    ("$ SpinDoctor.exe find-global spindoctor", ["find-global", "spindoctor"]),
+    (f'$ "D:\\My Arcade\\SpinDoctor.exe" {gui.WORKER_FLAG} spindoctor audit --all', ["audit", "--all"]),
+    ("doctor\n", ["doctor"]),
+])
+def test_console_runs_a_command_copied_whole(monkeypatch, typed, args):
+    """The docs and Output show commands with the program's name in front."""
+    app = _console(monkeypatch, typed)
+    app._run_custom()
+    app._run_cli.assert_called_once_with("spindoctor", args)
+
+
+def test_console_refuses_two_lines_at_once(monkeypatch):
+    """They were joined into one command."""
+    app = _console(monkeypatch, "spindoctor audit --all\nspindoctor doctor")
+    app._run_custom()
+    app._run_cli.assert_not_called()
+    assert "has 2 lines" in app._flash_validation.call_args.args[0]
+
+
 def test_run_custom_dequotes_emulator_title_command(monkeypatch):
     """End-to-end regression for the bug: typing a quoted emulator-title
     command in the Console must reach _run_cli with clean argv, not argv
@@ -1401,6 +1424,58 @@ def test_undo_this_run_takes_the_picked_row(records):
     assert "theme-apply-2" in app.messagebox.askyesno.call_args.args[1]
 
 
+def test_an_undone_record_leaves_the_list(records):
+    """It stayed until Refresh, and could be undone again. The picked row stays picked."""
+    app, undo, files = records
+    win = app.root.winfo_children()[-1]
+    [tree] = [w for w in _descendants(win) if w.winfo_class() == "Treeview"]
+
+    def rows():
+        return [tree.item(i, "text") for group in tree.get_children() for i in tree.get_children(group)]
+
+    undo("import-1.json")
+    done = app._run_cli.call_args.kwargs["on_complete"]
+    done(1)
+    assert "import-1.json" in rows() and tree.item(tree.selection()[0], "text") == "import-1.json"
+    next(p for p in files if p.name == "import-1.json").unlink()
+    done(0)
+    assert "import-1.json" not in rows() and "import-2.json" in rows() and not tree.selection()
+    win.destroy()
+    done(0)     # closed while the undo ran
+
+
+@pytest.mark.parametrize("scale", [1.0, 1.25, 1.4])
+def test_the_manifests_windows_buttons_fit_at_every_text_size(monkeypatch, config_home, scale):
+    monkeypatch.setattr(gui, "CONFIG_DIR", config_home)
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._set_ui_scale(scale)
+        fitted = []
+        monkeypatch.setattr(app, "_fit_geometry", lambda _win, w, _h: fitted.append(app._px(w)))
+        app._show_log_viewer()
+        win = app.root.winfo_children()[-1]
+        buttons = [w for w in _descendants(win) if w.winfo_class() == "TButton"]
+        assert len(buttons) == 7
+        assert sum(b.winfo_reqwidth() + 12 for b in buttons) <= fitted[-1]
+    finally:
+        app.root.destroy()
+
+
+@pytest.mark.parametrize("text", ['{"swaps": [', "[]", '{"swaps": [1]}'])
+@pytest.mark.parametrize("button", ["Show diff", "Revert just <SYSTEM>"])
+def test_a_damaged_record_is_named_not_a_python_error(records, button, text):
+    app, _undo, files = records
+    path = next(p for p in files if p.parent.name == "theme-apply-2")
+    path.write_text(text, encoding="utf-8")
+    win = app.root.winfo_children()[-1]
+    [tree] = [w for w in _descendants(win) if w.winfo_class() == "Treeview"]
+    tree.selection_set(next(i for group in tree.get_children() for i in tree.get_children(group)
+                            if tree.item(i, "text") == "theme-apply-2"))
+    next(w for w in _descendants(win) if w.winfo_class() == "TButton" and w.cget("text") == button).invoke()
+    assert f"{path} is damaged" in app.messagebox.showerror.call_args.args[1]
+    assert app.root.winfo_children()[-1] is win     # no window with half of it
+
+
 def test_undo_this_run_says_why_it_cant(records):
     app, undo, files = records
     assert undo("rename-1.json") is None and "damaged" in app.messagebox.showerror.call_args.args[1]
@@ -1433,11 +1508,11 @@ def test_undo_recipes_only_target_known_log_categories():
 # ─── _RunRecord (Logs tab buffer) ─────────────────────────────────────────────
 
 @pytest.mark.parametrize("dry_run,exit_code,expected", [
-    # Dry-run + exit 0 is labeled DRY-RUN so the Logs tab can distinguish
+    # A dry run that ended well is labeled "preview" so the Logs tab can distinguish
     # "preview, nothing changed" from "applied, succeeded".
-    pytest.param(True, 0, "DRY-RUN", id="dry-run"),
-    pytest.param(False, 0, "OK", id="applied-ok"),
-    pytest.param(True, 2, "FAIL 2", id="failed"),
+    pytest.param(True, 0, "preview", id="dry-run"),
+    pytest.param(False, 0, "done", id="applied-ok"),
+    pytest.param(True, 2, "failed", id="failed"),
     # Before the subprocess exits, exit_code is None and the row shows
     # "running" so users can tell what's still in flight.
     pytest.param(True, None, "running", id="running"),
@@ -1458,18 +1533,28 @@ def test_run_record_joined_output_concatenates_fragments():
     assert rec.joined_output() == "line1\nline2\n"
 
 
-def test_run_record_retains_bounded_tail_with_visible_truncation(monkeypatch):
-    monkeypatch.setattr(gui, "_RUN_OUTPUT_CHARS", 100)
+def test_a_long_run_keeps_its_start_and_end_and_is_saved_whole(monkeypatch, tmp_path):
+    """Only the end was kept, and the saved log was cut in the same way."""
+    monkeypatch.setattr(gui, "_RUN_OUTPUT_CHARS", 400)
     record = gui._RunRecord("now", "command", False)
-    for _ in range(1000):
-        record.append("old output\n")
-    record.append("final status\n")
-    assert len(record.joined_output()) <= 100
-    assert record.joined_output().startswith(gui._OUTPUT_TRUNCATED)
-    assert record.joined_output().endswith("final status\n")
-    record.append("x" * 1000)
-    assert len(record.joined_output()) <= 100
-    assert record.joined_output().endswith("x" * (100 - len(gui._OUTPUT_TRUNCATED)))
+    lines = ["the plan\n"] + [f"line {n} é\n" for n in range(1000)] + ["final status\n"]
+    for line in lines:
+        record.append(line)
+    shown = record.joined_output()
+    assert len(shown) <= 400 + len(gui._MIDDLE_LEFT_OUT)
+    assert shown.startswith("the plan\nline 0 é\n") and gui._MIDDLE_LEFT_OUT in shown
+    assert shown.endswith("line 999 é\nfinal status\n")
+    gui._write_run_log(record, tmp_path / "run.txt")
+    record.append("later\n")
+    gui._write_run_log(record, tmp_path / "later.txt")
+    for name, end in (("run.txt", ""), ("later.txt", "later\n")):
+        assert (tmp_path / name).read_text(encoding="utf-8").partition("\n\n")[2] == "".join(lines) + end
+
+    record = gui._RunRecord("now", "command", False)
+    monkeypatch.setattr(gui.tempfile, "TemporaryFile", Mock(side_effect=OSError("disk full")))
+    for line in lines:
+        record.append(line)
+    assert "".join(record.whole_output()) == record.joined_output() == shown
 
 
 def test_run_record_bounds_fragment_count(monkeypatch):
@@ -1478,8 +1563,8 @@ def test_run_record_bounds_fragment_count(monkeypatch):
     for _ in range(100):
         record.append("x")
         record.append("")
-    assert len(record.output) == 5
-    assert record.joined_output() == gui._OUTPUT_TRUNCATED + "xxxxx"
+    assert len(record.output) <= 5
+    assert record.joined_output() == "x" * 100
 
 
 def test_pump_bounds_newline_free_chunks_and_preserves_completion_order():
@@ -1509,26 +1594,27 @@ def test_pump_bounds_newline_free_chunks_and_preserves_completion_order():
     assert "".join(received) == text + "\n[exit code 3]\n"
 
 
-# ─── _format_run_log_text / _default_run_log_filename (Save Log) ─────────────
+# ─── _write_run_log / _default_run_log_filename (Save Log) ───────────────────
 
-def test_format_run_log_text_includes_header_and_output():
+def test_a_saved_log_has_a_header_and_the_output(tmp_path):
     rec = gui._RunRecord(started_at="2026-06-16 12:00:00",
                          argv_str="spindoctor audit --all", dry_run=True)
     rec.append("doing the thing\n")
     rec.exit_code = 0
-    text = gui._format_run_log_text(rec)
+    gui._write_run_log(rec, tmp_path / "log.txt")
+    text = (tmp_path / "log.txt").read_text(encoding="utf-8")
     assert "# Started: 2026-06-16 12:00:00" in text
-    assert "# Status:  DRY-RUN" in text
+    assert "# Status:  preview" in text
     assert "# Dry-run: Yes" in text
     assert "# Command: spindoctor audit --all" in text
     assert text.endswith("doing the thing\n")
 
 
-def test_format_run_log_text_dry_run_none_shows_na():
+def test_run_log_header_dry_run_none_shows_na():
     """Read-only commands have no dry-run concept — must read N/A, not Yes/No."""
     rec = gui._RunRecord(started_at="t", argv_str="spindoctor doctor", dry_run=None)
     rec.exit_code = 0
-    assert "# Dry-run: N/A" in gui._format_run_log_text(rec)
+    assert "# Dry-run: N/A" in gui._run_log_header(rec)
 
 
 @pytest.mark.parametrize("slug,expected", [
@@ -2323,6 +2409,68 @@ def test_find_bar_open_navigates_and_close(monkeypatch):
         app.root.destroy()
 
 
+def test_find_counts_what_arrives_after_the_search(monkeypatch):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    later = []
+    try:
+        monkeypatch.setattr(app.root, "after", lambda _ms, call=None: later.append(call) or "id")
+        app._append_output("one wheel\nno hit\ntwo wheel\n")
+        assert not later                    # Find is closed
+        app._find_open()
+        app._find_var.set("wheel")
+        app._find_next()
+        assert app._find_match_var.get() == "2 of 2"
+        seen = Mock()
+        monkeypatch.setattr(app._output, "see", seen)
+        monkeypatch.setattr(app, "_output_tail_visible", lambda: False)
+        monkeypatch.setattr(app._output, "winfo_ismapped", lambda: True)
+        app._append_output("three wheel\n")
+        app._append_output("four wheel\n")
+        [count] = later                     # once for both
+        count()
+        assert app._find_match_var.get() == "2 of 4"
+        seen.assert_not_called()            # the view stays where you read
+        # The match you were at is trimmed away: the next one is the first again.
+        app._clear_output()
+        app._append_output("five wheel\n")
+        later[-1]()
+        assert app._find_match_var.get() == "1 match"
+        app._find_next()
+        assert app._find_match_var.get() == "1 of 1"
+        app._find_close()
+        app._find_bar.pack_forget()         # which a window that isn't shown skips
+        app._append_output("six wheel\n")
+        assert len(later) == 2
+    finally:
+        app.root.destroy()
+
+
+def test_right_click_pastes_in_the_console_box(monkeypatch):
+    """The guide promises the menu for text fields; the box you type commands in had none."""
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._select_page("Console")
+        app.root.update_idletasks()
+        gui._walk_attach_context_menus(app.root, app.tk)
+        boxes = [w for w in _descendants(app.root) if w.winfo_class() == "TCombobox"]
+        [console] = [w for w in boxes if str(w.cget("textvariable")) == str(app._custom_var)]
+        assert all(bool(w.bind("<Button-3>")) is (str(w.cget("state")) != "readonly") for w in boxes)
+        menus = []
+        monkeypatch.setattr(app.tk.Menu, "tk_popup", lambda menu, *_a: menus.append(menu))
+        gui._attach_context_menu(console, app.tk)
+        app.root.clipboard_clear()
+        app.root.clipboard_append("doctor")
+        app._custom_var.set("")
+        console.event_generate("<Button-3>", x=1, y=1)
+        [menu] = menus
+        labels = [menu.entrycget(i, "label") for i in range(menu.index("end") + 1) if menu.type(i) == "command"]
+        assert labels == ["Cut", "Copy", "Paste", "Select all"]
+        menu.invoke(labels.index("Paste"))
+        assert app._custom_var.get() == "doctor"
+    finally:
+        app.root.destroy()
+
+
 def test_find_bar_handles_no_matches_gracefully(monkeypatch):
     """A query that matches nothing should report '0 matches' and not
     crash subsequent Next/Prev calls (they're guarded against empty match lists).
@@ -2377,47 +2525,127 @@ def test_help_dialogs_construct(monkeypatch):
         app.root.destroy()
 
 
-def test_run_preflight_dispatches_three_step_chain(monkeypatch):
-    """`_run_preflight` chains `doctor`, `tools-audit`, `audit --all`.
+def _end_step(app, output="", rc=0):
+    """End the command that is running, with *output* and exit code *rc*."""
+    app._current_run.append(output)
+    app._on_proc_done(gui._DoneMarker(rc, app._proc_on_complete, app._proc))
 
-    Mock `_run_cli` so the actual subprocesses never fire — we only
-    want to verify that the chain *would* invoke the three commands in
-    the documented order and the summarizer runs at the end.
-    """
-    app = object.__new__(gui._SpinDoctorGUI)
-    app._proc = None
-    app._append_output = Mock()
-    app._set_status = Mock()
-    calls: list[tuple[str, tuple[str, ...]]] = []
 
-    def fake_run_cli(binary, args, on_complete=None):
-        calls.append((binary, tuple(args)))
-        # Simulate a synchronous successful run so the chain
-        # advances without spinning on a real process.
-        if on_complete is not None:
-            on_complete(0)
-
-    summaries: list[list[tuple[str, int]]] = []
-
-    def fake_summarize(results):
-        summaries.append(list(results))
-        # Suppress the messagebox the real summarizer opens.
-
-    monkeypatch.setattr(app, "_run_cli", fake_run_cli)
-    monkeypatch.setattr(app, "_summarize_preflight", fake_summarize)
+@pytest.mark.parametrize("doctor, tools, audit, tag, verdict, says", [
+    # Each ended with "all 3 checks passed. Cabinet is ready."
+    (("No problems found.\n", 0), 0, ("Problems: there are no games.\n", 0),
+     "found problems", "needs attention", ["audit --all: there are no games"]),
+    (("Could be better: 4 warnings.\n", 0), 0,
+     ("Problems: 3 games have no ROM.\nCould be better: 9 games miss media.\n", 0), "found problems",
+     "needs attention", ["doctor: 4 warnings", "audit --all: 3 games have no ROM", "audit --all: 9 games miss media"]),
+    (("Problems: 2 checks failed.\n", 2), 0, ("No problems found.\n", 0), "found problems", "needs attention",
+     ["doctor: 2 checks failed"]),
+    (("No problems found.\n", 0), 0, ("Could be better: 9 games miss media.\n", 0), "done",
+     "Nothing stops your games from starting", ["audit --all: 9 games miss media"]),
+    (("No problems found.\n", 0), 1, ("No problems found.\n", 0), "failed", "needs attention",
+     ["tools-audit couldn't finish (exit code 1)"]),
+    (("No problems found.\n", 0), 0, ("No problems found.\n", 0), "done", "The cabinet is ready", []),
+])
+def test_preflight_says_what_its_checks_found(monkeypatch, doctor, tools, audit, tag, verdict, says):
+    app = _running_gui(monkeypatch)
     app._run_preflight()
-
-    # The three documented steps, in order:
-    assert [c[1][0] for c in calls] == ["doctor", "tools-audit", "audit"]
-    # Final step should be `audit --all`.
-    assert calls[-1] == ("spindoctor", ("audit", "--all"))
-    # Summarizer received one (name, exit_code) tuple per step.
-    assert summaries, "summarizer never ran"
-    assert [r[0] for r in summaries[-1]] == [
-        "doctor", "tools-audit", "audit --all",
-    ]
-    assert all(rc == 0 for _, rc in summaries[-1])
+    for output, rc in (doctor, ("", tools), audit):
+        _end_step(app, output, rc)
+    assert [c.args[0][1:] for c in app.started.call_args_list] == [["doctor"], ["tools-audit"], ["audit", "--all"]]
+    row = app._run_history[-1]
+    assert row.argv_str == "Preflight check" and row.tag() == tag
+    text = row.joined_output()
+    assert verdict in text and text in app._append_output.call_args.args[0]
+    assert ("is ready" in text) is (not says)
+    for line in says:
+        assert line in text
     assert app._chain_progress is None
+
+
+@pytest.mark.parametrize("step", [1, 3])
+def test_a_stopped_preflight_is_not_a_failed_check(monkeypatch, step):
+    app = _running_gui(monkeypatch)
+    app._run_preflight()
+    for _ in range(step - 1):
+        _end_step(app, "No problems found.\n")
+    app._stop_requested = True
+    _end_step(app, rc=-15)
+    assert app.started.call_count == step and app._chain_progress is None
+    assert [r.tag() for r in app._run_history][-1] == "stopped"
+    assert f"You stopped the Preflight check at step {step} of 3" in app._run_history[-1].joined_output()
+    assert "Preflight complete" not in str(app._append_output.call_args_list)
+
+
+@pytest.mark.parametrize("stopped, says", [(False, "failed (exit code 3)"), (True, "You stopped this")])
+def test_history_says_why_a_chain_of_commands_ended(monkeypatch, stopped, says):
+    """It was only said in Output, and the same way for a step you stopped."""
+    app = _running_gui(monkeypatch)
+    app._global_apply_var = _Value(True)
+    app._register_wheels_in_main_menu()
+    app._stop_requested = stopped
+    _end_step(app, rc=3)
+    assert app.started.call_count == 1
+    assert says in app._run_history[-1].joined_output()
+
+
+@pytest.mark.parametrize("error", [gui.CliNotFoundError("no such program"), OSError("access denied")])
+def test_history_says_why_a_command_could_not_start(monkeypatch, error):
+    app = _running_gui(monkeypatch)
+    if isinstance(error, OSError):
+        app.started.side_effect = error
+    else:
+        monkeypatch.setattr(gui, "resolve_cli_command", Mock(side_effect=error))
+    app._run_cli("spindoctor", ["config", "set", "screenscraper_pass", "hunter22"])
+    [row] = app._run_history
+    assert row.tag() == "failed" and str(error) in row.joined_output()
+    assert "hunter22" not in row.argv_str
+
+
+def _logs_page(app):
+    """Everything History shows: the rows as (result, command), and the text of the picked one."""
+    tree = app._logs_tree
+    return ([tuple(map(str, tree.item(iid, "values")))[::2] for iid in tree.get_children()],
+            app._logs_viewer.get("1.0", "end-1c"))
+
+
+def test_history_keeps_the_picked_row_and_follows_it_while_it_runs(monkeypatch):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        monkeypatch.setattr(gui.subprocess, "Popen", lambda *_a, **_k: _FakeProc())
+        monkeypatch.setattr(app, "_check_stuck_proc", lambda: None)
+        monkeypatch.setattr(gui.threading, "Thread", Mock())
+        monkeypatch.setattr(gui, "resolve_cli_command", lambda binary: ["C:\\Arcade\\SpinDoctor.exe", "--run", binary])
+        app._run_cli("spindoctor", ["doctor"])
+        [doctor] = app._logs_tree.get_children()
+        app._logs_tree.selection_set(doctor)
+        app.root.update()
+        app._tell("Checking.\n")
+        rows, text = _logs_page(app)
+        assert rows == [("running", "spindoctor doctor")] and text.endswith("Checking.\n")
+        assert "SpinDoctor.exe" in text     # the list leaves the path out, the details don't
+        _end_step(app, "Overall: FAIL\n", 2)
+        rows, text = _logs_page(app)
+        assert rows == [("found problems", "spindoctor doctor")]
+        assert "# Status:  found problems" in text and text.endswith("Overall: FAIL\n")
+        # Other runs leave the picked one picked.
+        app._run_cli("spindoctor", ["audit", "--all"])
+        assert app._logs_tree.selection() == (doctor,)
+        _end_step(app)
+        assert app._logs_tree.selection() == (doctor,) and _logs_page(app)[1] == text
+        assert _logs_page(app)[0] == [("done", "spindoctor audit --all"), ("found problems", "spindoctor doctor")]
+    finally:
+        app.root.destroy()
+
+
+def test_clearing_the_log_asks_first(monkeypatch):
+    app = _process_gui(monkeypatch)
+    app._run_history.append(gui._RunRecord("now", "spindoctor doctor", None))
+    app.messagebox.askyesno = Mock(return_value=False)
+    app._clear_logs()
+    assert len(app._run_history) == 1 and "1 row " in app.messagebox.askyesno.call_args.args[1]
+    app.messagebox.askyesno.return_value = True
+    app._clear_logs()
+    assert not app._run_history
 
 
 @pytest.mark.parametrize("bad, ending", [
@@ -5529,6 +5757,8 @@ def test_undo_runs_are_recorded_as_writes_not_dry_runs(monkeypatch):
         (["check-videos", "--undo"], True),   # the one that waits for --apply
         (["check-videos", "--undo", "--apply"], False),
         (["curate", "--help"], None),
+        (["curate", "--all", "--apply", "--help"], None),
+        (["media-scan", "D:\\Media", "--apply", "--list-manifests"], None),
     ]:
         app._proc = None
         app._run_cli("spindoctor", args)
@@ -5874,8 +6104,7 @@ def test_gui_output_drain_yields_and_preserves_completion_order():
     q.put(gui._DoneMarker(0, None))
     output, recorded, done, scheduled, stuck_checks = [], [], [], [], []
     app = SimpleNamespace(
-        _line_queue=q, _current_run=SimpleNamespace(append=recorded.append),
-        _append_output=output.append,
+        _line_queue=q, _tell=lambda text: (output.append(text), recorded.append(text)),
         _on_proc_done=lambda marker: done.append("".join(output)),
         _check_stuck_proc=lambda: stuck_checks.append(True),
         _run_tk_calls=lambda: None,
@@ -7182,22 +7411,46 @@ def test_scans_say_that_they_only_report(monkeypatch, command, says):
         assert ("turn on Apply changes" in shown) == (args[0] == "update-db")
 
 
-def test_health_check_repairs_only_after_a_yes(monkeypatch):
-    """With Apply changes on it wrote settings files and themes unasked."""
+@pytest.mark.parametrize("output, rc, says", [
+    ("Problems: 2 checks failed.\n", 2, True), ("Could be better: 1 warning.\n", 0, True), ("No problems found.\n", 0, False)])
+def test_the_health_check_button_only_checks(monkeypatch, output, rc, says):
+    """With Apply changes on it also wrote settings files and themes."""
+    app = _running_gui(monkeypatch)
+    app._global_apply_var = _Value(True)
+    app._run_health_check()
+    assert app.started.call_args.args[0][1:] == ["doctor"]
+    _end_step(app, output, rc)
+    assert ("run doctor --apply in Console" in app._run_history[-1].joined_output()) is says
+
+
+def test_verify_takes_a_path_copied_with_its_quotes(monkeypatch):
     app = _process_gui(monkeypatch)
     app._run_cli = Mock()
-    app.messagebox = Mock()
-    app._global_apply_var = _Value(False)
-    app._run_health_check()
-    app.messagebox.askyesno.assert_not_called()
-    app._global_apply_var.set(True)
-    app.messagebox.askyesno.return_value = False
-    app._run_health_check()
-    assert [c.args[1] for c in app._run_cli.call_args_list] == [["doctor"], ["doctor"]]
-    assert "settings files" in app.messagebox.askyesno.call_args.args[1]
-    app.messagebox.askyesno.return_value = True
-    app._run_health_check()
-    assert app._run_cli.call_args.args[1] == ["doctor", "--apply"]
+    app._verify_system_var, app._verify_dat_var = _Value("NES"), _Value('"D:\\My DATs\\NES.dat" ')
+    app._run_verify()
+    assert app._run_cli.call_args.args[1][-1] == "D:\\My DATs\\NES.dat"
+
+
+def test_open_roms_folder_follows_rocketlauncher(monkeypatch, tmp_path, config_home):
+    """It opened <roms_dir>\\<system> also when the games are somewhere else."""
+    from spindoctor.config import Config
+
+    rl, games = tmp_path / "RL", tmp_path / "Other drive" / "NES games"
+    cfg = Config(roms_dir=str(tmp_path / "roms"), rocketlauncher_dir=str(rl))
+    (tmp_path / "roms" / "NES").mkdir(parents=True)
+    monkeypatch.setattr(gui, "load_config", lambda: cfg)
+    app = _process_gui(monkeypatch)
+    app._system_var, app._open_path = _Value("NES"), Mock()
+    app._open_audit_roms_folder()
+    assert app._open_path.call_args.args[0] == tmp_path / "roms" / "NES"
+    settings = rl / "Settings" / "NES" / "Emulators.ini"
+    settings.parent.mkdir(parents=True)
+    settings.write_text(f"[ROMS]\nDefault_Emulator=Emu\nRom_Path={tmp_path / 'unplugged'}|{games}\n", encoding="utf-8")
+    for there in (False, True):     # the first folder that is there, else the one to say is missing
+        if there:
+            games.mkdir(parents=True)
+        app._open_audit_roms_folder()
+        assert app._open_path.call_args.args[0] == (games if there else tmp_path / "unplugged")
 
 
 def test_audit_report_without_a_folder_goes_to_the_output_folder(monkeypatch, tmp_path):
@@ -7550,20 +7803,18 @@ def test_diagnostics_preview_asks_for_a_folder_and_sends_it(monkeypatch, tmp_pat
     monkeypatch.setattr(gui, "load_config", lambda: SimpleNamespace(output_dir=str(tmp_path)))
     app.filedialog = Mock()
     app._run_cli = Mock()
-    done = Mock()
 
     app.filedialog.askdirectory.return_value = ""
-    app._run_preview(done)
+    app._run_preview()
     app._run_cli.assert_not_called()                     # canceled: nothing runs
 
     out = tmp_path / "Preview"
     app.filedialog.askdirectory.return_value = str(out)
-    app._run_preview(done)
+    app._run_preview()
     assert app.filedialog.askdirectory.call_args.kwargs["initialdir"] == str(tmp_path)
     program, args = app._run_cli.call_args.args
     assert program == "spindoctor"
     assert args == ["preview", "--all", "--output-dir", str(out), "--open"]
-    assert app._run_cli.call_args.kwargs["on_complete"] is done
     preview = cli.get_command(None, "preview")
     preview.make_context("preview", list(args[1:]))      # raises if a required option is missing
 
@@ -8534,7 +8785,7 @@ def _running_gui(monkeypatch):
     """A `_process_gui` whose commands start and finish without a real process."""
     app = _process_gui(monkeypatch)
     app._global_savelog_var = _Value(False)
-    app.started = Mock(return_value=_FakeProc())
+    app.started = Mock(side_effect=lambda *_a, **_k: _FakeProc())
     monkeypatch.setattr(gui, "resolve_cli_command", lambda binary: [binary])
     monkeypatch.setattr(gui.subprocess, "Popen", app.started)
     return app
@@ -8602,7 +8853,7 @@ def test_an_error_in_a_click_is_shown_once(monkeypatch, capsys):
     for _ in range(3):   # a resize can repeat it many times a second
         app._show_unexpected_error(ValueError, error, None)
     assert len(app._run_history) == 1
-    assert app._run_history[0].tag() == "FAIL 1"
+    assert app._run_history[0].tag() == "failed"
     assert "ValueError: broken button" in app._run_history[0].joined_output()
     assert "ValueError: broken button" in capsys.readouterr().err
 
@@ -8654,14 +8905,15 @@ def test_the_window_opens_when_the_settings_file_is_locked(monkeypatch):
 
 
 @pytest.mark.parametrize("args,rc,stopped,tag,status", [
-    (["curate", "--all"], 0, False, "DRY-RUN", "dry run OK"),
-    (["curate", "--all"], 1, False, "FAIL 1", "FAILED (exit 1)"),
-    (["curate", "--all"], -15, True, "STOPPED", "stopped"),
-    (["curate", "--all", "--apply"], 1, True, "STOPPED", "stopped"),
-    (["doctor"], 2, False, "PROBLEMS", "found problems"),
-    (["test", "--all", "--apply"], 2, False, "PROBLEMS", "found problems"),
-    (["doctor"], 1, False, "FAIL 1", "FAILED (exit 1)"),
-    (["audit"], 2, False, "FAIL 2", "FAILED (exit 2)"),
+    (["curate", "--all"], 0, False, "preview", "preview done"),
+    (["curate", "--all", "--apply"], 0, False, "done", "— done"),
+    (["curate", "--all"], 1, False, "failed", "(exit code 1)"),
+    (["curate", "--all"], -15, True, "stopped", "stopped"),
+    (["curate", "--all", "--apply"], 1, True, "stopped", "stopped"),
+    (["doctor"], 2, False, "found problems", "found problems"),
+    (["test", "--all", "--apply"], 2, False, "found problems", "found problems"),
+    (["doctor"], 1, False, "failed", "(exit code 1)"),
+    (["audit"], 2, False, "failed", "(exit code 2)"),
 ])
 def test_a_run_ends_with_what_happened(monkeypatch, args, rc, stopped, tag, status):
     app = _running_gui(monkeypatch)
@@ -8673,15 +8925,45 @@ def test_a_run_ends_with_what_happened(monkeypatch, args, rc, stopped, tag, stat
     assert any(status in str(call) for call in app._set_status.call_args_list)
     # Some previews save a list or a report, so it can't say that nothing was written.
     assert "nothing was written" not in record.joined_output()
-    assert ("turn on Apply changes" in record.joined_output()) is (tag == "DRY-RUN")
+    assert ("turn on Apply changes" in record.joined_output()) is (tag == "preview")
 
 
-def test_a_mistyped_check_command_is_a_failure_not_a_finding(monkeypatch):
+@pytest.mark.parametrize("args", [["doctor", "--nope"], ["docter"], ["audit", "--system", "Old", "Console"]])
+def test_a_mistyped_command_is_a_failure_not_a_finding_or_a_dry_run(monkeypatch, args):
     app = _running_gui(monkeypatch)
-    app._run_cli("spindoctor", ["doctor", "--nope"])
-    app._run_history[-1].append("\nUsage: spindoctor doctor [OPTIONS]\nError: No such option: --nope\n")
-    app._on_proc_done(gui._DoneMarker(2, None, app._proc))
-    assert app._run_history[-1].tag() == "FAIL 2"
+    app._run_cli("spindoctor", args)
+    _end_step(app, "\nUsage: spindoctor [OPTIONS]\nError: No such option or command\n", 2)
+    record = app._run_history[-1]
+    assert record.tag() == "failed" and record.dry_run is None
+    assert "Nothing ran" in record.joined_output() and "needs quotes" in record.joined_output()
+
+
+@pytest.mark.parametrize("args, output, rc, says", [
+    (["config", "init"], "ROMs directory: Aborted!\n", 1, "Setup page"),
+    (["mainmenu", "edit"], "\nAborted.\n", 0, "Systems page"),
+    (["ignore", "clear"], "Clear all ignore entries? [y/N]: Aborted!\n", 1, "add --yes"),
+    (["curate", "--all", "--action", "delete", "--apply"], "Continue? [y/N]: Aborted!\n", 1, "add --yes"),
+    (["find-orphan-media", "--all", "--apply"], "Delete? [y/N]: Aborted!\n", 1,
+     "in a terminal instead: spindoctor find-orphan-media --all --apply"),
+    (["rename"], "Aborted: the ROM is in use\n", 1, ""),
+])
+def test_a_command_that_wanted_an_answer_says_what_to_do(monkeypatch, args, output, rc, says):
+    """They only ended with "Aborted!"."""
+    app = _running_gui(monkeypatch)
+    app._run_cli("spindoctor", args)
+    _end_step(app, output, rc)
+    text = app._run_history[-1].joined_output()
+    assert ("asks a question" in text) is bool(says) and says in text
+
+
+def test_the_commands_that_need_yes_have_it():
+    from spindoctor.cli import cli
+
+    for name in gui._ASKS_WITHOUT_YES:
+        command = cli
+        for word in name.split():
+            command = command.commands[word]
+        assert any("--yes" in p.opts for p in command.params), name
 
 
 def test_commands_are_told_the_width_of_the_output_panel(monkeypatch):
