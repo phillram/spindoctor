@@ -2041,6 +2041,9 @@ def _build_gui_for_test(monkeypatch):
                  "askokcancel", "askquestion", "askretrycancel"):
         monkeypatch.setattr(messagebox, name, unanswered)
 
+    # The app's variables go to the first Tk root there is. With the one that
+    # _keep_tcl_alive holds open, they never see what a test types in a field.
+    monkeypatch.setattr(tk, "_default_root", None)
     app = gui._SpinDoctorGUI(tk, ttk, filedialog, messagebox, scrolledtext)
     # Tests reach page widgets directly; build every page up front.
     app._build_all_pages()
