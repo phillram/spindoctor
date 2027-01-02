@@ -81,7 +81,7 @@ def test_the_preview_names_every_line_and_changes_nothing(moved, tmp_path):
     assert result.exit_code == 0, result.output
     assert _held(tmp_path) == before
     ini = moved.rocketlauncher / "Settings" / "Global Emulators.ini"
-    line = next(n for n, text in enumerate(ini.read_text(encoding="utf-8").splitlines(), 1) if "epsxe.exe" in text)
+    line = next(n for n, text in enumerate(ini.read_bytes().split(b"\n"), 1) if b"epsxe.exe" in text)
     shown = result.output[result.output.index(str(ini)):]
     old, new = tmp_path / "Arcade" / "Emulators", moved.root / "Emulators"
     assert f"line {line}, Emu_Path: {old}" in shown and f"→ {new}" in shown
